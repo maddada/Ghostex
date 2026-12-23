@@ -35,6 +35,7 @@ fn opens_in_browser(kind: GpuiAppModalKind) -> bool {
             | GpuiAppModalKind::CreateLinearTicket
             | GpuiAppModalKind::WorkLinkPicker
             | GpuiAppModalKind::AddSessionLink
+            | GpuiAppModalKind::AgentUpdatePassword
             | GpuiAppModalKind::NativeModeIntro
             | GpuiAppModalKind::CoordinatorsV2Intro
             | GpuiAppModalKind::Settings
@@ -48,6 +49,25 @@ fn opens_in_browser(kind: GpuiAppModalKind) -> bool {
 /// The corner radius of an app modal's window in the page, near the rounded corners macOS gives
 /// the desktop's borderless modal window.
 const MODAL_WINDOW_CORNER_RADIUS: f32 = 12.0;
+
+/// Gives `window` the page's keyboard back. `activate_window` only marks an overlay window active:
+/// what is typed goes to whichever window's hidden text field holds the page's focus.
+pub(crate) fn focus_window_keyboard(window: &gpui::Window) {
+    use wasm_bindgen::JsCast as _;
+    let id = window.window_handle().window_id().as_u64();
+    if let Some(field) = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| {
+            document
+                .query_selector(&format!("textarea[data-gpui-window-input=\"{id}\"]"))
+                .ok()
+                .flatten()
+        })
+        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+    {
+        let _ = field.focus();
+    }
+}
 
 /// Gives the dialog window just opened the frame the desktop's window server draws around it:
 /// rounded corners and the modal's rim (`ModalPalette::window_border`), so the dialog reads as a

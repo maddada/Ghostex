@@ -2,6 +2,95 @@
 
 ## Unreleased
 
+- **One Inbox for every project.** The sidebar has an **Inbox** row under New session, and the phone has it above its sessions. It lists what waits for you and what finished in every project, on every connected computer. Answer, allow or deny right there, with 5 seconds to undo. Mute a project, or pick which ones show; the pink number counts only what needs you.
+- **Catch up on every project at once.** The play button on the Inbox row goes through everything that waits, one project after the other. A short card names the next project, with Go on or Stop here, and the end brings you back to the Inbox. Works on the phone too.
+- **Catch up handles everything in one card.** Allow or deny a thread's command, snooze any item, reply to a finished page and mark all finished items read without leaving it. Answers wait 5 seconds behind an Undo, keys 1 to 4 pick one, and each item says what you asked for.
+- **Calmer account tiles at the bottom of the sidebar.** The account's letters sit beside its logo and the numbers line up on the right. The yellow dots are gone, a used-up limit is red, and the round arrow shows only when a saved limit reset is worth using. An account that no computer is signed in to says "Sign in". A Codex account now shows its usage from your other computers too, on the computer and the phone.
+- **Your text is alone on its line in the chat box.** It starts at the left edge even when you type one word, and the model, its effort and the buttons are always the row below. This is the same on the computer, in the browser and on the phone.
+- **The permission mode moved into the model list.** Click the model in the chat box: the Mode row shows the current mode and changes it, also from the keyboard with the arrow keys and Enter. The two small triangles beside the model are gone, and so is the setting Mode in the chat box.
+- **Add to Session Context is now called Reference in Session,** in the Files view's right-click menu and in Files on the phone. It works as before: the file's text goes into the session's message box, or its terminal when it shows one, and nothing is sent until you send it.
+- **Broadcast mode has its own Settings page,** under Interface. It holds the three switches (Broadcast mode, turning it on automatically and Hide emails) and lists what is hidden, what is covered until you show it and what still shows. Settings search and old links open it.
+- **Broadcast mode keeps the account badge on the agent logo** in the chat box, the one or two letters or the number. Emails and account names stay hidden.
+- **Close a project from your phone.** Hold it, choose Close Project and tap again to confirm. Its sessions keep running, and Recent Projects brings it back.
+- **Waiting for you on every phone:** approvals, questions and short replies of waiting sessions now sit above the Sessions list on every iPhone and Android phone and on the iPhone Duo laid flat open or half folded, not only on its outer display. The cards stand in one row, as many side by side as fit: two on the open Duo (half folded as a book, one on each side of the fold) and on most phones turned sideways, one with the edge of the next on phones held upright; swipe sideways for more. When nothing waits, "Nothing is waiting for you" stays on top.
+- **Agents know which of your computers are free.** Settings > Devices, on the computer and the phone, shows whether each one is in use or away and since when; on the computer, click the line for its memory, storage and load. In Settings > Coordinators, choose for each computer when agents may start work there: Always, Only when I'm away or Never. Agents pick a free one themselves, start only light work on a computer you're using, and slow down when you come back. Agents start on your other computers only while you're away, unless you change it.
+- **A sent message's card shows what was really sent.** Some “Message to …” cards only said that a script had set the text. Ghostex now reads the text from the chat that got the message, also for older messages and for chats on your connected computers. If it can't find the text for sure, the card says why and links to that chat.
+- **A thread's page no longer takes in your coordinator's own work.** When a page or message arrived while commands were running, their results and the next commands showed up under it, some only as "Result". They now stay with the commands they belong to, on the computer, in the browser and on the phone.
+- **Remote screen on the phone is rebuilt,** thanks to @suatkocar. Taps, right clicks, scrolling and dragging land where you mean them, the keyboard has the computer's own keys, and the phone says what is wrong when the link is slow or drops. Several devices can use the same screen at once.
+- **Talk into your computer from your phone.** Turn on Phone microphone in Settings > Devices > Remote screen, then hold to talk or keep it on in the open screen. Apps on the computer hear you as Ghostex Microphone. On a Mac you install it once from the same place and can remove it there; Linux needs nothing, and Windows needs a virtual microphone such as VB-CABLE.
+- **See the window a to-do is about.** On a Mac, when an agent waits for you in another window, tapping the notification on your phone shows only that window, and you can open it live.
+- **Use Freefall from your phone.** In an open Remote screen, type or say what you want done, watch each step, and answer its questions. After this update, Freefall asks to be installed again on a Mac.
+- **Copy and paste between the phone and a computer's screen is now a switch,** Clipboard on phones in Settings > Devices > Remote screen, off until you turn it on. The phone shows the text and asks each time.
+- **Lock a computer when you're done with its screen,** from the phone when you end it, or every time with Lock this computer when sharing ends.
+- **View only is gone from Remote screen's bar.** A device you allow can see and control the screen.
+- **Send one card of a Live page before the rest.** On a page with five or more questions, every card has Send this one. It sends only that card, so the agent can start on it while the page stays open for the others. You have five seconds to press Unsend. The card then shows when the work is under way and links to the result, and Change lets you send something different. Submit sends the cards you haven’t sent yet. Pages you already have get it too, also on the phone.
+- **A Live page’s count tells your answers from its suggestions.** Touch one card of a page with 22 suggested answers and it says “1 answered · 21 suggested” instead of “22 of 22 answered”.
+- **The chat tells you when and why it was compacted automatically,** instead of showing a "/compact" you never typed. One line says what happened, how much smaller the chat got and why. Its ⋯ menu turns that off, with Undo, or opens the setting, now called Compact idle chats automatically. A coordinator no longer gets a "could not be read" report when one of its threads is compacted while idle.
+
+## 14.1.0 - 2026-12-23
+
+**Ghostex 14.1.0 is out.** Add a computer once and it links up with all your others, write in a shorter chat box that stays put, and see your words while you dictate.
+
+### 🖥️ Connected computers
+
+- **Add a computer once and it reaches all your others.** In Settings > Devices, choose Add to mesh beside a computer, or leave Add it to your mesh on when you connect a new one. You approve it once. Every computer in the mesh needs Tailscale and this version of Ghostex.
+- **One Agent access switch for each computer** decides whether its agents can read, message and start chats on the others. It never gives them files, a terminal or the screen. Remove from mesh cuts a computer off from all the others.
+- **Download a file from a project on another computer.** Right-click it in Files and choose Download. It’s saved to your Downloads folder, and an existing file is never replaced.
+- **A handoff to another computer brings its message along.** The new chat no longer opens empty.
+- **Remote screen works on GNOME and KDE.** It asks for permission, then shows the screen instead of failing with “The screen helper failed”.
+- **Remote screen is much smoother in 4K.** On a fast connection it shows up to 60 pictures a second. A Linux computer with an NVIDIA card uses the card, so sharing also takes less processor time.
+- **Remote screen copes better with a bad connection.** When you watch a Linux computer from far away in a browser, on the phone or in the Mac or Windows app, a lost packet no longer holds up the picture, as long as the two can reach each other directly.
+- **Fetch latest models works for a connected computer in Settings** and tells you why when it can’t.
+
+### 💬 Chat
+
+- **A shorter chat box that stays the same size when you scroll.** It’s one row until your message needs more, then grows up to about a third of the chat. While you write a long message, the Inbox above it folds to its bar.
+- **Attach a file or folder is now the first row under •••** in the chat box, in place of the paperclip.
+- **Agents answer in the chat unless you ask for a Live page**, also when the answer is long. Coordinators still send reports to your Inbox. This applies to chats you start or resume after the update.
+- **“Compact before sending?” asks at a size that suits the agent.** For Claude that’s 367K tokens in a 1M chat instead of 200K. The card says why it asks and pauses while your pointer is on it. Change the size under Settings > Agents > Defaults > Offer to compact before sending.
+- **Quick Compact is on by default for Claude and Codex.** The summary is written in the background, so compacting takes seconds. Each summary counts toward your plan’s usage. To turn it off, open Settings > Extensions and find Quick Compact.
+- **A saved or declined secret leaves one line in the chat**, such as “Secret saved: SSH password”, and its card goes away on all your devices. The line never shows the secret.
+- **Auto Sleep leaves a chat awake while it waits for your approval.**
+
+### 🎙️ Dictation
+
+- **See your words while you speak.** With Hex on your computer, they appear above the pill as you talk.
+- **The text arrives sooner after you stop** with Hex and Superwhisper, most of all for long recordings.
+
+### ⚙️ Models and agents
+
+- **The reasoning list explains Claude’s levels.** High is marked Recommended, and Ultracode has its own description. In a coordinator, Max, Ultra and Ultracode are dimmed because it can’t use them.
+- **Claude’s model list follows a Claude Code update.** Opening the model picker reads the list again, so the names match the version you have.
+- **The chat shows the model Claude confirmed.** A typed `/model` changes the name only when Claude accepts it, and the line in the chat reads “Set model to Opus 5.6”.
+- **Update an agent that needs your password without a terminal.** A small card asks for it when the agent was installed with pacman, apt or dnf. Ghostex uses it once and never saves it.
+- **Background jobs such as chat names and commit messages use far fewer tokens.** Claude and Codex run them without your MCP servers, tools and skills. A long custom background command is no longer cut off.
+
+### 🗂️ Spaces and sidebar
+
+- **Use the first project’s icon for a Space.** Right-click the Space, choose Edit Space and pick First project’s icon under Icon.
+- **Paste or drop a picture as a Space’s logo.** Copy an image or a screenshot from anywhere, also from another computer, and paste it in Edit Space with Uploaded logo picked.
+- **Hide Space works for Spaces on your connected computers**, and so does moving one to a workspace.
+- **A project no longer drops out of its Space after an update** when settings sync between your computers, thanks to @TheOrcDev.
+- **Back and Forward remember an agent you open right after using them.**
+- **The rail is calmer: six icons stay in view, and an arrow opens the rest.** They close again after you pick one or move away; the pin keeps them open. Right-click an icon and pick Keep in rail or Tuck away to choose what stays.
+- **Rail tooltips show while the sidebar is hidden.** They used to appear underneath the sidebar that slides out.
+- **Large project lists and bulk changes stay quick**, such as moving many projects or tags at once.
+
+### 📱 On the phone
+
+- **Broadcast mode hides keys, passwords, emails, addresses and home folders while you stream or record**, thanks to @TheOrcDev. It turns on by itself when a screen recording or mirroring starts, and off again when it stops, on iPhone and on Android 15 or later. You can also turn it on under Settings > Privacy & Analytics. It masks what you type in the chat box too.
+- **Android shows your words while you dictate**, whichever engine your computer uses. This needs Android 13 or later. If the phone has no language pack yet, get it under Settings > Voice.
+- **The terminal on Android is readable in the light theme.** It now uses the app’s terminal colors, so text is no longer white on white.
+- **Videos on Live pages play on the phone**, also when the page came from another computer.
+- **Ask for changes… opens its reply on iPhone** from an Inbox row’s menu.
+
+### 🩹 Fixes and polish
+
+- **Coordinator answer cards name their subject and quote your question**, so a card makes sense by itself.
+- **Old crashes are no longer offered as new.** The crash window names the day it happened.
+- **Windows Setup no longer fails with “Access is denied”** when a connection to another computer outlived the app.
+- **Script extensions run on a newer JavaScript engine** that fixes security problems found in the old one.
+
 ## 14.0.0 - 2026-12-22
 
 **Ghostex 14.0.0 is out.** Connect two computers with an encrypted backup route, queue follow-ups while an agent works and ask for changes to a Live page.

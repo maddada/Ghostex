@@ -9,7 +9,6 @@ use ghostex_gx_protocol::Tri;
 use serde_json::Value;
 
 use crate::composer::host_actions::composer_host_actions;
-use crate::composer::layout::{can_collapse_composer, CollapseGate};
 use crate::composer::policy::{
     composer_placeholder, send_blocked_reason, send_refused_reason, SendGate,
     DESKTOP_COMPOSER_PLACEHOLDER, INTERRUPTED_TOAST_TEXT, INTERRUPT_CONFIRM_TEXT,
@@ -74,32 +73,6 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
     };
     into.composer_command =
         composer_native_command(state.session.agent.as_deref(), &composer.text).map(str::to_string);
-
-    // A picture a send already took is that message's now, not the chat box's (attaching.rs).
-    let box_pending = composer.pending_attachments.saturating_sub(
-        composer
-            .attachment_slots
-            .iter()
-            .filter(|slot| slot.hold.is_some())
-            .count() as u32,
-    );
-    let collapse_eligible = can_collapse_composer(&CollapseGate {
-        maximized: false,
-        note_open: composer.note.open,
-        suggestions_open: popup.is_some(),
-        has_error: crate::session::unreachable_grace::visible_operation_error(
-            state,
-            context.now_ms,
-        )
-        .is_some(),
-        attachment_count: composer.draft_attachment_count,
-        pending_attachments: box_pending,
-        queued_prompts: into.queue.prompts.len(),
-    });
-    into.composer_collapse_eligible = collapse_eligible;
-    // `publish` drops the collapse when the box is no longer eligible, so the document never
-    // claims a collapsed composer whose space is already owned by something else.
-    into.composer_collapsed = collapse_eligible && composer.collapse.collapsed;
 
     into.composer_row = crate::composer::row::document(state);
     into.composer_overflow = crate::document::ComposerOverflow {
@@ -184,7 +157,14 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
     .flatten();
 
     into.history_active = composer.history.is_active();
-    into.pending_attachments = box_pending;
+    // A picture a send already took is that message's now, not the chat box's (attaching.rs).
+    into.pending_attachments = composer.pending_attachments.saturating_sub(
+        composer
+            .attachment_slots
+            .iter()
+            .filter(|slot| slot.hold.is_some())
+            .count() as u32,
+    );
     into.incoming_draft = composer.incoming_draft.clone();
     into.saved_draft_pill = crate::extras::chat_pills::saved_draft_pill(
         composer.incoming_draft.as_ref(),
@@ -257,6 +237,7 @@ pub fn queue(state: &ChatState) -> Queue {
             // A startup send is drawn in the transcript with its own delivery status, not above the
             // composer, and a row an accepted send already echoes would be drawn twice.
             prompt.get("startupSend") != Some(&Value::Bool(true))
+                && prompt.get("compactReason").is_none_or(Value::is_null)
                 && crate::transcript::page_answers::answers_page_ids(
                     prompt
                         .get("text")

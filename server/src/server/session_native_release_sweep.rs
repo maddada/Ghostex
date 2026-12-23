@@ -213,7 +213,7 @@ fn select_targets(state: &AppState) -> Vec<(String, String, bool, PickedState)> 
     // A client without a recent visibility report could be showing any chat.
     // Only Codex has the same idle threshold whether visible or hidden.
     let visibility_known =
-        crate::session_auto_sleep::sweep_allowed(state.event_hub.subscriber_count(), now_ms);
+        crate::session_auto_sleep::sweep_allowed(state.event_hub.viewer_count(), now_ms);
     let mut targets = Vec::new();
     for row in rows.iter().filter(|row| row_allows_release(row)) {
         let text = |key: &str| row.get(key).and_then(Value::as_str).map(str::to_string);
@@ -224,6 +224,7 @@ fn select_targets(state: &AppState) -> Vec<(String, String, bool, PickedState)> 
         let thread_activity = threads.get(&key);
         if thread_activity.is_some_and(|activity| activity.has_active_thread)
             || crate::coordinators::thread_owes_work(&project_id, &session_id)
+            || crate::autopilot::nudge_due(&project_id, &session_id)
             || crate::acp::channel::is_switching(&project_id, &session_id)
         {
             continue;

@@ -71,6 +71,8 @@ pub(crate) struct GxStoreHost {
     pub(crate) runtime_facts: super::runtime_facts::SidebarRuntimeFacts,
     /// The HUD's sources and its composition: the desktop's `hud/`.
     pub(crate) hud: super::hud::HudHost,
+    /// This computer's Inbox (the desktop's `gx_store/inbox/`).
+    pub(crate) inbox: super::inbox::InboxHost,
     /// The page's socket to the daemon, under the desktop's name for its client (`request_resubscribe`).
     pub(crate) client: Option<WebStoreClient>,
     pub(crate) custom_tags: super::custom_tags_sync::CustomTagsSyncHost,
@@ -393,6 +395,11 @@ impl GhostexGpuiApp {
             {
                 self.gx_store_refresh_cloud_boxes(cx);
             }
+            if let ghostex_gx_core::Effect::MachineLive { machine }
+            | ghostex_gx_core::Effect::RefetchInbox { machine } = &effect
+            {
+                self.gx_store_refresh_inbox(machine.clone(), cx);
+            }
             match effect {
                 // A box machine's snapshot is asked of its own socket (`cloud_boxes.rs`).
                 ghostex_gx_core::Effect::ResubscribePresentation { machine, .. } => {
@@ -444,6 +451,7 @@ impl GhostexGpuiApp {
             }
         }
         self.gx_store_hud_store_changed(&output.changes, cx);
+        self.gx_store_inbox_store_changed(cx);
         if !output.changes.is_empty() {
             self.gx_store.sidebar_list.note_changes(&output.changes);
             if !self.gx_store.sidebar_update_pending {

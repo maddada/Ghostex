@@ -190,9 +190,20 @@ pub(crate) async fn request(
     params: Value,
     timeout: Duration,
 ) -> Result<Value, ChannelError> {
+    request_while(project_id, session_id, kind, params, timeout, None).await
+}
+
+async fn request_while(
+    project_id: &str,
+    session_id: &str,
+    kind: &'static str,
+    params: Value,
+    timeout: Duration,
+    wanted: Option<crate::pi_chat_channel::StillWanted>,
+) -> Result<Value, ChannelError> {
     let (project, session) = (project_id.to_string(), session_id.to_string());
     tokio::task::spawn_blocking(move || {
-        crate::pi_chat_channel::request(&project, &session, kind, params, timeout)
+        crate::pi_chat_channel::request_while(&project, &session, kind, params, timeout, wanted)
     })
     .await
     .unwrap_or(Err(ChannelError::NoAnswer))
@@ -293,6 +304,19 @@ pub(crate) async fn send(
     image_paths: &[String],
     interrupt: bool,
 ) -> Result<Value, DomainStateError> {
+    send_while(paths, target, text, image_paths, interrupt, None).await
+}
+
+/// [`send`] for a message Ghostex sends by itself: `wanted` is asked right before it goes to the
+/// agent, so a Stop pressed meanwhile keeps it from going out.
+pub(crate) async fn send_while(
+    paths: &crate::paths::GxserverPaths,
+    target: &SessionChatSendTarget,
+    text: &str,
+    image_paths: &[String],
+    interrupt: bool,
+    wanted: Option<crate::pi_chat_channel::StillWanted>,
+) -> Result<Value, DomainStateError> {
     let validated_images = super::validate_acp_image_paths(paths, image_paths)?;
     if live(&target.project_id, &target.session_id, "send").is_none() {
         return Err(DomainStateError {
@@ -307,7 +331,7 @@ pub(crate) async fn send(
         "images": validated_images,
         "interrupt": interrupt,
     });
-    // Background compaction may first move the chat onto its summary, which restarts the agent as
+    // Quick Compact may first move the chat onto its summary, which restarts the agent as
     // an interrupt can.
     let timeout = if interrupt || super::driver_claude::background_compaction_enabled() {
         Duration::from_secs(45)
@@ -317,12 +341,13 @@ pub(crate) async fn send(
     // CDXC:Notifications 2026-12-05 in agents/command_turns.rs: marked before the command goes
     // out, because its turn can end before the host's answer is read.
     let marked = crate::agents::command_turns::mark_native_send(paths, target, text, interrupt);
-    let answer = request(
+    let answer = request_while(
         &target.project_id,
         &target.session_id,
         "send",
         params,
         timeout,
+        wanted,
     )
     .await;
     let started_no_turn = match &answer {

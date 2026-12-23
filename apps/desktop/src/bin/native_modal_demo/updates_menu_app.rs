@@ -140,6 +140,15 @@ pub(crate) mod consts {
 mod indicator_animation;
 
 pub(crate) mod helpers {
+    /// The app's read also logs a slow one (helpers/clipboard_read.rs).
+    pub(crate) fn gpui_read_clipboard(
+        cx: &gpui::App,
+        _source: &'static str,
+    ) -> impl Future<Output = Option<gpui::ClipboardItem>> + 'static {
+        let read = cx.read_from_clipboard_async();
+        async move { read.await.ok().flatten() }
+    }
+
     use gpui::{FontWeight, Hsla, IntoElement, ParentElement as _, Styled as _, div, px, rgb, svg};
     use gpui_component::h_flex;
 

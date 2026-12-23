@@ -36,6 +36,9 @@ pub(crate) struct PageQuestion {
     pub(crate) multiple: bool,
     pub(crate) text: bool,
     pub(crate) choices: Vec<PageChoice>,
+    /// Questions with the same word here are answered and sent together (cards.rs); empty for a
+    /// question that stands on its own.
+    pub(crate) together: String,
 }
 
 /// The questions read from one stored page, kept while its `<id>.html` keeps the length and
@@ -46,6 +49,8 @@ struct CachedQuestions {
     /// When it was last asked for (a counter), so the least used goes first when the cache is full.
     used: u64,
     questions: Arc<Vec<PageQuestion>>,
+    /// The page's own script sends answers (`ghostex.submit`), so it asks with no question kit.
+    submits: bool,
 }
 
 #[derive(Default)]
@@ -73,6 +78,18 @@ pub(crate) fn stored_page_questions(
     gxserver_state_dir: &Path,
     id: &str,
 ) -> Option<Arc<Vec<PageQuestion>>> {
+    read_stored_page(gxserver_state_dir, id).map(|(questions, _)| questions)
+}
+
+/// Whether the stored page `id` asks something: it has questions, or a script of its own that sends
+/// answers (`ghostex.submit`), as `ghostex show` decides `awaitsSeen` (show.rs
+/// `page_question_tags`). `None` when it cannot be read.
+pub(crate) fn stored_page_asks(gxserver_state_dir: &Path, id: &str) -> Option<bool> {
+    read_stored_page(gxserver_state_dir, id)
+        .map(|(questions, submits)| submits || !questions.is_empty())
+}
+
+fn read_stored_page(gxserver_state_dir: &Path, id: &str) -> Option<(Arc<Vec<PageQuestion>>, bool)> {
     if !is_page_id(id) {
         return None;
     }
@@ -95,14 +112,20 @@ pub(crate) fn stored_page_questions(
         if let Some(entry) = cache.pages.get_mut(id) {
             if entry.len == len && entry.modified == modified {
                 entry.used = clock;
-                return Some(Arc::clone(&entry.questions));
+                return Some((Arc::clone(&entry.questions), entry.submits));
             }
         }
     }
     // Read after the stat: a file replaced in between is newer than the stamp kept with it, so the
     // next call reads it again rather than keeping an old parse.
     let bytes = fs::read(&path).ok()?;
-    let questions = Arc::new(parse_questions(&String::from_utf8_lossy(&bytes)));
+    let (questions, submits) = {
+        let html = String::from_utf8_lossy(&bytes);
+        (
+            Arc::new(parse_questions(&html)),
+            html.contains("ghostex.submit("),
+        )
+    };
     drop(bytes);
     if let Ok(mut cache) = questions_cache().lock() {
         if cache.pages.len() >= QUESTIONS_CACHE_LIMIT && !cache.pages.contains_key(id) {
@@ -123,10 +146,11 @@ pub(crate) fn stored_page_questions(
                 modified,
                 used,
                 questions: Arc::clone(&questions),
+                submits,
             },
         );
     }
-    Some(questions)
+    Some((questions, submits))
 }
 
 /// The title on a page's record ("Live page" when it has none), without reading its HTML.
@@ -210,13 +234,14 @@ pub(crate) fn questions_left_in(
         return false;
     };
     let draft = draft_kit(record);
-    questions.iter().any(
-        |question| match draft.and_then(|draft| draft.get(&question.key)) {
-            None => true,
-            Some(serde_json::Value::String(value)) => value == "skipped",
-            Some(_) => false,
-        },
-    )
+    questions.iter().any(|question| {
+        !super::cards::is_sent(record, &question.key)
+            && match draft.and_then(|draft| draft.get(&question.key)) {
+                None => true,
+                Some(serde_json::Value::String(value)) => value == "skipped",
+                Some(_) => false,
+            }
+    })
 }
 
 /// What the reader's draft holds for the page's kit (`draft.kit` on the record).
@@ -226,13 +251,20 @@ fn draft_kit(record: &serde_json::Value) -> Option<&serde_json::Value> {
 
 /// How many of the page's questions the reader's draft answers, and how many it asks:
 /// `(answered, total)`, a question counting as answered once its key in the draft has a pick or
-/// text (anything but missing or `"skipped"`, as `questions_left_in` reads it). `None` for a page
+/// text (anything but missing or `"skipped"`, as `questions_left_in` reads it) and the reader
+/// touched it: the kit saves the whole form on the first change, its suggested picks included, and
+/// lists the reader's own answers in `draft.touched` (kit/setup.js; a draft without the list, from
+/// an older page, counts every pick). `None` for a page
 /// with no questions or one gxserver does not have. A draft answered on the page but not sent
 /// yet counts; once the page is sent every question counts as answered.
 ///
 /// CDXC:Coordinators 2026-11-11 DECISION:
 /// User, of a page row in the dock: "also show (10/16 answered) or (14 questions) next to the
 /// page name to know how many i need to answer" (gx-chat-core work_cards/questions.rs `page_count`).
+///
+/// CDXC:SessionChat 2026-12-23 SEE-ALSO: only touched answers count, as in the page's own count
+/// ("1 answered · 21 suggested", Q2405, the DECISION on kit/setup.js `countText`), or the page's
+/// pill would read "22/22" beside it.
 pub(crate) fn page_question_counts(gxserver_state_dir: &Path, id: &str) -> Option<(usize, usize)> {
     let record = read_record_shared(gxserver_state_dir, id)?;
     let questions = stored_page_questions(gxserver_state_dir, id)?;
@@ -251,15 +283,21 @@ pub(crate) fn question_counts_in(
         return Some((questions.len(), questions.len()));
     }
     let draft = draft_kit(record);
+    let touched = record
+        .get("draft")
+        .and_then(|draft| draft.get("touched"))
+        .and_then(serde_json::Value::as_array);
     let answered = questions
         .iter()
-        .filter(
-            |question| match draft.and_then(|draft| draft.get(&question.key)) {
-                None => false,
-                Some(serde_json::Value::String(value)) => value != "skipped",
-                Some(_) => true,
-            },
-        )
+        .filter(|question| {
+            super::cards::is_sent(record, &question.key)
+                || touched.is_none_or(|keys| keys.iter().any(|key| key == question.key.as_str()))
+                    && match draft.and_then(|draft| draft.get(&question.key)) {
+                        None => false,
+                        Some(serde_json::Value::String(value)) => value != "skipped",
+                        Some(_) => true,
+                    }
+        })
         .count();
     Some((answered, questions.len()))
 }
@@ -374,6 +412,7 @@ fn read_questions(markup: &str) -> Vec<PageQuestion> {
             title,
             multiple: has_attribute(head, "multiple"),
             text,
+            together: decode(attribute(head, "together").unwrap_or_default().trim()),
             choices: if text {
                 Vec::new()
             } else {

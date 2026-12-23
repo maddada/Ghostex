@@ -19,6 +19,10 @@ use ghostex_gx_chat_core::session::appended_notes::{
 /// At most one drift reminder per this many of the coordinator's turns.
 pub const DRIFT_REMINDER_TURNS: u64 = 5;
 
+/// Wall-clock cooldown (30 minutes) before repeating an unchanged Work items check or leftover
+/// smoke-sessions note (CDXC:Coordinators 2026-12-23 Q1132 `dedupe-plus-backoff`).
+const CHECK_REMINDER_COOLDOWN_MS: i64 = 30 * 60 * 1_000;
+
 /// A reply shorter than this may go without its marked sections (short Inbox pointers in v2).
 const MIN_UNMARKED_REPLY_CHARS: usize = 450;
 
@@ -44,6 +48,16 @@ pub struct DriftRecord {
     problems_digest: Option<String>,
     /// The turn the last automatic work-items problem note went with.
     problems_reminded_at_turn: Option<u64>,
+    /// Epoch ms when the last automatic work-items problem note went out (30m cooldown, Q1132).
+    problems_reminded_at_ms: Option<i64>,
+    /// Digest of the last leftover smoke-session note sent (dedupe + 30m cooldown, Q1132).
+    leftovers_digest: Option<String>,
+    /// Epoch ms when the last leftover smoke-session note went out.
+    leftovers_reminded_at_ms: Option<i64>,
+    /// Set by `coordinator_compaction` when a Ghostex-initiated compaction completes so agents
+    /// without `SessionStart(compact)` hooks (such as Native Codex) receive `compaction_summary`
+    /// on the very first post-compaction turn even before the transcript marker row is flushed.
+    pending_post_compact_summary: bool,
 }
 
 impl DriftRecord {
@@ -55,6 +69,12 @@ impl DriftRecord {
             compaction: value["compaction"].as_str().map(str::to_string),
             problems_digest: value["problemsDigest"].as_str().map(str::to_string),
             problems_reminded_at_turn: value["problemsRemindedAtTurn"].as_u64(),
+            problems_reminded_at_ms: value["problemsRemindedAtMs"].as_i64(),
+            leftovers_digest: value["leftoversDigest"].as_str().map(str::to_string),
+            leftovers_reminded_at_ms: value["leftoversRemindedAtMs"].as_i64(),
+            pending_post_compact_summary: value["pendingPostCompactSummary"]
+                .as_bool()
+                .unwrap_or(false),
         }
     }
 
@@ -66,6 +86,10 @@ impl DriftRecord {
             "compaction": self.compaction,
             "problemsDigest": self.problems_digest,
             "problemsRemindedAtTurn": self.problems_reminded_at_turn,
+            "problemsRemindedAtMs": self.problems_reminded_at_ms,
+            "leftoversDigest": self.leftovers_digest,
+            "leftoversRemindedAtMs": self.leftovers_reminded_at_ms,
+            "pendingPostCompactSummary": self.pending_post_compact_summary,
         })
     }
 }
@@ -91,6 +115,24 @@ fn read_record(db: &Connection, key: &SessionKey) -> Option<DriftRecord> {
     .flatten()
     .and_then(|text| serde_json::from_str::<Value>(&text).ok())
     .map(|value| DriftRecord::from_value(&value))
+}
+
+/// Records that a Ghostex-initiated compaction just completed on `key`, ensuring the very next
+/// delivered message carries `CONTEXT_COMPACTED_NOTE` and `compaction_summary` on agents whose
+/// hooks do not inject post-compaction context (such as Native Codex, Q1115).
+pub fn mark_compaction_needs_summary(db: &Connection, key: &SessionKey) {
+    let mut record = read_record(db, key).unwrap_or_default();
+    if record.pending_post_compact_summary {
+        return;
+    }
+    record.pending_post_compact_summary = true;
+    record.problems_digest = None;
+    record.problems_reminded_at_turn = None;
+    let _ = db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+        rusqlite::params![metadata_key(key), record.to_value().to_string(), now_iso()],
+    );
 }
 
 /// Keeps what a delivered message's notes were based on, so the same reply is not judged again
@@ -1115,32 +1157,37 @@ pub fn coordinator_drift_delivery(
     let mut changed = first_look;
     let messages = transcript_tail(session).unwrap_or_default();
 
-    // Claude and Codex get their role back from their SessionStart hook (which also carries
-    // `compaction_summary`). Other agents receive both notes here; on every agent, a compaction
-    // clears the problem-digest dedupe so unresolved work-item problems resurface on the next turn.
+    // Claude gets its role back from its SessionStart hook (which also carries
+    // `compaction_summary`). Codex and other agents receive both notes here on the first message
+    // after compaction; on every agent, a compaction clears the problem-digest dedupe so
+    // unresolved work-item problems resurface on the next turn.
     let hook_hands_role_back = crate::agents::standing_role::hook_hands_role_back(session);
     let mut summary_digest: Option<String> = None;
-    if let Some(compaction) = newest_compaction(&messages) {
-        if record.compaction.as_deref() != Some(compaction.as_str()) {
-            super::compaction_policy::record_compaction_observed(
-                db,
-                key,
-                Some(compaction.as_str()),
-            );
-            if !first_look {
-                record.problems_digest = None;
-                record.problems_reminded_at_turn = None;
-                if !hook_hands_role_back {
-                    notes.push(CONTEXT_COMPACTED_NOTE.to_string());
-                    if let Some((summary, digest)) = super::work::compaction_summary(db, key) {
-                        notes.push(summary);
-                        summary_digest = digest;
-                    }
+    let newest_comp = newest_compaction(&messages);
+    let saw_new_transcript_compaction = newest_comp
+        .as_deref()
+        .is_some_and(|id| record.compaction.as_deref() != Some(id));
+    let pending_from_supervisor = record.pending_post_compact_summary;
+    if saw_new_transcript_compaction || pending_from_supervisor {
+        if saw_new_transcript_compaction {
+            super::compaction_policy::record_compaction_observed(db, key, newest_comp.as_deref());
+        }
+        if !first_look || pending_from_supervisor {
+            record.problems_digest = None;
+            record.problems_reminded_at_turn = None;
+            if !hook_hands_role_back {
+                notes.push(CONTEXT_COMPACTED_NOTE.to_string());
+                if let Some((summary, digest)) = super::work::compaction_summary(db, key) {
+                    notes.push(summary);
+                    summary_digest = digest;
                 }
             }
-            record.compaction = Some(compaction);
-            changed = true;
         }
+        if let Some(compaction) = newest_comp {
+            record.compaction = Some(compaction);
+        }
+        record.pending_post_compact_summary = false;
+        changed = true;
     }
 
     // What a compaction hands back is not a reminder; the project's Coordinator reminders switch
@@ -1248,7 +1295,7 @@ pub fn coordinator_drift_delivery(
                             );
                         } else {
                             notes.push(
-                                "Reminder: keep Coordinator v2 chat to 1-2 short lines for quick factual questions; put longer answers or steps in Inbox with `ghostex coordinator answer \"<headline>\" --detail \"<markdown>\"` or a Live page.".to_string(),
+                                "Reminder: put each answer in one place only (never repeat the same text in chat and an Inbox card). Keep quick direct Q&A in chat, or put opinions (\"what do you think?\") and longer answers or steps in Inbox with `ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\"` (one topic per card, naming the subject in the title) and only a 1-line pointer in chat.".to_string(),
                             );
                         }
                     }
@@ -1276,33 +1323,60 @@ pub fn coordinator_drift_delivery(
                     std::slice::from_ref(key),
                     since.as_deref(),
                 ) {
-                    notes.push(leftover);
+                    let now_ms = chrono::Utc::now().timestamp_millis();
+                    let same_leftovers =
+                        record.leftovers_digest.as_deref() == Some(leftover.as_str());
+                    let cooldown_elapsed = record
+                        .leftovers_reminded_at_ms
+                        .is_none_or(|at| now_ms.saturating_sub(at) >= CHECK_REMINDER_COOLDOWN_MS);
+                    if !same_leftovers || cooldown_elapsed {
+                        notes.push(leftover.clone());
+                        record.leftovers_digest = Some(leftover);
+                        record.leftovers_reminded_at_ms = Some(now_ms);
+                        changed = true;
+                    }
+                } else if record.leftovers_digest.is_some()
+                    || record.leftovers_reminded_at_ms.is_some()
+                {
+                    record.leftovers_digest = None;
+                    record.leftovers_reminded_at_ms = None;
+                    changed = true;
                 }
             }
         }
     }
 
     // Push open work-item problems automatically (work-items review Card 7), deduplicated by
-    // digest so it fires when problems change, after compaction, or once every
-    // `DRIFT_REMINDER_TURNS` turns while unresolved.
+    // normalized digest + 30-minute cooldown (Q1132) so rapid internal wakes never spam identical
+    // Work items check reminders.
+    let now_ms = chrono::Utc::now().timestamp_millis();
     if let Some(digest) = summary_digest {
         record.problems_digest = Some(digest);
         record.problems_reminded_at_turn = Some(record.turns);
+        record.problems_reminded_at_ms = Some(now_ms);
         changed = true;
     } else if let Some((digest, note)) = super::work::work_problems_note(db, key, !mid_turn) {
         let digest_changed = record.problems_digest.as_deref() != Some(digest.as_str());
-        let repeat_due = record
+        let turns_elapsed = record
             .problems_reminded_at_turn
             .is_none_or(|at| record.turns >= at + DRIFT_REMINDER_TURNS);
-        if digest_changed || repeat_due {
+        let cooldown_elapsed = record
+            .problems_reminded_at_ms
+            .is_none_or(|at| now_ms.saturating_sub(at) >= CHECK_REMINDER_COOLDOWN_MS);
+        if digest_changed || (turns_elapsed && cooldown_elapsed) {
             notes.push(note);
             record.problems_digest = Some(digest);
             record.problems_reminded_at_turn = Some(record.turns);
+            record.problems_reminded_at_ms = Some(now_ms);
             changed = true;
         }
-    } else if record.problems_digest.is_some() || record.problems_reminded_at_turn.is_some() {
+    } else if record.problems_digest.is_some()
+        || record.problems_reminded_at_turn.is_some()
+        || record.problems_reminded_at_ms.is_some()
+    {
         record.problems_digest = None;
         record.problems_reminded_at_turn = None;
+        record.problems_reminded_at_ms = None;
         changed = true;
     }
 

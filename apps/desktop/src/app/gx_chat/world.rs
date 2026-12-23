@@ -735,9 +735,6 @@ fn settings_moved(
             .branch_changed_card
             .is_some_and(|enabled| enabled != state.core.branch_changed_card_enabled)
         || settings
-            .all_orchestrator_efforts
-            .is_some_and(|enabled| enabled != state.core.all_orchestrator_efforts_enabled)
-        || settings
             .inbox_reply_in_chat
             .is_some_and(|enabled| enabled != state.core.inbox_reply_in_chat)
         || settings
@@ -772,8 +769,9 @@ fn settings_moved(
             .offer_compact_before_sending
             .is_some_and(|offer| Some(offer) != state.core.offer_compact_before_sending)
         || settings
-            .compact_chats_above
-            .is_some_and(|above| Some(above) != state.core.compact_chats_above)
+            .compact_before_sending_above
+            .as_ref()
+            .is_some_and(|above| state.core.compact_before_sending_above.as_ref() != Some(above))
         || settings
             .compact_before_sending_choice
             .as_ref()

@@ -1,0 +1,239 @@
+use super::*;
+
+const POINT: u64 = 100_000;
+
+/// A chat in the middle of a job at `used` tokens, whose Claude loaded the plugin.
+fn job(root: &Path, used: u64) -> ClaudeState {
+    let mut s = ClaudeState::new(
+        None,
+        false,
+        root.to_path_buf(),
+        Vec::new(),
+        Some("claude-opus-5-6".to_string()),
+        Some("high".to_string()),
+    );
+    let in_place = InPlace::create(root).unwrap();
+    fs::write(in_place.folder().join("loaded"), "1").unwrap();
+    s.background.in_place = Some(in_place);
+    s.child_pid = 1;
+    s.working = true;
+    s.native_session_id = Some("chat".to_string());
+    s.usage_used_tokens = Some(used);
+    s
+}
+
+/// One look by the watcher, with Claude's compaction point at [`POINT`].
+fn look(s: &mut ClaudeState) -> Option<Start> {
+    let Some(Look::Job(used)) = next_look(s) else {
+        return None;
+    };
+    start_summary(s, Look::Job(used), Some(used), Some(POINT))
+}
+
+/// What `prepare` returns: the copy Claude compacted, cut at row `r1`.
+fn copy(root: &Path, start: &Start) -> PreparedCopy {
+    let path = root.join("copy.jsonl");
+    let rows = [
+        json!({ "type": "user", "uuid": "r1" }),
+        json!({ "type": "custom-title", "customTitle": rules::COPY_TITLE }),
+        // What Claude writes in a copy of a chat with a background agent running.
+        json!({ "type": "queue-operation", "operation": "enqueue", "content": "<task-notification>\n<status>failed</status>" }),
+        json!({ "type": "queue-operation", "operation": "enqueue", "content": "/compact" }),
+        json!({ "type": "user", "uuid": "n", "message": { "content": "<task-notification>\n<status>failed</status>" } }),
+        json!({ "type": "system", "subtype": "compact_boundary", "uuid": "b" }),
+        json!({ "type": "user", "uuid": "s", "isCompactSummary": true, "message": { "content":
+            "This session is being continued from a previous conversation. Steps 1 to 6 are done." } }),
+    ];
+    let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
+    assert!(rules::is_unused_compacted_copy(&text, "r1"));
+    fs::write(&path, text).unwrap();
+    PreparedCopy {
+        source: start.source.clone(),
+        copy: "copy".to_string(),
+        cut: "r1".to_string(),
+        path,
+        model: start.model.clone(),
+        effort: start.effort.clone(),
+        after_tokens: 5_000,
+        tokens_at_cut: 65_000,
+        in_place: false,
+    }
+}
+
+fn offered(s: &ClaudeState) -> bool {
+    let folder = s.background.in_place.as_ref().unwrap().folder();
+    folder.join("ready.json").is_file()
+}
+
+/// A job whose summary is ready.
+fn ready(root: &Path) -> ClaudeState {
+    let mut s = job(root, 70_000);
+    let start = look(&mut s).expect("a summary is due");
+    let done = copy(root, &start);
+    assert!(finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_some());
+    s
+}
+
+#[test]
+fn a_job_past_the_start_size_gets_a_summary_while_it_works() {
+    let root = tempfile::tempdir().unwrap();
+    let mut s = job(root.path(), 40_000);
+    assert!(
+        look(&mut s).is_none(),
+        "too early, but the point is known now"
+    );
+    assert!(next_look(&mut s).is_none(), "nothing changed");
+    s.usage_used_tokens = Some(66_000);
+    let start = look(&mut s).expect("past 65%");
+    assert!(s.background.preparing);
+    s.usage_used_tokens = Some(72_000);
+    assert!(next_look(&mut s).is_none(), "one at a time");
+
+    let done = copy(root.path(), &start);
+    let path = done.path.clone();
+    assert!(finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_some());
+    assert!(offered(&s), "Claude finds it at its next compaction");
+    assert!(!path.exists(), "the copy is not needed any more");
+    s.usage_used_tokens = Some(80_000);
+    assert!(next_look(&mut s).is_none(), "one is waiting");
+
+    assert!(s.background.compacted(s.usage_used_tokens), "it was used");
+    assert!(!offered(&s));
+    assert!(next_look(&mut s).is_none(), "the old size says nothing now");
+    s.usage_used_tokens = Some(68_000);
+    assert!(look(&mut s).is_some(), "the job filled up again");
+}
+
+#[test]
+fn without_the_plugin_a_job_compacts_the_usual_way() {
+    let root = tempfile::tempdir().unwrap();
+    let mut s = job(root.path(), 90_000);
+    s.background.starting(false);
+    assert!(next_look(&mut s).is_none(), "this Claude did not load it");
+    s.background.in_place = None;
+    assert!(next_look(&mut s).is_none());
+    // Between replies the older way stays: the copy is kept for the restart.
+    s.working = false;
+    s.completed_turns = 1;
+    assert_eq!(next_look(&mut s), Some(Look::Reply));
+    let start = start_summary(&mut s, Look::Reply, Some(90_000), Some(POINT)).unwrap();
+    let done = copy(root.path(), &start);
+    finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO);
+    let waiting = s.background.ready.as_ref().unwrap();
+    assert!(!waiting.in_place && waiting.path.exists());
+}
+
+#[test]
+fn claude_compacting_first_drops_the_summary_being_written() {
+    let root = tempfile::tempdir().unwrap();
+    let mut s = job(root.path(), 90_000);
+    let start = look(&mut s).unwrap();
+    assert!(
+        !s.background.compacted(s.usage_used_tokens),
+        "none was ready"
+    );
+    let done = copy(root.path(), &start);
+    let path = done.path.clone();
+    assert!(finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
+    assert!(!offered(&s) && !path.exists() && !s.background.preparing);
+
+    // Ready while Claude is still at it: too late as well.
+    s.usage_used_tokens = Some(80_000);
+    let start = look(&mut s).unwrap();
+    s.compacting = true;
+    let done = copy(root.path(), &start);
+    assert!(finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
+    assert!(!offered(&s));
+}
+
+#[test]
+fn a_failed_summary_is_tried_again_only_after_the_job_grew() {
+    let root = tempfile::tempdir().unwrap();
+    let mut s = job(root.path(), 66_000);
+    let start = look(&mut s).unwrap();
+    let line = finish_summary(&mut s, &start, Err("no answer".to_string()), Duration::ZERO);
+    assert_eq!(line.as_deref(), Some("Quick Compact skipped: no answer"));
+    s.usage_used_tokens = Some(70_000);
+    assert!(next_look(&mut s).is_none());
+    s.usage_used_tokens = Some(77_000);
+    assert!(look(&mut s).is_some());
+}
+
+#[test]
+fn stop_keeps_the_summary_and_a_restart_or_rewind_is_safe() {
+    let root = tempfile::tempdir().unwrap();
+    // Stop: the reply ends, the conversation is the same.
+    let mut s = ready(root.path());
+    s.working = false;
+    s.last_turn_interrupted = true;
+    assert!(drop_left_behind(&mut s) && offered(&s));
+    // Claude crashed and is resumed on the same conversation: still good, once it loads the plugin.
+    s.background.starting(false);
+    assert!(offered(&s) && !s.background.in_place_loaded());
+    // A rewind goes to before what the summary covers.
+    s.background.starting(true);
+    assert!(!offered(&s) && s.background.ready.is_none());
+}
+
+#[test]
+fn another_model_or_effort_drops_the_summary() {
+    let root = tempfile::tempdir().unwrap();
+    let mut s = ready(root.path());
+    s.current_effort = Some("low".to_string());
+    assert!(!drop_left_behind(&mut s));
+    assert!(!offered(&s));
+    let mut s = job(root.path(), 70_000);
+    let start = look(&mut s).unwrap();
+    s.current_model = Some("claude-sonnet-5-6".to_string());
+    let done = copy(root.path(), &start);
+    assert!(finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
+    assert!(!offered(&s));
+}
+
+#[test]
+fn a_running_background_command_is_named_in_the_summary() {
+    let root = tempfile::tempdir().unwrap();
+    let mut s = job(root.path(), 70_000);
+    s.background.running_tasks = 1;
+    let start = look(&mut s).unwrap();
+    let done = copy(root.path(), &start);
+    finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO);
+    let folder = s.background.in_place.as_ref().unwrap().folder();
+    let handed = fs::read_to_string(folder.join("ready.json")).unwrap();
+    assert!(handed.contains("were not stopped by it"));
+
+    // Without the plugin the copy would tell the chat that the command was lost.
+    let mut s = job(root.path(), 70_000);
+    let start = look(&mut s).unwrap();
+    s.background.in_place = None;
+    s.background.running_tasks = 1;
+    let done = copy(root.path(), &start);
+    let path = done.path.clone();
+    assert!(finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
+    assert!(!path.exists());
+}
+
+#[test]
+fn someone_elses_message_in_the_copy_is_never_taken_over() {
+    let root = tempfile::tempdir().unwrap();
+    let mut s = job(root.path(), 70_000);
+    let start = look(&mut s).unwrap();
+    let done = copy(root.path(), &start);
+    let text = fs::read_to_string(&done.path).unwrap();
+    let queued = json!({ "type": "queue-operation", "operation": "enqueue", "content": "hello" });
+    assert!(!rules::is_unused_compacted_copy(
+        &format!("{text}{queued}\n"),
+        "r1"
+    ));
+}
+
+#[test]
+fn an_open_question_or_a_running_compaction_starts_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let mut s = job(root.path(), 70_000);
+    s.compacting = true;
+    assert!(next_look(&mut s).is_none());
+    s.compacting = false;
+    s.child_pid = 0;
+    assert!(next_look(&mut s).is_none(), "Claude is not running");
+}

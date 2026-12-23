@@ -1,5 +1,6 @@
-use super::super::super::state::NativeChatView;
+use super::super::super::{mode_section::mode_view, state::NativeChatView};
 use super::super::window::{ChatOptionMenu, ChatOptionMenuPanel};
+use super::mode_row::{mode_row_height, mode_row_lines};
 use super::style::{
     BAR_HEIGHT, BUTTON_GAP, CARD_WIDTH, ERROR_HEIGHT, HINTS_HEIGHT, LIST_HEIGHT, SEARCH_HEIGHT,
     TRAIT_ROW_HEIGHT, button_lines,
@@ -14,13 +15,15 @@ use serde_json::{Value, json};
 /// CDXC:SessionChat 2026-09-21 SEE-ALSO:
 /// What the picker shows (tabs, row order, search ranking, favorites, the footer rows and the pill's label) is decided in the core (packages/gx-chat-core/src/menus/picker/model_menu.rs) and projected as the snapshot's `modelMenu`; the core answers `modelMenuView`, `modelMenuPick`, `modelMenuTrait` and `modelMenuFavorite`. This side owns only the cursor and the open side list.
 pub(in crate::app::native_chat::option_menu) struct ModelMenuState {
-    /// The snapshot's `modelMenu` this panel last drew.
+    /// The snapshot's `modelMenu` this panel last drew, with the chat's `mode` in it (`menu_view`).
     pub(super) view: Value,
-    /// Model rows first, then the footer buttons, as one cursor the arrows walk straight through.
+    /// Model rows first, then the Legacy models row, the Mode row and the footer buttons, as one cursor the arrows walk straight through.
     pub(super) active: usize,
     pub(super) flyout: Option<usize>,
     /// Actual button positions after the model list shrinks or scrolls.
     pub(super) button_tops: std::rc::Rc<std::cell::RefCell<Vec<Pixels>>>,
+    /// The Mode row's, likewise.
+    pub(super) mode_top: std::rc::Rc<std::cell::Cell<Pixels>>,
     pub(super) scroll: UniformListScrollHandle,
     /// The tab row, which scrolls sideways when the agents do not fit.
     pub(super) tab_scroll: gpui::ScrollHandle,
@@ -37,11 +40,21 @@ pub(in crate::app::native_chat::option_menu) struct ModelMenuState {
     _search_subscription: Subscription,
 }
 
+/// The core's `modelMenu` with the chat's mode (`mode_section::mode_view`) under `mode`, so the
+/// open pop-up follows a mode the agent changes itself.
+fn menu_view(snapshot: &Value) -> Value {
+    let mut view = snapshot["modelMenu"].clone();
+    if view.is_object() {
+        view["mode"] = mode_view(snapshot);
+    }
+    view
+}
+
 fn live_view(menu: &Entity<ChatOptionMenu>, cx: &gpui::App) -> Value {
     menu.read(cx)
         .chat
         .upgrade()
-        .map(|chat| chat.read(cx).snapshot["modelMenu"].clone())
+        .map(|chat| menu_view(&chat.read(cx).snapshot))
         .unwrap_or(Value::Null)
 }
 
@@ -52,13 +65,21 @@ fn shape(view: &Value) -> Value {
         "lines": button_lines(view["traits"].as_array().map_or(0, Vec::len)).0,
         "error": view["error"].is_string(),
         "search": view["searchEnabled"] == true,
+        "mode": mode_row_lines(view),
     })
 }
 
 /// Where the footer buttons start in the cursor's one run of positions (models, the Legacy models
-/// row when the tab has one, then the buttons).
+/// row when the tab has one, the Mode row when the agent has modes, then the buttons).
 pub(super) fn footer_start(view: &Value) -> usize {
-    view["rows"].as_array().map_or(0, Vec::len) + usize::from(view["legacy"].is_object())
+    view["rows"].as_array().map_or(0, Vec::len)
+        + usize::from(view["legacy"].is_object())
+        + usize::from(view["mode"].is_object())
+}
+
+/// The cursor position of the Mode row, the last one before the buttons.
+fn mode_stop(view: &Value) -> Option<usize> {
+    view["mode"].is_object().then(|| footer_start(view) - 1)
 }
 
 /// Where the open Legacy models list starts in `rows` (the core marks its models `legacy`), which
@@ -90,7 +111,7 @@ pub(super) fn list_item(view: &Value, stop: usize) -> Option<usize> {
 }
 
 /// The cursor positions above the footer in the order they are drawn: the current models, the
-/// Legacy models row (cursor position `rows.len()`), then its models once it is open. Up and Down
+/// Legacy models row (cursor position `rows.len()`), its models once it is open, then Mode. Up and Down
 /// walk this order, so the keyboard follows what is on screen.
 pub(super) fn drawn_stops(view: &Value) -> Vec<usize> {
     let rows = view["rows"].as_array().map_or(0, Vec::len);
@@ -100,6 +121,7 @@ pub(super) fn drawn_stops(view: &Value) -> Vec<usize> {
         stops.push(rows);
     }
     stops.extend(split..rows);
+    stops.extend(mode_stop(view));
     stops
 }
 
@@ -108,6 +130,27 @@ fn selected_row(view: &Value) -> usize {
         .as_array()
         .and_then(|rows| rows.iter().position(|row| row["selected"] == true))
         .unwrap_or(0)
+}
+
+/// The cursor position a reopened card takes over from the one it replaces (`cursor` on its row).
+fn kept_stop(view: &Value, cursor: &Value) -> Option<usize> {
+    if cursor["mode"] == true {
+        return mode_stop(view);
+    }
+    let rows = view["rows"].as_array().map_or(0, Vec::len);
+    if cursor["fold"] == true {
+        return view["legacy"].is_object().then_some(rows);
+    }
+    if let Some(button) = cursor["button"].as_u64() {
+        let button = button as usize;
+        let buttons = view["traits"].as_array().map_or(0, Vec::len);
+        return (button < buttons).then(|| footer_start(view) + button);
+    }
+    let key = cursor["row"].as_str()?;
+    view["rows"]
+        .as_array()?
+        .iter()
+        .position(|row| row["key"].as_str() == Some(key))
 }
 
 /// The card's height without the 14px of padding and border `open_panel_at` adds for a row menu.
@@ -128,7 +171,8 @@ pub(in crate::app::native_chat::option_menu) fn menu_height(marker: &Value) -> f
     } else {
         0.0
     };
-    2.0 + BAR_HEIGHT + search + error + LIST_HEIGHT + tray + HINTS_HEIGHT - 14.0
+    let mode = mode_row_height(marker["mode"].as_u64().unwrap_or(0));
+    2.0 + BAR_HEIGHT + search + error + LIST_HEIGHT + mode + tray + HINTS_HEIGHT - 14.0
 }
 
 impl ModelMenuState {
@@ -167,19 +211,26 @@ impl ModelMenuState {
         if view["searchEnabled"] == true {
             search.read(cx).focus_handle(cx).focus(window, cx);
         }
-        Some(Self {
-            active: selected_row(&view),
+        let cursor = &rows[0]["modelMenu"]["cursor"];
+        let kept = kept_stop(&view, cursor);
+        let state = Self {
+            active: kept.unwrap_or_else(|| selected_row(&view)),
             view,
             flyout: None,
             button_tops: Default::default(),
+            mode_top: Default::default(),
             scroll: UniformListScrollHandle::new(),
             tab_scroll: gpui::ScrollHandle::new(),
             tab_in_view: None,
-            last_row: None,
+            last_row: cursor["lastRow"].as_str().map(str::to_owned),
             shake_at: None,
             search,
             _search_subscription: search_subscription,
-        })
+        };
+        if let Some(stop) = kept {
+            state.scroll_to_stop(stop, ScrollStrategy::Nearest);
+        }
+        Some(state)
     }
 
     pub(super) fn rows(&self) -> &[Value] {
@@ -205,7 +256,12 @@ impl ModelMenuState {
         self.has_fold().then(|| self.rows().len())
     }
 
-    /// The cursor position of the first footer button: the models, then the fold's one stop.
+    /// The cursor position of the Mode row, when the agent has modes.
+    pub(super) fn mode_stop(&self) -> Option<usize> {
+        mode_stop(&self.view)
+    }
+
+    /// The cursor position of the first footer button: the models, the fold's one stop, Mode's.
     pub(super) fn footer_start(&self) -> usize {
         footer_start(&self.view)
     }
@@ -326,16 +382,19 @@ fn reasoning_for(setting: &Value, row: Option<&Value>, effort: Option<&str>) -> 
     setting["choices"] = efforts
         .iter()
         .map(|entry| {
-            json!({
-                "value": entry["value"],
-                "label": entry["label"],
-                "selected": entry["value"] == effort,
-                "isDefault": false,
-            })
+            // The level's own words (badge, info, description, setApart) come along.
+            let mut choice = entry.clone();
+            choice["selected"] = (entry["value"] == effort).into();
+            choice["isDefault"] = false.into();
+            choice
         })
         .collect();
     if let Some(object) = setting.as_object_mut() {
         object.remove("toggle");
+        object.remove("intro");
+    }
+    if row["effortIntro"].is_string() {
+        setting["intro"] = row["effortIntro"].clone();
     }
     setting["browse"] = row["key"].clone();
     setting["browseCurrent"] = selected.into();
@@ -373,12 +432,20 @@ pub(super) fn step_effort(row: &Value, current: &str, forward: bool) -> Option<S
     let efforts = row["efforts"]
         .as_array()
         .filter(|efforts| !efforts.is_empty())?;
-    let value = |index: usize| efforts.get(index)?["value"].as_str().map(str::to_owned);
-    match efforts.iter().position(|entry| entry["value"] == current) {
-        None => value(if forward { 0 } else { efforts.len() - 1 }),
-        Some(index) if forward => value(index + 1),
-        Some(index) => index.checked_sub(1).and_then(value),
-    }
+    let position = efforts.iter().position(|entry| entry["value"] == current);
+    // Levels this chat can't use are passed over.
+    let usable = |entry: &&Value| !entry["unavailable"].is_string();
+    let next = if forward {
+        efforts[position.map_or(0, |index| index + 1)..]
+            .iter()
+            .find(usable)
+    } else {
+        efforts[..position.unwrap_or(efforts.len())]
+            .iter()
+            .rev()
+            .find(usable)
+    };
+    next?["value"].as_str().map(str::to_owned)
 }
 
 impl ChatOptionMenuPanel {
@@ -419,8 +486,23 @@ impl ChatOptionMenuPanel {
             || marker["lines"] != current["lines"]
             || marker["error"] != current["error"]
             || marker["search"] != current["search"]
+            || marker["mode"] != current["mode"]
         {
             marker["reopen"] = true.into();
+            // The card made again for the Mode row's note keeps its cursor (`kept_stop`).
+            if !buttons_changed && next["tab"] == state.view["tab"] {
+                let stop = if state.mode_stop() == Some(state.active) {
+                    json!({"mode": true})
+                } else if state.fold_stop() == Some(state.active) {
+                    json!({"fold": true})
+                } else if let Some(row) = state.rows().get(state.active) {
+                    json!({"row": row["key"]})
+                } else {
+                    json!({"button": state.active.saturating_sub(state.footer_start())})
+                };
+                marker["cursor"] = stop;
+                marker["cursor"]["lastRow"] = json!(state.last_row);
+            }
             let depth = self.depth;
             self.menu.update(cx, |menu, cx| {
                 menu.reopen(depth, vec![json!({"modelMenu":marker})], cx)
@@ -428,8 +510,12 @@ impl ChatOptionMenuPanel {
             return;
         }
         let moved = next["tab"] != state.view["tab"];
-        let (old_fold, old_footer, was_open) =
-            (state.fold_stop(), state.footer_start(), state.fold_open());
+        let (old_fold, old_mode, old_footer, was_open) = (
+            state.fold_stop(),
+            state.mode_stop(),
+            state.footer_start(),
+            state.fold_open(),
+        );
         state.view = next;
         if moved {
             state.active = selected_row(&state.view);
@@ -440,6 +526,8 @@ impl ChatOptionMenuPanel {
             let new_footer = state.footer_start();
             if old_fold == Some(state.active) {
                 state.active = state.fold_stop().unwrap_or(state.active);
+            } else if old_mode == Some(state.active) {
+                state.active = state.mode_stop().unwrap_or(state.active);
             } else if state.active >= old_footer {
                 state.active = new_footer + (state.active - old_footer);
             } else if state.active >= state.rows().len() {
@@ -580,7 +668,7 @@ impl NativeChatView {
         super::keys::register(cx);
         // Every visit starts on the session's own agent with an empty search.
         self.invoke(json!({"type":"modelMenuView","tab":null,"query":""}), cx);
-        let marker = shape(&self.snapshot["modelMenu"]);
+        let marker = shape(&menu_view(&self.snapshot));
         self.menu_side = Some(super::super::MenuSide::Left);
         self.show_chat_menu(
             vec![json!({"modelMenu":marker})],
@@ -631,6 +719,15 @@ mod tests {
         assert_eq!(list_item(&view, 3), Some(3));
         assert_eq!(list_item(&view, 5), Some(4));
         assert_eq!(list_item(&view, 4), Some(5));
+        assert_eq!(list_item(&view, 6), None);
+    }
+
+    #[test]
+    fn mode_is_the_last_stop_before_the_buttons() {
+        let mut view = claude_tab(true);
+        view["mode"] = json!({"label":"Auto","rows":[{"id":"mode-heading"}]});
+        assert_eq!(drawn_stops(&view), vec![0, 1, 2, 3, 5, 4, 6]);
+        assert_eq!(footer_start(&view), 7);
         assert_eq!(list_item(&view, 6), None);
     }
 

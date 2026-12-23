@@ -22,12 +22,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod mesh;
+
 const DNS: &str = "pair.ghostex.invalid";
 const LIMIT: usize = 16 * 1024 * 1024;
 const HELLO: &[u8; 6] = b"GXPR1\0";
 const HUB_REVOKE_DOMAIN: &[u8] = b"GXPR1-HUB-REVOKE\0";
 const TIMEOUT: Duration = Duration::from_secs(65);
 const PREAUTH_DEADLINE: Duration = Duration::from_secs(2);
+/// All of a mesh message, and all of its answer. A trickle doesn't extend either.
+const MESH_DEADLINE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 12 });
 const HUB_POLL: Duration = Duration::from_millis(50);
 
 const HOP_DIRECT: u8 = 0;
@@ -38,12 +42,15 @@ const HOP_HUB_REVOKE: u8 = 3;
 const MODE_CALL: u8 = 1;
 const MODE_REVOKE_PAIR: u8 = 2;
 const MODE_REVOKE_BACKUP: u8 = 3;
+const MODE_MESH: u8 = 4;
 
 const MAX_ACTIVE_TOTAL: usize = 24;
 const MAX_ACTIVE_PER_PAIR: usize = 8;
 // Reserve half a pair's capacity for the opposite address. This cap also
 // applies across all pairs, so one endpoint cannot fill the entire relay.
 const MAX_RELAYS_PER_SOURCE: usize = MAX_ACTIVE_PER_PAIR / 2;
+/// Direct connections of one computer. Its half of the slots stays free for the others.
+const MAX_ACTIVE_PER_SOURCE: usize = MAX_ACTIVE_TOTAL / 2;
 const MAX_PREAUTH_PER_IP: usize = 8;
 const MAX_PREAUTH_TOTAL: usize = 64;
 
@@ -390,6 +397,28 @@ pub fn exchange(
     Ok((route, read_frame(&mut tls)?))
 }
 
+/// Trades mesh lists over the link of two computers. It works while Agent access is off, so a
+/// removal or an off switch always gets through, and it never starts or messages an agent.
+pub fn exchange_mesh(
+    pair: &Pair,
+    me: &Identity,
+    message: &[u8],
+    backup: bool,
+) -> Result<(Route, Vec<u8>)> {
+    let (route, mut tls) = open_tls(pair, me, backup)?;
+    let StreamOwned { conn, sock } = &mut tls;
+    let mut socket = Handshake {
+        socket: sock,
+        deadline: Instant::now() + MESH_DEADLINE,
+    };
+    let mut tls = rustls::Stream::new(conn, &mut socket);
+    tls.write_all(&[MODE_MESH])?;
+    frame(&mut tls, message)?;
+    // The other side has its own deadlines for reading, checking and answering.
+    tls.sock.deadline = Instant::now() + 2 * MESH_DEADLINE;
+    Ok((route, read_frame(&mut tls)?))
+}
+
 /// Sends an authenticated pair or backup revocation to the paired endpoint
 /// (direct first, then backup if allowed). Works even while Agent access is off.
 pub fn revoke(pair: &Pair, me: &Identity, kind: RevokeKind, backup: bool) -> Result<Route> {
@@ -439,6 +468,9 @@ pub trait Handler: Send + Sync + 'static {
     fn revoke(&self, _id: &[u8; 32], _sender: &str, _kind: RevokeKind) -> Result<()> {
         Ok(())
     }
+    fn mesh(&self, _id: &[u8; 32], _sender: &str, _message: Vec<u8>) -> Result<Vec<u8>> {
+        bail!("This link isn't part of a mesh.")
+    }
     fn accepts_source(&self, _source: IpAddr) -> bool {
         true
     }
@@ -455,6 +487,24 @@ struct ActiveCounts {
     total: usize,
     by_pair: HashMap<[u8; 32], usize>,
     relays: HashMap<IpAddr, usize>,
+    direct: HashMap<IpAddr, usize>,
+}
+
+/// Where an active connection came from: another endpoint that wants it relayed, or the peer
+/// (or its hub) itself.
+#[derive(Clone, Copy)]
+enum Source {
+    Relay(IpAddr),
+    Endpoint(IpAddr),
+}
+
+impl ActiveCounts {
+    fn of(&mut self, source: Source) -> (&mut HashMap<IpAddr, usize>, IpAddr, usize) {
+        match source {
+            Source::Relay(ip) => (&mut self.relays, ip, MAX_RELAYS_PER_SOURCE),
+            Source::Endpoint(ip) => (&mut self.direct, ip, MAX_ACTIVE_PER_SOURCE),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -542,30 +592,25 @@ impl Limiter {
         }
     }
 
-    fn acquire_active(
-        self: &Arc<Self>,
-        id: [u8; 32],
-        relay: Option<IpAddr>,
-    ) -> Option<ActiveGuard> {
+    fn acquire_active(self: &Arc<Self>, id: [u8; 32], source: Source) -> Option<ActiveGuard> {
         let mut counts = self.active.lock().unwrap_or_else(|e| e.into_inner());
         if counts.total >= MAX_ACTIVE_TOTAL
             || counts.by_pair.get(&id).copied().unwrap_or(0) >= MAX_ACTIVE_PER_PAIR
         {
             return None;
         }
-        if let Some(source) = relay {
-            let slots = counts.relays.entry(source).or_default();
-            if *slots >= MAX_RELAYS_PER_SOURCE {
-                return None;
-            }
-            *slots += 1;
+        let (taken, ip, most) = counts.of(source);
+        let slots = taken.entry(ip).or_default();
+        if *slots >= most {
+            return None;
         }
+        *slots += 1;
         counts.total += 1;
         *counts.by_pair.entry(id).or_default() += 1;
         Some(ActiveGuard {
             limiter: self.clone(),
             id,
-            relay,
+            source,
         })
     }
 }
@@ -595,7 +640,7 @@ impl Drop for PreauthGuard {
 struct ActiveGuard {
     limiter: Arc<Limiter>,
     id: [u8; 32],
-    relay: Option<IpAddr>,
+    source: Source,
 }
 
 impl Drop for ActiveGuard {
@@ -612,12 +657,11 @@ impl Drop for ActiveGuard {
                 counts.by_pair.remove(&self.id);
             }
         }
-        if let Some(source) = self.relay {
-            if let Some(n) = counts.relays.get_mut(&source) {
-                *n -= 1;
-                if *n == 0 {
-                    counts.relays.remove(&source);
-                }
+        let (taken, ip, _) = counts.of(self.source);
+        if let Some(n) = taken.get_mut(&ip) {
+            *n -= 1;
+            if *n == 0 {
+                taken.remove(&ip);
             }
         }
     }
@@ -769,9 +813,9 @@ fn serve(
         return Ok(());
     }
 
-    let promote = |mut preauth: PreauthGuard, relay| -> Result<ActiveGuard> {
+    let promote = |mut preauth: PreauthGuard, source| -> Result<ActiveGuard> {
         let active = limiter
-            .acquire_active(id, relay)
+            .acquire_active(id, source)
             .context("Too many concurrent pair connections.")?;
         preauth.release();
         Ok(active)
@@ -780,7 +824,7 @@ fn serve(
         Permit::Hub => {
             // The relay cannot see the end-to-end TLS handshake. Bound its
             // forwarding work separately from each endpoint's authenticated calls.
-            let _active = promote(preauth, Some(source))?;
+            let _active = promote(preauth, Source::Relay(source))?;
             let _sock_guard = connections.register(id, &socket);
             let mut target = connect(pair.ends[1 - from].address, &pair, from, HOP_FROM_HUB)?;
             let _target_guard = connections.register(id, &target);
@@ -834,7 +878,7 @@ fn serve(
             }
             pin(tls.conn.peer_certificates(), peer)?;
             ensure!(Instant::now() < deadline, "Pair handshake timed out.");
-            let _active = promote(preauth, None)?;
+            let _active = promote(preauth, Source::Endpoint(peer.address.ip()))?;
             tls.sock.set_read_timeout(Some(Duration::from_secs(5)))?;
             tls.sock.set_write_timeout(Some(Duration::from_secs(5)))?;
             let mut mode = [0u8; 1];
@@ -851,6 +895,19 @@ fn serve(
                     handler.revoke(&id, &peer.server_id, RevokeKind::Backup)?;
                     tls.write_all(&[1])?;
                     tls.flush()?;
+                    return Ok(());
+                }
+                MODE_MESH => {
+                    let StreamOwned { conn, sock } = &mut tls;
+                    let mut socket = Handshake {
+                        socket: sock,
+                        deadline: Instant::now() + MESH_DEADLINE,
+                    };
+                    let mut tls = rustls::Stream::new(conn, &mut socket);
+                    let message = read_frame(&mut tls)?;
+                    let reply = handler.mesh(&id, &peer.server_id, message)?;
+                    tls.sock.deadline = Instant::now() + MESH_DEADLINE;
+                    frame(&mut tls, &reply)?;
                     return Ok(());
                 }
                 MODE_CALL => {}
@@ -1049,8 +1106,9 @@ mod tests {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(120));
             *hub_rm.pair.lock().unwrap() = None;
-            hub_c_rm.close_pair(&id);
+            // Set before the close: the exchange can return as soon as it happens.
             rm_flag.store(true, Ordering::SeqCst);
+            hub_c_rm.close_pair(&id);
         });
         let result = exchange(&pair_client, &a, b"hello-after-remove", true);
         assert!(removed.load(Ordering::SeqCst));
@@ -1103,21 +1161,36 @@ mod tests {
     #[test]
     fn p3_relay_cap_spans_pairs_and_releases_on_drop() {
         let limiter = Arc::new(Limiter::default());
-        let a = Some("100.70.0.1".parse().unwrap());
-        let b = Some("100.70.0.2".parse().unwrap());
+        let a = Source::Relay("100.70.0.1".parse().unwrap());
+        let b = Source::Relay("100.70.0.2".parse().unwrap());
         let mut held: Vec<_> = (0..MAX_RELAYS_PER_SOURCE)
             .map(|_| limiter.acquire_active([1; 32], a).unwrap())
             .collect();
         assert!(limiter.acquire_active([1; 32], a).is_none());
         assert!(limiter.acquire_active([2; 32], a).is_none());
         assert!(limiter.acquire_active([1; 32], b).is_some());
-        assert!(limiter.acquire_active([1; 32], None).is_some());
+        assert!(limiter
+            .acquire_active([1; 32], Source::Endpoint([9, 9, 9, 9].into()))
+            .is_some());
         held.pop();
         assert!(limiter.acquire_active([2; 32], a).is_some());
         drop(held);
         let counts = limiter.active.lock().unwrap();
         assert_eq!(counts.total, 0);
         assert!(counts.relays.is_empty() && counts.by_pair.is_empty());
+    }
+
+    #[test]
+    fn one_computer_cannot_take_every_slot_over_many_links() {
+        let limiter = Arc::new(Limiter::default());
+        let from = |n: u8| Source::Endpoint([100, 70, 0, n].into());
+        let held: Vec<_> = (0..MAX_ACTIVE_TOTAL as u8)
+            .filter_map(|n| limiter.acquire_active([n; 32], from(1)))
+            .collect();
+        assert_eq!(held.len(), MAX_ACTIVE_PER_SOURCE);
+        assert!(limiter.acquire_active([99; 32], from(2)).is_some());
+        drop(held);
+        assert!(limiter.active.lock().unwrap().direct.is_empty());
     }
 
     #[test]

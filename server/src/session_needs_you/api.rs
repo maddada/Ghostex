@@ -264,7 +264,7 @@ pub(crate) fn hold_tags(
 /// Who may keep a session's to-dos: the session's own agent, or the CLI in the user's own terminal
 /// (the token file, the desktop's owner session) naming it with `--session`. Any other session,
 /// a connected computer, a phone, a guest or an extension may not.
-fn require_writer(
+pub(crate) fn require_writer(
     caller: &Principal,
     project_id: &str,
     session_id: &str,
@@ -330,18 +330,26 @@ fn item_json(item: &store::NeedsYouItem) -> Value {
     if store::is_reminder(item) {
         value["reminder"] = json!(true);
     }
+    if let Some(window) = item
+        .screen_target
+        .as_ref()
+        .and_then(super::window::item_window_json)
+    {
+        value["window"] = window;
+    }
     value
 }
 
 /// `/api/sessionNeedsYou {projectId, sessionId, op}`: `add` (`title`, `detail`, `command`,
-/// `answers`), `list` (`all` for the settled ones too), `done` or `drop` (`tag`). Returns the
-/// answer and whether the session's to-dos changed.
-pub(crate) fn handle_needs_you_request(
+/// `answers`, optional server-verified `--window`), `list` (`all` for the settled ones too),
+/// `done` or `drop` (`tag`).
+pub(crate) fn handle_needs_you_request_with_window(
     state: &AppState,
     caller: &Principal,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
+    resolved_window: Option<crate::notification_feed::screen_target::ScreenTarget>,
 ) -> Result<Value, DomainStateError> {
     let (project_id, session_id) = (text(params, "projectId"), text(params, "sessionId"));
     if project_id.is_empty() || session_id.is_empty() {
@@ -376,11 +384,13 @@ pub(crate) fn handle_needs_you_request(
                     .collect(),
                 free_text: params.get("freeText").and_then(Value::as_bool) == Some(true),
                 holds: params.get("holds").and_then(Value::as_bool) == Some(true),
+                screen_target: resolved_window,
             }
             .checked()?;
             if let Some(thread) = thread {
                 // Its tag follows every question the coordinator's chat asked up to now.
                 let coordinator = thread.coordinator_key();
+                let waiting_window = new.screen_target.clone();
                 crate::session_chat_open_questions::read_up_to_date(
                     state,
                     db,
@@ -388,7 +398,17 @@ pub(crate) fn handle_needs_you_request(
                     &coordinator.0,
                     &coordinator.1,
                 );
-                let added = super::thread::add_for_thread(db, repository, &thread, new)?;
+                let holds = new.holds;
+                let ask_title = new.title.clone();
+                let mut added = super::thread::add_for_thread(db, repository, &thread, new)?;
+                if let Some(window) = waiting_window
+                    .as_ref()
+                    .and_then(super::window::item_window_json)
+                {
+                    added["window"] = window;
+                    crate::notification_feed::broadcast_notification_feed_changed(state);
+                }
+                let tag = added["tag"].as_str().unwrap_or_default();
                 for (project_id, session_id) in
                     crate::coordinators::refresh_coordinator_panels(db, repository)
                 {
@@ -400,6 +420,16 @@ pub(crate) fn handle_needs_you_request(
                     repository,
                     &coordinator.0,
                     &coordinator.1,
+                );
+                crate::notification_feed::notify_coordinator_worker_ask(
+                    state,
+                    db,
+                    repository,
+                    &coordinator,
+                    &key,
+                    tag,
+                    &[ask_title],
+                    holds,
                 );
                 return Ok(added);
             }
@@ -436,10 +466,40 @@ pub(crate) fn handle_needs_you_request(
             let mut record = NeedsYouRecord::of(&session);
             let floor = tag_floor(db, &owner_pid, &owner_sid);
             let item = store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
+            let is_working = session
+                .pointer("/runtimeSettings/agentActivity/activity")
+                .and_then(Value::as_str)
+                == Some("working");
+            let waiting_window = item.screen_target.clone();
+            let raise_now = waiting_window.is_some() && !is_working;
+            // With an unread notification nothing is raised now, so the turn's end still may.
+            let unread =
+                crate::notification_feed::store::latest_unread_notification_id(db, &owner_sid)
+                    .ok()
+                    .flatten()
+                    .is_some();
+            if raise_now && !unread {
+                if let Some(open) = record.open.iter_mut().find(|o| o.tag == item.tag) {
+                    open.notified = true;
+                }
+            }
             store::write(db, &owner_pid, &owner_sid, &record)?;
-            changed(state, db, repository, &owner_pid, &owner_sid, &record);
-            if let Some(target) = automation_target {
-                Ok(json!({
+            let sync = changed_with_sync(state, db, repository, &owner_pid, &owner_sid, &record);
+            if raise_now && !sync.has_unread_notification {
+                drop(_lock);
+                super::window::maybe_notify_waiting_after_add(
+                    state,
+                    db,
+                    repository,
+                    &owner_pid,
+                    &owner_sid,
+                    &item.title,
+                    sync,
+                    raise_now,
+                );
+            }
+            let mut reply = if let Some(target) = automation_target {
+                json!({
                     "tag": item.tag,
                     "title": item.title,
                     "coordinator": false,
@@ -447,10 +507,17 @@ pub(crate) fn handle_needs_you_request(
                         "projectId": target.project_id,
                         "sessionId": target.session_id,
                     },
-                }))
+                })
             } else {
-                Ok(json!({ "tag": item.tag, "title": item.title, "coordinator": false }))
+                json!({ "tag": item.tag, "title": item.title, "coordinator": false })
+            };
+            if let Some(window) = waiting_window
+                .as_ref()
+                .and_then(super::window::item_window_json)
+            {
+                reply["window"] = window;
             }
+            Ok(reply)
         }
         "status" => {
             // A to-do style status: it asks nothing, so a thread's goes straight onto its
@@ -782,11 +849,24 @@ pub(crate) fn handle_needs_you_request(
                         "{tag} is not an open to-do of this thread. `ghostex needs-you list` shows them."
                     )));
                 };
+                let coordinator = thread.coordinator_key();
                 for (project_id, session_id) in
                     crate::coordinators::refresh_coordinator_panels(db, repository)
                 {
                     crate::server::republish_session_chat(state, &project_id, &session_id);
                 }
+                let _ = crate::server::schedule_presentation_session_delta(
+                    state,
+                    db,
+                    repository,
+                    &coordinator.0,
+                    &coordinator.1,
+                );
+                crate::notification_feed::clear_coordinator_worker_ask_if_none_open(
+                    state,
+                    db,
+                    &coordinator,
+                );
                 return Ok(json!({ "tag": tag, "settled": true, "item": item }));
             }
             {
@@ -898,6 +978,7 @@ fn add_ghostex_item_of_kind(
             answer_details: Vec::new(),
             free_text: false,
             holds: false,
+            screen_target: None,
         },
         floor,
         &crate::coordinators::now_iso(),
@@ -937,6 +1018,7 @@ pub(crate) fn add_question_item(
         answer_details: Vec::new(),
         free_text,
         holds: false,
+        screen_target: None,
     }
     .checked()?;
     file_question_item(state, db, repository, project_id, session_id, new)
@@ -971,6 +1053,7 @@ pub(crate) fn add_ghostex_question_item(
         answer_details: Vec::new(),
         free_text: false,
         holds: false,
+        screen_target: None,
     };
     file_question_item(state, db, repository, project_id, session_id, new)
 }
@@ -1285,7 +1368,8 @@ pub(crate) fn drop_ghostex_item(
     Ok(())
 }
 
-/// After a write: the frames' copy, the chat on every client, and the sidebar row's count.
+/// After a write: the frames' copy, waiting-window target sync, the chat on every client,
+/// and the sidebar row's count.
 pub(crate) fn changed(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -1294,11 +1378,25 @@ pub(crate) fn changed(
     session_id: &str,
     record: &NeedsYouRecord,
 ) {
+    let _ = changed_with_sync(state, db, repository, project_id, session_id, record);
+}
+
+fn changed_with_sync(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    record: &NeedsYouRecord,
+) -> crate::notification_feed::screen_target::SyncResult {
     remember(project_id, session_id, record);
+    let sync =
+        super::window::sync_after_needs_you_change(state, db, project_id, session_id, record);
     crate::server::republish_session_chat(state, project_id, session_id);
     let _ = crate::server::schedule_presentation_session_delta(
         state, db, repository, project_id, session_id,
     );
+    sync
 }
 
 /// Whether `reference` names a to-do (`Q61`) rather than a work item (`W7`) or board card (`B7`).

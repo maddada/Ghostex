@@ -156,11 +156,9 @@ impl GhostexGpuiApp {
             .unwrap_or("claude")
             .to_string();
         let command = match agent.as_str() {
-            "custom" => object
-                .get("customSessionTitleGenerationCommand")
-                .and_then(Value::as_str)
-                .map(|command| command.trim().chars().take(240).collect::<String>())
-                .filter(|command| !command.is_empty()),
+            "custom" => ghostex_gx_core::custom_background_command(
+                object.get("customSessionTitleGenerationCommand"),
+            ),
             _ => self
                 .git_hud_agent(&agent)
                 .and_then(|agent| agent.command)
@@ -291,6 +289,8 @@ impl GhostexGpuiApp {
             )
             .await
             .map_err(|error| error.message)?;
+            let open_in_chat =
+                open_in_chat || ghostex_gx_core::created_session_is_native_chat(&created);
             let role_error = created
                 .get("coordinatorRoleError")
                 .and_then(Value::as_str)
@@ -339,7 +339,15 @@ impl GhostexGpuiApp {
                         .map_err(|error| error.message)?;
                 }
             } else {
-                let started = start_and_send(remote, &session, None, &prompt).await;
+                // CDXC:Drafts 2026-12-22 WHY: GitHub #2073: a chat that opens with only a staged first message (Handoff / Export) is opened before its agent starts, as a local one is; the attach starts it. Started first, a Terminal-based agent had the message typed into the terminal behind the chat before the chat could ask for it, so the chat opened empty.
+                let attach_starts_it = open_in_chat
+                    && prompt.trim().is_empty()
+                    && !is_coordinator
+                    && !cfg!(ghostex_web);
+                let started = match attach_starts_it {
+                    true => Ok(()),
+                    false => start_and_send(remote, &session, None, &prompt).await,
+                };
                 let focused = session.clone();
                 let _ = this.update(cx, |this, cx| {
                     if let Some(message) = role_error.as_deref() {
@@ -389,7 +397,7 @@ impl GhostexGpuiApp {
             ),
             Some(_) => {
                 // The same open a remote row's click performs, through the same entry point.
-                let payload = ghostex_gx_core::open_remote_session_terminal(
+                let payload = ghostex_gx_core::open_created_remote_session_terminal(
                     &session.to_sidebar_session_id(),
                     false,
                     open_in_chat.then_some("chat"),

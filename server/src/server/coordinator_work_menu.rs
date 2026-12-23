@@ -198,6 +198,7 @@ pub(crate) fn handle_coordinator_work_menu(
                 db,
                 repository,
                 change.as_object().expect("built as an object"),
+                true,
             )?;
             // The setup's own key for the kind: `hard` for focused work.
             let key = ["large", "hard", "simple"][index];

@@ -6,6 +6,7 @@ pub(crate) mod mise;
 pub(crate) mod mise_keep;
 pub(crate) mod npm_age;
 pub(crate) mod opencode;
+pub(crate) mod password_prompt;
 pub(crate) mod password_runs;
 pub(crate) mod path_setup;
 pub(crate) mod process;

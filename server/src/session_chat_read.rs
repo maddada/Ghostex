@@ -564,6 +564,7 @@ pub(crate) async fn handle_read_session_chat_http(
                         &project_id,
                         &session_id,
                     );
+                    crate::chat_compactions::annotate_result(page, &project_id, &session_id);
                     crate::chat_message_numbers::annotate_result_async(
                         page,
                         &project_id,
@@ -730,12 +731,8 @@ pub(crate) async fn handle_read_session_chat_http(
         "answersWaitForIdle".to_string(),
         json!(setting_bool("chatAnswersWaitForIdle")),
     );
-    // Show all effort levels rides every read too, so an orchestrator's pickers on the phone follow
-    // the computer's value (CDXC:Coordinators 2026-10-20 in packages/gx-chat-core/src/menus/orchestrator_effort.rs).
-    result.insert(
-        "allOrchestratorEfforts".to_string(),
-        json!(setting_bool("orchestratorAllEfforts")),
-    );
+    // Off, so a phone on a chat core older than CDXC:Coordinators 2026-12-22 (packages/gx-chat-core/src/menus/orchestrator_effort.rs) keeps hiding the levels a coordinator can't use. Newer clients dim them and don't read it.
+    result.insert("allOrchestratorEfforts".to_string(), json!(false));
     // Handover heading color strength rides every read too, so the phone draws the computer's
     // strength (CDXC:MarkedHandovers 2026-10-20 in packages/gx-chat-core/src/transcript/marked_sections.rs).
     result.insert(
@@ -816,8 +813,8 @@ pub(crate) async fn handle_read_session_chat_http(
     if let Some(pins) = crate::session_chat_status_line::status_line_pins(&state.paths) {
         result.insert("statusLinePins".to_string(), json!(pins));
     }
-    // Offer to compact long chats before sending (Q4396) and its size threshold ride every read
-    // so web and phone follow this computer's settings; older clients ignore both optional fields.
+    // Offer to compact before sending (Q4396) and the size it starts at ride every read so web and
+    // phone follow this computer's settings; older clients ignore the optional fields.
     result.insert(
         "offerCompactBeforeSending".to_string(),
         json!(settings
@@ -825,17 +822,33 @@ pub(crate) async fn handle_read_session_chat_http(
             .and_then(Value::as_bool)
             .unwrap_or(true)),
     );
+    result.insert(
+        "compactBeforeSendingAbove".to_string(),
+        json!(
+            crate::agents::claude_idle_compaction::compact_before_sending_above(Some(
+                settings.as_ref()
+            ))
+        ),
+    );
+    // Which automatic compactions are on, so a compaction's row can turn its own off
+    // (chat_compactions.rs).
+    result.insert(
+        "automaticCompactions".to_string(),
+        json!(crate::chat_compactions::switches(Some(settings.as_ref()))),
+    );
+    // What a phone from before Automatic (2026-12-22) asks at.
     let compact_above = crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(
         Some(settings.as_ref()),
     )
     .min_tokens;
     result.insert("compactChatsAbove".to_string(), json!(compact_above));
-    // The compact card's last pick, which its countdown runs (CDXC:SessionChat 2026-12-07 in
-    // packages/gx-chat-core/src/composer/compact_prompt.rs); absent before the first pick.
+    // The compact card's last pick, which its countdown runs (CDXC:SessionChat 2026-12-22 at
+    // `PICKED_COMPACT` in packages/gx-chat-core/src/composer/compact_prompt.rs, where "compact" is an
+    // older Ghostex's value); absent before the first pick.
     if let Some(choice) = settings
         .get("compactBeforeSendingChoice")
         .and_then(Value::as_str)
-        .filter(|choice| matches!(*choice, "compact" | "send"))
+        .filter(|choice| matches!(*choice, "compact-picked" | "compact" | "send"))
     {
         result.insert("compactBeforeSendingChoice".to_string(), json!(choice));
     }
@@ -1489,6 +1502,7 @@ pub(crate) async fn handle_read_session_chat_http(
         }
     }
     crate::session_chat_mention_paths::annotate_result(&mut result, &project_id, &session_id);
+    crate::chat_compactions::annotate_result(&mut result, &project_id, &session_id);
     crate::chat_message_numbers::annotate_result_async(&mut result, &project_id, &session_id).await;
     routed_json(
         Some(endpoint_path),

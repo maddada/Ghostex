@@ -43,6 +43,9 @@ pub(crate) enum SettingsTabId {
     TextFonts,
     SizeZoom,
     WindowLayout,
+    /// Broadcast Mode (id `broadcastMode`): what Ghostex hides while the screen is shared
+    /// (tabs/broadcast_mode.rs), the Interface group's last page.
+    BroadcastMode,
     Integrations,
     /// Browser Use (id `browserUse`) and Computer Use (id `computerUse`), right after Integrations
     /// (CDXC:Settings 2026-12-09 at `RAIL_ORDER`).
@@ -113,8 +116,8 @@ pub(crate) enum RailTier {
     Updates,
     /// Experience on its own, right under Updates.
     Experience,
-    /// Themes, Text & Fonts, Size & Zoom, Window & Layout (CDXC:Settings 2026-11-18 at
-    /// `SettingsTabId::tier`).
+    /// Themes, Text & Fonts, Size & Zoom, Window & Layout, Sidebar, Sessions, Broadcast Mode
+    /// (CDXC:Settings 2026-11-18 at `SettingsTabId::tier`).
     Interface,
     /// Chat, Boosts, Sidebar & Sessions, Terminal, Files & Links, Browser, Browser Profiles,
     /// Projects.
@@ -233,7 +236,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 51] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 52] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -243,6 +246,8 @@ impl SettingsTabId {
         // CDXC:Settings 2026-12-07 DECISION (#1353, in the settings catalog's general/sidebar.rs `sidebar_look`): the Sidebar page sits right before Sidebar & Sessions.
         SettingsTabId::SidebarLook,
         SettingsTabId::Sidebar,
+        // CDXC:ScreenshotMode 2026-12-23 DECISION (in app/screenshot_mode.rs): Broadcast Mode is a page of the Interface group, last because it covers the whole app and not one part of its look.
+        SettingsTabId::BroadcastMode,
         SettingsTabId::Chat,
         // CDXC:Settings 2026-12-10 DECISION (Q1151, in the settings catalog's general/chat.rs `chat_box`): Chat Box and Chat Transcript sit right after Chat.
         SettingsTabId::ChatBox,
@@ -338,9 +343,10 @@ impl SettingsTabId {
             | SettingsTabId::SizeZoom
             | SettingsTabId::WindowLayout
             // CDXC:Settings 2026-12-07 DECISION:
-            // User: "please move sidebar related stuff to interface since it's interface not "working" IMO". Sidebar and Sidebar & Sessions are the Interface group's last two pages, after Window & Layout; Working keeps Chat, Boosts, Terminal, Files & Links, Browser, Browser Profiles and Projects.
+            // User: "please move sidebar related stuff to interface since it's interface not "working" IMO". Sidebar and Sidebar & Sessions are Interface pages, right after Window & Layout (only Broadcast Mode follows them since 2026-12-23); Working keeps Chat, Boosts, Terminal, Files & Links, Browser, Browser Profiles and Projects.
             | SettingsTabId::SidebarLook
-            | SettingsTabId::Sidebar => RailTier::Interface,
+            | SettingsTabId::Sidebar
+            | SettingsTabId::BroadcastMode => RailTier::Interface,
             SettingsTabId::Chat
             | SettingsTabId::ChatBox
             | SettingsTabId::ChatTranscript
@@ -436,6 +442,7 @@ impl SettingsTabId {
             SettingsTabId::TextFonts => "textFonts",
             SettingsTabId::SizeZoom => "sizeZoom",
             SettingsTabId::WindowLayout => "windowLayout",
+            SettingsTabId::BroadcastMode => "broadcastMode",
             SettingsTabId::Integrations => "integrations",
             SettingsTabId::BrowserUse => "browserUse",
             SettingsTabId::ComputerUse => "computerUse",
@@ -525,6 +532,7 @@ impl SettingsTabId {
             SettingsTabId::TextFonts => "Text & Fonts",
             SettingsTabId::SizeZoom => "Size & Zoom",
             SettingsTabId::WindowLayout => "Window & Layout",
+            SettingsTabId::BroadcastMode => "Broadcast Mode",
             SettingsTabId::Integrations => "Integrations",
             SettingsTabId::BrowserUse => "Browser Use",
             SettingsTabId::ComputerUse => "Computer Use",
@@ -583,6 +591,7 @@ impl SettingsTabId {
             SettingsTabId::TextFonts => "modals/settings/typography.svg",
             SettingsTabId::SizeZoom => "modals/settings/arrows-maximize.svg",
             SettingsTabId::WindowLayout => "modals/settings/browser.svg",
+            SettingsTabId::BroadcastMode => "titlebar/broadcast.svg",
             SettingsTabId::Integrations => "modals/settings/tools.svg",
             SettingsTabId::BrowserUse => "modals/settings/browser.svg",
             SettingsTabId::ComputerUse => "modals/settings/device-laptop.svg",
@@ -711,12 +720,20 @@ impl SettingsOpenRequest {
                 ..Self::default()
             };
         }
+        // Accounts > Privacy > Broadcast privacy is the Broadcast Mode page since 2026-12-23
+        // (CDXC:ScreenshotMode in app/screenshot_mode.rs); a link to the old section opens it.
+        let initial_section = optional_text(message, "initialSection");
+        let old_broadcast_section = initial_section.as_deref() == Some("accounts-screen-sharing");
         Self {
-            initial_tab: message
-                .get("initialTab")
-                .and_then(Value::as_str)
-                .and_then(SettingsTabId::from_id),
-            initial_section: optional_text(message, "initialSection"),
+            initial_tab: if old_broadcast_section {
+                Some(SettingsTabId::BroadcastMode)
+            } else {
+                message
+                    .get("initialTab")
+                    .and_then(Value::as_str)
+                    .and_then(SettingsTabId::from_id)
+            },
+            initial_section: initial_section.filter(|_| !old_broadcast_section),
             initial_boost_text: optional_text(message, "initialBoostText"),
             initial_sidebar_tags_action: optional_text(message, "initialSidebarTagsAction")
                 .filter(|action| action == "createTag"),
@@ -928,7 +945,7 @@ mod tests {
 
     /// CDXC:Settings 2026-12-05 and 2026-12-12: the icon rail's entries in order, each one unbroken run in
     /// `RAIL_ORDER`: Updates and Experience alone on top, Accounts alone below Agents, About alone at the bottom, and Extensions
-    /// holding the catalog page first followed by the eight extension-owned pages.
+    /// holding the catalog page first followed by the extension-owned pages.
     #[test]
     fn rail_lists_the_top_pages_then_five_groups_then_extensions() {
         let grouped: Vec<(&str, &str, Vec<&str>)> = {
@@ -960,7 +977,8 @@ mod tests {
                         "Size & Zoom",
                         "Window & Layout",
                         "Sidebar",
-                        "Sessions"
+                        "Sessions",
+                        "Broadcast Mode"
                     ]
                 ),
                 (
@@ -1020,6 +1038,7 @@ mod tests {
                         "Beads",
                         "Storage",
                         "Grok Bot Embed",
+                        "Freefall",
                         "Default Apps",
                         "Debugging"
                     ]

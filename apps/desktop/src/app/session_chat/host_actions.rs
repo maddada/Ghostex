@@ -290,7 +290,7 @@ impl GhostexGpuiApp {
             return;
         }
         // The Ask-on-Enter compact-before-sending prompt's "Don't ask again: Always" (Q4396):
-        // turns off Settings > Agents > Claude Code > Offer to compact long chats before sending.
+        // turns Settings > Agents > Defaults > Offer to compact before sending to Never.
         if action == "disableOfferCompactBeforeSending" {
             self.handle_gpui_app_modal_update_settings_patch_message(
                 &serde_json::json!({
@@ -313,7 +313,9 @@ impl GhostexGpuiApp {
                         .and_then(|params| params.get("choice"))
                 })
                 .and_then(serde_json::Value::as_str)
-                .filter(|choice| matches!(*choice, "compact" | "send"));
+                .filter(|choice| {
+                    ghostex_gx_chat_core::composer::compact_prompt::is_saved_pick(choice)
+                });
             if let Some(choice) = choice {
                 self.handle_gpui_app_modal_update_settings_patch_message(
                     &serde_json::json!({
@@ -370,6 +372,10 @@ impl GhostexGpuiApp {
                     .and_then(serde_json::Value::as_bool)
                     == Some(true);
             self.convert_coordinator_to_v2(session_id, cancel, cx);
+            return;
+        }
+        if action == "inboxCatchUpNext" {
+            self.go_on_inbox_tour(cx);
             return;
         }
         if action == "openCoordinatorV2Intro" {

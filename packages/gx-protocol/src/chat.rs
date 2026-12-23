@@ -253,13 +253,45 @@ pub struct ChatMessage {
 }
 
 /// Token counts recorded on an agent's compaction event, in raw tokens.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompactionInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens_before: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens_after: Option<u64>,
+    /// How the agent's transcript says it started, when it does: Claude's `manual` or `auto`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<String>,
+    /// Why it happened when the user did not ask for it (server/src/chat_compactions.rs): `idle`,
+    /// `coordinator`, `worker`, `beforeSending`, `quick`, `full`, `restart`, `limit`, `autopilot`,
+    /// or `unknown` when nothing recorded it. Also on the `/compact` row that asked for it. Absent
+    /// on the user's own and from an older gxserver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The settings key that turns this kind of compaction off, when one does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setting: Option<String>,
+    /// Never on the wire: the chat core fills it with where that setting stands
+    /// (gx-chat-core `transcript/compaction.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<CompactionSwitch>,
+}
+
+/// Where the setting behind an automatic compaction stands, for the row's menu and words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionSwitch {
+    pub on: bool,
+    /// The user changed it from this row, which says so and offers Undo.
+    #[serde(default)]
+    pub changed: bool,
+    /// The chat's running agent keeps the old choice until it is started again.
+    #[serde(default)]
+    pub later: bool,
+    /// Why the change did not take.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
 }
 
 /// An OMP custom message's type (`advisor`, `async-result`, `irc:incoming`, …) and its details.
@@ -298,6 +330,60 @@ pub struct UnavailableMode {
     /// restart can't bring the mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart: Option<ModeRestart>,
+}
+
+/// How a secret request (`ghostex secret request`) ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SecretLineOutcome {
+    /// The user saved it.
+    Saved,
+    /// The user declined.
+    Declined,
+    /// The agent stopped waiting before the user answered.
+    Withdrawn,
+    /// Nobody answered in time.
+    Expired,
+    /// The answer the user saved earlier for this label was handed over again.
+    Reused,
+    /// An outcome a newer gxserver added; the chat draws no line for it.
+    #[serde(other)]
+    Unknown,
+}
+
+impl SecretLineOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Saved => "saved",
+            Self::Declined => "declined",
+            Self::Withdrawn => "withdrawn",
+            Self::Expired => "expired",
+            Self::Reused => "reused",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "saved" => Self::Saved,
+            "declined" => Self::Declined,
+            "withdrawn" => Self::Withdrawn,
+            "expired" => Self::Expired,
+            "reused" => Self::Reused,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// The transcript line of a secret request that ended (server/src/secret_requests/lines.rs): its
+/// label, the outcome and when, never the value, its file or the request's id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretLine {
+    pub id: String,
+    pub label: String,
+    pub outcome: SecretLineOutcome,
+    pub at_ms: i64,
 }
 
 /// The Mode menu's "Claude in Chrome" switch of a Claude Code chat
@@ -376,6 +462,7 @@ pub struct TurnLifecycle {
 /// | `remindedQuestionIds` | UNCHANGED (a daemon before 2026-12-07 never writes it) |
 /// | `resourceIndex` | UNCHANGED (a daemon before 2026-10-30 never writes it) |
 /// | `agentRestartedAt` | UNCHANGED (a daemon before 2026-11-24 never writes it) |
+/// | `secretLines` | UNCHANGED (a daemon before 2026-12-22 never writes it, so its chats keep the closed secret cards) |
 /// | `quotePills` | UNCHANGED (a daemon before 2026-11-28 never writes it, so its chats start without) |
 ///
 /// Payload shapes are kept loose (`Value`) until the native chat needs each one typed; every one
@@ -521,6 +608,11 @@ pub struct ChatSideState {
     /// marks the turn each one cut off. Absent means unchanged (an older gxserver never sends it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_restarted_at: Option<Vec<i64>>,
+    /// How this chat's secret requests ended, oldest first, each drawn as one transcript line.
+    /// Absent means unchanged; an older gxserver never sends it, and its chats keep the closed
+    /// secret cards (`secretRequests`) instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_lines: Option<Vec<SecretLine>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retired_async_question_ids: Option<Vec<String>>,
     /// The question forms and pages the user put off "For later" (form or page ids,
@@ -820,9 +912,6 @@ pub struct ReadSessionChatResult {
     /// Whether form and page answers wait for an idle agent; absent on older daemons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers_wait_for_idle: Option<bool>,
-    /// Whether the Show all effort levels setting is on, the same way as `catch_up`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub all_orchestrator_efforts: Option<bool>,
     /// Whether the Varied thinking words setting (`chatVariedWorkingWords`) is on, the same way as
     /// `catch_up`; off, the working strip says Thinking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -870,14 +959,20 @@ pub struct ReadSessionChatResult {
     /// so clients without the settings file (web, phone) follow the computer's switch; absent on older daemons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer_compact_before_sending: Option<bool>,
-    /// The "Compact chats above" token threshold (`claudeIdleCompactAbove`), the same way; absent on older daemons.
+    /// The size at which that offer starts (`compactBeforeSendingAbove`: `"auto"` or tokens), the
+    /// same way; absent on older daemons, which reads as Automatic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compact_chats_above: Option<u64>,
-    /// The last pick on the compact-before-sending card (`compactBeforeSendingChoice`: `"compact"`
+    pub compact_before_sending_above: Option<String>,
+    /// The last pick on the compact-before-sending card (`compactBeforeSendingChoice`: `"compact-picked"`
     /// or `"send"`), app-wide on this computer, which the card's countdown runs; absent on older
     /// daemons and before the first pick.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact_before_sending_choice: Option<String>,
+    /// Which automatic compactions are on, by settings key (gx-chat-core
+    /// `transcript::compaction::SWITCHES`), so a compaction's row can turn its own off; absent on
+    /// older daemons, whose rows offer none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_compactions: Option<std::collections::BTreeMap<String, bool>>,
     /// True when this computer's gxserver supports Terminal -> Native switching with mid-reply queueing (`Q4772`).
     /// Absent on older daemons, which hides the offer quietly on remote computers.
     #[serde(default, skip_serializing_if = "Option::is_none")]

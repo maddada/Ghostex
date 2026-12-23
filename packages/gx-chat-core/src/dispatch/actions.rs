@@ -112,9 +112,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::NoticePrimary
         | ActionKind::NoticeSecondary => Family::Questions,
 
-        ActionKind::ComposerScroll
-        | ActionKind::ComposerExpand
-        | ActionKind::CompleteComposerCommand
+        ActionKind::CompleteComposerCommand
         | ActionKind::ComposerSelection
         | ActionKind::SuggestionKey
         | ActionKind::SuggestionPick
@@ -149,6 +147,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::CompactPromptClose
         | ActionKind::CompactPromptDismiss
         | ActionKind::CompactPromptHold
+        | ActionKind::CompactPromptHover
         | ActionKind::ClearKeep
         | ActionKind::SendKey
         | ActionKind::Interrupt
@@ -190,6 +189,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         ActionKind::SelectOption
         | ActionKind::RestartInMode
         | ActionKind::SetClaudeChrome
+        | ActionKind::SetAutomaticCompaction
+        | ActionKind::SetDraftCoordinator
         | ActionKind::RestartWaitingNow
         | ActionKind::ModelMenuView
         | ActionKind::ModelMenuFavorite
@@ -317,10 +318,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
 /// publish, whatever it changed (native-host.ts:1637), so one is asked for here rather than in six
 /// family directories. The arm was `async`, so that publish ran after its last `await`: an action
 /// that asked the host for something publishes when the answer lands, which is what
-/// [`crate::state::CoreState::publish_after`] records. The three arms that return early
-/// (`composerScroll`/`composerExpand`, `rowDetails`, and the sub-controller commands) never reach
-/// the closing publish; only the first of them is conditional, and its condition is a state change
-/// the core's own republish rule already catches.
+/// [`crate::state::CoreState::publish_after`] records. The arms that return early
+/// (`rowDetails` and the sub-controller commands) never reach the closing publish.
 pub fn dispatch(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> Vec<Effect> {
     // `if (!controller) { if (command.type === 'retry') start(bootConfig); return; }`
     // (`native-host.ts`, the top of `action`): until the boot read answers there is no controller,
@@ -328,6 +327,12 @@ pub fn dispatch(state: &mut ChatState, action: &UserAction, context: &ChatContex
     // Every `action` call is its own promise, so what it awaits is a chain of its own. A dispatch
     // nested inside another (the controller's own `restoreReturned` effect) hands the outer chain
     // back when it returns.
+    // An answer given in Catch up waits behind its Undo first (extras/inbox_catch_up/held.rs).
+    if state.core.controller_started {
+        if let Some(effects) = crate::extras::inbox_catch_up::intercept(state, action, context) {
+            return effects;
+        }
+    }
     state.core.quiet_action = renders_nothing(&action.kind);
     let outer_chain = state.core.publish_chain;
     state.core.begin_publish_chain();
@@ -448,8 +453,6 @@ fn clears_error(kind: &ActionKind) -> bool {
             | ActionKind::ComposerSelection
             | ActionKind::SuggestionHighlight
             | ActionKind::MeasureComposer
-            | ActionKind::ComposerScroll
-            | ActionKind::ComposerExpand
             | ActionKind::RowDetails
             | ActionKind::ToggleAgentFleet
             | ActionKind::ToggleAgentTasks
@@ -537,16 +540,13 @@ fn clears_error(kind: &ActionKind) -> bool {
 /// (native-host.ts:783-796). An effect one of them asks for is answered later and publishes again
 /// through its own `changed()` callback, not by ending this arm.
 /// The kinds whose arm touched only `native-host.ts`'s module variables and published without a
-/// `useState` setter, so the controller did not re-render: the at-once publishers, the composer
-/// collapse, and the renderer's measurements and caret reports.
+/// `useState` setter, so the controller did not re-render: the at-once publishers, and the
+/// renderer's measurements and caret reports.
 fn renders_nothing(kind: &ActionKind) -> bool {
     publishes_at_once(kind)
         || matches!(
             kind,
-            ActionKind::ComposerScroll
-                | ActionKind::ComposerExpand
-                | ActionKind::MeasureComposer
-                | ActionKind::ComposerSelection
+            ActionKind::MeasureComposer | ActionKind::ComposerSelection
         )
 }
 
@@ -618,12 +618,6 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
 }
 
 /// Whether this kind reaches the closing `publish(controller.current())`.
-///
-/// `composerScroll` and `composerExpand` return before it and publish only when the collapse
-/// actually moved, which the republish rule sees on its own.
 fn publishes_on_return(kind: &ActionKind) -> bool {
-    !matches!(
-        kind,
-        ActionKind::ComposerScroll | ActionKind::ComposerExpand | ActionKind::Other(_)
-    )
+    !matches!(kind, ActionKind::Other(_))
 }

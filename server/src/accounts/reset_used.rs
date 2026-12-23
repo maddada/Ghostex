@@ -97,7 +97,7 @@ pub(crate) fn session_provider(session: &Value) -> Option<Provider> {
 }
 
 /// Resolves the session's configured model name if known (for filtering model-specific windows).
-fn session_model(session: &Value) -> Option<&str> {
+pub(super) fn session_model(session: &Value) -> Option<&str> {
     session
         .pointer("/runtimeSettings/agentModel")
         .or_else(|| session.pointer("/runtimeSettings/model"))

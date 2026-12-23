@@ -498,7 +498,13 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             continue;
         }
         let at = at_ms(text(item, "at")).unwrap_or(now_ms);
-        let row = thread_wait_dock_row(item, thread, turns, now_ms);
+        let mut row = thread_wait_dock_row(item, thread, turns, now_ms);
+        // Its approval, when the thread's card can be answered from here: Catch up shows it inside
+        // (`inbox_catch_up/answers.rs`), and a snooze covers only this one (`row_snooze`).
+        row["card"] = json!(super::relayed_approvals::open_card_of(
+            state,
+            text(thread, "sessionId")
+        ));
         needs.push((now_ms - at > DAY_MS, at, row));
     }
     // Then every blocked line of work no holding ask already stands for (none from a server since
@@ -627,11 +633,19 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     later.sort_by(|left, right| right.0.cmp(&left.0));
     done_entries.sort_by(|left, right| right.0.cmp(&left.0));
     // The approval the agent waits on, and the one just answered, lead (`dock_approvals`).
-    let mut rows: Vec<Value> = crate::extras::dock_approvals::rows(state)
+    let rows: Vec<Value> = crate::extras::dock_approvals::rows(state)
         .into_iter()
-        .chain(needs.into_iter().map(|(_, _, row)| row))
-        .chain(later.into_iter().map(|(_, row)| row))
+        .chain(needs.into_iter().map(|(_, at, row)| since(row, at, now_ms)))
+        .chain(later.into_iter().map(|(at, row)| since(row, at, now_ms)))
         .collect();
+    // Rows with no Snooze of their own that Catch up put off (`row_snooze`).
+    let mut rows = crate::extras::row_snooze::split(state, rows, &mut snoozed_rows, now_ms);
+    let statuses: Vec<Value> = crate::extras::row_snooze::split(
+        state,
+        statuses.into_iter().map(|(_, row)| row).collect(),
+        &mut snoozed_rows,
+        now_ms,
+    );
     // Autopilot's line on the approval it is looking at (`autopilot_card::line`).
     if let Some(line) = crate::extras::autopilot_card::line(state, context) {
         for row in rows.iter_mut().filter(|row| row["kind"] == "approval") {
@@ -773,7 +787,6 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     };
     // The Live pages the user asked for that are not shown yet (`being_built`).
     let being_built = super::being_built::dock_value(state, context);
-    let statuses: Vec<Value> = statuses.into_iter().map(|(_, row)| row).collect();
     // What Catch up goes through after the pings: everything under Finished, pages and to-do
     // style statuses alike (`inbox_catch_up::caught_up_statuses`).
     let catch_up_statuses = super::inbox_catch_up::caught_up_statuses(&statuses);
@@ -1309,4 +1322,13 @@ pub fn question_actions(state: &ChatState, context: &ChatContext, id: &str) -> V
                 "showInChat": row["showInChat"],
             })
         })
+}
+
+/// `row` with when it began to wait (`since`, epoch ms) for the Inbox of every project, which words
+/// ages itself; one whose time is not known has none.
+fn since(mut row: Value, at: i64, now_ms: i64) -> Value {
+    if at > 0 && at < now_ms {
+        row["since"] = json!(at);
+    }
+    row
 }

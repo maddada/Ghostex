@@ -233,6 +233,7 @@ pub fn route_access(path: &str) -> RouteAccess {
         // The owner has this computer connect to another; the handler takes only the owner
         // session or a paired phone (remote_access/connect_back.rs).
         | crate::connected_computers::pairs::ENDPOINT
+        | crate::connected_computers::mesh::ENDPOINT
         | crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT => {
             RouteAccess::Needs(Capability::DecideApprovals)
         }

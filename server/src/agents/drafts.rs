@@ -543,6 +543,7 @@ pub(crate) fn switch_draft_agent(
         "accountSwitch",
         "accountRecovery",
         "accountRecoverySuppressed",
+        crate::accounts::carry_on::RUNTIME_KEY,
         "accountPolicyDefault",
         "accountPolicyOverride",
         "agentActivity",

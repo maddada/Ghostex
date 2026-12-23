@@ -436,6 +436,7 @@ const QUESTION_COMMAND_IDS: &[&str] = &[
     "questionAnswerUp",
     "questionAnswerDown",
     "focusSessionInbox",
+    "openCatchUp",
     "inboxOpenItem",
     "inboxNextItem",
     "inboxPreviousItem",

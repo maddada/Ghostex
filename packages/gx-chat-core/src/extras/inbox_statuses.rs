@@ -683,7 +683,7 @@ pub fn read_rows(
         if entry.status == "withdrawn" || retired.contains(&lower_id) {
             continue;
         }
-        let seen_only = entry.kind == "page" && (entry.awaits_seen || entry.tags.is_empty());
+        let seen_only = entry.seen_only();
         let read = removed.contains(&lower_id) || entry.status == "answered";
         let Some(at) =
             crate::questions::later::page_settled_at(state, &entry.id, now_ms).or(entry.at_ms)

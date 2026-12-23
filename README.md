@@ -20,9 +20,9 @@
 
 **One coordinator runs the whole project.**
 
-Give it the goal once. It keeps every piece of work in the Work panel, sorted by what needs you, what is blocked and what is moving.
+Give it the goal once. It manages every piece of work that needs you in the Inbox, sorted by what needs you, what is blocked and what is moving.
 
-![A Live page with three invite designs in tabs, each drawn as the app's real Members page](media/readme/gx-readme-page-invite.png)
+![A coordinator starting a thread for each piece of work and reporting back](media/readme/gx-readme-delegate.png)
 
 **Choices come as Live pages.**
 
@@ -34,7 +34,7 @@ Three options, the recommended one marked. Pick one and the agent gets your answ
 
 "Show me options" gets you three designs drawn at the phone's real size, with how many taps each takes and how long it takes to build.
 
-![A coordinator starting a thread for each piece of work and reporting back](media/readme/gx-readme-delegate.png)
+![A Live page with three invite designs in tabs, each drawn as the app's real Members page](media/readme/gx-readme-page-invite.png)
 
 **The coordinator hands the work to threads and reports back.**
 

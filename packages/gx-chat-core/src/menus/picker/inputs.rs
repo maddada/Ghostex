@@ -258,7 +258,6 @@ fn model_menu_context(state: &ChatState, options: &NativeChatOptions) -> Option<
         disabled: !options.can_pick_model,
         session_key: options.session_key.clone(),
         draft,
-        orchestrator: crate::menus::options::limits_orchestrator_efforts(state),
         coordinator: crate::menus::options::is_orchestrator(state),
         picks_session_only: state.core.model_picks_session_only,
         raw: Value::Object(raw),
@@ -299,7 +298,7 @@ fn draft_context_without_models(
     }
 }
 
-/// `others`: the visible descriptors without the Mode button's descriptor, each resolved against the
+/// `others`: the visible descriptors without the Mode row's descriptor, each resolved against the
 /// session's option state the way `modelMenuTraits` resolves them one at a time.
 fn resolved_descriptors(
     state: &ChatState,

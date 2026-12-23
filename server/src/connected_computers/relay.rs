@@ -301,14 +301,25 @@ pub(crate) async fn relay(
         );
     }
     let direct = registry::find(server_id);
-    let pair = super::pairs::list()
+    let pair = registry::approved_links()
         .into_iter()
         .find(|p| p.server_id == server_id);
     if pair.as_ref().is_some_and(|p| !p.agent_access) {
         return call.refuse(
             StatusCode::FORBIDDEN,
             "agentAccessOff",
-            "Agent access is off for this pair in Devices.".into(),
+            if super::mesh::checking(server_id) && !super::mesh::off(server_id) {
+                super::mesh::CHECKING.into()
+            } else {
+                "Agent access is off for that computer in Settings › Devices.".into()
+            },
+        );
+    }
+    if pair.is_some() && direct.is_none() && !super::pairs::allowed(forwarded) {
+        return call.refuse(
+            StatusCode::FORBIDDEN,
+            "notOverMesh",
+            "Agents can only list, read, message and start chats on that computer. Do this on it, or connect it in Settings › Devices › Saved computers.".into(),
         );
     }
     let use_pair = pair.is_some()
@@ -376,6 +387,22 @@ pub(crate) async fn relay(
     };
     if let Some(message) = refused {
         return call.refuse(StatusCode::FORBIDDEN, "forbidden", message.to_string());
+    }
+    if let Some(message) = crate::free_computers::relay_refusal(
+        &state,
+        caller,
+        server_id,
+        &computer.name,
+        forwarded,
+        &bytes,
+    )
+    .await
+    {
+        return call.refuse(
+            StatusCode::CONFLICT,
+            crate::free_computers::NOT_FREE_CODE,
+            message,
+        );
     }
     call.long_poll = is_long_poll(forwarded, &bytes);
     // An agent's message to another computer says who sent it before it leaves; the other
@@ -472,7 +499,12 @@ pub(crate) async fn relay(
         // The grant goes only to a listener of this account: the tunnel's port, once freed, could
         // be someone else's (ghostex_paths::loopback_owner).
         if use_pair {
-            let result = super::pairs::send(&call.server_id, &call.forwarded, &bytes);
+            // One link per call: a call that may have arrived is never sent again another way.
+            let result = if super::mesh::usable_link(&call.server_id) {
+                super::mesh::send(&call.server_id, &call.forwarded, &bytes)
+            } else {
+                super::pairs::send(&call.server_id, &call.forwarded, &bytes)
+            };
             match &result {
                 Ok((status, _, body)) => {
                     let error = relay_watch::remote_error_message(*status, body);

@@ -233,6 +233,10 @@ pub(crate) struct AlertEvent {
     /// alerts that have no single session behind them; v11.2.1+ phones pass `data.url` to
     /// `handleDeepLink` instead of trying to open `sessionId` as a session).
     pub(crate) url: Option<String>,
+    /// Optional privacy-safe screen target routing metadata: carries only opaque
+    /// window/display IDs, reason, host mode and app name (redacted in broadcast mode).
+    /// Never carries pixels, window titles, prompts or secrets; older phones ignore it.
+    pub(crate) screen_target: Option<crate::notification_feed::screen_target::PushScreenTarget>,
 }
 
 impl AlertEvent {
@@ -325,7 +329,17 @@ pub(crate) fn alert_message(
     let (title, body) = alert_text(event, kind, session_names, hide_project_names, broadcast);
     message.insert("title".into(), json!(title));
     message.insert("body".into(), json!(body));
-    message.insert("data".into(), alert_data(machine_id, event));
+    let mut data = alert_data(machine_id, event);
+    if let Some(target) = &event.screen_target {
+        let mut sanitized = target.clone();
+        if broadcast {
+            sanitized.app_name = None;
+        }
+        if let Ok(value) = serde_json::to_value(sanitized) {
+            data["screenTarget"] = value;
+        }
+    }
+    message.insert("data".into(), data);
     message.insert(CONTENT_AVAILABLE_FIELD.into(), json!(true));
     // A Silent kind, or a notice right after another one sounded, shows without the sound; the
     // sound is the file the phone chose for the kind (push/sounds.rs), else `default`.
@@ -379,7 +393,9 @@ fn alert_title_for(event: &AlertEvent, session_names: bool, hide_project_names: 
 }
 
 /// What a tap on the alert opens: identifiers only, with the session a tap opens instead
-/// (`openSessionId`) and a deep link into the app (`url`), alike for Expo and the push relay.
+/// (`openSessionId`) and a deep link into the app (`url`), alike for Expo and the push relay. The
+/// window an alert waits on (`screenTarget`) is not among them: [`alert_message`] adds it for Expo
+/// only, since the relay refuses an alert with a field it does not know.
 pub(crate) fn alert_data(machine_id: &str, event: &AlertEvent) -> Value {
     let mut data = json!({
         "kind": event.kind.wire(),

@@ -497,6 +497,7 @@ impl GhostexGpuiApp {
         self.gx_store.remote.note_sidebar_flushed();
         self.gx_store_hud_store_changed(&changes, cx);
         self.gx_store_notification_feeds_store_changed(cx);
+        self.gx_store_inbox_store_changed(cx);
         self.gx_store_quick_access_store_changed(true, cx);
         let mut inputs = std::mem::take(&mut self.gx_store.sidebar_list.last_inputs);
         let unavailable = self.gx_store.sidebar_list.unavailable;
@@ -699,6 +700,7 @@ impl GhostexGpuiApp {
             machines: Vec::new(),
             spaces: Vec::new(),
             spaces_enabled: false,
+            hide_project_icons: false,
             bots_enabled: false,
             bots_mode: false,
             autopilot_available: false,

@@ -39,6 +39,8 @@ pub mod download_failure;
 pub mod event;
 /// Sidebar and side panel extension panels; used module-qualified (`extension_panel::PanelDocument`).
 pub mod extension_panel;
+/// Freefall remote state and command wire contract; used module-qualified.
+pub mod freefall;
 /// Git hosting provider identity, remote detection, URL validation and host-specific wording.
 pub mod git_provider;
 /// Pairing v2 (GitHub #495): device keys, Pending and the three match words; used module-qualified.
@@ -56,6 +58,7 @@ pub mod shared;
 pub mod side_state;
 /// The Snooze menu's lengths and how a snooze's end is sent and stored; used module-qualified.
 pub mod snooze;
+pub mod space_icon;
 pub mod starting;
 pub mod storage_component;
 pub mod tri;
@@ -74,6 +77,7 @@ pub use rpc::*;
 pub use session_chat_agents::*;
 pub use session_ref::*;
 pub use side_state::*;
+pub use space_icon::*;
 pub use starting::*;
 pub use tri::Tri;
 
@@ -131,3 +135,7 @@ pub const GXSERVER_ENDPOINT_CAPABILITY_TOOL_OUTPUT_CUT: &str = "toolOutputCut";
 /// The `ghostex server endpoint` capability that promises `/api/registerPushToken` and push
 /// notifications to the phones registered there (finished, needs input, failed, agent starts).
 pub const GXSERVER_ENDPOINT_CAPABILITY_PUSH_NOTIFICATIONS: &str = "pushNotifications";
+/// The `ghostex server endpoint` capability that promises `remoteScreenStateChanged` frames on
+/// [`GXSERVER_EVENTS_STREAM_NOTIFICATIONS`], so mobile Devices and Computer screens reuse the
+/// existing narrow notification socket instead of opening the unfiltered event hub.
+pub const GXSERVER_ENDPOINT_CAPABILITY_REMOTE_SCREEN_STATE_PUSH: &str = "remoteScreenStatePush";

@@ -534,12 +534,42 @@ pub(crate) async fn deliver_remote_page_answers(
     }
 }
 
+/// [`remote_rpc`] with that computer's clock (ms) as its answer's `Date` header said.
+pub(super) fn remote_rpc_dated(
+    computer: &ConnectedComputer,
+    path: &str,
+    params: Value,
+) -> Option<(Value, Option<i64>)> {
+    let response = send_remote_rpc(computer, path, params, false)?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let clock = response
+        .headers()
+        .get("date")
+        .and_then(|date| chrono::DateTime::parse_from_rfc2822(date.to_str().ok()?).ok())
+        .map(|date| date.timestamp_millis());
+    let envelope: Value = crate::http_agent::read_json(response).ok()?;
+    Some((envelope.get("result").cloned()?, clock))
+}
+
 fn remote_rpc_response(
     computer: &ConnectedComputer,
     path: &str,
     params: Value,
     as_user: bool,
 ) -> Option<(ureq::http::StatusCode, Value)> {
+    let response = send_remote_rpc(computer, path, params, as_user)?;
+    let status = response.status();
+    Some((status, crate::http_agent::read_json(response).ok()?))
+}
+
+fn send_remote_rpc(
+    computer: &ConnectedComputer,
+    path: &str,
+    params: Value,
+    as_user: bool,
+) -> Option<ureq::http::Response<ureq::Body>> {
     // The grant goes only to a listener of this account: once the tunnel drops, its port could be
     // someone else's (ghostex_paths::loopback_owner, as relay.rs and settings_sync do).
     ghostex_paths::loopback_owner::check_url(&computer.base_url).ok()?;
@@ -558,15 +588,13 @@ fn remote_rpc_response(
             "1",
         );
     }
-    let response = request
+    request
         .config()
         .timeout_global(Some(REMOTE_READ_TIMEOUT))
         .http_status_as_error(false)
         .build()
         .send(body.to_string())
-        .ok()?;
-    let status = response.status();
-    Some((status, crate::http_agent::read_json(response).ok()?))
+        .ok()
 }
 
 fn now_ms() -> i64 {

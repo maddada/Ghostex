@@ -352,6 +352,12 @@ pub(crate) fn normalize_worktree_session_create_request(
             crate::coordinators::REMOTE_COORDINATOR_THREAD_OF_PARAM,
             crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY,
         ),
+        // Which computer's agent started it (free_computers/slow.rs), written by the gate that
+        // let the create in.
+        (
+            crate::free_computers::STARTED_FROM_COMPUTER_KEY,
+            crate::free_computers::STARTED_FROM_COMPUTER_KEY,
+        ),
     ] {
         if let Some(value) = params
             .get(param)

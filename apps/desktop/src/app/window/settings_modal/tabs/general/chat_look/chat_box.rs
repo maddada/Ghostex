@@ -20,7 +20,6 @@ fn rows(
 ) -> Vec<AnyElement> {
     let s = SECTION;
     let mut rows: Vec<(&'static str, Option<AnyElement>)> = Vec::new();
-    rows.push(("chatComposerModePicker", page.toggle(g, s, "chatComposerModePicker", "Mode in the chat box", "Show the mode picker (Auto, Plan, Full permissions and the like) in the chat box. Off, sessions run in Auto, or in Full permissions while Agent approvals is set to Full permissions. The phone has its own switch.", false, cx)));
     rows.push(("chatComposerTerminalButton", page.toggle(g, s, "chatComposerTerminalButton", "Terminal button in the chat box", "Show the Terminal View button in the chat box. Off, Terminal View is in the ••• menu, and the ••• button turns red with the reason when the terminal has a problem.", false, cx)));
     // CDXC:SessionDetails 2026-11-27 DECISION: User: "remove the circle from the chat box for desktop". The computer's chat box draws no context ring, so its switch (`chatComposerContextRing`, which the phone keeps for its own chat box) has no row here; the header's Session Details button shows the context use.
     rows.push((
@@ -30,7 +29,7 @@ fn rows(
             s,
             "chatComposerMaximize",
             "Maximize button in the chat box",
-            "Show the button that makes the chat box fill the chat.",
+            "Show the button that makes the chat box fill the chat, beside a message of four lines or more. Off, it is in the ••• menu.",
             false,
             cx,
         ),
@@ -40,7 +39,6 @@ fn rows(
     if g.values.bool("sessionChatCustomTranscriptWidthEnabled") {
         rows.push(("chatComposerMatchesTranscriptWidth", page.toggle(g, s, "chatComposerMatchesTranscriptWidth", "Chat box matches transcript width", "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width.", false, cx)));
     }
-    rows.push(("sessionChatKeepComposerExpanded", page.bool_choice(g, s, "sessionChatKeepComposerExpanded", "While scrolling, the chat box", "Shrinks: the desktop chat box gets smaller as you scroll up the chat and grows back at the end. Stays full size: it keeps its full size while you scroll.", [("Shrinks", false), ("Stays full size", true)], false, cx)));
     rows.push((
         "chatEnterSends",
         page.bool_choice(

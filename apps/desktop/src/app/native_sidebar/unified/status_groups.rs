@@ -13,7 +13,7 @@ use serde_json::Value;
 use ghostex_gx_core::StatusGroup;
 use ghostex_gx_core::unified_sidebar::UnifiedGroupHead;
 
-use super::cards::{repo_tile, show_project_icons};
+use super::cards::named_repo_tile;
 use super::model::{UnifiedStatusGroupView, UnifiedStatusProjectView};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::{chrome_color, gpui_sidebar_command_icon_asset_path};
@@ -163,8 +163,9 @@ impl GhostexGpuiApp {
             .children(
                 project
                     .cards
-                    .first()
-                    .map(|card| repo_tile(card, appearance, show_project_icons(hud), false)),
+                    .iter()
+                    .max_by_key(|card| card.hide_project_icon)
+                    .and_then(|card| named_repo_tile(card, appearance, hud)),
             )
             .child(div().flex_1().min_w_0().truncate().child(
                 crate::app::screenshot_mode::masked_string(project.label.clone()),

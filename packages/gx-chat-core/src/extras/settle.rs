@@ -30,11 +30,25 @@ use crate::wire::RpcOutcome;
 /// same inputs always produce the same ids and a late answer to a retired read cannot reach
 /// another family.
 pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Effect> {
+    // Catch up's held answers allocate ids of their own, so they go before the ones below.
+    let mut effects = match event {
+        Event::Tick => crate::extras::inbox_catch_up::held::tick(state, context),
+        Event::RpcSettled {
+            request_id,
+            outcome,
+        } => crate::extras::inbox_catch_up::held::settle(
+            state,
+            *request_id,
+            outcome.as_ref(),
+            context,
+        ),
+        _ => Vec::new(),
+    };
     let mut allocated = state.core.next_request_id;
-    let effects = settle_with_ids(state, event, context, || {
+    effects.extend(settle_with_ids(state, event, context, || {
         allocated += 1;
         allocated
-    });
+    }));
     state.core.next_request_id = allocated;
     effects
 }
@@ -262,6 +276,11 @@ fn settle_with_ids(
         {
             crate::extras::coordinator_quality::collapsed_loaded(state, key, value.as_deref());
         }
+        Event::StorageLoaded { key, value }
+            if crate::composer::compact_prompt::is_dismissed_key(key) =>
+        {
+            crate::composer::compact_prompt::dismissed_loaded(state, key, value.as_deref());
+        }
         Event::StorageLoaded { key, value } if *key == panels::tasks_collapsed_key() => {
             state.extras.panels.tasks_collapsed = panels::read_tasks_collapsed(value.as_deref());
         }
@@ -283,6 +302,7 @@ fn settle_with_ids(
         &mut next_request_id,
     ));
     effects.extend(crate::extras::coordinator_quality::read_hidden(state));
+    effects.extend(crate::composer::compact_prompt::read_dismissed(state));
     // The open "N more" list follows the threads: a new revision on a frame reads it again.
     effects.extend(coordinator_threads::read_all_threads(
         &mut state.extras.panels,
@@ -329,10 +349,7 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
             .values()
             .any(|(k, _, _, _)| k == key)
             || panels.board_answer_sends.values().any(|(k, _, _)| k == key)
-            || panels
-                .board_answer_waiting
-                .iter()
-                .any(|(k, _, _, _, _, _)| k == key)
+            || panels.board_answer_waiting.iter().any(|(k, ..)| k == key)
             || panels.board_change_requests.values().any(|req| match req {
                 crate::state::PendingBoardChange::MarkNoteSeen { key: k, .. }
                 | crate::state::PendingBoardChange::AnswerSuggestion { key: k, .. }

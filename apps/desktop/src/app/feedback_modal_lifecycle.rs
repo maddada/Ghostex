@@ -61,7 +61,7 @@ impl GhostexGpuiApp {
                 // As a new agent session on a remote project opens (gx_store/create/agent.rs).
                 let chat = app.gx_store_preferred_interface(&agent_id) == "chat";
                 let session = SessionKey::remote(machine_id, project_id, session_id);
-                let payload = ghostex_gx_core::open_remote_session_terminal(
+                let payload = ghostex_gx_core::open_created_remote_session_terminal(
                     &session.to_sidebar_session_id(),
                     true,
                     chat.then_some("chat"),

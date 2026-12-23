@@ -95,6 +95,13 @@ only by its own pid and window ids. What 12.2.0's run learned:
   it an owner there. A key file with ACL entries is refused; if `chmod -N`
   doesn't keep them off, a folder above the home hands them down: use a
   scratch folder without one.
+- **On macOS** (14.1.0's run): start the test server before the app, because a
+  copy that starts its own server gives it the real home (its launchd job
+  passes `GHOSTEX_HOME`, not `HOME`). Set `CFFIXED_USER_HOME` to the same
+  folder as `HOME`. Run the copy from the internal disk, and sign its
+  `GhostexScreen.app` ad hoc with an id of its own before anything starts it.
+  Keep simulator devices on the internal disk too: one on an external disk
+  opens a macOS prompt that blocks every `simctl` on that Mac.
 - **Run `smoke.sh` from a shell that sourced the test server's `env.sh`**, and
   after a `test-server` restart run `hash -r` and check `which ghostex` is
   the test server's `gxserver/bin/ghostex`: a runner shell that survived the
@@ -648,8 +655,8 @@ must not list either page among the ones Settings shows.
    `apps/desktop/src/app/window/settings_modal/search_hits.rs`: `git log
    --oneline <release point> -- <that file>` prints a commit; skip it
    before). With Collab not installed, type `shared chats` into Settings'
-   search. **Pass:** a row with `Install Collab` shows under the search
-   field (don't press it).
+   search and open the match's row with its arrow. **Pass:** it shows
+   `Install Collab` (don't press it).
 6. **Put back.** `$S cleanup` restores `osIntegrationHidden` (reset when it
    was the default) and prints a by-hand line for Collab if it was
    installed: Settings > Extensions > Collab > Uninstall (it never asks).
@@ -796,8 +803,9 @@ Written 2026-11-20 from the code; not run yet. Fix what the first run finds.
    `$W/pair-code.txt`. On the emulator: Add a computer > Paste a code instead,
    type it with `phone-smoke.sh text '<code>'` (check with `phone-smoke.sh ui`
    that the whole code landed), continue. The phone shows Check your
-   computer with three words (`phone-smoke.sh shot 7.2-words`, words from
-   `ui`). The code works once for five minutes.
+   computer with a 4-character PIN (`phone-smoke.sh shot 7.2-pin`, the PIN
+   from `ui`; three words on a phone app from before the PIN). The code works
+   once for three minutes.
 5. **The checks, then Approve.** The isolated window turns into "Is this your
    phone?". Before pressing anything, check all of these from a `query` read
    of that window (`get_window_state` with its own pid and window_id, full
@@ -808,7 +816,7 @@ Written 2026-11-20 from the code; not run yet. Fix what the first run finds.
      compare `adb shell getprop ro.product.model`).
    - The computer it names is the test server's instance (same machine name
      as m7-arch, so the pid and the scratch-only sidebar are what tell it
-     apart), and its three words equal the phone's.
+     apart), and its PIN (or three words) equals the phone's.
    Then press that card's `Approve` token. If any check fails, press `Not my
    phone` instead: the step is NOT RUN, and say why.
    **When Linux accessibility can't reach the button** (the read shows the
@@ -817,8 +825,8 @@ Written 2026-11-20 from the code; not run yet. Fix what the first run finds.
    app only (coordinator, 2026-11-21, from the 11.13.0 release). Every check
    above still comes first, read from the card itself: from the tree if it
    has the text, else from a full-size screenshot of that window (`zoom` on
-   the card): it must name the emulator, and its three words must equal the
-   phone's. Then take Approve's x,y from that same screenshot of the
+   the card): it must name the emulator, and its PIN (or three words) must equal
+   the phone's. Then take Approve's x,y from that same screenshot of the
    isolated window (its pid and window_id from step 3), click there with
    cua-driver, and screenshot again: the card is gone and the phone moves on.
    Never a screen-position press on the user's real app or on any window

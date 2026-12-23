@@ -36,6 +36,7 @@ pub fn fold_state_frame(mut folded: FoldedSnapshot, frame: &ChatStateFrame) -> F
         retired_async_question_ids: _,
         later_question_ids: _,
         agent_restarted_at: _,
+        secret_lines: _,
         removed_question_ids: _,
         retired_page_ids: _,
         starred_page_ids: _,
@@ -121,6 +122,7 @@ pub fn fold_state_frame(mut folded: FoldedSnapshot, frame: &ChatStateFrame) -> F
     carry!(
         retired_async_question_ids,
         agent_restarted_at,
+        secret_lines,
         unavailable_modes,
         claude_chrome,
         connectors_reload,

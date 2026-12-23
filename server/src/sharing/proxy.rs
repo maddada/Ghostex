@@ -154,7 +154,7 @@ pub(crate) async fn spawn_share_proxy(
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
-        let _ = axum::serve(listener, router)
+        let _ = axum::serve(crate::server::send_at_once(listener), router)
             .with_graceful_shutdown(async move {
                 let _ = shutdown_rx.await;
                 state_for_stop.stopped.store(true, Ordering::SeqCst);

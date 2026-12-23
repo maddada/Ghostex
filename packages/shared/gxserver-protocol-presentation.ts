@@ -793,6 +793,8 @@ export interface GxserverSidebarSpace {
   hidden?: boolean;
   /** The uploaded logo, a small square `data:image/png;base64,` URL (gx-protocol `is_space_logo`); absent = the icon. */
   logo?: string;
+  /** What the tile draws when `icon` and `logo` do not say it, e.g. `firstProject` (gx-protocol `SpaceIconChoice`). */
+  iconSource?: string;
 }
 
 export interface GxserverSidebarSpacesState {

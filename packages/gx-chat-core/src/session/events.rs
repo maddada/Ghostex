@@ -180,9 +180,6 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if let Some(wait) = settings.queue_while_working {
                 state.core.queue_while_working = wait;
             }
-            if let Some(all_efforts) = settings.all_orchestrator_efforts {
-                state.core.all_orchestrator_efforts_enabled = all_efforts;
-            }
             if let Some(varied) = settings.varied_working_words {
                 state.core.varied_working_words = varied;
             }
@@ -225,9 +222,9 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
                 state.core.offer_compact_before_sending_from_host = true;
                 state.core.offer_compact_before_sending = Some(offer);
             }
-            if let Some(above) = settings.compact_chats_above {
-                state.core.compact_chats_above_from_host = true;
-                state.core.compact_chats_above = Some(above);
+            if let Some(above) = &settings.compact_before_sending_above {
+                state.core.compact_before_sending_above_from_host = true;
+                state.core.compact_before_sending_above = Some(above.clone());
             }
             if let Some(choice) = &settings.compact_before_sending_choice {
                 state.core.compact_before_sending_choice_from_host = true;
@@ -369,9 +366,6 @@ pub fn boot_read(
         if let Some(wait) = settings.queue_while_working {
             state.core.queue_while_working = wait;
         }
-        if let Some(all_efforts) = settings.all_orchestrator_efforts {
-            state.core.all_orchestrator_efforts_enabled = all_efforts;
-        }
         if let Some(varied) = settings.varied_working_words {
             state.core.varied_working_words = varied;
         }
@@ -414,9 +408,9 @@ pub fn boot_read(
             state.core.offer_compact_before_sending_from_host = true;
             state.core.offer_compact_before_sending = Some(offer);
         }
-        if let Some(above) = settings.compact_chats_above {
-            state.core.compact_chats_above_from_host = true;
-            state.core.compact_chats_above = Some(above);
+        if let Some(above) = &settings.compact_before_sending_above {
+            state.core.compact_before_sending_above_from_host = true;
+            state.core.compact_before_sending_above = Some(above.clone());
         }
         if let Some(choice) = &settings.compact_before_sending_choice {
             state.core.compact_before_sending_choice_from_host = true;
@@ -786,6 +780,10 @@ fn rpc_settled(
 ) -> Vec<Effect> {
     // A cut tool output read back for an open row (transcript/output_cut.rs).
     if crate::transcript::output_cut::settle(state, request_id, outcome, context) {
+        return Vec::new();
+    }
+    // The text of a message this session sent (transcript/sent_texts.rs).
+    if crate::transcript::sent_texts::settle(state, request_id, outcome, context) {
         return Vec::new();
     }
     // Any answer, a refusal included, means the service is there again.

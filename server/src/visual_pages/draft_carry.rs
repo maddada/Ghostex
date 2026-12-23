@@ -239,6 +239,32 @@ fn match_question(
     unique(new_questions)
 }
 
+/// Whether a question got a new tag, which is how an agent asks one anew (visual_guide.md, "One card
+/// on its own"): the answer sent to the earlier one is no answer to it.
+fn asked_anew(old_tag: &str, new_tag: &str) -> bool {
+    let (old_tag, new_tag) = (old_tag.trim(), new_tag.trim());
+    !old_tag.is_empty() && !new_tag.is_empty() && !old_tag.eq_ignore_ascii_case(new_tag)
+}
+
+/// The new page's question that a sent card of the old page belongs to.
+fn same_question<'a>(
+    old: &PageQuestion,
+    old_questions: &[PageQuestion],
+    new_questions: &'a [PageQuestion],
+    mode: Mode,
+) -> Option<&'a PageQuestion> {
+    let edit = Edit {
+        tag: old.tag.trim().to_ascii_uppercase(),
+        key: old.key.clone(),
+        title: old.title.clone(),
+        answer: None,
+        note: None,
+    };
+    match_question(&edit, old_questions, new_questions, mode)
+        .map(|at| &new_questions[at])
+        .filter(|question| !asked_anew(&old.tag, &question.tag))
+}
+
 fn describe(edit: &Edit, old_question: Option<&PageQuestion>) -> String {
     let label = |value: &str| {
         old_question
@@ -269,7 +295,7 @@ fn describe(edit: &Edit, old_question: Option<&PageQuestion>) -> String {
 }
 
 /// The key of the new page's free note box, as the kit picks it (kit/setup.js `notesKey`).
-fn notes_key(record: &Value, questions: &[PageQuestion]) -> String {
+pub(super) fn notes_key(record: &Value, questions: &[PageQuestion]) -> String {
     if record.get("awaitsSeen").and_then(Value::as_bool) == Some(true) {
         return SEEN_REPLY.to_string();
     }
@@ -318,12 +344,14 @@ fn record_has_unsent_edits(gxserver_state_dir: &Path, id: &str, record: &Value) 
     {
         return true;
     }
-    let Some(kit) = draft.get("kit").and_then(Value::as_object) else {
-        return false;
-    };
     let questions = stored_page_questions(gxserver_state_dir, id).unwrap_or_default();
-    let (edits, notes) = edits_in(kit, &questions);
-    !edits.is_empty() || !notes.is_empty()
+    // A card sent on its own is with the agent, unless the reader opened it again to change it.
+    let (edits, notes) = edits_in(&super::cards::draft_left(record), &questions);
+    edits
+        .iter()
+        .any(|edit| !super::cards::is_sent(record, &edit.key))
+        || super::cards::has_unsent_change(record)
+        || !notes.is_empty()
 }
 
 /// Carries the reader's draft from `from` onto `to`. Returns how many answers landed.
@@ -339,12 +367,10 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
     };
     let old_questions = stored_page_questions(gxserver_state_dir, from).unwrap_or_default();
     let new_questions = stored_page_questions(gxserver_state_dir, to).unwrap_or_default();
-    let empty = Map::new();
-    let old_kit = old_draft
-        .get("kit")
-        .and_then(Value::as_object)
-        .unwrap_or(&empty);
-    let (edits, old_notes) = edits_in(old_kit, &old_questions);
+    // Cards already sent on their own go along as sent (`carry_sent_cards`), never as answers still
+    // to send.
+    let old_kit = super::cards::draft_left(&old);
+    let (edits, old_notes) = edits_in(&old_kit, &old_questions);
     let from_title = old
         .get("title")
         .and_then(Value::as_str)
@@ -376,6 +402,7 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
         let mut count = 0;
         let mut leftover: Vec<String> = Vec::new();
         let mut used: Vec<usize> = Vec::new();
+        let mut landed: Vec<&str> = Vec::new();
         for edit in &edits {
             let old_question = old_questions.iter().find(|q| q.key == edit.key);
             let Some(at) = match_question(edit, &old_questions, &new_questions, mode)
@@ -445,7 +472,51 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
                     kit.insert(note_key, json!(note));
                 }
             }
+            landed.push(question.key.as_str());
             count += 1;
+        }
+        // A sent card the reader had open for a change stays open for it, also when the change went
+        // back to the page's own suggestion, which `edits_in` leaves out.
+        for old_question in old_questions.iter() {
+            if mode == Mode::Overlap || !super::cards::is_reopened(&old, &old_question.key) {
+                continue;
+            }
+            let Some(question) = same_question(old_question, &old_questions, &new_questions, mode)
+            else {
+                continue;
+            };
+            // An answer already waiting here (from another earlier page) is that change then.
+            let here =
+                mode != Mode::Forward && answered_here.iter().any(|done| done.key == question.key);
+            if !here && !landed.contains(&question.key.as_str()) {
+                let own = super::cards::own_answers(&old_kit, &old_question.key, &question.key);
+                let fits = own.get(&question.key).is_none_or(|value| {
+                    question.choices.is_empty()
+                        || picks_of(value)
+                            .iter()
+                            .all(|pick| question.choices.iter().any(|c| &c.value == pick))
+                });
+                if !fits {
+                    continue;
+                }
+                kit.extend(own);
+            }
+            let open = draft.entry("reopened").or_insert_with(|| json!([]));
+            if let Some(open) = open.as_array_mut() {
+                if !open.iter().any(|key| key == question.key.as_str()) {
+                    open.push(json!(question.key));
+                    count += 1;
+                }
+            }
+        }
+        // Where this page already lists the reader's own answers (kit/setup.js `touched`), the
+        // carried ones join it, or its count would leave them out.
+        if let Some(touched) = draft.get_mut("touched").and_then(Value::as_array_mut) {
+            for key in landed {
+                if !touched.iter().any(|here| here == key) {
+                    touched.push(json!(key));
+                }
+            }
         }
         // Free notes, and what found no question, go into the new page's note box.
         let mut carried_notes = String::new();
@@ -550,6 +621,41 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
     .unwrap_or(0)
 }
 
+/// Keeps the cards the reader already sent on their own sent on the page that replaces theirs
+/// (cards.rs), matched like the draft's answers.
+fn carry_sent_cards(gxserver_state_dir: &Path, from: &str, to: &str) {
+    let Some(old) = read_record(gxserver_state_dir, from) else {
+        return;
+    };
+    if super::cards::sent_count(&old) == 0 {
+        return;
+    }
+    let old_questions = stored_page_questions(gxserver_state_dir, from).unwrap_or_default();
+    let new_questions = stored_page_questions(gxserver_state_dir, to).unwrap_or_default();
+    update_record(gxserver_state_dir, to, |record| {
+        super::cards::carry_sent(&old, record, |key, tag, title| {
+            let edit = Edit {
+                tag: tag.to_ascii_uppercase(),
+                key: key.to_string(),
+                title: title.to_string(),
+                answer: None,
+                note: None,
+            };
+            match_question(&edit, &old_questions, &new_questions, Mode::Replace)
+                .map(|at| &new_questions[at])
+                .filter(|question| !asked_anew(tag, &question.tag))
+                .map(|question| {
+                    (
+                        question.key.clone(),
+                        question.tag.trim().to_string(),
+                        question.title.clone(),
+                    )
+                })
+        })
+        .then_some(())
+    });
+}
+
 /// Marks `old` replaced by `new`, for its Replaced banner and for forwarding late drafts.
 fn note_replaced(gxserver_state_dir: &Path, old: &str, new: &str) {
     let title = read_record(gxserver_state_dir, new)
@@ -592,7 +698,9 @@ pub(super) fn carry_to_replacement(gxserver_state_dir: &Path, old: &[String], ne
             continue;
         }
         carry(gxserver_state_dir, id, newest, Mode::Replace);
+        // From here on the old page takes no more cards, so the ones that go along are all of them.
         note_replaced(gxserver_state_dir, id, newest);
+        carry_sent_cards(gxserver_state_dir, id, newest);
         discard_draft(gxserver_state_dir, id);
     }
 }

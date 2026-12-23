@@ -1840,6 +1840,14 @@ pub fn build_cli_switch_argv_with_options(
                     inner_args.push(feat);
                 }
             }
+            if crate::coordinators::launched_as_v2_coordinator()
+                && !inner_args
+                    .iter()
+                    .any(|arg| arg.contains("project_doc_max_bytes"))
+            {
+                inner_args.push("-c".to_string());
+                inner_args.push(crate::coordinators::CODEX_SKIP_PROJECT_DOC_CONFIG.to_string());
+            }
         }
         if let Some(instr) = profile
             .developer_instructions

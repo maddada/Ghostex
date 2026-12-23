@@ -9,9 +9,9 @@ describe('formatSidebarHotkeyLabel', () => {
      * The Cmd-hold overlay should show native-feeling shortcut labels such as
      * `⌘L`, not literal-plus labels such as `⌘+L`.
      */
-    expect(formatSidebarHotkeyLabel('cmd+l')).toBe('⌘L');
-    expect(formatSidebarHotkeyLabel('cmd+shift+p')).toBe('⌘⇧P');
-    expect(formatSidebarHotkeyLabel('ctrl+shift+tab')).toBe('⌃⇧Tab');
-    expect(formatSidebarHotkeyLabel('f12')).toBe('F12');
+    expect(formatSidebarHotkeyLabel('cmd+l', 'mac')).toBe('⌘L');
+    expect(formatSidebarHotkeyLabel('cmd+shift+p', 'mac')).toBe('⌘⇧P');
+    expect(formatSidebarHotkeyLabel('ctrl+shift+tab', 'mac')).toBe('⌃⇧Tab');
+    expect(formatSidebarHotkeyLabel('f12', 'mac')).toBe('F12');
   });
 });

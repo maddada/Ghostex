@@ -2,13 +2,13 @@
 
 Store-listing material for `io.ghostex`, the Play build of the phone app (`GHOSTEX_ANDROID_DISTRIBUTION=play`, `GHOSTEX_ANDROID_SELF_UPDATE=0`). These files are what a person pastes into Play Console. Nothing here is read by `tooling/release-mobile/play-upload.mjs` or the release workflows.
 
-The version in this folder is **11.0.0** (GitHub release v11.0.0).
+The listing text and graphics were written for **11.0.0**; the release notes are for **14.1.0**.
 
 | File | What it holds |
 | --- | --- |
 | `listing.json` | Name, short description, URLs, category, and where the other files live |
 | `description.en-US.txt` | Full description, en-US |
-| `release-notes.en-US.txt` | What's new for 11.0.0. Play allows 500 characters. Paste it, or pass it as `GHOSTEX_PLAY_RELEASE_NOTES` |
+| `release-notes.en-US.txt` | What's new for 14.1.0. Play allows 500 characters. Paste it, or pass it as `GHOSTEX_PLAY_RELEASE_NOTES` |
 | `PLAY-CONSOLE.md` | Checklist for the rest of the store setup: permissions, Data safety, content rating, audience |
 | `graphics/icon-512.png` | Hi-res icon, 512×512, 32-bit PNG |
 | `graphics/feature-graphic.png` | Feature graphic, 1024×500, 24-bit PNG, no alpha |
@@ -34,6 +34,6 @@ Play's limits, and the counts for the text in this folder (a trailing newline is
 | App name | 25 | 30 |
 | Short description | 64 | 80 |
 | Full description | 2574 | 4000 |
-| Release notes (11.0.0) | 385 | 500 |
+| Release notes (14.1.0) | 416 | 500 |
 
 The name matches the App Store name, `Ghostex: AI Coding Agents`.

@@ -631,9 +631,13 @@ pub(crate) struct CoordinatorBoardView {
     /// Read message was pressed on this Being built page, at this time: its panel opens once the
     /// core says the message is open (being_built_panel.rs), since on the web the core answers later.
     pub(super) being_built_asked: Option<(String, web_time::Instant)>,
-    /// Pending open of the first open ask's details panel after clicking a notification for this
-    /// session (dock_ask_modal.rs `request_open_first_ask_details`).
-    pub(super) pending_open_ask_details: Option<web_time::Instant>,
+    /// Pending open of an ask's details panel (the named one, else the first open one) after a
+    /// notification or an Inbox row for this session was clicked (dock_ask_modal.rs
+    /// `request_open_ask_details`).
+    pub(super) pending_open_ask_details: Option<(web_time::Instant, Option<String>)>,
+    /// This chat's Catch up starts as one stop of several once its Inbox has come in, with what
+    /// comes after it (native_inbox/tour.rs).
+    pub(crate) pending_catch_up_stop: Option<(web_time::Instant, Value)>,
     /// Whether the panel's last left press began on one of its controls that close it
     /// (dock_ask_modal.rs `closes_panel`): a drag that only ends on one selected text, and
     /// leaves the panel open.
@@ -680,12 +684,12 @@ pub(crate) struct CoordinatorBoardView {
     /// Which Inbox header count chip the pointer is currently over, so hovering a chip never lights
     /// up the collapse bar behind it (Q4680).
     pub(super) dock_count_hovered: Option<&'static str>,
-    /// Whether an error banner is currently shown above the Inbox dock (collapses the dock to its
-    /// header until the error clears or the user expands it).
-    pub(super) dock_error_active: bool,
-    /// The user explicitly expanded the Inbox dock while an error banner is shown above it; resets
-    /// when the error goes away so the dock restores its pre-error state.
-    pub(super) dock_peek_over_error: bool,
+    /// Whether the Inbox dock is folded to its header for now: an error banner stands above it, or
+    /// the chat box holds a long message (`composer_wants_inbox_room`).
+    pub(super) dock_folded_for_room: bool,
+    /// The user opened the Inbox dock while it was folded for room; resets when the room is back,
+    /// so the dock returns to the state it had before.
+    pub(super) dock_peeked: bool,
     /// Optimistic Inbox header collapse/expand override (`hideWorkDock` / `showWorkDock`), so
     /// clicking the Inbox header responds on the next frame instead of waiting behind the chat
     /// host thread's queue.

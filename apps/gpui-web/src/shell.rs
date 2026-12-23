@@ -616,6 +616,7 @@ impl Render for GhostexGpuiApp {
         let header = self.render_workarea_header(cx);
         let changes = self.render_web_changes_panel(window, cx);
         let beads = self.render_web_beads_panel(window, cx);
+        let inbox = self.render_web_inbox_page(window, cx);
         let storage = self.render_web_storage_page(window, cx);
         let media_gen = self.render_web_media_gen_page(window, cx);
         let side_chat = self.render_web_side_chat_panel(cx);
@@ -647,8 +648,10 @@ impl Render for GhostexGpuiApp {
             } else {
                 gpui::transparent_black()
             });
-        // The rail's Storage or Media Gen page takes the whole column while open.
-        let column = if let Some(media_gen) = media_gen {
+        // The Inbox, or the rail's Storage or Media Gen page, takes the whole column while open.
+        let column = if let Some(inbox) = inbox {
+            column.child(inbox)
+        } else if let Some(media_gen) = media_gen {
             column.child(media_gen)
         } else if let Some(storage) = storage {
             column.child(storage)

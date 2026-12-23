@@ -220,7 +220,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
 /// CDXC:VoiceMode 2026-10-20 SEE-ALSO: `voiceAgent` means `/api/voice` (conversation and dictation) and `/api/readVoiceAgent` exist (docs/2026-10-20/voice-mode/voice-agent-client-contract.md).
 /// CDXC:Notifications 2026-10-31 SEE-ALSO: `notificationStream` means `/api/events?stream=notifications` carries only notification feed changes and the daemon's start and stop (`notification_event_matches` in server/src/server/ws.rs); an older daemon would send that socket its whole hub, so the phone opens it only behind this flag and otherwise polls the feed.
 /// CDXC:Notifications 2026-11-01 SEE-ALSO: `pushNotifications` means `/api/registerPushToken` exists and this daemon pushes finished, needs-input and failed notices and agent starts to the registered phones (server/src/push/); the phone shows its push switches only behind this flag, since an older daemon has no such route.
-const ENDPOINT_CAPABILITIES: [&str; 27] = [
+const ENDPOINT_CAPABILITIES: [&str; 30] = [
     "sendRequestLedger",
     "voiceAgent",
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_NOTIFICATION_STREAM,
@@ -297,9 +297,19 @@ const ENDPOINT_CAPABILITIES: [&str; 27] = [
     // `/api/remoteScreenSwitch`: Remote screen turned on or off from another of your computers
     // (CDXC:RemoteScreen 2026-12-14 in remote_screen/switch.rs); older daemons have no such route.
     "remoteScreenSwitch",
+    // `remoteScreenStateChanged` rides `/api/events?stream=notifications` so phones reuse the
+    // narrow notification socket instead of opening the unfiltered event hub.
+    ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_REMOTE_SCREEN_STATE_PUSH,
     // The `noProjectChatsFolder` setting (CDXC:Projects 2026-12-15 in no_project/project.rs): the
     // phone shows No project chats start in only for a computer that starts those chats there.
     "noProjectChatsFolder",
+    // `answerSessionChatPrompt` takes `questionBind` on a question answer and applies it only to the
+    // card it names (CDXC:SessionChat in session_chat_send/question_binding.rs); an older computer
+    // ignores the field, so a phone should send a bound answer only where this is listed.
+    "questionAnswerBinding",
+    // `/api/freefallCommand` and `/api/events?stream=freefall` (CDXC:Freefall 2026-12-21 in
+    // freefall/remote.rs): watch Freefall live and send instructions or confirm steps remotely.
+    crate::freefall::CAPABILITY_FREEFALL_REMOTE,
 ];
 
 /// `gxserver endpoint` (`ghostex server endpoint`): the running daemon's local port and bearer token
@@ -338,11 +348,20 @@ fn endpoint_answer(port: u16, protocol_version: u64) -> Value {
 
 /// [`ENDPOINT_CAPABILITIES`], plus `terminalPause` where sessions run under zmx, whose attach client
 /// takes `ZMX_PAUSE` and `ZMX_BATCH` (CDXC:Zmx 2026-11-12 in .dependencies/zmx/src/loop.zig); native
-/// Windows sessions run under wmx, which does not.
+/// Windows sessions run under wmx, which does not. Plus `remoteScreenDisplayIds` where a display
+/// asked for at `/api/remoteScreenStart` opens by its id (a Mac, `helper_opens_displays_by_id`):
+/// an older computer and the Linux helper read a bare number as an index or an output name, so the
+/// phone asks for the display last looked at only from a computer that lists it.
 fn endpoint_capabilities() -> Vec<&'static str> {
     let mut capabilities = ENDPOINT_CAPABILITIES.to_vec();
     if cfg!(unix) {
         capabilities.push(ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_TERMINAL_PAUSE);
+    }
+    if crate::remote_screen::helper_opens_displays_by_id(std::env::consts::OS) {
+        capabilities.push("remoteScreenDisplayIds");
+    }
+    if crate::remote_screen::helper_supports_fn_key(std::env::consts::OS) {
+        capabilities.push("remoteScreenFnKey");
     }
     capabilities
 }
@@ -1428,10 +1447,27 @@ mod tests {
                 Value::from("browserLinks"),
                 Value::from("remoteScreen"),
                 Value::from("remoteScreenSwitch"),
+                Value::from("remoteScreenStatePush"),
                 Value::from("noProjectChatsFolder"),
+                Value::from("questionAnswerBinding"),
+                Value::from("freefallRemote"),
                 #[cfg(unix)]
                 Value::from("terminalPause"),
+                #[cfg(target_os = "macos")]
+                Value::from("remoteScreenDisplayIds"),
+                #[cfg(target_os = "macos")]
+                Value::from("remoteScreenFnKey"),
             ]
+        );
+        // Phones ask for a remembered display only where the helper opens it by its id.
+        assert_eq!(
+            endpoint_capabilities().contains(&"remoteScreenDisplayIds"),
+            crate::remote_screen::helper_opens_displays_by_id(std::env::consts::OS)
+        );
+        // Phones show the macOS fn key and fn presets only where the helper forwards XF86XK_Fn.
+        assert_eq!(
+            endpoint_capabilities().contains(&"remoteScreenFnKey"),
+            crate::remote_screen::helper_supports_fn_key(std::env::consts::OS)
         );
         // The token names the stream the event socket filters on.
         assert_eq!(

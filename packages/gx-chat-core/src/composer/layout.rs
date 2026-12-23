@@ -1,18 +1,30 @@
-//! Composer geometry: which toolbar controls fit, and when a scroll collapses the box.
+//! Composer geometry: how tall the box grows, and which of its controls fit their row.
 //!
-//! Port of `packages/shared/session-chat-presentation/composer-layout.ts` and
-//! `composer-scroll.ts`. The animation metrics stay in
-//! `packages/gx-chat-core/visual/composer-animation.json`, which both renderers
-//! already read; nothing copies them here.
+//! `fit_composer_controls` is the port of
+//! `packages/shared/session-chat-presentation/composer-layout.ts`.
 
 use serde::{Deserialize, Serialize};
 
-/// How far a trackpad gesture must travel before the composer collapses.
-pub const COMPOSER_SCROLL_THRESHOLD_PX: f64 = 24.0;
-/// How long a gesture stays one gesture.
-pub const COMPOSER_SCROLL_RESET_MS: f64 = 120.0;
-/// How close to the bottom still counts as at the bottom.
-pub const COMPOSER_BOTTOM_THRESHOLD_PX: f64 = 10.0;
+/// The tallest share of the pane the box takes before its text scrolls inside it.
+///
+/// CDXC:SessionChat 2026-12-23 DECISION:
+/// User: "how can i make this not appear to the left of my text when i type in the chat box and it's 1 line?", then picked "always two rows" (option H), "Move the mode into the model list" and "No, change it for everyone": the text is always on top at the box's left edge and the model with its effort and the buttons are always the row below, even for one word, so the box only grows by lines of text; it has no permission mode button, and no setting brings either back. Supersedes the 48px row (layout I) of 2026-12-22 and keeps the rest of that day's picks ("Chat box: lots of options", Q2273 to Q2281, after "i don't like it's default height" and "i want to take away the animation where i scroll up and the chat box expands/collapses"): the pills stay on top; the box grows to a third of the chat, then scrolls inside; the button that fills the chat shows from four lines; past three lines the Inbox folds to its bar, never away; 12px corners, round grey buttons, a thin border. Scrolling the chat never changes the box, so the one-line collapse (2026-09-21 to 2026-12-22), its animation and its "While scrolling, the chat box" setting are gone; do not bring them back.
+/// CDXC:SessionChat 2026-12-23 SEE-ALSO: `apps/desktop/src/app/native_chat/composer_rows.rs` draws it on the computer; `apps/mobile/app/src/chat/native/composer/composerRows.ts` holds the phone's copy of these numbers.
+pub const COMPOSER_PANE_SHARE: f64 = 0.34;
+/// What the box holds besides its text, taken off that share.
+const COMPOSER_CHROME_PX: f64 = 60.0;
+/// The box always shows this many lines of a long text, however short the pane.
+const COMPOSER_MIN_GROWN_LINES: usize = 3;
+/// The text may cover this many lines before the Inbox above the box folds to its bar.
+pub const INBOX_FOLDS_PAST_LINES: usize = 3;
+/// The button that fills the chat with the box shows from this many lines.
+pub const EXPAND_SHOWS_FROM_LINES: usize = 4;
+
+/// How many lines of text the box shows before it scrolls, in a pane this tall (unscaled px).
+pub fn composer_max_lines(pane_height_px: f64, line_height_px: f64) -> usize {
+    let room = pane_height_px * COMPOSER_PANE_SHARE - COMPOSER_CHROME_PX;
+    ((room / line_height_px.max(1.0)).floor().max(0.0) as usize).max(COMPOSER_MIN_GROWN_LINES)
+}
 
 /// What the renderer measured about its own toolbar.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -64,153 +76,4 @@ pub fn fit_composer_controls(measurements: &ComposerMeasurements) -> ComposerFit
         overflowed,
         options_overflowed: required > measurements.available && measurements.has_overflow_options,
     }
-}
-
-/// One in-flight scroll gesture over the composer.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ComposerScrollGesture {
-    pub accumulated_delta_px: f64,
-    pub collapse_suppressed: bool,
-    /// `-Infinity` until the first event, so the first one never continues an earlier gesture.
-    pub last_event_at: f64,
-}
-
-impl Default for ComposerScrollGesture {
-    fn default() -> Self {
-        Self {
-            accumulated_delta_px: 0.0,
-            collapse_suppressed: false,
-            last_event_at: f64::NEG_INFINITY,
-        }
-    }
-}
-
-impl ComposerScrollGesture {
-    /// Back to no gesture at all.
-    pub fn reset(&mut self) {
-        *self = Self::default();
-    }
-
-    /// An expand or a caret move inside the same gesture cancels its collapse.
-    pub fn suppress(&mut self, now: f64, gesture_reset_ms: f64) {
-        if now - self.last_event_at <= gesture_reset_ms {
-            self.collapse_suppressed = true;
-        }
-    }
-
-    /// Folds one wheel event in and answers whether the composer should collapse now.
-    pub fn record(&mut self, input: &ComposerScrollInput) -> bool {
-        self.last_event_at = input.now;
-        if self.collapse_suppressed
-            || !input.collapse_eligible
-            || !input.can_scroll_in_gesture_direction
-            || input.scrolls_toward_logical_end
-        {
-            self.accumulated_delta_px = 0.0;
-            return false;
-        }
-        self.accumulated_delta_px += input.delta_px;
-        if self.accumulated_delta_px < input.collapse_threshold_px {
-            return false;
-        }
-        self.accumulated_delta_px = 0.0;
-        true
-    }
-}
-
-/// One wheel event over the composer.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ComposerScrollInput {
-    pub now: f64,
-    pub delta_px: f64,
-    pub collapse_threshold_px: f64,
-    pub collapse_eligible: bool,
-    pub can_scroll_in_gesture_direction: bool,
-    pub scrolls_toward_logical_end: bool,
-}
-
-/// One wheel event over the transcript, as its renderer measured it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ComposerWheel {
-    pub now_ms: f64,
-    /// Positive scrolls toward the start of the transcript, negative toward its end.
-    pub delta_px: f64,
-    /// How far the last row's end is below the viewport, before this event moves the list.
-    pub distance_to_end_px: f64,
-    /// Whether the list can still move in the event's direction.
-    pub can_scroll: bool,
-    /// Whether the box may collapse at all right now (`can_collapse_composer` and the renderer's
-    /// own reasons).
-    pub eligible: bool,
-}
-
-/// Whether the chat box is drawn one line high, and the wheel gesture that decides it.
-///
-/// CDXC:SessionChat 2026-11-10 WHY: The rule is a value of its own so the desktop and the web build run it in the wheel handler itself, on their own copy, and the box moves in the same frame. Sent to the chat host as an action per wheel event, the collapse and the expand waited behind every other chat's events on the host's one thread, and each event walked the whole chat first (2.3 ms on an 18,000-message coordinator chat on an idle Mac, 5 ms and up to 28 ms on a loaded one), so a fling to the bottom of a long chat left the box closed over an empty band for seconds. The phone still sends `composerExpand`, which runs the same rule on the core's copy.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct ComposerCollapse {
-    pub collapsed: bool,
-    pub scroll: ComposerScrollGesture,
-}
-
-impl ComposerCollapse {
-    fn begin(&mut self, now_ms: f64) {
-        if now_ms - self.scroll.last_event_at > COMPOSER_SCROLL_RESET_MS {
-            self.scroll.reset();
-        }
-    }
-
-    /// The box opens. `editor` is a press or a keystroke in the box itself, which also cancels
-    /// the collapse of a wheel gesture still under way.
-    pub fn expand(&mut self, now_ms: f64, editor: bool) {
-        self.begin(now_ms);
-        if editor {
-            self.scroll.suppress(now_ms, COMPOSER_SCROLL_RESET_MS);
-        }
-        self.collapsed = false;
-    }
-
-    /// Folds one wheel event in: enough travel away from the end collapses the box, and a wheel
-    /// toward the end with the last row in view opens it again.
-    pub fn wheel(&mut self, wheel: &ComposerWheel) {
-        self.begin(wheel.now_ms);
-        let toward_end =
-            wheel.delta_px < 0.0 && wheel.distance_to_end_px <= COMPOSER_BOTTOM_THRESHOLD_PX;
-        if self.scroll.record(&ComposerScrollInput {
-            now: wheel.now_ms,
-            delta_px: wheel.delta_px.abs(),
-            collapse_threshold_px: COMPOSER_SCROLL_THRESHOLD_PX,
-            collapse_eligible: wheel.eligible && !self.collapsed,
-            can_scroll_in_gesture_direction: wheel.can_scroll,
-            scrolls_toward_logical_end: toward_end,
-        }) {
-            self.collapsed = true;
-        }
-        if !wheel.eligible || toward_end {
-            self.collapsed = false;
-        }
-    }
-}
-
-/// Whether the composer may collapse at all right now.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CollapseGate {
-    pub maximized: bool,
-    pub note_open: bool,
-    pub suggestions_open: bool,
-    pub has_error: bool,
-    pub attachment_count: u32,
-    pub pending_attachments: u32,
-    pub queued_prompts: usize,
-}
-
-/// The gate itself: anything that owns the space below the input keeps the box open.
-pub fn can_collapse_composer(gate: &CollapseGate) -> bool {
-    !gate.maximized
-        && !gate.note_open
-        && !gate.suggestions_open
-        && !gate.has_error
-        && gate.attachment_count == 0
-        && gate.pending_attachments == 0
-        && gate.queued_prompts == 0
 }

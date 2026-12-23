@@ -39,7 +39,7 @@ jobs:
           submodules: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24.22.3
+          node-version: 24.24.0
       - name: Install App Store Connect API key
         env:
           ASC_ISSUER_ID: ${{ secrets.APPLE_ASC_ISSUER_ID }}

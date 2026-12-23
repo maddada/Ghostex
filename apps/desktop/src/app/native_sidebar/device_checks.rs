@@ -1,5 +1,4 @@
 //! The checks view is shared by the native and browser shells.
-use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use std::collections::BTreeMap;
 
 use crate::{GhostexGpuiApp, app::helpers::*};
@@ -10,21 +9,40 @@ use serde_json::{Value, json};
 
 #[cfg(not(ghostex_web))]
 mod approved_pairs;
+#[cfg(not(ghostex_web))]
+mod computer_use;
 mod controls;
 mod evidence;
 mod link_pair;
 mod look;
+mod menu;
+#[cfg(not(ghostex_web))]
+mod mesh;
+#[cfg(not(ghostex_web))]
+mod mesh_card;
+#[cfg(not(ghostex_web))]
+mod mesh_dialog;
 mod picker;
 mod removal;
 mod selected;
-use look::{Look, action, button, detail_card, fact, note};
+use look::{
+    Look, action, button, detail_card, fact, name_and_status, note, quiet_ink, row_body, row_frame,
+    scroll_down,
+};
 #[derive(Default)]
 pub(crate) struct Checks {
     #[cfg(not(ghostex_web))]
     pairs: approved_pairs::Panel,
+    #[cfg(not(ghostex_web))]
+    mesh: mesh::Panel,
+    #[cfg(not(ghostex_web))]
+    uses: computer_use::Panel,
+    popover: menu::Popover,
     controls: controls::Controls,
     /// The tab a search last flashed, and how many flashes so far (each flash a new animation).
     search_flash: (Option<&'static str>, u64),
+    /// A search found the "Your computers" card: scroll to it once it is drawn.
+    show_card: bool,
     removal: Option<removal::Remove>,
     notice: Option<String>,
     pub(crate) open: bool,
@@ -42,7 +60,6 @@ pub(crate) struct Checks {
     legend: bool,
     details: bool,
     pending_refresh: bool,
-    legend_focus: Option<gpui::FocusHandle>,
     pair: Option<(String, String)>,
     /// The "Connect two computers" two-picker bar above the graph (W593, Q1835).
     picker_open: bool,
@@ -57,7 +74,7 @@ pub(crate) struct Checks {
     quiet_followup: bool,
     /// Connection cards whose four checks are shown (Show the 4 checks).
     steps: std::collections::BTreeSet<String>,
-    /// The last finished check found a failure (selects it once when one appears).
+    /// The last finished check found a failure.
     trouble: bool,
 }
 
@@ -83,45 +100,11 @@ fn failures(c: &Checks) -> Vec<String> {
     names
 }
 
-/// The first failing computer, as the selection key the graph and details use.
-fn first_failure(c: &Checks) -> Option<String> {
-    for (i, (_, report)) in c.reports.iter().enumerate() {
-        let Ok(data) = report else { continue };
-        if data["checked"] != true {
-            continue;
-        }
-        for (n, row) in rows(data).iter().enumerate() {
-            if row["state"] != "failed" {
-                continue;
-            }
-            if n == 0 {
-                return Some(format!("local:{i}"));
-            }
-            if saved_machine(row) {
-                return Some(format!("{i}:{}", text(row, "id")));
-            }
-        }
-    }
-    None
-}
-
 impl Checks {
-    /// After a check: keep technical diagnostics folded behind Connection details (W593, Q1833),
-    /// and select the first failing computer once when a new problem appears.
+    /// After a check: the evidence folds away once nothing fails (W593, Q1833).
     fn note_failures(&mut self) {
-        let trouble = !failures(self).is_empty();
-        if !trouble {
-            self.details = false;
-        }
-        if trouble
-            && !self.trouble
-            && self.pair.is_none()
-            && self.expanded.is_none()
-            && let Some(key) = first_failure(self)
-        {
-            self.expanded = Some(key);
-        }
-        self.trouble = trouble;
+        self.trouble = !failures(self).is_empty();
+        self.details &= self.trouble;
     }
 }
 
@@ -369,14 +352,11 @@ impl GhostexGpuiApp {
         if let Some(panel) = self.remote_panel(window, cx) {
             return panel;
         }
+        let checks = &mut self.native_sidebar.checks;
+        let show_card = !checks.reports.is_empty() && std::mem::take(&mut checks.show_card);
         let checks = &self.native_sidebar.checks;
         let ink = titlebar_active_text_color();
-        let border = titlebar_popup_menu_border_color();
         let compact = window.viewport_size().width < px(1150.);
-        let checked = checks
-            .reports
-            .iter()
-            .any(|(_, r)| r.as_ref().is_ok_and(|v| v["checked"] == true));
         let mut edges = Vec::new();
         let mut messages = Vec::new();
         let mut locals = Vec::new();
@@ -411,102 +391,47 @@ impl GhostexGpuiApp {
                 edges.push((i, source.clone(), r));
             }
         }
-        let expired = locals
-            .iter()
-            .any(|(_, _, r)| r["checked"] == true && expired_report(r));
-        let failing = failures(checks);
-        let trouble = !failing.is_empty();
-        // One status line under the title replaces the separate status card.
-        // CDXC:RemoteMachines 2026-12-14 DECISION: User, on the "Check all to compare saved directions. No agent starts." line under Devices: "i don't need this". Before any check the title stands alone. Since Q1625 (2026-12-15) the line, like Check all, shows only while a connection has failed.
-        let status = if !trouble {
-            None
-        } else if checks.busy {
-            Some("Checking connections…".to_owned())
-        } else if checks.stale || expired {
-            Some("Connection status needs a refresh.".to_owned())
-        } else {
-            Some(format!(
-                "Can't reach {}. Open Connection details below to troubleshoot.",
-                failing.join(", ")
-            ))
-        };
-        let can_connect_two = computers(checks).len() >= 2;
+        let trouble = !failures(checks).is_empty();
+        // CDXC:RemoteMachines 2026-12-22 DECISION: User, on this page's text: "this is not good writing here, it's long and not needed. Simplify please". The title stands alone: a computer's row says when it can't be reached, Check now shows only while a check has failed (Q1625, 2026-12-15), and everything rare is in ⋯.
+        let busy = checks.busy || checks.running.is_some();
         let actions = h_flex()
             .flex_none()
             .gap(px(8.))
             .items_center()
-            .child(
-                button("", 0, Look::Quiet, Some("titlebar/info-circle.svg"))
-                    .px(px(8.))
-                    .when_some(checks.legend_focus.as_ref(), |v, f| v.track_focus(f))
-                    .aria_label("Connection key")
-                    .managed_tooltip_with_placement(ManagedTooltipPlacement::Auto, |window, cx| {
-                        super::link_chips::sidebar_style_tooltip(MESH_KEY.to_owned(), window, cx)
-                    })
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        let c = &mut app.native_sidebar.checks;
-                        c.legend = !c.legend;
-                        cx.notify();
-                    })),
-            )
-            .when(can_connect_two, |actions| {
-                actions.child(
-                    button(
-                        "Connect devices",
-                        0,
-                        if checks.picker_open {
-                            Look::Primary
-                        } else {
-                            Look::Secondary
-                        },
-                        Some("titlebar/link.svg"),
-                    )
-                    .aria_expanded(checks.picker_open)
-                    .on_click(cx.listener(|app, _, _, cx| app.toggle_connect_picker(cx))),
-                )
-            })
-            .child(
-                button(
-                    "Add computer",
-                    0,
-                    Look::Secondary,
-                    Some("titlebar/plus.svg"),
-                )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.open_app_modal_from_bridge(
-                        json!({"type":"open","modal":"remoteSetup","device":"computer"}),
-                        cx,
-                    )
-                })),
-            )
             .when(trouble, |actions| {
                 actions.child(
                     button(
                         if checks.busy {
                             "Checking…"
-                        } else if checked {
-                            "Check now"
                         } else {
-                            "Check all"
+                            "Check now"
                         },
                         0,
-                        Look::Primary,
+                        Look::Secondary,
                         Some("titlebar/refresh.svg"),
                     )
-                    .aria_label("Check all")
-                    .when(!checks.busy && checks.running.is_none(), |v| {
+                    .when(!busy, |v| {
                         v.on_click(cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)))
                     })
-                    .when(checks.busy || checks.running.is_some(), |v| {
-                        v.opacity(0.6).cursor_default()
-                    }),
+                    .when(busy, |v| v.opacity(0.6).cursor_default()),
                 )
             })
+            .child(
+                button("Add computer", 0, Look::Primary, Some("titlebar/plus.svg")).on_click(
+                    cx.listener(|app, _, _, cx| {
+                        app.open_app_modal_from_bridge(
+                            json!({"type":"open","modal":"remoteSetup","device":"computer"}),
+                            cx,
+                        )
+                    }),
+                ),
+            )
+            .child(self.page_menu(checks, trouble, cx))
             .into_any_element();
         let header = controls::top_bar(
             controls::Back::None,
             None,
-            status.map(Into::into),
+            None,
             Some(actions),
             Some("overview"),
             cx,
@@ -523,54 +448,37 @@ impl GhostexGpuiApp {
         if let Some(notice) = &checks.notice {
             body = body.child(note(notice.clone()))
         }
-        if checks.legend
-            || checks
-                .legend_focus
-                .as_ref()
-                .is_some_and(|f| f.is_focused(window))
-        {
-            body = body.child(note(MESH_KEY.replace('\n', " ")))
+        if checks.legend {
+            body = body.child(note(MESH_KEY))
         }
-        if checks.picker_open && can_connect_two {
+        if checks.picker_open && computers(checks).len() >= 2 {
             body = body.child(self.connect_picker_bar(checks, cx));
         }
-        let mut caption = None;
         if !locals.is_empty() {
-            let (graph, route) = network(&edges, checks, self, cx);
-            caption = route;
-            body = body.child(graph);
+            body = body.child(network(&edges, checks, self, cx));
         }
-        body = body.child(self.graph_tools(checks, cx));
-        body = body.child(self.mesh_panel(checks, caption, cx));
+        if show_card {
+            // The card comes right after the graph and whatever stands above it.
+            let above = [
+                checks.notice.is_some(),
+                checks.legend,
+                checks.picker_open && computers(checks).len() >= 2,
+                !locals.is_empty(),
+            ];
+            checks
+                .scroll
+                .scroll_to_top_of_item(above.into_iter().filter(|shown| *shown).count());
+        }
         #[cfg(not(ghostex_web))]
         {
-            body = body.child(self.approved_pair_panel(checks, cx));
+            body = body
+                .child(self.computer_list(checks, cx))
+                .children(self.mesh_dialog(window, cx));
         }
-        if trouble {
-            body = body.child(
-                h_flex().child(
-                    button(
-                        if checks.details {
-                            "Hide connection details"
-                        } else {
-                            "Connection details"
-                        },
-                        0,
-                        Look::Quiet,
-                        Some(if checks.details {
-                            "titlebar/chevron-up.svg"
-                        } else {
-                            "titlebar/chevron-down.svg"
-                        }),
-                    )
-                    .aria_expanded(checks.details)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        let c = &mut app.native_sidebar.checks;
-                        c.details = !c.details;
-                        cx.notify();
-                    })),
-                ),
-            );
+        body = body.children(self.connections_card(checks, cx));
+        #[cfg(not(ghostex_web))]
+        {
+            body = body.children(self.approved_pair_panel(checks, cx));
         }
         if trouble && checks.details {
             let pc = computers(checks);
@@ -582,7 +490,7 @@ impl GhostexGpuiApp {
             }
             if !messages.is_empty() {
                 body = body.child(note(
-                    "Some checks were unavailable. Reconnect the computer and run Check all again.",
+                    "Some checks were unavailable. Reconnect the computer and check again.",
                 ));
             }
             for (n, (i, source, r)) in edges.iter().enumerate() {
@@ -685,8 +593,6 @@ impl GhostexGpuiApp {
                     continue;
                 }
                 let mut card = detail_card()
-                    .border_1()
-                    .border_color(border)
                     .child(
                         h_flex()
                             .flex_wrap()
@@ -1159,8 +1065,7 @@ fn connected_for_pairing(app: &GhostexGpuiApp, id: &str) -> bool {
 fn connected_for_pairing(_: &GhostexGpuiApp, _: &str) -> bool {
     false
 }
-// The sidebar tooltip truncates each line at 320 px. Keep the key readable on hover.
-const MESH_KEY: &str = "Arrows show which computer can open which.\nGreen means connected. Red means can't reach.\nDashed means not checked yet.\nDrag a computer onto another to connect them.";
+const MESH_KEY: &str = "Arrows show which computer can open which. Green is connected, red can’t be reached, dashed isn’t checked yet.";
 fn card_fill() -> gpui::Hsla {
     // Remote lives in the workspace. Use the same glass and Chat box role as
     // the inline composer, including any alpha supplied by the user's theme.
@@ -1175,12 +1080,15 @@ impl GhostexGpuiApp {
     pub(crate) fn open_remote_graph(&mut self, cx: &mut Context<Self>) {
         if !self.native_sidebar.checks.open {
             self.native_sidebar.checks.open = true;
-            self.native_sidebar.checks.legend_focus = Some(cx.focus_handle().tab_stop(true));
-            // CDXC:RemoteMachines 2026-12-15 DECISION: the user picked "Hide checks until something is wrong" (Q1625): Devices shows the computers and their settings, checks them quietly when it opens, and shows Check all and the evidence only when a connection fails. The saved computers are read first so the graph draws at once.
+            // CDXC:RemoteMachines 2026-12-15 DECISION: the user picked "Hide checks until something is wrong" (Q1625): Devices shows the computers and their settings, checks them quietly when it opens, and shows Check now and the evidence only when a connection fails. The saved computers are read first so the graph draws at once.
             self.native_sidebar.checks.quiet_followup = true;
             self.request_device_checks(false, cx);
             #[cfg(not(ghostex_web))]
-            self.refresh_approved_pairs_quietly(cx);
+            {
+                self.refresh_approved_pairs_quietly(cx);
+                self.poll_mesh(cx);
+                self.poll_computer_use(cx);
+            }
         }
         self.notify_native_sidebar(cx);
         cx.notify();
@@ -1198,6 +1106,7 @@ impl GhostexGpuiApp {
         checks.expanded = None;
         checks.pair = Some((from, to));
         checks.screen_help = None;
+        scroll_down(&checks.scroll);
         cx.notify();
     }
 
@@ -1339,9 +1248,7 @@ fn selection_key_for_computer(c: &Checks, id: &str) -> Option<String> {
 }
 
 fn selected_computer<'a>(c: &Checks, pc: &'a [Computer]) -> Option<&'a Computer> {
-    let Some(target) = c.expanded.as_deref() else {
-        return pc.get(1).or_else(|| pc.first());
-    };
+    let target = c.expanded.as_deref()?;
     for (i, (_, data)) in c.reports.iter().enumerate() {
         if target == format!("local:{i}") {
             return pc.iter().find(|m| {

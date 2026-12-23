@@ -83,7 +83,7 @@ pub(crate) fn grouped_search(
 /// fields/advanced.rs), so it doesn't invite a click.
 ///
 /// CDXC:Coordinators 2026-12-04 DECISION:
-/// User (Q402): the coordinator rows (playbook, every effort level, board view, Quiet View for coordinators) live on Settings > Coordinators, not in a Chat page fold. Supersedes the 2026-11-27 "keep coordinator rows as is".
+/// User (Q402): the coordinator rows (playbook, board view, Quiet View for coordinators) live on Settings > Coordinators, not in a Chat page fold. Supersedes the 2026-11-27 "keep coordinator rows as is".
 ///
 /// Which rows a render pass draws: the everyday rows (the page body) or the Power User Flags
 /// (their fold). `None` draws all, for the search's own

@@ -28,6 +28,7 @@ pub(crate) mod model;
 pub(crate) mod native_beads;
 pub(crate) mod native_changes;
 pub(crate) mod native_chat;
+pub(crate) mod native_inbox;
 pub(crate) mod native_kanban;
 pub(crate) mod native_media_gen;
 pub(crate) mod native_sidebar;
@@ -57,6 +58,7 @@ pub(crate) mod project_views {
     include!(concat!(env!("OUT_DIR"), "/project_views.rs"));
 }
 mod add_session_link_modal_lifecycle;
+mod agent_update_password_modal_lifecycle;
 pub(crate) mod broadcast_known_values;
 mod coordinator_details_modal_lifecycle;
 mod create_linear_ticket_modal_lifecycle;

@@ -149,6 +149,7 @@ impl GhostexGpuiApp {
                     || message["params"]["collectWithAgent"] == true;
                 self.open_gpui_feedback_modal(collect_with_agent, cx);
             }
+            Some("inboxCatchUpNext") => self.go_on_inbox_tour(cx),
             // A row of a coordinator's Threads panel: that thread's chat, on the same machine.
             // gxserver resumed it first when it was closed (`openCoordinatorThread`). An agent
             // message card's session-name pill opens the other session's chat the same way.
@@ -415,7 +416,9 @@ impl GhostexGpuiApp {
                 let choice = message["choice"]
                     .as_str()
                     .or_else(|| message["params"]["choice"].as_str())
-                    .filter(|choice| matches!(*choice, "compact" | "send"))
+                    .filter(|choice| {
+                        ghostex_gx_chat_core::composer::compact_prompt::is_saved_pick(choice)
+                    })
                     .map(str::to_string);
                 if let Some(choice) = choice {
                     let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
@@ -936,6 +939,20 @@ impl GhostexGpuiApp {
             Some("openSettingsPage") => self.web_chat_needs_app_toast(
                 "Settings are in the Ghostex app",
                 match message["page"].as_str() {
+                    // An automatic compaction's row names its setting; the compact card, only the
+                    // row that says when it asks.
+                    Some("extensions") => {
+                        "Quick Compact is in Settings > Extensions in the Ghostex app."
+                    }
+                    Some("agents")
+                        if message["setting"].is_string()
+                            && message["setting"] != "offerCompactBeforeSending" =>
+                    {
+                        "Search for compact in Settings > Agents in the Ghostex app."
+                    }
+                    Some("agents") if message["search"].is_string() => {
+                        "Choose when it asks in Settings > Agents > Defaults in the Ghostex app."
+                    }
                     Some("agents") => {
                         "Install or turn on agents in Settings > Agents in the Ghostex app."
                     }

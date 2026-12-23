@@ -43,7 +43,6 @@ const FAILED_COLOR: u32 = 0xef4444;
 const STAR_COLOR: u32 = 0xf5b301;
 const MENU_WIDTH: f32 = 280.0;
 /// The message box's corner radius (`composer.rs`), which the tray is inset by.
-const COMPOSER_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_CHAT;
 /// The gap the composer's footer leaves between the tray and the box (`composer.rs`).
 const FOOTER_GAP: f32 = 8.0;
 /// The tray's own padding at its sides.
@@ -205,6 +204,20 @@ impl NativeChatView {
             }
         }
         cx.notify();
+    }
+
+    /// Tells the chat core when the draft's Coordinator switch moved, so the Reasoning list dims
+    /// the levels a coordinator can't run on at once (gx-chat-core menus/draft_coordinator.rs).
+    /// Checked on every frame because the switch also turns on with the chat (New coordinator) and
+    /// a new session's core has heard nothing yet. Send turns the switch off here while the chat
+    /// becomes a coordinator, which the core is not told, so nothing lights up in between.
+    pub(super) fn sync_draft_coordinator(&mut self, cx: &mut Context<Self>) {
+        let on = self.draft_coordinator_mode;
+        if self.draft_coordinator_sent == Some(on) || (!on && !self.draft_toggle_pills_shown()) {
+            return;
+        }
+        self.draft_coordinator_sent = Some(on);
+        self.invoke(json!({ "type": "setDraftCoordinator", "on": on }), cx);
     }
 
     /// The setup bar's parts in two groups:
@@ -621,7 +634,7 @@ impl NativeChatView {
         // The room inside the tray: the box's width less the tray's inset, padding and border.
         let composer = self.composer_bounds.get().size.width.as_f32();
         let available = if composer > 0.0 {
-            composer - (COMPOSER_RADIUS + TRAY_PADDING) * 2.0 * s - 2.0
+            composer - (super::composer_rows::COMPOSER_RADIUS + TRAY_PADDING) * 2.0 * s - 2.0
         } else {
             0.0
         };
@@ -862,7 +875,7 @@ impl NativeChatView {
             div()
                 .w_full()
                 .relative()
-                .px(px(COMPOSER_RADIUS * s))
+                .px(px(super::composer_rows::COMPOSER_RADIUS * s))
                 .mb(px(-FOOTER_GAP * s))
                 .child(
                     div()

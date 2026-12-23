@@ -1,6 +1,7 @@
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde_json::{Map, Value};
 
+use crate::acp::claude_in_place_compaction::{is_repeated_row, is_summary_row};
 use crate::session_chat::*;
 
 fn is_tool_result_block(block: &SessionChatBlock) -> bool {
@@ -579,6 +580,9 @@ fn cross_session_queue_key(text: &str) -> Option<String> {
 /// The delivered `user` row names the actual content; `queued_command` attachments already have a keyed `remove` and must not release a second identical entry.
 /// Match each delivery, not task ids globally, because a resumed agent can finish more than once.
 fn claude_delivered_queue_keys(record: &Map<String, Value>) -> Vec<String> {
+    if is_repeated_row(record) {
+        return Vec::new();
+    }
     if let Some(command) = claude_bash_input_command(record) {
         return vec![queued_prompt_key(&command)];
     }
@@ -932,8 +936,8 @@ fn decode_claude_local_command_output(
     })
 }
 
-/// Token counts recorded on Claude Code's `compact_boundary` row (`compactMetadata.preTokens` and,
-/// when present, `postTokens`).
+/// What Claude Code's `compact_boundary` row records: `compactMetadata.preTokens`, `postTokens`
+/// when present, and whether a `/compact` started it (`trigger`).
 fn claude_compaction_info(record: &Map<String, Value>) -> Option<SessionChatCompaction> {
     let metadata = record
         .get("compactMetadata")
@@ -947,7 +951,21 @@ fn claude_compaction_info(record: &Map<String, Value>) -> Option<SessionChatComp
         .get("postTokens")
         .or_else(|| metadata.get("post_tokens"))
         .and_then(Value::as_u64);
-    SessionChatCompaction::from_counts(tokens_before, tokens_after)
+    let trigger = metadata
+        .get("trigger")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let counts = SessionChatCompaction::from_counts(tokens_before, tokens_after);
+    if counts.is_none() && trigger.is_none() {
+        return None;
+    }
+    let (tokens_before, tokens_after) =
+        counts.map_or((None, None), |info| (info.tokens_before, info.tokens_after));
+    Some(SessionChatCompaction {
+        tokens_before,
+        tokens_after,
+        trigger,
+    })
 }
 
 /// A Claude Code transcript line as a chat row; a continued import's first message shows without
@@ -999,6 +1017,10 @@ fn decode_claude_record(
     fallback_id: &str,
     keep_pasted_pictures: bool,
 ) -> Option<SessionChatMessage> {
+    // Quick Compact's summary, and the messages it kept: those are further up already.
+    if is_summary_row(record) || is_repeated_row(record) {
+        return None;
+    }
     let role = record.get("type").and_then(Value::as_str)?;
     if role == CLAUDE_ATTACHMENT_RECORD_TYPE {
         return decode_claude_queued_command(record, fallback_id);
@@ -1411,6 +1433,10 @@ pub(crate) fn decode_claude_turn_lifecycle_record(
     record: &Map<String, Value>,
     fallback_id: &str,
 ) -> Option<SessionChatTurnLifecycle> {
+    // A message written again after a compaction started or ended its turn the first time.
+    if is_repeated_row(record) {
+        return None;
+    }
     let message = record.get("message").and_then(Value::as_object);
     let timestamp = parse_timestamp(record.get("timestamp"));
 

@@ -15,6 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -77,7 +78,14 @@ pub(crate) enum Found {
 /// Hex's own data folder (`dirs::data_dir()/hex` in Hex's `app_paths.rs`, or
 /// `HEX_APPLICATION_SUPPORT_DIR`), where it writes `local-api.json`.
 pub(crate) fn support_dir(home: &Path) -> PathBuf {
-    support_dir_from(home, |name| std::env::var_os(name))
+    // `XDG_DATA_HOME` and `APPDATA` name the account's own folders, so for another home (a test
+    // home, an isolated gxserver) they would lead to the account's real Hex ([`openable`]).
+    let own_home = home == ghostex_paths::user_home_dir();
+    support_dir_from(home, |name| {
+        (own_home || name == "HEX_APPLICATION_SUPPORT_DIR")
+            .then(|| std::env::var_os(name))
+            .flatten()
+    })
 }
 
 pub(crate) fn support_dir_from(
@@ -351,21 +359,14 @@ pub(crate) fn install(home: &Path, log: &Log) -> Result<(), String> {
             let script = scratch.0.join("install-linux.sh");
             download::download(LINUX_INSTALLER, &script, "Hex's installer", log)?;
             log.line("Running Hex's installer.");
-            super::run::run(
-                "/bin/sh",
-                &[&script.to_string_lossy(), "install"],
-                &[],
-                &[],
-                log,
-                INSTALLER_TIMEOUT,
-            )
+            run_installer("/bin/sh", &[&script.to_string_lossy(), "install"], log)
         }
         Os::Windows => {
             let scratch = Scratch::new()?;
             let script = scratch.0.join("install-windows.ps1");
             download::download(WINDOWS_INSTALLER, &script, "Hex's installer", log)?;
             log.line("Running Hex's installer.");
-            super::run::run(
+            run_installer(
                 "powershell.exe",
                 &[
                     "-NoProfile",
@@ -375,15 +376,43 @@ pub(crate) fn install(home: &Path, log: &Log) -> Result<(), String> {
                     "-File",
                     &script.to_string_lossy(),
                 ],
-                &[],
-                &[],
                 log,
-                INSTALLER_TIMEOUT,
             )
         }
     }?;
     tools::forget_latest(tools::ToolId::Hex);
     Ok(())
+}
+
+/// Runs Hex's own installer. A failure says what the installer said last ("Hex installation requires
+/// jq."), since that names what this computer is missing.
+fn run_installer(program: &str, args: &[&str], log: &Log) -> Result<(), String> {
+    let said = Arc::new(Mutex::new(String::new()));
+    let (heard, job_log) = (said.clone(), log.clone());
+    let log = Log::new(move |chunk| {
+        if let Ok(mut said) = heard.lock() {
+            said.push_str(&chunk);
+        }
+        job_log.chunk(chunk);
+    });
+    super::run::run(program, args, &[], &[], &log, INSTALLER_TIMEOUT).map_err(|error| {
+        let said = said.lock().map(|said| said.clone()).unwrap_or_default();
+        match last_words(&said) {
+            words if words.is_empty() => error,
+            words => format!("Hex's installer stopped: {words}"),
+        }
+    })
+}
+
+/// The last lines an installer printed, as one sentence: a missing package is named on its own line
+/// under the reason.
+fn last_words(said: &str) -> String {
+    let lines: Vec<&str> = said
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines[lines.len().saturating_sub(3)..].join(" ")
 }
 
 /// One file of a release, as the manifest names it.

@@ -74,8 +74,6 @@ macro_rules! action_kinds {
 action_kinds! {
     // View state the sub-controllers answer before the main switch.
     RowDetails => "rowDetails",
-    ComposerScroll => "composerScroll",
-    ComposerExpand => "composerExpand",
     ToggleAgentFleet => "toggleAgentFleet",
     ToggleAgentTasks => "toggleAgentTasks",
     ToggleAgentTasksCompleted => "toggleAgentTasksCompleted",
@@ -119,6 +117,8 @@ action_kinds! {
     DismissBoostHint => "dismissBoostHint",
     DismissNativeSwitchOffer => "dismissNativeSwitchOffer",
     SetCoordinatorQualityCollapsed => "setCoordinatorQualityCollapsed",
+    // A new chat's Coordinator switch, `{on}` (menus/draft_coordinator.rs).
+    SetDraftCoordinator => "setDraftCoordinator",
     SetGbotDeskOpen => "setGbotDeskOpen",
     SetCollabGuest => "setCollabGuest",
     ResolveCollabMessage => "resolveCollabMessage",
@@ -195,6 +195,7 @@ action_kinds! {
     CompactPromptClose => "compactPromptClose",
     CompactPromptDismiss => "compactPromptDismiss",
     CompactPromptHold => "compactPromptHold",
+    CompactPromptHover => "compactPromptHover",
     ClearKeep => "clearKeep",
     SendKey => "sendKey",
     Interrupt => "interrupt",
@@ -276,6 +277,8 @@ action_kinds! {
     RestartInMode => "restartInMode",
     // The Mode menu's "Claude in Chrome" switch (`menus/chrome_switch.rs`).
     SetClaudeChrome => "setClaudeChrome",
+    // An automatic compaction's row turns its setting off or on (`transcript/compaction.rs`).
+    SetAutomaticCompaction => "setAutomaticCompaction",
     // Restart now, under a restart-when-idle switch held by background tasks.
     RestartWaitingNow => "restartWaitingNow",
     ModelMenuView => "modelMenuView",

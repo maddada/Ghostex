@@ -1,4 +1,4 @@
-use super::super::{appearance::ChatAppearance, state::NativeChatView};
+use super::super::{appearance::ChatAppearance, mode_section, state::NativeChatView};
 use crate::app::window::native_modal_kit::{SideListPlace, side_list_place};
 use gpui::{
     AppContext as _, Bounds, Context, Entity, FocusHandle, Pixels, Point, ScrollHandle,
@@ -90,12 +90,16 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     side_left: bool,
     /// The panel opening is one of the model picker's side lists (`open_side_list`).
     side_list: bool,
-    /// Where the open side list went from the picker, or where one will go while none is open.
+    /// Where the open side list (or a plain model menu's mode list) went from the picker, or where
+    /// one will go while none is open.
     pub(super) side_list_place: SideListPlace,
     /// Where each depth's panel was anchored, so a panel can reopen in place.
     /// Each open panel's anchor, width, whether it drops below its trigger, and whether a dropped
-    /// list lines its right edge up with the trigger's instead of its left.
-    anchors: Vec<(Bounds<Pixels>, f32, bool, bool)>,
+    /// list lines its right edge up with the trigger's instead of its left, then whether it is a
+    /// side list (`side_list`).
+    anchors: Vec<(Bounds<Pixels>, f32, bool, bool, bool)>,
+    /// The id of the row a reopened mode list or plain model menu keeps highlighted.
+    reselect: Option<Value>,
     parent: *mut std::ffi::c_void,
     /// Opened at the pointer (right-click menus), drawn with `MenuMetrics::CONTEXT`.
     compact: bool,
@@ -214,7 +218,7 @@ impl ChatOptionMenu {
     pub(super) fn panel_hangs_above(&self, depth: usize, panel: Bounds<Pixels>) -> bool {
         self.anchors
             .get(depth)
-            .is_some_and(|&(anchor, _, _, _)| panel.bottom() <= anchor.top())
+            .is_some_and(|&(anchor, ..)| panel.bottom() <= anchor.top())
     }
 
     /// Gives the panel at `depth` a new content height, keeping the edge that faces its anchor (a
@@ -227,7 +231,7 @@ impl ChatOptionMenu {
         rows: Vec<Value>,
         cx: &mut Context<Self>,
     ) {
-        let (Some(&(anchor, _, _, _)), Some(&handle)) =
+        let (Some(&(anchor, ..)), Some(&handle)) =
             (self.anchors.get(depth), self.windows.get(depth))
         else {
             return;
@@ -596,9 +600,11 @@ impl ChatOptionMenu {
     /// Reopens the panel at `depth` with new rows, re-placed against its original anchor.
     /// The Switch Account panel uses this when it grows past the room below its top edge.
     pub(super) fn reopen(&mut self, depth: usize, rows: Vec<Value>, cx: &mut Context<Self>) {
-        if let Some(&(anchor, width, below, right)) = self.anchors.get(depth) {
+        if let Some(&(anchor, width, below, right, side_list)) = self.anchors.get(depth) {
             self.reopening = true;
+            self.side_list = side_list;
             self.open_panel_at(rows, anchor, width, depth, below, right, cx);
+            self.side_list = false;
             self.reopening = false;
         }
     }
@@ -617,7 +623,9 @@ impl ChatOptionMenu {
             return;
         }
         self.anchors.truncate(depth);
-        self.anchors.push((anchor, width, below, right_aligned));
+        self.anchors
+            .push((anchor, width, below, right_aligned, self.side_list));
+        let reselect = self.reselect.take();
         for row in &mut rows {
             if let Some(action) = row["hotkeyAction"].as_str() {
                 row["detail"] = crate::app::hotkeys::gpui_configured_hotkey_label(action).into();
@@ -754,6 +762,15 @@ impl ChatOptionMenu {
         } else {
             anchor.left() - width - px(4.0 * scale)
         };
+        // A plain model menu's mode list is a submenu, not a side list; its arrow keys still need
+        // the side it opened on (`on_key_down` in render.rs).
+        if side_list.is_none() && depth > 0 && mode_section::is_mode_list(&rows) {
+            self.side_list_place = if x < anchor.left() {
+                SideListPlace::Left
+            } else {
+                SideListPlace::Right
+            };
+        }
         let y = if side_list == Some(SideListPlace::Over) {
             // Over the picker, next to the row it belongs to, so the row stays in view.
             let above = anchor.top() - px(4.0 * scale) - height;
@@ -1038,6 +1055,18 @@ impl ChatOptionMenu {
                                         panel.model_menu_changed(cx)
                                     })
                                 })
+                            } else if mode_section::is_mode_list(&rows)
+                                || mode_section::has_mode_row(&rows)
+                            {
+                                menu.read(cx).chat.upgrade().map(|chat| {
+                                    cx.observe_in(
+                                        &chat,
+                                        window,
+                                        |panel: &mut ChatOptionMenuPanel, chat, window, cx| {
+                                            panel.mode_rows_changed(&chat, window, cx)
+                                        },
+                                    )
+                                })
                             } else {
                                 None
                             };
@@ -1048,13 +1077,22 @@ impl ChatOptionMenu {
                             let snooze_picker = ChatOptionMenu::panel_snooze_picker(
                                 &menu, depth, &rows, window, cx,
                             );
+                            // A mode list opens on the mode in use, so the arrows start there; one
+                            // reopened in place stays on the row it was on.
+                            let selected = reselect
+                                .and_then(|id| rows.iter().position(|row| row["id"] == id))
+                                .or_else(|| {
+                                    mode_section::is_mode_list(&rows)
+                                        .then(|| rows.iter().position(|row| row["checked"] == true))
+                                        .flatten()
+                                });
                             ChatOptionMenuPanel {
                                 menu,
                                 depth,
                                 rows: Arc::new(rows),
                                 heights,
                                 focus,
-                                selected: None,
+                                selected,
                                 selected_tile: 0,
                                 scroll: Default::default(),
                                 child: None,
@@ -1111,6 +1149,59 @@ impl ChatOptionMenu {
     }
 }
 
+impl ChatOptionMenuPanel {
+    /// The chat published a new snapshot while a mode list, or a plain model menu with the Mode row,
+    /// is open: the rows follow it in place, and the panel is placed again when their heights changed.
+    fn mode_rows_changed(
+        &mut self,
+        chat: &Entity<NativeChatView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let snapshot = chat.read(cx).snapshot.clone();
+        let next = if mode_section::is_mode_list(&self.rows) {
+            mode_section::mode_view(&snapshot)["rows"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            mode_section::model_rows_with_mode(&snapshot)
+        };
+        if next == *self.rows {
+            return;
+        }
+        let depth = self.depth;
+        if next.is_empty() {
+            self.menu
+                .update(cx, |menu, cx| menu.truncate(depth, true, cx));
+            return;
+        }
+        let (appearance, metrics) = {
+            let menu = self.menu.read(cx);
+            (menu.appearance.clone(), menu.metrics())
+        };
+        let width = window.bounds().size.width.as_f32() / appearance.scale;
+        match super::geometry::measure_rows(&next, width, metrics, &appearance, cx) {
+            Ok(heights) if heights == self.heights => {
+                self.rows = Arc::new(next);
+                cx.notify();
+            }
+            _ => {
+                let highlighted = self
+                    .selected
+                    .and_then(|index| self.rows.get(index))
+                    .map(|row| row["id"].clone())
+                    .filter(Value::is_string);
+                self.menu.update(cx, |menu, cx| {
+                    menu.reselect = highlighted;
+                    menu.reopen(depth, next, cx);
+                    menu.reselect = None;
+                })
+            }
+        }
+    }
+}
+
 impl NativeChatView {
     pub(crate) fn active_option_menu_source(&self, cx: &gpui::App) -> Option<gpui::WindowId> {
         let active = cx.active_window()?.window_id();
@@ -1130,33 +1221,26 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(rows) = self.snapshot["optionMenus"][kind]
-            .as_array()
-            .filter(|rows| !rows.is_empty())
-            .cloned()
-        else {
-            return;
+        let rows = if kind == "model" {
+            mode_section::model_rows_with_mode(&self.snapshot)
+        } else {
+            self.snapshot["optionMenus"][kind]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
         };
+        if rows.is_empty() {
+            return;
+        }
         if self.chat_menu_toggled_shut(super::super::menu_toggle::option_pill_trigger_id(kind), cx)
         {
             return;
         }
         self.menu_side = Some(MenuSide::Left);
-        // Codex's modes say what each one allows under its name (Claude's rows carry no line).
-        let described_modes = kind == "mode"
-            && rows
-                .iter()
-                .any(|row| row["description"].is_string() && row["heading"] != true);
         self.show_chat_menu(
             rows,
             trigger,
-            if kind == "model" {
-                256.0
-            } else if described_modes {
-                400.0
-            } else {
-                240.0
-            },
+            if kind == "model" { 256.0 } else { 240.0 },
             window,
             cx,
         );
@@ -1276,6 +1360,7 @@ impl NativeChatView {
             side_list: false,
             side_list_place: SideListPlace::Right,
             anchors: vec![],
+            reselect: None,
             parent,
             compact: below,
             rekeys: 0,

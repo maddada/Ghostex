@@ -30,6 +30,9 @@ impl GhostexGpuiApp {
         } else if action.command["type"] == "beadsMenu" {
             // A row of a Beads view menu (native_beads/menus.rs) shown with this menu.
             self.run_beads_menu_command(&action.command, window, cx);
+        } else if action.command["type"] == "inboxMenu" {
+            // A row of an Inbox menu (native_inbox/menus.rs) shown with this menu.
+            self.run_inbox_menu_command(&action.command, cx);
         } else if action.command["type"] == "chief" {
             // Chief's row and menu (native_sidebar/chief.rs).
             self.run_native_sidebar_chief_command(&action.command, window, cx);
@@ -415,6 +418,7 @@ impl GhostexGpuiApp {
         if command["type"] == "selectSession" && command["mode"] == "focus" {
             if let Some(session_id) = command["sessionId"].as_str() {
                 crate::app::native_chat::diagnostics::focus_requested(session_id);
+                self.navigation_history_session_clicked(session_id);
             }
             crate::support_logs::append(
                 crate::support_logs::GpuiSupportLog::SidebarRefresh,

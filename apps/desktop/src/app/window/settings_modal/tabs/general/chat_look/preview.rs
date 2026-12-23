@@ -342,22 +342,7 @@ fn composer(ink: &Ink, state: &PreviewState) -> AnyElement {
     };
     let tools = h_flex()
         .items_center()
-        .child(inline_part(
-            state.look(Part::ModePicker),
-            56.0,
-            0.0,
-            ink,
-            chip("Auto", "titlebar/sparkles.svg"),
-        ))
-        .child(
-            div()
-                .pl(z(if state.shows(Part::ModePicker) {
-                    6.0
-                } else {
-                    0.0
-                }))
-                .child(chip("main", "titlebar/git-branch.svg")),
-        )
+        .child(chip("main", "titlebar/git-branch.svg"))
         .child(div().flex_1())
         .child(inline_part(
             state.look(Part::TerminalButton),
@@ -365,13 +350,6 @@ fn composer(ink: &Ink, state: &PreviewState) -> AnyElement {
             4.0,
             ink,
             icon("titlebar/terminal-2.svg", 15.0, ink.muted),
-        ))
-        .child(inline_part(
-            state.look(Part::MaximizeButton),
-            22.0,
-            4.0,
-            ink,
-            icon("titlebar/arrows-diagonal.svg", 14.0, ink.muted),
         ))
         .child(
             div()
@@ -384,23 +362,11 @@ fn composer(ink: &Ink, state: &PreviewState) -> AnyElement {
                 .bg(hsla(ink.fg))
                 .child(icon("titlebar/arrow-up.svg", 14.0, ink.window)),
         );
-    let full_size = state.look(Part::FullSizeWhileScrolling);
-    let pinned = inline_part(
-        full_size,
-        120.0,
-        0.0,
-        ink,
-        h_flex()
-            .gap(z(4.0))
-            .items_center()
-            .child(icon("titlebar/pin-outline.svg", 10.0, ink.dim))
-            .child(label("Full size while scrolling", 10.0, ink.dim)),
-    );
     marked(
         state.look(Part::Composer),
         ink,
         v_flex()
-            .rounded(z(14.0))
+            .rounded(z(12.0))
             .border_1()
             .border_color(hsla(ink.line))
             .bg(hsla(ink.card))
@@ -408,12 +374,19 @@ fn composer(ink: &Ink, state: &PreviewState) -> AnyElement {
             .gap(z(10.0))
             .child(
                 h_flex()
+                    .items_start()
                     .child(div().flex_1().min_w_0().child(typing))
-                    .child(pinned),
+                    .child(inline_part(
+                        state.look(Part::MaximizeButton),
+                        22.0,
+                        4.0,
+                        ink,
+                        icon("titlebar/maximize.svg", 14.0, ink.muted),
+                    )),
             )
             .child(tools),
     )
-    .rounded(z(16.0))
+    .rounded(z(14.0))
     .into_any_element()
 }
 

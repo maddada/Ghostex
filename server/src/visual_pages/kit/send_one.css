@@ -1,0 +1,30 @@
+/* One card sent on its own (kit/send_one.js): the button at the end of an open card, and the line a sent one folds to. */
+.gx-one-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px 10px;margin-top:10px;font-size:12.5px;line-height:1.4;color:var(--gx-muted)}
+.gx-one-foot[hidden],.gx-one-line[hidden]{display:none}
+.gx-one-said{flex:1 1 160px;min-width:0}
+.gx-one-b{display:inline-flex;flex:none;align-items:center;gap:6px;height:28px;box-sizing:border-box;padding:0 11px;border:1px solid transparent;border-radius:8px;background:color-mix(in srgb,var(--gx-fg) 9%,transparent);color:var(--gx-text);font:500 13px/1 var(--font-sans);white-space:nowrap;cursor:pointer}
+.gx-one-b:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 15%,transparent)}
+.gx-one-b.gx-one-go{border-color:var(--gx-line-strong);color:var(--gx-fg)}
+.gx-one-b:disabled{opacity:.5;cursor:default}
+.gx-one-b:focus-visible,.gx-one-what:focus-visible{outline:2px solid var(--gx-muted);outline-offset:2px}
+.gx-one-b small{font-size:11px;font-weight:400;color:var(--gx-muted);font-variant-numeric:tabular-nums}
+.gx-one-b small:empty{display:none}
+.gx-one-folded>:not(.gx-one-line){display:none!important}
+:is(.gx-card,gx-question).gx-one-folded{padding:10px 14px}
+.gx-one-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:13px;line-height:1.4;color:var(--gx-text)}
+.gx-one-sent:not(.gx-one-folded)>.gx-one-line{margin-bottom:12px}
+.gx-one-what{flex:1 1 170px;min-width:0;padding:0;border:0;border-radius:6px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.gx-one-what b{display:block;font-weight:600;color:var(--gx-fg);overflow-wrap:anywhere}
+.gx-one-what span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:12.5px;color:var(--gx-muted);overflow-wrap:anywhere}
+.gx-one-what:hover b,.gx-one-what:hover span:only-child{text-decoration:underline;text-decoration-color:var(--gx-muted);text-underline-offset:2px}
+.gx-one-side{display:flex;flex-wrap:wrap;flex:0 1 auto;min-width:0;align-items:center;gap:6px 10px}
+.gx-one-side a{min-width:0;overflow-wrap:anywhere}
+.gx-one-state{display:inline-flex;align-items:center;gap:7px}
+.gx-one-state::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--gx-muted)}
+.gx-one-state.gx-one-working::before{background:var(--success)}
+.gx-one-state:is(.gx-one-finished,.gx-one-left)::before{content:"\2713";width:auto;height:auto;background:none;color:var(--success);font-weight:650}
+.gx-one-state.gx-one-failed::before{background:var(--destructive)}
+.gx-one-error{color:var(--destructive)}
+.gx-one-line>p{flex:1 0 100%;margin:0;font-size:12.5px;line-height:1.4}
+.gx-one-line>p:not(.gx-one-error){color:var(--gx-muted)}
+@media (pointer:coarse){.gx-one-b{height:34px;padding:0 14px}}

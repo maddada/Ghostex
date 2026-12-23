@@ -40,10 +40,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
    so the grid still places normal content in its centre track and gx-wide across all three. */
 html:not([data-gx-app]) :is(gx-page,gx-questions):not([hidden],[data-gx-seen]){display:grid}
 :where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(img,video,canvas){max-width:100%;height:auto}
-.gx-send{flex-wrap:nowrap}
-.gx-send:has(.gx-ask-changes){flex-wrap:wrap}
 .gx-send-status{flex:1 1 0}
-.gx-send:has(.gx-ask-changes)>.gx-send-status{flex:1 1 auto;min-width:0}
 .gx-skip-all,.gx-ask-changes{flex:none}
 .gx-send-button{flex:0 1 auto;min-width:0}
 .gx-send-button>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -91,7 +88,7 @@ function name(e){var s=e.tagName.toLowerCase(),c=typeof e.className==="string"?e
 function said(e){var t=(e.textContent||"").replace(/\s+/g," ").trim();return t.length>40?t.slice(0,39)+"…":t;}
 function entry(e){return{element:name(e),text:said(e)};}
 /* The kit's own parts already fit; only the page's own markup is fitted. */
-function kitOwned(e){return !!(e.closest&&e.closest("gx-question,.gx-send,.gx-change-drawer,.gx-theme-switch,#gx-tip,#gx-layout-notice,#gx-answered,.gx-outside-bar,.gx-seg,.gx-tally,.gx-tally-room"));}
+function kitOwned(e){return !!(e.closest&&e.closest("gx-question,.gx-send,.gx-bar-panels,.gx-end,.gx-change-drawer,.gx-theme-switch,#gx-tip,#gx-layout-notice,#gx-answered,.gx-outside-bar,.gx-seg,.gx-tally,.gx-tally-room"));}
 function undo(){
   Array.prototype.forEach.call(document.querySelectorAll("["+MARK+"]"),function(e){
     if(e.getAttribute(MARK)==="wrap"){var child=e.firstElementChild;if(child)e.replaceWith(child);else e.remove();return;}

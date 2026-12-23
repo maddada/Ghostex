@@ -102,6 +102,9 @@ pub struct SessionState {
     /// When gxserver restarted the agent after its Native host died mid-turn, epoch ms, oldest
     /// first (`agentRestartedAt`); `transcript/agent_restarts.rs` marks each cut-off turn.
     pub agent_restarted_at: Vec<i64>,
+    /// How this chat's secret requests ended (`secretLines`, `transcript/secret_lines.rs`), oldest
+    /// first; `None` from a gxserver that does not send them, whose chats keep the closed cards.
+    pub secret_lines: Option<Vec<ghostex_gx_protocol::SecretLine>>,
     /// The transcript family, for example `claude` or `codex`.
     pub agent: Option<String>,
     pub agent_session_id: Option<String>,
@@ -274,6 +277,7 @@ impl Default for SessionState {
             async_questions_since: None,
             forked_at: None,
             agent_restarted_at: Vec::new(),
+            secret_lines: None,
             agent: None,
             agent_session_id: None,
             session_agent_id: None,

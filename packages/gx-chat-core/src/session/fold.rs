@@ -271,6 +271,10 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         .agent_restarted_at
         .clone()
         .or_else(|| previous_side.and_then(|state| state.agent_restarted_at.clone()));
+    folded.result.state.secret_lines = side
+        .secret_lines
+        .clone()
+        .or_else(|| previous_side.and_then(|state| state.secret_lines.clone()));
 
     folded.result.state.unavailable_modes = side
         .unavailable_modes
@@ -796,7 +800,6 @@ fn empty_result() -> ReadSessionChatResult {
         send_on_pick: None,
         branch_changed_card: None,
         answers_wait_for_idle: None,
-        all_orchestrator_efforts: None,
         varied_working_words: None,
         inbox_reply_in_chat: None,
         model_picks_session_only: None,
@@ -808,8 +811,9 @@ fn empty_result() -> ReadSessionChatResult {
         quiet_view: None,
         status_line_pins: None,
         offer_compact_before_sending: None,
-        compact_chats_above: None,
+        compact_before_sending_above: None,
         compact_before_sending_choice: None,
+        automatic_compactions: None,
         native_mode_switch_capable: None,
         native_default_for_agent: None,
         native_switch_dismissed: None,

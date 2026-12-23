@@ -156,9 +156,6 @@ impl GhostexGpuiApp {
                 .get("chatModelPickScope")
                 .and_then(Value::as_str)
                 .map(|scope| scope == "session"),
-            "allOrchestratorEfforts": settings_obj
-                .get("orchestratorAllEfforts")
-                .and_then(Value::as_bool),
         });
         let favorites = crate::app::gx_chat::model_favorites();
 
@@ -223,6 +220,7 @@ impl NativeChatView {
         // The new session's chat core has heard none of this view's folds, which the working card
         // reads (search.rs, `sync_search_folds`): send them again on the next frame.
         self.search_folds_sent = None;
+        self.draft_coordinator_sent = None;
         cx.notify();
     }
 

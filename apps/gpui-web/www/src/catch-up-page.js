@@ -11,6 +11,9 @@ let inFlightPageId = null;
 // so Catch up can advance or close immediately without aborting the request or losing `settled`/`failed`.
 const retiring = new Map();
 const RETIRING_GC_MS = 10 * 60 * 1000;
+// Over the app's canvas and under its popups' (z-index 1000, gpui_web's window.rs), so the Reply
+// box, a menu or a tooltip opened beside the page is drawn over it, as on the desktop.
+const FRAME_LAYER = 900;
 
 function isKnownFrameSource(source) {
   if (!source) return false;
@@ -85,7 +88,7 @@ globalThis.ghostexCatchUpPage = (request) => {
   if (!frame) {
     frame = document.createElement('iframe');
     frame.title = 'Live page';
-    frame.style.cssText = 'position:fixed;border:0;border-radius:8px;background:transparent;z-index:2147482000;color-scheme:normal;';
+    frame.style.cssText = `position:fixed;border:0;border-radius:8px;background:transparent;z-index:${FRAME_LAYER};color-scheme:normal;`;
     document.body.appendChild(frame);
   }
   if (frame.dataset.url !== request.url) {
