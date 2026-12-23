@@ -3533,7 +3533,8 @@ On a Live page with five or more questions every card also has **Send this one**
 only that card, so the agent can start on it while you go through the rest. For five
 seconds you can press **Unsend**; then the card folds to one line that says Sent, then
 Working with a link to the thread that does it, then Finished with a link to the result.
-**Change** on that line opens the card again and tells the agent what is different. Cards
+Until it is finished, **Change** on that line opens the card again and tells the agent what
+is different. Cards
 whose answers belong together go together (**Send both**). Submit then sends only the
 cards you have not sent, and the page keeps its one row in the Inbox ("1 of 22 sent"). You
 can paste a picture (a screenshot or a copied image) into any note or text

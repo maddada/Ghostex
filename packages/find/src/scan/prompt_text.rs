@@ -169,17 +169,37 @@ fn page_title(head: &str) -> Option<String> {
     Some(title.trim().to_string()).filter(|title| !title.is_empty())
 }
 
-/// One card of a Live page sent on its own (`<ghostex-page-card>`, written by
-/// server/src/visual_pages/cards.rs) as the words it sent: its picks and notes, then the page.
+/// Cards of a Live page sent on their own (`<ghostex-page-card>`, written by
+/// server/src/visual_pages/cards.rs) as the words they sent: their picks and notes, then the page.
+/// New cards and changed ones that went together are an envelope each.
 fn unwrap_page_card_prompt(text: &str) -> Option<String> {
+    const CLOSE: &str = "</ghostex-page-card>";
+    let mut rest = text;
+    let mut sent: Vec<String> = Vec::new();
+    while rest.starts_with("<ghostex-page-card") {
+        let end = rest.find(CLOSE)? + CLOSE.len();
+        sent.push(unwrap_one_page_card(&rest[..end])?);
+        rest = rest[end..].trim_start();
+    }
+    (!sent.is_empty()).then(|| sent.join("\n"))
+}
+
+fn unwrap_one_page_card(text: &str) -> Option<String> {
     let rest = text.strip_prefix("<ghostex-page-card")?;
     let head_end = rest.find('>')?;
-    let title = page_title(&rest[..head_end]);
+    let head = &rest[..head_end];
+    let title = page_title(head);
     let sent = serde_json::Deserializer::from_str(rest[head_end + 1..].trim_start())
         .into_iter::<serde_json::Value>()
         .next()?
         .ok()?;
-    let answers = sent.get("now").unwrap_or(&sent).as_object()?;
+    // Only a changed card is wrapped in `was` and `now`; a question may be called "now".
+    let answers = if head.contains(" change=\"true\"") {
+        sent.get("now")?
+    } else {
+        &sent
+    }
+    .as_object()?;
     let words = answers
         .iter()
         .filter_map(|(key, value)| {

@@ -465,6 +465,9 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         if let Some(work) = &work_note {
             result["work"] = json!(work);
         }
+        if let Some((page, card)) = &card {
+            result["card"] = json!(format!("Its card {card} does not show it yet. Once the thread has started, run ghostex page card {page} {card} working --thread <its ref>."));
+        }
         if parsed.flags.truthy("json") {
             print_json(&result);
         } else {
@@ -480,6 +483,9 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             }
             if let Some(work) = &work_note {
                 compact["work"] = json!(work);
+            }
+            if card.is_some() {
+                compact["card"] = result["card"].clone();
             }
             println!("{compact}");
         }
@@ -701,16 +707,6 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         );
     }
     let reference = agents::text(&linked, "globalRef").to_string();
-    // The thread is there whether or not its card can be marked, so a failure is only told.
-    let card_note = card.as_ref().and_then(|(page, card)| {
-        call_gxserver_rpc(
-            crate::visual_pages::REPORT_VISUAL_PAGE_CARD_ENDPOINT,
-            &json!({"page": page, "card": card, "state": "working", "thread": reference}),
-            &local_flags,
-        )
-        .err()
-        .map(|error| format!("Its card {card} does not show it as working: {error}"))
-    });
     // An agent start on another computer that runs past the CLI's wait goes on there: the brief
     // is queued behind it and the confirmation below says what is still open (GitHub #789).
     let mut slow_start = None;
@@ -769,6 +765,18 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             "Started thread {reference}, but its task was not delivered: {error}. Send it with ghostex agents send {reference} --body-file <file>; do not start another."
         ))
     })?;
+    // Only once it has its task: a thread that never got one is resolved, which would show the card
+    // as finished.
+    // The thread is there whether or not its card can be marked, so a failure is only told.
+    let card_note = card.as_ref().and_then(|(page, card)| {
+        call_gxserver_rpc(
+            crate::visual_pages::REPORT_VISUAL_PAGE_CARD_ENDPOINT,
+            &json!({"page": page, "card": card, "state": "working", "thread": reference}),
+            &local_flags,
+        )
+        .err()
+        .map(|error| format!("Its card {card} does not show it as working: {error}"))
+    });
     let thread =
         json!({ "globalRef": reference, "projectId": project_id, "sessionId": session_id });
     let outcome = confirm_brief_started(

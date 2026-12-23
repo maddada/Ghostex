@@ -71,6 +71,8 @@ const MAX_CHANGES: u32 = 20;
 const BATCH_PREFIX: &str = "card-";
 const RECORD_KEY: &str = "sentCards";
 const REPORT_TEXT_MAX_CHARS: usize = 120;
+/// How many newer versions of a page a report follows.
+const REPLACED_MAX_HOPS: usize = 8;
 
 /// One card as it was sent.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -171,6 +173,68 @@ fn job_of(record: &Value, batch: &str) -> Option<Delivery> {
 
 fn is_held(record: &Value, card: &SentCard) -> bool {
     job_of(record, &card.batch).is_some_and(|job| job.held)
+}
+
+/// The job of a card that left its Unsend window and has not reached the agent yet.
+fn on_its_way(record: &Value, card: &SentCard) -> Option<Delivery> {
+    job_of(record, &card.batch).filter(|job| !job.held)
+}
+
+/// The keys of the sent cards the reader opened for a change (kit/send_one.js `reopened`).
+fn reopened_keys(record: &Value) -> Vec<&str> {
+    record
+        .pointer("/draft/reopened")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|key| is_sent(record, key))
+        .collect()
+}
+
+/// Whether the reader opened the sent card `key` for a change.
+pub(super) fn is_reopened(record: &Value, key: &str) -> bool {
+    reopened_keys(record).contains(&key)
+}
+
+/// The page's draft answers without those of sent cards: they are with the agent, unless the reader
+/// opened a card for a change.
+pub(super) fn draft_left(record: &Value) -> Map<String, Value> {
+    let kit = record.pointer("/draft/kit").and_then(Value::as_object);
+    let sent = cards_in(record);
+    let reopened = reopened_keys(record);
+    kit.into_iter()
+        .flatten()
+        .filter(|(answer, _)| {
+            !sent
+                .iter()
+                .any(|(key, _)| belongs_to(answer, key) && !reopened.contains(&key.as_str()))
+        })
+        .map(|(answer, value)| (answer.clone(), value.clone()))
+        .collect()
+}
+
+/// A question's own answers in `kit`, under the key `to`.
+pub(super) fn own_answers(kit: &Map<String, Value>, key: &str, to: &str) -> Map<String, Value> {
+    kit.iter()
+        .filter(|(answer, value)| belongs_to(answer, key) && !value.is_null())
+        .map(|(answer, value)| {
+            let rest = answer.strip_prefix(key).unwrap_or_default();
+            (format!("{to}{rest}"), value.clone())
+        })
+        .collect()
+}
+
+/// Whether a card opened for a change differs from what was sent, the page's own suggestion
+/// included.
+pub(super) fn has_unsent_change(record: &Value) -> bool {
+    let Some(kit) = record.pointer("/draft/kit").and_then(Value::as_object) else {
+        return false;
+    };
+    let reopened = reopened_keys(record);
+    cards_in(record).iter().any(|(key, card)| {
+        reopened.contains(&key.as_str()) && own_answers(kit, key, key) != card.answers
+    })
 }
 
 /// Whether an answers key belongs to the question `key`: its pick, its note, or the note under one
@@ -453,7 +517,10 @@ fn read_cards(
                 "These questions all go together. Use Submit.",
             ));
         }
-        if group.iter().any(|other| !given.contains_key(&other.key)) {
+        if group
+            .iter()
+            .any(|other| !given.get(&other.key).is_some_and(Value::is_object))
+        {
             return Err(Refusal(
                 StatusCode::BAD_REQUEST,
                 "This card goes together with another one. Send both.",
@@ -493,6 +560,17 @@ fn hold(
                 return Err(Refusal(
                     StatusCode::CONFLICT,
                     "This card wasn't sent yet, so there is nothing to change.",
+                ))
+            }
+            // A change must never overtake the card it changes: the agent would act on the old one last.
+            Some(at) if on_its_way(record, &cards[at].1).is_some() => {
+                return Err(Refusal(
+                    StatusCode::CONFLICT,
+                    if on_its_way(record, &cards[at].1).is_some_and(|job| job.failure.is_some()) {
+                        "This card hasn't reached the agent yet. Keep it as sent, then press Send again."
+                    } else {
+                        "This card is still on its way to the agent. Try again in a moment."
+                    },
                 ))
             }
             Some(at) if cards[at].1.changes >= MAX_CHANGES => {
@@ -809,7 +887,7 @@ pub(super) fn claim(state: &AppState, id: &str, batch: &str) -> Claim {
                 .iter()
                 .all(|question| is_sent(record, &question.key))
             && !cards.iter().any(|(_, card)| is_held(record, card))
-            && !has_words_beside_the_cards(record);
+            && !has_words_beside_the_cards(record, &questions);
         if !last {
             return Some(None);
         }
@@ -842,11 +920,11 @@ pub(super) fn claim(state: &AppState, id: &str, batch: &str) -> Claim {
 
 /// Whether the reader's draft holds words that no card carries ("Anything else?"), which only
 /// Submit sends.
-fn has_words_beside_the_cards(record: &Value) -> bool {
+fn has_words_beside_the_cards(record: &Value, questions: &[PageQuestion]) -> bool {
     record
         .pointer("/draft/kit")
         .and_then(Value::as_object)
-        .and_then(|kit| kit.get(ghostex_gx_visual::questions::NOTES_KEY))
+        .and_then(|kit| kit.get(&super::draft_carry::notes_key(record, questions)))
         .and_then(Value::as_str)
         .is_some_and(|text| !text.trim().is_empty())
 }
@@ -1301,32 +1379,70 @@ fn report(
         .map(|thread| thread.title)
         .unwrap_or_default();
     let mut found = false;
-    let updated = update_answers_record(root, &id, |record| {
-        let mut cards = cards_in(record);
-        let at = cards.iter().position(|(key, card)| {
-            card.tag.eq_ignore_ascii_case(&wanted)
-                || key.eq_ignore_ascii_case(&wanted)
-                || card.title.eq_ignore_ascii_case(&wanted)
-        })?;
-        found = true;
-        let earlier = cards[at].1.report.take().unwrap_or_default();
-        cards[at].1.report = Some(CardReport {
-            state: status.clone(),
-            // Finished keeps the thread it was working in unless it names another.
-            thread_title: if thread.is_some() {
-                thread_title.clone()
+    let mut told = false;
+    let mut name: Option<(i64, String, String, String)> = None;
+    let mut page = Some(id.clone());
+    // The agent knows a card by the page it was sent from. When a newer version replaced that page,
+    // the card went along (`carry_sent`), and that is the one the reader looks at.
+    for _ in 0..REPLACED_MAX_HOPS {
+        let Some(at_page) = page.take() else { break };
+        let mut next = None;
+        let done = update_answers_record(root, &at_page, |record| {
+            next = record["replacedBy"]["id"]
+                .as_str()
+                .filter(|next| is_page_id(next) && *next != at_page)
+                .map(str::to_string);
+            let mut cards = cards_in(record);
+            let at = cards.iter().position(|(key, card)| match &name {
+                None => {
+                    card.tag.eq_ignore_ascii_case(&wanted)
+                        || key.eq_ignore_ascii_case(&wanted)
+                        || card.title.eq_ignore_ascii_case(&wanted)
+                }
+                Some((at_ms, known, tag, title)) => {
+                    card.at_ms == *at_ms
+                        && ((!tag.is_empty() && card.tag == *tag)
+                            || (!title.is_empty() && card.title == *title)
+                            || key == known)
+                }
+            })?;
+            found = true;
+            let (key, card) = &mut cards[at];
+            name.get_or_insert_with(|| {
+                (
+                    card.at_ms,
+                    key.clone(),
+                    card.tag.clone(),
+                    card.title.clone(),
+                )
+            });
+            // While a change can still be unsent, the agent talks about the card it has.
+            let card = if card.before.is_some() {
+                card.before.as_deref_mut()?
             } else {
-                earlier.thread_title
-            },
-            thread: thread.clone().unwrap_or(earlier.thread),
-            link: link.clone().unwrap_or_default(),
-            text: words.clone().unwrap_or_default(),
-            at_ms: now_ms(),
+                card
+            };
+            let earlier = card.report.take().unwrap_or_default();
+            card.report = Some(CardReport {
+                state: status.clone(),
+                // Finished keeps the thread it was working in unless it names another.
+                thread_title: if thread.is_some() {
+                    thread_title.clone()
+                } else {
+                    earlier.thread_title
+                },
+                thread: thread.clone().unwrap_or(earlier.thread),
+                link: link.clone().unwrap_or_default(),
+                text: words.clone().unwrap_or_default(),
+                at_ms: now_ms(),
+            });
+            write_cards(record, &cards);
+            Some(())
         });
-        write_cards(record, &cards);
-        Some(record.clone())
-    });
-    let Some(record) = updated else {
+        told |= done.is_some();
+        page = next;
+    }
+    if !told {
         return Err(if found {
             DomainStateError::bad_request("The card could not be saved. Try again.")
         } else {
@@ -1335,8 +1451,7 @@ fn report(
                 page_title(&record)
             ))
         });
-    };
-    let _ = record;
+    }
     Ok(json!({"pageId": id, "card": wanted, "state": status}))
 }
 

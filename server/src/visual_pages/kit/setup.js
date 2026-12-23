@@ -408,6 +408,7 @@ function setup(root){
     busy:function(){return pendingImages?"Wait for the pasted image to finish saving.":"";},
     redraw:function(){syncOptions();allPills();syncAnswerButton();if(typeof tallied==="function")tallied();},
     save:function(){ghostex.__saveDraft("kit",collect());},
+    keep:function(){return !ghostex.__flush||ghostex.__flush();},
     done:function(answers){ghostex.__allSent(answers);lock();}
   });
   if(ghostex.answered){restore(ghostex.answers||{});lock();showDelivery();setupOutsideAnswers();return;}

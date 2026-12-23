@@ -239,6 +239,32 @@ fn match_question(
     unique(new_questions)
 }
 
+/// Whether a question got a new tag, which is how an agent asks one anew (visual_guide.md, "One card
+/// on its own"): the answer sent to the earlier one is no answer to it.
+fn asked_anew(old_tag: &str, new_tag: &str) -> bool {
+    let (old_tag, new_tag) = (old_tag.trim(), new_tag.trim());
+    !old_tag.is_empty() && !new_tag.is_empty() && !old_tag.eq_ignore_ascii_case(new_tag)
+}
+
+/// The new page's question that a sent card of the old page belongs to.
+fn same_question<'a>(
+    old: &PageQuestion,
+    old_questions: &[PageQuestion],
+    new_questions: &'a [PageQuestion],
+    mode: Mode,
+) -> Option<&'a PageQuestion> {
+    let edit = Edit {
+        tag: old.tag.trim().to_ascii_uppercase(),
+        key: old.key.clone(),
+        title: old.title.clone(),
+        answer: None,
+        note: None,
+    };
+    match_question(&edit, old_questions, new_questions, mode)
+        .map(|at| &new_questions[at])
+        .filter(|question| !asked_anew(&old.tag, &question.tag))
+}
+
 fn describe(edit: &Edit, old_question: Option<&PageQuestion>) -> String {
     let label = |value: &str| {
         old_question
@@ -269,7 +295,7 @@ fn describe(edit: &Edit, old_question: Option<&PageQuestion>) -> String {
 }
 
 /// The key of the new page's free note box, as the kit picks it (kit/setup.js `notesKey`).
-fn notes_key(record: &Value, questions: &[PageQuestion]) -> String {
+pub(super) fn notes_key(record: &Value, questions: &[PageQuestion]) -> String {
     if record.get("awaitsSeen").and_then(Value::as_bool) == Some(true) {
         return SEEN_REPLY.to_string();
     }
@@ -318,18 +344,14 @@ fn record_has_unsent_edits(gxserver_state_dir: &Path, id: &str, record: &Value) 
     {
         return true;
     }
-    let Some(kit) = draft.get("kit").and_then(Value::as_object) else {
-        return false;
-    };
     let questions = stored_page_questions(gxserver_state_dir, id).unwrap_or_default();
-    let (edits, notes) = edits_in(kit, &questions);
     // A card sent on its own is with the agent, unless the reader opened it again to change it.
-    let reopened = draft.get("reopened").and_then(Value::as_array);
-    let unsent = edits.iter().any(|edit| {
-        !super::cards::is_sent(record, &edit.key)
-            || reopened.is_some_and(|keys| keys.iter().any(|key| key == edit.key.as_str()))
-    });
-    unsent || !notes.is_empty()
+    let (edits, notes) = edits_in(&super::cards::draft_left(record), &questions);
+    edits
+        .iter()
+        .any(|edit| !super::cards::is_sent(record, &edit.key))
+        || super::cards::has_unsent_change(record)
+        || !notes.is_empty()
 }
 
 /// Carries the reader's draft from `from` onto `to`. Returns how many answers landed.
@@ -345,12 +367,10 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
     };
     let old_questions = stored_page_questions(gxserver_state_dir, from).unwrap_or_default();
     let new_questions = stored_page_questions(gxserver_state_dir, to).unwrap_or_default();
-    let empty = Map::new();
-    let old_kit = old_draft
-        .get("kit")
-        .and_then(Value::as_object)
-        .unwrap_or(&empty);
-    let (edits, old_notes) = edits_in(old_kit, &old_questions);
+    // Cards already sent on their own go along as sent (`carry_sent_cards`), never as answers still
+    // to send.
+    let old_kit = super::cards::draft_left(&old);
+    let (edits, old_notes) = edits_in(&old_kit, &old_questions);
     let from_title = old
         .get("title")
         .and_then(Value::as_str)
@@ -454,6 +474,40 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
             }
             landed.push(question.key.as_str());
             count += 1;
+        }
+        // A sent card the reader had open for a change stays open for it, also when the change went
+        // back to the page's own suggestion, which `edits_in` leaves out.
+        for old_question in old_questions.iter() {
+            if mode == Mode::Overlap || !super::cards::is_reopened(&old, &old_question.key) {
+                continue;
+            }
+            let Some(question) = same_question(old_question, &old_questions, &new_questions, mode)
+            else {
+                continue;
+            };
+            if mode != Mode::Forward && answered_here.iter().any(|done| done.key == question.key) {
+                continue;
+            }
+            if !landed.contains(&question.key.as_str()) {
+                let own = super::cards::own_answers(&old_kit, &old_question.key, &question.key);
+                let fits = own.get(&question.key).is_none_or(|value| {
+                    question.choices.is_empty()
+                        || picks_of(value)
+                            .iter()
+                            .all(|pick| question.choices.iter().any(|c| &c.value == pick))
+                });
+                if !fits {
+                    continue;
+                }
+                kit.extend(own);
+            }
+            let open = draft.entry("reopened").or_insert_with(|| json!([]));
+            if let Some(open) = open.as_array_mut() {
+                if !open.iter().any(|key| key == question.key.as_str()) {
+                    open.push(json!(question.key));
+                    count += 1;
+                }
+            }
         }
         // Where this page already lists the reader's own answers (kit/setup.js `touched`), the
         // carried ones join it, or its count would leave them out.
@@ -589,6 +643,7 @@ fn carry_sent_cards(gxserver_state_dir: &Path, from: &str, to: &str) {
             };
             match_question(&edit, &old_questions, &new_questions, Mode::Replace)
                 .map(|at| &new_questions[at])
+                .filter(|question| !asked_anew(tag, &question.tag))
                 .map(|question| {
                     (
                         question.key.clone(),

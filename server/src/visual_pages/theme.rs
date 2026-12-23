@@ -346,7 +346,8 @@ requestChanges:function(changeNote,kitDraft,pickedSoFar){
 /* Cards sent on their own (kit/send_one.js, cards.rs): what the page knows of them, a press, a fresh look, and the page being answered once its last card went out. */
 get sentCards(){return st?st.sentCards:undefined;},
 __card:function(ask){
-  return fetch(base+"/card",{method:"POST",body:JSON.stringify(Object.assign({meta:pageMeta()},ask))}).then(function(r){return r.json().catch(function(){return{};}).then(function(j){
+  var ctl=window.AbortController?new AbortController():null,opts={method:"POST",body:JSON.stringify(Object.assign({meta:pageMeta()},ask))};if(ctl){opts.signal=ctl.signal;setTimeout(function(){ctl.abort();},30000);}
+  return fetch(base+"/card",opts).then(function(r){return r.json().catch(function(){return{};}).then(function(j){
     if(r.ok&&j.ok)return j;
     if(j.answered)location.reload();
     var e=new Error(j.error||"The card was not sent. Try again.");e.cards=j.cards;throw e;

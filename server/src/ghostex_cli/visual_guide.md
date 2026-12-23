@@ -1069,8 +1069,10 @@ The user sent only this card. The other 21 questions on the page are still open:
 </ghostex-page-card>
 ```
 
-- Act on that card only. The others are not answered: don't act on them, don't
-  ask them again, and don't retire or replace the page while they are open.
+- Act on every card in the message, and on those only: cards that belong
+  together, or were sent within the same few seconds, arrive in one message.
+  The others are not answered: don't act on them, don't ask them again, and
+  don't retire or replace the page while they are open.
   When you must publish a newer version, use `--replaces` and keep the sent
   cards' tags, so they stay marked as sent; a question you ask anew needs a
   new tag.
@@ -1085,7 +1087,8 @@ The user sent only this card. The other 21 questions on the page are still open:
   be undone.
 - What they send at the end holds only the cards not sent before
   (`already-sent="…"` names the others). A page whose every card was sent on
-  its own is finished without another message.
+  its own is finished without another message, unless they wrote in "Anything
+  else?": that comes when they press Submit.
 
 ### Lists you ask about: picks on rows
 
