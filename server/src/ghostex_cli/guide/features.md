@@ -696,8 +696,8 @@ view from the strip.
   and on the page shown for a file Files can't open, such as a ZIP. Folders
   can't be downloaded, and hidden files only up to 12 MB.
   Right-click a text file and choose **Reference in Session** to put its text
-  into the message box (or the terminal input) of the session last clicked in
-  the sidebar; nothing is sent until you send it.
+  into the message box (or the terminal input) of the agent session you
+  last clicked, in the sidebar or in Agents; nothing is sent until you send it.
   Hover a table to open it in a window or copy it as Markdown or CSV; a table
   wider than the pane wraps its cells to fit, and scrolls sideways with its
   scrollbar when it still cannot. In the comment box, Add (or Cmd+Enter, Ctrl+Enter
