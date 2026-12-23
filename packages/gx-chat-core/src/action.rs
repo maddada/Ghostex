@@ -117,6 +117,8 @@ action_kinds! {
     DismissBoostHint => "dismissBoostHint",
     DismissNativeSwitchOffer => "dismissNativeSwitchOffer",
     SetCoordinatorQualityCollapsed => "setCoordinatorQualityCollapsed",
+    // A new chat's Coordinator switch, `{on}` (menus/draft_coordinator.rs).
+    SetDraftCoordinator => "setDraftCoordinator",
     SetGbotDeskOpen => "setGbotDeskOpen",
     SetCollabGuest => "setCollabGuest",
     ResolveCollabMessage => "resolveCollabMessage",

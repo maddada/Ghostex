@@ -206,6 +206,20 @@ impl NativeChatView {
         cx.notify();
     }
 
+    /// Tells the chat core when the draft's Coordinator switch moved, so the Reasoning list dims
+    /// the levels a coordinator can't run on at once (gx-chat-core menus/draft_coordinator.rs).
+    /// Checked on every frame because the switch also turns on with the chat (New coordinator) and
+    /// a new session's core has heard nothing yet. Send turns the switch off here while the chat
+    /// becomes a coordinator, which the core is not told, so nothing lights up in between.
+    pub(super) fn sync_draft_coordinator(&mut self, cx: &mut Context<Self>) {
+        let on = self.draft_coordinator_mode;
+        if self.draft_coordinator_sent == Some(on) || (!on && !self.draft_toggle_pills_shown()) {
+            return;
+        }
+        self.draft_coordinator_sent = Some(on);
+        self.invoke(json!({ "type": "setDraftCoordinator", "on": on }), cx);
+    }
+
     /// The setup bar's parts in two groups:
     /// - Row 0: place and where (`project`, `computer`, `where`, `branch/detail`)
     /// - Row 1: empty since the agent chip left the bar (below)
