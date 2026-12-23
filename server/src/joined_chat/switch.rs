@@ -486,7 +486,11 @@ fn new_row(
 /// current one when that one never answered.
 fn last_name(plan: &Plan, session: &Value, nothing_said: bool) -> String {
     JoinedChat::of_session(session)
-        .filter(|joined| nothing_said && !joined.last_agent_id.is_empty())
+        .filter(|joined| {
+            nothing_said
+                && super::dividers::is_switch(&joined.divider)
+                && !joined.last_agent_id.is_empty()
+        })
         .map(|joined| agent_name(&plan.project, &joined.last_agent_id))
         .unwrap_or_else(|| plan.from_name.clone())
 }

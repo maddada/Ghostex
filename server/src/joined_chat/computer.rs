@@ -343,7 +343,15 @@ fn make_pack(
     }
     let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     zip.write_all(&lines).map_err(internal)?;
-    let runtime = object_field(&session, "runtimeSettings");
+    let mut runtime = object_field(&session, "runtimeSettings");
+    let title = read_session_text(&session, "title").unwrap_or_default();
+    // A new row whose name is only a placeholder gets the agent's default one back, and a fork's
+    // "Fork: …" counts as a placeholder too.
+    if runtime.get("titleSource").and_then(Value::as_str) == Some("placeholder")
+        && title != crate::agents::project_agent_session_default_title(&project, &session)
+    {
+        runtime.insert("titleSource".into(), json!("generated"));
+    }
     let mut refs = vec![format!("{}:{}:{}", state.metadata.server_id, key.0, key.1)];
     refs.extend(
         runtime
@@ -368,7 +376,7 @@ fn make_pack(
         agent_id,
         model,
         effort,
-        title: read_session_text(&session, "title").unwrap_or_default(),
+        title,
         row: CARRIED_COLUMNS
             .iter()
             .filter_map(|column| Some((column.to_string(), session.get(*column)?.clone())))
@@ -492,7 +500,8 @@ async fn unpack(
     let refs = pack.refs.clone();
     let filled = blocking(move || {
         let filled = fill(&worker, &project, &id, pack)?;
-        crate::no_project::moved_refs::record_from_elsewhere(&open(&worker)?, &refs, &project, &id)
+        let db = open(&worker)?;
+        crate::no_project::moved_refs::record_from_elsewhere(&db, &refs, &project, &id)
             .map_err(crate::domain::sql_error)?;
         Ok(filled)
     })

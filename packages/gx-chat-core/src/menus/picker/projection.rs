@@ -23,7 +23,8 @@ use crate::menus::picker::model_picker::{
     MODEL_PICKER_DEFAULT_SCOPE_ONLY_REASON,
 };
 use crate::menus::picker::traits::{
-    model_menu_pill_labels, model_menu_traits, OptionRows, ResolvedOptionDescriptor,
+    model_menu_pill_labels, model_menu_traits, taking_over_pill_labels, OptionRows,
+    ResolvedOptionDescriptor,
 };
 
 /// The model menu's inputs, published as `modelMenuContext` and consumed by every pick.
@@ -65,6 +66,8 @@ pub struct ModelMenuContext {
     pub agent_tabs: Vec<ModelMenuAgentTab>,
     /// The agent the chat runs now.
     pub draft_agent_id: Option<String>,
+    /// The agent a running switch gives the chat to: the pill names its pick until it has it.
+    pub taking_over: Option<TakingOver>,
     /// The family tabs' order: Settings > Agents order, then the rest.
     pub provider_order: Vec<ModelPickerProvider>,
     /// The value `modelMenuContext` itself is published as.
@@ -72,6 +75,15 @@ pub struct ModelMenuContext {
     /// Its `descriptors` and `state` are family e1's own shapes, which e2 does not model, so e1
     /// hands the whole object over verbatim and e2 only reads the fields above out of it.
     pub raw: Value,
+}
+
+/// What the picked agent starts on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TakingOver {
+    pub provider: Option<ModelPickerProvider>,
+    pub name: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 impl ModelMenuContext {
@@ -540,14 +552,17 @@ pub fn model_menu_projection(
                 .collect::<Vec<_>>(),
             OpenTab::Models { .. } => traits.iter().map(|row| row.to_json()).collect::<Vec<_>>(),
         },
-        "pill": model_menu_pill_labels(
-            &entries,
-            context.provider.map(|provider| provider.as_str()),
-            context.model_value.as_deref(),
-            context.model_label.as_deref(),
-            &traits,
-            catalog,
-        ),
+        "pill": match &context.taking_over {
+            Some(next) => taking_over_pill_labels(&entries, next, catalog),
+            None => model_menu_pill_labels(
+                &entries,
+                context.provider.map(|provider| provider.as_str()),
+                context.model_value.as_deref(),
+                context.model_label.as_deref(),
+                &traits,
+                catalog,
+            ),
+        },
         "error": context.selection_error,
         // What a coordinator's picker says while the highlighted row, at the level it would be
         // picked with, is marked `degraded`; absent outside a coordinator's chat.

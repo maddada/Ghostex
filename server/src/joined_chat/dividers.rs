@@ -16,6 +16,11 @@ pub(crate) fn is_joined_divider(id: &str) -> bool {
     id.starts_with(SWITCHED) || id.starts_with(MOVED)
 }
 
+/// The line of another agent, not of another place.
+pub(super) fn is_switch(id: &str) -> bool {
+    id.starts_with(SWITCHED)
+}
+
 pub(crate) fn switched(
     from: &str,
     to: &str,

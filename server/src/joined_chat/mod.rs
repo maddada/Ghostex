@@ -86,6 +86,25 @@ pub(crate) fn current_part(session: &Value) -> std::io::Result<Vec<SessionChatMe
     }
 }
 
+/// Whether `message_id` is from before the chat's agent, project or computer last changed. The
+/// agent that has the chat now cannot go back to it.
+pub(crate) fn from_before_the_change(session: &Value, message_id: &str) -> bool {
+    if record::JoinedChat::of_session(session).is_none() {
+        return false;
+    }
+    let Some((agent, path)) = current_transcript(session) else {
+        return false;
+    };
+    rows(agent, &path, true).is_ok_and(|rows| {
+        rows.iter().any(|row| {
+            row.id == message_id
+                && row
+                    .byte_offset
+                    .is_some_and(|at| decode_stitched_cursor(at).0 == JOINED_HISTORY_HOP)
+        })
+    })
+}
+
 /// Whether the current agent's own conversation holds this message, so the agent can go back to it
 /// itself. Always, for a chat that never changed its agent.
 pub(crate) fn agent_has_message(session: &Value, message_id: &str) -> bool {

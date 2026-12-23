@@ -912,6 +912,7 @@ impl NativeChatView {
         if !self.in_subagent
             && self.snapshot["rewindAvailable"] == true
             && self.snapshot["rewindEnabled"] == true
+            && item["beforeChange"] != true
         {
             branch.push(CardMenuRow::Action(
                 "Rewind to here",

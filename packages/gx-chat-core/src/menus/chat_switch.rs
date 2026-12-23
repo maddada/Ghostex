@@ -20,6 +20,7 @@ use crate::menus::option_menus::DraftAgent;
 use crate::state::{ChatState, DraftAgentSwitch, DraftHandoffModel};
 
 pub const WORKING_CARD: &str = "chatSwitchWorking";
+pub const RUNNING_CARD: &str = "chatSwitchRunning";
 pub const FAILED_CARD: &str = "chatSwitchFailed";
 
 /// gxserver's refusals (`joined_chat/switch.rs`).
@@ -139,6 +140,8 @@ pub fn refused(
             }),
         }
     };
+    // The card says it; the chat box's own error line would say it twice.
+    state.core.claim_refusal();
     state.core.request_publish();
 }
 
@@ -150,6 +153,20 @@ fn command(card: &str, step: &str) -> Value {
 pub fn cards(state: &ChatState) -> Vec<Value> {
     let switch = &state.menus.chat_switch;
     let mut out = Vec::new();
+    // Starting the other agent takes some seconds; a new chat's switch has its own look.
+    let running = state.menus.draft_agent_switch.as_ref();
+    if let Some(running) = running.filter(|_| in_place(state)) {
+        let name = agent_name(state, Some(&running.agent_id));
+        out.push(json!({
+            "id": RUNNING_CARD,
+            "tone": "wait",
+            "title": format!("Switching to {name}"),
+            "body": format!("Your next message goes to {name}."),
+            "error": "",
+            "busy": true,
+            "actions": [],
+        }));
+    }
     if switch.asked.is_some() {
         out.push(json!({
             "id": WORKING_CARD,

@@ -1325,6 +1325,16 @@ async fn rewind_session_chat(
         });
     }
     let target = resolve_session_chat_send_target(state, params, "rewindSessionChat")?;
+    if crate::server::blocking_section(|| {
+        crate::joined_chat::from_before_the_change(&target.session, &message_id)
+    })
+    .await
+    {
+        return Err(DomainStateError {
+            code: "beforeChange",
+            message: "This message is from before the chat changed agent or place, so it can't be edited. You can fork from it.".to_string(),
+        });
+    }
     let agent = crate::session_chat_follower::session_chat_agent_for_session(&target.session);
     if agent.as_deref() == Some("opencode") && !crate::acp::session_is_acp(&target.session) {
         let id = crate::session_chat_opencode::session_id(&target.session)?;

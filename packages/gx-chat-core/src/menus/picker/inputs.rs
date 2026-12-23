@@ -265,9 +265,39 @@ fn model_menu_context(state: &ChatState, options: &NativeChatOptions) -> Option<
         coordinator: crate::menus::options::is_orchestrator(state),
         picks_session_only: state.core.model_picks_session_only,
         raw: Value::Object(raw),
+        taking_over: taking_over(state, &agent_tabs),
         agent_tabs,
         draft_agent_id: state.session.session_agent_id.clone(),
         provider_order: crate::menus::picker::agent_tabs::provider_order(state),
+    })
+}
+
+/// The agent and model of the switch that runs now.
+fn taking_over(
+    state: &ChatState,
+    agent_tabs: &[crate::menus::picker::agent_tabs::ModelMenuAgentTab],
+) -> Option<crate::menus::picker::projection::TakingOver> {
+    let switch = state.menus.draft_agent_switch.as_ref()?;
+    let agent = agent_tabs
+        .iter()
+        .find(|agent| agent.agent_id == switch.agent_id)?;
+    let later = state
+        .pickers
+        .draft_handoff_model
+        .as_ref()
+        .filter(|later| later.agent_id == switch.agent_id)
+        .map(|later| &later.selection);
+    Some(crate::menus::picker::projection::TakingOver {
+        provider: agent.provider,
+        name: agent.name.clone(),
+        model: switch
+            .model
+            .clone()
+            .or_else(|| later.map(|later| later.model.clone())),
+        effort: switch
+            .effort
+            .clone()
+            .or_else(|| later.map(|later| later.effort.clone())),
     })
 }
 
@@ -296,6 +326,7 @@ fn draft_context_without_models(
             "draft": draft,
             "nonCliMode": state.session.non_cli_mode,
         }),
+        taking_over: taking_over(state, &agent_tabs),
         agent_tabs,
         draft_agent_id,
         provider_order: crate::menus::picker::agent_tabs::provider_order(state),
