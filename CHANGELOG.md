@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Add to Session Context is now called Reference in Session,** in the Files view's right-click menu and in Files on the phone. It works as before: the file's text goes into the session's message box, and nothing is sent until you send it.
+- **Add to Session Context is now called Reference in Session,** in the Files view's right-click menu and in Files on the phone. It works as before: the file's text goes into the session's message box, or its terminal when it shows one, and nothing is sent until you send it.
 
 ## 14.0.0 - 2026-12-22
 
