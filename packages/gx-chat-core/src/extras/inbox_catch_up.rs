@@ -57,6 +57,7 @@ use crate::state::{ChatContext, ChatState};
 
 mod answers;
 pub(crate) mod held;
+pub mod items;
 mod why;
 
 /// How long the end card shows before Catch up closes by itself (the user's note on Q654).

@@ -440,6 +440,7 @@ fn event_affects_tray_status(event: &Value) -> bool {
         "sharedSettingsChanged"
             | "agentModelCatalogChanged"
             | "notificationFeedChanged"
+            | "inboxChanged"
             | "settingsSyncNote"
             | "sharingChanged"
             | "connectorsChanged"
@@ -478,6 +479,7 @@ fn event_affects_presentation_snapshot(event: &Value) -> bool {
         kind,
         "agentModelCatalogChanged"
             | "notificationFeedChanged"
+            | "inboxChanged"
             | "settingsSyncNote"
             | "sharingChanged"
             | "connectorsChanged"

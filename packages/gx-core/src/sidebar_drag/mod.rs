@@ -50,7 +50,7 @@ pub use project_drop::{
     project_body_drop_command, project_drop_command, project_drop_landing,
     project_list_end_drop_command,
 };
-pub use project_inventory::sidebar_project_group_order;
+pub use project_inventory::{sidebar_project_group_order, sidebar_project_order};
 pub use project_move::{
     owns_project_move_command, plan_project_move, ProjectMovePlan, ProjectWrite,
     PROJECT_MOVE_COMMAND_TYPES,

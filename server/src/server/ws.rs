@@ -190,6 +190,8 @@ fn notification_event_matches(event: &Value) -> bool {
         event.get("type").and_then(Value::as_str),
         Some(
             crate::notification_feed::NOTIFICATION_FEED_CHANGED_EVENT_TYPE
+                // The phone reads the Inbox of every project again.
+                | crate::inbox_list::INBOX_CHANGED_EVENT_TYPE
                 | crate::server::security_http::APPROVALS_CHANGED_EVENT_TYPE
                 | ghostex_gx_protocol::SWITCH_REQUEST_EVENT_TYPE
                 // The phone refreshes visible meters without receiving any login data.

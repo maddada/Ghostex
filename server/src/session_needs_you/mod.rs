@@ -10,7 +10,8 @@
 //! session's own Q tags so a to-do and a question never share a number. The to-do shows as a row
 //! in that session's dock above the chat box, stays until the user presses Done or the agent
 //! clears it, and survives a cleared chat (it lives in the session's record, not its transcript).
-//! A command shows as a chip the user clicks to copy. Q65: no list across sessions for now.
+//! A command shows as a chip the user clicks to copy. Q65 "no list across sessions for now" ended
+//! on 2026-12-23 with the Inbox of every project (server/src/inbox_list).
 //! SEE-ALSO: packages/gx-chat-core/src/extras/needs_you.rs (the dock rows),
 //! apps/desktop/src/app/native_chat/work_cards.rs and apps/mobile/app/src/chat/native/cards/WorkCards.tsx
 //! (the rows' command chip), server/src/ghostex_cli/needs_you.rs (the verbs),
@@ -41,9 +42,9 @@ pub(crate) use api::{
 pub(crate) use runner::handle_board_command_op;
 pub(crate) use store::NewItem;
 pub(crate) use store::{
-    had_open_since as had_open_todo_since, open_count, open_or_recent_todo_tags, paste_refusal,
-    snooze_end_iso, snooze_ended, write as write_record, write_lock, NeedsYouItem, NeedsYouRecord,
-    StatusAction, StatusNote,
+    had_open_since as had_open_todo_since, has_any, open_count, open_or_recent_todo_tags,
+    paste_refusal, snooze_end_iso, snooze_ended, write as write_record, write_lock, NeedsYouItem,
+    NeedsYouRecord, StatusAction, StatusNote, RUNTIME_KEY,
 };
 pub(crate) use suggestion_answers::resume as resume_suggestion_answers;
 pub(crate) use thread::{
