@@ -294,10 +294,6 @@ impl InputRoute {
         if self.stopped {
             return RouteOutcome::failed(None);
         }
-        // Any claim still there, also this socket's own within its grace (a quick tab flip),
-        // means Voice goes on; with none this is a new run, and what an earlier one saw is old.
-        let ongoing = !self.claims.is_empty();
-        if !ongoing {}
         self.connections.insert(conn);
         self.claims.insert(
             conn,
@@ -915,7 +911,8 @@ static ROUTE: OnceLock<Mutex<InputRoute>> = OnceLock::new();
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 fn route_supported() -> bool {
-    cfg!(target_os = "macos") || std::env::var_os(FAKE_DEVICES_VARIABLE).is_some()
+    // Tests drive it over a file on every platform.
+    cfg!(any(target_os = "macos", test)) || std::env::var_os(FAKE_DEVICES_VARIABLE).is_some()
 }
 
 /// Sets up the route once gxserver knows its state folder and starts its driver, whose first

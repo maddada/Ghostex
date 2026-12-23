@@ -89,10 +89,8 @@ export interface Hello {
 	mic?: boolean;
 	stripes?: Stripe[];
 	files?: FilesConfig;
-	/** The server only shows the desktop: the viewer cannot send input. */
+	/** The server only shows the desktop, as on a Mac that has not allowed Accessibility. */
 	readOnly?: boolean;
-	/** Host-granted access level for this lease (`control` even while temporarily watching). */
-	grantedAccessLevel?: 'view' | 'control';
 	/** Whether clipboard transfer is permitted for this lease (true when omitted by older servers). */
 	clipboard?: boolean;
 	/** Dynamic resolution: desktop pixels per CSS pixel of the viewer's window. */
@@ -193,6 +191,8 @@ export const cmd = {
 	window: (id: number) => `win,${id}`,
 	keyframe: 'kf',
 	pong: (sent: number) => `po,${sent}`,
+	/** Nothing but "still here"; servers ignore it. */
+	alive: 'hb',
 	codecCaps: (codecs: string[]) => `co,${codecs.join(',')}`,
 	maxPixels: (pixels: number) => `px,${Math.max(0, Math.round(pixels))}`,
 } as const;
@@ -261,8 +261,8 @@ export interface HealthMessage {
 	staleReason: StaleReason;
 	weakLink: boolean;
 	/**
-	 * The weak link costs this viewer frames and sharpness right now, because things move (the
-	 * server's `simplified`). Absent from older servers.
+	 * The weak link costs this viewer sharpness right now, and in Balanced frames (the server's
+	 * `simplified`). Absent from older servers.
 	 */
 	pictureSimplified?: boolean;
 	inputPaused: boolean;

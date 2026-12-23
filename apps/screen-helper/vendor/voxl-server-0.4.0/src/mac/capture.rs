@@ -5,7 +5,7 @@
 
 use super::ffi::*;
 use super::stream::{self, OutputType};
-use super::windows::{self, WindowDetailedState, WindowInfo};
+use super::windows::{self, WindowDetailedState, WindowInfo, WindowLookupError};
 use super::{CaptureTarget, Geometry};
 use nix::unistd::{read, write};
 use objc2::AnyThread;
@@ -108,7 +108,10 @@ pub struct Capturer {
     pub mb_cols: usize,
     /// Areas (x0, y0, x1, y1) changed since the video thread last took them, for `/wait`.
     pub changes: Vec<(u32, u32, u32, u32)>,
-    stream: stream::Stream,
+    /// `None` once the shared window was gone before a new stream could open.
+    stream: Option<stream::Stream>,
+    /// Keeps [`Capturer::fd`] quiet while there is no stream to write to it.
+    _wake_w: Option<OwnedFd>,
     last_check: Instant,
     rebuild: bool,
 }
@@ -139,8 +142,22 @@ impl Capturer {
                     (width, height, geometry, None, 1.0, None)
                 }
                 CaptureTarget::Window(wid) => {
-                    let (sc_window, info) =
-                        windows::find_sc_window(wid).map_err(|e| e.message())?;
+                    let (sc_window, info) = match windows::find_sc_window(wid) {
+                        Ok(found) => found,
+                        Err(e) => {
+                            // The window went while its own capture was set up anew.
+                            let reason = match e {
+                                WindowLookupError::Closed(_) => Some("closed"),
+                                WindowLookupError::Protected(_) => Some("protected"),
+                                _ => None,
+                            };
+                            let last = (*super::GEOMETRY.lock()).filter(|g| g.window == Some(wid));
+                            return match (reason, last) {
+                                (Some(reason), Some(last)) => Self::ended_at(wid, last, reason),
+                                _ => Err(e.message()),
+                            };
+                        }
+                    };
                     let filter = unsafe {
                         SCContentFilter::initWithDesktopIndependentWindow(
                             SCContentFilter::alloc(),
@@ -303,7 +320,8 @@ impl Capturer {
             mb_dirty: vec![0; (width as usize).div_ceil(16) * (height as usize).div_ceil(16)],
             mb_cols: (width as usize).div_ceil(16),
             changes: Vec::new(),
-            stream,
+            stream: Some(stream),
+            _wake_w: None,
             last_check: Instant::now(),
             rebuild: false,
         };
@@ -330,6 +348,50 @@ impl Capturer {
             );
         }
         Ok(me)
+    }
+
+    /// A capture of a window that is gone, at the size `last` had: black, and the viewers are told, as
+    /// when it goes while it is captured. The helper goes on, so they can choose something else.
+    fn ended_at(wid: u32, last: Geometry, reason: &'static str) -> Result<Self, String> {
+        let (wake_r, wake_w) = crate::hub::wake_pipe().map_err(|e| e.to_string())?;
+        let width = last.width.max(2);
+        let height = ((last.bounds.size.height * last.scale()).round() as u32 & !1).max(2);
+        super::clear_window_rebuild_request();
+        let mut me = Capturer {
+            width,
+            height,
+            geometry: last,
+            window_info: None,
+            window_native_scale: 1.0,
+            window_ended: None,
+            incoming: Arc::default(),
+            wake_r,
+            current: None,
+            next: None,
+            damaged: true,
+            damaged_at: None,
+            acc: None,
+            mb_dirty: vec![0; (width as usize).div_ceil(16) * (height as usize).div_ceil(16)],
+            mb_cols: (width as usize).div_ceil(16),
+            changes: Vec::new(),
+            stream: None,
+            _wake_w: Some(wake_w),
+            last_check: Instant::now(),
+            rebuild: false,
+        };
+        me.enter_window_ended(wid, reason);
+        Ok(me)
+    }
+
+    /// The shared window is gone: a new setup would find nothing to capture.
+    pub fn ended(&self) -> bool {
+        self.window_ended.is_some()
+    }
+
+    fn stream_stopped(&self) -> bool {
+        self.stream
+            .as_ref()
+            .is_some_and(|stream| stream.stopped.load(Ordering::Relaxed))
     }
 
     /// Transitions a single-window capture into a blanked, fail-closed ended state when the
@@ -389,7 +451,7 @@ impl Capturer {
             self.damaged_at.get_or_insert_with(Instant::now);
         }
         if let Some(wid) = self.geometry.window {
-            let stopped = self.stream.stopped.load(Ordering::Relaxed);
+            let stopped = self.stream_stopped();
             let rebuild_requested = super::has_window_rebuild_request();
             if stopped
                 || rebuild_requested
@@ -412,7 +474,10 @@ impl Capturer {
                         bounds, on_screen, ..
                     } => {
                         if stopped {
-                            let code = self.stream.stop_error_code.load(Ordering::Relaxed);
+                            let code = self
+                                .stream
+                                .as_ref()
+                                .map_or(0, |stream| stream.stop_error_code.load(Ordering::Relaxed));
                             if code == SCStreamErrorCode::SystemStoppedStream.0
                                 || code == SCStreamErrorCode::NoCaptureSource.0
                             {
@@ -440,8 +505,14 @@ impl Capturer {
                             self.rebuild = true;
                         } else {
                             let cg = bounds.to_cg();
+                            // Minimizing and restoring do not change the bounds.
+                            let shown = self
+                                .window_info
+                                .as_ref()
+                                .is_some_and(|info| info.on_screen != on_screen);
                             if cg.origin != self.geometry.bounds.origin
                                 || cg.size != self.geometry.bounds.size
+                                || shown
                             {
                                 self.geometry.bounds = cg;
                                 self.geometry.display = windows::display_for_bounds(bounds);
@@ -450,10 +521,11 @@ impl Capturer {
                                     info.bounds = bounds;
                                     info.display_id = self.geometry.display;
                                     info.on_screen = on_screen;
-                                    super::set_active_window_source(
-                                        info,
-                                        if on_screen { "live" } else { "minimized" },
-                                    );
+                                    let state = if on_screen { "live" } else { "minimized" };
+                                    super::set_active_window_source(info, state);
+                                    if shown {
+                                        crate::notify_source_state(wid, state);
+                                    }
                                 }
                             }
                         }
@@ -626,6 +698,6 @@ impl Capturer {
         if self.geometry.window.is_some() {
             return self.rebuild || super::has_window_rebuild_request();
         }
-        self.rebuild || self.stream.stopped.load(Ordering::Relaxed)
+        self.rebuild || self.stream_stopped()
     }
 }

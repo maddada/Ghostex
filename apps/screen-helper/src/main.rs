@@ -121,7 +121,8 @@ fn main() {
                     Err(_) => break,
                 }
             }
-            voxl::leave(0);
+            // A viewer may be holding a key or a mouse button.
+            voxl::let_go_and_leave();
         });
     }
     voxl::allow_audio(
@@ -181,7 +182,7 @@ fn voxl_args(passed: Vec<String>) -> Vec<String> {
 
 /// CDXC:RemoteScreen 2026-12-22 WHY: a person in another room who only talks into the computer or
 /// watches it sends no input, so the display went dark after the computer's own timer (one minute
-/// on the user's Mac) and the usual password-on-wake setting locked it; nobody away can unlock it.
+/// on a Mac) and the usual password-on-wake setting locked it; nobody away can unlock it.
 /// So while at least one viewer socket is open the display stays on and the computer awake, as
 /// Chrome Remote Desktop (`HostPowerSaveBlocker`), RustDesk (`keep-awake-during-incoming-sessions`)
 /// and Jump Desktop do. This process holds it, so the hold ends with the last viewer and also when
@@ -193,7 +194,9 @@ fn voxl_args(passed: Vec<String>) -> Vec<String> {
 /// SEE-ALSO: vendor/voxl-server-0.4.0/src/presence.rs (who counts as watching),
 /// packages/power-hold (the request on each system).
 fn hold_display_while_watched() {
-    let Ok(power) = ghostex_power_hold::PowerHold::new(None, |problem| {
+    // Compositors without a session service (Hyprland, Sway) are asked over the Wayland socket.
+    let wayland = std::env::var("WAYLAND_DISPLAY").ok();
+    let Ok(power) = ghostex_power_hold::PowerHold::new(wayland, |problem| {
         eprintln!("ghostex-screen: could not keep the display on: {problem}");
     }) else {
         return;

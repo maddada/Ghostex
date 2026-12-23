@@ -838,6 +838,12 @@ mod tests {
     fn needs_you_window_target_attaches_drops_on_close_and_keeps_ghostex_approval_in_chat() {
         let temp = tempfile::tempdir().unwrap();
         let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        std::fs::create_dir_all(&paths.app_config_dir).unwrap();
+        std::fs::write(
+            crate::shared_settings_file::shared_settings_path(&paths),
+            r#"{"remoteScreenEnabled":true}"#,
+        )
+        .unwrap();
         let session = json!({
             "projectId": "p1",
             "sessionId": "s-todo-win-1",

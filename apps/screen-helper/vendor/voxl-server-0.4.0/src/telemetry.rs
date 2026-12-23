@@ -29,16 +29,15 @@ pub(super) static LAST_ZERO_COPY: AtomicBool = AtomicBool::new(false);
 static CODEC_SWITCHES: AtomicU64 = AtomicU64::new(0);
 pub(super) static WEAK_LINK: AtomicBool = AtomicBool::new(false);
 
-/// Automatic motion FPS cap applied while the link is weak so scrolled text stays crisp.
-pub(super) const WEAK_LINK_MOTION_FPS: u32 = 15;
 /// How often live latency & idle-freshness telemetry is sent to connected viewers.
 pub(super) const TELEMETRY_EVERY: Duration = Duration::from_millis(500);
 /// How long after a big change a weak link's viewer is told its picture is simplified.
 pub(super) const SIMPLIFIED_HOLD: Duration = Duration::from_secs(2);
 
-/// Whether a viewer on a weak link is losing something to it now: while things move, it gets
-/// fewer frames (`WEAK_LINK_MOTION_FPS`) with fewer bits each. On a still screen nothing is late
-/// and sharpening follows the last change, so the viewer is not told.
+/// Whether a viewer on a weak link is losing something to it now: big areas moved a moment ago, and
+/// the rate `falls_short` of that motion ([`rate_falls_short`], or flow control held frames back). On a
+/// still screen nothing is late and sharpening follows the last change, so the viewer is not told,
+/// nor while the motion is easy enough to fit.
 ///
 /// CDXC:RemoteScreen 2026-12-22 WHY: a phone said "Slow link" while the person read a still screen
 /// with a good picture. Players tell a viewer only what it loses, when it loses it: Moonlight warns
@@ -47,9 +46,19 @@ pub(super) const SIMPLIFIED_HOLD: Duration = Duration::from_secs(2);
 pub(super) fn picture_simplified(
     weak_link: bool,
     big_motion_at: Option<Instant>,
+    falls_short: bool,
     now: Instant,
 ) -> bool {
-    weak_link && big_motion_at.is_some_and(|t| now.saturating_duration_since(t) < SIMPLIFIED_HOLD)
+    weak_link
+        && falls_short
+        && big_motion_at.is_some_and(|t| now.saturating_duration_since(t) < SIMPLIFIED_HOLD)
+}
+
+/// Whether big moving frames of `frame_bits` press against the target at `motion_fps` a second (0 = 60):
+/// the encoder then made them smaller than it would have. Frames well under it kept their quality.
+pub(super) fn rate_falls_short(frame_bits: u64, motion_fps: u32, target_kbps: u32) -> bool {
+    let fps = if motion_fps == 0 { 60 } else { motion_fps } as u64;
+    frame_bits * fps >= target_kbps as u64 * 800
 }
 
 pub(crate) fn telemetry_snapshot() -> TelemetrySnapshot {
@@ -134,6 +143,10 @@ pub(super) fn update_clients_link_and_rate(
     let mut waiting_tight = f64::INFINITY;
     let mut any_weak = false;
     for c in clients {
+        // A recording is made inside the helper: it has no link that could be too slow.
+        if c.recorder.load(Ordering::Relaxed) {
+            continue;
+        }
         let (target, weak) = c.update_link_and_rate(max_f, min_f, now);
         if c.started.load(Ordering::Relaxed) {
             min_target = min_target.min(target);
@@ -173,8 +186,12 @@ pub(super) fn emit_telemetry(hub: &Hub, clients: &[Arc<Client>], idle: bool) {
     let codec_switches = CODEC_SWITCHES.load(Ordering::Relaxed);
     let encode_ms = (LAST_ENCODE_US.load(Ordering::Relaxed) as f64) / 1000.0;
     let target_kbps = hub.target_kbps.load(Ordering::Relaxed);
-    let motion_fps = MOTION_FPS.load(Ordering::Relaxed);
     let now = Instant::now();
+    let falls_short = rate_falls_short(
+        hub.stats.big_frame_bits.load(Ordering::Relaxed),
+        MOTION_FPS.load(Ordering::Relaxed),
+        target_kbps,
+    );
     let big_motion_at = *hub.big_motion_at.lock();
     for c in clients {
         let (inflight, oldest_ms) = c.backlog();
@@ -183,7 +200,15 @@ pub(super) fn emit_telemetry(hub: &Hub, clients: &[Arc<Client>], idle: bool) {
         let queue_ms = c.effective_queue_ms(now);
         let net_queue_ms = c.effective_net_queue_ms(now);
         let client_weak_link = c.is_weak_link();
-        let simplified = picture_simplified(client_weak_link, big_motion_at, now);
+        let held_back_at = c.delivery.lock().held_back_at;
+        let held_back =
+            held_back_at.is_some_and(|t| now.saturating_duration_since(t) < SIMPLIFIED_HOLD);
+        let simplified = picture_simplified(
+            client_weak_link,
+            big_motion_at,
+            falls_short || held_back,
+            now,
+        );
         let capacity_kbps = c.capacity_kbps() as u64;
         let raw_rate = c.delivered.lock().rate_bps;
         let delivered_kbps = if raw_rate.is_finite() && raw_rate > 0.0 {
@@ -192,7 +217,7 @@ pub(super) fn emit_telemetry(hub: &Hub, clients: &[Arc<Client>], idle: bool) {
             0
         };
         let payload = format!(
-            "{{\"t\":\"telemetry\",\"seq\":{seq},\"idle\":{idle},\"encoder\":\"{encoder}\",\"codec\":\"{codec}\",\"hw\":{hw},\"zeroCopy\":{zero_copy},\"weakLink\":{client_weak_link},\"simplified\":{simplified},\"codecSwitches\":{codec_switches},\"encodeMs\":{encode_ms:.2},\"targetKbps\":{target_kbps},\"rttMs\":{rtt_ms},\"minRttMs\":{min_rtt_ms},\"queueMs\":{queue_ms:.1},\"netQueueMs\":{net_queue_ms:.1},\"deliveredKbps\":{delivered_kbps},\"capacityKbps\":{capacity_kbps},\"inflight\":{inflight},\"oldestMs\":{oldest_ms},\"motionFps\":{motion_fps}}}"
+            "{{\"t\":\"telemetry\",\"seq\":{seq},\"idle\":{idle},\"encoder\":\"{encoder}\",\"codec\":\"{codec}\",\"hw\":{hw},\"zeroCopy\":{zero_copy},\"weakLink\":{client_weak_link},\"simplified\":{simplified},\"codecSwitches\":{codec_switches},\"encodeMs\":{encode_ms:.2},\"targetKbps\":{target_kbps},\"rttMs\":{rtt_ms},\"minRttMs\":{min_rtt_ms},\"queueMs\":{queue_ms:.1},\"netQueueMs\":{net_queue_ms:.1},\"deliveredKbps\":{delivered_kbps},\"capacityKbps\":{capacity_kbps},\"inflight\":{inflight},\"oldestMs\":{oldest_ms}}}"
         );
         c.send(Out::Text(payload));
     }

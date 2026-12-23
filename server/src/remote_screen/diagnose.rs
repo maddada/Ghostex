@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(off.code, "remoteScreenDisplayUnavailable");
         assert!(off
             .steps
-            .contains("search Settings on Mac for Prevent lid-close sleep"));
+            .contains("for Prevent lid-close sleep, turn it on"));
         assert!(!off.steps.contains("keyboard and mouse"));
         let no_display = &from_helper_log(ASLEEP, on(27, ClosedLidMode::NoDisplayHold))[0];
         assert!(no_display

@@ -29,6 +29,7 @@ interface MenuItem {
 
 type HostCommand =
 	| { t: 'sound'; on: boolean; volume: number }
+	/** Only desktop apps up to 14.1.0 send it: their bar had a button to stop their own input. */
 	| { t: 'viewOnly'; on: boolean }
 	| { t: 'actualSize'; on: boolean }
 	| { t: 'display'; id: number }
@@ -91,7 +92,6 @@ type HostMessage =
 			connected: boolean;
 			os: string;
 			readOnly: boolean;
-			grantedAccessLevel?: Hello['grantedAccessLevel'];
 			clipboard?: boolean;
 			displays?: Hello['displays'];
 			files?: Hello['files'];
@@ -133,7 +133,7 @@ type HostMessage =
 	| { t: 'modifierUsed'; by: 'pointer'; keysyms: number[] }
 	/** One-shot modifiers were released after a pointer click or drag completed. */
 	| { t: 'oneShotConsumed'; by: 'pointer'; keysyms: number[] }
-	/** The page released all held keys (blur, hidden, display change, view-only, disconnect). */
+	/** The page released all held keys (blur, hidden, display change, disconnect). */
 	| { t: 'releasedAll' }
 	/** Both hardware and fallback video decoders failed without producing a frame. */
 	| { t: 'decoderError'; codec: string | null; message: string; displayText: string }
@@ -308,8 +308,7 @@ export function createHost(app: App, deps: HostDeps) {
 						t: 'state',
 						connected: app.desk.w > 0,
 						os: m.os ?? '',
-						readOnly: app.readOnly,
-						grantedAccessLevel: m.grantedAccessLevel,
+						readOnly: !!m.readOnly,
 						clipboard: m.clipboard,
 						displays: m.displays,
 						files: m.files,
@@ -345,6 +344,8 @@ export function createHost(app: App, deps: HostDeps) {
 	let lastZoomSent = 1;
 	/** The server ended this viewer's session (`closed(true)`); a new hello clears it. */
 	let sessionEnded = false;
+	/** An older desktop app's "View only" button is on (`viewOnly`). */
+	let ownInputOff = false;
 	document.documentElement.classList.add('host-bar');
 
 	function emitBridgeReady() {
@@ -374,10 +375,7 @@ export function createHost(app: App, deps: HostDeps) {
 			t: 'state',
 			connected: app.desk.w > 0,
 			os: hello.os ?? '',
-			readOnly: app.readOnly,
-			...(hello.grantedAccessLevel !== undefined
-				? { grantedAccessLevel: hello.grantedAccessLevel }
-				: {}),
+			readOnly: !!hello.readOnly,
 			...(hello.clipboard !== undefined ? { clipboard: hello.clipboard } : {}),
 			displays: hello.displays,
 			files: hello.files,
@@ -391,10 +389,10 @@ export function createHost(app: App, deps: HostDeps) {
 
 	pointer.onDragState((dragging) => post!({ t: 'dragState', dragging }));
 
-	// Under `?bar=1` on a phone/touch host, never silently overwrite the phone clipboard;
+	// Under `?bar=1` on a phone, never silently overwrite the phone clipboard;
 	// forward updates to the native ClipboardSheet so the user explicitly taps Copy.
 	clipboard.setHostBridge({
-		suppressBrowserWrite: Boolean(window.ReactNativeWebView) || app.isTouch,
+		suppressBrowserWrite: Boolean(window.ReactNativeWebView),
 		onRemoteChange: (snap) =>
 			post!({ t: 'clipboard', text: snap.text, hasImage: snap.hasImage }),
 	});
@@ -512,12 +510,9 @@ export function createHost(app: App, deps: HostDeps) {
 			case 'viewOnly':
 				if (c.on) pointer.clearDragHold(false);
 				keyboard.releaseAll(true);
-				app.viewOnly = c.on;
-				if (c.on) {
-					// Only watching: no tail of audio, and the computer's input goes back.
-					mic.stop(undefined, true);
-					void mic.arm(false);
-				}
+				ownInputOff = c.on;
+				app.readOnly = c.on || !!hello?.readOnly;
+				if (c.on) mic.stop();
 				break;
 			case 'actualSize':
 				zoom.setActual(c.on);
@@ -559,7 +554,7 @@ export function createHost(app: App, deps: HostDeps) {
 			case 'clipboardSet': {
 				const id = typeof c.id === 'string' ? c.id : '';
 				if (!app.desk.w) return replyClip(id, false, 'disconnected');
-				if (app.readOnly || app.viewOnly) return replyClip(id, false, 'readOnly');
+				if (app.readOnly) return replyClip(id, false, 'readOnly');
 				if (!app.clipboardEnabled) {
 					post!({ t: 'clipRefused' });
 					return replyClip(id, false, 'clipboardOff');
@@ -676,6 +671,7 @@ export function createHost(app: App, deps: HostDeps) {
 		hello(m: Hello) {
 			hello = m;
 			sessionEnded = false;
+			if (ownInputOff) app.readOnly = true;
 			currentSource = m.source;
 			currentDisplayId =
 				typeof m.displays?.selected === 'number'

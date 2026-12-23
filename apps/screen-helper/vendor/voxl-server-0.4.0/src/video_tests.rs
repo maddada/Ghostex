@@ -697,6 +697,7 @@ fn a_small_pass_is_in_flight_before_the_capture_loop_hears_of_it() {
         max_threads: 1,
         applied_kbps: 0,
         applied_crf: -1.0,
+        hw_failures: 0,
     };
     let hub = Hub::new();
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
@@ -804,9 +805,9 @@ fn delay_est_subtracts_client_decode_and_decays_when_idle() {
     assert_eq!(client.effective_queue_ms(now), 0.0);
 }
 
-/// A page of text scrolls at the 15 frames a second a weak link gets, at a slow link's target, right
-/// after a keyframe. VideoToolbox's rate control goes by frames, not by time, and left out 23 of the
-/// 30. With the quantizer to size them and room in the bitrate, none is left out and each stays
+/// A page of text scrolls at the 30 frames a second Balanced sends on a slow link, and at Smooth's 60,
+/// at a slow link's target, right after a keyframe. VideoToolbox's rate control goes by frames, not by
+/// time, and left out 23 of 30 at 15 a second. With the quantizer to size them and room in the bitrate, none is left out and each stays
 /// within a quarter of a second of the link.
 #[cfg(target_os = "macos")]
 #[test]
@@ -837,7 +838,12 @@ fn the_hardware_encoder_leaves_no_frame_out_that_its_quantizer_sizes() {
             }
         }
     }
-    for codec in [VideoCodec::Hevc, VideoCodec::H264] {
+    for (codec, step_ms) in [
+        (VideoCodec::Hevc, 33),
+        (VideoCodec::Hevc, 17),
+        (VideoCodec::H264, 33),
+        (VideoCodec::H264, 17),
+    ] {
         let cfg = EncoderConfig {
             width: w as u32,
             height: h as u32,
@@ -859,6 +865,7 @@ fn the_hardware_encoder_leaves_no_frame_out_that_its_quantizer_sizes() {
             max_threads: 1,
             applied_kbps: 0,
             applied_crf: -1.0,
+            hw_failures: 0,
         };
         let (job_tx, job_rx) = mpsc::channel::<StripeJob>();
         let (done_tx, done_rx) = mpsc::channel::<StripeResult>();
@@ -870,7 +877,7 @@ fn the_hardware_encoder_leaves_no_frame_out_that_its_quantizer_sizes() {
         for n in 0..31usize {
             let top = n * 24;
             frame.y.copy_from_slice(&page[top * w..(top + h) * w]);
-            ts += 67;
+            ts += step_ms;
             job_tx
                 .send(StripeJob {
                     buf: SendPtr(&frame as *const I420),
@@ -897,12 +904,16 @@ fn the_hardware_encoder_leaves_no_frame_out_that_its_quantizer_sizes() {
         worker.join().unwrap();
         assert!(
             left_out.is_empty(),
-            "{}: left out {} of 30 frames of a scroll: {left_out:?}",
+            "{}, a frame every {step_ms} ms: left out {} of 30 of a scroll: {left_out:?}",
             codec.name(),
             left_out.len()
         );
         let quarter = 1_010 * 125 / 4;
-        assert!(largest <= quarter, "{}: {largest} bytes", codec.name());
+        assert!(
+            largest <= quarter,
+            "{}, a frame every {step_ms} ms: {largest} bytes",
+            codec.name()
+        );
     }
 }
 
@@ -957,6 +968,7 @@ fn codec_switch_runs_on_forced_keyframe_for_still_screen_decoder_failure_and_sec
         max_threads: 1,
         applied_kbps: 0,
         applied_crf: -1.0,
+        hw_failures: 0,
     };
     let (job_tx, job_rx) = mpsc::channel::<StripeJob>();
     let (done_tx, done_rx) = mpsc::channel::<StripeResult>();

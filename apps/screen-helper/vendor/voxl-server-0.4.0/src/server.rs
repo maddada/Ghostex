@@ -399,7 +399,11 @@ async fn switch_window_http(
     };
     #[cfg(target_os = "macos")]
     {
-        let res = crate::mac::request_window(&s.hub, id, u64::MAX);
+        // Listing the windows can take macOS seconds.
+        let res =
+            tokio::task::spawn_blocking(move || crate::mac::request_window(&s.hub, id, u64::MAX))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
         return match res {
             Ok(switched) => (
                 [(header::CONTENT_TYPE, "application/json")],
@@ -645,7 +649,8 @@ async fn post_input(
                     return (axum::http::StatusCode::BAD_REQUEST, "missing y").into_response();
                 };
                 tokio::task::spawn_blocking(move || {
-                    crate::mac::windows::preflight_window_pointer(geom, x, y, false).map(|_| ())
+                    crate::mac::windows::preflight_window_pointer(geom, x, y, false, false)
+                        .map(|_| ())
                 })
                 .await
             }
@@ -657,7 +662,8 @@ async fn post_input(
                     return (axum::http::StatusCode::BAD_REQUEST, "missing y").into_response();
                 };
                 tokio::task::spawn_blocking(move || {
-                    crate::mac::windows::preflight_window_pointer(geom, x, y, true).map(|_| ())
+                    crate::mac::windows::preflight_window_pointer(geom, x, y, true, false)
+                        .map(|_| ())
                 })
                 .await
             }
@@ -673,7 +679,8 @@ async fn post_input(
                     .map(|v| v as i32)
                     .unwrap_or(40);
                 tokio::task::spawn_blocking(move || {
-                    crate::mac::windows::preflight_window_pointer(geom, x, y, true).map(|_| ())
+                    crate::mac::windows::preflight_window_pointer(geom, x, y, true, false)
+                        .map(|_| ())
                 })
                 .await
             }
@@ -1063,8 +1070,14 @@ async fn handle_socket(socket: WebSocket, s: AppState) {
         let epoch = s.epoch;
         tokio::spawn(async move {
             let mut iv = tokio::time::interval(Duration::from_millis(500));
+            let mut ticks = 0u32;
             loop {
                 iv.tick().await;
+                ticks = ticks.wrapping_add(1);
+                // A viewer that answers nothing is asked every 5 s, so little queues up for it.
+                if c.stalled.load(Ordering::Relaxed) && ticks % 10 != 0 {
+                    continue;
+                }
                 let t = epoch.elapsed().as_micros() as u64;
                 c.send(Out::Text(format!("{{\"t\":\"ping\",\"s\":{t}}}")));
             }
@@ -1072,6 +1085,9 @@ async fn handle_socket(socket: WebSocket, s: AppState) {
     };
     let mut rtts: std::collections::VecDeque<u32> = Default::default();
     while let Some(Ok(msg)) = stream.next().await {
+        if client.heard() {
+            s.hub.wake();
+        }
         match msg {
             Message::Text(t) => handle_text(&s, &client, t.as_str(), &mut rtts),
             // Every binary message from a viewer acts on the desktop (clipboard images,
@@ -1174,17 +1190,20 @@ fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collectio
         #[cfg(target_os = "macos")]
         "win" => {
             if let Ok(id) = rest.trim().parse::<u32>() {
-                match crate::mac::request_window(&s.hub, id, c.id) {
+                // Listing the windows can take macOS seconds, and this thread also serves the
+                // picture, input and pings of every viewer.
+                let (hub, c) = (s.hub.clone(), c.clone());
+                std::thread::spawn(move || match crate::mac::request_window(&hub, id, c.id) {
                     Ok(true) => {}
                     result => {
                         if let Err(e) = result {
                             log::warn!("window switch: {e}");
                         }
                         c.needs_keyframe.store(true, Ordering::Relaxed);
-                        s.hub.send_hello(c);
-                        s.hub.wake();
+                        hub.send_hello(&c);
+                        hub.wake();
                     }
-                }
+                });
             }
         }
         // a,<frame>[,<ms its decoder took>[,<ms it waited for repairs>]]

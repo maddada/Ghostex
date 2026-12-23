@@ -1,8 +1,8 @@
 //! Microphone sink on Windows.
 //!
-//! Feeds a virtual audio cable's render endpoint via WASAPI shared mode (`Ghostex Microphone` when
-//! a signed SYSVAD driver is installed, or VB-CABLE / Voicemeeter / Virtual Audio Cable); Windows
-//! apps then record from the matching capture endpoint. Uses a 30 ms WASAPI buffer and 10 ms
+//! Feeds a virtual audio cable's render endpoint via WASAPI shared mode (VB-CABLE, Voicemeeter or
+//! Virtual Audio Cable; Ghostex has no driver of its own on Windows); Windows apps then record from
+//! the matching capture endpoint. Uses a 30 ms WASAPI buffer and 10 ms
 //! frames (`SUBFRAME`) for low latency and stops WASAPI cleanly when no viewer is using the mic.
 
 use super::audio::{com_init, device, render_devices, wave_format};
@@ -18,7 +18,6 @@ use windows::Win32::System::Com::CLSCTX_ALL;
 
 /// Names of virtual cables picked when `--microphone-device` isn't given, in priority order.
 const LOOPBACK: &[&str] = &[
-    "Ghostex Microphone",
     "CABLE Input",
     "VB-Audio",
     "Voicemeeter Input",
@@ -38,10 +37,7 @@ pub fn find_device(name: Option<&str>) -> Option<(String, String)> {
             .iter()
             .find_map(|needle| devs.iter().find(|(d, _)| d.contains(needle))),
     };
-    pick.map(|(d, id)| {
-        log::info!("microphone: playing into \"{d}\"; apps record from its input");
-        (d.clone(), id.clone())
-    })
+    pick.cloned()
 }
 
 /// Plays into the render endpoint until `control.want_io()` becomes false or WASAPI fails.
@@ -96,6 +92,7 @@ fn run_session(
 pub fn run_supervisor(ring: Arc<RtRing>, control: Arc<SinkControl>) {
     com_init();
     let mut frame = vec![0i16; SUBFRAME];
+    let mut last_id = String::new();
     loop {
         if !control.want_io() {
             control.wait_while_idle(Duration::from_secs(1));
@@ -106,9 +103,13 @@ pub fn run_supervisor(ring: Arc<RtRing>, control: Arc<SinkControl>) {
             std::thread::sleep(Duration::from_millis(500));
             continue;
         };
+        if last_id != id {
+            log::info!("microphone: playing into \"{name}\"; apps record from its input");
+            last_id = id.clone();
+        }
         control.set_device_status(true, Some(name));
         if let Err(e) = run_session(&id, &ring, &control, &mut frame) {
-            log::warn!("microphone: WASAPI playback failed ({e}); retrying");
+            crate::mic::warn_rarely(format!("WASAPI playback failed ({e}); retrying"));
             std::thread::sleep(Duration::from_millis(500));
         }
     }

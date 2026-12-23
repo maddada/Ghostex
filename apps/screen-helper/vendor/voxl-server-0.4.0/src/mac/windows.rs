@@ -133,6 +133,11 @@ impl InputRefusal {
         }
     }
 
+    /// The app hangs, or is too busy to say what is under the pointer or has the keyboard.
+    pub fn not_answering() -> Self {
+        Self::simple("notFocused", NOT_ANSWERING)
+    }
+
     pub fn covered(by: Option<String>) -> Self {
         let detail = match &by {
             Some(app) if !app.trim().is_empty() => format!("Target window is covered by {app}."),
@@ -384,29 +389,86 @@ fn is_system_overlay_owner(owner: &str) -> bool {
     )
 }
 
-/// Resolves the exact CoreGraphics `CGWindowID` for an Accessibility element (directly via
-/// `_AXUIElementGetWindow`, or via its owning `AXWindow` attribute). Returns `None` if it cannot
-/// be proved — callers must fail closed rather than guessing by bounds or title.
-unsafe fn ax_element_window_id(elem: AXUIElementRef) -> Option<u32> {
-    if elem.is_null() {
-        return None;
+/// What [`InputRefusal::not_answering`] says.
+pub(super) const NOT_ANSWERING: &str = "The app in this window does not answer right now.";
+
+/// An Accessibility value this side owns.
+struct Owned(CFTypeRef);
+
+impl Owned {
+    fn new(value: CFTypeRef) -> Option<Self> {
+        (!value.is_null()).then_some(Owned(value))
     }
-    if let Some(wid) = ax_ui_element_window_id(elem) {
-        return Some(wid);
+}
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        // SAFETY: made from a value a Copy or Create function returned, released once.
+        unsafe { CFRelease(self.0) };
     }
-    let k_window = cf_static_str(c"AXWindow");
-    let mut win_ref: CFTypeRef = std::ptr::null();
-    let wid = if AXUIElementCopyAttributeValue(elem, k_window, &mut win_ref) == kAXErrorSuccess
-        && !win_ref.is_null()
-    {
-        let id = ax_ui_element_window_id(win_ref);
-        CFRelease(win_ref);
-        id
-    } else {
-        None
+}
+
+/// The element's app did not answer in time (`super::AX_ANSWER_TIME`).
+struct Silent;
+
+impl From<Silent> for InputRefusal {
+    fn from(_: Silent) -> Self {
+        InputRefusal::not_answering()
+    }
+}
+
+/// An attribute of an Accessibility element, `None` when it has none.
+unsafe fn ax_copy(elem: AXUIElementRef, name: &std::ffi::CStr) -> Result<Option<Owned>, Silent> {
+    let Some(key) = Owned::new(cf_static_str(name)) else {
+        return Ok(None);
     };
-    CFRelease(k_window);
-    wid
+    let mut value: CFTypeRef = std::ptr::null();
+    let answer = AXUIElementCopyAttributeValue(elem, key.0, &mut value);
+    if answer == kAXErrorCannotComplete {
+        return Err(Silent);
+    }
+    Ok(Owned::new(value).filter(|_| answer == kAXErrorSuccess))
+}
+
+unsafe fn ax_pid(elem: AXUIElementRef) -> Option<u32> {
+    let mut pid: i32 = 0;
+    (AXUIElementGetPid(elem, &mut pid) == kAXErrorSuccess && pid > 0).then_some(pid as u32)
+}
+
+/// The window an Accessibility element is in, and whether that is `window_id` or a sheet, panel or
+/// popover attached to it. `None` when no window can be read, and callers then fail closed.
+///
+/// CDXC:RemoteScreen 2026-12-23 WHY: a Save, Open or "Do you want to save?" sheet is a window of its own at its parent's own level, so by window id and level alone it counted as a stranger covering the window: the person saw a dialog and could neither answer nor dismiss it. Accessibility names a sheet's window as its parent. Windows are asked before process ids because Safari's page and the Open panel of sandboxed apps are drawn by other processes.
+unsafe fn window_of_element(
+    elem: AXUIElementRef,
+    window_id: u32,
+) -> Result<Option<(u32, bool)>, Silent> {
+    let mut seen = ax_ui_element_window_id(elem);
+    if seen == Some(window_id) {
+        return Ok(Some((window_id, true)));
+    }
+    if let Some(window) = ax_copy(elem, c"AXWindow")? {
+        let id = ax_ui_element_window_id(window.0);
+        if id == Some(window_id) {
+            return Ok(Some((seen.unwrap_or(window_id), true)));
+        }
+        seen = seen.or(id);
+    }
+    // From the sheet, panel or popover itself up to the window it belongs to.
+    let mut above = match ax_copy(elem, c"AXTopLevelUIElement")? {
+        Some(top) => Some(top),
+        None => ax_copy(elem, c"AXParent")?,
+    };
+    for _ in 0..4 {
+        let Some(parent) = above else {
+            break;
+        };
+        if ax_ui_element_window_id(parent.0) == Some(window_id) {
+            return Ok(Some((seen.unwrap_or(window_id), true)));
+        }
+        above = ax_copy(parent.0, c"AXParent")?;
+    }
+    Ok(seen.map(|id| (id, false)))
 }
 
 /// Returns the CoreGraphics window layer of `window_id` if it is currently live.
@@ -417,148 +479,64 @@ fn probe_window_layer(window_id: u32) -> Option<isize> {
     }
 }
 
-/// Checks strictly by exact `CGWindowID` (never bounds/title) that:
+/// Checks by exact `CGWindowID` (never bounds/title), a sheet or panel attached to the window
+/// counting as the window ([`window_of_element`]), that:
 /// 1. System-wide keyboard focus (`AXFocusedApplication` and `AXFocusedUIElement`) belongs to
-///    `pid` and (when resolvable) to exact `window_id` — blocking Spotlight, Raycast, and
+///    `pid` and (when resolvable) to `window_id` — blocking Spotlight, Raycast, and
 ///    non-activating system overlays even when the underlying app still reports `AXFrontmost`.
-/// 2. The owning application is frontmost (`AXFrontmost == true`) and its `AXFocusedWindow`
-///    resolves via `_AXUIElementGetWindow` to exact `window_id`.
-pub fn is_window_focused(window_id: u32, pid: u32) -> bool {
+/// 2. The owning application is frontmost (`AXFrontmost == true`) and its `AXFocusedWindow` is
+///    `window_id`.
+///
+/// `Err` when the app itself does not answer.
+fn is_window_focused(window_id: u32, pid: u32) -> Result<bool, Silent> {
     if window_id == 0 || pid == 0 || !unsafe { AXIsProcessTrusted() } {
-        return false;
+        return Ok(false);
     }
     unsafe {
         // 1. System-wide focus verification (catches non-activating panels & Spotlight).
-        let sys = AXUIElementCreateSystemWide();
-        if sys.is_null() {
-            return false;
-        }
-        let k_focused_app = cf_static_str(c"AXFocusedApplication");
-        let mut fapp_ref: CFTypeRef = std::ptr::null();
-        let sys_app_ok = if AXUIElementCopyAttributeValue(sys, k_focused_app, &mut fapp_ref)
-            == kAXErrorSuccess
-            && !fapp_ref.is_null()
-        {
-            let mut fpid: i32 = 0;
-            let got = AXUIElementGetPid(fapp_ref as AXUIElementRef, &mut fpid) == kAXErrorSuccess;
-            CFRelease(fapp_ref);
-            got && fpid > 0 && fpid as u32 == pid
-        } else {
-            false
+        let Some(system) = Owned::new(AXUIElementCreateSystemWide()) else {
+            return Ok(false);
         };
-        CFRelease(k_focused_app);
-        if !sys_app_ok {
-            CFRelease(sys);
-            return false;
+        // Another app may be the one that does not answer here; raising the window then helps.
+        let Ok(Some(focused_app)) = ax_copy(system.0, c"AXFocusedApplication") else {
+            return Ok(false);
+        };
+        if ax_pid(focused_app.0) != Some(pid) {
+            return Ok(false);
         }
-
-        let k_focused_el = cf_static_str(c"AXFocusedUIElement");
-        let mut fel_ref: CFTypeRef = std::ptr::null();
-        let sys_el_ok = if AXUIElementCopyAttributeValue(sys, k_focused_el, &mut fel_ref)
-            == kAXErrorSuccess
-            && !fel_ref.is_null()
-        {
-            let mut ep: i32 = 0;
-            let pid_ok = AXUIElementGetPid(fel_ref as AXUIElementRef, &mut ep) == kAXErrorSuccess
-                && ep > 0
-                && ep as u32 == pid;
-            let win_ok = match ax_element_window_id(fel_ref as AXUIElementRef) {
-                Some(ewid) => ewid == window_id,
-                // Some leaf controls (e.g. web views) don't expose AXWindow; the app-level
-                // AXFocusedWindow exact-ID check below still enforces window identity.
-                None => true,
+        if let Some(focused) = ax_copy(system.0, c"AXFocusedUIElement")? {
+            let ours = match window_of_element(focused.0, window_id)? {
+                Some((_, ours)) => ours,
+                // Some leaf controls (e.g. web views) don't expose their window; the app-level
+                // AXFocusedWindow check below still enforces window identity.
+                None => ax_pid(focused.0) == Some(pid),
             };
-            CFRelease(fel_ref);
-            pid_ok && win_ok
-        } else {
-            true
-        };
-        CFRelease(k_focused_el);
-        CFRelease(sys);
-        if !sys_el_ok {
-            return false;
-        }
-
-        // 2. App-level frontmost + exact AXFocusedWindow CGWindowID check.
-        let app = AXUIElementCreateApplication(pid as i32);
-        if app.is_null() {
-            return false;
-        }
-        let k_front = cf_static_str(c"AXFrontmost");
-        let mut front_ref: CFTypeRef = std::ptr::null();
-        let is_front = AXUIElementCopyAttributeValue(app, k_front, &mut front_ref)
-            == kAXErrorSuccess
-            && !front_ref.is_null()
-            && CFBooleanGetValue(front_ref);
-        if !front_ref.is_null() {
-            CFRelease(front_ref);
-        }
-        CFRelease(k_front);
-        if !is_front {
-            CFRelease(app);
-            return false;
-        }
-        let k_focused = cf_static_str(c"AXFocusedWindow");
-        let mut win_ref: CFTypeRef = std::ptr::null();
-        let focused_match = AXUIElementCopyAttributeValue(app, k_focused, &mut win_ref)
-            == kAXErrorSuccess
-            && !win_ref.is_null()
-            && ax_ui_element_window_id(win_ref as AXUIElementRef) == Some(window_id);
-        if !win_ref.is_null() {
-            CFRelease(win_ref);
-        }
-        CFRelease(k_focused);
-        CFRelease(app);
-        focused_match
-    }
-}
-
-/// Returns `true` when the exact Accessibility window matching `window_id` explicitly reports
-/// `AXMinimized == true` (distinguishing truly minimized windows from windows that are merely
-/// 100% occluded behind another same-size window on the same display).
-fn is_window_minimized_ax(window_id: u32, pid: u32) -> bool {
-    if window_id == 0 || pid == 0 || !unsafe { AXIsProcessTrusted() } {
-        return false;
-    }
-    unsafe {
-        let app = AXUIElementCreateApplication(pid as i32);
-        if app.is_null() {
-            return false;
-        }
-        let k_windows = cf_static_str(c"AXWindows");
-        let mut wins_ref: CFTypeRef = std::ptr::null();
-        let got = AXUIElementCopyAttributeValue(app, k_windows, &mut wins_ref) == kAXErrorSuccess
-            && !wins_ref.is_null();
-        CFRelease(k_windows);
-        let mut minimized = false;
-        if got {
-            let k_min = cf_static_str(c"AXMinimized");
-            let count = CFArrayGetCount(wins_ref as CFArrayRef);
-            for i in 0..count {
-                let ax_win = CFArrayGetValueAtIndex(wins_ref as CFArrayRef, i) as AXUIElementRef;
-                if ax_ui_element_window_id(ax_win) == Some(window_id) {
-                    let mut min_ref: CFTypeRef = std::ptr::null();
-                    if AXUIElementCopyAttributeValue(ax_win, k_min, &mut min_ref) == kAXErrorSuccess
-                        && !min_ref.is_null()
-                    {
-                        minimized = CFBooleanGetValue(min_ref);
-                        CFRelease(min_ref);
-                    }
-                    break;
-                }
+            if !ours {
+                return Ok(false);
             }
-            CFRelease(k_min);
-            CFRelease(wins_ref);
         }
-        CFRelease(app);
-        minimized
+
+        // 2. App-level frontmost + AXFocusedWindow CGWindowID check.
+        let Some(app) = Owned::new(AXUIElementCreateApplication(pid as i32)) else {
+            return Ok(false);
+        };
+        if !ax_copy(app.0, c"AXFrontmost")?.is_some_and(|front| CFBooleanGetValue(front.0)) {
+            return Ok(false);
+        }
+        let Some(window) = ax_copy(app.0, c"AXFocusedWindow")? else {
+            return Ok(false);
+        };
+        Ok(window_of_element(window.0, window_id)?.is_some_and(|(_, ours)| ours))
     }
 }
+
+/// How long a window that was minimized or on another Space may take to come on screen.
+const COMES_ON_SCREEN: Duration = Duration::from_secs(1);
 
 /// Raises and focuses the exact target window by matching its `CGWindowID` via
-/// `_AXUIElementGetWindow` (never by bounds or title), then verifies focus settled on that exact
-/// window ID.
-pub fn raise_and_focus_window(window_id: u32, pid: u32) -> Result<(), InputRefusal> {
+/// `_AXUIElementGetWindow` (never by bounds or title), out of the Dock too when it was not
+/// `on_screen`, then verifies that it is on screen and focus settled on that exact window ID.
+fn raise_and_focus_window(window_id: u32, pid: u32, on_screen: bool) -> Result<(), InputRefusal> {
     if !unsafe { AXIsProcessTrusted() } {
         return Err(InputRefusal::simple(
             "needsAccessibility",
@@ -571,79 +549,88 @@ pub fn raise_and_focus_window(window_id: u32, pid: u32) -> Result<(), InputRefus
             "Target window has no valid window or process identity.",
         ));
     }
-    if is_window_focused(window_id, pid) {
+    if on_screen && is_window_focused(window_id, pid)? {
         return Ok(());
     }
     unsafe {
-        let app = AXUIElementCreateApplication(pid as i32);
-        if app.is_null() {
+        let Some(app) = Owned::new(AXUIElementCreateApplication(pid as i32)) else {
             return Err(InputRefusal::simple(
                 "notFocused",
                 "Could not open Accessibility handle for target application.",
             ));
-        }
-        let k_windows = cf_static_str(c"AXWindows");
-        let mut wins_ref: CFTypeRef = std::ptr::null();
-        let got_wins = AXUIElementCopyAttributeValue(app, k_windows, &mut wins_ref)
-            == kAXErrorSuccess
-            && !wins_ref.is_null();
-        CFRelease(k_windows);
-        if !got_wins {
-            CFRelease(app);
+        };
+        let Some(windows) = ax_copy(app.0, c"AXWindows")? else {
             return Err(InputRefusal::simple(
                 "notFocused",
                 "Could not inspect target application windows via Accessibility.",
             ));
-        }
-        let count = CFArrayGetCount(wins_ref as CFArrayRef);
-        let mut exact_idx: Option<isize> = None;
-        for i in 0..count {
-            let ax_win = CFArrayGetValueAtIndex(wins_ref as CFArrayRef, i) as AXUIElementRef;
-            if ax_win.is_null() {
-                continue;
-            }
-            if ax_ui_element_window_id(ax_win) == Some(window_id) {
-                exact_idx = Some(i);
-                break;
-            }
-        }
-        let Some(idx) = exact_idx else {
-            CFRelease(wins_ref);
-            CFRelease(app);
+        };
+        let target = (0..CFArrayGetCount(windows.0))
+            .map(|i| CFArrayGetValueAtIndex(windows.0, i))
+            .find(|&window| {
+                !window.is_null() && ax_ui_element_window_id(window) == Some(window_id)
+            });
+        // Borrowed from `windows`, which lives until the end of this block.
+        let Some(target) = target else {
             return Err(InputRefusal::simple(
                 "notFocused",
                 "Target window ID could not be matched in Accessibility.",
             ));
         };
-        let target_ax_win = CFArrayGetValueAtIndex(wins_ref as CFArrayRef, idx) as AXUIElementRef;
-        let k_raise = cf_static_str(c"AXRaise");
-        let k_main = cf_static_str(c"AXMain");
-        let k_front = cf_static_str(c"AXFrontmost");
-        let _ = AXUIElementPerformAction(target_ax_win, k_raise);
-        let _ = AXUIElementSetAttributeValue(target_ax_win, k_main, kCFBooleanTrue);
-        let _ = AXUIElementSetAttributeValue(app, k_front, kCFBooleanTrue);
-        let _ = AXUIElementPerformAction(target_ax_win, k_raise);
-        CFRelease(k_raise);
-        CFRelease(k_main);
-        CFRelease(k_front);
-        CFRelease(wins_ref);
-        CFRelease(app);
+        let set = |elem: AXUIElementRef, name: &std::ffi::CStr, value: CFTypeRef| {
+            if let Some(key) = Owned::new(cf_static_str(name)) {
+                AXUIElementSetAttributeValue(elem, key.0, value);
+            }
+        };
+        let raise = || match Owned::new(cf_static_str(c"AXRaise")) {
+            Some(key) if AXUIElementPerformAction(target, key.0) == kAXErrorCannotComplete => {
+                Err(Silent)
+            }
+            _ => Ok(()),
+        };
+        if !on_screen {
+            set(target, c"AXMinimized", kCFBooleanFalse);
+        }
+        raise()?;
+        set(target, c"AXMain", kCFBooleanTrue);
+        set(app.0, c"AXFrontmost", kCFBooleanTrue);
+        raise()?;
     }
     // Wait briefly for both AppKit focus (`AXFocusedWindow == window_id`) AND WindowServer
-    // z-order (`AXRaise` moving `window_id` above any same-app sibling) to settle.
+    // z-order (`AXRaise` moving `window_id` above any same-app sibling) to settle, and longer for a
+    // window that first has to come out of the Dock or from another Space.
     let target_layer = probe_window_layer(window_id).unwrap_or(0);
-    let settled = || {
-        is_window_focused(window_id, pid)
-            && !has_same_app_same_layer_above(window_id, pid, target_layer)
+    let shown = || {
+        on_screen
+            || matches!(
+                probe_window_detailed(window_id),
+                WindowDetailedState::Live {
+                    on_screen: true,
+                    ..
+                }
+            )
     };
-    let deadline = std::time::Instant::now() + Duration::from_millis(180);
+    let patience = if on_screen {
+        Duration::from_millis(180)
+    } else {
+        COMES_ON_SCREEN
+    };
+    let deadline = std::time::Instant::now() + patience;
     while std::time::Instant::now() < deadline {
-        if settled() {
+        if shown()
+            && is_window_focused(window_id, pid)?
+            && !has_same_app_same_layer_above(window_id, pid, target_layer)
+        {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(15));
     }
-    if is_window_focused(window_id, pid) {
+    if !shown() {
+        Err(InputRefusal::simple(
+            "minimized",
+            "Target window is minimized or off-screen.",
+        ))
+    } else if is_window_focused(window_id, pid)? {
         Ok(())
     } else {
         Err(InputRefusal::simple(
@@ -700,17 +687,12 @@ fn has_same_app_same_layer_above(window_id: u32, target_pid: u32, target_layer: 
     }
 }
 
-/// Checks via WindowServer z-order (`kCGWindowListOptionOnScreenAboveWindow`) that no same-app
-/// sibling window at the same layer and no active non-activating launcher/auth panel sits above
-/// `window_id` before keyboard input is injected. Other apps' windows are not rejected by bounds
-/// overlap because macOS keeps invisible full-display system windows above normal windows on the
-/// main display; keyboard routing follows focus, which `is_window_focused` enforces by exact
-/// `CGWindowID`.
-pub fn verify_window_keyboard_clear(
-    window_id: u32,
-    target_pid: u32,
-    target_layer: isize,
-) -> Result<(), InputRefusal> {
+/// Checks via WindowServer z-order (`kCGWindowListOptionOnScreenAboveWindow`) that no active
+/// non-activating launcher/auth panel sits above the focused `window_id` before keyboard input is
+/// injected. Other windows are not rejected, of the same app or not: macOS keeps invisible
+/// full-display system windows above normal windows on the main display, a sheet lies above its own
+/// window, and keys go where the focus is, which `is_window_focused` enforces.
+fn verify_window_keyboard_clear(window_id: u32, target_pid: u32) -> Result<(), InputRefusal> {
     unsafe {
         let above = CGWindowListCopyWindowInfo(
             kCGWindowListOptionOnScreenAboveWindow | kCGWindowListExcludeDesktopElements,
@@ -746,19 +728,6 @@ pub fn verify_window_keyboard_clear(
             if owner == "Window Server" && above_layer >= 1000 {
                 continue;
             }
-            // Refuse if another real same-app sibling window at the same layer sits above the
-            // target window (ignoring tiny internal AppKit/IME chrome overlays like the 66x20
-            // macOS text-input indicator owned by the focused app itself).
-            if above_pid == target_pid
-                && above_layer == target_layer
-                && rect.size.width >= MIN_PICKER_WIDTH
-                && rect.size.height >= MIN_PICKER_HEIGHT
-            {
-                CFRelease(above as CFTypeRef);
-                return Err(InputRefusal::covered(
-                    (!owner.trim().is_empty()).then_some(owner),
-                ));
-            }
             // Refuse if an active non-activating launcher / auth panel is open above the target.
             if above_pid != target_pid
                 && is_system_overlay_owner(&owner)
@@ -780,10 +749,10 @@ pub fn verify_window_keyboard_clear(
 /// (`AXUIElementCopyElementAtPosition`) for other apps that global point `(gx, gy)` hits
 /// `window_id` cleanly without being covered by another window.
 ///
-/// Other apps are decided by Accessibility rather than `CGWindowListCopyWindowInfo` alone
-/// because macOS keeps invisible click-through system windows above normal windows on the main
-/// display.
-pub fn verify_point_hits_window(
+/// Both are decided by Accessibility rather than `CGWindowListCopyWindowInfo` alone: macOS keeps
+/// invisible click-through system windows above normal windows on the main display, and a sheet is a
+/// window of its own above the one it belongs to ([`window_of_element`]).
+fn verify_point_hits_window(
     window_id: u32,
     target_pid: u32,
     target_layer: isize,
@@ -792,10 +761,11 @@ pub fn verify_point_hits_window(
 ) -> Result<(), InputRefusal> {
     let mut foreign_owners_at_point: Vec<(u32, String)> = Vec::new();
     let mut foreign_fallback_cover: Option<String> = None;
+    let mut sibling_cover: Option<String> = None;
 
     // 1. WindowServer z-order check for same-app windows strictly above `window_id`.
-    //    Record foreign owners containing `(gx, gy)` only to report `covered_by` if Accessibility
-    //    confirms a foreign window owns the hit (or as a layer-0/launcher fallback when AX fails).
+    //    What covers `(gx, gy)` is only recorded: Accessibility says below whether it is hit, and
+    //    whether a same-app window there is a sheet of the target (the record decides when it can't).
     unsafe {
         let above = CGWindowListCopyWindowInfo(
             kCGWindowListOptionOnScreenAboveWindow | kCGWindowListExcludeDesktopElements,
@@ -844,16 +814,11 @@ pub fn verify_point_hits_window(
                     let is_own_child_overlay = above_layer > target_layer;
                     let is_tiny_chrome =
                         rect.size.width < MIN_PICKER_WIDTH || rect.size.height < MIN_PICKER_HEIGHT;
-                    if !is_own_child_overlay && !is_tiny_chrome {
-                        CFRelease(above as CFTypeRef);
-                        return Err(InputRefusal::covered(
-                            (!owner.trim().is_empty()).then_some(owner),
-                        ));
+                    if !is_own_child_overlay && !is_tiny_chrome && sibling_cover.is_none() {
+                        sibling_cover = Some(owner);
                     }
                 } else {
-                    if !owner.trim().is_empty()
-                        && !foreign_owners_at_point.iter().any(|(p, _)| *p == above_pid)
-                    {
+                    if !foreign_owners_at_point.iter().any(|(p, _)| *p == above_pid) {
                         foreign_owners_at_point.push((above_pid, owner.clone()));
                     }
                     if foreign_fallback_cover.is_none()
@@ -872,47 +837,66 @@ pub fn verify_point_hits_window(
         }
     }
 
-    // 2. Accessibility point hit-test: decides whether another app covers `(gx, gy)` (passing
-    //    through invisible click-through system windows) and confirms a same-app hit belongs to
-    //    `window_id` or a higher-layer child overlay.
+    // 2. Accessibility point hit-test: the window under `(gx, gy)` (passing through invisible
+    //    click-through system windows) must be `window_id`, one attached to it, or a higher-layer
+    //    overlay of the same app.
     if unsafe { AXIsProcessTrusted() } {
         unsafe {
-            let sys = AXUIElementCreateSystemWide();
-            if !sys.is_null() {
+            if let Some(system) = Owned::new(AXUIElementCreateSystemWide()) {
                 let mut elem: AXUIElementRef = std::ptr::null();
-                if AXUIElementCopyElementAtPosition(sys, gx as f32, gy as f32, &mut elem)
-                    == kAXErrorSuccess
-                    && !elem.is_null()
-                {
-                    let mut hit_pid: i32 = 0;
-                    let got_pid = AXUIElementGetPid(elem, &mut hit_pid) == kAXErrorSuccess;
-                    let hit_wid = ax_element_window_id(elem);
-                    CFRelease(elem);
-                    CFRelease(sys);
-                    if got_pid && hit_pid > 0 && hit_pid as u32 != target_pid {
-                        let covered_by = foreign_owners_at_point
+                let found =
+                    AXUIElementCopyElementAtPosition(system.0, gx as f32, gy as f32, &mut elem);
+                if found == kAXErrorCannotComplete {
+                    return Err(InputRefusal::not_answering());
+                }
+                if let Some(elem) = Owned::new(elem).filter(|_| found == kAXErrorSuccess) {
+                    let hit_pid = ax_pid(elem.0);
+                    let owner_at_point = |pid: Option<u32>| {
+                        foreign_owners_at_point
                             .iter()
-                            .find(|(p, _)| *p == hit_pid as u32)
-                            .map(|(_, o)| o.clone());
-                        return Err(InputRefusal::covered(covered_by));
-                    }
-                    if let Some(hw) = hit_wid {
-                        if hw != window_id {
-                            let is_child_overlay =
-                                probe_window_layer(hw).is_some_and(|l| l > target_layer);
-                            if !is_child_overlay {
-                                return Err(InputRefusal::covered(None));
+                            .find(|(p, _)| Some(*p) == pid)
+                            .map(|(_, owner)| owner.clone())
+                    };
+                    match window_of_element(elem.0, window_id)? {
+                        Some((_, true)) => return Ok(()),
+                        Some((hit, false)) => {
+                            let is_child_overlay = matches!(
+                                probe_window_detailed(hit),
+                                WindowDetailedState::Live { pid, layer, .. }
+                                    if pid == target_pid && layer > target_layer
+                            );
+                            if is_child_overlay {
+                                return Ok(());
+                            }
+                            let owner = owner_at_point(hit_pid).or(sibling_cover);
+                            return Err(InputRefusal::covered(
+                                owner.filter(|owner| !owner.trim().is_empty()),
+                            ));
+                        }
+                        // No window to be read: another process's part of the target (a web page)
+                        // unless that process has a window of its own there.
+                        None if hit_pid != Some(target_pid) => {
+                            if let Some(owner) = owner_at_point(hit_pid) {
+                                return Err(InputRefusal::covered(
+                                    (!owner.trim().is_empty()).then_some(owner),
+                                ));
                             }
                         }
+                        None => {}
                     }
-                    return Ok(());
-                } else {
-                    CFRelease(sys);
+                    if sibling_cover.is_none() {
+                        return Ok(());
+                    }
                 }
             }
         }
     }
 
+    if let Some(owner) = sibling_cover {
+        return Err(InputRefusal::covered(
+            (!owner.trim().is_empty()).then_some(owner),
+        ));
+    }
     if let Some(owner) = foreign_fallback_cover {
         return Err(InputRefusal::covered(
             (!owner.trim().is_empty()).then_some(owner),
@@ -924,11 +908,13 @@ pub fn verify_point_hits_window(
 /// Validates live single-window geometry, maps streamed pixel `(x, y)` to global macOS points,
 /// optionally raises & focuses the target window by exact `CGWindowID`, and confirms by hit-test
 /// that `(gx, gy)` belongs to that window before any pointer/click/scroll `CGEvent` is posted.
+/// `button_held`: the person drags something.
 pub fn preflight_window_pointer(
     geom: super::Geometry,
     x: i32,
     y: i32,
     raise: bool,
+    button_held: bool,
 ) -> Result<(f64, f64), InputRefusal> {
     let Some(wid) = geom.window else {
         let k = 1.0 / geom.scale();
@@ -968,7 +954,7 @@ pub fn preflight_window_pointer(
             "Target window no longer belongs to the original application.",
         ));
     }
-    if !on_screen && (!raise || is_window_minimized_ax(wid, pid)) {
+    if !on_screen && !raise {
         return Err(InputRefusal::simple(
             "minimized",
             "Target window is minimized or off-screen.",
@@ -985,18 +971,15 @@ pub fn preflight_window_pointer(
         ));
     }
     if !origin_match(live, expected, BOUNDS_DRIFT_TOLERANCE_PT) {
-        // Pure translation with identical size preserves `geom.scale()` accurately; update only
-        // the origin and refuse this stale click so the next click aligns cleanly.
-        let mut updated = geom;
-        updated.bounds.origin = CGPoint {
-            x: live.x,
-            y: live.y,
-        };
-        *super::GEOMETRY.lock() = Some(updated);
-        return Err(InputRefusal::simple(
-            "moved",
-            "Target window moved; refresh before clicking again.",
-        ));
+        // The viewer points at a place in the window, so it is right wherever the window went. Only
+        // while a button is held it is not followed: a dragged title bar would run from itself.
+        note_window_moved(geom, live);
+        if button_held {
+            return Err(InputRefusal::simple(
+                "moved",
+                "Target window moved; refresh before clicking again.",
+            ));
+        }
     }
     let scale = geom.scale();
     let gx = live.x + (x as f64 + 0.5) / scale;
@@ -1014,30 +997,42 @@ pub fn preflight_window_pointer(
         ));
     }
     if raise {
-        raise_and_focus_window(wid, pid)?;
-        if !on_screen {
-            // Confirm raising actually brought the window on screen (not on another Space).
-            if !matches!(
-                probe_window_detailed(wid),
-                WindowDetailedState::Live {
-                    on_screen: true,
-                    ..
-                }
-            ) {
-                return Err(InputRefusal::simple(
-                    "minimized",
-                    "Target window is minimized or off-screen.",
-                ));
-            }
-        }
+        raise_and_focus_window(wid, pid, on_screen)?;
     }
     verify_point_hits_window(wid, pid, layer, gx, gy)?;
     Ok((gx, gy))
 }
 
+/// Whether the window is still there and may be shared, without raising it.
+pub fn check_window_open(window_id: u32) -> Result<(), InputRefusal> {
+    match probe_window_detailed(window_id) {
+        WindowDetailedState::Closed => {
+            Err(InputRefusal::simple("closed", "Target window is closed."))
+        }
+        WindowDetailedState::Protected => Err(InputRefusal::simple(
+            "protected",
+            "Target window is protected and cannot receive input.",
+        )),
+        WindowDetailedState::Live { .. } => Ok(()),
+    }
+}
+
+/// The window moved without changing size: input maps to where it is now. Only the origin changes, and
+/// only while the same window is still captured at the same size, so nothing newer is written over.
+fn note_window_moved(geom: super::Geometry, live: WindowBounds) {
+    if let Some(now) = super::GEOMETRY.lock().as_mut() {
+        if now.window == geom.window && now.width == geom.width {
+            now.bounds.origin = CGPoint {
+                x: live.x,
+                y: live.y,
+            };
+        }
+    }
+}
+
 /// Validates live single-window state, ensures the exact target `CGWindowID` is raised & focused
-/// (including system-wide focus checks), and verifies no same-app sibling window or system overlay
-/// sits above it before any keyboard or clipboard event is posted.
+/// (including system-wide focus checks), and verifies no launcher or password panel sits above it
+/// before any key is posted.
 pub fn preflight_window_keyboard(geom: super::Geometry, raise: bool) -> Result<(), InputRefusal> {
     let Some(wid) = geom.window else {
         return Ok(());
@@ -1049,7 +1044,7 @@ pub fn preflight_window_keyboard(geom: super::Geometry, raise: bool) -> Result<(
         ));
     }
     let expected = WindowBounds::from_cg(geom.bounds);
-    let (live, pid, layer, on_screen) = match probe_window_detailed(wid) {
+    let (live, pid, on_screen) = match probe_window_detailed(wid) {
         WindowDetailedState::Closed => {
             return Err(InputRefusal::simple("closed", "Target window is closed."));
         }
@@ -1062,10 +1057,9 @@ pub fn preflight_window_keyboard(geom: super::Geometry, raise: bool) -> Result<(
         WindowDetailedState::Live {
             bounds,
             pid,
-            layer,
             on_screen,
             ..
-        } => (bounds, pid, layer, on_screen),
+        } => (bounds, pid, on_screen),
     };
     if geom.window_pid != 0 && pid != geom.window_pid {
         return Err(InputRefusal::simple(
@@ -1073,7 +1067,7 @@ pub fn preflight_window_keyboard(geom: super::Geometry, raise: bool) -> Result<(
             "Target window no longer belongs to the original application.",
         ));
     }
-    if !on_screen && (!raise || is_window_minimized_ax(wid, pid)) {
+    if !on_screen && !raise {
         return Err(InputRefusal::simple(
             "minimized",
             "Target window is minimized or off-screen.",
@@ -1087,41 +1081,17 @@ pub fn preflight_window_keyboard(geom: super::Geometry, raise: bool) -> Result<(
         ));
     }
     if !origin_match(live, expected, BOUNDS_DRIFT_TOLERANCE_PT) {
-        let mut updated = geom;
-        updated.bounds.origin = CGPoint {
-            x: live.x,
-            y: live.y,
-        };
-        *super::GEOMETRY.lock() = Some(updated);
-        return Err(InputRefusal::simple(
-            "moved",
-            "Target window moved; retrying with updated geometry.",
-        ));
+        note_window_moved(geom, live);
     }
     if raise {
-        raise_and_focus_window(wid, pid)?;
-        if !on_screen {
-            if !matches!(
-                probe_window_detailed(wid),
-                WindowDetailedState::Live {
-                    on_screen: true,
-                    ..
-                }
-            ) {
-                return Err(InputRefusal::simple(
-                    "minimized",
-                    "Target window is minimized or off-screen.",
-                ));
-            }
-        }
-    } else if !is_window_focused(wid, pid) {
+        raise_and_focus_window(wid, pid, on_screen)?;
+    } else if !is_window_focused(wid, pid)? {
         return Err(InputRefusal::simple(
             "notFocused",
             "Target window is not focused.",
         ));
     }
-    verify_window_keyboard_clear(wid, pid, layer)?;
-    Ok(())
+    verify_window_keyboard_clear(wid, pid)
 }
 
 /// Chooses the active display containing the largest overlap with `bounds` (falling back
@@ -1596,6 +1566,7 @@ pub fn maybe_run_cli_oneshot(args: &HashMap<String, String>) -> bool {
                         "ok": true,
                         "windowCaptureSupported": true,
                         "windows": windows,
+                        "displays": super::display_info(),
                     }),
                 ),
                 Err(err) => (

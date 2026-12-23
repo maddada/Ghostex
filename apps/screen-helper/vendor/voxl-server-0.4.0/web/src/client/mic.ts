@@ -135,7 +135,7 @@ declare global {
 	}
 }
 
-export function createMic(app: App) {
+export function createMic(app: App, soundOn: () => boolean = () => false) {
 	const btn = el<HTMLButtonElement>('mic-btn');
 	let offered = false;
 	let active = false;
@@ -181,7 +181,6 @@ export function createMic(app: App) {
 			(wantActive || held) &&
 			offered &&
 			!app.readOnly &&
-			!app.viewOnly &&
 			!document.hidden
 		);
 	}
@@ -259,7 +258,9 @@ export function createMic(app: App) {
 	function restoreAudioSession() {
 		const session = audioSession();
 		if (!session || prevSessionType === null) return;
-		const restore = prevSessionType;
+		// Sound turned on meanwhile left the session alone (audio.ts); without 'playback' iOS mutes
+		// it under the silent switch.
+		const restore = soundOn() ? 'playback' : prevSessionType;
 		prevSessionType = null;
 		try {
 			session.type = restore;
@@ -408,13 +409,12 @@ export function createMic(app: App) {
 
 	/** Tells the server the panel is open, once per socket. */
 	function syncArm() {
-		if (held && offered && !app.readOnly && !app.viewOnly && !armSent) {
+		if (held && offered && !app.readOnly && !armSent) {
 			app.send(cmd.micArm(true));
 			armSent = true;
 		}
 	}
 
-	/** Opens the capture for the panel without sending anything. */
 	/**
 	 * A press or an opened panel ends the last interruption, and the phone hears so at once.
 	 *
@@ -430,6 +430,7 @@ export function createMic(app: App) {
 		show();
 	}
 
+	/** Opens the capture for the panel without sending anything. */
 	async function warm(): Promise<boolean> {
 		// Not a new start generation: a press that follows reuses this opening.
 		const ok = await ensureCapturePipeline(startGen);
@@ -623,7 +624,13 @@ export function createMic(app: App) {
 	}
 
 	async function start(nextMode: MicMode = mode): Promise<boolean> {
-		if (!offered || app.readOnly || app.viewOnly || document.hidden) return false;
+		if (!offered || app.readOnly || document.hidden) return false;
+		if (app.inputPaused) {
+			// Nothing reaches the computer now; `resumed` says when a start can work again.
+			interruptedReason = 'disconnected';
+			show();
+			return false;
+		}
 		if (active && releaseTimer === null) {
 			if (mode !== nextMode) setMode(nextMode);
 			return true;
@@ -645,7 +652,7 @@ export function createMic(app: App) {
 		clearWarmTimer();
 		const ok = await ensureCapturePipeline(gen);
 		if (!ok) return false;
-		// Re-check in case PTT was released, stop() ran, page backgrounded, or viewOnly/host gate changed while getUserMedia was pending.
+		// Re-check in case PTT was released, stop() ran, page backgrounded, or the host's gate changed while getUserMedia was pending.
 		if (startCancelled(gen)) {
 			if (!pipelineStillWanted()) {
 				teardownCapture();
@@ -717,11 +724,8 @@ export function createMic(app: App) {
 		show();
 	}
 
-	/**
-	 * `immediate`: no tail, the capture closes now (the person chose to only watch); a `reason`
-	 * (call, background, revoked, link lost) is immediate too.
-	 */
-	function stop(reason?: MicInterruptionReason, immediate = false) {
+	/** With a `reason` (call, background, revoked, link lost) the capture closes now, no tail. */
+	function stop(reason?: MicInterruptionReason) {
 		const wasSending = sending;
 		const hadMic = active || sending || armed || wantActive || captureStarting !== null;
 		wantActive = false;
@@ -729,7 +733,7 @@ export function createMic(app: App) {
 		active = false;
 		if (reason && hadMic) interruptedReason = reason;
 		else if (!reason) interruptedReason = null;
-		if (!reason && !immediate && wasSending) {
+		if (!reason && wasSending) {
 			// The user stopped (Keep on off, mute): the last words still go out, and with the
 			// panel open the capture stays warm for the next press.
 			level = 0;
@@ -783,15 +787,26 @@ export function createMic(app: App) {
 			show();
 			return false;
 		}
-		if (app.readOnly || app.viewOnly) return false;
+		if (app.readOnly) return false;
 		held = true;
-		endInterruption();
+		if (!app.inputPaused) endInterruption();
 		syncArm();
 		if (!offered || document.hidden) {
 			show();
 			return false;
 		}
 		return warm();
+	}
+
+	/**
+	 * The picture is live again after a pause that stopped the microphone with 'disconnected': the
+	 * reason is over, which is what lets the phone start Keep on again, and the panel warms up.
+	 */
+	function resumed() {
+		if (interruptedReason !== 'disconnected') return;
+		endInterruption();
+		syncArm();
+		if (held && offered && !armed) void warm();
 	}
 
 	/** The socket closed: a new one knows nothing of the panel. */
@@ -816,7 +831,7 @@ export function createMic(app: App) {
 		offered = nextOffered;
 		app.tools.classList.toggle('mic', offered);
 		if (!offered) {
-			// The computer turned it off or this viewer lost control: the computer dropped the
+			// The computer turned it off or the computer became read-only: it dropped the
 			// arm too, so it is sent again when the microphone is offered again.
 			armSent = false;
 			if (wasEngaged) stop('host-revoked');
@@ -910,6 +925,7 @@ export function createMic(app: App) {
 		pttUp,
 		arm,
 		onConnected,
+		resumed,
 		onDisconnected,
 		onServerMic,
 		onComputerLevel,

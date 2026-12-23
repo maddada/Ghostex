@@ -1350,8 +1350,7 @@ mod tests {
         assert!(err.contains("2 open windows"), "got: {err}");
         assert!(err.contains("101"), "must list first window id: {err}");
         assert!(err.contains("104"), "must list second window id: {err}");
-        assert!(err.contains("Sign in"), "must list first title: {err}");
-        assert!(err.contains("Docs"), "must list second title: {err}");
+        assert!(!err.contains("Sign in"), "must keep titles private: {err}");
 
         // Explicit numeric id still resolves cleanly and pins pid + bundleId.
         let picked =

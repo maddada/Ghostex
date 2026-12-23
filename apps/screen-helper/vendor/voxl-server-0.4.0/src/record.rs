@@ -162,6 +162,7 @@ fn begin(
     r.hub.active_recorders.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::unbounded_channel();
     let client = r.hub.add_client(tx);
+    client.recorder.store(true, Ordering::Relaxed);
     client.video.store(true, Ordering::Relaxed);
     r.hub.wake();
     let guard = RecordingGuard {

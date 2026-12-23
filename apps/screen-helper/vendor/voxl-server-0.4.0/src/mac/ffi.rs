@@ -59,6 +59,7 @@ extern "C" {
     ) -> CFStringRef;
     pub fn CFBooleanGetValue(b: CFTypeRef) -> bool;
     pub static kCFBooleanTrue: CFTypeRef;
+    pub static kCFBooleanFalse: CFTypeRef;
     pub fn CFEqual(a: CFTypeRef, b: CFTypeRef) -> bool;
 }
 pub const kCFNumberSInt64Type: isize = 4;
@@ -244,9 +245,14 @@ extern "C" {
         element: *mut AXUIElementRef,
     ) -> i32;
     pub fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> i32;
+    /// How long a question to an app may take, in seconds; on the system-wide element, for every
+    /// question this process asks.
+    pub fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, seconds: f32) -> i32;
 }
 
 pub const kAXErrorSuccess: i32 = 0;
+/// The app did not answer in time.
+pub const kAXErrorCannotComplete: i32 = -25204;
 
 extern "C" {
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;

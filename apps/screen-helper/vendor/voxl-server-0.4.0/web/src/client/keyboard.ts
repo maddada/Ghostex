@@ -143,7 +143,41 @@ export function setupKeyboard(
 		down.delete(keyId);
 		send(cmd.key(ks, false));
 	}
+	/**
+	 * Modifiers let go by `releaseAll` while the person may still hold them. Browsers don't repeat
+	 * a held modifier, so the next key that reports one presses it again (Cmd+C must not type "c").
+	 */
+	const letGo = new Set<string>();
+	const MODIFIERS = [
+		['Meta', 'metaKey'],
+		['Control', 'ctrlKey'],
+		['Alt', 'altKey'],
+		['Shift', 'shiftKey'],
+	] as const;
+	const modifierName = (code: string) =>
+		code.startsWith('OS')
+			? 'Meta'
+			: MODIFIERS.find(([name]) => code.startsWith(name))?.[0];
+	function restoreModifiers(e: KeyboardEvent) {
+		if (letGo.size === 0 || modifierName(e.code)) return;
+		for (const [name, flag] of MODIFIERS) {
+			if (!letGo.delete(name) || !e[flag]) continue;
+			const code = `${name}Left`;
+			press(`again:${name}`, modifierKeysym(code) ?? BY_CODE[code]);
+		}
+	}
+	/** Ends a modifier `restoreModifiers` pressed, whichever side's key was held. */
+	function endRestoredModifiers(e: KeyboardEvent) {
+		for (const [name, flag] of MODIFIERS) if (!e[flag]) release(`again:${name}`);
+	}
 	function releaseAll(notifyHost = true) {
+		letGo.clear();
+		for (const id of down.keys()) {
+			const name = modifierName(id.replace(/^again:/, ''));
+			// AltGr reports Control and Alt too: it comes back by itself with the next character.
+			if (name && down.get(id) !== 0xfe03 && ![...down.values()].includes(0xfe03))
+				letGo.add(name);
+		}
 		const hadAny =
 			down.size > 0 || bridgeDown.size > 0 || armedKeysyms.length > 0;
 		down.clear();
@@ -318,23 +352,22 @@ export function setupKeyboard(
 			tap(ks);
 			return;
 		}
+		restoreModifiers(e);
 		const accel = isMac ? e.metaKey : e.ctrlKey;
 		if (accel && !e.altKey && (e.key === 'v' || e.key === 'V') && !e.repeat) {
-			if (app.readOnly || app.viewOnly) {
+			if (app.readOnly) {
 				e.preventDefault();
 				return;
 			}
-			if (!app.clipboardEnabled) {
-				// Never forward Cmd+V / Ctrl+V when clipboard sync is disabled, or the remote
-				// computer would paste its own unrelated clipboard.
-				e.preventDefault();
-				app.onClipboardRefused?.();
+			if (app.clipboardEnabled) {
+				// Let the browser deliver a paste event to the hidden textarea first, so the
+				// remote clipboard holds the local contents before the shortcut lands.
+				pendingPaste = { code: e.code, ks, timer: setTimeout(flushPaste, 150) };
 				return;
 			}
-			// Let the browser deliver a paste event to the hidden textarea first, so the
-			// remote clipboard holds the local contents before the shortcut lands.
-			pendingPaste = { code: e.code, ks, timer: setTimeout(flushPaste, 150) };
-			return;
+			// Clipboard sync is off: only the shortcut goes, so copy and paste within the
+			// computer (and Ctrl+V in its terminal) still work.
+			app.onClipboardRefused?.();
 		}
 		e.preventDefault();
 		const keyId = e.code || `k:${ks}`;
@@ -351,10 +384,11 @@ export function setupKeyboard(
 		const ks = keysymOf(e);
 		const keyId = e.code || (ks ? `k:${ks}` : '');
 		if (keyId) release(keyId);
+		endRestoredModifiers(e);
 		// macOS swallows keyups of keys released while Cmd is held.
 		if (isMac && (e.code === 'MetaLeft' || e.code === 'MetaRight')) {
 			for (const code of down.keys())
-				if (!/^(Shift|Control|Alt|Meta)/.test(code)) release(code);
+				if (!/^(again:|Shift|Control|Alt|Meta)/.test(code)) release(code);
 		}
 	}
 	for (const target of [kbd, surface]) {
@@ -372,7 +406,7 @@ export function setupKeyboard(
 			app.onClipboardRefused?.();
 			return;
 		}
-		if (app.readOnly || app.viewOnly || !app.desk.w || app.inputPaused) {
+		if (app.readOnly || !app.desk.w || app.inputPaused) {
 			if (pendingPaste) {
 				clearTimeout(pendingPaste.timer);
 				pendingPaste = null;
@@ -437,7 +471,9 @@ export function setupKeyboard(
 		ignoreNextCompositionInput = false;
 	});
 	kbd.addEventListener('compositionupdate', (e) => {
-		if (armedKeysyms.length > 0) return;
+		// Only phone keyboards type live: from a computer's input method each unfinished letter
+		// and its Backspace would reach the app over there. `compositionend` types the text.
+		if (!app.isTouch || armedKeysyms.length > 0) return;
 		diffComposition(e.data ?? kbd.value);
 	});
 	kbd.addEventListener('compositionend', (e) => {
@@ -459,8 +495,7 @@ export function setupKeyboard(
 			ignoreNextCompositionInput = false;
 			if (
 				ie.inputType === 'insertFromComposition' ||
-				ie.inputType === 'insertCompositionText' ||
-				!ie.data
+				ie.inputType === 'insertCompositionText'
 			) {
 				resetSoftBuffer();
 				return;

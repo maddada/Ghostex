@@ -238,15 +238,14 @@ fn switch_display(
         *hub.resize_max.lock() = screen.as_ref().map(|s| s.max());
         build(cfg, hub)
     };
-    let attempt = request
-        .ready
-        .recv_timeout(Duration::from_secs(2))
-        .map_err(|e| e.to_string())
-        .and_then(|_| open(request.id));
-    let pipeline = attempt.or_else(|e| {
-        log::warn!("display switch: {e}; restoring the previous display");
+    if request.ready.recv_timeout(Duration::from_secs(2)).is_err() {
+        log::warn!("display switch: input is still busy with the previous source");
+    }
+    let pipeline = open(request.id).or_else(|e| {
+        log::warn!("display switch: {e}; restoring the previous source");
         open(previous)
     })?;
+    crate::mac::commit_target();
     *hub.input.lock() = Some(request.sender);
     Ok(pipeline)
 }
@@ -299,6 +298,7 @@ fn build(cfg: &VideoConfig, hub: &Arc<Hub>) -> Result<Pipeline, String> {
             max_threads,
             applied_kbps: 0,
             applied_crf: -1.0,
+            hw_failures: 0,
         });
     }
     let active_backend = stripes
@@ -389,16 +389,17 @@ fn flow_ok(hub: &Hub, interval_ms: f64, asks: bool) -> bool {
         };
         let max_age = rtt as u128 + if low_bw { 70 } else { 100 };
         if age > 4000 {
-            // Stalled client (hidden tab, dead socket): stop letting it gate everyone.
+            // Stalled client (hidden tab, dead socket): stop letting it gate everyone. It gets a
+            // keyframe once it is heard again ([`Client::heard`]).
             log::warn!(
-                "client {} stalled ({} frames, {} ms); resyncing",
+                "client {} stalled ({} frames, {} ms); no picture until it answers",
                 c.id,
                 n,
                 age
             );
             c.clear_inflight();
-            c.needs_keyframe.store(true, Ordering::Relaxed);
             c.started.store(false, Ordering::Relaxed);
+            c.stalled.store(true, Ordering::Relaxed);
             continue;
         }
         // Every viewer at its own limit is told so, not only the first one found: a second slow
@@ -413,28 +414,23 @@ fn flow_ok(hub: &Hub, interval_ms: f64, asks: bool) -> bool {
     ok
 }
 
-/// The most frames a second while big areas keep changing (0 = no limit): what the setting says, its
-/// higher limit while every viewer's link has room to spare, as the bits are there anyway then, and
-/// 15 at most while a viewer's link is slow.
-fn motion_limit(hub: &Hub, clients: &[Arc<Client>], weak_link: bool) -> u32 {
+/// The most frames a second while big areas keep changing (0 = no limit): what the setting says, or
+/// its higher limit while every viewer's link has room to spare, as the bits are there anyway then.
+/// A slow link never has room, so there it is what the setting says.
+fn motion_limit(hub: &Hub, clients: &[Arc<Client>]) -> u32 {
     let big_frame_bits = hub.stats.big_frame_bits.load(Ordering::Relaxed);
     let now = Instant::now();
     // Every link is asked: each remembers whether it had room.
     let roomy = clients
         .iter()
-        .filter(|c| c.started.load(Ordering::Relaxed))
+        .filter(|c| c.started.load(Ordering::Relaxed) && !c.recorder.load(Ordering::Relaxed))
         .fold(true, |all, c| {
             c.link.lock().roomy(big_frame_bits, now) && all
         });
-    let limit = if roomy {
+    if roomy {
         ROOMY_MOTION_FPS.load(Ordering::Relaxed)
     } else {
         MOTION_FPS.load(Ordering::Relaxed)
-    };
-    match (weak_link, limit) {
-        (false, _) => limit,
-        (true, 0) => telemetry::WEAK_LINK_MOTION_FPS,
-        (true, _) => limit.min(telemetry::WEAK_LINK_MOTION_FPS),
     }
 }
 
@@ -581,15 +577,19 @@ fn capture_loop(
     let mut full_next = true;
     let blocks = w.div_ceil(16) * h.div_ceil(16);
     let mut refiner = Refiner::new(blocks, w.div_ceil(16));
-    let mut sharpener = Sharpener::new(
-        cfg.paintover_burst,
-        Duration::from_millis(cfg.paintover_delay_ms),
-        cfg.crf,
-        cfg.paintover_crf,
-        telemetry::videotoolbox_active(),
-        blocks,
-        Instant::now(),
-    );
+    let new_sharpener = |videotoolbox: bool| {
+        Sharpener::new(
+            cfg.paintover_burst,
+            Duration::from_millis(cfg.paintover_delay_ms),
+            cfg.crf,
+            cfg.paintover_crf,
+            videotoolbox,
+            blocks,
+            Instant::now(),
+        )
+    };
+    let mut sharpens_for_videotoolbox = telemetry::videotoolbox_active();
+    let mut sharpener = new_sharpener(sharpens_for_videotoolbox);
     // The last frame sent was big motion, so the next one waits for the motion frame rate.
     let mut last_big = false;
     let debug_marker = std::env::var("VOXL_DEBUG_MARKER").is_ok();
@@ -603,6 +603,12 @@ fn capture_loop(
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if hub.display_req.lock().is_some() {
             return Ok(());
+        }
+        // A closed window has no other size, and setting its capture up again would fail.
+        #[cfg(target_os = "macos")]
+        if cap.ended() {
+            hub.resize_req.lock().take();
+            hub.pixel_cap_rebuild.store(false, Ordering::Relaxed);
         }
         if hub.resize_req.lock().is_some()
             || hub.pixel_cap_rebuild.swap(false, Ordering::Relaxed)
@@ -634,6 +640,12 @@ fn capture_loop(
             for tx in snaps {
                 let _ = tx.send(shot.clone());
             }
+        }
+        // x264 took over from a failed Apple encoder.
+        if sharpens_for_videotoolbox != telemetry::videotoolbox_active() {
+            sharpens_for_videotoolbox = !sharpens_for_videotoolbox;
+            sharpener = new_sharpener(sharpens_for_videotoolbox);
+            refiner.mark_all();
         }
         let target = hub.target_kbps.load(Ordering::Relaxed);
         while let Ok(r) = ret_rx.try_recv() {
@@ -721,7 +733,7 @@ fn capture_loop(
         let since = last_capture.elapsed();
         // Ghostex: while big areas keep changing, fewer frames with more bits each: text stays
         // readable as it scrolls, where 60 starved frames a second turned it into blocks.
-        let motion_fps = motion_limit(&hub, &clients, weak_link);
+        let motion_fps = motion_limit(&hub, &clients);
         let slowed = last_big && !want_key && motion_fps > 0 && motion_fps < cfg.fps;
         let min_wait = if slowed {
             Duration::from_secs_f64(1.0 / motion_fps as f64).mul_f64(0.85)
@@ -992,7 +1004,13 @@ struct Stripe {
     max_threads: u32,
     applied_kbps: u32,
     applied_crf: f32,
+    /// Frames in a row that a hardware encoder failed on.
+    hw_failures: u32,
 }
+
+/// So many frames in a row a hardware encoder may fail on, each time opened anew, before x264 takes
+/// over.
+const MAX_HW_FAILURES: u32 = 3;
 
 const HDR: usize = 16;
 
@@ -1363,6 +1381,7 @@ fn stripe_worker(
         };
         let res = match r {
             Ok(e) => {
+                s.hw_failures = 0;
                 if !is_hw {
                     let size = is_motion.then(|| MotionSize {
                         bits: (out.len() - HDR) * 8,
@@ -1376,12 +1395,24 @@ fn stripe_worker(
             }
             Err(e) => {
                 log::error!("{e}");
-                if s.enc.on_card() {
-                    s.cfg.preference = EncoderPreference::X264;
+                if is_hw {
+                    // A dead Apple session gets a new one; an NVIDIA card, or a session that keeps
+                    // failing, gives way to x264.
+                    s.hw_failures += 1;
+                    s.cfg.codec = s.enc.codec();
+                    if s.enc.on_card() || s.hw_failures >= MAX_HW_FAILURES {
+                        s.cfg.preference = EncoderPreference::X264;
+                        s.cfg.codec = VideoCodec::H264;
+                    }
                     match Encoder::new(&s.cfg) {
                         // Opens with an IDR on the next frame, like the reopen above.
                         Ok(e) => {
-                            log::info!("encoding on the processor from here on");
+                            log::info!(
+                                "encoder reopened: {} (codec={}, hw={})",
+                                e.backend_name(),
+                                e.codec().name(),
+                                e.is_hardware()
+                            );
                             telemetry::record_active_encoder(
                                 e.backend_name(),
                                 e.codec(),
@@ -1391,6 +1422,7 @@ fn stripe_worker(
                             s.enc = e;
                             motion = MotionQuality::default();
                             s.applied_kbps = 0;
+                            s.applied_crf = -1.0;
                         }
                         Err(e) => log::error!("encoder reopen failed: {e}"),
                     }
@@ -1529,8 +1561,10 @@ fn encode_loop(
             buf: job.buf,
             outcome,
         };
+        // Nothing came out though the encoder was given a frame: it failed, or left the frame out.
+        let failed = !back.outcome.left_out;
         // A small pass is given back once it is in flight: the next one waits for its answer.
-        let back = if job.fills && outcome.bytes > 0 {
+        let back = if job.fills && back.outcome.bytes > 0 {
             Some(back)
         } else {
             give_back(back);
@@ -1553,6 +1587,16 @@ fn encode_loop(
             .filter_map(|(i, r)| r.map(|(k, c, o)| (i, k, c, o)))
             .collect();
         if parts.is_empty() {
+            // The whole picture somebody waits for was left out, or the encoder failed and opens
+            // anew with one: it is still owed.
+            if job.force_idr || failed {
+                for c in hub.video_clients() {
+                    if failed || !c.started.load(Ordering::Relaxed) {
+                        c.needs_keyframe.store(true, Ordering::Relaxed);
+                    }
+                }
+                hub.wake();
+            }
             continue;
         }
         let enc_us = t0.elapsed().as_micros() as u64;

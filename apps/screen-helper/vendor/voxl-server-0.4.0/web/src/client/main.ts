@@ -20,27 +20,36 @@ import { createVideo } from './video';
 import { createZoom } from './zoom';
 
 /**
- * Commands a read-only viewer sends: acks, video and audio on/off, keyframe requests,
- * ping replies, what it can decode and what opens the direct route. Anything else would
- * act on the desktop (input, clipboard, microphone, resizing). The server accepts only
- * these from read-only viewers too (READ_ONLY_COMMANDS in server.rs), so a page that
- * ignores the hello flag cannot drive the desktop either; this keeps it from sending
- * what would be dropped.
+ * Commands that never act on the desktop: acks, video and audio on/off, keyframe requests, ping
+ * replies, what the viewer can decode and what opens the direct route. Only these go out before
+ * the first hello and to a server that only shows the desktop, which accepts nothing else
+ * (READ_ONLY_COMMANDS in server.rs).
  */
 const READ_ONLY_COMMANDS = new Set([
 	'a', 'v', 'au', 'kf', 'po', 'co', 'px', 'do', 'dc', 'dx',
 ]);
 
 function blocksInput(app: App, command: string): boolean {
-	// Always allow microphone stop commands to reach the server even when transitioning to view-only/read-only.
+	// A microphone stop always reaches the server.
 	if (command === 'mi,0' || command === 'mi,0,ptt' || command === 'ma,0') return false;
 	const op = command.split(',')[0];
 	if (!app.clipboardEnabled && op === 'c') return true;
 	return (
-		(app.readOnly || app.viewOnly || !app.desk.w) &&
+		(app.readOnly || !app.desk.w) &&
 		!READ_ONLY_COMMANDS.has(op)
 	);
 }
+
+const CLIPBOARD_OFF =
+	'Copy and paste with this computer is off. Turn it on in Ghostex Settings there.';
+/** Refusals (`inputRefused`) after which the computer goes on with the keys it holds. */
+const KEEPS_HELD_INPUT = new Set([
+	'systemShortcutBlocked',
+	'outOfBounds',
+	'covered',
+	'moved',
+]);
+const BEHIND = 'The picture is behind. Typing and clicks wait until it catches up.';
 
 function stripesEqual(a: Stripe[], b: Stripe[]): boolean {
 	if (a.length !== b.length) return false;
@@ -93,7 +102,7 @@ function main() {
 		},
 		sendBin: (type, bytes) => {
 			// The server drops every binary message from read-only viewers.
-			if (app.readOnly || app.viewOnly || !app.desk.w) return;
+			if (app.readOnly || !app.desk.w) return;
 			if (!app.clipboardEnabled && type === Bin.ClipImageUp) return;
 			const msg = new Uint8Array(bytes.byteLength + 1);
 			msg[0] = type;
@@ -109,7 +118,6 @@ function main() {
 			matchMedia('(hover: none) and (any-pointer: coarse)').matches,
 		remoteMac: false,
 		readOnly: false,
-		viewOnly: false,
 		inputPaused: true,
 		clipboardEnabled: true,
 		inset: 0,
@@ -165,7 +173,7 @@ function main() {
 	);
 	const updateDisplays = toolbar.updateDisplays;
 	const files = createFiles(app);
-	const mic = createMic(app);
+	const mic = createMic(app, () => audio.choice().on);
 	const resize = createResize(app);
 	const direct = createDirect(app);
 	const host = createHost(app, {
@@ -183,13 +191,32 @@ function main() {
 		toolbar.setZoom(scale);
 		host.zoomChanged(scale);
 	};
-	app.onClipboardRefused = () => host.clipRefused();
+	// Phones say it themselves; anyone else reads it here, once per connection.
+	let clipNoteShown = false;
+	const clipRefused = () => {
+		host.clipRefused();
+		if (window.ReactNativeWebView || clipNoteShown) return;
+		if (statusEl.style.display !== 'none') return;
+		clipNoteShown = true;
+		statusEl.textContent = CLIPBOARD_OFF;
+		statusEl.style.display = '';
+		setTimeout(() => {
+			if (statusEl.textContent === CLIPBOARD_OFF) statusEl.style.display = 'none';
+		}, 5000);
+	};
+	app.onClipboardRefused = clipRefused;
 
 	const offscreen = canvas.transferControlToOffscreen();
 	post(
 		{ t: 'init', canvas: offscreen, url: wsUrl.href, presentToMain: useVideo },
 		[offscreen]
 	);
+
+	/** Lets go of every key and mouse button, a locked Drag included. */
+	function letGo() {
+		pointer.clearDragHold(false);
+		keyboard.releaseAll(true);
+	}
 
 	// Stop video when nobody can see it.
 	let videoOn: boolean | null = null;
@@ -203,8 +230,10 @@ function main() {
 	}
 	document.addEventListener('visibilitychange', () => {
 		updateVisibility();
-		if (document.hidden) keyboard.releaseAll(true);
+		if (document.hidden) letGo();
 	});
+	// The keyboard lets go of everything on a blur, a locked Drag included.
+	window.addEventListener('blur', () => pointer.clearDragHold(false));
 	window.addEventListener('resize', () => {
 		video.layout();
 		updateVisibility();
@@ -214,6 +243,16 @@ function main() {
 	let activeStripes: Stripe[] = [];
 	let wasInputPaused = false;
 	let decoderErrorMessage: string | null = null;
+
+	/** Input waits while the picture is behind. The phone app says so itself. */
+	function showBehind(on: boolean) {
+		if (window.ReactNativeWebView) return;
+		const shown = statusEl.textContent === BEHIND;
+		if (on && statusEl.style.display === 'none') {
+			statusEl.textContent = BEHIND;
+			statusEl.style.display = '';
+		} else if (!on && shown) statusEl.style.display = 'none';
+	}
 
 	worker.addEventListener('message', (e: MessageEvent<FromWorker>) => {
 		const m = e.data;
@@ -253,7 +292,7 @@ function main() {
 				if (!app.clipboardEnabled) clipboard.reset();
 				app.tools.classList.toggle('read-only', app.readOnly);
 				if (becameReadOnly) {
-					keyboard.releaseAll(true);
+					letGo();
 					mic.stop('host-revoked');
 				}
 				if (geometryChanged) {
@@ -295,6 +334,7 @@ function main() {
 					statusEl.textContent = m.s === 'ended' ? 'Screen sharing ended' : 'Reconnecting…';
 				}
 				if (m.s === 'open') {
+					clipNoteShown = false;
 					decoderErrorMessage = null;
 					statusEl.classList.remove('error');
 					statusEl.removeAttribute('role');
@@ -302,12 +342,13 @@ function main() {
 				}
 				break;
 			case 'decoderError': {
-				const displayText =
-					"This device couldn't play the screen video. Try a smaller picture in Session settings, or reopen on another device.";
+				const displayText = window.ReactNativeWebView
+					? "This device couldn't play the screen video. Try a smaller picture in Session settings, or reopen on another device."
+					: "This device couldn't play the screen video. Close it and open it again.";
 				decoderErrorMessage = displayText;
 				app.inputPaused = true;
-				keyboard.releaseAll(true);
-				mic.stop();
+				letGo();
+				mic.stop('disconnected');
 				console.warn(
 					'[voxl] video decoder failed after software fallback:',
 					m.codec ?? 'unknown',
@@ -340,7 +381,7 @@ function main() {
 				clipboard.onRemoteImage(m.buf);
 				break;
 			case 'clipRefused':
-				host.clipRefused();
+				clipRefused();
 				break;
 			case 'audio':
 				audio.setup(m.on);
@@ -377,17 +418,24 @@ function main() {
 			case 'health':
 				app.inputPaused = m.inputPaused;
 				if (m.inputPaused && !wasInputPaused) {
-					keyboard.releaseAll(true);
-					mic.stop(
-						m.staleReason === 'disconnected' ? 'disconnected' : undefined
-					);
+					letGo();
+					// A late picture stops the microphone like a lost link: with a reason, so the
+					// phone knows nothing is sent and starts Keep on again after `mic.resumed`.
+					mic.stop(m.staleReason === 'hidden' ? 'background' : 'disconnected');
+				} else if (!m.inputPaused && wasInputPaused) {
+					mic.resumed();
 				}
+				showBehind(
+					m.staleReason === 'frame-age' ||
+						m.staleReason === 'decode-stall' ||
+						m.staleReason === 'high-latency'
+				);
 				wasInputPaused = m.inputPaused;
 				host.health(m);
 				break;
 			case 'sourceState':
 				if (m.state === 'closed' || m.state === 'protected' || m.state === 'minimized') {
-					keyboard.releaseAll(true);
+					letGo();
 					if (new URLSearchParams(location.search).get('bar') !== '1') {
 						statusEl.style.display = '';
 						statusEl.textContent =
@@ -403,7 +451,9 @@ function main() {
 				host.sourceState(m);
 				break;
 			case 'inputRefused':
-				keyboard.releaseAll(true);
+				// The computer kept what is held (mac/input.rs), so letting go here would turn the
+				// rest of Cmd+… into plain letters. A closed or hidden window lets go of everything.
+				if (!KEEPS_HELD_INPUT.has(m.reason)) letGo();
 				host.inputRefused(m);
 				break;
 			case 'inputReady':

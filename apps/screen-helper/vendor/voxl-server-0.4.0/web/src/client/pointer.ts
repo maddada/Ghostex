@@ -285,7 +285,6 @@ export function setupPointer(
 				stripRect &&
 					trackpad &&
 					!app.readOnly &&
-					!app.viewOnly &&
 					t.clientX >= stripRect.x &&
 					t.clientX <= stripRect.x + stripRect.w &&
 					t.clientY >= stripRect.y &&
@@ -524,7 +523,7 @@ export function setupPointer(
 			move(e);
 			const px = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
 			// Only watching: the wheel moves the view, since it reaches nothing over there.
-			if ((app.viewOnly || app.readOnly) && zoom.actual) {
+			if (app.readOnly && zoom.actual) {
 				zoom.pan(-e.deltaX * px, -e.deltaY * px);
 				return;
 			}
@@ -554,7 +553,7 @@ export function setupPointer(
 			const btn = Math.max(1, Math.round(button || 1));
 			if (btn === 1) {
 				if (down) {
-					if (app.readOnly || app.viewOnly || !app.desk.w) return;
+					if (app.readOnly || !app.desk.w) return;
 					if (trackpad) moveBy(0, 0, true);
 					dragButtonHeld = true;
 					send(cmd.button(1, true));

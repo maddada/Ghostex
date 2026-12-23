@@ -421,6 +421,9 @@ fn on_text(
     queue: &mut VecDeque<Bytes>,
     loss: &mut f32,
 ) {
+    if client.heard() {
+        hub.wake();
+    }
     let (cmd, rest) = text.split_once(',').unwrap_or((text, ""));
     let mut numbers = rest.split(',').map_while(|n| n.parse::<u32>().ok());
     match cmd {

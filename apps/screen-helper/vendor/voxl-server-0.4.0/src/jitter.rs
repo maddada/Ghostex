@@ -229,7 +229,7 @@ pub struct Tuning {
     pub speech_cooldown: usize,
 }
 
-/// The tuning in use (chosen in `tests::tuning_matrix`, research-voice.md).
+/// The tuning in use (chosen in `tests::tuning_matrix`).
 pub const TUNING: Tuning = Tuning {
     quantile: 0.95,
     margin_buckets: 0,

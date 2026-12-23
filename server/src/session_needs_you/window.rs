@@ -640,6 +640,12 @@ mod tests {
         // a worker's --window ask is still open.
         let temp = tempfile::tempdir().unwrap();
         let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        std::fs::create_dir_all(&paths.app_config_dir).unwrap();
+        std::fs::write(
+            crate::shared_settings_file::shared_settings_path(&paths),
+            r#"{"remoteScreenEnabled":true}"#,
+        )
+        .unwrap();
         let state = crate::server::tests::helpers::test_app_state(paths.clone());
         let db = crate::storage::open_gxserver_database(&paths).unwrap();
         let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());

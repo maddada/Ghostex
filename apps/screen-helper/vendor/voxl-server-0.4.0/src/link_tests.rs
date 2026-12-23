@@ -4,7 +4,9 @@
 //! on the phone, and the stream's real bookkeeping (`Client::note_frame_sent`, `on_ack_at`,
 //! `note_ping_rtt`, flow control's `note_held_back`).
 
-use super::telemetry::{picture_simplified, update_clients_link_and_rate, SIMPLIFIED_HOLD};
+use super::telemetry::{
+    picture_simplified, rate_falls_short, update_clients_link_and_rate, SIMPLIFIED_HOLD,
+};
 use super::{motion_limit, MOTION_FPS, ROOMY_MOTION_FPS};
 use crate::hub::{Client, ClientLinkCtl, Delivery, Hub, CLEAR_LINK_KBPS};
 use std::collections::VecDeque;
@@ -774,8 +776,8 @@ fn the_direct_route_goes_by_lost_packets_and_not_by_pings() {
     }
 }
 
-/// Balanced shows 60 frames a second while big areas move only where every viewer's link has room, 30
-/// elsewhere, and 15 while a link is slow.
+/// Balanced shows 60 frames a second while big areas move only where every viewer's link has room, and
+/// 30 elsewhere, a slow link included. Smooth has no limit anywhere, Sharp always 15.
 #[test]
 fn big_motion_gets_the_higher_limit_only_while_every_link_has_room() {
     let hub = Hub::new();
@@ -795,27 +797,32 @@ fn big_motion_gets_the_higher_limit_only_while_every_link_has_room() {
     fast.link.lock().target = 20_000.0;
     MOTION_FPS.store(30, Ordering::Relaxed);
     ROOMY_MOTION_FPS.store(60, Ordering::Relaxed);
-    let limit = |frame_kb: u64, weak: bool| {
+    let limit = |frame_kb: u64| {
         hub.stats
             .big_frame_bits
             .store(frame_kb * 8_000, Ordering::Relaxed);
-        motion_limit(&hub, &clients, weak)
+        motion_limit(&hub, &clients)
     };
     // 60 frames of 50 KB take 24 Mbit/s, of 10 KB 4.8.
-    assert_eq!(limit(50, false), 30, "8 Mbit/s are too few for big frames");
-    assert_eq!(limit(10, false), 60, "small ones fit");
+    assert_eq!(limit(50), 30, "8 Mbit/s are too few for big frames");
+    assert_eq!(limit(10), 60, "small ones fit");
     other.link.lock().target = 10_000.0;
-    assert_eq!(limit(50, false), 60, "10 Mbit/s are enough for any");
+    assert_eq!(limit(50), 60, "10 Mbit/s are enough for any");
     other.link.lock().target = 8_500.0;
-    assert_eq!(limit(50, false), 60, "and stay enough down to 8");
+    assert_eq!(limit(50), 60, "and stay enough down to 8");
     other.link.lock().last_dec = Instant::now();
-    assert_eq!(limit(10, false), 30, "not right after a full link");
+    assert_eq!(limit(10), 30, "not right after a full link");
     *other.link.lock() = ClientLinkCtl::new(long_ago);
     other.link.lock().weak = true;
-    assert_eq!(limit(10, true), 15, "a slow link");
+    assert_eq!(limit(10), 30, "a slow link");
     MOTION_FPS.store(0, Ordering::Relaxed);
     ROOMY_MOTION_FPS.store(0, Ordering::Relaxed);
-    assert_eq!(limit(10, true), 15, "without a limit of its own too");
+    assert_eq!(limit(10), 0, "Smooth has no limit on a slow link either");
+    MOTION_FPS.store(15, Ordering::Relaxed);
+    ROOMY_MOTION_FPS.store(15, Ordering::Relaxed);
+    assert_eq!(limit(10), 15, "Sharp stays at 15");
+    MOTION_FPS.store(0, Ordering::Relaxed);
+    ROOMY_MOTION_FPS.store(0, Ordering::Relaxed);
 }
 
 /// An ack's interval runs from the previous ack, which already waited for its own frame's decode,
@@ -926,8 +933,14 @@ fn a_ping_counts_toward_the_queue_only_if_it_went_out_while_the_stream_asked() {
 fn the_picture_is_simplified_only_on_a_weak_link_while_things_move() {
     let now = Instant::now();
     let moved = Some(now - Duration::from_millis(300));
-    assert!(picture_simplified(true, moved, now));
-    assert!(!picture_simplified(false, moved, now));
-    assert!(!picture_simplified(true, None, now));
-    assert!(!picture_simplified(true, Some(now - SIMPLIFIED_HOLD), now));
+    assert!(picture_simplified(true, moved, true, now));
+    assert!(!picture_simplified(true, moved, false, now), "it all fits");
+    assert!(!picture_simplified(false, moved, true, now));
+    assert!(!picture_simplified(true, None, true, now));
+    let long_ago = Some(now - SIMPLIFIED_HOLD);
+    assert!(!picture_simplified(true, long_ago, true, now));
+    // 900 kbit/s are 30 kbit for each of 30 frames, and 15 for each of 60.
+    assert!(rate_falls_short(28_000, 30, 900));
+    assert!(!rate_falls_short(14_000, 30, 900));
+    assert!(rate_falls_short(14_000, 0, 900));
 }

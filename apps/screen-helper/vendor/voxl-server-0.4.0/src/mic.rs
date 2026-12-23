@@ -109,7 +109,7 @@ const LISTENERS_EVERY: Duration = Duration::from_secs(1);
 /// reached the computer (the helper cannot see the phone's clock; a word normally arrives tens of
 /// ms after it was said, ~0.3 s on a capture's first press).
 ///
-/// CDXC:RemoteScreen 2026-12-22 WHY: the computer's input switches to Ghostex Microphone on the press (the user's decision), and an app that follows the default input opens it only some time later: Skydive (through ScreenCaptureKit's replayd) took 2.2 s, so its first words went to nobody. While nobody reads, each word waits this long from its own arrival, also after the finger is lifted and across the next press, whose words queue behind it; whatever gets older is dropped word by word, so nothing older is ever played to an app that opens later (a finished press's stale words never lead the next press). A reader in time hears everything once and in order, caught up by playing slightly faster (jitter.rs); with nobody, the last word's limit gives the input back. Replaces the count from the press's start, whose new press dropped what the last one held: "Send", let go and a second press 1 s later lost "Send" although Skydive opened at 2.2 s.
+/// CDXC:RemoteScreen 2026-12-22 WHY: the computer's input switches to Ghostex Microphone on the press, and an app that follows the default input opens it only some time later: Skydive (through ScreenCaptureKit's replayd) took 2.2 s, so its first words went to nobody. While nobody reads, each word waits this long from its own arrival, also after the finger is lifted and across the next press, whose words queue behind it; whatever gets older is dropped word by word, so nothing older is ever played to an app that opens later (a finished press's stale words never lead the next press). A reader in time hears everything once and in order, caught up by playing slightly faster (jitter.rs); with nobody, the last word's limit gives the input back. Replaces the count from the press's start, whose new press dropped what the last one held: "Send", let go and a second press 1 s later lost "Send" although Skydive opened at 2.2 s.
 const HOLD_LIMIT: Duration = Duration::from_millis(2500);
 /// The viewer's link this long without a word: gxserver gives the computer its input back, and
 /// takes it again with the next word, after which an app that follows the input needs its time
@@ -154,8 +154,10 @@ fn reader_present() -> Option<bool> {
     }
 }
 
-/// How often [`watch_readers`] asks while a press goes on or words wait or are unheard; otherwise,
-/// while the device runs, [`READERS_IDLE_EVERY`].
+/// How often [`watch_readers`] asks while an answer can change what is played (words wait, or an app
+/// began to read less than [`READER_STAYS`] ago); otherwise, while the device runs,
+/// [`READERS_IDLE_EVERY`]: an app that goes later is still noticed before its last words count as
+/// heard ([`HEARD_AFTER`]).
 #[cfg(target_os = "macos")]
 const READERS_EVERY: Duration = Duration::from_millis(5);
 #[cfg(target_os = "macos")]
@@ -173,7 +175,7 @@ const ANSWER_SHIFT: u32 = 62;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 struct ReaderWatch {
     answer: AtomicU64,
-    /// The playout thread needs a fresh answer every 5 ms now (a press, words waiting or unheard).
+    /// The playout thread needs a fresh answer every 5 ms now ([`READERS_EVERY`]).
     urgent: AtomicBool,
     /// The apps recording from the virtual microphone and the default input ([`probe_listeners`]),
     /// asked here too every [`LISTENERS_EVERY`] while a viewer's Voice panel is open, since that
@@ -500,6 +502,20 @@ impl SinkControl {
     }
 }
 
+/// Logs a warning about the virtual microphone unless the same one was logged in the last ten
+/// minutes: a device that keeps refusing is tried several times a second for as long as a viewer's
+/// Voice panel is open.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn warn_rarely(what: String) {
+    static SAID: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+    let mut said = SAID.lock();
+    said.retain(|(_, at)| at.elapsed() < Duration::from_secs(600));
+    if said.iter().all(|(text, _)| *text != what) {
+        log::warn!("microphone: {what}");
+        said.push((what, Instant::now()));
+    }
+}
+
 /// Probes whether the current platform has a usable virtual microphone sink.
 pub fn probe_device(preferred: Option<&str>) -> Option<String> {
     #[cfg(target_os = "macos")]
@@ -512,10 +528,10 @@ pub fn probe_device(preferred: Option<&str>) -> Option<String> {
     }
     #[cfg(target_os = "linux")]
     {
+        // The file alone says nothing: it can outlive the PipeWire or PulseAudio that read from it.
         let path = preferred.unwrap_or("/tmp/voxl-mic.fifo");
-        std::path::Path::new(path)
-            .exists()
-            .then(|| format!("PipeWire FIFO ({path})"))
+        let read = std::ffi::CString::new(path).is_ok_and(|path| open_fifo(&path).is_some());
+        read.then(|| format!("PipeWire FIFO ({path})"))
     }
 }
 
@@ -560,6 +576,10 @@ fn open_fifo(path: &std::ffi::CStr) -> Option<std::os::fd::OwnedFd> {
     Some(fd)
 }
 
+/// How long the FIFO stays open after the last use of the microphone, for the next press.
+#[cfg(target_os = "linux")]
+const FIFO_IDLE: Duration = Duration::from_secs(3);
+
 #[cfg(target_os = "linux")]
 fn writer_linux(ring: Arc<RtRing>, control: Arc<SinkControl>) {
     use nix::errno::Errno;
@@ -567,6 +587,7 @@ fn writer_linux(ring: Arc<RtRing>, control: Arc<SinkControl>) {
     let mut fd: Option<std::os::fd::OwnedFd> = None;
     let mut active_path = String::new();
     let mut warned = false;
+    let mut idle_since: Option<Instant> = None;
     let mut frame = vec![0i16; SUBFRAME];
     let mut next = Instant::now();
     loop {
@@ -605,6 +626,8 @@ fn writer_linux(ring: Arc<RtRing>, control: Arc<SinkControl>) {
                             "microphone: cannot open {active_path} (is PipeWire/PulseAudio module-pipe-source loaded?)"
                         );
                         warned = true;
+                        // The next press looks for it again.
+                        control.set_device_status(false, None);
                     }
                     None => {}
                 }
@@ -618,11 +641,12 @@ fn writer_linux(ring: Arc<RtRing>, control: Arc<SinkControl>) {
                 fd = None;
             }
         }
-        if !control.want_io() && ring.len() == 0 {
-            // Keep feeding silence only while a reader has the pipe open; release if host gate closed.
-            if !allowed() {
-                fd = None;
-            }
+        if control.want_io() || ring.len() > 0 {
+            idle_since = None;
+        } else if !allowed() || idle_since.get_or_insert(now).elapsed() >= FIFO_IDLE {
+            // Nobody talks: stop writing silence 100 times a second.
+            fd = None;
+            idle_since = None;
         }
     }
 }
@@ -798,11 +822,13 @@ impl MicThread {
     /// recording from the virtual microphone is.
     fn mark_urgency(&self) {
         if let ReaderSource::Watched(watch) = &self.readers {
-            let urgent = self.talking
-                || self.playout.held()
-                || self.playout.waiting()
-                || self.playout.unheard()
-                || self.played_out_for.is_some();
+            // An app that has read this long stays, and is asked about less often.
+            let stays = self.reader_since.is_some_and(|since| {
+                self.ring.handed().saturating_sub(since) >= samples_of(READER_STAYS)
+            });
+            let urgent = self.playout.held()
+                || self.played_out_for.is_some()
+                || (!stays && (self.talking || self.playout.waiting() || self.playout.unheard()));
             watch.urgent.store(urgent, Ordering::Release);
             watch
                 .listeners_wanted
@@ -1316,6 +1342,7 @@ impl MicThread {
     /// Nothing is left to wait for or to play (the computer's switch, another viewer, a viewer gone).
     fn drop_all(&mut self) {
         self.playout.reset();
+        self.ring.discard_queued();
         self.held_after_silence = false;
         self.aged_out = 0;
         self.reader_since = None;
@@ -1729,14 +1756,15 @@ mod tests {
     /// One short press of 0.5 s at `level`, a packet every 20 ms on the thread's clock, then the
     /// finger is lifted.
     fn short_press(t: &mut MicThread, id: u64, level: i16) {
+        let start = t.now_ms() as u64 / 10 * 10;
         t.handle(MicMsg::Start {
             client_id: id,
             mode: MicMode::Ptt,
             preroll_ms: 0,
         });
-        for _ in 0..25 {
+        for word in 1..=25 {
             t.handle(MicMsg::Pcm(id, level_packet(level)));
-            later(t, 20);
+            clock_at(t, start + 20 * word);
             t.pump();
             t.check_played_out();
         }
@@ -1746,6 +1774,11 @@ mod tests {
     /// The thread's clock moves on by `ms` (what it measures waiting words with).
     fn later(t: &mut MicThread, ms: u64) {
         t.epoch -= Duration::from_millis(ms);
+    }
+
+    /// Sets the thread's clock, however long this computer took for what came before.
+    fn clock_at(t: &mut MicThread, ms: u64) {
+        t.epoch = Instant::now() - Duration::from_millis(ms);
     }
 
     /// Pumps like the thread does for `steps` device ticks of 5 ms, sorting what reaches the
@@ -1837,8 +1870,9 @@ mod tests {
     fn two_short_presses_nobody_reads_go_back_at_the_last_words_limit() {
         let (mut t, id, mut rx) = thread_with_viewer(|| Some(false));
         // The first press's words arrive from 0 to 480 ms, the second's from 1500 to 1980 ms.
+        clock_at(&mut t, 0);
         short_press(&mut t, id, 8000);
-        later(&mut t, 1000);
+        clock_at(&mut t, 1500);
         short_press(&mut t, id, -8000);
         // Moves the clock to `at_ms` after the first word and lets the thread run there; says
         // whether the input went back.
@@ -1846,33 +1880,27 @@ mod tests {
             t: &mut MicThread,
             rx: &mut tokio::sync::mpsc::UnboundedReceiver<Out>,
             at_ms: u64,
-            now_ms: &mut u64,
         ) -> bool {
-            later(t, at_ms - *now_ms);
-            *now_ms = at_ms;
+            clock_at(t, at_ms);
             let (plus, minus, _, _, played_out_at) = device_hears(t, rx, 10);
             assert_eq!((plus, minus), (0, 0), "nothing is ever played");
             played_out_at.is_some()
         }
-        let mut now_ms = 2000;
-        assert!(!at(&mut t, &mut rx, 2610, &mut now_ms));
+        assert!(!at(&mut t, &mut rx, 2610));
         let waiting = t.playout.buffered_ms();
         assert!(
             (600..=950).contains(&waiting),
             "the first press's oldest words went, its later ones and the second press wait: {waiting} ms"
         );
-        assert!(!at(&mut t, &mut rx, 3200, &mut now_ms));
+        assert!(!at(&mut t, &mut rx, 3200));
         let waiting = t.playout.buffered_ms();
         assert!(
             (480..=520).contains(&waiting),
             "only the second press waits: {waiting} ms"
         );
+        assert!(!at(&mut t, &mut rx, 4470), "the last word still waits");
         assert!(
-            !at(&mut t, &mut rx, 4470, &mut now_ms),
-            "the last word still waits"
-        );
-        assert!(
-            at(&mut t, &mut rx, 4490, &mut now_ms),
+            at(&mut t, &mut rx, 4490),
             "the input goes back at the last word's limit"
         );
         assert!(!t.playout.busy());
@@ -2118,6 +2146,7 @@ mod tests {
         let (mut heard, mut first_word_at, mut played_out_at) = (Vec::new(), None, None);
         for step in 0..(press_ms + 6000) / STEP_MS {
             let now = step * STEP_MS;
+            clock_at(&mut t, now);
             while next < words && 20 * (next as u64 + 1) <= now {
                 t.handle(MicMsg::Pcm(id, level_packet(word_level(next))));
                 next += 1;
@@ -2419,8 +2448,7 @@ mod tests {
         // The level an app hears now, for how many samples and since when.
         let mut run = (0i16, 0usize, 0u64);
         for now in (0..press_ms + 6000).step_by(STEP_MS as usize) {
-            // The thread's clock is the press's, however long this computer takes for a step.
-            t.epoch = Instant::now() - Duration::from_millis(now);
+            clock_at(&mut t, now);
             while next < heard.len() && 20 * (next as u64 + 1) <= now {
                 t.handle(MicMsg::Pcm(id, level_packet(word_level(next))));
                 next += 1;

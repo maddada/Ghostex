@@ -17,15 +17,18 @@ fn fixture() -> (tempfile::TempDir, Arc<AppState>) {
 }
 
 fn enable_freefall(state: &AppState) {
+    write_settings(
+        state,
+        r#"{"freefallEnabled":true,"remoteScreenEnabled":true}"#,
+    );
+}
+
+fn write_settings(state: &AppState, body: &str) {
     let settings = crate::shared_settings_file::shared_settings_path(&state.paths);
     if let Some(parent) = settings.parent() {
         std::fs::create_dir_all(parent).expect("create settings dir");
     }
-    std::fs::write(
-        &settings,
-        r#"{"freefallEnabled":true,"remoteScreenEnabled":true}"#,
-    )
-    .expect("write settings");
+    std::fs::write(&settings, body).expect("write settings");
 }
 
 fn write_approved_devices(state: &AppState, json_body: &str) {
@@ -96,6 +99,7 @@ async fn call(
 #[tokio::test]
 async fn paired_phone_can_drive_freefall_but_cannot_spoof_local_state_and_agents_are_refused() {
     let (_temp, state) = fixture();
+    write_settings(&state, r#"{"remoteScreenEnabled":true}"#);
     let phone_token = pair_phone(&state);
     write_approved_devices(
         &state,

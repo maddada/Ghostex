@@ -116,9 +116,69 @@ static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     show_cursor: false,
 });
 
+/// How long one question to another app through Accessibility may take (seconds). The system lets it
+/// be about 6 s, and every click and key in one window asks several: a hung app then froze all
+/// remote input, also after switching to the whole display to force-quit it.
+const AX_ANSWER_TIME: f32 = 0.25;
+
 /// Reads the macOS options and checks the privacy permissions voxl needs.
 pub fn init(a: &HashMap<String, String>) {
     let display = pick_display(a.get("display").map(|s| s.as_str()));
+    let window_arg = read_options(a, display);
+    let scope_locked = window_scope_locked();
+    unsafe {
+        let system = AXUIElementCreateSystemWide();
+        if !system.is_null() {
+            AXUIElementSetMessagingTimeout(system, AX_ANSWER_TIME);
+            CFRelease(system);
+        }
+        if !CGPreflightScreenCaptureAccess() {
+            CGRequestScreenCaptureAccess();
+            log::error!(
+                "Screen Recording permission is missing: allow voxl (or the terminal running it) \
+                 in System Settings > Privacy & Security > Screen Recording, then restart it"
+            );
+        }
+        if !AXIsProcessTrusted() {
+            // The host shows the floating drag guide. A second modal prompt would cover it.
+            if std::env::var_os("GHOSTEX_SCREEN_GUIDED").is_none() {
+                prompt_accessibility();
+            }
+            log::warn!(
+                "Accessibility permission is missing, so input is ignored: allow voxl (or the \
+                 terminal running it) in System Settings > Privacy & Security > Accessibility"
+            );
+        }
+    }
+    {
+        let b = unsafe { CGDisplayBounds(display) };
+        let mut s = SETTINGS.lock();
+        if s.scale.is_none() {
+            s.scale = Some(auto_scale(
+                b.size.width,
+                b.size.height,
+                native_scale(display),
+                s.max_pixels,
+            ));
+        }
+    }
+    if let Some(wid) = window_arg {
+        log::info!(
+            "single-window capture requested for window {wid} (scopeLocked={})",
+            scope_locked
+        );
+    } else {
+        let (w, h) = capture_size(display);
+        log::info!(
+            "display {display}: {}x{} points, streaming {w}x{h}",
+            unsafe { CGDisplayBounds(display) }.size.width,
+            unsafe { CGDisplayBounds(display) }.size.height
+        );
+    }
+}
+
+/// The options alone, without asking the system for anything. Returns the window asked for.
+fn read_options(a: &HashMap<String, String>, display: u32) -> Option<u32> {
     let window_arg = a.get("window").and_then(|s| s.trim().parse::<u32>().ok());
     let allow_display_switch = crate::truthy(a.get("allow-display-switch"), window_arg.is_none());
     let read_only = crate::truthy(a.get("read-only"), false);
@@ -162,50 +222,7 @@ pub fn init(a: &HashMap<String, String>) {
             s.fps = (f as u32).clamp(1, 240);
         }
     }
-    unsafe {
-        if !CGPreflightScreenCaptureAccess() {
-            CGRequestScreenCaptureAccess();
-            log::error!(
-                "Screen Recording permission is missing: allow voxl (or the terminal running it) \
-                 in System Settings > Privacy & Security > Screen Recording, then restart it"
-            );
-        }
-        if !AXIsProcessTrusted() {
-            // The host shows the floating drag guide. A second modal prompt would cover it.
-            if std::env::var_os("GHOSTEX_SCREEN_GUIDED").is_none() {
-                prompt_accessibility();
-            }
-            log::warn!(
-                "Accessibility permission is missing, so input is ignored: allow voxl (or the \
-                 terminal running it) in System Settings > Privacy & Security > Accessibility"
-            );
-        }
-    }
-    {
-        let b = unsafe { CGDisplayBounds(display) };
-        let mut s = SETTINGS.lock();
-        if s.scale.is_none() {
-            s.scale = Some(auto_scale(
-                b.size.width,
-                b.size.height,
-                native_scale(display),
-                s.max_pixels,
-            ));
-        }
-    }
-    if let Some(wid) = window_arg {
-        log::info!(
-            "single-window capture requested for window {wid} (scopeLocked={})",
-            !allow_display_switch
-        );
-    } else {
-        let (w, h) = capture_size(display);
-        log::info!(
-            "display {display}: {}x{} points, streaming {w}x{h}",
-            unsafe { CGDisplayBounds(display) }.size.width,
-            unsafe { CGDisplayBounds(display) }.size.height
-        );
-    }
+    window_arg
 }
 
 /// `--display` as an index into the active displays (0 = main) or a display ID.
@@ -318,9 +335,18 @@ pub(crate) fn set_input_refusal(refusal: Option<serde_json::Value>) {
     SETTINGS.lock().last_input_refusal = refusal;
 }
 
+/// Forgets a noted refusal; whether there was one.
+pub(crate) fn clear_input_refusal() -> bool {
+    SETTINGS.lock().last_input_refusal.take().is_some()
+}
+
+/// The switch succeeded: nothing goes back to the source before it any more.
+pub(crate) fn commit_target() {
+    SETTINGS.lock().previous_target = None;
+}
+
 pub(crate) fn set_active_display_source(display_id: u32) {
     let mut s = SETTINGS.lock();
-    s.previous_target = None;
     s.last_input_refusal = None;
     let input_allowed = !s.read_only;
     s.source_info = Some(serde_json::json!({
@@ -336,7 +362,6 @@ pub(crate) fn set_active_display_source(display_id: u32) {
 pub(crate) fn set_active_window_source(info: &windows::WindowInfo, state: &str) {
     let mut s = SETTINGS.lock();
     s.display = info.display_id;
-    s.previous_target = None;
     let locked = s.locked_window_id.is_some();
     let input_allowed = !s.read_only && state == "live" && unsafe { AXIsProcessTrusted() };
     s.source_info = Some(serde_json::json!({
@@ -441,10 +466,12 @@ pub fn select_display(id: u32) -> Result<(), String> {
                 next
             }
             // Rollback path from `video.rs::switch_display` after a failed switch: restore
-            // the exact previous target so a failed window switch never widens to a display.
-            None => match s.previous_target.take() {
-                Some(prev) => prev,
-                None => CaptureTarget::Display(id),
+            // the exact previous target so a failed window switch never widens to a display. A
+            // window stays the source also when none is remembered.
+            None => match (s.previous_target.take(), s.target) {
+                (Some(prev), _) => prev,
+                (None, window @ CaptureTarget::Window(_)) => window,
+                (None, CaptureTarget::Display(_)) => CaptureTarget::Display(id),
             },
         }
     };
@@ -636,20 +663,20 @@ mod tests {
     fn show_cursor_default_and_flags() {
         let _guard = TEST_LOCK.lock();
         let mut a = HashMap::new();
-        init(&a);
+        read_options(&a, 1);
         assert!(!show_cursor());
 
         a.insert("show-cursor".into(), "true".into());
-        init(&a);
+        read_options(&a, 1);
         assert!(show_cursor());
 
         a.clear();
         a.insert("read-only".into(), "true".into());
-        init(&a);
+        read_options(&a, 1);
         assert!(show_cursor());
 
         a.insert("show-cursor".into(), "false".into());
-        init(&a);
+        read_options(&a, 1);
         assert!(!show_cursor());
     }
 
@@ -658,7 +685,7 @@ mod tests {
         let _guard = TEST_LOCK.lock();
         let mut a = HashMap::new();
         a.insert("window".into(), "777".into());
-        init(&a);
+        read_options(&a, 1);
         assert_eq!(capture_target(), CaptureTarget::Window(777));
         assert_eq!(locked_window_id(), Some(777));
         assert!(window_scope_locked());
@@ -676,12 +703,12 @@ mod tests {
 
         // Explicit opt-out unlocks display switching (for unlocked multi-source sessions).
         a.insert("allow-display-switch".into(), "true".into());
-        init(&a);
+        read_options(&a, 1);
         assert_eq!(capture_target(), CaptureTarget::Window(777));
         assert!(!window_scope_locked());
 
         // Reset to display target for sibling tests.
-        init(&HashMap::new());
+        read_options(&HashMap::new(), 1);
         assert!(!window_scope_locked());
     }
 }

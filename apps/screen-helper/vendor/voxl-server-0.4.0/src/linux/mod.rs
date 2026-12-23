@@ -71,8 +71,7 @@ pub fn init(a: &HashMap<String, String>) {
         .get("backend")
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_else(|| "auto".into());
-    let has_wayland = std::env::var_os("WAYLAND_DISPLAY")
-        .is_some_and(|v| !v.is_empty());
+    let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
     let has_x11 = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
         || a.get("display").is_some_and(|d| d.starts_with(':'));
 
@@ -164,6 +163,10 @@ pub fn backend() -> BackendKind {
 pub fn set_max_pixels_cap(requested: Option<u64>) -> bool {
     const MIN_CLIENT_MAX_PIXELS: u64 = 640 * 480;
     let mut s = SETTINGS.lock();
+    // The X11 capture has one size, the screen's: a restart would change nothing.
+    if s.backend == BackendKind::X11 {
+        return false;
+    }
     let next = match requested {
         Some(px) if px > 0 => {
             let clamped = px.max(MIN_CLIENT_MAX_PIXELS);
@@ -536,7 +539,9 @@ pub mod desktop {
         match backend() {
             BackendKind::WaylandWlroots => wlroots::spawn_desktop(hub, mode),
             BackendKind::WaylandPortal => Ok(ClipboardHandle::Noop),
-            BackendKind::X11 => crate::x11_desktop::spawn(display, hub, mode).map(ClipboardHandle::X11),
+            BackendKind::X11 => {
+                crate::x11_desktop::spawn(display, hub, mode).map(ClipboardHandle::X11)
+            }
         }
     }
 }
@@ -578,7 +583,9 @@ pub mod input {
                     .spawn(move || {
                         while let Ok(ev) = rx.recv() {
                             let mapped = match ev {
-                                InputEvent::Move { x, y } => crate::x11_input::InputEvent::Move { x, y },
+                                InputEvent::Move { x, y } => {
+                                    crate::x11_input::InputEvent::Move { x, y }
+                                }
                                 InputEvent::Button { button, down } => {
                                     crate::x11_input::InputEvent::Button { button, down }
                                 }
@@ -591,9 +598,12 @@ pub mod input {
                                 InputEvent::Key { keysym, down } => {
                                     crate::x11_input::InputEvent::Key { keysym, down }
                                 }
-                                InputEvent::Clipboard(c) => crate::x11_input::InputEvent::Clipboard(c),
+                                InputEvent::Clipboard(c) => {
+                                    crate::x11_input::InputEvent::Clipboard(c)
+                                }
                                 InputEvent::ReleaseAll => crate::x11_input::InputEvent::ReleaseAll,
                                 InputEvent::DisplayBarrier(done) => {
+                                    let _ = x11_tx.send(crate::x11_input::InputEvent::ReleaseAll);
                                     let _ = done.send(());
                                     continue;
                                 }

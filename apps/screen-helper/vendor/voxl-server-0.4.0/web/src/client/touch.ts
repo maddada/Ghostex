@@ -152,7 +152,7 @@ export function createTouch(app: App, hooks: TouchHooks) {
 		trackpad ? hooks.cursorClientPos() : [fallbackX, fallbackY];
 
 	function triggerRightClick(x: number, y: number) {
-		if (app.readOnly || app.viewOnly) return;
+		if (app.readOnly) return;
 		if (trackpad) {
 			hooks.point();
 			click(3);
@@ -186,7 +186,7 @@ export function createTouch(app: App, hooks: TouchHooks) {
 		mode = 'pending';
 		start = { x: p.x, y: p.y };
 		last = { x: p.x, y: p.y, t };
-		if (app.readOnly || app.viewOnly) {
+		if (app.readOnly) {
 			tapDragArmed = false;
 			return;
 		}
@@ -281,7 +281,7 @@ export function createTouch(app: App, hooks: TouchHooks) {
 
 	function finishPendingTap() {
 		clearTimers();
-		if (app.readOnly || app.viewOnly) {
+		if (app.readOnly) {
 			mode = 'done';
 			return;
 		}
@@ -354,8 +354,9 @@ export function createTouch(app: App, hooks: TouchHooks) {
 	function touchStart(e: TouchEvent) {
 		syncTouches(e.touches);
 		if (pts.size === 1) {
-			const p = pts.values().next().value!;
-			if (mode === null) beginOne(p, e.timeStamp);
+			// One finger down on a touchstart is always a new gesture, also after a lost lift.
+			releaseDrag();
+			beginOne(pts.values().next().value!, e.timeStamp);
 		} else if (pts.size >= 2) {
 			beginTwo(e.timeStamp);
 		}

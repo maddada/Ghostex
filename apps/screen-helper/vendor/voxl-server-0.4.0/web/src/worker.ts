@@ -35,12 +35,16 @@ let wantAudio: AudioMode = 0;
 /** Commands that never act on the remote desktop and stay allowed while input is paused. */
 const SAFE_WHILE_STALE = new Set([
 	'a', 'v', 'au', 'kf', 'po', 'r', 'co', 'px', 'do', 'dc', 'dx',
+	// The microphone panel opened or closed: sends no sound by itself, and said only once.
+	'ma',
 ]);
 
 /** Freshness and latency thresholds for pausing input on stale pictures. */
 const STALE_FRAME_MS = 2000;
 const STALE_DECODE_MS = 2000;
 const HIGH_RTT_MS = 1500;
+/** Without a first picture this long, pointer moves go through: they may wake a sleeping display. */
+const WAKE_AFTER_MS = 3000;
 const HEALTH_TICK_MS = 250;
 const WINDOW_SIZE = 60;
 /** Time horizon for latency windows so old codec-switch or transient spikes expire on still screens. */
@@ -62,7 +66,7 @@ interface ServerTelemetry {
 	hw?: boolean;
 	zeroCopy?: boolean;
 	weakLink?: boolean;
-	/** The weak link is costing this viewer frames and sharpness right now (things move). */
+	/** The weak link is costing this viewer sharpness right now, and in Balanced frames. */
 	simplified?: boolean;
 	encodeMs?: number;
 	rttMs?: number;
@@ -206,6 +210,8 @@ const health = {
 	requireFreshFrameToUnlock: true,
 	lastFreshAt: 0,
 	lastServerRxAt: 0,
+	/** When this socket opened, so a first picture that never comes can be told. */
+	openedAt: 0,
 	encoder: null as string | null,
 	hw: false,
 	zeroCopy: false,
@@ -376,7 +382,7 @@ function evaluateHealth(now = performance.now(), forceEmit = false) {
 			if (reason === 'frame-age' || reason === 'decode-stall' || reason === 'disconnected') {
 				health.requireFreshFrameToUnlock = true;
 			}
-			// Release any held keys/mouse buttons and stop phone mic immediately so nothing sticks on the Mac.
+			// Release any held keys/mouse buttons and stop phone mic immediately so nothing sticks on the computer.
 			if (wsOpen) {
 				send(cmd.releaseAll);
 				send(cmd.mic(false));
@@ -588,6 +594,7 @@ function connect() {
 		layout = [];
 		const openNow = performance.now();
 		health.lastServerRxAt = openNow;
+		health.openedAt = openNow;
 		health.switchGraceUntil = openNow + SWITCH_GRACE_MS;
 		health.weakLink = false;
 		health.serverWeakLink = false;
@@ -1271,6 +1278,9 @@ setInterval(() => {
 setInterval(() => {
 	const now = performance.now();
 	evaluateHealth(now);
+	// A sign of life of this viewer's own. gxserver lets go of held input after a few seconds
+	// without a message, and on a very slow link its pings, and so the replies, come later than that.
+	send(cmd.alive);
 	const dt = (now - st.lastReport) / 1000;
 	const n = st.frames;
 	const fps = dt > 0 ? n / dt : 0;
@@ -1310,7 +1320,16 @@ self.addEventListener('message', (e: MessageEvent<ToWorker>) => {
 		case 'send': {
 			const op = m.d.split(',', 1)[0];
 			const isMicStop = m.d === 'mi,0' || m.d === 'mi,0,ptt';
-			if (health.inputPaused && !SAFE_WHILE_STALE.has(op) && !isMicStop) {
+			const wakes =
+				op === 'm' &&
+				health.staleReason === 'connecting' &&
+				performance.now() - health.openedAt > WAKE_AFTER_MS;
+			if (
+				health.inputPaused &&
+				!SAFE_WHILE_STALE.has(op) &&
+				!isMicStop &&
+				!wakes
+			) {
 				noteRejectedInput();
 				break;
 			}
@@ -1330,6 +1349,13 @@ self.addEventListener('message', (e: MessageEvent<ToWorker>) => {
 		case 'video':
 			if (wantVideo !== m.on) {
 				wantVideo = m.on;
+				if (m.on && decoderFailed) {
+					// Back on screen: a phone may have taken the decoder away only for a while.
+					decoderFailed = false;
+					decodedWithNoPreference = false;
+					preferredAccel = 'prefer-hardware';
+					notifyPresented = true;
+				}
 				if (!decoderFailed) {
 					if (m.on) {
 						resetDecoder();

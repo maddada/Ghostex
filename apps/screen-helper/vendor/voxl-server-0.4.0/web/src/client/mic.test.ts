@@ -140,7 +140,6 @@ async function page() {
 		send: (command: string) => sent.push(command),
 		sendBin() {},
 		readOnly: false,
-		viewOnly: false,
 		tools: fakeElement(),
 	} as unknown as App;
 	const { createMic } = await import('./mic');

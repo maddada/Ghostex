@@ -14,7 +14,7 @@ use crate::linux::desktop::ClipboardHandle;
 use crate::linux::input::InputEvent;
 use nix::unistd::{read, write};
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::os::fd::{AsFd, BorrowedFd, IntoRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
@@ -815,8 +815,34 @@ pub fn spawn_input(
             };
             let sess_handle = &session.session_handle;
             let empty: HashMap<&str, Value<'_>> = HashMap::new();
+            let press_button = |code: i32, down: bool| {
+                let _: Result<(), _> = rd.call(
+                    "NotifyPointerButton",
+                    &(sess_handle, &empty, code, u32::from(down)),
+                );
+            };
+            let press_key = |keysym: u32, down: bool| {
+                let _: Result<(), _> = rd.call(
+                    "NotifyKeyboardKeysym",
+                    &(sess_handle, &empty, keysym as i32, u32::from(down)),
+                );
+            };
+            // The portal keeps what was pressed down until it is told otherwise.
+            let mut held_keys: HashSet<u32> = HashSet::new();
+            let mut held_buttons: HashSet<i32> = HashSet::new();
 
             while let Ok(ev) = rx.recv() {
+                if matches!(
+                    ev,
+                    InputEvent::ReleaseAll | InputEvent::DisplayBarrier(_) | InputEvent::Shutdown
+                ) {
+                    for code in held_buttons.drain() {
+                        press_button(code, false);
+                    }
+                    for keysym in held_keys.drain() {
+                        press_key(keysym, false);
+                    }
+                }
                 let geom = *SHARED_DISPLAY_GEOM.lock();
                 let stream_id = geom
                     .map(|g| g.output_id)
@@ -845,10 +871,12 @@ pub fn spawn_input(
                             9 => 0x114,
                             _ => continue,
                         };
-                        let _: Result<(), _> = rd.call(
-                            "NotifyPointerButton",
-                            &(sess_handle, &empty, code, u32::from(down)),
-                        );
+                        press_button(code, down);
+                        if down {
+                            held_buttons.insert(code);
+                        } else {
+                            held_buttons.remove(&code);
+                        }
                     }
                     InputEvent::Scroll { dx, dy } => {
                         if dy != 0 {
@@ -874,10 +902,12 @@ pub fn spawn_input(
                     InputEvent::Key { keysym, down } => {
                         // macOS Fn / Globe (`XF86XK_Fn` = `_EVDEVK(0x1d0)`) is ignored on Linux.
                         if keysym != 0x1008_11d0 {
-                            let _: Result<(), _> = rd.call(
-                                "NotifyKeyboardKeysym",
-                                &(sess_handle, &empty, keysym as i32, u32::from(down)),
-                            );
+                            press_key(keysym, down);
+                            if down {
+                                held_keys.insert(keysym);
+                            } else {
+                                held_keys.remove(&keysym);
+                            }
                         }
                     }
                     InputEvent::Clipboard(content) => {

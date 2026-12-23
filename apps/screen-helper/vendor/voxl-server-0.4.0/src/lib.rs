@@ -218,6 +218,23 @@ pub fn leave(code: i32) -> ! {
     std::process::exit(code)
 }
 
+/// Ghostex: lets go of every key and mouse button held for a viewer, then ends the program. A key the
+/// helper pressed stays down on the computer when the helper is gone.
+pub fn let_go_and_leave() -> ! {
+    // Not the lock's whole wait: a source switch may hold it.
+    let input = HUB.get().and_then(|hub| {
+        hub.input
+            .try_lock_for(std::time::Duration::from_millis(200))
+            .and_then(|input| input.clone())
+    });
+    if let Some(input) = input {
+        let _ = input.send(input::InputEvent::Shutdown);
+        // The input thread releases everything within a few milliseconds.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    leave(0)
+}
+
 /// The most frames a second while big areas of the screen change (scrolling, a moved window), for
 /// a program that embeds the server; 0 (or the stream's own `--framerate` or more) means no
 /// limit. `roomy` is the same limit while the viewer's connection has room to spare. They may
@@ -235,15 +252,18 @@ pub(crate) fn wake_hub() {
     }
 }
 
-/// Releases any held input and informs every connected client when a captured single window
-/// ends (closed or protected) so viewers immediately clear old pixels and fail closed.
+/// Informs every connected client that a captured single window ended (closed or protected), so
+/// viewers immediately clear old pixels and fail closed, that it was minimized, or that it is on
+/// screen again (`live`). Unless it is, held input is let go of.
 #[cfg(target_os = "macos")]
 pub(crate) fn notify_source_state(window_id: u32, state: &str) {
     let Some(hub) = HUB.get() else {
         return;
     };
-    if let Some(tx) = hub.input.lock().as_ref() {
-        let _ = tx.send(input::InputEvent::ReleaseAll);
+    if state != "live" {
+        if let Some(tx) = hub.input.lock().as_ref() {
+            let _ = tx.send(input::InputEvent::ReleaseAll);
+        }
     }
     let payload = serde_json::json!({
         "t": "sourceState",
@@ -690,7 +710,6 @@ async fn serve(a: HashMap<String, String>) {
         ),
         None => log::info!("login off (--enable-basic-auth=false): anyone who reaches {page} can use this desktop"),
     }
-    let shutdown_hub = hub.clone();
     tokio::spawn(async move {
         #[cfg(unix)]
         {
@@ -702,11 +721,7 @@ async fn serve(a: HashMap<String, String>) {
         #[cfg(windows)]
         let _ = tokio::signal::ctrl_c().await;
         log::info!("shutting down");
-        if let Some(tx) = shutdown_hub.input.lock().as_ref() {
-            let _ = tx.send(input::InputEvent::Shutdown);
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        leave(0);
+        let _ = tokio::task::spawn_blocking(let_go_and_leave).await;
     });
     if let Some(config) = tls {
         return tls::serve(listener, app, config).await;

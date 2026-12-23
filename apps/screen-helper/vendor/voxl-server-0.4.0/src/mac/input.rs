@@ -4,7 +4,7 @@
 //! can't type are sent as Unicode text. Scrolling is pixel-precise.
 
 use super::ffi::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -73,10 +73,10 @@ pub(crate) fn modifier_flag_for_keysym(keysym: u32) -> u64 {
     modifier(keysym).map(|(_, flag)| flag).unwrap_or(0)
 }
 
-/// Returns `Some(reason)` when pressing `keysym` with `held_flags` would trigger a macOS
-/// system-global shortcut (Spotlight, App Switcher, Mission Control, Spaces, Quit/Hide, Force
-/// Quit, Lock Screen, or cycling to another window of the same app) that escapes a confined
-/// single-window session.
+/// Returns `Some(what the viewer is told)` when pressing `keysym` with `held_flags` would trigger a
+/// macOS system-global shortcut (Spotlight, App Switcher, Mission Control, Spaces, Show Desktop,
+/// Quit/Hide/Minimize, Force Quit, Lock Screen, or cycling to another window of the same app) that
+/// escapes a confined single-window session.
 pub(crate) fn is_blocked_single_window_shortcut(
     keysym: u32,
     held_flags: u64,
@@ -85,87 +85,70 @@ pub(crate) fn is_blocked_single_window_shortcut(
     let ctrl = (held_flags & kCGEventFlagMaskControl) != 0;
     let opt = (held_flags & kCGEventFlagMaskAlternate) != 0;
     let fn_key = (held_flags & kCGEventFlagMaskSecondaryFn) != 0;
+    // One case for letters: Shift changes nothing here.
+    let key = match keysym {
+        0x41..=0x5a => keysym + 0x20,
+        _ => keysym,
+    };
+    const ARROWS: std::ops::RangeInclusive<u32> = 0xff51..=0xff54;
+    if key == 0xffc8 {
+        return Some("F11 is off while you control one window.");
+    }
     if fn_key {
-        match keysym {
-            0x61 | 0x41 => {
-                return Some(
-                    "Dock and Launchpad shortcuts (Fn+A / Fn+Shift+A) are blocked in single-window control.",
-                )
-            }
-            0x63 | 0x43 => {
-                return Some(
-                    "Control Center and window tiling shortcuts (Fn+C / Ctrl+Fn+C) are blocked in single-window control.",
-                )
-            }
-            0x6e | 0x4e => {
-                return Some(
-                    "Notification Center shortcuts (Fn+N) are blocked in single-window control.",
-                )
-            }
-            0x71 | 0x51 => {
-                return Some("Quick Note shortcuts (Fn+Q) are blocked in single-window control.")
-            }
-            0x6d | 0x4d => {
-                return Some("Menu bar focus shortcuts (Fn+M) are blocked in single-window control.")
-            }
-            0x68 | 0x48 => {
-                return Some("Desktop reveal shortcuts (Fn+H) are blocked in single-window control.")
-            }
-            0x66 | 0x46 => {
-                return Some(
-                    "Full screen and window tiling shortcuts (Fn+F / Ctrl+Fn+F) are blocked in single-window control.",
-                )
-            }
-            0x72 | 0x52 if ctrl => {
-                return Some("Window tiling shortcuts (Ctrl+Fn+R) are blocked in single-window control.")
-            }
-            0xff51 | 0xff52 | 0xff53 | 0xff54 if ctrl => {
-                return Some("Window tiling shortcuts (Ctrl+Fn+Arrow) are blocked in single-window control.")
+        match key {
+            0x61 => return Some("Fn+A is off while you control one window."),
+            0x63 => return Some("Fn+C is off while you control one window."),
+            0x6e => return Some("Fn+N is off while you control one window."),
+            0x71 => return Some("Fn+Q is off while you control one window."),
+            0x6d => return Some("Fn+M is off while you control one window."),
+            0x68 => return Some("Fn+H is off while you control one window."),
+            0x66 => return Some("Fn+F is off while you control one window."),
+            0x72 if ctrl => return Some("Ctrl+Fn+R is off while you control one window."),
+            _ if ctrl && ARROWS.contains(&key) => {
+                return Some("Ctrl+Fn+Arrow is off while you control one window.")
             }
             _ => {}
         }
     }
     if cmd {
-        match keysym {
-            0x20 => {
-                return Some(
-                    "Spotlight and system search shortcuts are blocked in single-window control.",
-                )
-            }
-            0xff09 | 0xfe20 => {
-                return Some(
-                    "App switching shortcuts (Cmd+Tab) are blocked in single-window control.",
-                )
-            }
-            0x60 | 0x7e => {
-                return Some(
-                    "Window cycling shortcuts (Cmd+`) are blocked in single-window control.",
-                )
-            }
-            0x68 | 0x48 => {
-                return Some("Hiding the application (Cmd+H) is blocked in single-window control.")
-            }
-            0x71 | 0x51 => {
-                return Some(
-                    "Quitting or locking (Cmd+Q / Ctrl+Cmd+Q) is blocked in single-window control.",
-                )
-            }
-            0xff1b if opt => {
-                return Some("Force Quit (Opt+Cmd+Esc) is blocked in single-window control.")
-            }
+        match key {
+            0x20 => return Some("Cmd+Space is off while you control one window."),
+            0xff09 | 0xfe20 => return Some("Cmd+Tab is off while you control one window."),
+            0x60 | 0x7e => return Some("Cmd+` is off while you control one window."),
+            0x68 => return Some("Cmd+H is off while you control one window."),
+            0x6d => return Some("Cmd+M is off while you control one window."),
+            0x71 => return Some("Cmd+Q is off while you control one window."),
+            0xff1b if opt => return Some("Opt+Cmd+Esc is off while you control one window."),
             _ => {}
         }
     }
     if ctrl && !cmd {
-        match keysym {
-            0x20 => return Some("System search/input-source shortcuts (Ctrl+Space) are blocked in single-window control."),
-            0xff51 | 0xff52 | 0xff53 | 0xff54 => {
-                return Some("Mission Control and Space switching shortcuts are blocked in single-window control.");
+        match key {
+            0x20 => return Some("Ctrl+Space is off while you control one window."),
+            _ if ARROWS.contains(&key) => {
+                return Some("Ctrl+Arrow is off while you control one window.")
             }
             _ => {}
         }
     }
     None
+}
+
+/// The keysym a US keyboard has on a virtual key, for the keys of
+/// [`is_blocked_single_window_shortcut`] that type a character.
+fn us_keysym(kc: u16) -> Option<u32> {
+    Some(match kc {
+        0 => 0x61,  // a
+        3 => 0x66,  // f
+        4 => 0x68,  // h
+        8 => 0x63,  // c
+        12 => 0x71, // q
+        15 => 0x72, // r
+        45 => 0x6e, // n
+        46 => 0x6d, // m
+        50 => 0x60, // `
+        _ => return None,
+    })
 }
 
 /// Keys that don't type a character.
@@ -280,6 +263,16 @@ struct Injector {
     last_px: Option<(i32, i32)>,
     /// Last emitted single-window input refusal reason + timestamp for clean throttling.
     last_refusal: Option<(&'static str, Instant)>,
+    /// Keys whose press was blocked as a shortcut: their repeats do nothing until they are let go.
+    swallowed: HashSet<u32>,
+    /// Modifiers a refusal let go of while the person still holds them: until they are let go,
+    /// other keys do nothing.
+    ///
+    /// CDXC:RemoteScreen 2026-12-23 WHY: a viewer never presses a held modifier again, so the rest of Cmd+C came as a plain "c" and replaced the selected text.
+    let_go: HashSet<u32>,
+    /// The shared window's app did not answer: until then it is not asked again, so input queued
+    /// meanwhile does not wait for it once more each.
+    silent_until: Option<Instant>,
     last_click: (Instant, CGPoint, u8),
     clicks: i64,
     scroll_acc: (f64, f64),
@@ -296,7 +289,10 @@ impl Injector {
     fn post(&self, e: CGEventRef) {
         if !e.is_null() {
             unsafe {
-                CGEventPost(kCGHIDEventTap, e);
+                // A test must not press or click on the computer it runs on.
+                if !cfg!(test) {
+                    CGEventPost(kCGHIDEventTap, e);
+                }
                 CFRelease(e as CFTypeRef);
             }
         }
@@ -358,10 +354,62 @@ impl Injector {
         }
     }
 
+    /// Refuses input and lets go of every held mouse button, key, and modifier, so nothing stays
+    /// stuck on macOS when a shared window becomes covered, moved, resized, or closed.
     fn note_refusal(&mut self, window_id: u32, refusal: &super::windows::InputRefusal) {
-        // Release every held mouse button, key, and modifier before refusing so nothing stays
-        // stuck on macOS when a shared window becomes covered, moved, resized, or closed.
+        self.let_go.extend(self.mods.keys());
         self.release_all();
+        self.emit_refusal(window_id, refusal);
+    }
+
+    /// Refuses a pointer move, a scroll or a click. What the person holds stays held unless they
+    /// drag something: passing over a covered corner must not take Cmd out of the next Cmd+C.
+    fn refuse_pointer(&mut self, window_id: u32, refusal: &super::windows::InputRefusal) {
+        if self.dragging() {
+            self.note_refusal(window_id, refusal);
+        } else {
+            self.emit_refusal(window_id, refusal);
+        }
+    }
+
+    fn dragging(&self) -> bool {
+        self.buttons[1] || self.buttons[2] || self.buttons[3]
+    }
+
+    /// Asks `check` whether the shared window takes input, unless its app was silent a moment ago.
+    fn ask_window<T>(
+        &mut self,
+        check: impl FnOnce() -> Result<T, super::windows::InputRefusal>,
+    ) -> Result<T, super::windows::InputRefusal> {
+        if self
+            .silent_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            return Err(super::windows::InputRefusal::not_answering());
+        }
+        let answer = check();
+        self.silent_until = match &answer {
+            Err(refusal) if refusal.detail == super::windows::NOT_ANSWERING => {
+                Some(Instant::now() + Duration::from_secs(1))
+            }
+            _ => None,
+        };
+        answer
+    }
+
+    /// Why pressing `keysym` now would leave the shared window ([`is_blocked_single_window_shortcut`]).
+    /// On a layout without Latin letters macOS takes a shortcut by the key's place, so Cmd and the
+    /// key that types "й" is Cmd+Q.
+    fn blocked_shortcut(&self, keysym: u32) -> Option<&'static str> {
+        let flags = self.flags();
+        is_blocked_single_window_shortcut(keysym, flags).or_else(|| {
+            let c = char::from_u32(keysym.checked_sub(0x0100_0000)?).filter(|c| !c.is_ascii())?;
+            let (kc, ..) = *self.chars.get(&c)?;
+            is_blocked_single_window_shortcut(us_keysym(kc)?, flags)
+        })
+    }
+
+    fn emit_refusal(&mut self, window_id: u32, refusal: &super::windows::InputRefusal) {
         let should_emit = match self.last_refusal {
             Some((prev, at)) => {
                 prev != refusal.reason || at.elapsed() >= Duration::from_millis(250)
@@ -376,8 +424,9 @@ impl Injector {
     }
 
     fn clear_refusal(&mut self, window_id: u32) {
-        if self.last_refusal.take().is_some() {
-            super::set_input_refusal(None);
+        // An agent's refused input is noted by the server, not here.
+        let noted = super::clear_input_refusal();
+        if self.last_refusal.take().is_some() || noted {
             crate::notify_input_ready(window_id);
         }
     }
@@ -389,14 +438,16 @@ impl Injector {
                 self.last_px = Some((x, y));
                 if let Some(g) = geom.filter(|g| g.window.is_some()) {
                     let wid = g.window.unwrap();
-                    let dragging = self.buttons[1] || self.buttons[2] || self.buttons[3];
-                    match super::windows::preflight_window_pointer(g, x, y, dragging) {
+                    let dragging = self.dragging();
+                    match self.ask_window(|| {
+                        super::windows::preflight_window_pointer(g, x, y, dragging, dragging)
+                    }) {
                         Ok((gx, gy)) => {
                             self.clear_refusal(wid);
                             self.pos = CGPoint { x: gx, y: gy };
                         }
                         Err(refusal) => {
-                            self.note_refusal(wid, &refusal);
+                            self.refuse_pointer(wid, &refusal);
                             return;
                         }
                     }
@@ -424,7 +475,7 @@ impl Injector {
                     if let Some(g) = geom.filter(|g| g.window.is_some()) {
                         let wid = g.window.unwrap();
                         let Some((px, py)) = self.last_px else {
-                            self.note_refusal(
+                            self.refuse_pointer(
                                 wid,
                                 &super::windows::InputRefusal::simple(
                                     "outOfBounds",
@@ -433,13 +484,15 @@ impl Injector {
                             );
                             return;
                         };
-                        match super::windows::preflight_window_pointer(g, px, py, true) {
+                        match self.ask_window(|| {
+                            super::windows::preflight_window_pointer(g, px, py, true, false)
+                        }) {
                             Ok((gx, gy)) => {
                                 self.clear_refusal(wid);
                                 self.pos = CGPoint { x: gx, y: gy };
                             }
                             Err(refusal) => {
-                                self.note_refusal(wid, &refusal);
+                                self.refuse_pointer(wid, &refusal);
                                 return;
                             }
                         }
@@ -473,14 +526,16 @@ impl Injector {
                 if let Some(g) = geom.filter(|g| g.window.is_some()) {
                     let wid = g.window.unwrap();
                     let (px, py) = self.last_px.unwrap_or(((g.width / 2) as i32, 40));
-                    match super::windows::preflight_window_pointer(g, px, py, true) {
+                    match self.ask_window(|| {
+                        super::windows::preflight_window_pointer(g, px, py, true, false)
+                    }) {
                         Ok((gx, gy)) => {
                             self.clear_refusal(wid);
                             self.pos = CGPoint { x: gx, y: gy };
                             self.mouse(kCGEventMouseMoved, 0);
                         }
                         Err(refusal) => {
-                            self.note_refusal(wid, &refusal);
+                            self.refuse_pointer(wid, &refusal);
                             return;
                         }
                     }
@@ -501,14 +556,16 @@ impl Injector {
                 if let Some(g) = geom.filter(|g| g.window.is_some()) {
                     let wid = g.window.unwrap();
                     let (px, py) = self.last_px.unwrap_or(((g.width / 2) as i32, 40));
-                    match super::windows::preflight_window_pointer(g, px, py, true) {
+                    match self.ask_window(|| {
+                        super::windows::preflight_window_pointer(g, px, py, true, false)
+                    }) {
                         Ok((gx, gy)) => {
                             self.clear_refusal(wid);
                             self.pos = CGPoint { x: gx, y: gy };
                             self.mouse(kCGEventMouseMoved, 0);
                         }
                         Err(refusal) => {
-                            self.note_refusal(wid, &refusal);
+                            self.refuse_pointer(wid, &refusal);
                             return;
                         }
                     }
@@ -543,13 +600,24 @@ impl Injector {
             }
             InputEvent::Key { keysym, down } => {
                 // Always allow key-up so modifiers/keys never stay stuck.
+                let is_modifier = modifier(keysym).is_some();
+                if is_modifier {
+                    self.let_go.remove(&keysym);
+                }
+                if !down {
+                    self.swallowed.remove(&keysym);
+                } else if self.swallowed.contains(&keysym) {
+                    return;
+                }
                 if down {
                     if let Some(g) = geom.filter(|g| g.window.is_some()) {
                         let wid = g.window.unwrap();
-                        if let Some(detail) =
-                            is_blocked_single_window_shortcut(keysym, self.flags())
-                        {
-                            self.note_refusal(
+                        if !is_modifier && !self.let_go.is_empty() {
+                            return;
+                        }
+                        if let Some(detail) = self.blocked_shortcut(keysym) {
+                            self.swallowed.insert(keysym);
+                            self.emit_refusal(
                                 wid,
                                 &super::windows::InputRefusal::simple(
                                     "systemShortcutBlocked",
@@ -558,10 +626,14 @@ impl Injector {
                             );
                             return;
                         }
-                        match super::windows::preflight_window_keyboard(g, true) {
+                        match self.ask_window(|| super::windows::preflight_window_keyboard(g, true))
+                        {
                             Ok(()) => self.clear_refusal(wid),
                             Err(refusal) => {
                                 self.note_refusal(wid, &refusal);
+                                if is_modifier {
+                                    self.let_go.insert(keysym);
+                                }
                                 return;
                             }
                         }
@@ -572,23 +644,28 @@ impl Injector {
             InputEvent::Clipboard(content) => {
                 if let Some(g) = geom.filter(|g| g.window.is_some()) {
                     let wid = g.window.unwrap();
-                    match super::windows::preflight_window_keyboard(g, true) {
-                        Ok(()) => self.clear_refusal(wid),
-                        Err(refusal) => {
-                            self.note_refusal(wid, &refusal);
-                            return;
-                        }
+                    // Copying needs no focus, so nothing is raised for it.
+                    if let Err(refusal) = super::windows::check_window_open(wid) {
+                        self.emit_refusal(wid, &refusal);
+                        return;
                     }
                 }
                 if let Some(c) = &self.clipboard {
                     c.set_blocking(content);
                 }
             }
-            InputEvent::ReleaseAll | InputEvent::Shutdown => self.release_all(),
+            InputEvent::ReleaseAll | InputEvent::Shutdown => {
+                self.release_all();
+                self.swallowed.clear();
+                self.let_go.clear();
+            }
             InputEvent::DisplayBarrier(done) => {
                 self.last_px = None;
                 self.last_refusal = None;
                 self.release_all();
+                self.swallowed.clear();
+                self.let_go.clear();
+                self.silent_until = None;
                 let _ = done.send(());
             }
         }
@@ -722,6 +799,9 @@ pub fn spawn(
         pos: CGPoint::default(),
         last_px: None,
         last_refusal: None,
+        swallowed: HashSet::new(),
+        let_go: HashSet::new(),
+        silent_until: None,
         last_click: (Instant::now(), CGPoint::default(), 0),
         clicks: 1,
         scroll_acc: (0.0, 0.0),
@@ -732,21 +812,38 @@ pub fn spawn(
         .name("input".into())
         .spawn(move || {
             while let Ok(first) = rx.recv() {
+                // Whatever queued up meanwhile; moves collapse to the latest.
+                let mut waiting: VecDeque<InputEvent> = std::iter::once(first).collect();
+                waiting.extend(rx.try_iter());
+                // Moves and scrolls that nobody waits for any more must not hold up the release
+                // behind them: each can take the shared window's app a while to answer.
+                let is_release = |ev: &InputEvent| {
+                    matches!(
+                        ev,
+                        InputEvent::ReleaseAll
+                            | InputEvent::DisplayBarrier(_)
+                            | InputEvent::Shutdown
+                    )
+                };
+                let mut releases = waiting.iter().filter(|ev| is_release(ev)).count();
                 let mut pending_move: Option<(i32, i32)> = None;
-                let handle =
-                    |inj: &mut Injector, ev: InputEvent, pm: &mut Option<(i32, i32)>| match ev {
-                        InputEvent::Move { x, y } => *pm = Some((x, y)),
-                        other => {
-                            if let Some((x, y)) = pm.take() {
-                                inj.handle(InputEvent::Move { x, y });
-                            }
-                            inj.handle(other);
+                while let Some(ev) = waiting.pop_front() {
+                    match ev {
+                        InputEvent::Move { x, y } => {
+                            pending_move = Some((x, y));
+                            continue;
                         }
-                    };
-                handle(&mut inj, first, &mut pending_move);
-                // Coalesce whatever queued up meanwhile; moves collapse to the latest.
-                while let Ok(ev) = rx.try_recv() {
-                    handle(&mut inj, ev, &mut pending_move);
+                        InputEvent::Scroll { .. } | InputEvent::ScrollPx { .. } if releases > 0 => {
+                            continue
+                        }
+                        _ => {}
+                    }
+                    let release = is_release(&ev);
+                    if let Some((x, y)) = pending_move.take().filter(|_| !release) {
+                        inj.handle(InputEvent::Move { x, y });
+                    }
+                    releases -= release as usize;
+                    inj.handle(ev);
                 }
                 if let Some((x, y)) = pending_move {
                     inj.handle(InputEvent::Move { x, y });
@@ -776,6 +873,8 @@ mod tests {
         assert!(is_blocked_single_window_shortcut(0x7e, cmd).is_some()); // Cmd+~
         assert!(is_blocked_single_window_shortcut(0x68, cmd).is_some()); // Cmd+H
         assert!(is_blocked_single_window_shortcut(0x71, cmd).is_some()); // Cmd+Q
+        assert!(is_blocked_single_window_shortcut(0x6d, cmd).is_some()); // Cmd+M (minimize)
+        assert!(is_blocked_single_window_shortcut(0xffc8, 0).is_some()); // F11 (Show Desktop)
         assert!(is_blocked_single_window_shortcut(0x71, cmd | ctrl).is_some()); // Ctrl+Cmd+Q
         assert!(is_blocked_single_window_shortcut(0xff1b, cmd | opt).is_some()); // Opt+Cmd+Esc
         assert!(is_blocked_single_window_shortcut(0x20, ctrl).is_some()); // Ctrl+Space
@@ -827,6 +926,9 @@ mod tests {
             pos: CGPoint::default(),
             last_px: Some((10, 10)),
             last_refusal: None,
+            swallowed: HashSet::new(),
+            let_go: HashSet::new(),
+            silent_until: None,
             last_click: (Instant::now(), CGPoint::default(), 0),
             clicks: 1,
             scroll_acc: (0.0, 0.0),
@@ -849,6 +951,15 @@ mod tests {
             !inj.buttons[1],
             "held mouse buttons must be released on refusal"
         );
+        assert!(
+            inj.let_go.contains(&0xffe1),
+            "the person still holds Shift: other keys wait until it is let go"
+        );
+        inj.handle(InputEvent::Key {
+            keysym: 0xffe1,
+            down: false,
+        });
+        assert!(inj.let_go.is_empty());
     }
 
     #[test]
@@ -870,6 +981,9 @@ mod tests {
             pos: CGPoint::default(),
             last_px: None,
             last_refusal: None,
+            swallowed: HashSet::new(),
+            let_go: HashSet::new(),
+            silent_until: None,
             last_click: (Instant::now(), CGPoint::default(), 0),
             clicks: 1,
             scroll_acc: (0.0, 0.0),
@@ -943,6 +1057,9 @@ mod tests {
             pos: CGPoint::default(),
             last_px: None,
             last_refusal: None,
+            swallowed: HashSet::new(),
+            let_go: HashSet::new(),
+            silent_until: None,
             last_click: (Instant::now(), CGPoint::default(), 0),
             clicks: 1,
             scroll_acc: (0.0, 0.0),

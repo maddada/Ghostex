@@ -13,10 +13,10 @@
 
 use super::ffi::*;
 use crate::jitter::RtRing;
-use crate::mic::{Listeners, SinkControl, RATE, SUBFRAME};
+use crate::mic::{warn_rarely, Listeners, SinkControl, RATE, SUBFRAME};
 use std::ffi::c_void;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Visible input device UID exposed by `GhostexMicrophone.driver`.
 pub const GHOSTEX_MIC_UID: &str = "com.madda.ghostex.microphone";
@@ -372,7 +372,7 @@ fn run_hal_session(device_id: AudioDeviceID, ring: Arc<RtRing>, control: &SinkCo
         )
     };
     if create != 0 || proc_id.is_null() {
-        log::warn!("microphone: AudioDeviceCreateIOProcID failed ({create})");
+        warn_rarely(format!("AudioDeviceCreateIOProcID failed ({create})"));
         std::thread::sleep(Duration::from_millis(250));
         return;
     }
@@ -381,7 +381,7 @@ fn run_hal_session(device_id: AudioDeviceID, ring: Arc<RtRing>, control: &SinkCo
         unsafe {
             let _ = AudioDeviceDestroyIOProcID(device_id, proc_id);
         }
-        log::warn!("microphone: AudioDeviceStart failed ({start})");
+        warn_rarely(format!("AudioDeviceStart failed ({start})"));
         std::thread::sleep(Duration::from_millis(250));
         return;
     }
@@ -435,7 +435,7 @@ fn run_audio_queue_session(uid: &str, name: &str, ring: Arc<RtRing>, control: &S
         mReserved: 0,
     };
     let mut ctx = Box::new(AqCtx {
-        ring,
+        ring: ring.clone(),
         frame: vec![0; SUBFRAME],
     });
     unsafe {
@@ -450,7 +450,7 @@ fn run_audio_queue_session(uid: &str, name: &str, ring: Arc<RtRing>, control: &S
             &mut aq,
         );
         if st != 0 || aq.is_null() {
-            log::error!("microphone: AudioQueueNewOutput failed ({st})");
+            warn_rarely(format!("AudioQueueNewOutput failed ({st})"));
             std::thread::sleep(Duration::from_millis(250));
             return;
         }
@@ -463,7 +463,7 @@ fn run_audio_queue_session(uid: &str, name: &str, ring: Arc<RtRing>, control: &S
             std::mem::size_of::<CFStringRef>() as u32,
         );
         if st != 0 {
-            log::error!("microphone: cannot select output device \"{name}\" ({st})");
+            warn_rarely(format!("cannot select output device \"{name}\" ({st})"));
             AudioQueueDispose(aq, true);
             std::thread::sleep(Duration::from_millis(250));
             return;
@@ -477,14 +477,37 @@ fn run_audio_queue_session(uid: &str, name: &str, ring: Arc<RtRing>, control: &S
         }
         let st = AudioQueueStart(aq, std::ptr::null());
         if st != 0 {
-            log::error!("microphone: AudioQueueStart failed ({st})");
+            warn_rarely(format!("AudioQueueStart failed ({st})"));
             AudioQueueDispose(aq, true);
             std::thread::sleep(Duration::from_millis(250));
             return;
         }
         log::info!("microphone: AudioQueue streaming into fallback device \"{name}\"");
+        // The queue says nothing when Core Audio restarts or the device goes, so it is watched: the
+        // supervisor opens the right device again. The same once Ghostex Microphone was installed.
+        let mut handed = ring.handed();
+        let mut looked_at = Instant::now();
         while control.want_io() && control.sink_generation() == start_gen {
             std::thread::sleep(Duration::from_millis(25));
+            if looked_at.elapsed() < Duration::from_millis(500) {
+                continue;
+            }
+            looked_at = Instant::now();
+            let stands = std::mem::replace(&mut handed, ring.handed()) == ring.handed();
+            if stands || !translate_uid_to_device(uid).is_some_and(device_is_alive) {
+                warn_rarely(format!(
+                    "\"{name}\" takes no sound any more; opening it again"
+                ));
+                std::thread::sleep(Duration::from_millis(250));
+                break;
+            }
+            if control.preferred().is_none()
+                && translate_uid_to_device(GHOSTEX_MIC_SINK_UID)
+                    .is_some_and(|id| device_is_alive(id) && device_has_output_streams(id))
+            {
+                log::info!("microphone: Ghostex Microphone is there now");
+                break;
+            }
         }
         AudioQueueStop(aq, true);
         AudioQueueDispose(aq, true);

@@ -316,6 +316,15 @@ pub struct Client {
     pub needs_keyframe: AtomicBool,
     /// Has received a keyframe since (re)starting video.
     pub started: AtomicBool,
+    /// Answered nothing for 4 s with frames on their way. It gets no picture, and counts for nothing
+    /// the viewers share, until something comes from it ([`Client::heard`]).
+    ///
+    /// CDXC:RemoteScreen 2026-12-23 WHY: the socket of a phone that was killed or is in a tunnel can
+    /// stay open until its lease ends. Sent a new keyframe right after each stall, it held everybody
+    /// else's picture back for 4 s again and again.
+    pub stalled: AtomicBool,
+    /// A `/record` recorder inside the helper, not a viewer with a link of its own.
+    pub recorder: AtomicBool,
     /// Viewer announced hardware HEVC (`co,hevc,...`) decode support.
     pub supports_hevc: AtomicBool,
     /// Optional client-requested capture pixel cap (`px,<maxPixels>`), 0 = no cap.
@@ -404,9 +413,9 @@ impl ClientLinkCtl {
     /// it carries ([`Client::asks_link`]). Returns `(target_kbps, weak_link)`.
     ///
     /// CDXC:RemoteScreen 2026-12-23 WHY: being far away does not make a link slow. A round trip of
-    /// 120 ms or more used to, whatever the link carried: a viewer 130 ms away on 40 Mbit/s got 15
-    /// frames a second while things moved, one at 110 ms 60. What the link carries and its queues
-    /// find a slow one as soon there as nearby.
+    /// 120 ms or more used to, whatever the link carried: a viewer 130 ms away on 40 Mbit/s was
+    /// treated as slow while things moved, one at 110 ms was not. What the link carries and its
+    /// queues find a slow one as soon there as nearby.
     ///
     /// CDXC:RemoteScreen 2026-12-23 WHY: a link measured under the narrow line by a paced sample of
     /// half a second or more is narrow at once, whether the stream asks at that moment or not. A
@@ -658,6 +667,23 @@ pub struct RateEst {
 impl Client {
     pub fn send(&self, m: Out) {
         let _ = self.tx.send(m);
+    }
+
+    /// A viewer that gets the picture now, as opposed to a recording or a viewer that has stalled.
+    fn watches(&self) -> bool {
+        self.video.load(Ordering::Relaxed)
+            && !self.recorder.load(Ordering::Relaxed)
+            && !self.stalled.load(Ordering::Relaxed)
+    }
+
+    /// Something came from the viewer. Returns whether it had stalled: it then gets a whole picture
+    /// again, for which the caller wakes the capture thread.
+    pub fn heard(&self) -> bool {
+        let back = self.stalled.swap(false, Ordering::Relaxed);
+        if back {
+            self.needs_keyframe.store(true, Ordering::Relaxed);
+        }
+        back
     }
 
     /// Queues one sound frame, or drops it while the connection is too slow for the ones before it,
@@ -975,7 +1001,7 @@ impl Client {
         // same way, RFC 9002 §5.3).
         let decode = client_decode_ms
             .filter(|v| v.is_finite() && *v >= 0.0)
-            .map(|v| Duration::from_secs_f64(v / 1000.0))
+            .map(|v| Duration::from_secs_f64(v.min(3_600_000.0) / 1000.0))
             .unwrap_or_default()
             .min(now.saturating_duration_since(p.sent));
         let had_it = (now - decode).max(d.delivered_at);
@@ -1339,7 +1365,7 @@ pub struct Hub {
     /// When each part of the screen last changed (`/wait`).
     pub activity: crate::wait::Activity,
     /// When the stream last sent a big change (a quarter of the picture or more), the motion a
-    /// weak link's lower frame rate and bitrate show on.
+    /// weak link's lower bitrate shows on.
     pub big_motion_at: Mutex<Option<Instant>>,
 }
 
@@ -1399,6 +1425,8 @@ impl Hub {
             }),
             needs_keyframe: AtomicBool::new(true),
             started: AtomicBool::new(false),
+            stalled: AtomicBool::new(false),
+            recorder: AtomicBool::new(false),
             supports_hevc: AtomicBool::new(false),
             max_pixels: AtomicU64::new(0),
             delay: Mutex::new(DelayEst::new(Instant::now())),
@@ -1416,13 +1444,14 @@ impl Hub {
     ///
     /// Never lets a single slow viewer shrink the shared capture pipeline while another active
     /// viewer wants full resolution: lowers the shared cap only when every active video viewer
-    /// requested a cap (including the single-viewer case), using the largest cap among them.
+    /// requested a cap (including the single-viewer case), using the largest cap among them. A
+    /// recording takes the picture at any size.
     pub fn desired_client_max_pixels(&self) -> Option<u64> {
         let caps: Vec<u64> = self
             .clients
             .lock()
             .iter()
-            .filter(|c| c.video.load(Ordering::Relaxed))
+            .filter(|c| c.watches())
             .map(|c| c.max_pixels.load(Ordering::Relaxed))
             .collect();
         if !caps.is_empty() && caps.iter().all(|&px| px > 0) {
@@ -1435,6 +1464,12 @@ impl Hub {
     /// Applies `desired_client_max_pixels()` to the platform capturer and schedules a pipeline
     /// rebuild if the scale changed.
     pub fn sync_client_max_pixels(&self) {
+        // A new size ends a recording, so while only recordings are left the size stays.
+        if self.active_recorders.load(Ordering::Relaxed) > 0
+            && !self.clients.lock().iter().any(|c| c.watches())
+        {
+            return;
+        }
         let cap = self.desired_client_max_pixels();
         #[cfg(target_os = "macos")]
         let changed = crate::mac::set_max_pixels_cap(cap);
@@ -1458,7 +1493,7 @@ impl Hub {
         self.clients
             .lock()
             .iter()
-            .filter(|c| c.video.load(Ordering::Relaxed))
+            .filter(|c| c.video.load(Ordering::Relaxed) && !c.stalled.load(Ordering::Relaxed))
             .cloned()
             .collect()
     }
