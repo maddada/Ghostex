@@ -40,12 +40,8 @@ mod usage_flow;
 mod views;
 pub(crate) mod widgets;
 
-use super::super::fields::{
-    FieldStates, RowSpec, SettingsPage, SizedButtonSize, SizedButtonVariant,
-};
-use super::super::fields::{
-    settings_list_item, settings_section, settings_sized_button, toggle_field_with,
-};
+use super::super::fields::{FieldStates, SettingsPage, SizedButtonSize, SizedButtonVariant};
+use super::super::fields::{settings_list_item, settings_section, settings_sized_button};
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
@@ -796,83 +792,46 @@ impl AccountsTab {
         self.pane.clone().filter(exists)
     }
 
-    /// CDXC:Settings 2026-12-12 DECISION: the approved Privacy page shows this section directly below What Ghostex reads, superseding the 2026-11-27 power-user fold here.
-    /// It was named Screen sharing until 2026-12-14 (Q1563), then Screenshot privacy; since 2026-12-16 it is Broadcast privacy, as OrcDev grew Screenshot mode into Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
-    fn render_screen_sharing_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = self.store.read(cx).palette();
-        let (hide_switch, screenshot_mode, auto_on, values) = {
-            let store = self.store.read(cx);
-            (
-                store.bool("hideAccountEmails"),
-                store.bool("screenshotMode"),
-                store.bool("broadcastAutoOn"),
-                store.values(),
+    /// The quiet line on Privacy that opens the Broadcast Mode page, where Hide emails and Broadcast
+    /// mode moved (CDXC:ScreenshotMode 2026-12-23 in app/screenshot_mode.rs).
+    fn render_broadcast_mode_line(
+        &self,
+        p: &super::super::palette::SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        gpui_component::h_flex()
+            .w_full()
+            .flex_wrap()
+            .items_center()
+            .gap(gpui::px(6.0))
+            .px(gpui::px(2.0))
+            .child(
+                div()
+                    .text_size(gpui::px(13.0))
+                    .text_color(p.muted)
+                    .child(ghostex_i18n::tr(
+                        "Looking for Hide emails or Broadcast mode?",
+                    )),
             )
-        };
-        let rows: Vec<AnyElement> = vec![
-            toggle_field_with(
-                &p,
-                "hide-account-emails",
-                RowSpec::new("Hide emails")
-                    .hint(
-                        "Mask addresses but keep account names.",
-                    )
-                    .keyed(&values, "hideAccountEmails"),
-                hide_switch,
-                Some(super::super::fields::reset_key::<Self>("hideAccountEmails")),
-                |page: &mut Self, next, _window, cx| {
+            .child(settings_sized_button(
+                p,
+                "accounts-open-broadcast-mode",
+                "Open Broadcast Mode",
+                None,
+                Some("modals/settings/chevron-right.svg"),
+                SizedButtonVariant::Ghost,
+                SizedButtonSize::Sm,
+                false,
+                None,
+                |page: &mut Self, _window, cx| {
                     let store = page.store.clone();
                     store.update(cx, |store, cx| {
-                        store.update_setting("hideAccountEmails", json!(next), cx)
+                        store.set_active_tab(SettingsTabId::BroadcastMode, cx)
                     });
                 },
                 cx,
-            ),
-            // CDXC:ScreenshotMode 2026-12-16 DECISION in app/screenshot_mode.rs.
-            toggle_field_with(
-                &p,
-                "screenshot-mode",
-                RowSpec::new("Broadcast mode")
-                    .hint(
-                        "Hide emails, keys, IPs, hosts, account names and your home folder on screen, and cover web pages until you allow them. Syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show.",
-                    )
-                    .keyed(&values, "screenshotMode"),
-                screenshot_mode,
-                Some(super::super::fields::reset_key::<Self>("screenshotMode")),
-                |page: &mut Self, next, _window, cx| {
-                    let store = page.store.clone();
-                    store.update(cx, |store, cx| {
-                        store.update_setting(
-                            "screenshotMode",
-                            json!(next),
-                            cx,
-                        )
-                    });
-                },
-                cx,
-            ),
-            // CDXC:ScreenshotMode 2026-12-19 DECISION in app/screenshot_mode.rs.
-            toggle_field_with(
-                &p,
-                "broadcast-auto-on",
-                RowSpec::new("Turn on Broadcast mode automatically")
-                    .hint(
-                        "While Ghostex shares this computer's screen, or your phone records its screen. It turns off again when that stops.",
-                    )
-                    .keyed(&values, "broadcastAutoOn"),
-                auto_on,
-                Some(super::super::fields::reset_key::<Self>("broadcastAutoOn")),
-                |page: &mut Self, next, _window, cx| {
-                    let store = page.store.clone();
-                    store.update(cx, |store, cx| {
-                        store.update_setting("broadcastAutoOn", json!(next), cx)
-                    });
-                },
-                cx,
-            ),
-        ];
-        settings_section(&p, "Broadcast privacy", None, None, rows)
-            .map(IntoElement::into_any_element)
+            ))
+            .into_any_element()
     }
 
     /// `None` when it has no rows (accounts read, nothing to set up): an empty block only left a gap
@@ -994,8 +953,7 @@ impl Render for AccountsTab {
         // Search routes to a single tab too. Never attach consent controls to the chooser.
         let matches_accounts = should_show_section(&search.section("accounts"), None);
         let reads = should_show_section(&search.section(agent_reads::SECTION), None);
-        let sharing = should_show_section(&search.section("accounts-screen-sharing"), None);
-        if searching && !matches_accounts && !reads && !sharing {
+        if searching && !matches_accounts && !reads {
             {
                 let store = self.store.clone();
                 let matching: Vec<SettingsTabId> = rail_pages(self.store.read(cx))
@@ -1017,18 +975,12 @@ impl Render for AccountsTab {
         }
         if searching {
             let query = self.store.read(cx).search_query().to_lowercase();
-            self.view = if ((reads || sharing) && !matches_accounts)
+            self.view = if (reads && !matches_accounts)
                 || [
                     "privacy",
-                    "hide email",
-                    "hide account email",
-                    "screenshot",
                     "outside ghostex",
                     "what ghostex reads",
                     "sign-ins",
-                    "screenshot privacy",
-                    "broadcast",
-                    "stream",
                 ]
                 .iter()
                 .any(|word| query.contains(word))

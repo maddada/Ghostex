@@ -17,6 +17,19 @@ const INTERFACE_SCALE: &[&str] = &["interface scale"];
 const SIGN_INS: &[&str] = &["privacy", "tokens", "credentials", "keychain"];
 const OUTSIDE_CHATS: &[&str] = &["privacy", "history", "transcripts", "external sessions"];
 
+/// What people call Broadcast mode, its first name (Screenshot mode) included.
+const BROADCAST: &[&str] = &[
+    "privacy",
+    "broadcast privacy",
+    "screenshot mode",
+    "screen sharing",
+    "screen recording",
+    "live stream",
+    "streamer mode",
+    "streaming",
+    "obs",
+];
+
 /// Settings > Updates > Release notes on GitHub (CDXC:Updates 2026-12-04).
 const RELEASE_NOTES: &[&str] = &["changelog", "release notes", "releases", "what's new"];
 
@@ -30,6 +43,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "codeServerNewWindowsAsTabs"
         | "switchSourceView" => CODE_EDITOR,
         "agentSignIns" => SIGN_INS,
+        // The Broadcast Mode page (Accounts > Privacy > Broadcast privacy until 2026-12-23).
+        "screenshotMode" | "broadcastAutoOn" => BROADCAST,
+        "hideAccountEmails" => &[
+            "privacy",
+            "broadcast privacy",
+            "mask emails",
+            "email address",
+        ],
         // A query matches when one of these holds all its words ("move buttons", "buttons right").
         "closeButtonsOnRight" => &[
             "move the close buttons to the right side on mac",
