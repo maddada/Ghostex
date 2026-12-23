@@ -5646,7 +5646,10 @@ conversations stay on disk instead of being deleted after 30 days; a value you
 set yourself is left unchanged. Installing the Claude Code hooks also
 registers a Ghostex status line command, which still runs your
 own status line script so the terminal footer looks the same; it is what feeds
-the chat's status line and More details. Removing the hooks restores your own command. The Hermes Agent hooks
+the chat's status line and More details. Removing the hooks restores your own command. That command is only for
+Terminal-based chats (Native ones get the same details from Claude directly), so its switch, Read live status from Claude
+Code (Settings > Agents > Power User Flags), shows only while Claude is set to Terminal-based, you have a Terminal-based
+Claude chat, or you changed it. The Hermes Agent hooks
 cover every Hermes profile as well as the default one, so each bot's sessions
 report their status and fill their chat; a profile you add later gets them the
 next time Ghostex starts. Claude Code, Codex and OpenCode need no hooks:
@@ -12482,7 +12485,7 @@ app lifecycle, server requests, session links, extension panels and a few more) 
 warnings, errors, and crashes are always captured. Both rows are Power User Flags: they show
 on Experience > Advanced, or while one of them is changed; otherwise the page says how to see
 them. Use agent hooks (`useAgentHooks`) moved from this page to Settings > Agents > Power User
-Flags, under Read live status (see Agent Hooks).
+Flags (see Agent Hooks).
 Open the page with `ghostex settings open --tab debugging`.
 Settings that depend on a setting above them have an indented ↳ before their
 name. They appear when the parent setting enables them.
