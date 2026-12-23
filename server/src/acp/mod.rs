@@ -34,6 +34,7 @@ mod claude_ask_rules;
 pub(crate) mod claude_chrome;
 pub(crate) mod claude_config_dir;
 mod claude_flagged;
+pub(crate) mod claude_in_place_compaction;
 pub(crate) mod claude_prepared_compaction;
 mod claude_removal;
 pub mod claude_session_start_hook;

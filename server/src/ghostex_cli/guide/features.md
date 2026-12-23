@@ -3895,12 +3895,15 @@ kept for every project and chat on that computer (`compactBeforeSendingChoice`).
 the row is under Settings > Chat > Every agent. Settings: `compactBeforeSendingAbove`,
 `offerCompactBeforeSending`.
 Quick Compact (Settings > Extensions, on Staff picks and the Beta tab, on by default) makes
-compacting take seconds in Native Claude and Codex chats. For Claude, once a reply ends with the chat about two thirds
-of the way to the point where Claude compacts by itself, Ghostex has Claude write the summary on
-a copy of the chat while you keep working; when your next message would fill the chat (or you
-send `/compact`), the chat moves onto that summary in a few seconds, with everything since the
-copy kept word for word. If anything changed in between (another model, a rewind, a compaction
-already done, the session slept) the chat compacts the usual way. Each background summary counts
+compacting take seconds in Native Claude and Codex chats, also in the middle of a long job. For
+Claude, once the chat is about two thirds of the way to the point where Claude compacts by itself,
+Ghostex has Claude write the summary on a copy of the chat while the work goes on. When the chat
+fills up (or you send `/compact`), Claude moves onto that summary between two steps, with
+everything since the copy kept word for word, and goes on with the job; background commands,
+subagents and queued messages are not touched. If the chat fills up before the summary is ready, or
+anything changed in between (another model or effort, a rewind, the session slept) it compacts the
+usual way. This needs Claude Code 2.1.357 or newer; with an older one the chat moves between
+replies only, with a short restart of Claude, and a long job compacts the usual way. Each background summary counts
 toward your plan's usage, even one that is never needed; setting
 `"precomputeCompactionEnabled": false` in your own Claude settings turns it off. Codex chats use
 Codex's own version, which Codex still marks as in development: Codex writes the summary once the

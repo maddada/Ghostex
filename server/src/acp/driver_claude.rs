@@ -1363,7 +1363,7 @@ fn spawn_and_init_claude(
     let ClaudeLaunch {
         acp_envs,
         prog,
-        argv,
+        mut argv,
         prompt_suggestions,
         suggestions_on,
         explicit_approval_level,
@@ -1380,14 +1380,18 @@ fn spawn_and_init_claude(
         state,
     )?;
 
-    // Background shells and agents end with the Claude that ran them.
-    state
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .background
-        .running_tasks = 0;
+    let quick_compact_folder = {
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        let rewound = s.resume_session_at.is_some() || s.fresh_session_id.is_some();
+        // Background shells and agents end with the Claude that ran them.
+        s.background.starting(rewound);
+        background::add_plugin(&mut s.background, &prog, &mut argv)
+    };
 
     let mut command = Command::new(&prog);
+    if let Some(folder) = &quick_compact_folder {
+        command.env(super::claude_in_place_compaction::FOLDER_ENV, folder);
+    }
     // A resumed session's first request otherwise goes out before its MCP servers connect, and
     // Claude Code tells the agent they disconnected. A value the user or the command set wins.
     let resuming = resume_session_id.is_some_and(|id| !id.trim().is_empty());
@@ -1849,6 +1853,14 @@ fn spawn_and_init_claude(
                                 let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
                                 s.compacting = false;
                                 s.compacting_started_at = None;
+                                // A subagent's own compaction names the call that started it.
+                                if msg.get("parent_tool_use_id").is_none_or(Value::is_null) {
+                                    let used = s.usage_used_tokens;
+                                    background::report_compaction(
+                                        s.background.compacted(used),
+                                        &msg["compact_metadata"],
+                                    );
+                                }
                             } else if subtype == Some("background_tasks_changed") {
                                 let running = msg
                                     .get("tasks")

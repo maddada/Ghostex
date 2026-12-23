@@ -622,6 +622,10 @@ fn extract_claude_answers(source: &TranscriptSource) -> Vec<Record> {
                 acc.title = t;
             }
         }
+        // A message Claude wrote again after a compaction; the first one is counted already.
+        if field(v, "copyOf").is_some() {
+            return;
+        }
         let kind = string_field(v, "type").unwrap_or_default();
         let ts = timestamp_from_object(v);
         match kind {
