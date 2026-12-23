@@ -14,8 +14,8 @@
 //! Beside the three-valued `state` and the `counts` an older phone decodes, each row carries its board status
 //! (`status`, as the phone's `boardStatusOf` derives it) and the content the number of agents per board status
 //! (`statusCounts`, finished ones apart from waiting ones), further rows (`moreAgents`) and, where `moreCount` cannot
-//! say it, the number of sessions without a row (`hiddenCount`); an older phone ignores all four. A content that has no
-//! room for the statuses and their counts goes out without any of the four. `approval`, `page`,
+//! say it, the number of counted sessions without a row (`hiddenCount`); an older phone ignores all four. A content that
+//! has no room for the statuses and their counts goes out without any of the four. `approval`, `page`,
 //! `staleComputers` and `lastKnown` stay the phone's own: an approval's request and command text come only from the
 //! app's own approval data, the page from its pager, and the stale footer from the computers the phone itself reads.
 
@@ -123,7 +123,8 @@ pub(crate) struct Shown {
 }
 
 /// A working, waiting or recently finished agent; `shown` is None when it cannot have a row in `agents` (no start
-/// time, or identifiers outside the deep link's pattern). Without `more` either, it counts in "+N more".
+/// time, or identifiers outside the deep link's pattern). Without `more` either, it counts in "+N more", an idle one only
+/// for an older phone.
 #[derive(Clone, Debug)]
 pub(crate) struct Candidate {
     pub(crate) state: RowState,
@@ -858,6 +859,7 @@ pub(crate) fn render(
     let content = with_board_statuses(content, &shown, candidates);
 
     // The rows an older phone never gets. Their computers count only for themselves: its own rows stay as they were.
+    // An agent that only waits for its usage limit has none: the phone draws no idle row.
     let only_more: Vec<&Shown> = candidates
         .list
         .iter()
@@ -875,6 +877,7 @@ pub(crate) fn render(
     let mut rest: Vec<(&Shown, bool)> = shown
         .iter()
         .skip(in_agents)
+        .filter(|shown| shown.status != BoardStatus::Idle)
         .map(|shown| (*shown, several))
         .chain(only_more.iter().map(|shown| (*shown, several_with_more)))
         .collect();
@@ -904,15 +907,19 @@ fn fit(mut content: Value) -> Value {
     content
 }
 
-/// The fitted `content` with each row's `status`, the `statusCounts` and, with `extra` agents, the `hiddenCount`, or as
-/// it was when they do not fit. `moreCount` cannot count the extra agents: an older phone would show another number.
+/// The fitted `content` with each row's `status`, the `statusCounts` and, where `moreCount` counts other sessions than
+/// they do, the `hiddenCount`, or as it was when they do not fit. `moreCount` lacks the `extra` agents and has those that
+/// only wait for their usage limit, which are idle; it stays so, or an older phone would show another number.
 ///
 /// CDXC:Notifications 2026-12-22 WHY: They come only after `fit`, and only all together. Fitted with them, a large content would drop rows an older phone shows; with only some of them, a phone's header and rows would disagree.
 fn with_board_statuses(content: Value, shown: &[&Shown], candidates: &Candidates) -> Value {
     let mut full = content.clone();
+    let list = candidates.list.iter();
+    let mut idle_without_row = list.filter(|it| it.status == BoardStatus::Idle).count();
     let rows = full["agents"].as_array_mut().into_iter().flatten();
     for (row, shown) in rows.zip(shown) {
         row["status"] = json!(shown.status.wire());
+        idle_without_row -= usize::from(shown.status == BoardStatus::Idle);
     }
     full["statusCounts"] = BoardStatus::ALL
         .iter()
@@ -921,9 +928,9 @@ fn with_board_statuses(content: Value, shown: &[&Shown], candidates: &Candidates
         .map(|(status, count)| (status.to_string(), json!(count)))
         .collect::<Map<String, Value>>()
         .into();
-    if !candidates.extra.is_empty() {
+    if idle_without_row > 0 || !candidates.extra.is_empty() {
         let more = full["moreCount"].as_u64().unwrap_or(0) as usize;
-        full["hiddenCount"] = json!(more + candidates.extra.len());
+        full["hiddenCount"] = json!(more + candidates.extra.len() - idle_without_row);
     }
     if full.to_string().len() > CONTENT_BYTES_MAX {
         return content;
@@ -931,10 +938,10 @@ fn with_board_statuses(content: Value, shown: &[&Shown], candidates: &Candidates
     full
 }
 
-/// The `content` with the sessions that are not in `agents` in `moreAgents`, as many as the budget holds, each with its
-/// `status`. `rest` are their rows, the most urgent first. `moreCount` counts these sessions too: a phone that reads
-/// `moreAgents` takes them off, unless `hiddenCount` says how many have no row. A content without its statuses gets
-/// none, so that a phone's header and rows agree.
+/// The `content` with the counted sessions that are not in `agents` in `moreAgents`, as many as the budget holds, each
+/// with its `status`. `rest` are their rows, the most urgent first. `moreCount` counts these sessions too: a phone that
+/// reads `moreAgents` takes them off, unless `hiddenCount` says how many have no row. A content without its statuses
+/// gets none, so that a phone's header and rows agree.
 ///
 /// CDXC:Notifications 2026-12-22 WHY: They have a field of their own because an older phone draws every row in `agents` and has room for four. The most urgent come first: in the order of `agents` a new approval stands behind every older wait and would be the first one left out.
 fn with_more_rows(mut content: Value, rest: Vec<(BoardStatus, Value)>) -> Value {
