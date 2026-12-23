@@ -6153,5 +6153,14 @@
  "Previous month": "Poprzedni miesiąc",
  "Next month": "Następny miesiąc",
  "Time": "Godzina",
- "Snooze for": "Odłóż na"
+ "Snooze for": "Odłóż na",
+ "Unsend": "Cofnij wysłanie",
+ "Unsend for": "Cofnij wysłanie przez",
+ "Send now": "Wyślij teraz",
+ "Turn off Unsend": "Wyłącz Cofnij wysłanie",
+ "More actions": "Więcej działań",
+ "seconds": "s",
+ "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.": "Każda wysłana wiadomość czeka kilka sekund, zanim dostanie ją agent, więc możesz cofnąć wysłanie. Naciśnij Esc lub Ctrl+Z (Cmd+Z na Macu) albo strzałkę obok wiadomości, aby wróciła do pola czatu. Odpowiedzi na pytania agenta są wysyłane od razu. Telefon korzysta z tego samego ustawienia.",
+ "How many seconds a message waits before the agent gets it, from 1 to 60.": "Ile sekund wiadomość czeka, zanim dostanie ją agent, od 1 do 60.",
+ "Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too.": "Przywraca do pola czatu wiadomość, którą właśnie wysłano, dopóki czeka, a pole jest puste. Esc też to robi."
 }

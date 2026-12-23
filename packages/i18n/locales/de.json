@@ -6075,5 +6075,14 @@
  "Previous month": "Vorheriger Monat",
  "Next month": "Nächster Monat",
  "Time": "Uhrzeit",
- "Snooze for": "Zurückstellen für"
+ "Snooze for": "Zurückstellen für",
+ "Unsend": "Zurückholen",
+ "Unsend for": "Zurückholen für",
+ "Send now": "Jetzt senden",
+ "Turn off Unsend": "Zurückholen ausschalten",
+ "More actions": "Weitere Aktionen",
+ "seconds": "Sekunden",
+ "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.": "Jede gesendete Nachricht wartet ein paar Sekunden, bevor der Agent sie bekommt, damit du sie zurückholen kannst. Drücke Esc oder Strg+Z (Cmd+Z auf einem Mac) oder den Pfeil neben der Nachricht, um sie wieder ins Chatfeld zu holen. Antworten auf Fragen eines Agenten gehen sofort raus. Dein Smartphone übernimmt diesen Schalter.",
+ "How many seconds a message waits before the agent gets it, from 1 to 60.": "Wie viele Sekunden eine Nachricht wartet, bevor der Agent sie bekommt, von 1 bis 60.",
+ "Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too.": "Holt die gerade gesendete Nachricht zurück ins Chatfeld, solange sie noch wartet und das Feld leer ist. Esc macht das auch."
 }

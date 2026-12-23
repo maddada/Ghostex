@@ -2586,7 +2586,7 @@ Ghostex: Ghostex keeps one copy of it on this computer and shows its thumbnail.
 Press Enter while a pasted, dropped or attached picture is still being saved and
 the message is sent at once: it moves into the chat with a loading tile where the
 picture will be, and goes to the agent the moment the picture is in. When saving
-takes more than a moment, the message gets a spinner and the Back to composer
+takes more than a moment, the message gets a spinner and the Unsend
 arrow beside it; the arrow puts the text back in the
 chat box until the message leaves, and the picture lands there instead. If the
 picture can't be saved, the message comes back to the chat box and its error card
@@ -2896,13 +2896,26 @@ the ids).
 A long message you sent (more than 20 lines or 2,000 characters, such as a
 pasted log) shows its first lines with Show more under them; Show less folds it
 again. Copy still copies the whole message.
+Unsend: every message you send from a chat box waits 3 seconds before the agent gets
+it. It shows in the chat right away, with an arrow, a countdown and three dots beside it.
+Click the arrow (tap it on the phone), or press Esc or Ctrl+Z (Cmd+Z on a Mac), to get it
+back in the chat box with its pictures, files and tags, after anything you typed since. Ctrl+Z does this only while the chat box is empty, since it undoes typing
+otherwise. Click the countdown to send at once. Interrupt & Send waits too: the agent
+is stopped only when the wait is over, so unsending leaves it working. Messages keep
+their order, and a waiting message still goes if you close the window or quit. Answers
+to an agent's question, side chats, Send now, and messages from agents or the
+`ghostex` command go right away. To turn it off, choose Turn off Unsend under the three
+dots, or use Settings > Chat > Unsend (`chatUnsend`, on by default); type how long
+messages wait in Unsend for (`chatUnsendSeconds`, 3 by default, 1 to 60). Both sync
+across your computers and phone. The key is Unsend in Settings > Hotkeys
+(`unsendMessage`); Esc always works.
 Under your own messages and an agent's final reply, a quiet line shows the time
 (hover it for the full date; under your own messages it sits at the bubble's edge).
 Point at the message, its time or that line and a ⋯ button appears beside the
 time. Click ⋯ for the message's actions:
 Copy message, Reply (quotes the whole reply as a quote pill), Reply by
 Annotating, Save to Markdown and Read aloud for an agent's final reply; Copy message, Save prompt and Rewind to here for your own
-messages, plus Edit message, Back to composer and Delete message while one still
+messages, plus Edit message, Unsend and Delete message while one still
 waits for the agent.
 Message IDs: every message you write in a chat gets an ID that counts up in that
 chat (M1, M2, M3…), so you can point back to it instead of pasting it again. The ID
@@ -3777,7 +3790,7 @@ Ghostex waits for the agent to be ready. It appears once, with a spinner beside 
 bubble's bottom-left corner while it waits; you can retry or remove it if delivery fails.
 A message sent while the agent is still working shows a play button there instead:
 click it (tap it on the phone) to interrupt the agent so it takes that message right away. For Claude
-Code and Grok Build, Back to composer (the arrow left of the play button, also in the message's ⋯
+Code and Grok Build, Unsend (the arrow left of the play button, also in the message's ⋯
 menu and in the menu you get by holding the message on the phone) takes it out of the agent's queue
 and adds its text and pictures to your chat draft instead, unsent. Pressing Up in an empty chat box
 brings back the messages you sent earlier in this chat, newest first (Down goes forward again); it

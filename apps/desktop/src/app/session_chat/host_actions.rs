@@ -278,6 +278,18 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // "Turn off Unsend" in the three dots beside a waiting message (native_chat/unsend.rs).
+        if action == crate::app::native_chat::unsend::TURN_OFF_HOST_ACTION {
+            self.handle_gpui_app_modal_update_settings_patch_message(
+                &serde_json::json!({
+                    "patch": { "chatUnsend": false },
+                    "source": "chat:unsend",
+                    "type": "updateSettingsPatch",
+                }),
+                cx,
+            );
+            return;
+        }
         if action == "hideNewChatTips" {
             self.handle_gpui_app_modal_update_settings_patch_message(
                 &serde_json::json!({

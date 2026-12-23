@@ -6123,5 +6123,14 @@
  "Previous month": "Mês anterior",
  "Next month": "Próximo mês",
  "Time": "Hora",
- "Snooze for": "Adiar por"
+ "Snooze for": "Adiar por",
+ "Unsend": "Cancelar envio",
+ "Unsend for": "Cancelar envio por",
+ "Send now": "Enviar agora",
+ "Turn off Unsend": "Desativar Cancelar envio",
+ "More actions": "Mais ações",
+ "seconds": "segundos",
+ "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.": "Cada mensagem que você envia espera alguns segundos antes de chegar ao agente, para que você possa cancelar o envio. Pressione Esc ou Ctrl+Z (Cmd+Z no Mac), ou a seta ao lado da mensagem, para trazê-la de volta à caixa de chat. Respostas a perguntas do agente saem na hora. Seu celular segue esta opção.",
+ "How many seconds a message waits before the agent gets it, from 1 to 60.": "Quantos segundos uma mensagem espera antes de chegar ao agente, de 1 a 60.",
+ "Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too.": "Traz de volta à caixa de chat a mensagem que você acabou de enviar, enquanto ela ainda espera e a caixa está vazia. Esc também faz isso."
 }

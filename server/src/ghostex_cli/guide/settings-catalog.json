@@ -271,6 +271,33 @@
       "agentWritable": true
     },
     {
+      "key": "chatUnsend",
+      "title": "Unsend",
+      "subtitle": "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "chatUnsendSeconds",
+      "title": "Unsend for",
+      "subtitle": "How many seconds a message waits before the agent gets it, from 1 to 60.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "number",
+      "default": 3,
+      "min": 1,
+      "max": 60,
+      "step": 1,
+      "agentWritable": true
+    },
+    {
       "key": "chatQueueWhileWorking",
       "title": "Queue while working",
       "subtitle": "While the agent works, Send and your usual send shortcut save your message for its next turn. Choose Send now from the Send menu to send it right away.",
@@ -11297,6 +11324,7 @@
       "default": {
         "scrollChatToBottom": "ctrl+shift+down",
         "focusChatComposer": "",
+        "unsendMessage": "cmd+z",
         "replyAddToPrompt": "alt+enter",
         "replySend": "enter",
         "copyLastChatCodeBlock": "cmd+shift+;",
@@ -18277,6 +18305,13 @@
       "retiredDefaultKeys": [
         "shift+escape"
       ],
+      "noTerminalBinding": true
+    },
+    {
+      "id": "unsendMessage",
+      "title": "Unsend",
+      "description": "Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too.",
+      "defaultKey": "cmd+z",
       "noTerminalBinding": true
     },
     {

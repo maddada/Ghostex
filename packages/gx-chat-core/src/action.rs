@@ -208,6 +208,8 @@ action_kinds! {
     PauseQueue => "pauseQueue",
     RemoveQueue => "removeQueue",
     TakeBackQueued => "takeBackQueued",
+    Unsend => "unsend",
+    SendWaitingNow => "sendWaitingNow",
     // A new coordinator's first message card (composer/first_message.rs).
     FirstMessageStart => "firstMessageStart",
     FirstMessageEdit => "firstMessageEdit",

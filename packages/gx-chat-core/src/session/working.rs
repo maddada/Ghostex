@@ -128,6 +128,7 @@ pub fn merge_status(
 fn has_optimistic_send(state: &crate::state::ChatState) -> bool {
     state.pending.sends.iter().any(|entry| {
         entry.queued_prompt_id.is_none()
+            && !state.composer.unsend.holds_echo(&entry.id)
             && !super::sends::native_antigravity_follow_up(state, entry)
     })
 }

@@ -46,6 +46,11 @@ fn armable(state: &ChatState) -> bool {
         && !state.messages.list.is_empty()
 }
 
+/// Whether this Enter is a `/clear` that waits here, or says so again.
+pub fn would_arm(state: &ChatState, text: &str, image_paths: &[String], host_draws: bool) -> bool {
+    is_clear(text, image_paths) && (state.composer.clear_armed || (host_draws && armable(state)))
+}
+
 /// The box is empty and the message taken: the host stops waiting on it.
 fn taken(text: &str) -> Effect {
     Effect::HostAction {

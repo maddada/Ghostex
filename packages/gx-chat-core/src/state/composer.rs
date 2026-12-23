@@ -104,7 +104,7 @@ pub struct ComposerState {
     pub queue_mutation: Option<(u64, Option<String>)>,
     /// Edit on a queued row, between its removal and the text landing in the composer.
     pub queue_edit: Option<crate::composer::queue_edit::QueueEdit>,
-    /// Back to composer on a message the agent queued, until its text lands in the composer.
+    /// Unsend on a message the agent queued, until its text lands in the composer.
     pub queue_take_back: Option<crate::composer::queue_take_back::QueueTakeBack>,
     /// A new coordinator's first message card: Show all, and Start or Edit in flight.
     pub first_message: crate::composer::first_message::FirstMessageUi,
@@ -164,6 +164,8 @@ pub struct ComposerState {
     pub clear_armed: bool,
     /// The message that goes once the waiting `/clear` it set off is taken.
     pub clear_then: Option<ClearThen>,
+    /// The messages waiting out their Unsend (`composer/unsend.rs`).
+    pub unsend: crate::composer::unsend::UnsendState,
 }
 
 /// A message held until the `/clear` sent ahead of it is taken (`composer/clear_arm.rs`).
@@ -297,6 +299,9 @@ pub struct Submission {
     /// A Retry of a message that was not sent: it has no draft of its own, so finishing it tells
     /// the host nothing about the chat box.
     pub resend: bool,
+    /// It waited out its Unsend first, which already told the host the chat box is empty
+    /// (`composer/unsend.rs`).
+    pub unsend: Option<crate::composer::unsend::Ticket>,
 }
 
 /// A send waiting to go again after a failure time can fix.

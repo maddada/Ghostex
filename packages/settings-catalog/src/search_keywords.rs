@@ -164,6 +164,15 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "title command",
             "background command",
         ],
+        "chatUnsend" | "chatUnsendSeconds" => &[
+            "undo",
+            "undo send",
+            "take back",
+            "recall",
+            "cancel",
+            "delay",
+            "seconds",
+        ],
         "chatQueueWhileWorking" => &[
             "busy",
             "enter",

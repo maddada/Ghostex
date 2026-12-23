@@ -401,6 +401,7 @@ pub fn retry_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &st
         retry: None,
         slow: false,
         resend: true,
+        unsend: None,
     };
     let effects = crate::composer::send::start_or_wait(state, context, submission);
     state.core.publish_after(&effects);
@@ -554,8 +555,7 @@ pub fn rows_reading_as(items: &[TranscriptItem], key: &str) -> usize {
 }
 
 fn user_model_reads_as(model: &serde_json::Value, key: &str) -> bool {
-    crate::session::pending::user_model_content_key(model)
-        .is_some_and(|model_key| model_key == key)
+    crate::session::pending::user_model_content_key(model).is_some_and(|model_key| model_key == key)
 }
 
 /// The transcript row of the one message in a [`sent_row_state`], projected as every row is.

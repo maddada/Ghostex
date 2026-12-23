@@ -1,0 +1,268 @@
+//! Unsend in the chat: the arrow, the countdown and the three dots beside a message that still
+//! waits to leave, and the keys that take it back. The waiting itself is the chat core's
+//! (packages/gx-chat-core/src/composer/unsend.rs, with the user's words).
+//! SEE-ALSO: apps/mobile/app/src/chat/native/transcript/UnsendControls.tsx draws the same.
+
+use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use crate::app::helpers::ThrottledAnimationExt as _;
+use crate::app::native_chat::cursor::ChatCursor as _;
+use ghostex_gx_chat_core::composer::unsend as rules;
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder,
+    StatefulInteractiveElement as _, Styled as _, canvas, div, point, px, svg,
+};
+use serde_json::{Value, json};
+
+/// The three dots' menu item, handled by the app (session_chat/host_actions.rs, and the web
+/// build's chat_host.rs), which owns the settings.
+pub(crate) const TURN_OFF_HOST_ACTION: &str = "turnOffUnsend";
+const MENU_TRIGGER: &str = "chat-unsend-menu";
+const HOTKEY: &str = "unsendMessage";
+
+/// How long a message sent from this chat box waits, in ms; 0 while Unsend is off.
+pub(super) fn wait_ms() -> u64 {
+    rules::wait_from_settings(crate::shared_settings::shared_sidebar_settings_snapshot().object())
+}
+
+/// The countdown: a full circle that empties clockwise with the seconds left in it. It reads the
+/// clock where it paints, so a frame that comes late still draws the right time.
+fn countdown(due_ms: f64, wait_ms: f64, p: &ChatAppearance) -> AnyElement {
+    let s = p.scale;
+    let (track, color) = (p.border, p.muted);
+    let ring = move |left: f32| {
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let stroke = 1.5 * s;
+                let radius = (bounds.size.width.as_f32() - stroke) / 2.0;
+                let center = bounds.center();
+                let mut arc = |share: f32, color: gpui::Hsla| {
+                    // Two arcs at most: one arc cannot say a whole turn.
+                    let at = |turn: f32| {
+                        let angle = (turn - 0.25) * std::f32::consts::TAU;
+                        point(
+                            center.x + px(radius * angle.cos()),
+                            center.y + px(radius * angle.sin()),
+                        )
+                    };
+                    let mut path = PathBuilder::stroke(px(stroke));
+                    let from = 1.0 - share;
+                    path.move_to(at(from));
+                    let mut next = from;
+                    while next < 1.0 {
+                        next = (next + 0.45).min(1.0);
+                        path.arc_to(
+                            point(px(radius), px(radius)),
+                            px(0.0),
+                            false,
+                            true,
+                            at(next),
+                        );
+                    }
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, color);
+                    }
+                };
+                arc(1.0, track);
+                if left > 0.01 {
+                    arc(left, color);
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full()
+    };
+    let reduce_motion = crate::app::helpers::gpui_macos_reduce_motion_enabled();
+    div()
+        .relative()
+        .size(px(20.0 * s))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(11.0 * s))
+        .line_height(px(12.0 * s))
+        .with_throttled_animation(
+            "unsend-countdown",
+            std::time::Duration::from_secs(1),
+            move |element, _| {
+                let left = (due_ms - crate::app::gx_chat::now_millis() as f64).max(0.0);
+                let seconds = (left / 1_000.0).ceil().max(1.0);
+                let share = if reduce_motion {
+                    seconds * 1_000.0 / wait_ms.max(1.0)
+                } else {
+                    left / wait_ms.max(1.0)
+                };
+                element
+                    .child(ring(share.clamp(0.0, 1.0) as f32))
+                    .child(format!("{seconds:.0}"))
+            },
+        )
+        .into_any_element()
+}
+
+impl NativeChatView {
+    /// The waiting message `id` in the chat core's `unsending`.
+    fn unsending(&self, id: &str) -> Option<&Value> {
+        self.snapshot["unsending"]
+            .as_array()?
+            .iter()
+            .find(|waiting| waiting["id"] == id)
+    }
+
+    fn has_unsending(&self) -> bool {
+        self.snapshot["unsending"]
+            .as_array()
+            .is_some_and(|waiting| !waiting.is_empty())
+    }
+
+    /// Beside a message that waits out its Unsend: the arrow, the countdown (a click sends it
+    /// now) and the three dots. While its picture uploads, the caller's `spinner` stands in the
+    /// countdown's place. Answers how many 24px slots that is (`delivery_indicator`).
+    pub(super) fn unsend_indicator(
+        &self,
+        message: &Value,
+        spinner: impl FnOnce() -> Option<AnyElement>,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<(AnyElement, usize)> {
+        let id = text(message, "id");
+        let waiting = self.unsending(&id).filter(|_| !self.in_subagent)?;
+        let s = p.scale;
+        let button = |name: &str, label: &'static str| {
+            div()
+                .id(gpui::SharedString::from(format!("{name}:{id}")))
+                .group("native-chat-unsend")
+                .role(gpui::Role::Button)
+                .aria_label(ghostex_i18n::tr(label))
+                .tab_index(0)
+                .size(px(24.0 * s))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0 * s))
+                .text_color(p.muted)
+                .chat_cursor_pointer()
+                .hover(|style| style.bg(p.border.opacity(0.4)))
+        };
+        // The arrow stands out: there are only seconds to find it.
+        let icon = |path: &'static str, size: f32, color: gpui::Hsla| {
+            svg()
+                .path(path)
+                .size(px(size * s))
+                .text_color(color)
+                .group_hover("native-chat-unsend", |style| style.text_color(p.foreground))
+        };
+        let taken = id.clone();
+        let arrow = button("unsend", "Unsend")
+            .tooltip(|window, cx| {
+                crate::app::screenshot_mode::tooltip(unsend_tooltip()).build(window, cx)
+            })
+            .child(icon("titlebar/arrow-back-up.svg", 15.0, p.foreground))
+            .on_click(cx.listener(move |chat, _, _, cx| {
+                chat.invoke(json!({"type":"unsend","messageId":taken}), cx);
+            }));
+        let sent = id.clone();
+        let middle = if waiting["attaching"] == true {
+            spinner()
+        } else {
+            Some(
+                button("unsend-send-now", "Send now")
+                    .tooltip(|window, cx| {
+                        crate::app::screenshot_mode::tooltip(ghostex_i18n::tr("Send now"))
+                            .build(window, cx)
+                    })
+                    .child(countdown(
+                        waiting["dueMs"].as_f64().unwrap_or(0.0),
+                        waiting["waitMs"].as_f64().unwrap_or(0.0),
+                        p,
+                    ))
+                    .on_click(cx.listener(move |chat, _, _, cx| {
+                        chat.invoke(json!({"type":"sendWaitingNow","messageId":sent}), cx);
+                    }))
+                    .into_any_element(),
+            )
+        };
+        let slots = 2 + usize::from(middle.is_some());
+        let more = button("unsend-more", "More actions")
+            .child(icon("titlebar/dots.svg", 13.0, p.muted))
+            .on_click(
+                cx.listener(move |chat, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if chat.chat_menu_toggled_shut(MENU_TRIGGER, cx) {
+                        return;
+                    }
+                    let rows = vec![json!({
+                        "label": "Turn off Unsend",
+                        "iconPath": "titlebar/circle-off.svg",
+                        "command": {"type":"host","action":TURN_OFF_HOST_ACTION},
+                    })];
+                    let in_main = chat
+                        .open_main_window(cx)
+                        .is_none_or(|main| main == window.window_handle());
+                    if in_main {
+                        chat.show_chat_menu_at(rows, event.position(), 190.0, window, cx);
+                    } else {
+                        chat.show_chat_menu_in_window_at(rows, event.position(), 190.0, window, cx);
+                    }
+                }),
+            );
+        Some((
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.0 * s))
+                .child(arrow)
+                .children(middle)
+                .child(more)
+                .into_any_element(),
+            slots,
+        ))
+    }
+
+    /// Esc while a message waits: it comes back to the chat box and the agent keeps working, so
+    /// this comes before Esc's interrupt. False when nothing waits.
+    pub(super) fn unsend_on_escape(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.has_unsending() {
+            return false;
+        }
+        self.invoke(json!({"type":"unsend"}), cx);
+        true
+    }
+
+    /// The Unsend hotkey (Ctrl+Z, Cmd+Z on a Mac, unless changed in Settings > Hotkeys). It is the
+    /// text field's undo key, so it only counts while the chat box is empty; with words in it the
+    /// key undoes typing, as always.
+    pub(super) fn unsend_on_key(&mut self, key: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
+        if !self.has_unsending()
+            || !self.draft.is_empty()
+            || self.attachments_on_their_way()
+            || !hotkey(cx).is_some_and(|own| own.key == key.key && own.modifiers == key.modifiers)
+        {
+            return false;
+        }
+        self.unsend_on_escape(cx)
+    }
+}
+
+fn hotkey(cx: &gpui::App) -> Option<gpui::Keystroke> {
+    let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
+    let chord = crate::app::hotkeys::gpui_configured_hotkey_key_in(&snapshot, HOTKEY)?;
+    let platform = if super::keyboard::chat_mac_keys() {
+        ghostex_settings_catalog::Platform::MacOs
+    } else {
+        ghostex_settings_catalog::Platform::current()
+    };
+    let key = ghostex_settings_catalog::hotkey_keystroke(&chord, platform)?;
+    gpui::Keystroke::parse_with_os(&key, cx.platform_info().os).ok()
+}
+
+/// "Unsend  Esc", the key in the user's own keycaps.
+fn unsend_tooltip() -> String {
+    format!(
+        "{} ({})",
+        ghostex_i18n::tr("Unsend"),
+        super::keyboard::chat_chord_label("escape")
+    )
+}
