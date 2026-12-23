@@ -16124,6 +16124,28 @@
       "agentWritable": false
     },
     {
+      "key": "computerMesh",
+      "title": "Your mesh",
+      "subtitle": "Add a computer to your mesh once and it reaches all your others. Each one needs Tailscale.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "yourComputers",
+      "sectionTitle": "Your computers",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "computerMeshAgentAccess",
+      "title": "Agent access",
+      "subtitle": "While it is on for two computers in your mesh, their agents can read, message and start chats on each other.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "yourComputers",
+      "sectionTitle": "Your computers",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "computerName",
       "title": "Name",
       "subtitle": "The computer's name, set by the system; Ghostex, your phone and other computers show it, and it titles this row.",

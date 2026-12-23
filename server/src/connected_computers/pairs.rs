@@ -524,7 +524,7 @@ fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
                 .ip
                 .and_then(|s| s.parse::<IpAddr>().ok())
                 .filter(|ip| tailnet(*ip))
-                .context("Connect all three computers to Tailscale first.")?;
+                .context("Connect your computers to Tailscale first.")?;
             let listener = TcpListener::bind((ip, 0))
                 .map_err(|_| anyhow::anyhow!("Could not start the computer pair listener."))?;
             let address = listener

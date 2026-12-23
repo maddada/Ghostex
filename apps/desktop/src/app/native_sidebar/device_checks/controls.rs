@@ -4,8 +4,11 @@
 use super::*;
 use crate::app::model::GpuiAppModalKind;
 use crate::app::window::settings_modal::{
-    DevicesPage, GpuiSettingsModalWindow, SettingsOpenRequest, model::SettingsTabId,
-    palette::SettingsPalette, store::SettingsStore, tabs::remote::RemoteTab,
+    DevicesPage, GpuiSettingsModalWindow, SettingsOpenRequest,
+    model::SettingsTabId,
+    palette::SettingsPalette,
+    store::SettingsStore,
+    tabs::remote::{RemoteTab, YOUR_COMPUTERS},
 };
 use gpui::{AnimationExt as _, Entity};
 
@@ -217,6 +220,16 @@ impl GhostexGpuiApp {
         });
         let mut flash = None;
         match searched.as_deref() {
+            // The app draws this one itself, on the Overview.
+            Some([YOUR_COMPUTERS]) => {
+                let checks = &mut self.native_sidebar.checks;
+                if checks.search_flash.0 != Some(YOUR_COMPUTERS) {
+                    checks.search_flash.0 = Some(YOUR_COMPUTERS);
+                    checks.search_flash.1 += 1;
+                    checks.show_card = true;
+                }
+                return None;
+            }
             Some([only]) => {
                 crumb = None;
                 tab = Some(*only);
@@ -230,7 +243,6 @@ impl GhostexGpuiApp {
             Some(_) => self.native_sidebar.checks.search_flash.0 = None,
             None => self.native_sidebar.checks.search_flash.0 = None,
         }
-        let ink = titlebar_active_text_color();
         let compact = window.viewport_size().width < px(1150.);
         Some(
             v_flex()
@@ -250,26 +262,29 @@ impl GhostexGpuiApp {
                         .rounded(px(12.))
                         .bg(card_fill())
                         .child(view)
-                        .children(flash.map(|count| {
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .rounded(px(12.))
-                                .border_2()
-                                .border_color(ink.opacity(0.7))
-                                .bg(ink.opacity(0.06))
-                                .with_animation(
-                                    gpui::ElementId::Name(
-                                        format!("devices-search-flash-{count}").into(),
-                                    ),
-                                    gpui::Animation::new(std::time::Duration::from_millis(1100)),
-                                    |flash, delta| flash.opacity(1.0 - delta),
-                                )
-                        })),
+                        .children(flash.map(search_flash)),
                 )
                 .into_any_element(),
         )
     }
+}
+
+/// Flashes the card it covers once, so the eye finds what a search matched. Each `count` is a new
+/// flash.
+pub(super) fn search_flash(count: u64) -> impl IntoElement {
+    let ink = titlebar_active_text_color();
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(12.))
+        .border_2()
+        .border_color(ink.opacity(0.7))
+        .bg(ink.opacity(0.06))
+        .with_animation(
+            gpui::ElementId::Name(format!("devices-search-flash-{count}").into()),
+            gpui::Animation::new(std::time::Duration::from_millis(1100)),
+            |flash, delta| flash.opacity(1.0 - delta),
+        )
 }
 
 /// One card at the top of every Devices view: back, the title with the current

@@ -1010,6 +1010,10 @@ How to use this file:
 - **Send to the box** `projectCloudBoxSecrets` (Settings UI row without a settings key; use `ghostex settings open`): Tick the project's .env files and name the variables a Cloud Box gets at start. Their values are read from this computer each time and never saved in a snapshot.
 ## Devices (tab `remote`)
 
+### Your computers
+
+- **Your mesh** `computerMesh` (Settings UI row without a settings key; use `ghostex settings open`): Add a computer to your mesh once and it reaches all your others. Each one needs Tailscale.
+- **Agent access** `computerMeshAgentAccess` (Settings UI row without a settings key; use `ghostex settings open`): While it is on for two computers in your mesh, their agents can read, message and start chats on each other.
 ### The computer you're on
 
 - **Name** `computerName` (Settings UI row without a settings key; use `ghostex settings open`): The computer's name, set by the system; Ghostex, your phone and other computers show it, and it titles this row.
