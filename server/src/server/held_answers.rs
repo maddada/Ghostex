@@ -1,0 +1,265 @@
+//! Answers waiting out their Undo (`/api/holdSessionChatAnswer`): while a client offers Undo on an
+//! answer it has not sent yet, gxserver keeps a copy and sends it itself if the client goes away.
+//!
+//! CDXC:Coordinators 2026-12-23 DECISION:
+//! User, on the Catch up page, picked "Undo answers": the answer waits a few seconds before it goes
+//! out, so Undo can take it back. The client waits and then sends the answer as it always did,
+//! naming the hold (`heldAs`), which drops the copy; Undo cancels it. Only when neither comes (the
+//! app closed, the phone lost its connection) does the copy go out, a few seconds after the client
+//! would have sent it, so a closed app never swallows an answer. An older gxserver has no such
+//! endpoint and the client's own wait still works there.
+//!
+//! The copy is an ordinary request: it goes through the whole gate again (`handle_http_request_inner`)
+//! with the headers it came with, so a hold lets nobody do anything they could not do directly.
+//! SEE-ALSO: packages/gx-chat-core/src/extras/inbox_catch_up/held.rs (the client's side).
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+use axum::{
+    body::Body,
+    http::{header, HeaderMap, Method, Request, StatusCode, Uri},
+};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use tokio::sync::watch;
+
+use crate::protocol::{rpc_error, rpc_success_of};
+
+use super::request_once::{keep, rebuild, KeptAnswer};
+use super::{routed_json, AppState, RoutedResponse};
+
+pub(super) const HOLD_ANSWER_ENDPOINT: &str = "/api/holdSessionChatAnswer";
+/// The param of the client's own request that names the hold it replaces.
+pub(super) const HELD_AS_PARAM: &str = "heldAs";
+
+/// The calls an answer can be: nothing else is ever held.
+const HELD_METHODS: [&str; 6] = [
+    "answerSessionChatPrompt",
+    "coordinatorBoard",
+    "queueSessionChatPrompt",
+    "sendSessionChatMessage",
+    "updateSessionChatQueuedPrompt",
+    "withdrawVisualPage",
+];
+const MAX_WAIT: Duration = Duration::from_secs(30);
+/// How long a hold that was cancelled, or taken over, before it arrived stays refused.
+const DROPPED_FOR: Duration = Duration::from_secs(60);
+/// How long an answer the copy got is kept for the client's own late request.
+const KEPT_FOR: Duration = Duration::from_secs(10 * 60);
+const MAX_HELD: usize = 256;
+
+type Key = [u8; 32];
+
+enum Held {
+    /// Waiting; the task's own number, so a cancelled hold's task finds itself replaced.
+    Waiting(u64),
+    /// The copy is going out, or went out: its answer once there is one.
+    Sent {
+        answer: watch::Receiver<Option<Arc<KeptAnswer>>>,
+        at: Instant,
+    },
+    /// Dropped before the hold got here: calls travel on their own, so an Undo can overtake the
+    /// hold it is for, and the late hold must not send the answer after all.
+    Dropped(Instant),
+}
+
+fn holds() -> &'static Mutex<HashMap<Key, Held>> {
+    static HOLDS: OnceLock<Mutex<HashMap<Key, Held>>> = OnceLock::new();
+    HOLDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn locked() -> std::sync::MutexGuard<'static, HashMap<Key, Held>> {
+    let mut holds = holds()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    holds.retain(|_, held| match held {
+        Held::Waiting(_) => true,
+        Held::Sent { at, .. } => at.elapsed() < KEPT_FOR,
+        Held::Dropped(at) => at.elapsed() < DROPPED_FOR,
+    });
+    holds
+}
+
+/// A hold belongs to the credentials it came with: another caller's id never finds it.
+fn key(headers: &HeaderMap, id: &str) -> Option<Key> {
+    if id.is_empty() || id.len() > 200 {
+        return None;
+    }
+    let mut hasher = Sha256::new();
+    let own = headers
+        .get(header::AUTHORIZATION)
+        .map(|value| value.as_bytes())
+        .unwrap_or_default();
+    for part in [own, id.as_bytes()] {
+        hasher.update((part.len() as u64).to_le_bytes());
+        hasher.update(part);
+    }
+    Some(hasher.finalize().into())
+}
+
+/// `{op: "hold", holdId, forMs, method, body, then?}` keeps a copy of an answer; `{op: "cancel",
+/// holdId}` (Undo) drops it, and says `sent` when it was too late. `body` is the held call's own
+/// params; its session is the outer one, which the client's host stamps on every call. `then` is
+/// the message that follows a board answer, which the client itself sends only once the answer is
+/// recorded: it goes after the copy, unless gxserver already took the answer to a thread.
+pub(super) fn handle(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    request_id: String,
+    body_json: &Value,
+) -> RoutedResponse {
+    let refused = |message: &str| {
+        routed_json(
+            Some(HOLD_ANSWER_ENDPOINT.to_string()),
+            StatusCode::BAD_REQUEST,
+            rpc_error("badRequest", message, Some(request_id.clone())),
+        )
+    };
+    let params = &body_json["params"];
+    let text = |name: &str| params[name].as_str().unwrap_or_default();
+    let Some(key) = key(headers, text("holdId")) else {
+        return refused("holdSessionChatAnswer requires a holdId.");
+    };
+    let done = |result: Value| {
+        routed_json(
+            Some(HOLD_ANSWER_ENDPOINT.to_string()),
+            StatusCode::OK,
+            rpc_success_of(request_id.clone(), result),
+        )
+    };
+    if text("op") == "cancel" {
+        let mut holds = locked();
+        let sent = matches!(holds.get(&key), Some(Held::Sent { .. }));
+        if !sent {
+            holds.insert(key, Held::Dropped(Instant::now()));
+        }
+        return done(json!({ "cancelled": !sent, "sent": sent }));
+    }
+    let method = text("method");
+    let Some(mut inner) = params["body"].as_object().cloned() else {
+        return refused("holdSessionChatAnswer requires the answer's body.");
+    };
+    if text("op") != "hold" || !HELD_METHODS.contains(&method) {
+        return refused("holdSessionChatAnswer holds only an answer.");
+    }
+    let mut then = params["then"].as_object().cloned();
+    for body in std::iter::once(&mut inner).chain(then.as_mut()) {
+        for name in ["projectId", "sessionId"] {
+            body.insert(name.to_string(), params[name].clone());
+        }
+    }
+    let wait = Duration::from_millis(params["forMs"].as_u64().unwrap_or(0)).min(MAX_WAIT);
+    let Some(request) = request_for(headers, method, body_json, inner) else {
+        return refused("holdSessionChatAnswer could not keep this answer.");
+    };
+    let then =
+        then.and_then(|message| request_for(headers, "sendSessionChatMessage", body_json, message));
+    let number = {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    };
+    {
+        let mut holds = locked();
+        if holds.contains_key(&key) {
+            return done(json!({ "held": true }));
+        }
+        if holds.len() >= MAX_HELD {
+            return refused("Too many answers are waiting.");
+        }
+        holds.insert(key, Held::Waiting(number));
+    }
+    let state = state.clone();
+    let then_state = state.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(wait).await;
+        let sender = {
+            let mut holds = locked();
+            if !matches!(holds.get(&key), Some(Held::Waiting(waiting)) if *waiting == number) {
+                return;
+            }
+            let (sender, answer) = watch::channel(None);
+            holds.insert(
+                key,
+                Held::Sent {
+                    answer,
+                    at: Instant::now(),
+                },
+            );
+            sender
+        };
+        let response = match super::http_dispatch::handle_http_request_inner(state, request).await {
+            Ok(response) => response,
+            Err(never) => match never {},
+        };
+        let answer = keep(response).await;
+        // Before the answer is given to a late request of the client's own, so the message that
+        // client then sends is a repeat of this one (its `sendRequestId`).
+        if let Some((then, result)) = then.zip(answer.result()) {
+            if result["forwardedToThread"] != true {
+                let _ = super::http_dispatch::handle_http_request_inner(then_state, then).await;
+            }
+        }
+        let _ = sender.send(Some(Arc::new(answer)));
+    });
+    done(json!({ "held": true }))
+}
+
+/// The held call as the request the client would have sent, its credentials included.
+fn request_for(
+    headers: &HeaderMap,
+    method: &str,
+    body_json: &Value,
+    inner: Map<String, Value>,
+) -> Option<Request<Body>> {
+    let mut body = body_json.as_object().cloned()?;
+    body.insert("params".to_string(), Value::Object(inner));
+    let mut request = Request::new(Body::from(serde_json::to_vec(&body).ok()?));
+    *request.method_mut() = Method::POST;
+    *request.uri_mut() = format!("/api/{method}").parse::<Uri>().ok()?;
+    let mut headers = headers.clone();
+    // The body's length changed, and its answer is read here, never compressed for the caller.
+    for name in [
+        header::CONTENT_LENGTH,
+        header::TRANSFER_ENCODING,
+        header::ACCEPT_ENCODING,
+    ] {
+        headers.remove(name);
+    }
+    headers.remove(super::request_once::REQUEST_ONCE_HEADER);
+    *request.headers_mut() = headers;
+    Some(request)
+}
+
+/// The client's own request took over from its copy: takes `heldAs` out of its params, drops the
+/// waiting copy and answers `None`, so the request runs as usual. When the copy already went out
+/// (a slow link), its answer is this request's answer instead of a second send.
+pub(super) async fn claim(
+    headers: &HeaderMap,
+    endpoint_path: &str,
+    body_json: &mut Value,
+) -> Option<RoutedResponse> {
+    let id = body_json
+        .get_mut("params")?
+        .as_object_mut()?
+        .remove(HELD_AS_PARAM)?;
+    let key = key(headers, id.as_str()?)?;
+    let mut answer = {
+        let mut holds = locked();
+        match holds.get(&key) {
+            Some(Held::Sent { answer, .. }) => answer.clone(),
+            _ => {
+                holds.insert(key, Held::Dropped(Instant::now()));
+                return None;
+            }
+        }
+    };
+    let kept = answer.wait_for(Option::is_some).await.ok()?.clone()?;
+    Some(RoutedResponse {
+        endpoint_path: Some(endpoint_path.to_string()),
+        response: rebuild(&kept),
+    })
+}

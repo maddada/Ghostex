@@ -52,6 +52,10 @@ impl GhostexGpuiApp {
                 self.reclaim_gpui_root_for_native_chat_composer(window);
                 view.update(cx, |view, cx| view.focus_inbox_from_hotkey(window, cx))
             }
+            "openCatchUp" => {
+                self.reclaim_gpui_root_for_native_chat_composer(window);
+                view.update(cx, |view, cx| view.open_catch_up_from_hotkey(window, cx))
+            }
             "copyLastChatCodeBlock" => {
                 view.update(cx, |view, cx| view.copy_last_reply_from_hotkey(true, cx))
             }

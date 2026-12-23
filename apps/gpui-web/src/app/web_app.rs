@@ -298,6 +298,7 @@ impl GhostexGpuiApp {
             "focusSessionInbox" => {
                 view.update(cx, |view, cx| view.focus_inbox_from_hotkey(window, cx))
             }
+            "openCatchUp" => view.update(cx, |view, cx| view.open_catch_up_from_hotkey(window, cx)),
             "previousChatPrompt" => {
                 view.update(cx, |view, cx| view.step_prompt_from_hotkey(true, cx))
             }

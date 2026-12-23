@@ -83,7 +83,9 @@ pub fn settle(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         if let (Some(request_id), Some(request)) =
             (request_id, state.questions.answer_request.as_mut())
         {
-            request.request_id = request_id;
+            let went_as = std::mem::replace(&mut request.request_id, request_id);
+            let run = &mut state.extras.panels.inbox_catch_up;
+            run.follow(went_as, request_id);
             request.retry.in_flight = true;
             effects.push(Effect::SendRpc {
                 request_id,

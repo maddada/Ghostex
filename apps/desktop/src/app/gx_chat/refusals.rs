@@ -110,6 +110,7 @@ fn rpc_method_name(wire: &str) -> &'static str {
         ChatRpcMethod::SendSessionChatMessage => "sendSessionChatMessage",
         ChatRpcMethod::InterruptSessionChat => "interruptSessionChat",
         ChatRpcMethod::AnswerSessionChatPrompt => "answerSessionChatPrompt",
+        ChatRpcMethod::HoldSessionChatAnswer => "holdSessionChatAnswer",
         ChatRpcMethod::RewindSessionChat => "rewindSessionChat",
         ChatRpcMethod::SelectSessionChatModel => "selectSessionChatModel",
         ChatRpcMethod::QueueSessionChatPrompt => "queueSessionChatPrompt",

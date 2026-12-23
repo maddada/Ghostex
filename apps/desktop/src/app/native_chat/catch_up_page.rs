@@ -137,9 +137,9 @@ impl NativeChatView {
             let (base, fragment) = url.split_once('#').unwrap_or((url.as_str(), ""));
             let sep = if base.contains('?') { '&' } else { '?' };
             if fragment.is_empty() {
-                format!("{base}{sep}gx-surface=catch_up")
+                format!("{base}{sep}gx-surface=catch_up&gx-bar=1")
             } else {
-                format!("{base}{sep}gx-surface=catch_up#{fragment}")
+                format!("{base}{sep}gx-surface=catch_up&gx-bar=1#{fragment}")
             }
         }) else {
             self.hide_catch_up_page(cx);

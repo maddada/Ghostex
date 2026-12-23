@@ -550,11 +550,14 @@ pub(crate) fn verify_installed_windows_code_server_component(
     )
 }
 
-#[allow(dead_code)] // no caller: the code-server payload is validated by the runtime spawn path now
-pub(crate) fn code_server_payload_shell_validation_script() -> Result<String, String> {
+/// `linux_platform` is the archive's own: a payload carries ripgrep for that CPU only.
+#[allow(dead_code)] // called only by the Windows app (WSL)
+pub(crate) fn code_server_payload_shell_validation_script(
+    linux_platform: &str,
+) -> Result<String, String> {
     let contract = code_server_archive_contract()?;
     let (required_entries, executable_entries) =
-        code_server_archive_contract_entries(&contract, "linux-x64")?;
+        code_server_archive_contract_entries(&contract, linux_platform)?;
     let mut checks = Vec::new();
     for entry in &required_entries {
         checks.push(format!("test -s \"$code_server_root/{entry}\""));

@@ -16,6 +16,8 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
+use crate::acp::claude_in_place_compaction::is_compaction_row;
+
 /// How far towards the compaction point a chat must be before a summary is prepared beside it.
 pub(crate) const START_RATIO: f64 = 0.65;
 
@@ -120,7 +122,7 @@ fn is_chain_entry(entry: &Value) -> bool {
 fn is_compaction_entry(entry: &Value) -> bool {
     (str_field(entry, "type") == Some("system")
         && str_field(entry, "subtype") == Some("compact_boundary"))
-        || entry.get("isCompactSummary") == Some(&Value::Bool(true))
+        || is_compaction_row(entry)
 }
 
 fn content_blocks(entry: &Value) -> &[Value] {
@@ -185,8 +187,12 @@ pub(crate) fn parse_transcript(text: &str, live: bool) -> Option<Vec<Value>> {
 
 /// The active branch from its first row to the newest one, following `parentUuid`. Rows such as
 /// progress can sit between two chain rows; the walk passes through them without keeping them.
+/// Claude names the first writing of a call as the parent of a kept result it wrote again after a
+/// compaction (`copyOf`), which leads back into the compacted messages; the walk takes the call's
+/// own copy instead.
 fn active_chain(entries: &[Value]) -> Option<Vec<&Value>> {
     let mut by_uuid: HashMap<&str, &Value> = HashMap::new();
+    let mut copies: HashMap<&str, &str> = HashMap::new();
     let mut head: Option<&Value> = None;
     for entry in entries {
         let Some(uuid) = uuid_of(entry) else {
@@ -196,6 +202,9 @@ fn active_chain(entries: &[Value]) -> Option<Vec<&Value>> {
             continue;
         }
         by_uuid.insert(uuid, entry);
+        if let Some(original) = str_field(entry, "copyOf") {
+            copies.insert(original, uuid);
+        }
         if is_chain_entry(entry) {
             head = Some(entry);
         }
@@ -213,7 +222,12 @@ fn active_chain(entries: &[Value]) -> Option<Vec<&Value>> {
         }
         match entry.get("parentUuid") {
             None | Some(Value::Null) => break,
-            Some(Value::String(parent)) => current = Some(by_uuid.get(parent.as_str())?),
+            Some(Value::String(parent)) => {
+                let parent = str_field(entry, "copyOf")
+                    .and_then(|_| copies.get(parent.as_str()).copied())
+                    .unwrap_or(parent);
+                current = Some(by_uuid.get(parent)?);
+            }
             Some(_) => return None,
         }
     }
@@ -369,6 +383,9 @@ fn is_copy_title(entry: &Value) -> bool {
         && str_field(entry, "customTitle") == Some(COPY_TITLE)
 }
 
+/// How Claude tells a copy that the chat's background command or agent is not running in it.
+const LOST_TASK: &str = "<task-notification>";
+
 fn is_untouched_copy(entries: &[Value], after: &[Value]) -> bool {
     entries.iter().any(is_copy_title)
         && after.iter().all(|entry| {
@@ -392,13 +409,16 @@ fn is_untouched_copy(entries: &[Value], after: &[Value]) -> bool {
                             text.starts_with("<local-command")
                                 || text.starts_with("<command-name>/compact</command-name>")
                                 || text.starts_with("<command-message>")
+                                || text.starts_with(LOST_TASK)
                         })
                 }
                 // Claude in stream-json mode records the copy's own /compact as an enqueue with
-                // no text; any other queued text is someone else's message.
+                // no text, and the notice of a lost task with its text; any other queued text is
+                // someone else's message.
                 Some("queue-operation") => {
                     str_field(entry, "operation") != Some("enqueue")
-                        || matches!(str_field(entry, "content"), None | Some("/compact"))
+                        || str_field(entry, "content")
+                            .is_none_or(|text| text == "/compact" || text.starts_with(LOST_TASK))
                 }
                 _ => true,
             }

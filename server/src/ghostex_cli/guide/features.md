@@ -3895,12 +3895,15 @@ kept for every project and chat on that computer (`compactBeforeSendingChoice`).
 the row is under Settings > Chat > Every agent. Settings: `compactBeforeSendingAbove`,
 `offerCompactBeforeSending`.
 Quick Compact (Settings > Extensions, on Staff picks and the Beta tab, on by default) makes
-compacting take seconds in Native Claude and Codex chats. For Claude, once a reply ends with the chat about two thirds
-of the way to the point where Claude compacts by itself, Ghostex has Claude write the summary on
-a copy of the chat while you keep working; when your next message would fill the chat (or you
-send `/compact`), the chat moves onto that summary in a few seconds, with everything since the
-copy kept word for word. If anything changed in between (another model, a rewind, a compaction
-already done, the session slept) the chat compacts the usual way. Each background summary counts
+compacting take seconds in Native Claude and Codex chats, also in the middle of a long job. For
+Claude, once the chat is about two thirds of the way to the point where Claude compacts by itself,
+Ghostex has Claude write the summary on a copy of the chat while the work goes on. When the chat
+fills up (or you send `/compact`), Claude moves onto that summary between two steps, with
+everything since the copy kept word for word, and goes on with the job; background commands,
+subagents and queued messages are not touched. If the chat fills up before the summary is ready, or
+anything changed in between (another model or effort, a rewind, the session slept) it compacts the
+usual way. This needs Claude Code 2.1.357 or newer; with an older one the chat moves between
+replies only, with a short restart of Claude, and a long job compacts the usual way. Each background summary counts
 toward your plan's usage, even one that is never needed; setting
 `"precomputeCompactionEnabled": false` in your own Claude settings turns it off. Codex chats use
 Codex's own version, which Codex still marks as in development: Codex writes the summary once the
@@ -6220,34 +6223,45 @@ version of the Projects features in Cursor and Claude Code.
   send, the Inbox goes back to how it was. Once nothing is left to answer or read, the open Inbox
   says **All caught up** above Recent. **Catch up**,
   the **▶** button with a count in the Inbox bar (there whether the Inbox is
-  open or folded), goes through everything one at a time in one card of a
+  open or folded) or Ctrl+Option+U (Ctrl+Alt+Shift+U on Windows and Linux), goes
+  through everything one at a time in one card of a
   fixed size centered over the window (the whole screen on the phone). It follows
-  the Inbox order, starting with **Pings** and then **Finished**. On a wide screen
+  the Inbox order, starting with **Pings** and then **Finished**, and its top says
+  how many of each are left. Every item names the thread it came from and, under
+  **You asked for this**, the message of yours that led to it. On a wide screen
   the list beside the card highlights the current item. Click another item to jump
   to it, or expand **Done** to see what you handled. A status with a Live page
   shows the page itself, to read and scroll right there
   (on the phone, tap **Open page**); Cmd+F (Ctrl+F on Windows and Linux) finds text in
-  it. A bar at the card's bottom holds every action:
+  it, and the bar's Reply and Read stand in for the page's own. A bar at the
+  card's bottom holds every action:
   → or **Read** (swipe right on the phone) reads a status, ← or **Later** (swipe
-  left) keeps it in the Inbox, **Undo** (Z) takes back the last one, O opens
+  left) keeps it in the Inbox, **Snooze** (S) works on every item, finished ones
+  and approvals included, **Undo** (Z) takes back the last one, O opens
   the status's link (an issue, a pull request or a page), R replies, D shows or
   hides its details, and Enter (or **Pop out** in the card's **⋯** menu, top
   right) opens the page in its own window. Hovering a button shows its key.
-  Later, Read, Open Link, Reply, Details and Undo can be changed in Settings >
-  Hotkeys (the Catch up rows), and Snooze with the Inbox's Snooze row; Enter and
-  Escape stay fixed.
+  The double check beside **Finished** (**Mark all as read** on the phone) reads
+  every finished item at once, with Undo.
+  Opening Catch up, Later, Read, Open Link, Reply, Details, Undo and the number keys
+  can be changed in Settings > Hotkeys (the Catch up rows), and Snooze with the
+  Inbox's Snooze row; Enter and Escape stay fixed.
   With the Inbox focused (Cmd+Shift+I, Ctrl+Shift+I on Windows and Linux), R
   replies to the highlighted item, O opens its link and → marks it seen, next
   to ↑ ↓, Enter and S. If you jump ahead to Finished with pings still waiting,
   the last status leads to **Go to the pings** or **Stop here**. Every ask shows
   inside the same card: a Live page to answer there, any other ask with its
-  description and its answer buttons in the bar, then **Reply** (as the Inbox
-  row's reply arrow, Reply in the chat included), plus **Later**, **Snooze** (1
-  hour, 1 day, Indefinite or Custom…, or S) and **Not needed**; answering it moves on to the next. Escape,
+  description and its answers right above the bar, a thread's approval with
+  what it wants to run and **Allow** and **Deny**. Keys 1 to 4 pick an answer by its
+  number. The bar has **Reply** (as the Inbox row's reply arrow, Reply in the chat
+  included), **Later**, **Snooze** (1 hour, 1 day, Indefinite or Custom…) and
+  **Dismiss**. Answering moves on to the next, and the answer goes out after
+  five seconds, or as soon as you answer the next one, so **Undo** can take it
+  back until then (it goes out even if you close Ghostex meanwhile; an answer sent with a Live page's own button goes at once). Escape,
   the **×** or a click outside the card closes Catch up; it stays open while you
   are in another app, and with the **pin** (top right) on, a click outside the
   card leaves it open too. **All caught up** lists what
-  you kept for later and closes itself after two seconds. Under Statuses,
+  you kept for later and closes itself after a few seconds. Under Statuses,
   **In progress** with its count lists the work running now and the Live pages you
   asked for that are not ready yet (a Live page carries a **Page** tag): click it (tap it on the phone) for each one's title, its latest
   progress and how far along it is (Almost ready once its thread handed it in,

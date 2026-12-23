@@ -190,8 +190,8 @@ pub struct PanelsState {
     pub board_answer_calls: std::collections::BTreeMap<u64, serde_json::Value>,
     /// Board answer calls gxserver never answered, waiting to go again: the card's key, the
     /// answer, the message, whether it is a Reply, whether it is the message (else the record),
-    /// and the call's parameters.
-    pub board_answer_waiting: Vec<(String, String, String, bool, bool, serde_json::Value)>,
+    /// the call's parameters, and the RPC id it went under.
+    pub board_answer_waiting: Vec<(String, String, String, bool, bool, serde_json::Value, u64)>,
     /// Each page's questions answered in the reader's draft and asked, `(answered, total)`, by page
     /// id, as its gxserver last said (`extras::work_cards::load_page_counts`).
     pub page_question_counts: std::collections::BTreeMap<String, (u64, u64)>,

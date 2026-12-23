@@ -182,7 +182,7 @@ jobs:
         if: ${{ steps.probe.outputs.action == 'build' }}
         shell: pwsh
         run: tooling/release-gpui/prepare-windows-editor-tools.ps1 -Arch '${{ inputs.arch }}'
-      # code-server 4.146.0 and VS Code 1.146.0 build with pnpm only (packageManager in
+      # code-server and VS Code build with pnpm only (packageManager in
       # .dependencies/code-server/package.json; the Ghostex root names bun). pnpm comes
       # first so setup-node can cache its store.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -204,7 +204,6 @@ jobs:
             .dependencies/code-server/lib/vscode/pnpm-lock.yaml
             .dependencies/code-server/lib/vscode/build/pnpm-lock.yaml
             .dependencies/code-server/lib/vscode/remote/pnpm-lock.yaml
-            .dependencies/code-server/lib/vscode/extensions/pnpm-lock.yaml
       - name: Build and package the native Windows editor component
         if: ${{ steps.probe.outputs.action == 'build' }}
         shell: pwsh

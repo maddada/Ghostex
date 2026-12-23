@@ -659,9 +659,9 @@ dependencies = [
 
 [[package]]
 name = "convex"
-version = "0.10.4"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ca2fbc7cfc35747ade0731b173cf72c70c7f72c4578440f9a77c871adaa1e2f"
+checksum = "e9f7ac96899f7f804c0630d498cdde16e6c5be74c7df936af2d57ceaf6974303"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -683,19 +683,19 @@ dependencies = [
 
 [[package]]
 name = "convex_sync_types"
-version = "0.10.4"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cba8235188b091cc50205a436bf6505cb386be208263fecdb4b62bd2b3c90a0a"
+checksum = "8547a0c1d9e4cb1c461f4e6d4ffd6e2a9c6dbad3a413e805fffab838c772e715"
 dependencies = [
  "anyhow",
  "base64 0.13.1",
- "bytes",
  "derive_more",
  "headers",
  "rand 0.9.5",
  "serde",
  "serde_json",
  "strum",
+ "thiserror 2.0.21",
  "uuid",
 ]
 
@@ -3852,18 +3852,18 @@ dependencies = [
 
 [[package]]
 name = "strum"
-version = "0.27.2"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af23d6f6c1a224baef9d3f61e287d2761385a5b88fdab4eb4c6f11aeb54c4bcf"
+checksum = "9628de9b8791db39ceda2b119bbe13134770b56c138ec1d3af810d045c04f9bd"
 dependencies = [
  "strum_macros",
 ]
 
 [[package]]
 name = "strum_macros"
-version = "0.27.2"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7695ce3845ea4b33927c055a39dc438a45b059f7c1b3d91d38d10355fb8cbca7"
+checksum = "ab85eea0270ee17587ed4156089e10b9e6880ee688791d45a905f5b1ca36f664"
 dependencies = [
  "heck",
  "proc-macro2",
