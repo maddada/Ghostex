@@ -65,6 +65,7 @@ pub(super) fn project_menu(project: &InboxProject) -> Vec<Value> {
         "label": "Mute project",
         "icon": "volume-off",
         "detail": "Stays out of the Inbox and its count",
+        "callout": true,
         "command": {
             "type": "inboxMenu",
             "op": "mute",
