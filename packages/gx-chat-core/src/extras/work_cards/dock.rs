@@ -635,8 +635,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // The approval the agent waits on, and the one just answered, lead (`dock_approvals`).
     let rows: Vec<Value> = crate::extras::dock_approvals::rows(state)
         .into_iter()
-        .chain(needs.into_iter().map(|(_, _, row)| row))
-        .chain(later.into_iter().map(|(_, row)| row))
+        .chain(needs.into_iter().map(|(_, at, row)| since(row, at, now_ms)))
+        .chain(later.into_iter().map(|(at, row)| since(row, at, now_ms)))
         .collect();
     // Rows with no Snooze of their own that Catch up put off (`row_snooze`).
     let mut rows = crate::extras::row_snooze::split(state, rows, &mut snoozed_rows, now_ms);
@@ -1322,4 +1322,13 @@ pub fn question_actions(state: &ChatState, context: &ChatContext, id: &str) -> V
                 "showInChat": row["showInChat"],
             })
         })
+}
+
+/// `row` with when it began to wait (`since`, epoch ms) for the Inbox of every project, which words
+/// ages itself; one whose time is not known has none.
+fn since(mut row: Value, at: i64, now_ms: i64) -> Value {
+    if at > 0 && at < now_ms {
+        row["since"] = json!(at);
+    }
+    row
 }

@@ -35,6 +35,10 @@ impl ThreadSessions {
         }
     }
 
+    pub fn is_coordinator(&self, key: &SessionKey) -> bool {
+        self.coordinators.contains(key)
+    }
+
     /// True when `session` (a session row or a search row) is a coordinator's thread.
     pub fn contains(&self, session: &Value) -> bool {
         let text = |key: &str| {

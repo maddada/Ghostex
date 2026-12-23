@@ -965,6 +965,32 @@ are saved per computer. The web app shows the rail with the items a browser can
 open (no Settings gear and no Theme row, since a browser page has neither
 window); pinning, dragging and choosing which icons stay in view are on the computer only.
 
+### The Inbox of every project
+
+**Inbox**, right under **New session** in the sidebar (at the top of the sessions list on the phone),
+shows what waits for you in every chat of every project, on all your connected computers. The pink
+number counts only pings: questions, approvals, to-dos and Live pages that need an answer. Finished
+work never adds to it.
+
+Click it for the whole list, grouped by project in the sidebar's order: a project's pings first,
+then its finished work under **N finished**. Answer right there: **Done**, **Allow** or **Deny** (with
+the command it allows), **Choices** for a question, **Read** for finished work. For five seconds
+**Undo** takes an answer back; it goes out even if you close Ghostex meanwhile. Click an item's title
+to open it in its chat. On the phone, tap an item to open it, or hold it for its answers. A
+coordinator's threads aren't listed on their own: what they need is in their coordinator's Inbox.
+
+- **Catch up on every project**: the play button on the Inbox row, or **Catch up** at the top of the
+  list. It opens each chat in turn and goes through its pings, then its finished work, one card at a
+  time. Between two projects a card names the next one: **Go on**, or **Stop here** to leave the rest
+  in the Inbox. Muted and unticked projects are left out. At the end you are back in the Inbox.
+- **Mute a project**: its **⋯** (or a right-click; hold it on the phone) and **Mute project**. It leaves
+  the list and the number until you press **Unmute** under **Muted projects** at the list's end.
+- **Show only some projects**: **All projects** at the top right, then untick the others. Ghostex
+  remembers it. Both choices are kept by the computer the project is on, so your other devices follow.
+- What you snoozed is under **Snoozed** at the list's end, with **Bring back**.
+- A computer that is offline is named at the top; what waits there comes back when it does. The web
+  app lists only the computer it was opened from. A computer needs a Ghostex that has the Inbox.
+
 ### Project and Unified sidebars
 
 There are two sidebars, picked in Settings > Sidebar > Sidebar
@@ -3470,7 +3496,8 @@ in every chat that shows it, so it no longer keeps that chat's Needs you or
 holds up clearing its conversation. A page with
 questions shows "N of M answered" in its send bar: at the top on a computer, across
 from the window's round buttons (at the end of a long page, Submit is also right there
-under the last answer), and flat on the bottom edge on a phone (it
+under the last answer), and flat on the bottom edge on a phone, right above the
+keyboard while you type, so one tap on Submit sends (it
 reads "N suggested" until you change something, then "1 answered · 21 suggested",
 counting only the cards you touched yourself, and turns green once you have
 answered every question), along with **Ask for changes** beside Skip all and Submit.
@@ -9156,21 +9183,18 @@ agents, a connection from either side is enough.
   list row, or hold for the same menu. The choice is remembered, but the outer
   display and other phones use the list.
 
-  **Waiting for you** above the Sessions list on the phone brings waiting
-  sessions to the top, longest wait first, within the list's filter and search,
-  on every phone and in every pose of the iPhone Duo. In the Project sidebar it
-  covers the selected computer, in the Unified sidebar every computer. Its cards
-  stand in one row, as many side by side as fit: two on the open Duo, laid flat
-  or half folded (as a book, one on each side of the fold), and on most phones
-  turned sideways, one with the edge of the next on the folded Duo and other
-  phones held upright; swipe sideways for more. Tap a card's heading to open its
-  session, or answer an approval or a single-choice question on the card. **Open
-  Question** takes questions needing several choices, several answers or written
-  text into the session; an approval without an answer card says to answer in
-  the session. Other waiting cards show the last screen lines and **Short
-  replies**: a tap sends the reply to that session immediately. Edit their text
-  and order in **Settings > Short Replies**. When nothing waits, "Nothing is
-  waiting for you" stays on top.
+  **Waiting for you** on the phone is a card above the Sessions screen's bottom
+  bar that holds the sessions waiting for you, longest wait first, on every
+  phone and in every pose of the iPhone Duo. It covers every computer the list
+  shows, within its filter. With several waiting, swipe the card left or right
+  for the next one ("2 of 4"); swipe it down to tuck it into one line, and tap
+  that line to open it again. Tap the card's heading to open its session, or
+  answer an approval or a single-choice question right on the card. **Open Live
+  page** opens the page a session waits on right there, full screen, and closing
+  it brings you back to the list. **Open Question** takes questions
+  needing several choices, several answers or written text into the session,
+  and **Open Chat** opens a session that needs a written reply. Nothing shows
+  when nothing waits.
 
   The project's **Actions…** menu on the phone lists **Project Actions**, then
   that computer's **Global Actions**, when available; a project with only

@@ -19,6 +19,8 @@ impl GhostexGpuiApp {
     pub(crate) fn web_toggle_media_gen(&mut self, cx: &mut Context<Self>) {
         self.media_gen_open = !self.media_gen_open;
         if self.media_gen_open {
+            self.inbox_open = false;
+            self.inbox_takeover = None;
             self.storage_open = false;
             self.storage_takeover = None;
         } else {
