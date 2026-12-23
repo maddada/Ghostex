@@ -3530,7 +3530,7 @@ Recommended answers start picked, and one press of that button sends them as the
 they are never sent until you press it.
 On a Live page with five or more questions every card also has **Send this one**: it sends
 only that card, so the agent can start on it while you go through the rest. For five
-seconds you can press **Undo**; then the card folds to one line that says Sent, then
+seconds you can press **Unsend**; then the card folds to one line that says Sent, then
 Working with a link to the thread that does it, then Finished with a link to the result.
 **Change** on that line opens the card again and tells the agent what is different. Cards
 whose answers belong together go together (**Send both**). Submit then sends only the

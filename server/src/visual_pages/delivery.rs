@@ -32,7 +32,7 @@ pub(super) struct Delivery {
     pub notice_raised: bool,
     #[serde(default)]
     ping: Option<DeliveryPing>,
-    /// Waits for `next_at` so the reader can still press Undo (cards.rs); an older gxserver
+    /// Waits for `next_at` so the reader can still press Unsend (cards.rs); an older gxserver
     /// ignores this and sends the message at the same moment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
@@ -182,7 +182,7 @@ async fn run(state: Arc<AppState>, guard: Active) {
             continue;
         }
         if job.held {
-            end_undo_window(&state, &id, &key).await;
+            end_unsend_window(&state, &id, &key).await;
             continue;
         }
         let started = Instant::now();
@@ -234,9 +234,9 @@ async fn run(state: Arc<AppState>, guard: Active) {
     }
 }
 
-/// The Undo window of cards sent on their own is over: they go out on the next pass, and the page
+/// The Unsend window of cards sent on their own is over: they go out on the next pass, and the page
 /// counts as answered when they were its last ones.
-async fn end_undo_window(state: &Arc<AppState>, id: &str, key: &str) {
+async fn end_unsend_window(state: &Arc<AppState>, id: &str, key: &str) {
     let (worker, page_id, batch) = (state.clone(), id.to_string(), key.to_string());
     let claimed =
         tokio::task::spawn_blocking(move || super::cards::claim(&worker, &page_id, &batch)).await;

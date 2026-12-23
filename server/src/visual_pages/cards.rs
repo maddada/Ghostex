@@ -4,7 +4,7 @@
 //! What was sent is kept on the page's record under `sentCards`, by question key; the page itself
 //! stays unanswered (`answeredAt` is not set) until Submit, or until its last card went out. The
 //! message waits in the page's ordinary answer jobs (delivery.rs) under `card-<uuid>`, held for the
-//! Undo window; cards sent while one is held join it and go as one message.
+//! Unsend window; cards sent while one is held join it and go as one message.
 //!
 //! CDXC:LivePages 2026-12-23 DECISION:
 //! User picks on the proposal page (W874, ca1453d3):
@@ -13,10 +13,13 @@
 //!   worth it", so pages with 5 or more questions ([`MIN_QUESTIONS`]).
 //! - Q2374 "The agent that made the page" starts a worker when a note asks for one; there is no
 //!   "Start a worker" button.
-//! - Shown on that page and agreed with it: 5 seconds of Undo on a single card (cards sent within
+//! - Shown on that page and agreed with it: 5 seconds of Unsend on a single card (cards sent within
 //!   them go together) while Submit still goes out at once, Submit sends only what was not sent
 //!   yet, the first press counts across devices, Change tells the agent what is different, no
 //!   second confirmation, and the Inbox keeps one row for the page.
+//! - User, on taking a sent message back: "call the undo send feature "unsend" so you can unsend a
+//!   message please everywhere 1 name. "unsend"". A sent card's button says Unsend for the same
+//!   reason, never Undo (gx-chat-core composer/unsend.rs is the chat's).
 //!
 //! CDXC:LivePages 2026-12-23 WHY:
 //! The message has a tag of its own, never `<ghostex-page-answers>`: every app and gxserver up to
@@ -60,8 +63,8 @@ pub(crate) const REPORT_VISUAL_PAGE_CARD_ENDPOINT: &str = "/api/reportVisualPage
 /// The fewest questions a page asks for its cards to get "Send this one" (kit/send_one.js has the
 /// same number).
 pub(super) const MIN_QUESTIONS: usize = 5;
-/// How long a card waits for Undo before it goes to the agent.
-const UNDO_WINDOW_MS: i64 = 5_000;
+/// How long a card waits for Unsend before it goes to the agent.
+const UNSEND_WINDOW_MS: i64 = 5_000;
 /// How often one card can be changed after it was sent: a page's script reaches this route without
 /// a token, so it must not be able to type to the agent without end.
 const MAX_CHANGES: u32 = 20;
@@ -80,7 +83,7 @@ pub(super) struct SentCard {
     at_ms: i64,
     /// The job that carries it (`answerDeliveries`).
     batch: String,
-    /// What the agent already has, while a change to it can still be undone.
+    /// What the agent already has, while a change to it can still be unsent.
     #[serde(skip_serializing_if = "Option::is_none")]
     before: Option<Box<SentCard>>,
     #[serde(skip_serializing_if = "is_zero")]
@@ -373,7 +376,7 @@ fn rebuild_batch(record: &mut Value, id: &str, batch: &str, total: usize, server
     record["answerDeliveries"][batch]["message"] = json!(message);
 }
 
-/// Why a card could not be sent, undone or changed: the status and the words the reader sees.
+/// Why a card could not be sent, unsent or changed: the status and the words the reader sees.
 struct Refusal(StatusCode, &'static str);
 
 const GONE: Refusal = Refusal(StatusCode::NOT_FOUND, "No such page.");
@@ -467,7 +470,7 @@ fn read_cards(
     Ok(cards)
 }
 
-/// Puts `given` on the record as sent, in the batch that is still waiting out its Undo or in a new
+/// Puts `given` on the record as sent, in the batch that is still waiting out its Unsend or in a new
 /// one, and returns that batch's id; `None` when there was nothing new to send.
 fn hold(
     record: &mut Value,
@@ -524,7 +527,7 @@ fn hold(
             Some(at) => {
                 let earlier = cards[at].1.clone();
                 card.changes = earlier.changes + 1;
-                // A second change inside the same Undo window still tells the agent what it has.
+                // A second change inside the same Unsend window still tells the agent what it has.
                 card.before = Some(match earlier.before {
                     Some(before) if earlier.batch == batch => before,
                     _ if is_held(record, &earlier) => {
@@ -547,7 +550,7 @@ fn hold(
     write_cards(record, &cards);
     let mut job = Delivery::new(String::new(), true);
     job.held = true;
-    job.next_at = now + undo_window_ms();
+    job.next_at = now + unsend_window_ms();
     record["answerDeliveries"][&batch] = json!(job);
     rebuild_batch(record, id, &batch, questions.len(), server_id);
     let message = record["answerDeliveries"][&batch]["message"]
@@ -559,17 +562,17 @@ fn hold(
     Ok(Some(batch))
 }
 
-fn undo_window_ms() -> i64 {
-    std::env::var("GXSERVER_TEST_CARD_UNDO_MS")
+fn unsend_window_ms() -> i64 {
+    std::env::var("GXSERVER_TEST_CARD_UNSEND_MS")
         .ok()
         .and_then(|value| value.trim().parse::<i64>().ok())
         .filter(|ms| *ms > 0)
-        .unwrap_or(UNDO_WINDOW_MS)
+        .unwrap_or(UNSEND_WINDOW_MS)
 }
 
 /// Takes `keys` back while they are held: a new card is open again, a changed one is what the agent
 /// has.
-fn undo(
+fn unsend(
     record: &mut Value,
     id: &str,
     questions: &[PageQuestion],
@@ -618,7 +621,7 @@ fn page_of(path: &str) -> Option<&str> {
 
 /// `POST /visual/<id>/card`, answered before the auth gate like the answers route:
 /// `{"op": "send" | "change", "cards": {"<question key>": {<that card's answers>}}}` or
-/// `{"op": "undo", "keys": ["<question key>"]}`. Every answer carries the page's cards as they are
+/// `{"op": "unsend", "keys": ["<question key>"]}`. Every answer carries the page's cards as they are
 /// now (`public_cards`), so a page that lost the race shows what the other device sent.
 pub(crate) async fn submit_http(
     state: Arc<AppState>,
@@ -671,7 +674,7 @@ pub(crate) async fn submit_http(
                         let cards = read_cards(given, &questions)?;
                         hold(record, id, &questions, cards, op == "change", server_id)
                     }
-                    Some("undo") => {
+                    Some("unsend") => {
                         let keys: Vec<String> = body
                             .get("keys")
                             .and_then(Value::as_array)
@@ -680,7 +683,7 @@ pub(crate) async fn submit_http(
                             .filter_map(Value::as_str)
                             .map(str::to_string)
                             .collect();
-                        undo(record, id, &questions, &keys, server_id).map(|()| None)
+                        unsend(record, id, &questions, &keys, server_id).map(|()| None)
                     }
                     _ => Err(Refusal(
                         StatusCode::BAD_REQUEST,
@@ -705,7 +708,7 @@ pub(crate) async fn submit_http(
             .map_or(Value::Null, |record| live_cards(&worker, record));
         if let Some((batch, record)) = &changed {
             show_in_chats(&worker, id, record);
-            if batch.is_some() || body["op"] == "undo" {
+            if batch.is_some() || body["op"] == "unsend" {
                 log_card(&worker, &origin, id, record, batch.as_deref());
             }
         }
@@ -750,7 +753,7 @@ fn log_card(
     let kind = if batch.is_some() {
         "live_page_card"
     } else {
-        "live_page_card_undo"
+        "live_page_card_unsend"
     };
     crate::answer_sender_log::log_answer_submitted(state, origin, kind, details);
 }
@@ -765,14 +768,14 @@ fn show_in_chats(state: &AppState, id: &str, record: &Value) {
 
 /// What a claimed batch did to its page.
 pub(super) enum Claim {
-    /// The batch is on its way, or was undone or put off: read the job again.
+    /// The batch is on its way, or was unsent or put off: read the job again.
     Ready,
     /// Its cards were the page's last ones and nothing else was typed, so the page is answered.
     Settled(Value, Value),
     Failed,
 }
 
-/// Ends a batch's Undo window: from here on it goes to the agent. Its message is written now, with
+/// Ends a batch's Unsend window: from here on it goes to the agent. Its message is written now, with
 /// the number of questions that are open at this moment.
 pub(super) fn claim(state: &AppState, id: &str, batch: &str) -> Claim {
     let root = &state.paths.root_dir;
@@ -828,7 +831,7 @@ pub(super) fn claim(state: &AppState, id: &str, batch: &str) -> Claim {
     match claimed {
         Some(Some((record, answers))) => Claim::Settled(record, answers),
         Some(None) => Claim::Ready,
-        // The job is gone when the reader pressed Undo; anything else is a record that could not
+        // The job is gone when the reader pressed Unsend; anything else is a record that could not
         // be written, tried again a moment later.
         None => match read_record(root, id).and_then(|record| job_of(&record, batch)) {
             None => Claim::Ready,
@@ -854,7 +857,7 @@ pub(super) struct Rest {
     pub(super) send: Value,
     /// What the page's record keeps: every answer, the sent cards' as they were sent.
     pub(super) keep: Value,
-    /// Changes still waiting out their Undo, which go along with the rest.
+    /// Changes still waiting out their Unsend, which go along with the rest.
     changes: Option<String>,
     /// The cards the agent already has, by name.
     already: Vec<String>,
@@ -896,7 +899,7 @@ impl Rest {
 }
 
 /// Takes a whole-page submission apart: a card that already went to the agent stays as it was sent,
-/// whatever this device has on it (the first press counts); one still waiting out its Undo goes with
+/// whatever this device has on it (the first press counts); one still waiting out its Unsend goes with
 /// the rest. Changes `record`'s cards and jobs to match; the caller stores the answers.
 pub(super) fn take_rest(
     record: &mut Value,

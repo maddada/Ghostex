@@ -72,7 +72,7 @@ function sendOne(questions,host){
       else if(card.thread&&state==="finished")side.append(link(card.thread.url,card.thread.title||"Open the thread"));
     }
     var act=null;
-    if(state==="held"&&!closed){act=button("gx-one-go","Undo",function(){undo(fold);});act.append(el("small",null,left==null?"":left+" s"));}
+    if(state==="held"&&!closed){act=button("gx-one-go","Unsend",function(){unsend(fold);});act.setAttribute("aria-label","Unsend");act.append(el("small",null,left==null?"":left+" s"));}
     else if(state==="failed")act=button("gx-one-go","Send again",function(){again(fold,card);});
     else if(!closed&&(state==="sent"||state==="working"||state==="left"))act=button("","Change",function(){reopen(fold);});
     if(act){act.classList.add("gx-one-act");act.disabled=fold.unit.busy;side.append(act);}
@@ -177,10 +177,10 @@ function sendOne(questions,host){
       unit.qs.forEach(function(q){delete reopened[q.key];});keepReopened();host.save();take(next);inSight(fold);
     },function(){});
   }
-  function undo(fold){
+  function unsend(fold){
     var unit=fold.unit;
-    ask(unit,{op:"undo",keys:unit.qs.map(function(q){return q.key;})}).then(function(next){
-      /* An undone change is open again as it was typed; the agent still has the earlier one. */
+    ask(unit,{op:"unsend",keys:unit.qs.map(function(q){return q.key;})}).then(function(next){
+      /* An unsent change is open again as it was typed; the agent still has the earlier one. */
       unit.qs.forEach(function(q){if(next[q.key])reopened[q.key]=true;});keepReopened();take(next);inSight(fold);
     },function(){});
   }
@@ -214,7 +214,7 @@ function sendOne(questions,host){
       units.forEach(function(u){if(u.qs.some(edited)&&u.qs.every(has))u.qs.forEach(function(q){given[q.key]=own(q);some=true;});});
       return some?function(){return ask({},{op:"change",cards:given}).then(function(next){reopened={};keepReopened();take(next);});}:null;
     },
-    /* The page is answered or takes no answers: no more Undo or Change, and the lines still follow the work. */
+    /* The page is answered or takes no answers: no more Unsend or Change, and the lines still follow the work. */
     close:function(){closed=true;reopened={};settle(true);plan();}
   };
 }
