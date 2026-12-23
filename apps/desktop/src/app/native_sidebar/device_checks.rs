@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 #[cfg(not(ghostex_web))]
 mod approved_pairs;
+#[cfg(not(ghostex_web))]
+mod computer_use;
 mod controls;
 mod evidence;
 mod link_pair;
@@ -33,6 +35,8 @@ pub(crate) struct Checks {
     pairs: approved_pairs::Panel,
     #[cfg(not(ghostex_web))]
     mesh: mesh::Panel,
+    #[cfg(not(ghostex_web))]
+    uses: computer_use::Panel,
     popover: menu::Popover,
     controls: controls::Controls,
     /// The tab a search last flashed, and how many flashes so far (each flash a new animation).
@@ -1083,6 +1087,7 @@ impl GhostexGpuiApp {
             {
                 self.refresh_approved_pairs_quietly(cx);
                 self.poll_mesh(cx);
+                self.poll_computer_use(cx);
             }
         }
         self.notify_native_sidebar(cx);

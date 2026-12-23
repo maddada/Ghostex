@@ -45,6 +45,7 @@ pub(super) fn spawn_pi_stdout_reader(
                     return;
                 };
                 transport.spool_event(&msg);
+                crate::acp::screen_input::watch(&msg);
                 {
                     let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                     s.last_event_at_ms = now_ms();
