@@ -342,6 +342,19 @@ impl GhostexGpuiApp {
             self.open_linked_visual_page(url, remote_project, cx);
             return;
         }
+        // The thread that works on a card the reader sent on its own (server/src/visual_pages/
+        // cards.rs): its chat opens here, with the page put aside, not through the website.
+        if let Some(link) = ghostex_gx_protocol::session_link_of_page(&url) {
+            self.hide_visual_page_modal(cx);
+            let app = cx.weak_entity();
+            // The open needs the main window, which a page window's command does not carry.
+            cx.defer(move |cx| {
+                let _ = app.update_in(cx, |app, window, cx| {
+                    app.open_session_deep_link(&link, window, cx);
+                });
+            });
+            return;
+        }
         self.open_visual_page_web_link(url, cx);
     }
 

@@ -97,7 +97,9 @@ pub(super) fn visible_user_prompt(text: &str) -> Option<String> {
     {
         return None;
     }
-    if let Some(clean) = unwrap_page_change_prompt(trimmed) {
+    if let Some(clean) =
+        unwrap_page_change_prompt(trimmed).or_else(|| unwrap_page_card_prompt(trimmed))
+    {
         return (!clean.is_empty()).then_some(clean);
     }
     if let Some(first_token) = trimmed.split_whitespace().next() {
@@ -119,23 +121,8 @@ fn unwrap_page_change_prompt(text: &str) -> Option<String> {
     const CLOSE: &str = "</ghostex-page-change>";
     let rest = text.strip_prefix(OPEN)?;
     let head_end = rest.find('>')?;
-    let head = &rest[..head_end];
     let body = rest[head_end + 1..].strip_suffix(CLOSE)?.trim();
-    let title = head
-        .find("title=\"")
-        .and_then(|start| {
-            let after = &head[start + 7..];
-            let end = after.find('"')?;
-            Some(
-                after[..end]
-                    .replace("&quot;", "\"")
-                    .replace("&lt;", "<")
-                    .replace("&gt;", ">")
-                    .replace("&amp;", "&"),
-            )
-        })
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let title = page_title(&rest[..head_end]);
     let note = if body.starts_with('{') {
         let mut stream = serde_json::Deserializer::from_str(body).into_iter::<serde_json::Value>();
         stream
@@ -169,6 +156,53 @@ fn unwrap_page_change_prompt(text: &str) -> Option<String> {
     } else {
         format!("{note} \u{b7} {label}")
     })
+}
+
+/// The `title` attribute of a Live page message's opening tag.
+fn page_title(head: &str) -> Option<String> {
+    let after = &head[head.find("title=\"")? + 7..];
+    let title = after[..after.find('"')?]
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    Some(title.trim().to_string()).filter(|title| !title.is_empty())
+}
+
+/// One card of a Live page sent on its own (`<ghostex-page-card>`, written by
+/// server/src/visual_pages/cards.rs) as the words it sent: its picks and notes, then the page.
+fn unwrap_page_card_prompt(text: &str) -> Option<String> {
+    let rest = text.strip_prefix("<ghostex-page-card")?;
+    let head_end = rest.find('>')?;
+    let title = page_title(&rest[..head_end]);
+    let sent = serde_json::Deserializer::from_str(rest[head_end + 1..].trim_start())
+        .into_iter::<serde_json::Value>()
+        .next()?
+        .ok()?;
+    let answers = sent.get("now").unwrap_or(&sent).as_object()?;
+    let words = answers
+        .iter()
+        .filter_map(|(key, value)| {
+            let value = match value {
+                serde_json::Value::String(text) => text.trim().to_string(),
+                serde_json::Value::Array(items) => items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                other => other.to_string(),
+            };
+            (!value.is_empty() && value != "skipped").then(|| match key.strip_suffix(" (note)") {
+                Some(_) => value,
+                None => format!("{key}: {value}"),
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ");
+    let page = title.map_or("a Live page".to_string(), |title| {
+        format!("\u{201c}{title}\u{201d}")
+    });
+    Some(format!("{words} \u{b7} Sent on its own from {page}"))
 }
 
 #[cfg(test)]

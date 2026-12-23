@@ -36,6 +36,9 @@ pub(crate) struct PageQuestion {
     pub(crate) multiple: bool,
     pub(crate) text: bool,
     pub(crate) choices: Vec<PageChoice>,
+    /// Questions with the same word here are answered and sent together (cards.rs); empty for a
+    /// question that stands on its own.
+    pub(crate) together: String,
 }
 
 /// The questions read from one stored page, kept while its `<id>.html` keeps the length and
@@ -210,13 +213,14 @@ pub(crate) fn questions_left_in(
         return false;
     };
     let draft = draft_kit(record);
-    questions.iter().any(
-        |question| match draft.and_then(|draft| draft.get(&question.key)) {
-            None => true,
-            Some(serde_json::Value::String(value)) => value == "skipped",
-            Some(_) => false,
-        },
-    )
+    questions.iter().any(|question| {
+        !super::cards::is_sent(record, &question.key)
+            && match draft.and_then(|draft| draft.get(&question.key)) {
+                None => true,
+                Some(serde_json::Value::String(value)) => value == "skipped",
+                Some(_) => false,
+            }
+    })
 }
 
 /// What the reader's draft holds for the page's kit (`draft.kit` on the record).
@@ -253,13 +257,14 @@ pub(crate) fn question_counts_in(
     let draft = draft_kit(record);
     let answered = questions
         .iter()
-        .filter(
-            |question| match draft.and_then(|draft| draft.get(&question.key)) {
-                None => false,
-                Some(serde_json::Value::String(value)) => value != "skipped",
-                Some(_) => true,
-            },
-        )
+        .filter(|question| {
+            super::cards::is_sent(record, &question.key)
+                || match draft.and_then(|draft| draft.get(&question.key)) {
+                    None => false,
+                    Some(serde_json::Value::String(value)) => value != "skipped",
+                    Some(_) => true,
+                }
+        })
         .count();
     Some((answered, questions.len()))
 }
@@ -374,6 +379,7 @@ fn read_questions(markup: &str) -> Vec<PageQuestion> {
             title,
             multiple: has_attribute(head, "multiple"),
             text,
+            together: decode(attribute(head, "together").unwrap_or_default().trim()),
             choices: if text {
                 Vec::new()
             } else {

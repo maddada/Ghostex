@@ -1076,6 +1076,15 @@ pub(super) async fn route_chat_http(
             )
             .await
         }
+        crate::visual_pages::REPORT_VISUAL_PAGE_CARD_ENDPOINT => {
+            crate::visual_pages::handle_report_visual_page_card_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+        }
         crate::visual_pages::WITHDRAW_VISUAL_PAGE_ENDPOINT => {
             crate::visual_pages::handle_withdraw_http(&state, endpoint.path, request_id, &body_json)
                 .await

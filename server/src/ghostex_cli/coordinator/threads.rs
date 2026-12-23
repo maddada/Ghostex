@@ -230,6 +230,11 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         .ok_or_else(|| {
             CliError::Other("start-thread needs --task \"<brief>\" or --body-file <path>.".into())
         })?;
+    // `--card`: the thread does what one card of a Live page asked for, and the card says so
+    // (visual_pages/cards.rs). Checked before anything starts.
+    let card = flag_text(&parsed.flags, "card")
+        .map(|raw| crate::ghostex_cli::page::card_ref(&raw))
+        .transpose()?;
     // `--page`: the thread's Live page is on the user's Being built list under that title, so the
     // thread gives its page that <title> and the coordinator's show of it takes it off
     // (coordinators/coming_pages.rs).
@@ -696,6 +701,16 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         );
     }
     let reference = agents::text(&linked, "globalRef").to_string();
+    // The thread is there whether or not its card can be marked, so a failure is only told.
+    let card_note = card.as_ref().and_then(|(page, card)| {
+        call_gxserver_rpc(
+            crate::visual_pages::REPORT_VISUAL_PAGE_CARD_ENDPOINT,
+            &json!({"page": page, "card": card, "state": "working", "thread": reference}),
+            &local_flags,
+        )
+        .err()
+        .map(|error| format!("Its card {card} does not show it as working: {error}"))
+    });
     // An agent start on another computer that runs past the CLI's wait goes on there: the brief
     // is queued behind it and the confirmation below says what is still open (GitHub #789).
     let mut slow_start = None;
@@ -796,6 +811,9 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     if let Some(work) = &work_note {
         result["work"] = json!(work);
     }
+    if let Some(note) = &card_note {
+        result["card"] = json!(note);
+    }
     if let Some(branch) = branch.filter(|branch| !branch.is_empty()) {
         result["thread"]["branch"] = json!(branch);
     }
@@ -825,7 +843,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         if status == "pending" {
             compact["note"] = json!(note);
         }
-        for key in ["account", "work", "itemRef"] {
+        for key in ["account", "work", "itemRef", "card"] {
             if let Some(value) = result.get(key) {
                 compact[key] = value.clone();
             }

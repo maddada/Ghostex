@@ -31,6 +31,7 @@ USAGE
                               [--worktree [--base-branch <branch>]]
                               [--project-id <id> | --path <folder>] [--computer <name|auto>]
                               [--light] [--read-only] [--chrome] [--page "<page title>" [--page-ask "<the user's words>"]]
+                              [--card <page id>#<Q12>]
                               [--coordinator <ref>] [--json]
   ghostex coordinator page add "<page title>" [--ask "<the user's words>"] [--json]
   ghostex coordinator page list [--json]
@@ -432,6 +433,14 @@ IN PROGRESS
   names. Tell the thread the title, so the shown page matches. If its thread
   ends before the page is done the row says Stopped, with Restart (asks you to
   start it again on the same brief) and Drop; page drop <id> takes one off.
+
+ONE CARD OF A LIVE PAGE
+  On a page with five or more questions the user can send one card before the
+  rest. You get it as <ghostex-page-card>, and the other cards are still open:
+  act on that card only. start-thread --card <page id>#<Q12> starts its thread
+  and shows the card as Working with a link to it; the card says Finished when
+  the thread is marked done, or with
+  ghostex page card <page id> <Q12> finished --link <url>.
 
 WORK ITEMS
   A coordinator tracks each line of work as one work item, named the way the

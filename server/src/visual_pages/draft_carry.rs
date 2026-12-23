@@ -323,7 +323,13 @@ fn record_has_unsent_edits(gxserver_state_dir: &Path, id: &str, record: &Value) 
     };
     let questions = stored_page_questions(gxserver_state_dir, id).unwrap_or_default();
     let (edits, notes) = edits_in(kit, &questions);
-    !edits.is_empty() || !notes.is_empty()
+    // A card sent on its own is with the agent, unless the reader opened it again to change it.
+    let reopened = draft.get("reopened").and_then(Value::as_array);
+    let unsent = edits.iter().any(|edit| {
+        !super::cards::is_sent(record, &edit.key)
+            || reopened.is_some_and(|keys| keys.iter().any(|key| key == edit.key.as_str()))
+    });
+    unsent || !notes.is_empty()
 }
 
 /// Carries the reader's draft from `from` onto `to`. Returns how many answers landed.
@@ -550,6 +556,40 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
     .unwrap_or(0)
 }
 
+/// Keeps the cards the reader already sent on their own sent on the page that replaces theirs
+/// (cards.rs), matched like the draft's answers.
+fn carry_sent_cards(gxserver_state_dir: &Path, from: &str, to: &str) {
+    let Some(old) = read_record(gxserver_state_dir, from) else {
+        return;
+    };
+    if super::cards::sent_count(&old) == 0 {
+        return;
+    }
+    let old_questions = stored_page_questions(gxserver_state_dir, from).unwrap_or_default();
+    let new_questions = stored_page_questions(gxserver_state_dir, to).unwrap_or_default();
+    update_record(gxserver_state_dir, to, |record| {
+        super::cards::carry_sent(&old, record, |key, tag, title| {
+            let edit = Edit {
+                tag: tag.to_ascii_uppercase(),
+                key: key.to_string(),
+                title: title.to_string(),
+                answer: None,
+                note: None,
+            };
+            match_question(&edit, &old_questions, &new_questions, Mode::Replace)
+                .map(|at| &new_questions[at])
+                .map(|question| {
+                    (
+                        question.key.clone(),
+                        question.tag.trim().to_string(),
+                        question.title.clone(),
+                    )
+                })
+        })
+        .then_some(())
+    });
+}
+
 /// Marks `old` replaced by `new`, for its Replaced banner and for forwarding late drafts.
 fn note_replaced(gxserver_state_dir: &Path, old: &str, new: &str) {
     let title = read_record(gxserver_state_dir, new)
@@ -592,6 +632,7 @@ pub(super) fn carry_to_replacement(gxserver_state_dir: &Path, old: &[String], ne
             continue;
         }
         carry(gxserver_state_dir, id, newest, Mode::Replace);
+        carry_sent_cards(gxserver_state_dir, id, newest);
         note_replaced(gxserver_state_dir, id, newest);
         discard_draft(gxserver_state_dir, id);
     }

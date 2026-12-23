@@ -10,12 +10,9 @@ use crate::server::{AppState, RoutedResponse};
 
 use super::{
     delivery::{self, Delivery},
-    questions::page_questions,
+    questions::{page_questions, stored_page_questions},
     serve::VISUAL_PAGE_ROUTE_PREFIX,
-    store::{
-        page_exists, read_record, store_answers_with_delivery, store_outside_answers,
-        StoreAnswersError,
-    },
+    store::{page_exists, store_composed_answers, store_outside_answers, StoreAnswersError},
 };
 
 pub(crate) const VISUAL_PAGE_ANSWERS_SUFFIX: &str = "/answers";
@@ -139,69 +136,72 @@ async fn submit_inner(
         crate::answer_sender_log::AnswerOrigin::from_page_http(headers, body_meta.as_ref())
     });
     let state_dir = state.paths.root_dir.clone();
-    // The message the agent will get, built once (it reads the page's record and questions from
-    // disk) and measured before anything is stored. A seen-only acknowledgement on a page with no
-    // questions sends nothing to the chat (`is_seen_only_answers`).
+    // The message the agent will get is built once, from the record as it is when the answers are
+    // stored (a card another device sent on its own a moment ago is left out of it, cards.rs), and
+    // measured before anything is written. A seen-only acknowledgement on a page with no questions
+    // sends nothing to the chat (`is_seen_only_answers`).
     let prepared = {
-        let (state_dir, id, answers, autopilot_by) = (
-            state_dir.clone(),
-            id.clone(),
-            answers.clone(),
-            origin
-                .is_autopilot()
-                .then(|| origin.autopilot_label().to_string()),
-        );
+        let (state_dir, id, answers) = (state_dir.clone(), id.clone(), answers.clone());
         tokio::task::spawn_blocking(move || {
-            let has_questions =
-                page_questions(&state_dir, &id).is_some_and(|(_, questions)| !questions.is_empty());
-            if !has_questions && is_seen_only_answers(&answers) {
-                return None;
-            }
-            let record = read_record(&state_dir, &id);
-            let title = record
-                .as_ref()
-                .and_then(|record| {
-                    record
-                        .get("title")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .unwrap_or_else(|| "Live page".to_string());
-            Some(match autopilot_by.as_deref() {
-                Some(by) => tagged_autopilot_answers_message(&state_dir, &id, &title, &answers, by),
-                None => tagged_answers_message(&state_dir, &id, &title, &answers),
-            })
+            let questions = stored_page_questions(&state_dir, &id).unwrap_or_default();
+            let seen_only = questions.is_empty() && is_seen_only_answers(&answers);
+            (questions, seen_only)
         })
         .await
     };
-    let Ok(message) = prepared else {
+    let Ok((questions, seen_only)) = prepared else {
         return reply(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"ok": false, "error": "The answers could not be saved."}),
         );
     };
-    let seen_only = message.is_none();
-    if let Some(message) = &message {
-        if too_long_for_agent(message) {
-            return reply(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                json!({"ok": false, "error": ANSWERS_TOO_LONG}),
-            );
-        }
-    }
     let checked = started.elapsed();
     let stored = {
         let state_dir = state_dir.clone();
         let id = id.clone();
         let answers = answers.clone();
-        let delivery = message.map(|message| Delivery::new(message, true));
+        let autopilot_by = origin
+            .is_autopilot()
+            .then(|| origin.autopilot_label().to_string());
         tokio::task::spawn_blocking(move || {
-            store_answers_with_delivery(&state_dir, &id, &answers, delivery.as_ref())
+            store_composed_answers(&state_dir, &id, |record| {
+                if seen_only {
+                    return Some((answers, None));
+                }
+                let title = record["title"].as_str().unwrap_or("Live page").to_string();
+                let rest = super::cards::take_rest(record, &id, &answers, &questions);
+                if rest.is_empty() {
+                    return Some((rest.keep, None));
+                }
+                let keys: Vec<(String, String)> = questions
+                    .iter()
+                    .map(|question| (question.key.clone(), question.tag.clone()))
+                    .collect();
+                let message = match autopilot_by.as_deref() {
+                    Some(by) => ghostex_gx_visual::questions::page_answers_message_autopilot(
+                        &id, &title, &rest.send, &keys, by,
+                    ),
+                    None => ghostex_gx_visual::questions::page_answers_message_tagged(
+                        &id, &title, &rest.send, &keys,
+                    ),
+                };
+                let message = rest.finish(message);
+                if too_long_for_agent(&message) {
+                    return None;
+                }
+                Some((rest.keep, Some(Delivery::new(message, true))))
+            })
         })
         .await
     };
     let record = match stored {
-        Ok(Ok(record)) => record,
+        Ok(Ok(Some(record))) => record,
+        Ok(Ok(None)) => {
+            return reply(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({"ok": false, "error": ANSWERS_TOO_LONG}),
+            )
+        }
         Ok(Err(StoreAnswersError::NotFound)) => {
             return reply(
                 StatusCode::NOT_FOUND,
@@ -232,27 +232,7 @@ async fn submit_inner(
         }
     };
     let answered_at = record["answeredAt"].clone();
-    // Synchronously mark the page settled in the resource index overlay and bump the owning
-    // session's monotonic inboxVersion BEFORE returning 200 OK or spawning delivery/refresh tasks.
-    // This guarantees no concurrent or intermediate sessionChatState frame (such as queue drain
-    // racing ahead of delivery::refresh) can ever report status="waiting" again.
-    {
-        let at_ms = answered_at
-            .as_str()
-            .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
-            .map(|dt| dt.timestamp_millis())
-            .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
-        crate::session_chat_resources::note_page_answered_immediately(&id, seen_only, at_ms);
-        for key_name in ["sessionRef", "replyToSessionRef"] {
-            if let Some(reference) = record.get(key_name).and_then(Value::as_str) {
-                if let (Some(project), Some(session)) =
-                    crate::agent_hooks::probing::parse_global_session_ref(reference)
-                {
-                    crate::session_chat_queue::bump_inbox_version(&project, &session);
-                }
-            }
-        }
-    }
+    note_answered(&record, &id, seen_only);
     {
         let mut details = serde_json::Map::new();
         details.insert("pageId".to_string(), json!(id));
@@ -304,40 +284,82 @@ async fn submit_inner(
         );
     }
     let is_owner_live_answer = !origin.is_autopilot();
-    let after_approval_triggered = if is_owner_live_answer {
-        let state_ref = state.clone();
-        let record_ref = record.clone();
-        let id_ref = id.clone();
-        tokio::task::spawn_blocking(move || {
-            let reference = record_ref["replyToSessionRef"]
-                .as_str()
-                .filter(|s| !s.trim().is_empty())
-                .or_else(|| record_ref["sessionRef"].as_str())
-                .unwrap_or_default();
-            if !reference.starts_with(&format!("{}:", state_ref.metadata.server_id.as_str())) {
-                return false;
-            }
-            let (Some(project), Some(session)) =
-                crate::agent_hooks::probing::parse_global_session_ref(reference)
-            else {
-                return false;
-            };
-            let Ok(db) = crate::storage::open_gxserver_database(&state_ref.paths) else {
-                return false;
-            };
-            let title = record_ref["title"].as_str().unwrap_or("Live page");
-            crate::server::notify_after_approval_for_session(
-                &state_ref, &db, &project, &session, &id_ref, title,
-            )
-        })
-        .await
-        .unwrap_or(false)
-    } else {
-        false
-    };
+    let after_approval_triggered =
+        is_owner_live_answer && start_after_approval(&state, &record, &id).await;
     let wait_for_idle =
         crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
     delivery::start(state.clone(), id.clone(), delivery::OWNER.to_string());
+    refresh_after_answers(state, record, answers, id);
+    // Existing clients use ok/answeredAt to close the page. deliveryPending describes where
+    // "delivered" is an acceptance acknowledgement for those clients.
+    let mut response = json!({"ok": true, "answeredAt": answered_at, "queued": wait_for_idle,
+           "delivered": true, "deliveryPending": true});
+    if after_approval_triggered {
+        response["afterApprovalTriggered"] = json!(true);
+    }
+    reply(StatusCode::OK, response)
+}
+
+/// Synchronously marks the page settled in the resource index overlay and bumps the owning
+/// session's monotonic inboxVersion, before the reply and before any delivery or refresh starts:
+/// no sessionChatState frame in between (such as a queue drain racing ahead of
+/// `delivery::refresh`) can then report the page as waiting again.
+pub(super) fn note_answered(record: &Value, id: &str, seen_only: bool) {
+    let at_ms = record["answeredAt"]
+        .as_str()
+        .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+    crate::session_chat_resources::note_page_answered_immediately(id, seen_only, at_ms);
+    for key_name in ["sessionRef", "replyToSessionRef"] {
+        if let Some(reference) = record.get(key_name).and_then(Value::as_str) {
+            if let (Some(project), Some(session)) =
+                crate::agent_hooks::probing::parse_global_session_ref(reference)
+            {
+                crate::session_chat_queue::bump_inbox_version(&project, &session);
+            }
+        }
+    }
+}
+
+/// Runs what waits for the user's approval on this page, now that they answered it themselves.
+/// Returns whether anything did.
+pub(super) async fn start_after_approval(state: &Arc<AppState>, record: &Value, id: &str) -> bool {
+    let (state, record, id) = (state.clone(), record.clone(), id.to_string());
+    tokio::task::spawn_blocking(move || {
+        let reference = record["replyToSessionRef"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| record["sessionRef"].as_str())
+            .unwrap_or_default();
+        if !reference.starts_with(&format!("{}:", state.metadata.server_id.as_str())) {
+            return false;
+        }
+        let (Some(project), Some(session)) =
+            crate::agent_hooks::probing::parse_global_session_ref(reference)
+        else {
+            return false;
+        };
+        let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+            return false;
+        };
+        let title = record["title"].as_str().unwrap_or("Live page");
+        crate::server::notify_after_approval_for_session(
+            &state, &db, &project, &session, &id, title,
+        )
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// Settles what waited on the answered page and brings its chat's open questions up to date, in
+/// the background.
+pub(super) fn refresh_after_answers(
+    state: Arc<AppState>,
+    record: Value,
+    answers: Value,
+    id: String,
+) {
     tokio::task::spawn_blocking(move || {
         let started = Instant::now();
         note_flow_page_seen(&state, &record, &answers);
@@ -350,14 +372,6 @@ async fn submit_inner(
             json!({"pageId": id}),
         );
     });
-    // Existing clients use ok/answeredAt to close the page. deliveryPending describes where
-    // "delivered" is an acceptance acknowledgement for those clients.
-    let mut response = json!({"ok": true, "answeredAt": answered_at, "queued": wait_for_idle,
-           "delivered": true, "deliveryPending": true});
-    if after_approval_triggered {
-        response["afterApprovalTriggered"] = json!(true);
-    }
-    reply(StatusCode::OK, response)
 }
 
 /// Whether `answers` is only a seen/archive acknowledgement with no typed reply, note, or other
@@ -649,27 +663,6 @@ pub(crate) fn tagged_answers_message(
         })
         .unwrap_or_default();
     ghostex_gx_visual::questions::page_answers_message_tagged(id, title, answers, &keys)
-}
-
-/// [`tagged_answers_message`] tagged with `source="autopilot"` and `by="Autopilot"` (or
-/// `"Autopilot supervisor"`) so coordinators and chat views distinguish Autopilot submissions from
-/// the user's own clicks.
-pub(crate) fn tagged_autopilot_answers_message(
-    state_dir: &std::path::Path,
-    id: &str,
-    title: &str,
-    answers: &Value,
-    by: &str,
-) -> String {
-    let keys: Vec<(String, String)> = super::questions::page_questions(state_dir, id)
-        .map(|(_, questions)| {
-            questions
-                .into_iter()
-                .map(|question| (question.key, question.tag))
-                .collect()
-        })
-        .unwrap_or_default();
-    ghostex_gx_visual::questions::page_answers_message_autopilot(id, title, answers, &keys, by)
 }
 
 /// Maximum sanitized length of an outside visitor's display name.

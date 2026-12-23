@@ -56,6 +56,7 @@ pub mod open_questions;
 pub mod other_repo_issues;
 pub mod output_cut;
 pub mod page_answers;
+pub mod page_card;
 pub mod page_change;
 pub mod page_labels;
 pub mod page_thumbnails;
