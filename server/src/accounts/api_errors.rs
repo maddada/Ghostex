@@ -91,6 +91,7 @@ fn conversation_row(record: &Value) -> bool {
         Some("assistant") => true,
         Some("user") => {
             record["isMeta"] != true
+                && !crate::acp::claude_in_place_compaction::is_compaction_row(record)
                 && match &record["message"]["content"] {
                     Value::String(text) => !text.trim().is_empty(),
                     Value::Array(blocks) => blocks.iter().any(|block| block["type"] == "text"),

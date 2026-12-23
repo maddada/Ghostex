@@ -1,6 +1,7 @@
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde_json::{Map, Value};
 
+use crate::acp::claude_in_place_compaction::{is_repeated_row, is_summary_row};
 use crate::session_chat::*;
 
 fn is_tool_result_block(block: &SessionChatBlock) -> bool {
@@ -579,6 +580,9 @@ fn cross_session_queue_key(text: &str) -> Option<String> {
 /// The delivered `user` row names the actual content; `queued_command` attachments already have a keyed `remove` and must not release a second identical entry.
 /// Match each delivery, not task ids globally, because a resumed agent can finish more than once.
 fn claude_delivered_queue_keys(record: &Map<String, Value>) -> Vec<String> {
+    if is_repeated_row(record) {
+        return Vec::new();
+    }
     if let Some(command) = claude_bash_input_command(record) {
         return vec![queued_prompt_key(&command)];
     }
@@ -999,6 +1003,10 @@ fn decode_claude_record(
     fallback_id: &str,
     keep_pasted_pictures: bool,
 ) -> Option<SessionChatMessage> {
+    // Quick Compact's summary, and the messages it kept: those are further up already.
+    if is_summary_row(record) || is_repeated_row(record) {
+        return None;
+    }
     let role = record.get("type").and_then(Value::as_str)?;
     if role == CLAUDE_ATTACHMENT_RECORD_TYPE {
         return decode_claude_queued_command(record, fallback_id);
@@ -1411,6 +1419,10 @@ pub(crate) fn decode_claude_turn_lifecycle_record(
     record: &Map<String, Value>,
     fallback_id: &str,
 ) -> Option<SessionChatTurnLifecycle> {
+    // A message written again after a compaction started or ended its turn the first time.
+    if is_repeated_row(record) {
+        return None;
+    }
     let message = record.get("message").and_then(Value::as_object);
     let timestamp = parse_timestamp(record.get("timestamp"));
 
