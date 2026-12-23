@@ -207,9 +207,10 @@ pub use crate::sidebar_actions::{
     UNIFIED_WORKING_SECTION_ACTION,
 };
 pub use crate::sidebar_actions::{
-    open_remote_session_terminal, plan_generate_session_title, plan_group_sleep,
-    provider_transition_committed, running_local_session_ids, terminal_lifecycle_fallback_focus,
-    title_command_runs_agy, titlebar_sleep_inactive_ids, TITLE_COMMAND_AGY_REFUSAL,
+    open_created_remote_session_terminal, open_remote_session_terminal,
+    plan_generate_session_title, plan_group_sleep, provider_transition_committed,
+    running_local_session_ids, terminal_lifecycle_fallback_focus, title_command_runs_agy,
+    titlebar_sleep_inactive_ids, TITLE_COMMAND_AGY_REFUSAL,
 };
 pub use crate::sidebar_actions::{
     plan_remote_project_open, session_history_id, session_is_restorable_on_close,
@@ -306,15 +307,15 @@ pub use crate::sidebar_view::{
     SessionMenuFacts, SessionRow, SessionSlotPlan, SessionSortMode, SessionTiming, SessionView,
     SessionWork, ShowAllProjectsRow, SidebarCollapseState, SidebarHiddenItems, SidebarHostInputs,
     SidebarInputs, SidebarMode, SidebarRevealPlan, SidebarSettings, SidebarUiState,
-    SidebarUpdateWork, SidebarView, SidebarViewModel, Space, SpaceSleepPlan, SpaceSleepPlans,
-    SpaceSleepScope, SpaceSwitchFocus, SpaceView, SpacesState, SuggestedSessionLink, TagListItem,
-    TagListItemKind, TagPresentation, ThreadTally, TreeDropTarget, UnavailableState,
-    WorkGithubIssue, WorkLinearIssue, WorkLinearProject, WorkPullRequest, WorktreeView,
-    ACTIVE_RECENT_MS, ACTIVE_SPACE_ID, ACTIVE_SPACE_LABEL, ARMED_ACTION_CLOSE_AFTER_DONE,
-    ARMED_ACTION_DELAYED_SEND, DAEMON_RETRY_INTERVAL_MS, LOCAL_MACHINE_ID, MACHINE_STATE_CONNECTED,
-    OTHER_SPACE_ID, PROJECT_SESSION_ORDER_SETTING_KEY, RENAME_SHAKE_FRESH_MS,
-    SERVICE_START_FAILED_TITLE, SESSIONS_LOADING_DETAIL, SESSIONS_LOADING_TITLE,
-    SUGGESTED_SHOWN_FIRST, THIS_COMPUTER_NOTICE_STATE, UNTAGGED_TAG_FILTER,
+    SidebarUpdateWork, SidebarView, SidebarViewModel, Space, SpaceFirstProject, SpaceSavedIcon,
+    SpaceSleepPlan, SpaceSleepPlans, SpaceSleepScope, SpaceSwitchFocus, SpaceView, SpacesState,
+    SuggestedSessionLink, TagListItem, TagListItemKind, TagPresentation, ThreadTally,
+    TreeDropTarget, UnavailableState, WorkGithubIssue, WorkLinearIssue, WorkLinearProject,
+    WorkPullRequest, WorktreeView, ACTIVE_RECENT_MS, ACTIVE_SPACE_ID, ACTIVE_SPACE_LABEL,
+    ARMED_ACTION_CLOSE_AFTER_DONE, ARMED_ACTION_DELAYED_SEND, DAEMON_RETRY_INTERVAL_MS,
+    LOCAL_MACHINE_ID, MACHINE_STATE_CONNECTED, OTHER_SPACE_ID, PROJECT_SESSION_ORDER_SETTING_KEY,
+    RENAME_SHAKE_FRESH_MS, SERVICE_START_FAILED_TITLE, SESSIONS_LOADING_DETAIL,
+    SESSIONS_LOADING_TITLE, SUGGESTED_SHOWN_FIRST, THIS_COMPUTER_NOTICE_STATE, UNTAGGED_TAG_FILTER,
 };
 pub use crate::sidebar_view::{
     collection_groups, machine_switch_memory, owner_project_group_id, plan_machine_switch_restore,

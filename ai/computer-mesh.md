@@ -21,6 +21,9 @@ A computer's place in the mesh (`MemberId`) is a hash of everything about it: se
 - The switches it had turned on stay as the user saw them: the remover signs them again. A computer that leaves by itself can't do that, since its own signature stops counting, so those switches go off.
 - The removed computer gets the signed removals, nothing else, and drops its key. One that never knew the remover can't check that signature: it then shows the others as offline until it is added again or leaves.
 - Its older approved links are taken away too (`pairs::forget_pairs`), and its agents stay refused on every link until the owner of a computer allows them again there. Adding it to the mesh again, on any computer in it, is also the owner's word: once its Agent access is switched on, that lifts the refusal on every computer.
+- **Only a click made knowing of the removal lifts it.** Records have no order, so an addition that arrives late, from a computer that hadn't heard of the removal, looks like one made to take it back. So a computer that was removed is off in its new place until an on that stands for every removal of it so far (`Mesh::removals_before`); `Mesh::add` with access on signs that on as well. The late addition puts it back in the list, switched off. Two removals by different computers need an on that knew both. The one case that needs no such on is when whoever added it signed all of its removals.
+- A computer that leaves, or is removed, keeps the records without its key (`Saved::left`). When a computer that is behind lets it in again, it still knows who was removed and what was off.
+- Joining a **different** mesh is a decision of its own: the switches there speak for the computers in it, whatever happened in the earlier mesh.
 
 ## Agent access
 
@@ -65,4 +68,7 @@ When it had many made-up computers turn a real one off, those offs stay after it
 - On Windows and Linux a program of the same user can read the app's key (GitHub #495). A gxserver that is taken over on a computer while it is being added can give its own key as that computer's; removing the computer takes away its place and the ons that key signed. Computers it added that the user could see stay unless they are removed too, and its removals and offs still count, so look through the list after such a removal.
 - "Start again" on a damaged mesh file, or deleting the file, also forgets the blocks it held.
 - Going back to a Ghostex without the mesh drops its vetoes on older links.
+- A computer that was removed keeps the names and Tailscale addresses it knew (`Saved::left`), with no key that opens anything.
+- A late addition from a computer that was behind puts a removed computer back in the list, switched off, and it is a member again: whoever holds its app can sign changes from it, also an on for itself. That takes a real add of it on the computer that was behind. Removing it again ends it. Records have no order, so the copies can't tell its place from a wanted one without shutting out computers it rightly added.
+- A computer whose switch nobody touched turns off when it is added again after somebody else removed an earlier place of it, or when another entry of it is removed. Its older links then stay shut until it is turned on.
 - A changed Tailscale address needs the computer to be added again.

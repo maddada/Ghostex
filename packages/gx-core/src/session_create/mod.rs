@@ -17,9 +17,9 @@ mod params;
 mod target;
 
 pub use agents::{
-    agent_session_default_title, coordinator_launcher_family, default_agent_id_for_icon,
-    first_prompt_title_runtime_settings, remote_launch_agent_id, resolve_sidebar_agent,
-    SidebarAgent, TitleGenerationSettings,
+    agent_session_default_title, coordinator_launcher_family, custom_background_command,
+    default_agent_id_for_icon, first_prompt_title_runtime_settings, remote_launch_agent_id,
+    resolve_sidebar_agent, SidebarAgent, TitleGenerationSettings,
 };
 pub use board_links::{
     bead_conversation_link_id, bead_conversation_link_match_key, board_session_id,
@@ -33,9 +33,10 @@ pub use board_state::{
 pub use browser::{plan_browser_pane_open, BrowserPaneOpen, DEFAULT_BROWSER_LAUNCH_URL};
 pub use params::{
     agent_record_params, check_startup_prompt_receipt, command_terminal_create_params,
-    created_session, local_agent_launch_params, os_integration_command_params,
-    queue_startup_prompt_params, remote_agent_launch_params, replacing_empty_sessions,
-    start_provider_params, terminal_create_params, with_run_location, AgentRecordOptions,
+    created_session, created_session_is_native_chat, local_agent_launch_params,
+    os_integration_command_params, queue_startup_prompt_params, remote_agent_launch_params,
+    replacing_empty_sessions, start_provider_params, terminal_create_params, with_run_location,
+    AgentRecordOptions,
 };
 pub use target::{
     group_project, normalize_project_path, project_name_from_path, terminal_create_target,

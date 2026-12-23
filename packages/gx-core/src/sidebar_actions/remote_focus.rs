@@ -260,6 +260,20 @@ pub fn open_remote_session_terminal(
     Value::Object(payload)
 }
 
+/// [`open_remote_session_terminal`] for a session this app just created: its first message may be
+/// waiting on that computer for the chat box, so a Chat open claims it even when the new row
+/// already gave the session its tab.
+pub fn open_created_remote_session_terminal(
+    scoped_session_id: &str,
+    keep_view: bool,
+    preferred_interface: Option<&str>,
+) -> Value {
+    let mut payload =
+        open_remote_session_terminal(scoped_session_id, keep_view, preferred_interface);
+    payload["created"] = Value::Bool(true);
+    payload
+}
+
 /// `focusChangesActiveProject` for a remote target: the active group id is parsed as a remote
 /// PROJECT group, and the focus stays inside the project only when that parse names this machine
 /// and this project. A subgroup id and every local group fail that parse and answer "the project changes", which is the rule the string form encodes.

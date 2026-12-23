@@ -733,6 +733,15 @@ fn to_mobile_sidebar_spaces(spaces_state: Option<&Value>) -> Option<Value> {
                 Some(Value::String(text)) if !text.is_empty() => text.clone(),
                 _ => "#4f5663".to_string(),
             };
+            // The Space's icon choice (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs) is
+            // applied here, so a phone older than it draws the Space's own look. `iconSource`
+            // goes along only for the phone to follow the first project in its own list's order.
+            let choice = ghostex_gx_protocol::SpaceIconChoice::read(
+                space.get("iconSource").and_then(Value::as_str),
+                &icon,
+                space.get("logo").and_then(Value::as_str),
+            );
+            let (icon, logo) = choice.own_look(&icon, space.get("logo").and_then(Value::as_str));
             let mut row = json!({
                 "color": color,
                 "icon": icon,
@@ -758,12 +767,11 @@ fn to_mobile_sidebar_spaces(spaces_state: Option<&Value>) -> Option<Value> {
             // The Space's uploaded logo (CDXC:Spaces 2026-12-07 in gx-protocol side_state.rs
             // `is_space_logo`); a phone older than it ignores the field and keeps the icon. With
             // `--icon-refs` it travels as `logoRef` (icon_refs.rs).
-            if let Some(logo) = space
-                .get("logo")
-                .and_then(Value::as_str)
-                .filter(|logo| ghostex_gx_protocol::is_space_logo(logo))
-            {
+            if let Some(logo) = logo.filter(|logo| ghostex_gx_protocol::is_space_logo(logo)) {
                 row["logo"] = json!(logo);
+            }
+            if choice.first_project {
+                row["iconSource"] = json!("firstProject");
             }
             spaces.insert(space_id.clone(), row);
         }
@@ -1126,4 +1134,36 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     insert_js(&mut map, "surface", &[s("surface")]);
     insert_js(&mut map, "title", &[s("title")]);
     Value::Object(map)
+}
+
+#[cfg(test)]
+mod space_icon_tests {
+    use super::*;
+
+    const LOGO: &str = "data:image/png;base64,iVBORw0KGgo";
+
+    fn row(source: Value) -> Value {
+        let state = json!({ "order": ["work"], "spaces": { "work": { "spaceId": "work",
+            "name": "Work", "icon": "rocket", "color": "#3f8fc7", "logo": LOGO,
+            "memberCollectionIds": [], "memberProjectIds": [], "iconSource": source } } });
+        to_mobile_sidebar_spaces(Some(&state)).expect("spaces")["spaces"]["work"].clone()
+    }
+
+    /// A phone without the choice reads `icon` and `logo` alone, so they carry the Space's own look.
+    #[test]
+    fn a_phone_gets_the_spaces_own_look_and_whether_it_follows_its_first_project() {
+        let plain = row(Value::Null);
+        assert_eq!(
+            (&plain["icon"], &plain["logo"]),
+            (&json!("rocket"), &json!(LOGO))
+        );
+        assert_eq!(plain.get("iconSource"), None);
+        let color = row(json!("firstProject:color"));
+        assert_eq!(color["icon"], json!("colorTile"));
+        assert_eq!(color.get("logo"), None);
+        assert_eq!(color["iconSource"], json!("firstProject"));
+        let icon = row(json!("icon"));
+        assert_eq!((&icon["icon"], icon.get("logo")), (&json!("rocket"), None));
+        assert_eq!(icon.get("iconSource"), None);
+    }
 }

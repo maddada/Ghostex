@@ -17,13 +17,14 @@ use super::inputs::{
     UnavailableState, LOCAL_MACHINE_ID,
 };
 use super::projects::ProjectMeta;
+use super::space_project_icon::{drawn_icon, first_project, FirstProjectInput};
 use super::spaces::{
     resolve_selected_space, selection_shows_project, space_for_group, space_rank_of_project,
     SpaceSelection, SpacesState, OTHER_SPACE_ICON, OTHER_SPACE_ID, OTHER_SPACE_LABEL,
 };
 use super::view::{
     CollectionView, EmptyState, GroupSummary, GroupView, MachineSummary, MachineTabView, OrderItem,
-    OrderKind, ShowAllProjectsRow, SidebarView, SpaceProject, SpaceView,
+    OrderKind, ShowAllProjectsRow, SidebarView, SpaceProject, SpaceSavedIcon, SpaceView,
 };
 use crate::keys::{parse_workspace_subgroup_id, MachineId};
 
@@ -41,6 +42,8 @@ pub(crate) struct AssembleInput<'a> {
     pub(crate) joined_spaces: BTreeMap<String, (String, String)>,
     /// The section's machine shows Spaces (`machine_spaces::spaces_enabled_on`).
     pub(crate) spaces_enabled: bool,
+    /// The Space row as it was drawn last (`space_project_icon.rs`).
+    pub(crate) previous_spaces: &'a [SpaceView],
     /// Autopilot's rows and mode (`chief.rs` `split_autopilot_rows`).
     pub(crate) autopilot: super::chief::AutopilotSplit,
     pub(crate) collections: CollectionsState,
@@ -303,19 +306,49 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
     if let Some(selection) = &selection {
         // A hidden Space is off the row until Show hidden is on, then drawn dimmed
         // (CDXC:Spaces 2026-11-21 in spaces.rs `Space::shown`).
+        let first_projects = FirstProjectInput {
+            plans: input.plans,
+            collections: &input.collections,
+            section_key: &section_key,
+            ui: input.ui,
+            settings: input.settings,
+            host: input.host,
+            previous: input.previous_spaces,
+            project_of_group: &project_of_group,
+            parent_project_of_group: &parent_project_of_group,
+        };
         let mut rows: Vec<SpaceView> = spaces_state
             .ordered()
             .into_iter()
             .filter(|space| space.shown(input.ui.show_hidden))
-            .map(|space| SpaceView {
-                id: space.space_id.clone(),
-                name: space.name.clone(),
-                icon: space.icon.clone(),
-                color: space.color.clone(),
-                hidden: space.hidden,
-                joined_workspace: input.joined_spaces.get(&space.space_id).cloned(),
-                logo: space.logo.clone(),
-                ..SpaceView::default()
+            .map(|space| {
+                let first_project = space
+                    .icon_choice()
+                    .first_project
+                    .then(|| {
+                        let view = SpaceSelection::Space(space.space_id.clone());
+                        first_project(&first_projects, &space.space_id, &|group_id| {
+                            shows_group(&view, group_id)
+                        })
+                    })
+                    .flatten();
+                let (icon, logo) = drawn_icon(space, first_project.as_ref());
+                SpaceView {
+                    id: space.space_id.clone(),
+                    name: space.name.clone(),
+                    icon,
+                    color: space.color.clone(),
+                    hidden: space.hidden,
+                    joined_workspace: input.joined_spaces.get(&space.space_id).cloned(),
+                    logo,
+                    first_project,
+                    saved_icon: SpaceSavedIcon {
+                        icon: space.icon.clone(),
+                        logo: space.logo.clone(),
+                        icon_source: space.icon_source.clone(),
+                    },
+                    ..SpaceView::default()
+                }
             })
             .collect();
         // Other closes the row, after every Space a joined workspace's included, in the order the
@@ -685,6 +718,15 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         }
     }
 
+    let hide_project_icons = !bots_mode
+        && !autopilot_mode
+        && !gbots_mode
+        && matches!(&selection, Some(SpaceSelection::Space(space_id))
+            if spaces_state
+                .spaces
+                .get(space_id)
+                .is_some_and(|space| space.icon_choice().first_project));
+
     let mut machine_summary = MachineSummary::default();
     for build in group_ids
         .iter()
@@ -758,6 +800,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         machine: machine_summary,
         spaces_enabled: selection.is_some(),
         spaces,
+        hide_project_icons,
         active_projects_until_ms: active_until_ms,
         bots_enabled: input.settings.bots_enabled,
         bots_mode,

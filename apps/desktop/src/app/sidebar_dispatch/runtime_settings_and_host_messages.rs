@@ -351,6 +351,19 @@ impl GhostexGpuiApp {
             }
             _ => {}
         }
+        // The icon choice, `null` for one `icon` and `logo` already say (gx-protocol
+        // `SpaceIconChoice`).
+        match command.get("iconSource") {
+            Some(serde_json::Value::String(source)) => {
+                if let Some(source) = ghostex_gx_protocol::space_icon_source(source) {
+                    message.insert("iconSource".to_string(), serde_json::json!(source));
+                }
+            }
+            Some(serde_json::Value::Null) => {
+                message.insert("iconSource".to_string(), serde_json::Value::Null);
+            }
+            _ => {}
+        }
         // Deleting the Space a section is filtered by leaves that section naming a Space that is
         // gone, and the sidebar's own state is the store's since M5 piece 7c
         // (gx_store/sidebar_ui_paths.rs).

@@ -10,7 +10,7 @@ use super::inputs::{SidebarHostInputs, SidebarSettings, SidebarUiState};
 use super::projects::ProjectMeta;
 use super::view::{GroupCore, GroupSummary, SessionRow, SessionView, SidebarView};
 
-fn plan(project: &str) -> GroupPlan {
+pub(super) fn plan(project: &str) -> GroupPlan {
     GroupPlan {
         group_id: format!("project:{project}"),
         storage_id: project.to_string(),
@@ -26,7 +26,12 @@ fn plan(project: &str) -> GroupPlan {
     }
 }
 
-fn build(project: &str, sessions: usize, is_active: bool, tag_filtered_out: bool) -> GroupBuild {
+pub(super) fn build(
+    project: &str,
+    sessions: usize,
+    is_active: bool,
+    tag_filtered_out: bool,
+) -> GroupBuild {
     let rows: Vec<SessionView> = (0..sessions)
         .map(|index| SessionView {
             row: Arc::new(SessionRow {
@@ -105,6 +110,7 @@ fn view_of(
         joined_spaces: Default::default(),
         spaces: None,
         spaces_enabled: false,
+        previous_spaces: &[],
         autopilot: Default::default(),
         collections: CollectionsState::default(),
         local_machine_loaded: true,

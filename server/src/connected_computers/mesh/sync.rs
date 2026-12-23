@@ -537,7 +537,9 @@ pub(super) fn follow(state: &mut State, mut next: Saved) -> (After, Vec<String>)
             last_words.extend(dropped_out(before, joined));
         }
         if let Some(mine) = mine {
-            // The switches speak for a computer that is in, once somebody has set them.
+            // The switches speak for a computer that is in, once somebody has set them. One that
+            // was removed is off there until an on signed by somebody who knew of every removal,
+            // so an addition from a computer that is behind lifts nothing.
             next.blocked.retain(|id, block| {
                 block.why == Block::Here
                     || mine.access == Access::Unset
@@ -559,7 +561,7 @@ pub(super) fn follow(state: &mut State, mut next: Saved) -> (After, Vec<String>)
     keep_off(state, &mut next, off);
     if out {
         // Dropping the key is what makes this final: nobody can use this membership again.
-        next.joined = None;
+        next.leave();
         next.was_removed = true;
         notes.push("This computer was removed from the mesh".to_owned());
     }
@@ -591,7 +593,7 @@ fn keep_off(state: &State, next: &mut Saved, servers: Vec<String>) {
 pub(super) fn leave(state: &mut State) -> After {
     let mut next = state.saved.clone();
     keep_off(state, &mut next, state.all_off().into_iter().collect());
-    next.joined = None;
+    next.leave();
     state.commit(next)
 }
 

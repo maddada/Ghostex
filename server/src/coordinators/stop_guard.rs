@@ -450,7 +450,7 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
         StopRole::Coordinator => {
             if v2_coord.is_some() {
                 format!(
-                    "Your reply is long ({lines} lines). Chat on Coordinator v2 is only for 1-line start confirmations (`Started: <what>.`) and 1-2 line instant Q&A. Put any catch or approval in Inbox > Pings (`item ask` / `needs-you add`), put longer answers or steps in Inbox (`ghostex coordinator answer \"<headline>\" --detail \"<markdown>\"` or a Live page with `ghostex show`), never write `Needs you:` / `Done:` / `Since last time:` sections in chat, and reply only `ok` on internal wakes."
+                    "Your reply is long ({lines} lines). Chat on Coordinator v2 is only for 1-line start confirmations (`Started: <what>.`) and 1-2 line instant Q&A. Put any catch or approval in Inbox > Pings (`item ask` / `needs-you add`), put opinions (\"what do you think?\") and longer answers or steps in Inbox (`ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\"` or a Live page with `ghostex show`, naming the subject in the title, covering one topic, and standing on its own without chat), never write `Needs you:` / `Done:` / `Since last time:` sections in chat, and reply only `ok` on internal wakes."
                 )
             } else {
                 format!(
@@ -597,56 +597,71 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
             // message (not an internal wake, not a `start-thread` turn, and with no status/ask/page
             // already posted this turn), file a clean Markdown Inbox > Finished card automatically
             // so the answer is never trapped only in chat (without risking blank HTML pages).
-            if role == StopRole::Coordinator
-                && v2_coord.is_some()
-                && should_auto_file_v2_answer_card(&db, &session, project_id, session_id, &reply)
-            {
-                if let Some(card_title) = derive_v2_answer_card_title(&reply, session_title) {
-                    let body = strip_v2_echo_footer(&reply);
-                    if !body.is_empty() {
-                        let (detail, details) = split_v2_answer_for_card(&body);
-                        let posted = crate::session_needs_you::add_auto_status_note_with_extras(
-                            state,
-                            &db,
-                            &repository,
-                            project_id,
-                            session_id,
-                            &card_title,
-                            &detail,
-                            "",
-                            "status",
-                            "",
-                            crate::session_needs_you::StatusNoteExtras {
-                                details,
-                                allow_same_title: true,
-                                ..Default::default()
-                            },
-                        );
-                        if let Some(tag) = posted {
-                            record_converted_identity(&db, project_id, session_id, &identity);
-                            let _ = state.logger.log_routine(
-                                crate::logging::DiagnosticLogScenario::AgentActivity,
-                                GxserverLogInput {
-                                    level: LogLevel::Info,
-                                    event: "coordinatorStopGuardAutoAnswerCard".to_string(),
-                                    server_id: Some(state.metadata.server_id.clone()),
-                                    request_id: None,
-                                    client: None,
-                                    duration_ms: None,
-                                    error: None,
-                                    details: Some(serde_json::json!({
-                                        "projectId": project_id,
-                                        "sessionId": session_id,
-                                        "tag": tag,
-                                        "title": card_title,
-                                    })),
+            //
+            // CDXC:Coordinators 2026-12-22 DECISION:
+            // User (R480 on Ghostex PM v2, showing an auto-filed card titled "I like it, with one
+            // condition: the icons you keep should never move when" with the same sentence repeated
+            // underneath and zero mention of the rail): "yo when u give me a card like this i need
+            // fucking context about what ur replying to homie. Pleas add that to the tittle so i
+            // undersstand next tie". Every auto-filed card now carries the subject from the user's
+            // request (or matching turn item) in its title, trims cleanly without cutting on a
+            // dangling word, shows a short "You asked: …" context quote at the top of the card,
+            // and drops an exact-match duplicate opening line from the body.
+            if role == StopRole::Coordinator && v2_coord.is_some() {
+                if let Some(context) =
+                    auto_file_v2_answer_context(&db, &session, project_id, session_id, &reply)
+                {
+                    if let Some(card_title) =
+                        derive_v2_answer_card_title(&reply, session_title, &context)
+                    {
+                        let body = strip_v2_echo_footer(&reply);
+                        if !body.is_empty() {
+                            let formatted =
+                                format_v2_answer_card_body(&body, &card_title, &context);
+                            let (detail, details) = split_v2_answer_for_card(&formatted);
+                            let posted = crate::session_needs_you::add_auto_status_note_with_extras(
+                                state,
+                                &db,
+                                &repository,
+                                project_id,
+                                session_id,
+                                &card_title,
+                                &detail,
+                                "",
+                                "status",
+                                "",
+                                crate::session_needs_you::StatusNoteExtras {
+                                    details,
+                                    allow_same_title: true,
+                                    ..Default::default()
                                 },
                             );
+                            if let Some(tag) = posted {
+                                record_converted_identity(&db, project_id, session_id, &identity);
+                                let _ = state.logger.log_routine(
+                                    crate::logging::DiagnosticLogScenario::AgentActivity,
+                                    GxserverLogInput {
+                                        level: LogLevel::Info,
+                                        event: "coordinatorStopGuardAutoAnswerCard".to_string(),
+                                        server_id: Some(state.metadata.server_id.clone()),
+                                        request_id: None,
+                                        client: None,
+                                        duration_ms: None,
+                                        error: None,
+                                        details: Some(serde_json::json!({
+                                            "projectId": project_id,
+                                            "sessionId": session_id,
+                                            "tag": tag,
+                                            "title": card_title,
+                                        })),
+                                    },
+                                );
+                                return;
+                            }
+                            // The card was not stored (the Inbox is full, or the store failed): the
+                            // reply is left unmarked so a later turn end can file it.
                             return;
                         }
-                        // The card was not stored (the Inbox is full, or the store failed): the
-                        // reply is left unmarked so a later turn end can file it.
-                        return;
                     }
                 }
             }
@@ -765,29 +780,37 @@ pub(crate) fn is_long_reply_without_page_for_v2(reply: &str, role: StopRole) -> 
     is_long_reply_without_page_with_limit(reply, role, lines, chars, true, true)
 }
 
+/// Context extracted from the user prompt that triggered an auto-filed v2 answer card.
+#[derive(Clone, Debug, Default)]
+struct AutoAnswerContext {
+    /// Clean single-line excerpt of what the user asked, for the card's "You asked:" line.
+    user_question: String,
+    /// Short plain-English subject derived from a matching turn work item or `user_question`.
+    subject: Option<String>,
+}
+
 /// Decides whether a heading-less long v2 coordinator reply should be auto-filed as an Inbox >
-/// Finished status card on turn end (e.g. Native Chat / ACP direct answers to user questions).
-/// Returns false for internal wakes (handled by worker Inbox cards + drift), turns that launched
+/// Finished status card on turn end (e.g. Native Chat / ACP direct answers to user questions), and
+/// returns the user-prompt context needed to give the card a subject-first title and quote line.
+/// Returns `None` for internal wakes (handled by worker Inbox cards + drift), turns that launched
 /// threads, or turns that already posted a status note or ask.
-fn should_auto_file_v2_answer_card(
+fn auto_file_v2_answer_context(
     db: &Connection,
     session: &Value,
     project_id: &str,
     session_id: &str,
     reply: &str,
-) -> bool {
+) -> Option<AutoAnswerContext> {
     if super::is_quiet_ack_text(reply) {
-        return false;
+        return None;
     }
     let prose = without_code(reply);
     let visible_chars = visible_markdown_text(prose.trim()).chars().count();
     let line_count = prose_line_count(&prose);
     if line_count < 5 && visible_chars < 450 {
-        return false;
+        return None;
     }
-    let Some(messages) = crate::notification_feed::body::tail_messages_within(session, 30) else {
-        return false;
-    };
+    let messages = crate::notification_feed::body::tail_messages_within(session, 30)?;
     let join_text = |msg: &SessionChatMessage| {
         msg.blocks
             .iter()
@@ -799,20 +822,17 @@ fn should_auto_file_v2_answer_card(
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let Some(reply_idx) = messages.iter().rposition(|msg| {
+    let reply_idx = messages.iter().rposition(|msg| {
         msg.role == SessionChatRole::Assistant && !msg.queued && !join_text(msg).is_empty()
-    }) else {
-        return false;
-    };
-    let Some(prompt_idx) = messages[..reply_idx].iter().rposition(|msg| {
+    })?;
+    let prompt_idx = messages[..reply_idx].iter().rposition(|msg| {
         msg.role == SessionChatRole::User && !msg.queued && !join_text(msg).is_empty()
-    }) else {
-        return false;
-    };
+    })?;
+    let prompt_raw = join_text(&messages[prompt_idx]);
     // Never auto-file a Finished card on an internal wake (thread report/note/pipeline):
     // workers already file their own Inbox results, and drift.rs reminds the coordinator to reply ok.
-    if super::is_internal_coordinator_wake_text(&join_text(&messages[prompt_idx])) {
-        return false;
+    if super::is_internal_coordinator_wake_text(&prompt_raw) {
+        return None;
     }
     // Never auto-file a Finished card if the coordinator already started a thread, posted an
     // Inbox status/answer, or created an ask/ping during this turn.
@@ -853,7 +873,7 @@ fn should_auto_file_v2_answer_card(
                             "show",
                         ],
                     ) {
-                        return false;
+                        return None;
                     }
                 }
             }
@@ -865,6 +885,9 @@ fn should_auto_file_v2_answer_card(
         .or_else(|| session.pointer("/runtimeSettings/workingStartedAt"))
         .and_then(Value::as_str)
         .unwrap_or_default();
+    let work_items =
+        super::work::list_work_items(db, &(project_id.to_string(), session_id.to_string()))
+            .unwrap_or_default();
     if !turn_started.is_empty() {
         let record = crate::session_needs_you::NeedsYouRecord::of(session);
         if record
@@ -876,27 +899,31 @@ fn should_auto_file_v2_answer_card(
                 .iter()
                 .any(|item| item.asked_at.as_str() >= turn_started)
         {
-            return false;
+            return None;
         }
-        if super::work::list_work_items(db, &(project_id.to_string(), session_id.to_string()))
-            .is_ok_and(|items| {
-                items.iter().any(|item| {
-                    item.asks
-                        .iter()
-                        .any(|ask| ask.asked_at.as_str() >= turn_started)
-                })
-            })
-        {
-            return false;
+        if work_items.iter().any(|item| {
+            item.asks
+                .iter()
+                .any(|ask| ask.asked_at.as_str() >= turn_started)
+        }) {
+            return None;
         }
     }
-    true
+    let user_question = clean_user_question_excerpt(&prompt_raw);
+    let subject = subject_from_turn_items(&work_items, turn_started, &user_question)
+        .or_else(|| derive_subject_from_user_question(&user_question));
+    Some(AutoAnswerContext {
+        user_question,
+        subject,
+    })
 }
 
-/// Whether one of the shell `command`'s steps (split at `&&`, `||`, `;`, `|` and new lines) runs
-/// `ghostex <verb>` for one of `verbs`, rather than only mentioning it in an argument.
+/// Whether one of the shell `command`'s steps (split at `&&`, `||`, `;`, `|`, backticks, `$(` and
+/// new lines) runs `ghostex <verb>` for one of `verbs`, rather than only mentioning it in an
+/// argument.
 fn runs_ghostex_verb(command: &str, verbs: &[&str]) -> bool {
-    // A step may sit inside `bash -lc "…"`, behind `VAR=value` settings, or name the binary by path.
+    // A step may sit inside `bash -lc "…"`, `out=$(ghostex …)`, `if`/`do`, behind `VAR=value`
+    // settings, or name the binary by path.
     let ghostex_rest = |step: &str| -> Option<String> {
         let words: Vec<&str> = step
             .split_whitespace()
@@ -909,26 +936,489 @@ fn runs_ghostex_verb(command: &str, verbs: &[&str]) -> bool {
             .iter()
             .all(|word| {
                 word.contains('=')
-                    || matches!(*word, "env" | "command" | "exec" | "sudo" | "-c" | "-lc")
+                    || matches!(
+                        *word,
+                        "env"
+                            | "command"
+                            | "exec"
+                            | "sudo"
+                            | "-c"
+                            | "-lc"
+                            | "if"
+                            | "then"
+                            | "else"
+                            | "elif"
+                            | "do"
+                            | "time"
+                            | "nohup"
+                            | "!"
+                    )
                     || word.ends_with("sh")
             })
             .then(|| words[at + 1..].join(" "))
     };
-    command
-        .split(['\n', ';', '|', '&'])
-        .map(str::trim)
-        .filter_map(ghostex_rest)
-        .any(|rest| {
-            let rest = rest.trim_start();
-            verbs.iter().any(|verb| {
-                rest.strip_prefix(verb)
-                    .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace))
-            })
+    let mut segments = Vec::new();
+    for raw in command.split(['\n', ';', '|', '&', '`']) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        segments.push(trimmed);
+        // Also inspect command substitutions like `n=$(ghostex coordinator start-thread …)`.
+        let mut scan = trimmed;
+        while let Some(idx) = scan.find("$(") {
+            let after = scan[idx + 2..].trim_start();
+            if !after.is_empty() {
+                segments.push(after);
+            }
+            scan = after;
+        }
+    }
+    segments.into_iter().filter_map(ghostex_rest).any(|rest| {
+        let rest = rest.trim_start();
+        verbs.iter().any(|verb| {
+            rest.strip_prefix(verb)
+                .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace))
         })
+    })
 }
 
-/// Derives a concise plain-English title (<= 72 chars) from a heading-less v2 coordinator answer.
-fn derive_v2_answer_card_title(reply: &str, session_title: &str) -> Option<String> {
+/// Strips `<ghostex-system>…</ghostex-system>`, image attachments, and Markdown link URLs from a
+/// user prompt and collapses whitespace into a clean single-line question excerpt.
+fn clean_user_question_excerpt(raw: &str) -> String {
+    let mut stripped = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("<ghostex-system>") {
+        stripped.push_str(&rest[..start]);
+        if let Some(end) = rest[start..].find("</ghostex-system>") {
+            rest = &rest[start + end + "</ghostex-system>".len()..];
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    stripped.push_str(rest);
+    // Drop `<ghostex-page-answers ...>...</ghostex-page-answers>` envelopes if any reached here.
+    if stripped.trim_start().starts_with("<ghostex-page-answers") {
+        return String::new();
+    }
+    // Remove `[Image #N](path)` tokens before unwrapping normal Markdown links.
+    let mut no_images = String::with_capacity(stripped.len());
+    let mut scan = stripped.as_str();
+    while let Some(pos) = scan.find("[Image #") {
+        no_images.push_str(&scan[..pos]);
+        let after = &scan[pos..];
+        if let Some(close) = after
+            .find("](")
+            .and_then(|mid| after[mid + 2..].find(')').map(|end| mid + 2 + end + 1))
+        {
+            scan = &after[close..];
+        } else {
+            no_images.push_str("[Image #");
+            scan = &after["[Image #".len()..];
+        }
+    }
+    no_images.push_str(scan);
+    let visible = visible_markdown_text(&no_images);
+    let collapsed = visible
+        .split_whitespace()
+        .filter(|word| !word.starts_with("http://") && !word.starts_with("https://"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    collapsed.trim().to_string()
+}
+
+/// Extracts a short subject from a work item created during this turn that overlaps `user_question`.
+fn subject_from_turn_items(
+    items: &[super::work::WorkItem],
+    turn_started: &str,
+    user_question: &str,
+) -> Option<String> {
+    if turn_started.is_empty() {
+        return None;
+    }
+    let q_words = meaningful_words(user_question);
+    let candidates: Vec<&super::work::WorkItem> = items
+        .iter()
+        .filter(|item| item.dropped_at.is_none() && item.created_at.as_str() >= turn_started)
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    let chosen = candidates
+        .iter()
+        .copied()
+        .max_by_key(|item| {
+            let t_words = meaningful_words(&item.title);
+            t_words.iter().filter(|w| q_words.contains(*w)).count()
+        })
+        .filter(|item| {
+            let overlap = meaningful_words(&item.title)
+                .iter()
+                .filter(|w| q_words.contains(*w))
+                .count();
+            overlap > 0 || candidates.len() == 1
+        })?;
+    clean_subject_phrase(&chosen.title, 36)
+}
+
+/// Derives a concise plain-English subject (<= 36 chars) directly from the user's message so an
+/// auto-filed card title always names what it is replying to.
+fn derive_subject_from_user_question(user_question: &str) -> Option<String> {
+    let mut text = user_question.trim();
+    if text.is_empty() {
+        return None;
+    }
+    // Strip trailing opinion/page asks so the subject focuses on the topic itself.
+    let lower = text.to_ascii_lowercase();
+    for tail in [
+        "what u think",
+        "what do you think",
+        "what do u think",
+        "wdyt",
+        "thoughts?",
+        "live page pls",
+        "live page please",
+        "give me live page",
+        "gimme live page",
+        "pls fix",
+        "please fix",
+    ] {
+        if let Some(pos) = lower.find(tail) {
+            if pos >= 10 {
+                text = text[..pos].trim();
+                break;
+            }
+        }
+    }
+    // Iteratively peel conversational/request lead-ins off the front.
+    const LEAD_INS: &[&str] = &[
+        "yo ",
+        "hey ",
+        "hi ",
+        "fam ",
+        "homie ",
+        "please ",
+        "pls ",
+        "plz ",
+        "can you ",
+        "can u ",
+        "could you ",
+        "could u ",
+        "would you ",
+        "i wanna ",
+        "i want a ",
+        "i want to ",
+        "i want ",
+        "give me a ",
+        "give me ",
+        "gimme a ",
+        "gimme ",
+        "make me a ",
+        "make me ",
+        "show me ",
+        "tell me ",
+        "reply about ",
+        "answer about ",
+        "a live page ",
+        "live page ",
+        "with lots of options ",
+        "with a lot of options ",
+        "with options ",
+        "options on how to ",
+        "options for ",
+        "options on ",
+        "on how to ",
+        "about how to ",
+        "about ",
+        "regarding ",
+        "on ",
+    ];
+    loop {
+        let trimmed = text.trim_start_matches([',', '.', ':', ';', '-', ' ']);
+        let low = trimmed.to_ascii_lowercase();
+        if let Some(prefix) = LEAD_INS.iter().find(|p| low.starts_with(*p)) {
+            let next = trimmed[prefix.len()..].trim();
+            if !next.is_empty() {
+                text = next;
+                continue;
+            }
+        }
+        text = trimmed;
+        break;
+    }
+    // Cut at the first sentence/clause boundary if the topic already has enough words.
+    for sep in ["? ", ". ", "! ", " until ", " then ", " because "] {
+        let low = text.to_ascii_lowercase();
+        if let Some(pos) = low.find(sep) {
+            if pos >= 12 {
+                text = text[..pos].trim();
+            }
+        }
+    }
+    clean_subject_phrase(text, 36)
+}
+
+fn clean_subject_phrase(raw: &str, max_chars: usize) -> Option<String> {
+    let mut cleaned = raw
+        .trim()
+        .trim_matches(['"', '\'', '(', ')', '[', ']'])
+        .to_string();
+    // Strip trailing parenthetical metadata like "(Live page)" or "(#2069)".
+    if let Some(pos) = cleaned.rfind(" (") {
+        if cleaned.ends_with(')') && pos >= 8 {
+            cleaned.truncate(pos);
+        }
+    }
+    // Flatten inner ": " so the combined "<subject>: <takeaway>" keeps a single colon.
+    cleaned = cleaned.replace(": ", " - ");
+    let trimmed = trim_phrase_cleanly(&cleaned, max_chars, false);
+    let trimmed = trimmed
+        .trim_end_matches(['.', ':', ',', ';', '?', '!', '-'])
+        .trim();
+    if trimmed.chars().count() < 4
+        || crate::visual_pages::generic_title_refusal(trimmed).is_some()
+        || crate::visual_pages::internal_id_title_refusal(trimmed).is_some()
+    {
+        return None;
+    }
+    let mut chars = trimmed.chars();
+    let first = chars.next()?;
+    let capitalized = format!("{}{}", first.to_uppercase(), chars.as_str());
+    Some(capitalized)
+}
+
+fn meaningful_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .map(|w| w.to_ascii_lowercase())
+        .filter(|w| w.len() >= 3 && !is_dangling_title_word(w))
+        .collect()
+}
+
+fn is_dangling_title_word(word: &str) -> bool {
+    matches!(
+        word.to_ascii_lowercase().as_str(),
+        "a" | "an"
+            | "the"
+            | "and"
+            | "or"
+            | "nor"
+            | "but"
+            | "so"
+            | "yet"
+            | "for"
+            | "of"
+            | "to"
+            | "in"
+            | "on"
+            | "at"
+            | "by"
+            | "with"
+            | "from"
+            | "into"
+            | "onto"
+            | "about"
+            | "over"
+            | "under"
+            | "between"
+            | "through"
+            | "when"
+            | "while"
+            | "where"
+            | "that"
+            | "which"
+            | "who"
+            | "whom"
+            | "whose"
+            | "what"
+            | "if"
+            | "as"
+            | "because"
+            | "since"
+            | "until"
+            | "unless"
+            | "although"
+            | "though"
+            | "than"
+            | "then"
+            | "this"
+            | "these"
+            | "those"
+            | "its"
+            | "my"
+            | "your"
+            | "our"
+            | "their"
+            | "is"
+            | "are"
+            | "was"
+            | "were"
+            | "be"
+            | "been"
+            | "being"
+            | "has"
+            | "have"
+            | "had"
+            | "do"
+            | "does"
+            | "did"
+            | "will"
+            | "would"
+            | "can"
+            | "could"
+            | "should"
+            | "may"
+            | "might"
+            | "not"
+            | "no"
+            | "very"
+            | "just"
+            | "also"
+            | "like"
+            | "really"
+            | "pls"
+            | "please"
+    )
+}
+
+/// Trims `text` to at most `max_chars` without ever cutting mid-word or ending on a dangling
+/// conjunction/preposition/article like "when", "the", or "with". Appends `…` when `ellipsis` is
+/// true and text was shortened.
+fn trim_phrase_cleanly(text: &str, max_chars: usize, ellipsis: bool) -> String {
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.chars().count() <= max_chars {
+        return normalized;
+    }
+    let budget = if ellipsis {
+        max_chars.saturating_sub(1)
+    } else {
+        max_chars
+    };
+    let mut words: Vec<&str> = Vec::new();
+    let mut len = 0usize;
+    for word in normalized.split_whitespace() {
+        let wlen = word.chars().count();
+        let next = if words.is_empty() {
+            wlen
+        } else {
+            len + 1 + wlen
+        };
+        if next > budget {
+            break;
+        }
+        words.push(word);
+        len = next;
+    }
+    if words.is_empty() {
+        let clipped: String = normalized.chars().take(budget).collect();
+        return if ellipsis {
+            format!("{clipped}\u{2026}")
+        } else {
+            clipped
+        };
+    }
+    // Prefer a natural clause break (comma, semicolon, colon) if one lands in the back half.
+    let joined = words.join(" ");
+    let mut candidate = joined.clone();
+    for sep in ["; ", ": ", ", "] {
+        if let Some(pos) = joined.rfind(sep) {
+            let prefix = joined[..pos].trim();
+            if prefix.chars().count() >= (budget * 45) / 100 && prefix.chars().count() >= 12 {
+                candidate = prefix.to_string();
+                break;
+            }
+        }
+    }
+    // Strip dangling stop-words from the end so titles never end on "... move when".
+    let mut final_words: Vec<&str> = candidate.split_whitespace().collect();
+    while final_words.len() > 2 {
+        let last_clean = final_words
+            .last()
+            .copied()
+            .unwrap_or_default()
+            .trim_matches(|c: char| !c.is_alphanumeric());
+        if is_dangling_title_word(last_clean) {
+            final_words.pop();
+        } else {
+            break;
+        }
+    }
+    let out = final_words
+        .join(" ")
+        .trim_end_matches([',', ';', ':', '-', ' '])
+        .to_string();
+    if ellipsis && out.chars().count() < normalized.chars().count() {
+        format!("{out}\u{2026}")
+    } else {
+        out
+    }
+}
+
+fn is_conversational_prefix(prefix: &str) -> bool {
+    let low = prefix.trim().to_ascii_lowercase();
+    const OPENERS: &[&str] = &[
+        "i like",
+        "i think",
+        "i agree",
+        "i don't",
+        "i dont",
+        "i would",
+        "i'd",
+        "i remember",
+        "i've",
+        "i have",
+        "i am",
+        "i'm",
+        "yes",
+        "no",
+        "sure",
+        "good",
+        "great",
+        "fair",
+        "right",
+        "agreed",
+        "honestly",
+        "actually",
+        "basically",
+        "in short",
+        "short answer",
+        "to answer",
+        "here's",
+        "here is",
+        "that's",
+        "that is",
+        "this is",
+        "it's",
+        "it is",
+        "my pick",
+        "my take",
+        "with one",
+        "one condition",
+        "note",
+        "update",
+        "summary",
+        "answer",
+        "status",
+        "done",
+        "ok",
+        "okay",
+    ];
+    OPENERS.iter().any(|opener| {
+        low == *opener
+            || low.starts_with(&format!("{opener} "))
+            || low.starts_with(&format!("{opener},"))
+    })
+}
+
+/// Derives a self-contained plain-English title (<= 84 chars) from a heading-less v2 coordinator
+/// answer, prefixing the subject the user asked about when the reply does not already name it, and
+/// never slicing mid-sentence onto a dangling word.
+fn derive_v2_answer_card_title(
+    reply: &str,
+    session_title: &str,
+    context: &AutoAnswerContext,
+) -> Option<String> {
+    const MAX_TITLE_CHARS: usize = 84;
     let cleaned = strip_v2_echo_footer(reply);
     let first = cleaned
         .lines()
@@ -938,22 +1428,69 @@ fn derive_v2_answer_card_title(reply: &str, session_title: &str) -> Option<Strin
         .trim_start_matches(['#', '-', '*', '>', ' '])
         .replace("**", "")
         .replace('`', "");
-    let sentence = plain
-        .split_once(". ")
-        .map(|(head, _)| head)
+    let sentence = [". ", "! ", "? "]
+        .iter()
+        .filter_map(|sep| plain.find(sep).map(|idx| (idx, *sep)))
+        .min_by_key(|(idx, _)| *idx)
+        .map(|(idx, sep)| {
+            if sep == "? " {
+                &plain[..=idx]
+            } else {
+                &plain[..idx]
+            }
+        })
         .unwrap_or(plain.as_str())
         .trim()
         .trim_end_matches(['.', ':']);
-    let mut title = String::new();
-    for word in sentence.split_whitespace() {
-        if !title.is_empty() && title.chars().count() + 1 + word.chars().count() > 72 {
-            break;
+
+    let explicit_subject = sentence.split_once(": ").and_then(|(head, rest)| {
+        let head = head.trim();
+        let rest = rest.trim();
+        let hlen = head.chars().count();
+        if (3..=48).contains(&hlen)
+            && !rest.is_empty()
+            && !head.contains('?')
+            && !is_conversational_prefix(head)
+        {
+            Some((head.to_string(), rest.to_string()))
+        } else {
+            None
         }
-        if !title.is_empty() {
-            title.push(' ');
+    });
+
+    let title = if let Some((head, rest)) = explicit_subject {
+        let budget = MAX_TITLE_CHARS.saturating_sub(head.chars().count() + 2);
+        if budget >= 14 {
+            let takeaway = trim_phrase_cleanly(&rest, budget, true);
+            format!("{head}: {takeaway}")
+        } else {
+            trim_phrase_cleanly(sentence, MAX_TITLE_CHARS, true)
         }
-        title.push_str(word);
-    }
+    } else if let Some(subject) = context.subject.as_deref() {
+        // Avoid duplicating the subject if the opening sentence already names it.
+        let subj_words = meaningful_words(subject);
+        let sent_words = meaningful_words(sentence);
+        let already_named = !subj_words.is_empty()
+            && subj_words
+                .iter()
+                .filter(|w| sent_words.contains(*w))
+                .count()
+                >= subj_words.len().min(2);
+        if already_named {
+            trim_phrase_cleanly(sentence, MAX_TITLE_CHARS, true)
+        } else {
+            let budget = MAX_TITLE_CHARS.saturating_sub(subject.chars().count() + 2);
+            if budget >= 16 {
+                let takeaway = trim_phrase_cleanly(sentence, budget, true);
+                format!("{subject}: {takeaway}")
+            } else {
+                trim_phrase_cleanly(sentence, MAX_TITLE_CHARS, true)
+            }
+        }
+    } else {
+        trim_phrase_cleanly(sentence, MAX_TITLE_CHARS, true)
+    };
+
     let title = title.trim().to_string();
     if title.chars().count() < 8
         || title.eq_ignore_ascii_case(session_title.trim())
@@ -963,6 +1500,92 @@ fn derive_v2_answer_card_title(reply: &str, session_title: &str) -> Option<Strin
         return None;
     }
     Some(title)
+}
+
+/// Formats an auto-filed answer card body: prepends a concise `> **You asked:** …` quote when the
+/// user prompt is available, and removes an opening line that duplicates the title verbatim.
+fn format_v2_answer_card_body(body: &str, card_title: &str, context: &AutoAnswerContext) -> String {
+    let normalize = |text: &str| {
+        visible_markdown_text(text)
+            .trim()
+            .trim_start_matches(['#', '-', '*', '>', ' '])
+            .replace("**", "")
+            .replace('`', "")
+            .trim_end_matches(['.', ':', '\u{2026}'])
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase()
+    };
+    let title_norm = normalize(card_title);
+    let takeaway_norm = card_title
+        .split_once(": ")
+        .map(|(_, rest)| normalize(rest))
+        .unwrap_or_default();
+
+    let lines: Vec<&str> = body.lines().collect();
+    let title_truncated = card_title.ends_with('\u{2026}');
+    let trimmed_body = if let Some(first_idx) = lines.iter().position(|l| !l.trim().is_empty()) {
+        let first_line = lines[first_idx].trim();
+        let first_norm = normalize(first_line);
+        let has_more = lines[first_idx + 1..].iter().any(|l| !l.trim().is_empty());
+        let matches_title = |norm: &str| {
+            !norm.is_empty()
+                && (norm == title_norm || (!takeaway_norm.is_empty() && norm == takeaway_norm))
+        };
+        if has_more && !title_truncated && matches_title(&first_norm) {
+            lines[first_idx + 1..].join("\n").trim().to_string()
+        } else if !title_truncated
+            && !first_line.starts_with(['-', '*', '>', '`', '#'])
+            && !first_line
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit())
+        {
+            // Also drop a repeated opening sentence inside a single paragraph so the card body
+            // does not immediately echo its own title verbatim.
+            let split = [". ", "! ", "? "]
+                .iter()
+                .filter_map(|sep| first_line.find(sep).map(|idx| (idx, *sep)))
+                .min_by_key(|(idx, _)| *idx)
+                .map(|(idx, sep)| {
+                    let head = if sep == "? " {
+                        &first_line[..=idx]
+                    } else {
+                        &first_line[..idx]
+                    };
+                    let rest = first_line[idx + sep.len()..].trim();
+                    (head, rest)
+                });
+            if let Some((head, rest)) = split {
+                let balanced =
+                    head.matches("**").count() % 2 == 0 && head.matches('`').count() % 2 == 0;
+                if balanced && matches_title(&normalize(head)) && (!rest.is_empty() || has_more) {
+                    let mut rebuilt = Vec::new();
+                    if !rest.is_empty() {
+                        rebuilt.push(rest);
+                    }
+                    rebuilt.extend_from_slice(&lines[first_idx + 1..]);
+                    rebuilt.join("\n").trim().to_string()
+                } else {
+                    body.trim().to_string()
+                }
+            } else {
+                body.trim().to_string()
+            }
+        } else {
+            body.trim().to_string()
+        }
+    } else {
+        body.trim().to_string()
+    };
+
+    if context.user_question.is_empty() {
+        trimmed_body
+    } else {
+        let asked = trim_phrase_cleanly(&context.user_question, 160, true);
+        format!("> **You asked:** {asked}\n\n{trimmed_body}")
+    }
 }
 
 /// Characters of an automatic answer that go in the card's body, and again in its collapsed
