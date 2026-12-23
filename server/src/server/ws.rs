@@ -172,6 +172,13 @@ impl EventStreamMode {
             _ => Self::Full,
         }
     }
+
+    /// Whether a client on this stream can have a chat on screen, so Auto Sleep reckons with it
+    /// (`GxserverEventHub::viewer_count`). A notification socket carries no chat and no list: a
+    /// phone keeps one per paired computer just to hear about news.
+    pub(crate) fn can_show_chats(self) -> bool {
+        self != Self::Notifications
+    }
 }
 
 /// CDXC:Notifications 2026-10-31 WHY:
@@ -269,6 +276,9 @@ pub(crate) async fn handle_event_socket_scoped(
     let (mut socket_sender, mut socket_receiver) = socket.split();
     let (outbound_tx, mut outbound_rx) = state.event_hub.client_channel();
     let mut broadcast_rx = state.event_hub.subscribe();
+    let _viewer = mode
+        .can_show_chats()
+        .then(|| state.event_hub.viewer_opened());
     let chat_filter =
         (mode == EventStreamMode::SessionChat).then(|| Arc::new(RwLock::new(HashSet::new())));
     if outbound_tx

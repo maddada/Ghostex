@@ -241,6 +241,26 @@ fn a_standalone_omp_session_showing_an_approval_waits_for_the_user() {
     assert_eq!(fixture.awaiting_approval(), None);
 }
 
+/// Auto Sleep's own look before it stops an agent, with nothing having read the screen before: the
+/// approval keeps the session awake and marks it, and an answered one lets it sleep.
+#[test]
+fn auto_sleep_reads_the_screen_and_leaves_a_waiting_approval_awake() {
+    let waits = |fixture: &Fixture| {
+        crate::server::session_auto_sleep_sweep::screen_waits_for_approval(
+            &fixture.state,
+            fixture.project_id(),
+            &fixture.session_id,
+        )
+    };
+    let fixture = Fixture::new();
+    let daemon = ScreenDaemon::serve(&fixture.zmx_name, APPROVAL_SCREEN);
+    assert_eq!(fixture.awaiting_approval(), None);
+    assert!(waits(&fixture));
+    assert_eq!(fixture.awaiting_approval(), Some(json!(true)));
+    daemon.show(&answered_screen());
+    assert!(!waits(&fixture));
+}
+
 #[test]
 fn a_session_without_an_approval_on_screen_does_not_wait() {
     let fixture = Fixture::new();
