@@ -108,10 +108,7 @@ pub(crate) fn check_create(state: &AppState, caller: &Principal, body: &Value) -
         return None;
     }
     // Nothing to ask the computer about: the usual case, a user's own computer.
-    if host
-        && rules.rule(own_id, &name, true) == Rule::Always
-        && rules.keep_free(true) == (0, 0)
-    {
+    if host && rules.rule(own_id, &name, true) == Rule::Always && rules.keep_free(true) == (0, 0) {
         return None;
     }
     refusal(&rules, own_id, &name, host, &own_seen(), claim(params))
@@ -119,14 +116,26 @@ pub(crate) fn check_create(state: &AppState, caller: &Principal, body: &Value) -
 
 /// The user's rule for a computer a coordinator names, checked on the computer the coordinator
 /// runs on with what the other one last said (`peers.rs`); that one checks again itself.
-pub(crate) fn refusal_for(state: &AppState, server_id: &str, name: &str, claim: Claim) -> Option<String> {
+pub(crate) fn refusal_for(
+    state: &AppState,
+    server_id: &str,
+    name: &str,
+    claim: Claim,
+) -> Option<String> {
     let host = server_id == state.metadata.server_id;
     let seen = if host {
         own_seen()
     } else {
         super::peers::last_seen(server_id)
     };
-    refusal(&super::saved_rules(state), server_id, name, host, &seen, claim)
+    refusal(
+        &super::saved_rules(state),
+        server_id,
+        name,
+        host,
+        &seen,
+        claim,
+    )
 }
 
 /// Why the relay does not pass an agent's create on to another computer. Asked before it leaves,

@@ -337,8 +337,7 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
                 .into(),
         ));
     }
-    if (parsed.start_kind.light || parsed.start_kind.release_install)
-        && parsed.command != "create"
+    if (parsed.start_kind.light || parsed.start_kind.release_install) && parsed.command != "create"
     {
         return Err(CliError::Other(
             "--light and --install-release are only available for create.".into(),

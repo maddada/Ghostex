@@ -164,7 +164,13 @@ fn print_states(states: &[Value]) {
             })
             .collect::<Vec<_>>()
             .join("; ");
-        let or_dash = |text: String| if text.is_empty() { "-".to_string() } else { text };
+        let or_dash = |text: String| {
+            if text.is_empty() {
+                "-".to_string()
+            } else {
+                text
+            }
+        };
         rows.push([
             word("name"),
             new_work,

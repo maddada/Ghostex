@@ -41,7 +41,11 @@ impl Slowed {
             return;
         }
         let work = started_by_agents(state, rules);
-        let wanted: HashSet<&String> = if slow { work.iter().collect() } else { HashSet::new() };
+        let wanted: HashSet<&String> = if slow {
+            work.iter().collect()
+        } else {
+            HashSet::new()
+        };
         let restore: Vec<String> = if self.checked {
             self.names
                 .iter()

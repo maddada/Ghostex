@@ -73,9 +73,15 @@ pub(crate) fn require_startable_agent(
     flags: &Flags,
 ) -> CliResult<Value> {
     let row = require_launchable_agent(agent_id, allow_hidden, flags)?;
-    for (mark, why) in [("cliMissing", "isn't installed"), ("signedOut", "is signed out")] {
+    for (mark, why) in [
+        ("cliMissing", "isn't installed"),
+        ("signedOut", "is signed out"),
+    ] {
         if row[mark] == true {
-            return Err(CliError::Other(format!("{} {why} there", text(&row, "name"))));
+            return Err(CliError::Other(format!(
+                "{} {why} there",
+                text(&row, "name")
+            )));
         }
     }
     Ok(row)

@@ -183,11 +183,7 @@ pub(super) fn resolve_launch(
             }
         }
         if let Some(agent_id) = agent_id {
-            agents::require_startable_agent(
-                agent_id,
-                parsed.flags.truthy("allowHidden"),
-                &there,
-            )?;
+            agents::require_startable_agent(agent_id, parsed.flags.truthy("allowHidden"), &there)?;
         }
         Ok(())
     };

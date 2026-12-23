@@ -235,8 +235,7 @@ fn computers(
     let local = state.metadata.server_id.clone();
     let mut rows = vec![];
     let mut add = |id: &str, name: &str, available: bool| {
-        let never =
-            rules.rule(id, name, id == local) == crate::free_computers::rules::Rule::Never;
+        let never = rules.rule(id, name, id == local) == crate::free_computers::rules::Rule::Never;
         let mut row = json!({"id":id,"name":name,"available":available&&!never});
         if available && never {
             row["never"] = json!(true);

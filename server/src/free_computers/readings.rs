@@ -262,8 +262,7 @@ fn graphics_cards() -> Vec<Graphics> {
         if !is_card {
             continue;
         }
-        if let (Some(total), Some(used)) =
-            (read("mem_info_vram_total"), read("mem_info_vram_used"))
+        if let (Some(total), Some(used)) = (read("mem_info_vram_total"), read("mem_info_vram_used"))
         {
             cards.push(Graphics {
                 name: "AMD".to_string(),
@@ -329,7 +328,14 @@ fn power() -> (Option<bool>, Option<u8>) {
     let percent = text
         .lines()
         .find(|line| line.contains("InternalBattery"))
-        .and_then(|line| line.split('%').next()?.split_whitespace().last()?.parse().ok());
+        .and_then(|line| {
+            line.split('%')
+                .next()?
+                .split_whitespace()
+                .last()?
+                .parse()
+                .ok()
+        });
     (Some(text.contains("'AC Power'")), percent)
 }
 

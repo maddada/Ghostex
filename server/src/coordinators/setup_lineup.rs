@@ -693,10 +693,8 @@ fn setup_from_json_with(value: &Value, agents: &[Agent], base: &Setup, follow: b
         ),
         _ => None,
     };
-    setup.rules = crate::free_computers::rules::ComputerRules::from_setup(
-        value,
-        setup.computers.as_ref(),
-    );
+    setup.rules =
+        crate::free_computers::rules::ComputerRules::from_setup(value, setup.computers.as_ref());
     setup
 }
 

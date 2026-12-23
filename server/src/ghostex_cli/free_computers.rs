@@ -127,7 +127,10 @@ pub(crate) fn with_free_ones<T>(
     CliError::Other(if free.is_empty() {
         format!("{message}\nNo other computer with this project is free now.")
     } else {
-        format!("{message}\nFree now, with this project: {}.", free.join(", "))
+        format!(
+            "{message}\nFree now, with this project: {}.",
+            free.join(", ")
+        )
     })
 }
 
