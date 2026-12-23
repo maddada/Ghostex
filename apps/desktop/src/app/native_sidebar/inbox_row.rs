@@ -53,10 +53,6 @@ impl GhostexGpuiApp {
             .rounded(radius)
             .text_size(px(13.0 * scale))
             .hover(|row| row.bg(appearance.session_hover))
-            .when(showing, |row| {
-                row.bg(appearance.selected)
-                    .child(super::decorations::selected_outline(appearance))
-            })
             .child(titlebar_svg_icon(
                 "titlebar/inbox.svg",
                 15.0 * scale,
@@ -120,8 +116,18 @@ impl GhostexGpuiApp {
             .flex_shrink_0()
             .pl(px(insets.left))
             .pr(px(insets.right))
-            .child(row)
-            .children(play)
+            .child(
+                h_flex()
+                    .relative()
+                    .w_full()
+                    .rounded(radius)
+                    .when(showing, |line| {
+                        line.bg(appearance.selected)
+                            .child(super::decorations::selected_outline(appearance))
+                    })
+                    .child(row)
+                    .children(play),
+            )
             .into_any_element()
     }
 }

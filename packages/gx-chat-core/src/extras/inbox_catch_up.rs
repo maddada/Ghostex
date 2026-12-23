@@ -667,7 +667,7 @@ pub fn value(
     if let Some(next) = run.tour.as_ref().and_then(|tour| tour.next.as_ref()) {
         out["phase"] = json!("pause");
         out["counts"] = json!("Done");
-        out["pause"] = tour::next_card(next, chips, close, undo_left);
+        out["pause"] = tour::next_card(next, close, undo_left);
         return out;
     }
     let mut kept_rows = run.kept_rows.clone();

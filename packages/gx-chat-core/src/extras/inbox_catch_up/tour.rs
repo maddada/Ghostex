@@ -62,16 +62,12 @@ pub(super) fn next_stop() -> Effect {
     }
 }
 
-/// The pause card between two chats. `goAfterMs` is set when it goes on without a press.
-pub(super) fn next_card(
-    next: &NextStop,
-    chips: Value,
-    close: Value,
-    undo_left: Option<u64>,
-) -> Value {
+/// The pause card between two chats: only what is next, since what was done here would read as the
+/// next project's. `goAfterMs` is set when it goes on without a press.
+pub(super) fn next_card(next: &NextStop, close: Value, undo_left: Option<u64>) -> Value {
     json!({
         "title": format!("Next: {}", next.name),
-        "chips": chips,
+        "chips": [],
         "line": next.waits,
         "go": { "label": "Go on", "hint": "Go on to the next project", "command": go_on() },
         "stop": { "label": "Stop here", "hint": "Close; the rest stays in your Inbox", "command": close },
