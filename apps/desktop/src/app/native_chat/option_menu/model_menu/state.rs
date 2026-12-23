@@ -137,6 +137,15 @@ fn kept_stop(view: &Value, cursor: &Value) -> Option<usize> {
     if cursor["mode"] == true {
         return mode_stop(view);
     }
+    let rows = view["rows"].as_array().map_or(0, Vec::len);
+    if cursor["fold"] == true {
+        return view["legacy"].is_object().then_some(rows);
+    }
+    if let Some(button) = cursor["button"].as_u64() {
+        let button = button as usize;
+        let buttons = view["traits"].as_array().map_or(0, Vec::len);
+        return (button < buttons).then(|| footer_start(view) + button);
+    }
     let key = cursor["row"].as_str()?;
     view["rows"]
         .as_array()?
@@ -202,7 +211,8 @@ impl ModelMenuState {
         if view["searchEnabled"] == true {
             search.read(cx).focus_handle(cx).focus(window, cx);
         }
-        let kept = kept_stop(&view, &rows[0]["modelMenu"]["cursor"]);
+        let cursor = &rows[0]["modelMenu"]["cursor"];
+        let kept = kept_stop(&view, cursor);
         let state = Self {
             active: kept.unwrap_or_else(|| selected_row(&view)),
             view,
@@ -212,7 +222,7 @@ impl ModelMenuState {
             scroll: UniformListScrollHandle::new(),
             tab_scroll: gpui::ScrollHandle::new(),
             tab_in_view: None,
-            last_row: None,
+            last_row: cursor["lastRow"].as_str().map(str::to_owned),
             shake_at: None,
             search,
             _search_subscription: search_subscription,
@@ -481,11 +491,17 @@ impl ChatOptionMenuPanel {
             marker["reopen"] = true.into();
             // The card made again for the Mode row's note keeps its cursor (`kept_stop`).
             if !buttons_changed && next["tab"] == state.view["tab"] {
-                if state.mode_stop() == Some(state.active) {
-                    marker["cursor"] = json!({"mode": true});
+                let stop = if state.mode_stop() == Some(state.active) {
+                    json!({"mode": true})
+                } else if state.fold_stop() == Some(state.active) {
+                    json!({"fold": true})
                 } else if let Some(row) = state.rows().get(state.active) {
-                    marker["cursor"] = json!({"row": row["key"]});
-                }
+                    json!({"row": row["key"]})
+                } else {
+                    json!({"button": state.active.saturating_sub(state.footer_start())})
+                };
+                marker["cursor"] = stop;
+                marker["cursor"]["lastRow"] = json!(state.last_row);
             }
             let depth = self.depth;
             self.menu.update(cx, |menu, cx| {
