@@ -1376,6 +1376,8 @@ CEF_DISTRIBUTION_DIR="$(ghostex_cef_distribution_dir "$CEF_CACHE_DIR" "$RUST_TAR
 BUILD_CACHE_DIR="${GHOSTEX_BUILD_CACHE_DIR:-$REPO_ROOT/build/$GHOSTEX_MACOS_ARCH/build-cache}"
 # shellcheck source=build-cache.sh
 source "$SCRIPT_DIR/build-cache.sh"
+# shellcheck source=session-host-app.sh
+source "$SCRIPT_DIR/session-host-app.sh"
 # Stamp fingerprints run on the Node runtime that prepare-macos-runtime.sh
 # staged, the same one it used for its own stamps; on-demand release bundles
 # ship no Node runtime and use the packager host's node like the release tooling.
@@ -1761,6 +1763,7 @@ EOF_HELPER
 	fi
 done
 
+stage_session_host_app
 stage_gpui_lid_sleep_helper
 stage_gpui_ghostex_editor_app
 stage_gpui_sparkle_framework_if_available

@@ -346,6 +346,19 @@ sign_nested_resource_code "$APP_PATH/Contents/Resources/Web"
 sign_gxserver_bundles "$APP_PATH/Contents/Resources/Web/gxserver"
 sign_nested_resource_code "$APP_PATH/Contents/Resources/CLI"
 
+# The session host app shares the app's identifier, so it is signed with the app's entitlements too: macOS reads the ones that allow the microphone and camera from the app it judges a session by.
+SESSION_HOST_APP="$APP_PATH/Contents/Helpers/GhostexSessionHost.app"
+if [[ -d "$SESSION_HOST_APP" ]]; then
+	sign_gxserver_bundles "$SESSION_HOST_APP/Contents/Resources/Web/gxserver"
+	sign_code \
+		--force \
+		--options runtime \
+		--entitlements "$CEF_ENTITLEMENTS" \
+		"$CODE_SIGN_TIMESTAMP_FLAG" \
+		--sign "$CODE_SIGN_IDENTITY" \
+		"$SESSION_HOST_APP"
+fi
+
 LAUNCH_SERVICES_PATH="$APP_PATH/Contents/Library/LaunchServices"
 if [[ -d "$LAUNCH_SERVICES_PATH" ]]; then
 	# The privileged lid-sleep helper must be Developer ID signed with hardened
@@ -399,6 +412,15 @@ fi
 # Local starts skip this: `cargo xtask start` deep-verifies the installed copy right after the sync and re-signs it if that fails.
 if [[ "${GHOSTEX_LOCAL_START:-0}" != "1" ]]; then
 	codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+fi
+
+# macOS gives sessions the app's privacy grants only while the session host app meets the app's own designated requirement (CDXC:Zmx in session-host-app.sh).
+if [[ -d "$SESSION_HOST_APP" ]]; then
+	app_requirement="$(codesign -d -r- "$APP_PATH" 2>/dev/null | sed -n 's/^#* *designated => //p')"
+	if [[ -z "$app_requirement" ]] || ! codesign --verify --strict -R="$app_requirement" "$SESSION_HOST_APP"; then
+		echo "The session host app's signature does not match the app's, so sessions would lose the app's privacy grants: $SESSION_HOST_APP" >&2
+		exit 1
+	fi
 fi
 
 # Verify the nested helper retains its V8 entitlements after sealing the outer app.
