@@ -1,7 +1,7 @@
 //! Remote screen window enumeration, verification, switching (`/api/remoteScreenWindows`),
 //! and the server-side notification-target mode setting (`remoteScreenNotificationTarget`).
 //!
-//! CDXC:RemoteScreen 2026-12-21 DECISION:
+//! CDXC:RemoteScreen 2026-12-21 WHY:
 //! By default (`windowOnly`), tapping a waiting-window notification opens only the waiting
 //! window (its fresh snapshot first, then that single window live on request; the rest of the
 //! computer stays hidden). Showing the whole display zoomed to that window (`fullDisplayZoom`)
@@ -14,7 +14,7 @@ use axum::http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use super::{approvals, diagnose, gate, helper, lock};
+use super::{approvals, diagnose, gate, helper};
 use crate::paths::GxserverPaths;
 use crate::protocol::{rpc_error, rpc_success};
 use crate::security::Principal;
@@ -260,7 +260,7 @@ pub(crate) fn authorize_screen_caller(
     match caller {
         Principal::Owner { .. } | Principal::LocalAgent => {}
         Principal::Device { device_id } => {
-            let has_active_lease = helper::device_has_control_lease(device_id).is_some();
+            let has_active_lease = helper::device_has_lease(device_id);
             if gate::remote_screen_ask_once(paths)
                 && !approvals::is_approved(paths, device_id)
                 && !has_active_lease
@@ -291,7 +291,7 @@ pub(crate) fn authorize_screen_caller(
             ));
         }
     }
-    if lock::is_screen_locked() {
+    if super::watch::locked() {
         return Err((
             StatusCode::LOCKED,
             "remoteScreenLocked",
@@ -344,8 +344,25 @@ async fn list_windows_macos() -> Result<WindowListResult, WindowError> {
         .map_err(|e| WindowError::Failed(e.to_string()))?
 }
 
+/// This computer's displays (`{ selected, available }`) without starting a screen session, for a
+/// phone that picks a still picture. Empty where one can't be taken (Linux, Windows).
+pub(crate) async fn list_displays_once() -> Value {
+    #[cfg(target_os = "macos")]
+    if let Ok(Ok(payload)) = tokio::task::spawn_blocking(read_helper_window_list).await {
+        if let Some(displays) = payload.get("displays") {
+            return displays.clone();
+        }
+    }
+    json!({ "selected": 0, "available": [] })
+}
+
 #[cfg(target_os = "macos")]
 fn run_helper_list_windows() -> Result<WindowListResult, WindowError> {
+    parse_helper_windows_payload(&read_helper_window_list()?)
+}
+
+#[cfg(target_os = "macos")]
+fn read_helper_window_list() -> Result<Value, WindowError> {
     let Some(binary) = helper::helper_binary() else {
         return Err(WindowError::HelperMissing);
     };
@@ -377,7 +394,7 @@ fn run_helper_list_windows() -> Result<WindowListResult, WindowError> {
         }
         return Err(WindowError::Failed(msg));
     }
-    parse_helper_windows_payload(&payload)
+    Ok(payload)
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -692,14 +709,8 @@ pub(crate) fn resolve_waiting_window_in_list(
             let listed: Vec<String> = shareable
                 .iter()
                 .take(max_listed)
-                .map(|w| {
-                    let title = w.title.trim();
-                    if title.is_empty() {
-                        format!("{} ({})", w.id, w.app_name.trim())
-                    } else {
-                        format!("{} \"{}\"", w.id, title.replace('"', "'"))
-                    }
-                })
+                // No titles: the answer goes to an agent, and a title can be private.
+                .map(|w| format!("{} ({})", w.id, w.app_name.trim()))
                 .collect();
             let extra = shareable.len().saturating_sub(max_listed);
             let suffix = if extra > 0 {
@@ -747,6 +758,12 @@ pub(crate) async fn resolve_waiting_window(
     paths: &GxserverPaths,
     selector: &str,
 ) -> Result<crate::notification_feed::screen_target::ScreenTarget, String> {
+    if !super::gate::remote_screen_enabled(paths) {
+        return Err(
+            "Remote screen is off on this computer, so a window can't be attached. Leave out --window."
+                .to_string(),
+        );
+    }
     let list = list_windows(paths).await.map_err(|err| match err {
         WindowError::HelperMissing => {
             "This computer's Ghostex has no screen helper, so it cannot verify that window."
@@ -1121,13 +1138,9 @@ mod tests {
             "remoteScreenApprovalRequired"
         );
 
-        // With an active Allow-once control lease, that device is authorized while strangers stay refused.
+        // With an active Allow-once lease, that device is authorized while strangers stay refused.
         {
-            let _guard = helper::install_test_device_lease(
-                &paths,
-                "phone-allow-once",
-                ghostex_gx_protocol::remote_screen::RemoteScreenAccessLevel::Control,
-            );
+            let _guard = helper::install_test_device_lease(&paths, "phone-allow-once");
             assert!(authorize_screen_caller(&paths, &allow_once_phone, false, None).is_ok());
             assert_eq!(
                 authorize_screen_caller(&paths, &other_unapproved, false, None)
@@ -1135,16 +1148,6 @@ mod tests {
                     .1,
                 "remoteScreenApprovalRequired"
             );
-        }
-
-        // Also works for an active Allow-once view-only lease (window switching stays gated in endpoint.rs).
-        {
-            let _guard = helper::install_test_device_lease(
-                &paths,
-                "phone-allow-once",
-                ghostex_gx_protocol::remote_screen::RemoteScreenAccessLevel::View,
-            );
-            assert!(authorize_screen_caller(&paths, &allow_once_phone, false, None).is_ok());
         }
 
         // Once the Allow-once lease ends, authorization drops back to approval required.

@@ -18,6 +18,8 @@ const MIC_DRIVER_CACHE_FOR: Duration = Duration::from_secs(10);
 
 static MIC_DRIVER_CACHE: Mutex<Option<(Instant, mic::MicDriverStatus)>> = Mutex::new(None);
 
+static DRIVER_ACTION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MicDriverAction {
     Install,
@@ -78,7 +80,7 @@ pub(super) async fn handle_mic_status(state: &AppState) -> EndpointResult {
             .await
             .unwrap_or_else(|_| (mic::MicDriverStatus::default(), false));
     if changed {
-        helper::sync_mic(&state.paths);
+        helper::sync_mic_off_thread(&state.paths).await;
         broadcast_state_changed(state);
     }
     Ok(serde_json::to_value(status).unwrap_or_else(|_| json!({})))
@@ -109,11 +111,18 @@ pub(super) async fn handle_mic_driver_action(
     if !may_answer_screen_request(caller) {
         return Err(Refusal::forbidden(
             "forbidden",
-            format!(
-                "Only the Ghostex app on this computer can {verb} its virtual microphone driver."
-            ),
+            format!("Only the Ghostex app on this computer can {verb} Ghostex Microphone."),
         ));
     }
+    // One password dialog at a time: two root scripts use the same staging folder, and overlapping
+    // ones could leave the Mac with no Ghostex Microphone at all.
+    let Ok(_one_at_a_time) = DRIVER_ACTION.try_lock() else {
+        return Err(Refusal::new(
+            axum::http::StatusCode::CONFLICT,
+            "remoteScreenMicBusy",
+            "Already waiting for your password on this computer.",
+        ));
+    };
     let paths = state.paths.clone();
     let outcome = tokio::task::spawn_blocking(move || match action {
         MicDriverAction::Install => mic::install(&paths),
@@ -139,7 +148,7 @@ pub(super) async fn handle_mic_driver_action(
         audit_outcome,
     );
     if outcome.outcome == done_outcome || outcome.status.driver_loaded {
-        helper::sync_mic(&state.paths);
+        helper::sync_mic_off_thread(&state.paths).await;
     }
     broadcast_state_changed(state);
     Ok(serde_json::to_value(outcome).unwrap_or_else(|_| json!({})))

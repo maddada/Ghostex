@@ -11,79 +11,6 @@ use crate::event::EventHeader;
 
 pub const REMOTE_SCREEN_STATE_CHANGED_EVENT_TYPE: &str = "remoteScreenStateChanged";
 
-/// What a device may do when it opens this computer's screen.
-///
-/// Backward compatibility: records and responses from older gxservers omit `accessLevel`, which
-/// reads as [`Self::Control`] so pre-existing always-allowed devices keep working. An unknown
-/// non-null string value fails closed to [`Self::View`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum RemoteScreenAccessLevel {
-    /// Watch only: mouse, keyboard, clipboard writes, file upload, display switching and
-    /// microphone are refused by the host.
-    View,
-    /// Watch and control (default for legacy approved records without `accessLevel`).
-    #[default]
-    Control,
-}
-
-impl RemoteScreenAccessLevel {
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "view" => Some(Self::View),
-            "control" => Some(Self::Control),
-            _ => None,
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::View => "view",
-            Self::Control => "control",
-        }
-    }
-
-    pub const fn is_view_only(self) -> bool {
-        matches!(self, Self::View)
-    }
-
-    pub const fn allows_control(self) -> bool {
-        matches!(self, Self::Control)
-    }
-
-    /// The narrower of two access levels (`View` caps `Control`).
-    pub const fn min_level(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Control, Self::Control) => Self::Control,
-            _ => Self::View,
-        }
-    }
-}
-
-fn deserialize_access_level<'de, D>(deserializer: D) -> Result<RemoteScreenAccessLevel, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let Some(raw) = Option::<String>::deserialize(deserializer)? else {
-        return Ok(RemoteScreenAccessLevel::Control);
-    };
-    Ok(RemoteScreenAccessLevel::parse(&raw).unwrap_or(RemoteScreenAccessLevel::View))
-}
-
-fn deserialize_opt_access_level<'de, D>(
-    deserializer: D,
-) -> Result<Option<RemoteScreenAccessLevel>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let Some(raw) = Option::<String>::deserialize(deserializer)? else {
-        return Ok(None);
-    };
-    Ok(Some(
-        RemoteScreenAccessLevel::parse(&raw).unwrap_or(RemoteScreenAccessLevel::View),
-    ))
-}
-
 fn deserialize_opt_scope<'de, D>(deserializer: D) -> Result<Option<RemoteScreenScope>, D::Error>
 where
     D: Deserializer<'de>,
@@ -158,14 +85,6 @@ pub struct RemoteScreenViewerLease {
     pub device_id: Option<String>,
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub device_name: String,
-    /// Current effective level (`Control` only while this lease holds the exclusive control lock).
-    #[serde(deserialize_with = "deserialize_access_level")]
-    pub access_level: RemoteScreenAccessLevel,
-    /// Maximum level authorized for this lease (used to tell view-only grants from released control).
-    #[serde(deserialize_with = "deserialize_access_level")]
-    pub granted_access_level: RemoteScreenAccessLevel,
-    #[serde(deserialize_with = "crate::de::null_as_default")]
-    pub has_control: bool,
     #[serde(deserialize_with = "crate::de::lenient_u64")]
     pub started_at_ms: u64,
     #[serde(deserialize_with = "crate::de::lenient_u64")]
@@ -201,7 +120,7 @@ pub enum RemoteScreenLockStatus {
     Unknown,
     /// Host could not invoke the OS lock trigger.
     Failed,
-    /// Caller was not authorized to lock the host (e.g. a view-only device).
+    /// Caller may not lock the host (sharing is off).
     Denied,
     /// Lock was skipped because another viewer is still actively connected.
     Skipped,
@@ -220,8 +139,6 @@ pub struct RemoteScreenPendingApproval {
     pub requested_at_ms: u64,
     #[serde(deserialize_with = "crate::de::lenient_u64")]
     pub expires_at_ms: u64,
-    #[serde(deserialize_with = "deserialize_access_level")]
-    pub requested_access_level: RemoteScreenAccessLevel,
 }
 
 /// A device answered with Always allow.
@@ -232,8 +149,6 @@ pub struct RemoteScreenApprovedDevice {
     pub device_name: String,
     #[serde(deserialize_with = "crate::de::lenient_u64")]
     pub approved_at_ms: u64,
-    #[serde(deserialize_with = "deserialize_access_level")]
-    pub access_level: RemoteScreenAccessLevel,
 }
 
 /// What macOS lets the screen helper (GhostexScreen) do on that Mac.
@@ -366,17 +281,8 @@ pub struct RemoteScreenStatus {
     pub running: bool,
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub locked: bool,
-    /// True while the running session currently has no active control holder (view-only).
-    pub view_only: Option<bool>,
-    /// Effective access level of the running stream (`None` while nothing runs, or from an older
-    /// gxserver).
-    #[serde(deserialize_with = "deserialize_opt_access_level")]
-    pub access_level: Option<RemoteScreenAccessLevel>,
     pub viewer_device_id: Option<String>,
     pub viewer_name: Option<String>,
-    /// Lease id, device id and name of the single viewer currently holding exclusive control.
-    pub control_holder_lease_id: Option<String>,
-    pub control_holder_name: Option<String>,
     /// Number of active viewer leases on the running stream (`0` while not running).
     #[serde(deserialize_with = "crate::de::lenient_u64")]
     pub viewer_count: u64,
@@ -525,14 +431,6 @@ mod tests {
         assert!(status.enabled);
         assert!(status.running);
         assert_eq!(status.approved_devices.len(), 1);
-        assert_eq!(
-            status.approved_devices[0].access_level,
-            RemoteScreenAccessLevel::Control
-        );
-        assert_eq!(
-            status.pending_approvals[0].requested_access_level,
-            RemoteScreenAccessLevel::Control
-        );
         assert!(!status.clipboard_enabled);
         assert!(!status.mic_enabled);
         assert!(!status.mic_active);
@@ -545,10 +443,10 @@ mod tests {
     }
 
     #[test]
-    fn unknown_access_level_fails_closed_to_view_and_unknown_variants_survive() {
+    fn access_levels_of_another_version_and_unknown_variants_are_read() {
         let payload = json!({
             "enabled": true,
-            "accessLevel": "future-mode",
+            "accessLevel": "view",
             "lastStopReason": "someFutureReason",
             "scope": { "kind": "futureKind", "id": 7 },
             "approvedDevices": [
@@ -558,21 +456,9 @@ mod tests {
             ]
         });
         let status: RemoteScreenStatus = serde_json::from_value(payload).unwrap();
-        assert_eq!(status.access_level, Some(RemoteScreenAccessLevel::View));
         assert_eq!(status.last_stop_reason, Some(RemoteScreenStopReason::Other));
         assert_eq!(status.scope, Some(RemoteScreenScope::Unknown));
-        assert_eq!(
-            status.approved_devices[0].access_level,
-            RemoteScreenAccessLevel::View
-        );
-        assert_eq!(
-            status.approved_devices[1].access_level,
-            RemoteScreenAccessLevel::View
-        );
-        assert_eq!(
-            status.approved_devices[2].access_level,
-            RemoteScreenAccessLevel::Control
-        );
+        assert_eq!(status.approved_devices.len(), 3);
     }
 
     #[test]
@@ -635,8 +521,6 @@ mod tests {
         let status: RemoteScreenStatus = serde_json::from_value(payload).unwrap();
         assert_eq!(status.viewer_count, 2);
         assert_eq!(status.viewers.len(), 2);
-        assert!(status.viewers[0].has_control);
-        assert!(!status.viewers[1].has_control);
         assert!(status.clipboard_enabled);
         assert!(status.mic_enabled);
         assert!(status.mic_active);

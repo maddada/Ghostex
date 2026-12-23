@@ -82,8 +82,7 @@ pub(crate) async fn refresh(
     now: Permissions,
 ) -> (bool, bool) {
     let _starting = STARTING.lock().await;
-    let mut stop_reason = None;
-    let (options, read_only, guide) = {
+    let (options, guide) = {
         let mut guard = running();
         let Some(s) = guard.as_mut().filter(|s| s.session_id == session_id) else {
             return (false, false);
@@ -102,12 +101,9 @@ pub(crate) async fn refresh(
         }
         if s.capture.is_some() {
             if s.capture_exited() {
-                *guard = None;
-                stop_reason = Some(RemoteScreenStopReason::HelperExited);
+                super::idle_lock::end_session(&mut guard);
                 drop(guard);
-                if let Some(reason) = stop_reason {
-                    record_stop(reason);
-                }
+                record_stop(RemoteScreenStopReason::HelperExited);
                 return (true, false);
             }
             return (changed, guide);
@@ -122,7 +118,11 @@ pub(crate) async fn refresh(
             } else {
                 RemoteScreenStopReason::PermissionRevoked
             };
-            *guard = None;
+            if sharing_ended {
+                *guard = None;
+            } else {
+                super::idle_lock::end_session(&mut guard);
+            }
             drop(guard);
             record_stop(reason);
             return (true, false);
@@ -130,21 +130,16 @@ pub(crate) async fn refresh(
         if !now.screen_recording || !s.viewer_waiting {
             return (changed, guide);
         }
-        let primary = s.primary_viewer();
-        let any_control_grant = s
-            .leases
-            .iter()
-            .any(|l| l.granted_access_level.allows_control());
-        let read_only = !any_control_grant;
         let spec = LaunchSpec::from_scope(
             paths,
             s.capture_scope(),
-            primary.map(|l| l.device_name.clone()),
+            s.leases.first().map(|l| l.device_name.clone()),
             true,
         );
-        (spec, read_only, guide)
+        (spec, guide)
     };
-    let answer = launch(paths, &options, read_only).await;
+    let answer = launch(paths, &options, false).await;
+    let mut stop_reason = None;
     {
         let mut guard = running();
         // Stop, revoke and disable can all race launch. Dropping the unclaimed capture
@@ -161,7 +156,7 @@ pub(crate) async fn refresh(
                     ) =>
                 {
                     s.capture = Some(capture);
-                    s.capture_read_only = read_only;
+                    s.capture_read_only = false;
                     s.problems = problems;
                     s.update_notice(now);
                     let resumed = Instant::now();
@@ -176,7 +171,7 @@ pub(crate) async fn refresh(
                     if let Err(err) = error {
                         trail(&format!("could not resume screen: {err:?}"));
                     }
-                    *guard = None;
+                    super::idle_lock::end_session(&mut guard);
                     stop_reason = Some(RemoteScreenStopReason::HelperExited);
                 }
             }
@@ -187,13 +182,12 @@ pub(crate) async fn refresh(
     }
     sync_sound(paths);
     sync_quality(paths);
-    sync_mic(paths);
+    sync_mic_off_thread(paths).await;
     (true, guide)
 }
 
 #[cfg(test)]
 mod tests {
-    use ghostex_gx_protocol::remote_screen::RemoteScreenAccessLevel;
     use tokio::sync::watch;
 
     use super::*;
@@ -222,8 +216,6 @@ mod tests {
     fn revoke_and_restore_on_one_ticket() {
         let (signal_tx, _) = watch::channel(LeaseSignal {
             active: true,
-            granted_control: true,
-            has_control: true,
             clipboard_enabled: false,
             file_transfer_enabled: true,
             sound_enabled: true,
@@ -250,15 +242,15 @@ mod tests {
                 ticket: "approved".into(),
                 device_id: None,
                 device_name: "Phone".into(),
-                granted_access_level: RemoteScreenAccessLevel::Control,
                 is_device_principal: true,
+                knows_clipboard_switch: true,
+                heartbeats: true,
                 started_at_ms: 1,
                 last_activity: Instant::now(),
                 last_activity_ms: 1,
                 signal_tx,
             }],
-            control_holder_lease_id: Some("l1".into()),
-            had_control_viewer: true,
+            had_viewer: true,
             agent_last_used: None,
             preserve_session_state: false,
             clipboard_setting: None,
@@ -333,9 +325,6 @@ http.server.HTTPServer(('127.0.0.1',port),type('Health',(http.server.BaseHTTPReq
         let info = start_viewer(
             &paths,
             StartOptions {
-                granted_access_level: RemoteScreenAccessLevel::Control,
-                want_control: true,
-                take_control: false,
                 is_device_principal: true,
                 file_transfers: false,
                 sound: false,
@@ -349,6 +338,8 @@ http.server.HTTPServer(('127.0.0.1',port),type('Health',(http.server.BaseHTTPReq
                 viewer_device_id: Some("phone".into()),
                 viewer_name: None,
                 replace_lease_id: None,
+                knows_clipboard_switch: true,
+                revoke_count: revoke_count(),
             },
             Some(now),
             0,
@@ -371,6 +362,8 @@ http.server.HTTPServer(('127.0.0.1',port),type('Health',(http.server.BaseHTTPReq
                 .as_ref()
                 .unwrap()
                 .child
+                .as_ref()
+                .unwrap()
                 .id()
         };
         let first = pid();
@@ -438,9 +431,6 @@ http.server.HTTPServer(('127.0.0.1',port),type('Health',(http.server.BaseHTTPReq
         let _join = start_viewer(
             &paths,
             StartOptions {
-                granted_access_level: RemoteScreenAccessLevel::Control,
-                want_control: true,
-                take_control: false,
                 is_device_principal: true,
                 file_transfers: false,
                 sound: false,
@@ -454,6 +444,8 @@ http.server.HTTPServer(('127.0.0.1',port),type('Health',(http.server.BaseHTTPReq
                 viewer_device_id: Some("phone".into()),
                 viewer_name: None,
                 replace_lease_id: None,
+                knows_clipboard_switch: true,
+                revoke_count: revoke_count(),
             },
             Some(denied),
             1,

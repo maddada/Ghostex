@@ -5,12 +5,9 @@
 //! Enforces per-viewer lease boundaries right at the proxy:
 //! - Viewers reach only the viewer page, its socket and the file panel over HTTP
 //!   (`blocked_http_route`); every other helper route, `/audio-input` among them, is gxserver's own.
-//! - View-only viewers (or viewers not currently holding the exclusive control lease) are refused
-//!   files and uploads by their rules and non-read-only WebSocket commands/binary frames, and see
-//!   `readOnly: true` in `hello`.
 //! - Clipboard and microphone frames are dynamically gated by `remoteScreenClipboard` and
 //!   `remoteScreenMic`.
-//! - Revoking, downgrading, or leaving a viewer lease immediately releases held keys/mic (`r`,
+//! - Revoking or leaving a viewer lease immediately releases held keys/mic (`r`,
 //!   `mi,0`) and tears down only that viewer's WebSocket without disrupting other viewers.
 
 use std::sync::Arc;
@@ -22,12 +19,13 @@ use axum::{
     http::{header, HeaderName, HeaderValue, Method, Response, StatusCode},
     response::IntoResponse,
 };
-use futures_util::{SinkExt as _, StreamExt as _};
+use futures_util::{stream::SplitSink, SinkExt as _, StreamExt as _};
 use hyper_util::rt::TokioIo;
 use serde_json::Value;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::{
     tungstenite::{
+        handshake::derive_accept_key,
         protocol::{frame::coding::CloseCode, CloseFrame, Role, WebSocketConfig},
         Message,
     },
@@ -43,10 +41,6 @@ use crate::server::AppState;
 
 pub(crate) const REMOTE_SCREEN_PROXY_PREFIX: &str = "/api/remoteScreen/";
 
-/// Commands a view-only (non-controlling) viewer may send over WebSocket, matching voxl's
-/// `READ_ONLY_COMMANDS` in `apps/screen-helper/vendor/voxl-server-0.4.0/src/server.rs` (`co`, `px`
-/// and the direct route's `do`, `dc`, `dx` included; `au` is gated separately by `sound_enabled`).
-const READ_ONLY_WS_COMMANDS: &[&str] = &["a", "v", "kf", "po", "co", "px", "do", "dc", "dx"];
 /// Server -> client binary opcodes (`voxl/web/src/protocol.ts`).
 const BIN_SERVER_AUDIO_OPUS: u8 = 0x02;
 const BIN_SERVER_CLIP_IMAGE: u8 = 0x04;
@@ -60,7 +54,7 @@ const CLIP_REFUSED: &str = r#"{"t":"clipRefused"}"#;
 /// Throttle lease activity touches on 60fps WS traffic to avoid lock contention.
 const LEASE_TOUCH_INTERVAL: Duration = Duration::from_secs(2);
 
-/// How long a controlling viewer may send nothing before the helper lets go of the keys and the
+/// How long a viewer may send nothing before the helper lets go of the keys and the
 /// mouse button it holds for that viewer. The page answers the helper's ping every 500 ms, so
 /// three seconds without a frame means the link is gone even though the socket still looks open.
 ///
@@ -101,26 +95,74 @@ fn ended_close_frame() -> CloseFrame {
 /// How long a viewer whose lease ended may take to hear of it before its socket is dropped.
 const ENDED_CLOSE_WAIT: Duration = Duration::from_secs(2);
 
-/// Sends to the viewer, but not past the end of its lease, which the loop then sees next.
+/// How many short messages (never picture or sound) may wait for a viewer that reads slowly.
+const NOTES_WAITING: usize = 256;
+
+/// Writes to the viewer until its socket fails: short messages first, then the helper's frames.
 ///
-/// CDXC:RemoteScreen 2026-12-23 WHY: to a viewer far away the picture can go past this proxy, straight
-/// from the helper (voxl's `src/direct/mod.rs`), until the helper's socket for that viewer closes. A
-/// viewer that stops reading its own socket would hold the loop up in a send and keep seeing the
-/// screen after its access was taken away. For the same reason an ended lease closes the helper's
-/// side first.
-async fn send_to_viewer<C>(
-    client_ws: &mut WebSocketStream<C>,
-    lease: &mut watch::Receiver<LeaseSignal>,
-    message: Message,
-) -> Result<(), tokio_tungstenite::tungstenite::Error>
-where
+/// CDXC:RemoteScreen 2026-12-23 WHY: the proxy's loop never waits for the viewer to read. On a slow link it once stood in a send of the picture, so the viewer's keys and clicks came late in bursts and the 3 s release of held keys could not run. It would also hold up the end of the lease: to a viewer far away the picture can go past this proxy, straight from the helper (voxl's `src/direct/mod.rs`), until the helper's socket for that viewer closes, so an ended lease closes the helper's side first. One frame waits here at a time, so the helper still feels how fast the viewer reads.
+async fn write_to_viewer<C>(
+    viewer: &mut SplitSink<WebSocketStream<C>, Message>,
+    notes: &mut mpsc::Receiver<Message>,
+    frames: &mut mpsc::Receiver<Message>,
+) where
     C: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    tokio::select! {
-        biased;
-        Ok(_) = lease.wait_for(|signal| !signal.active) => Ok(()),
-        sent = client_ws.send(message) => sent,
+    loop {
+        let message = tokio::select! {
+            biased;
+            Some(note) = notes.recv() => note,
+            Some(frame) = frames.recv() => frame,
+            else => return,
+        };
+        if viewer.send(message).await.is_err() {
+            return;
+        }
     }
+}
+
+/// Why a proxied viewer's loop ended.
+enum Ended {
+    /// Its lease ended: it gets [`ended_close_frame`].
+    Lease,
+    /// The viewer or the helper closed, or its link failed.
+    Link,
+}
+
+/// Answers a viewer's WebSocket whose ticket is no longer (or never was) good.
+///
+/// CDXC:RemoteScreen 2026-12-23 WHY: the page reconnects every second on a refused upgrade, so an HTTP 404 left installed phones on "Reconnecting…" for good after their session had ended. Only a socket that opens and closes with 4001 tells the page, in every version, that it is over.
+fn ended_websocket(mut request: Request) -> Response<Body> {
+    let accept = request
+        .headers()
+        .get(header::SEC_WEBSOCKET_KEY)
+        .map(|key| derive_accept_key(key.as_bytes()));
+    let Some(accept) = accept.and_then(|key| HeaderValue::from_str(&key).ok()) else {
+        return plain(StatusCode::BAD_REQUEST, "Not a WebSocket request.");
+    };
+    let upgrade = hyper::upgrade::on(&mut request);
+    tokio::spawn(async move {
+        let closing = async {
+            let Ok(viewer) = upgrade.await else { return };
+            let mut viewer = WebSocketStream::from_raw_socket(
+                TokioIo::new(viewer),
+                Role::Server,
+                Some(ws_config()),
+            )
+            .await;
+            let _ = viewer.close(Some(ended_close_frame())).await;
+            // Until the viewer has answered the close, so it is not lost with the connection.
+            while let Some(Ok(_)) = viewer.next().await {}
+        };
+        let _ = tokio::time::timeout(ENDED_CLOSE_WAIT, closing).await;
+    });
+    let mut response = Response::new(Body::empty());
+    *response.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
+    let headers = response.headers_mut();
+    headers.insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
+    headers.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
+    headers.insert(header::SEC_WEBSOCKET_ACCEPT, accept);
+    response
 }
 
 /// CDXC:RemoteScreen 2026-11-26 WHY: the viewer is a web page (CEF on the desktop, a WebView on the phone), and a page cannot put gxserver's token on its own WebSocket. So `/api/remoteScreenStart`, which does take the token, hands back a path holding a fresh random ticket, and the ticket alone opens this proxy while that helper runs; a new start makes a new ticket. The helper listens on loopback with a password only gxserver holds, and the proxy adds it, so the page never sees it. The page loads over `http://127.0.0.1:<tunnel port>`, a secure context, which WebCodecs needs.
@@ -128,13 +170,18 @@ pub(crate) async fn handle_remote_screen_proxy(
     State(state): State<Arc<AppState>>,
     request: Request,
 ) -> Response<Body> {
+    let path = request.uri().path().to_string();
+    let viewer_socket =
+        path.ends_with("/ws") && request.headers().contains_key(header::SEC_WEBSOCKET_KEY);
     if helper::open_session_epoch().is_none() {
+        if viewer_socket {
+            return ended_websocket(request);
+        }
         return plain(
             StatusCode::NOT_FOUND,
             "Remote screen is off on this computer.",
         );
     }
-    let path = request.uri().path().to_string();
     let Some(after) = path.strip_prefix(REMOTE_SCREEN_PROXY_PREFIX) else {
         return plain(StatusCode::NOT_FOUND, "Not found.");
     };
@@ -164,18 +211,16 @@ pub(crate) async fn handle_remote_screen_proxy(
             "Waiting for screen access.",
         );
     }
-    let Some(resolved) = helper::resolve_ticket(ticket) else {
+    let resolved = helper::resolve_ticket(ticket).filter(|resolved| resolved.signal.active);
+    let Some(resolved) = resolved else {
+        if viewer_socket {
+            return ended_websocket(request);
+        }
         return plain(
             StatusCode::NOT_FOUND,
             "This screen session has ended. Open the screen again.",
         );
     };
-    if !resolved.signal.active {
-        return plain(
-            StatusCode::NOT_FOUND,
-            "This screen session has ended. Open the screen again.",
-        );
-    }
     if rest.starts_with("files/") {
         if super::approvals::check_sharing_strict(&state.paths, None).is_err() {
             return plain(
@@ -240,7 +285,7 @@ const NOT_FOR_VIEWERS: &str = "This part of the screen helper is not open to vie
 /// and the file panel. Every other helper route is gxserver's own (it calls the helper itself,
 /// never through here) and answers 403.
 ///
-/// CDXC:RemoteScreen 2026-12-22 WHY: `/audio-input`, added for gxserver's own switch on a press, must never be reachable by viewers (an earlier deny-list passed all but a few named routes, which would let a view-only phone change the Mac's microphone). Only routes a viewer's code calls are allow-listed from every caller (including `healthz` and `screenshot`, which the phone and desktop viewer use); any new helper route stays closed until explicitly added here.
+/// CDXC:RemoteScreen 2026-12-22 WHY: `/audio-input`, added for gxserver's own switch on a press, must never be reachable by viewers (an earlier deny-list passed all but a few named routes, which would let any viewer change the computer's microphone). Only routes a viewer's code calls are allow-listed from every caller (including `healthz` and `screenshot`, which the phone and desktop viewer use); any new helper route stays closed until explicitly added here.
 /// SEE-ALSO: the helper's routes (`apps/screen-helper/vendor/voxl-server-0.4.0/src/server.rs`, `.route(…)`), the page's loads (`web/src/client/main.ts`, `files.ts`), the desktop viewer (`apps/desktop/src/app/window/remote_screen/screen_link.rs`), the phone (`src/remoteScreen/hostBridge.ts` `screenBaseUrl`), gxserver's own calls (`helper::request_helper`, `mic/input_route.rs`).
 fn blocked_http_route(method: &Method, rest: &str, signal: LeaseSignal) -> Option<&'static str> {
     let route = rest.trim_start_matches('/');
@@ -253,17 +298,11 @@ fn blocked_http_route(method: &Method, rest: &str, signal: LeaseSignal) -> Optio
     if route != "files/list" && route != "files/download" && !upload {
         return Some(NOT_FOR_VIEWERS);
     }
-    // A view-only grant (`!granted_control`) must never browse, list, or download host files
-    // (including dotfiles).
-    if !signal.granted_control {
-        return Some("View-only session cannot access files.");
-    }
     if !signal.file_transfer_enabled {
         return Some("File transfers are off on this computer.");
     }
     match (upload, *method == Method::PUT) {
-        (true, true) if signal.has_control => None,
-        (true, true) => Some("View-only session cannot upload files."),
+        (true, true) => None,
         (false, _) if read => None,
         _ => Some(NOT_FOR_VIEWERS),
     }
@@ -361,7 +400,7 @@ fn release_route(route: &Option<RouteWorker>, grace: Duration) {
 /// with the claim after the release), off the proxy loop because a claim asks the helper
 /// (~100 ms). The socket gets its own claim id: a lease that reconnects never has its new
 /// socket's claim ended by the old one closing. When the proxy loop ends, however it ends, the
-/// channel closes and the claim gets the link-lost grace.
+/// channel closes and the claim ends.
 fn spawn_route_worker(lease_id: String) -> RouteWorker {
     let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<RouteCmd>();
     let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -401,17 +440,13 @@ fn spawn_route_worker(lease_id: String) -> RouteWorker {
 fn allow_client_text(text: &str, signal: LeaseSignal) -> bool {
     let (cmd, rest) = text.split_once(',').unwrap_or((text, ""));
     if cmd == "au" {
-        // Stopping sound (`au,0`) is always safe; turning sound on requires `sound_enabled`
-        // (view-only grants never hear host sound).
+        // Stopping sound (`au,0`) is always safe; turning sound on requires `sound_enabled`.
         return rest == "0" || signal.sound_enabled;
     }
     if is_mic_stop_text(text) {
         // Always let explicit mic-stop frames (`mi,0`, `mi,0,ptt`) through so a mic never stays
-        // open across a race with disabling mic or losing control.
+        // open across a race with disabling mic.
         return true;
-    }
-    if !signal.has_control {
-        return READ_ONLY_WS_COMMANDS.contains(&cmd);
     }
     if signal.window_scope_locked && cmd == "ds" {
         return false;
@@ -427,9 +462,6 @@ fn allow_client_text(text: &str, signal: LeaseSignal) -> bool {
 
 /// Evaluates whether a client -> helper WebSocket binary payload is allowed under `signal`.
 fn allow_client_binary(data: &[u8], signal: LeaseSignal) -> bool {
-    if !signal.has_control {
-        return false;
-    }
     match data.first().copied() {
         Some(BIN_CLIENT_CLIP_IMAGE) => signal.clipboard_enabled,
         Some(BIN_CLIENT_MIC_OPUS | BIN_CLIENT_MIC_PCM) => signal.mic_enabled,
@@ -437,41 +469,31 @@ fn allow_client_binary(data: &[u8], signal: LeaseSignal) -> bool {
     }
 }
 
-/// Rewrites a voxl `hello` JSON frame so the viewer UI accurately reflects this lease's effective
-/// control, granted access level, audio, clipboard, files and microphone permissions.
+/// Rewrites a voxl `hello` JSON frame so the viewer UI accurately reflects this lease's audio,
+/// clipboard, files and microphone permissions. `readOnly` stays the helper's own answer (a Mac
+/// without the Accessibility permission).
 fn rewrite_hello(raw: &Value, signal: LeaseSignal, helper_mic_offered: bool) -> String {
     let mut value = raw.clone();
     if let Some(obj) = value.as_object_mut() {
-        let read_only = !signal.has_control;
-        let helper_read_only = obj
+        let read_only = obj
             .get("readOnly")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let effective_read_only = read_only || helper_read_only;
-        let granted_control = signal.granted_control && !helper_read_only;
-        obj.insert("readOnly".into(), Value::Bool(effective_read_only));
-        obj.insert(
-            "grantedAccessLevel".into(),
-            Value::String(if granted_control { "control" } else { "view" }.into()),
-        );
         let helper_audio = obj.get("audio").and_then(Value::as_bool).unwrap_or(false);
         obj.insert(
             "audio".into(),
             Value::Bool(helper_audio && signal.sound_enabled),
         );
-        obj.insert(
-            "clipboard".into(),
-            Value::Bool(signal.has_control && signal.clipboard_enabled),
-        );
+        obj.insert("clipboard".into(), Value::Bool(signal.clipboard_enabled));
         obj.insert(
             "mic".into(),
-            Value::Bool(helper_mic_offered && !effective_read_only && signal.mic_enabled),
+            Value::Bool(helper_mic_offered && !read_only && signal.mic_enabled),
         );
         if let Some(files) = obj.get_mut("files").and_then(Value::as_object_mut) {
-            if !granted_control || !signal.file_transfer_enabled {
+            if !signal.file_transfer_enabled {
                 files.insert("upload".into(), Value::Bool(false));
                 files.insert("download".into(), Value::Bool(false));
-            } else if effective_read_only {
+            } else if read_only {
                 files.insert("upload".into(), Value::Bool(false));
             }
         }
@@ -508,20 +530,24 @@ fn filter_server_text(
             *last_hello = Some(value.clone());
             Some(rewrite_hello(&value, signal, *helper_mic_offered))
         }
-        Some("clip") if !signal.has_control || !signal.clipboard_enabled => None,
+        Some("clip") if !signal.clipboard_enabled => None,
         Some("audio") => {
-            let on =
-                value.get("on").and_then(Value::as_bool).unwrap_or(false) && signal.sound_enabled;
+            let raw_on = value.get("on").and_then(Value::as_bool).unwrap_or(false);
+            // A `hello` sent again later must offer the sound as it is now.
+            if let Some(hello) = last_hello.as_mut().and_then(Value::as_object_mut) {
+                hello.insert("audio".into(), Value::Bool(raw_on));
+            }
+            let on = raw_on && signal.sound_enabled;
             Some(serde_json::json!({ "t": "audio", "on": on }).to_string())
         }
-        Some("mic") if !signal.mic_enabled || !signal.has_control => None,
+        Some("mic") if !signal.mic_enabled => None,
         Some("micOffer") => {
             let raw_on = value.get("on").and_then(Value::as_bool).unwrap_or(false);
             *helper_mic_offered = raw_on;
             if let Some(hello) = last_hello.as_mut().and_then(Value::as_object_mut) {
                 hello.insert("mic".into(), Value::Bool(raw_on));
             }
-            let offered = raw_on && signal.has_control && signal.mic_enabled;
+            let offered = raw_on && signal.mic_enabled;
             Some(serde_json::json!({ "t": "micOffer", "on": offered }).to_string())
         }
         _ => Some(text.to_string()),
@@ -530,7 +556,7 @@ fn filter_server_text(
 
 fn allow_server_binary(data: &[u8], signal: LeaseSignal) -> bool {
     match data.first().copied() {
-        Some(BIN_SERVER_CLIP_IMAGE) => signal.has_control && signal.clipboard_enabled,
+        Some(BIN_SERVER_CLIP_IMAGE) => signal.clipboard_enabled,
         Some(BIN_SERVER_AUDIO_OPUS | BIN_SERVER_AUDIO_PCM) => signal.sound_enabled,
         _ => true,
     }
@@ -675,7 +701,7 @@ async fn proxy_ws<C, H>(
 async fn proxy_ws_releasing_after<C, H>(
     lease_id: String,
     mut signal_rx: watch::Receiver<LeaseSignal>,
-    mut client_ws: WebSocketStream<C>,
+    client_ws: WebSocketStream<C>,
     mut helper_ws: WebSocketStream<H>,
     release_after: Duration,
 ) where
@@ -683,12 +709,15 @@ async fn proxy_ws_releasing_after<C, H>(
     H: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let mut signal = *signal_rx.borrow_and_update();
+    let (mut to_viewer, mut from_viewer) = client_ws.split();
     if !signal.active {
-        let _ = client_ws.close(Some(ended_close_frame())).await;
         let _ = helper_ws.close(None).await;
+        let told = to_viewer.send(Message::Close(Some(ended_close_frame())));
+        let _ = tokio::time::timeout(ENDED_CLOSE_WAIT, told).await;
         return;
     }
-    let mut lease = signal_rx.clone();
+    let (notes, mut notes_waiting) = mpsc::channel::<Message>(NOTES_WAITING);
+    let (frames, mut frames_waiting) = mpsc::channel::<Message>(1);
     let mut last_hello: Option<Value> = None;
     let mut helper_mic_offered = false;
     let mut last_touch = Instant::now();
@@ -705,276 +734,285 @@ async fn proxy_ws_releasing_after<C, H>(
     tokio::pin!(take_back);
     let mut take_back_pending = false;
 
-    loop {
-        // CDXC:RemoteScreen 2026-12-22 WHY: a fixed order, not a random one. The lease comes
-        // first, so a lease that ends as its helper dies still closes the viewer with 4001 and its
-        // page does not retry. The viewer comes before the silence limit, so an answer that waited
-        // while a send to the viewer was slow counts before the limit can let go of held input.
-        // The limit comes before the helper, so a steady stream of frames cannot hold it off.
-        tokio::select! {
-            biased;
-            changed = signal_rx.changed() => {
-                if changed.is_err() {
-                    break;
-                }
-                let next = *signal_rx.borrow_and_update();
-                let lost_control = signal.has_control && !next.has_control;
-                let lost_mic = signal.mic_enabled && !next.mic_enabled;
-                let lost_sound = signal.sound_enabled && !next.sound_enabled;
-                if !next.active {
-                    if signal.has_control {
+    let ended = {
+        let writing = write_to_viewer(&mut to_viewer, &mut notes_waiting, &mut frames_waiting);
+        tokio::pin!(writing);
+        loop {
+            // CDXC:RemoteScreen 2026-12-22 WHY: a fixed order, not a random one. The lease comes
+            // first, so a lease that ends as its helper dies still closes the viewer with 4001 and its
+            // page does not retry. The viewer comes before the silence limit, so an answer that has
+            // already arrived counts before the limit can let go of held input.
+            // The limit comes before the helper, so a steady stream of frames cannot hold it off.
+            tokio::select! {
+                biased;
+                changed = signal_rx.changed() => {
+                    if changed.is_err() {
+                        break Ended::Link;
+                    }
+                    let next = *signal_rx.borrow_and_update();
+                    let lost_mic = signal.mic_enabled && !next.mic_enabled;
+                    let lost_sound = signal.sound_enabled && !next.sound_enabled;
+                    if !next.active {
                         let _ = helper_ws.send(Message::Text("r".into())).await;
                         let _ = helper_ws.send(Message::Text("mi,0".into())).await;
                         let _ = helper_ws.send(Message::Text("ma,0".into())).await;
-                    }
-                    if signal.sound_enabled {
-                        let _ = helper_ws.send(Message::Text("au,0".into())).await;
-                    }
-                    // The viewer closed the screen or its lease ended: the input comes back now.
-                    release_route(&route, Duration::ZERO);
-                    // The helper's side first (`send_to_viewer`).
-                    let _ = helper_ws.close(None).await;
-                    let told = client_ws.close(Some(ended_close_frame()));
-                    let _ = tokio::time::timeout(ENDED_CLOSE_WAIT, told).await;
-                    return;
-                }
-                if lost_control {
-                    let _ = helper_ws.send(Message::Text("r".into())).await;
-                    let _ = helper_ws.send(Message::Text("mi,0".into())).await;
-                    let _ = helper_ws.send(Message::Text("ma,0".into())).await;
-                    // A view-only viewer never keeps the computer's input switched.
-                    release_route(&route, input_route::LEAVE_GRACE);
-                    press = Press::None;
-                } else if lost_mic && next.has_control {
-                    let _ = helper_ws.send(Message::Text("mi,0".into())).await;
-                    let _ = helper_ws.send(Message::Text("ma,0".into())).await;
-                    release_route(&route, input_route::LEAVE_GRACE);
-                    press = Press::None;
-                }
-                if lost_sound {
-                    let _ = helper_ws.send(Message::Text("au,0".into())).await;
-                    let off = Message::Text(r#"{"t":"audio","on":false}"#.into());
-                    let _ = send_to_viewer(&mut client_ws, &mut lease, off).await;
-                }
-                let prev_eff_mic = helper_mic_offered && signal.has_control && signal.mic_enabled;
-                let next_eff_mic = helper_mic_offered && next.has_control && next.mic_enabled;
-                // Only send a rewritten `hello` when control/access/sound/clipboard/files changed.
-                // Pure mic toggles/mutes use `micOffer` alone so the viewer never resets its video
-                // decoder or locks input on a still screen.
-                let non_mic_changed = signal.has_control != next.has_control
-                    || signal.granted_control != next.granted_control
-                    || signal.sound_enabled != next.sound_enabled
-                    || signal.clipboard_enabled != next.clipboard_enabled
-                    || signal.file_transfer_enabled != next.file_transfer_enabled;
-                signal = next;
-                if non_mic_changed {
-                    if let Some(raw_hello) = &last_hello {
-                        let updated = rewrite_hello(raw_hello, signal, helper_mic_offered);
-                        let updated = Message::Text(updated.into());
-                        if send_to_viewer(&mut client_ws, &mut lease, updated).await.is_err() {
-                            break;
+                        if signal.sound_enabled {
+                            let _ = helper_ws.send(Message::Text("au,0".into())).await;
                         }
-                        // Request a keyframe as defense-in-depth for older viewer workers that
-                        // reset their decoder on `hello`.
-                        let _ = helper_ws.send(Message::Text("kf".into())).await;
+                        // The viewer closed the screen or its lease ended: the input comes back now.
+                        release_route(&route, Duration::ZERO);
+                        // The helper's side first (`write_to_viewer`).
+                        let _ = helper_ws.close(None).await;
+                        break Ended::Lease;
                     }
-                }
-                if prev_eff_mic != next_eff_mic || lost_control || (lost_mic && next.has_control) {
-                    let msg = serde_json::json!({ "t": "micOffer", "on": next_eff_mic }).to_string();
-                    let msg = Message::Text(msg.into());
-                    if send_to_viewer(&mut client_ws, &mut lease, msg).await.is_err() {
-                        break;
-                    }
-                }
-            }
-            from_client = client_ws.next() => {
-                let Some(Ok(msg)) = from_client else {
-                    break;
-                };
-                silence
-                    .as_mut()
-                    .reset(tokio::time::Instant::now() + release_after);
-                let returning = std::mem::replace(&mut released_for_silence, false);
-                if last_touch.elapsed() >= LEASE_TOUCH_INTERVAL {
-                    helper::touch_lease(&lease_id);
-                    last_touch = Instant::now();
-                }
-                // Heard from again after the silence limit gave the input back: a press or Keep on
-                // still on takes it again with its words, unless the press ends meanwhile.
-                let ends_press = match &msg {
-                    Message::Text(text) => is_mic_stop_text(text.as_str()),
-                    Message::Close(_) => true,
-                    _ => false,
-                };
-                if returning && press == Press::Talking {
-                    awaiting_word = true;
-                }
-                if awaiting_word {
-                    let keys_let_go = matches!(&msg, Message::Text(text) if text.as_str() == "r");
-                    if ends_press || keys_let_go {
-                        // A stall the page ended itself: its last frames, its key release and its
-                        // stop come in together, and the input stays the computer's own.
-                        take_back_pending = false;
-                        awaiting_word = !ends_press;
-                    } else if is_mic_audio(&msg) && !take_back_pending {
-                        take_back
-                            .as_mut()
-                            .reset(tokio::time::Instant::now() + RETURN_GRACE);
-                        take_back_pending = true;
-                    }
-                }
-                match msg {
-                    Message::Text(text) => {
-                        if !allow_client_text(text.as_str(), signal) {
-                            let cmd = text.as_str().split_once(',').map_or(text.as_str(), |(c, _)| c);
-                            if cmd == "c" && signal.has_control && !signal.clipboard_enabled {
-                                let refused = Message::Text(CLIP_REFUSED.into());
-                                let _ = send_to_viewer(&mut client_ws, &mut lease, refused).await;
-                            }
-                            continue;
-                        }
-                        // The input switches on the press and goes back once the helper has
-                        // played the last word (`micPlayedOut` below); opening the panel only
-                        // tells the viewer what it is (see `input_route.rs`).
-                        if mic_arm_text(text.as_str()) == Some(true) {
-                            let (tx, _) = route
-                                .get_or_insert_with(|| spawn_route_worker(lease_id.clone()));
-                            let _ = tx.send(RouteCmd::Describe);
-                        }
-                        match mic_press_text(text.as_str()) {
-                            Some(true) => {
-                                claim_route(&mut route, &lease_id);
-                                press = Press::Talking;
-                                awaiting_word = false;
-                                take_back_pending = false;
-                            }
-                            Some(false) => {
-                                release_route(&route, input_route::PLAYED_OUT_NET);
-                                if press == Press::Talking {
-                                    press = Press::LetGo;
-                                }
-                            }
-                            None => {}
-                        }
-                        if helper_ws.send(Message::Text(text)).await.is_err() {
-                            break;
-                        }
-                    }
-                    Message::Binary(data) => {
-                        if !allow_client_binary(data.as_ref(), signal) {
-                            if data.first().copied() == Some(BIN_CLIENT_CLIP_IMAGE)
-                                && signal.has_control
-                                && !signal.clipboard_enabled
-                            {
-                                let refused = Message::Text(CLIP_REFUSED.into());
-                                let _ = send_to_viewer(&mut client_ws, &mut lease, refused).await;
-                            }
-                            continue;
-                        }
-                        if helper_ws.send(Message::Binary(data)).await.is_err() {
-                            break;
-                        }
-                    }
-                    Message::Ping(p) => {
-                        if helper_ws.send(Message::Ping(p)).await.is_err() {
-                            break;
-                        }
-                    }
-                    Message::Pong(p) => {
-                        if helper_ws.send(Message::Pong(p)).await.is_err() {
-                            break;
-                        }
-                    }
-                    Message::Close(frame) => {
-                        let _ = helper_ws.send(Message::Close(frame)).await;
-                        break;
-                    }
-                    Message::Frame(_) => {}
-                }
-            }
-            () = &mut silence, if signal.has_control && !released_for_silence => {
-                // No sign of life from the viewer: let go of what it holds, keep the lease.
-                if helper_ws.send(Message::Text("r".into())).await.is_err() {
-                    break;
-                }
-                // The computer's own microphone comes back now (see `INPUT_RELEASE_AFTER`).
-                if press != Press::None {
-                    release_route(&route, Duration::ZERO);
-                    if press == Press::LetGo {
+                    if lost_mic {
+                        let _ = helper_ws.send(Message::Text("mi,0".into())).await;
+                        let _ = helper_ws.send(Message::Text("ma,0".into())).await;
+                        release_route(&route, input_route::LEAVE_GRACE);
                         press = Press::None;
                     }
-                }
-                released_for_silence = true;
-                awaiting_word = false;
-                take_back_pending = false;
-            }
-            () = &mut take_back, if take_back_pending => {
-                take_back_pending = false;
-                awaiting_word = false;
-                if press == Press::Talking {
-                    claim_route(&mut route, &lease_id);
-                }
-            }
-            routed = async {
-                match route.as_mut() {
-                    Some((_, outcomes)) => outcomes.recv().await,
-                    None => std::future::pending().await,
-                }
-            } => {
-                if let Some(outcome) = routed {
-                    let outcome = Message::Text(outcome.into());
-                    if send_to_viewer(&mut client_ws, &mut lease, outcome).await.is_err() {
-                        break;
+                    if lost_sound {
+                        let _ = helper_ws.send(Message::Text("au,0".into())).await;
+                        let off = Message::Text(r#"{"t":"audio","on":false}"#.into());
+                        if notes.try_send(off).is_err() {
+                            break Ended::Link;
+                        }
+                    }
+                    let prev_eff_mic = helper_mic_offered && signal.mic_enabled;
+                    let next_eff_mic = helper_mic_offered && next.mic_enabled;
+                    // Only send a rewritten `hello` when sound/clipboard/files changed.
+                    // Pure mic toggles/mutes use `micOffer` alone so the viewer never resets its video
+                    // decoder or locks input on a still screen.
+                    let non_mic_changed = signal.sound_enabled != next.sound_enabled
+                        || signal.clipboard_enabled != next.clipboard_enabled
+                        || signal.file_transfer_enabled != next.file_transfer_enabled;
+                    signal = next;
+                    if non_mic_changed {
+                        if let Some(raw_hello) = &last_hello {
+                            let updated = rewrite_hello(raw_hello, signal, helper_mic_offered);
+                            let updated = Message::Text(updated.into());
+                            if notes.try_send(updated).is_err() {
+                                break Ended::Link;
+                            }
+                            // Request a keyframe as defense-in-depth for older viewer workers that
+                            // reset their decoder on `hello`.
+                            let _ = helper_ws.send(Message::Text("kf".into())).await;
+                        }
+                    }
+                    if prev_eff_mic != next_eff_mic || lost_mic {
+                        let msg = serde_json::json!({ "t": "micOffer", "on": next_eff_mic }).to_string();
+                        let msg = Message::Text(msg.into());
+                        if notes.try_send(msg).is_err() {
+                            break Ended::Link;
+                        }
                     }
                 }
-            }
-            from_helper = helper_ws.next() => {
-                let Some(Ok(msg)) = from_helper else {
-                    break;
-                };
-                let ends = matches!(msg, Message::Close(_));
-                let out = match msg {
-                    Message::Text(text) => {
-                        // The last word of the press that was let go: a press that began since
-                        // keeps the input. A refused press has nothing to play.
-                        let played_out =
-                            mic_played_out_text(text.as_str()) && press == Press::LetGo;
-                        if played_out || (mic_refused_text(text.as_str()) && press != Press::None) {
-                            release_route(&route, Duration::ZERO);
+                from_client = from_viewer.next() => {
+                    let Some(Ok(msg)) = from_client else {
+                        break Ended::Link;
+                    };
+                    silence
+                        .as_mut()
+                        .reset(tokio::time::Instant::now() + release_after);
+                    let returning = std::mem::replace(&mut released_for_silence, false);
+                    if last_touch.elapsed() >= LEASE_TOUCH_INTERVAL {
+                        helper::touch_lease(&lease_id);
+                        last_touch = Instant::now();
+                    }
+                    // Heard from again after the silence limit gave the input back: a press or Keep on
+                    // still on takes it again with its words, unless the press ends meanwhile.
+                    let ends_press = match &msg {
+                        Message::Text(text) => is_mic_stop_text(text.as_str()),
+                        Message::Close(_) => true,
+                        _ => false,
+                    };
+                    if returning && press == Press::Talking {
+                        awaiting_word = true;
+                    }
+                    if awaiting_word {
+                        let keys_let_go = matches!(&msg, Message::Text(text) if text.as_str() == "r");
+                        if ends_press || keys_let_go {
+                            // A stall the page ended itself: its last frames, its key release and its
+                            // stop come in together, and the input stays the computer's own.
+                            take_back_pending = false;
+                            awaiting_word = !ends_press;
+                        } else if is_mic_audio(&msg) && !take_back_pending {
+                            take_back
+                                .as_mut()
+                                .reset(tokio::time::Instant::now() + RETURN_GRACE);
+                            take_back_pending = true;
+                        }
+                    }
+                    match msg {
+                        Message::Text(text) => {
+                            if !allow_client_text(text.as_str(), signal) {
+                                let cmd = text.as_str().split_once(',').map_or(text.as_str(), |(c, _)| c);
+                                if cmd == "c" && !signal.clipboard_enabled {
+                                    let refused = Message::Text(CLIP_REFUSED.into());
+                                    let _ = notes.try_send(refused);
+                                }
+                                continue;
+                            }
+                            // The input switches on the press and goes back once the helper has
+                            // played the last word (`micPlayedOut` below); opening the panel only
+                            // tells the viewer what it is (see `input_route.rs`).
+                            if mic_arm_text(text.as_str()) == Some(true) {
+                                let (tx, _) = route
+                                    .get_or_insert_with(|| spawn_route_worker(lease_id.clone()));
+                                let _ = tx.send(RouteCmd::Describe);
+                            }
+                            match mic_press_text(text.as_str()) {
+                                Some(true) => {
+                                    claim_route(&mut route, &lease_id);
+                                    press = Press::Talking;
+                                    awaiting_word = false;
+                                    take_back_pending = false;
+                                }
+                                Some(false) => {
+                                    release_route(&route, input_route::PLAYED_OUT_NET);
+                                    if press == Press::Talking {
+                                        press = Press::LetGo;
+                                    }
+                                }
+                                None => {}
+                            }
+                            if helper_ws.send(Message::Text(text)).await.is_err() {
+                                break Ended::Link;
+                            }
+                        }
+                        Message::Binary(data) => {
+                            if !allow_client_binary(data.as_ref(), signal) {
+                                if data.first().copied() == Some(BIN_CLIENT_CLIP_IMAGE)
+                                    && !signal.clipboard_enabled
+                                {
+                                    let refused = Message::Text(CLIP_REFUSED.into());
+                                    let _ = notes.try_send(refused);
+                                }
+                                continue;
+                            }
+                            if helper_ws.send(Message::Binary(data)).await.is_err() {
+                                break Ended::Link;
+                            }
+                        }
+                        Message::Ping(p) => {
+                            if helper_ws.send(Message::Ping(p)).await.is_err() {
+                                break Ended::Link;
+                            }
+                        }
+                        Message::Pong(p) => {
+                            if helper_ws.send(Message::Pong(p)).await.is_err() {
+                                break Ended::Link;
+                            }
+                        }
+                        Message::Close(frame) => {
+                            let _ = helper_ws.send(Message::Close(frame)).await;
+                            break Ended::Link;
+                        }
+                        Message::Frame(_) => {}
+                    }
+                }
+                () = &mut silence, if !released_for_silence => {
+                    // No sign of life from the viewer: let go of what it holds, keep the lease.
+                    if helper_ws.send(Message::Text("r".into())).await.is_err() {
+                        break Ended::Link;
+                    }
+                    // The computer's own microphone comes back now (see `INPUT_RELEASE_AFTER`).
+                    if press != Press::None {
+                        release_route(&route, Duration::ZERO);
+                        if press == Press::LetGo {
                             press = Press::None;
                         }
-                        let Some(out) = filter_server_text(
-                            text.as_str(),
-                            signal,
-                            &mut last_hello,
-                            &mut helper_mic_offered,
-                        ) else {
-                            continue;
-                        };
-                        Message::Text(out.into())
                     }
-                    Message::Binary(data) if !allow_server_binary(data.as_ref(), signal) => continue,
-                    Message::Frame(_) => continue,
-                    other => other,
-                };
-                let sent = send_to_viewer(&mut client_ws, &mut lease, out).await;
-                // When the lease ended too, the viewer gets that as the reason (`changed` above).
-                if sent.is_err() || (ends && lease.borrow().active) {
-                    break;
+                    released_for_silence = true;
+                    awaiting_word = false;
+                    take_back_pending = false;
+                }
+                () = &mut take_back, if take_back_pending => {
+                    take_back_pending = false;
+                    awaiting_word = false;
+                    if press == Press::Talking {
+                        claim_route(&mut route, &lease_id);
+                    }
+                }
+                routed = async {
+                    match route.as_mut() {
+                        Some((_, outcomes)) => outcomes.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if let Some(outcome) = routed {
+                        let outcome = Message::Text(outcome.into());
+                        if notes.try_send(outcome).is_err() {
+                            break Ended::Link;
+                        }
+                    }
+                }
+                // The viewer's link failed.
+                () = &mut writing => break Ended::Link,
+                // Read only once the frame before is on its way (`write_to_viewer`).
+                from_helper = async {
+                    let room = frames.reserve().await;
+                    (room, helper_ws.next().await)
+                } => {
+                    let (Ok(room), Some(Ok(msg))) = from_helper else {
+                        break Ended::Link;
+                    };
+                    let ends = matches!(msg, Message::Close(_));
+                    let out = match msg {
+                        Message::Text(text) => {
+                            // The last word of the press that was let go: a press that began since
+                            // keeps the input. A refused press has nothing to play.
+                            let played_out =
+                                mic_played_out_text(text.as_str()) && press == Press::LetGo;
+                            if played_out || (mic_refused_text(text.as_str()) && press != Press::None) {
+                                release_route(&route, Duration::ZERO);
+                                press = Press::None;
+                            }
+                            let Some(out) = filter_server_text(
+                                text.as_str(),
+                                signal,
+                                &mut last_hello,
+                                &mut helper_mic_offered,
+                            ) else {
+                                continue;
+                            };
+                            Message::Text(out.into())
+                        }
+                        Message::Binary(data) if !allow_server_binary(data.as_ref(), signal) => continue,
+                        Message::Frame(_) => continue,
+                        other => other,
+                    };
+                    room.send(out);
+                    // When the lease ended too, the viewer gets that as the reason (`changed` above).
+                    if ends && signal_rx.borrow().active {
+                        break Ended::Link;
+                    }
                 }
             }
         }
+    };
+    if matches!(ended, Ended::Lease) {
+        let told = to_viewer.send(Message::Close(Some(ended_close_frame())));
+        let _ = tokio::time::timeout(ENDED_CLOSE_WAIT, told).await;
+        return;
     }
 
-    if signal.has_control {
-        let _ = helper_ws.send(Message::Text("r".into())).await;
-        let _ = helper_ws.send(Message::Text("mi,0".into())).await;
-    }
-    // The link dropped: a phone usually comes back within seconds, so the input waits a little
-    // (dropping `route` closes the worker, which gives the claim the link-lost grace).
+    let _ = helper_ws.send(Message::Text("r".into())).await;
+    let _ = helper_ws.send(Message::Text("mi,0".into())).await;
+    // Dropping `route` closes the worker, which ends its claim: the computer's own input comes back.
     drop(route);
     let _ = helper_ws.close(None).await;
-    let _ = client_ws.close(None).await;
+    // What was still waiting for the viewer, the helper's own close among it, then the close.
+    let last_words = async {
+        while let Ok(message) = notes_waiting.try_recv() {
+            to_viewer.send(message).await?;
+        }
+        while let Ok(message) = frames_waiting.try_recv() {
+            to_viewer.send(message).await?;
+        }
+        to_viewer.close().await
+    };
+    let _ = tokio::time::timeout(ENDED_CLOSE_WAIT, last_words).await;
 }
 
 /// Headers that must not reach the helper: gxserver's own credentials, the viewer's host and
@@ -1031,84 +1069,28 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn view_only_blocks_input_clipboard_mic_and_mutating_http() {
-        // Control-granted viewer currently watching (e.g. toggled View only or another device holds control).
-        let watching_ctrl_grant = LeaseSignal {
+    fn a_locked_window_blocks_the_display_switch() {
+        let locked_window = LeaseSignal {
             active: true,
-            granted_control: true,
-            has_control: false,
-            clipboard_enabled: false,
-            file_transfer_enabled: true,
-            sound_enabled: true,
-            mic_enabled: false,
-            window_scope_locked: false,
-        };
-        assert!(allow_client_text("a,42", watching_ctrl_grant));
-        assert!(allow_client_text("v,1", watching_ctrl_grant));
-        assert!(allow_client_text("au,1", watching_ctrl_grant));
-        assert!(allow_client_text("kf", watching_ctrl_grant));
-        assert!(allow_client_text("po,1234", watching_ctrl_grant));
-        assert!(allow_client_text("co,hevc,h264", watching_ctrl_grant));
-        assert!(allow_client_text("px,921600", watching_ctrl_grant));
-        for direct_route in ["do,v=0", "dc,candidate:1", "dx"] {
-            assert!(allow_client_text(direct_route, watching_ctrl_grant));
-        }
-        assert!(!allow_client_text("m,10,20", watching_ctrl_grant));
-        assert!(!allow_client_text("b,1,1", watching_ctrl_grant));
-        assert!(!allow_client_text("k,65,1", watching_ctrl_grant));
-        assert!(!allow_client_text("c,hello", watching_ctrl_grant));
-        assert!(!allow_client_text("ds,2", watching_ctrl_grant));
-        assert!(!allow_client_text("win,42", watching_ctrl_grant));
-        assert!(!allow_client_text("mi,1", watching_ctrl_grant));
-        assert!(allow_client_text("mi,0", watching_ctrl_grant));
-        // A view-only viewer never arms the microphone (so never switches the input); disarming
-        // always passes.
-        assert!(!allow_client_text("ma,1", watching_ctrl_grant));
-        assert!(allow_client_text("ma,0", watching_ctrl_grant));
-        assert!(!allow_client_binary(
-            &[BIN_CLIENT_CLIP_IMAGE, 1],
-            watching_ctrl_grant
-        ));
-        assert!(!allow_client_binary(
-            &[BIN_CLIENT_MIC_OPUS, 1],
-            watching_ctrl_grant
-        ));
-
-        assert!(blocked_http_route(&Method::POST, "input", watching_ctrl_grant).is_some());
-        assert!(blocked_http_route(&Method::POST, "displays", watching_ctrl_grant).is_some());
-        assert!(blocked_http_route(&Method::POST, "windows", watching_ctrl_grant).is_some());
-        assert!(blocked_http_route(&Method::POST, "files/upload", watching_ctrl_grant).is_some());
-        // Under the explicit allow-list, the display and window HTTP routes are gxserver's own
-        // too: viewers switch both over the socket (`ds`, `win`).
-        assert!(blocked_http_route(&Method::GET, "displays", watching_ctrl_grant).is_some());
-        assert!(blocked_http_route(&Method::GET, "windows", watching_ctrl_grant).is_some());
-        assert!(blocked_http_route(&Method::GET, "files/list", watching_ctrl_grant).is_none());
-
-        // Locked window scope blocks display switch over both HTTP and WS even with control.
-        let locked_win_sig = LeaseSignal {
-            active: true,
-            granted_control: true,
-            has_control: true,
             clipboard_enabled: false,
             file_transfer_enabled: true,
             sound_enabled: false,
             mic_enabled: false,
             window_scope_locked: true,
         };
-        assert!(!allow_client_text("ds,2", locked_win_sig));
-        assert!(allow_client_text("win,42", locked_win_sig));
-        assert!(blocked_http_route(&Method::POST, "displays", locked_win_sig).is_some());
-        // Switching windows goes over the socket (`win`, allowed above); the HTTP route is
-        // gxserver's own since the allow list.
-        assert!(blocked_http_route(&Method::POST, "windows", locked_win_sig).is_some());
+        assert!(!allow_client_text("ds,2", locked_window));
+        assert!(allow_client_text("win,42", locked_window));
+        // Viewers switch both over the socket (`ds`, `win`); the HTTP routes are gxserver's own.
+        for route in ["displays", "windows"] {
+            assert!(blocked_http_route(&Method::GET, route, locked_window).is_some());
+            assert!(blocked_http_route(&Method::POST, route, locked_window).is_some());
+        }
     }
 
     #[test]
-    fn control_gates_clipboard_and_mic_independently() {
+    fn clipboard_and_mic_are_gated_independently() {
         let mut sig = LeaseSignal {
             active: true,
-            granted_control: true,
-            has_control: true,
             clipboard_enabled: false,
             file_transfer_enabled: true,
             sound_enabled: true,
@@ -1160,7 +1142,7 @@ mod tests {
     }
 
     #[test]
-    fn hello_rewrites_read_only_upload_and_mic_per_lease() {
+    fn hello_follows_the_lease_and_the_helpers_own_read_only() {
         let raw = json!({
             "t": "hello",
             "w": 1920,
@@ -1170,15 +1152,11 @@ mod tests {
             "readOnly": false,
             "files": { "upload": true, "download": true, "dir": "Downloads" }
         });
-        // Control-granted lease temporarily watching: keeps grantedAccessLevel="control" so the
-        // desktop View only button can take control back.
-        let watching_sig = LeaseSignal {
+        let everything_off = LeaseSignal {
             active: true,
-            granted_control: true,
-            has_control: false,
             clipboard_enabled: false,
-            file_transfer_enabled: true,
-            sound_enabled: true,
+            file_transfer_enabled: false,
+            sound_enabled: false,
             mic_enabled: false,
             window_scope_locked: false,
         };
@@ -1186,98 +1164,75 @@ mod tests {
         let mut mic_offered = false;
         let out = filter_server_text(
             &raw.to_string(),
-            watching_sig,
+            everything_off,
             &mut last_hello,
             &mut mic_offered,
         )
         .unwrap();
         let parsed: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(parsed["readOnly"], Value::Bool(true));
-        assert_eq!(
-            parsed["grantedAccessLevel"],
-            Value::String("control".into())
-        );
-        assert_eq!(parsed["mic"], Value::Bool(false));
-        assert_eq!(parsed["clipboard"], Value::Bool(false));
-        assert_eq!(parsed["files"]["upload"], Value::Bool(false));
-        assert_eq!(parsed["files"]["download"], Value::Bool(true));
-        assert!(last_hello.is_some());
+        assert_eq!(parsed["readOnly"], json!(false));
+        assert_eq!(parsed["audio"], json!(false));
+        assert_eq!(parsed["mic"], json!(false));
+        assert_eq!(parsed["clipboard"], json!(false));
+        assert_eq!(parsed["files"]["upload"], json!(false));
+        assert_eq!(parsed["files"]["download"], json!(false));
 
-        // Upgrading to control with mic enabled restores upload and mic.
-        let ctrl_sig = LeaseSignal {
-            active: true,
-            granted_control: true,
-            has_control: true,
+        let everything_on = LeaseSignal {
             clipboard_enabled: true,
             file_transfer_enabled: true,
             sound_enabled: true,
             mic_enabled: true,
-            window_scope_locked: false,
+            ..everything_off
         };
-        let upgraded: Value = serde_json::from_str(&rewrite_hello(
-            last_hello.as_ref().unwrap(),
-            ctrl_sig,
-            mic_offered,
-        ))
-        .unwrap();
-        assert_eq!(upgraded["readOnly"], Value::Bool(false));
-        assert_eq!(
-            upgraded["grantedAccessLevel"],
-            Value::String("control".into())
-        );
-        assert_eq!(upgraded["mic"], Value::Bool(true));
-        assert_eq!(upgraded["clipboard"], Value::Bool(true));
-        assert_eq!(upgraded["files"]["upload"], Value::Bool(true));
+        let mut hello = last_hello.unwrap();
+        let on: Value =
+            serde_json::from_str(&rewrite_hello(&hello, everything_on, mic_offered)).unwrap();
+        assert_eq!(on["audio"], json!(true));
+        assert_eq!(on["mic"], json!(true));
+        assert_eq!(on["clipboard"], json!(true));
+        assert_eq!(on["files"]["upload"], json!(true));
 
-        // micOffer is forced false for view-only or mic-disabled leases and passed through when allowed.
-        let mut h = None;
-        let mut offered_flag = false;
-        let offer_view = filter_server_text(
-            r#"{"t":"micOffer","on":true}"#,
-            watching_sig,
-            &mut h,
-            &mut offered_flag,
-        )
-        .unwrap();
-        assert!(offered_flag);
-        assert_eq!(
-            serde_json::from_str::<Value>(&offer_view).unwrap()["on"],
-            Value::Bool(false)
-        );
-        let offer_ctrl = filter_server_text(
-            r#"{"t":"micOffer","on":true}"#,
-            ctrl_sig,
-            &mut h,
-            &mut offered_flag,
-        )
-        .unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&offer_ctrl).unwrap()["on"],
-            Value::Bool(true)
-        );
+        // A Mac without the Accessibility permission: the helper says read-only itself.
+        hello["readOnly"] = json!(true);
+        let watching: Value =
+            serde_json::from_str(&rewrite_hello(&hello, everything_on, mic_offered)).unwrap();
+        assert_eq!(watching["readOnly"], json!(true));
+        assert_eq!(watching["mic"], json!(false));
+        assert_eq!(watching["files"]["upload"], json!(false));
+        assert_eq!(watching["files"]["download"], json!(true));
+
+        // micOffer is forced false while the microphone is off and passed through when it is on.
+        for (signal, offered) in [(everything_off, false), (everything_on, true)] {
+            let mut offered_flag = false;
+            let out = filter_server_text(
+                r#"{"t":"micOffer","on":true}"#,
+                signal,
+                &mut None,
+                &mut offered_flag,
+            )
+            .unwrap();
+            assert!(offered_flag);
+            assert_eq!(
+                serde_json::from_str::<Value>(&out).unwrap()["on"],
+                json!(offered)
+            );
+        }
     }
 
-    /// A view-only phone must never reach internal helper routes such as `/audio-input`. Only what
-    /// a viewer needs passes; the rest is gxserver's own.
+    /// A viewer must never reach internal helper routes such as `/audio-input`. Only what a viewer
+    /// needs passes; the rest is gxserver's own.
     #[test]
     fn helper_routes_for_gxserver_are_closed_to_every_viewer() {
         let base = LeaseSignal {
             active: true,
-            granted_control: true,
-            has_control: true,
             clipboard_enabled: true,
             file_transfer_enabled: true,
             sound_enabled: true,
             mic_enabled: true,
             window_scope_locked: false,
         };
-        let watching = LeaseSignal {
-            has_control: false,
-            ..base
-        };
-        let view_only = LeaseSignal {
-            granted_control: false,
-            has_control: false,
+        let no_files = LeaseSignal {
+            file_transfer_enabled: false,
             mic_enabled: false,
             ..base
         };
@@ -1305,7 +1260,7 @@ mod tests {
                 "phone hostBridge.ts fetchScreenScreenshot, desktop screen_link.rs screenshot",
             ),
         ];
-        for signal in [base, watching, view_only] {
+        for signal in [base, no_files] {
             for method in [Method::GET, Method::POST, Method::PUT, Method::HEAD] {
                 for route in [
                     "audio-input",
@@ -1341,91 +1296,13 @@ mod tests {
                 );
             }
         }
-        // The file panel keeps its rules: control granted and transfers on; uploads with control.
+        // The file panel needs file transfers on.
         assert!(blocked_http_route(&Method::GET, "files/list", base).is_none());
-        assert!(blocked_http_route(&Method::GET, "files/download?path=a.txt", watching).is_none());
+        assert!(blocked_http_route(&Method::GET, "files/download?path=a.txt", base).is_none());
         assert!(blocked_http_route(&Method::PUT, "files/upload", base).is_none());
-        assert!(blocked_http_route(&Method::PUT, "files/upload", watching).is_some());
-        assert!(blocked_http_route(&Method::GET, "files/list", view_only).is_some());
+        assert!(blocked_http_route(&Method::PUT, "files/upload", no_files).is_some());
+        assert!(blocked_http_route(&Method::GET, "files/list", no_files).is_some());
         assert!(blocked_http_route(&Method::DELETE, "files/list", base).is_some());
-    }
-
-    #[test]
-    fn view_only_blocks_files_download_sound_and_clipboard() {
-        let view_sig = LeaseSignal {
-            active: true,
-            granted_control: false,
-            has_control: false,
-            clipboard_enabled: true,
-            file_transfer_enabled: false,
-            sound_enabled: false,
-            mic_enabled: false,
-            window_scope_locked: false,
-        };
-        // View-only must not list or download home folder files or dotfiles.
-        assert!(blocked_http_route(&Method::GET, "files/list", view_sig).is_some());
-        assert!(blocked_http_route(
-            &Method::GET,
-            "files/download?path=.ssh/id_ed25519",
-            view_sig
-        )
-        .is_some());
-        // View-only must not receive host clipboard text/images even if clipboard_enabled is true.
-        let mut last_hello = None;
-        let mut mic_offered = false;
-        assert!(filter_server_text(
-            r#"{"t":"clip","d":"secret-pw"}"#,
-            view_sig,
-            &mut last_hello,
-            &mut mic_offered
-        )
-        .is_none());
-        assert!(!allow_server_binary(&[BIN_SERVER_CLIP_IMAGE, 1], view_sig));
-        // View-only must not turn on or receive desktop sound.
-        assert!(!allow_client_text("au,1", view_sig));
-        assert!(!allow_client_text("au,2", view_sig));
-        assert!(allow_client_text("au,0", view_sig));
-        assert!(!allow_server_binary(&[BIN_SERVER_AUDIO_OPUS, 1], view_sig));
-        assert!(!allow_server_binary(&[BIN_SERVER_AUDIO_PCM, 1], view_sig));
-        let audio_msg = filter_server_text(
-            r#"{"t":"audio","on":true}"#,
-            view_sig,
-            &mut last_hello,
-            &mut mic_offered,
-        )
-        .unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&audio_msg).unwrap()["on"],
-            Value::Bool(false)
-        );
-        // Hello rewrites both files.download=false, files.upload=false, audio=false, grantedAccessLevel="view".
-        let raw_hello = json!({
-            "t": "hello",
-            "w": 1920,
-            "h": 1080,
-            "audio": true,
-            "mic": true,
-            "readOnly": false,
-            "files": { "upload": true, "download": true, "dir": "Downloads" }
-        });
-        let rewritten: Value = serde_json::from_str(
-            &filter_server_text(
-                &raw_hello.to_string(),
-                view_sig,
-                &mut last_hello,
-                &mut mic_offered,
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(rewritten["readOnly"], Value::Bool(true));
-        assert_eq!(
-            rewritten["grantedAccessLevel"],
-            Value::String("view".into())
-        );
-        assert_eq!(rewritten["audio"], Value::Bool(false));
-        assert_eq!(rewritten["files"]["upload"], Value::Bool(false));
-        assert_eq!(rewritten["files"]["download"], Value::Bool(false));
     }
 
     /// Tests that drive the one input route of this process run one at a time.
@@ -1476,8 +1353,6 @@ mod tests {
                     .await;
             let signal = LeaseSignal {
                 active: true,
-                granted_control: true,
-                has_control: true,
                 clipboard_enabled: false,
                 file_transfer_enabled: true,
                 sound_enabled: false,
@@ -1687,8 +1562,6 @@ mod tests {
                 .await;
         let signal = LeaseSignal {
             active: true,
-            granted_control: true,
-            has_control: true,
             clipboard_enabled: false,
             file_transfer_enabled: true,
             sound_enabled: false,
@@ -1801,8 +1674,6 @@ mod tests {
 
         let initial = LeaseSignal {
             active: true,
-            granted_control: true,
-            has_control: true,
             clipboard_enabled: false,
             file_transfer_enabled: true,
             sound_enabled: true,
@@ -1935,8 +1806,6 @@ mod tests {
     fn controlling() -> LeaseSignal {
         LeaseSignal {
             active: true,
-            granted_control: true,
-            has_control: true,
             clipboard_enabled: false,
             file_transfer_enabled: true,
             sound_enabled: false,
@@ -1978,21 +1847,6 @@ mod tests {
             Some("r".into())
         );
 
-        drop(sig_tx);
-        let _ = client_ws.close(None).await;
-        let _ = helper_ws.close(None).await;
-        let _ = task.await;
-    }
-
-    #[tokio::test]
-    async fn a_silent_watcher_sends_nothing_to_the_helper() {
-        let mut watching = controlling();
-        watching.has_control = false;
-        let (mut client_ws, mut helper_ws, sig_tx, task) = proxied(watching).await;
-        assert_eq!(
-            next_text(&mut helper_ws, TEST_RELEASE_AFTER * 4).await,
-            None
-        );
         drop(sig_tx);
         let _ = client_ws.close(None).await;
         let _ = helper_ws.close(None).await;

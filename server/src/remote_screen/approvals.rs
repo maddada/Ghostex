@@ -1,10 +1,13 @@
 //! Ask-once per-device consent for Remote screen:
-//! - Approved devices are stored in `<app_state_dir>/remote-screen-approved.json` (mode 0600 on Unix),
-//!   each carrying its authorized `accessLevel` (`view` or `control`; legacy records default to `control`).
-//! - Unapproved remote devices (`Principal::Device`) — or a `view`-approved device explicitly asking
-//!   to upgrade to `control` — wait up to 60s for the host computer's owner to answer `once`,
-//!   `always`, or `decline` via `/api/remoteScreenApprove`, optionally narrowing or choosing
-//!   `accessLevel` (`view` | `control`).
+//! - Approved devices are stored in `<app_state_dir>/remote-screen-approved.json` (mode 0600 on Unix).
+//! - Unapproved remote devices (`Principal::Device`) wait up to 60s for the host computer's owner
+//!   to answer `once`, `always`, or `decline` via `/api/remoteScreenApprove`.
+//!
+//! CDXC:RemoteScreen 2026-12-23 DECISION: an allowed computer or phone gets full control of the
+//! screen, and several of them can be on at once. There is no "View only" access and no single
+//! device that holds the control. The user, of the per-device levels the Remote screen package came
+//! with: "can we remove "view only" I don't think we need it. I own all the devices in my mesh. so
+//! this is a weird limitation?"
 
 use std::{
     io::Write,
@@ -13,7 +16,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use ghostex_gx_protocol::remote_screen::RemoteScreenAccessLevel;
 use rand::TryRng;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -31,9 +33,6 @@ pub(crate) struct ApprovedScreenDevice {
     pub(crate) device_id: String,
     pub(crate) device_name: String,
     pub(crate) approved_at_ms: u64,
-    /// Additive: pre-existing records without `accessLevel` default to `Control`.
-    #[serde(default)]
-    pub(crate) access_level: RemoteScreenAccessLevel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,12 +53,6 @@ impl ApprovalDecision {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ApprovalOutcome {
-    pub(crate) decision: ApprovalDecision,
-    pub(crate) access_level: RemoteScreenAccessLevel,
-}
-
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PendingApprovalInfo {
@@ -70,12 +63,11 @@ pub(crate) struct PendingApprovalInfo {
     pub(crate) device_name: String,
     pub(crate) requested_at_ms: u64,
     pub(crate) expires_at_ms: u64,
-    pub(crate) requested_access_level: RemoteScreenAccessLevel,
 }
 
 struct PendingApprovalEntry {
     info: PendingApprovalInfo,
-    waiters: Vec<oneshot::Sender<ApprovalOutcome>>,
+    waiters: Vec<oneshot::Sender<ApprovalDecision>>,
 }
 
 static PENDING: Mutex<Vec<PendingApprovalEntry>> = Mutex::new(Vec::new());
@@ -95,7 +87,16 @@ pub(crate) fn list_approved(paths: &GxserverPaths) -> Vec<ApprovedScreenDevice> 
     let Ok(bytes) = std::fs::read(approved_path(paths)) else {
         return Vec::new();
     };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    let Ok(entries) = serde_json::from_slice::<Vec<Value>>(&bytes) else {
+        return Vec::new();
+    };
+    entries
+        .into_iter()
+        // Test builds of the Remote screen package once saved "View only" devices: they ask again,
+        // rather than silently getting control.
+        .filter(|entry| entry.get("accessLevel").and_then(Value::as_str) != Some("view"))
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect()
 }
 
 fn stage_approved(
@@ -134,58 +135,20 @@ fn stage_device_approval(
     paths: &GxserverPaths,
     device_id: &str,
     device_name: &str,
-    access_level: RemoteScreenAccessLevel,
 ) -> Result<NamedTempFile, String> {
     let mut devices = list_approved(paths);
     let now = now_ms();
     if let Some(existing) = devices.iter_mut().find(|d| d.device_id == device_id) {
         existing.device_name = device_name.to_string();
         existing.approved_at_ms = now;
-        existing.access_level = access_level;
     } else {
         devices.push(ApprovedScreenDevice {
             device_id: device_id.to_string(),
             device_name: device_name.to_string(),
             approved_at_ms: now,
-            access_level,
         });
     }
     stage_approved(paths, &devices)
-}
-
-pub(crate) enum AccessChangeResolution {
-    Updated(ApprovedScreenDevice),
-    NotFound,
-    SharingOff,
-}
-
-/// Updates the stored `accessLevel` of an already-approved device under the canonical
-/// `PENDING -> settings_file` lock order, fencing against sharing-off and stale `sharingEpoch`.
-pub(crate) fn set_device_access(
-    paths: &GxserverPaths,
-    device_id: &str,
-    access_level: RemoteScreenAccessLevel,
-    expected_epoch: Option<u64>,
-) -> Result<AccessChangeResolution, String> {
-    // Serialize all writers of the approved list and honor the `PENDING -> settings_file` lock order.
-    let mut guard = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((_settings, generation)) = sharing_guard(paths)? else {
-        guard.clear();
-        return Ok(AccessChangeResolution::SharingOff);
-    };
-    guard.retain(|entry| entry.info.generation == generation);
-    if !super::state_machine::epoch_matches(generation, expected_epoch) {
-        return Ok(AccessChangeResolution::NotFound);
-    }
-    let mut devices = list_approved(paths);
-    let Some(existing) = devices.iter_mut().find(|d| d.device_id == device_id) else {
-        return Ok(AccessChangeResolution::NotFound);
-    };
-    existing.access_level = access_level;
-    existing.approved_at_ms = now_ms();
-    let updated = existing.clone();
-    commit_approved(paths, stage_approved(paths, &devices)?)?;
-    Ok(AccessChangeResolution::Updated(updated))
 }
 
 /// How long consecutive unreadable reads of the settings file or its `.offs` counter are forgiven
@@ -484,15 +447,14 @@ pub(super) fn generation_checked(paths: &GxserverPaths) -> std::io::Result<u64> 
 
 /// Registers (or joins an already-open) pending approval request for `device_id`, returning its
 /// public metadata, a waiter that resolves when the owner answers, and whether the pending entry
-/// was newly created or upgraded in requested access level.
+/// is new.
 pub(crate) fn request_approval(
     paths: &GxserverPaths,
     device_id: &str,
     device_name: &str,
-    requested_access_level: RemoteScreenAccessLevel,
 ) -> Option<(
     PendingApprovalInfo,
-    oneshot::Receiver<ApprovalOutcome>,
+    oneshot::Receiver<ApprovalDecision>,
     bool,
 )> {
     let mut guard = PENDING.lock().unwrap_or_else(|e| e.into_inner());
@@ -502,16 +464,8 @@ pub(crate) fn request_approval(
     let (tx, rx) = oneshot::channel();
     prune_expired(&mut guard, now);
     if let Some(idx) = guard.iter().position(|e| e.info.device_id == device_id) {
-        if guard[idx].info.requested_access_level.is_view_only()
-            && requested_access_level.allows_control()
-        {
-            // Rotating `approval_id` on View -> Control escalation guarantees a click on an
-            // already-displayed "asks only to see" card returns 404 instead of granting Control.
-            guard.remove(idx);
-        } else {
-            guard[idx].waiters.push(tx);
-            return Some((guard[idx].info.clone(), rx, false));
-        }
+        guard[idx].waiters.push(tx);
+        return Some((guard[idx].info.clone(), rx, false));
     }
     let info = PendingApprovalInfo {
         generation,
@@ -520,7 +474,6 @@ pub(crate) fn request_approval(
         device_name: device_name.to_string(),
         requested_at_ms: now,
         expires_at_ms: now + APPROVAL_TIMEOUT.as_millis() as u64,
-        requested_access_level,
     };
     guard.push(PendingApprovalEntry {
         info: info.clone(),
@@ -548,20 +501,16 @@ pub(super) fn sync_sharing_checked(paths: &GxserverPaths) -> std::io::Result<(bo
 }
 
 pub(super) enum ApprovalResolution {
-    Answered(PendingApprovalInfo, RemoteScreenAccessLevel),
+    Answered(PendingApprovalInfo),
     NotFound,
     SharingOff,
 }
 
-/// Resolves a pending approval request by ID, persisting the device and its chosen `access_level`
-/// when `decision == Always`. When `granted_access` is omitted (e.g. a legacy desktop), the
-/// request's `requested_access_level` is used so an approval never silently widens beyond what was
-/// asked.
+/// Resolves a pending approval request by ID, persisting the device when `decision == Always`.
 pub(super) fn resolve_approval(
     paths: &GxserverPaths,
     approval_id: &str,
     decision: ApprovalDecision,
-    granted_access: Option<RemoteScreenAccessLevel>,
     expected_epoch: Option<u64>,
 ) -> Result<ApprovalResolution, String> {
     let mut guard = PENDING.lock().unwrap_or_else(|e| e.into_inner());
@@ -577,13 +526,9 @@ pub(super) fn resolve_approval(
     let Some(idx) = guard.iter().position(|e| e.info.approval_id == approval_id) else {
         return Ok(ApprovalResolution::NotFound);
     };
-    let requested = guard[idx].info.requested_access_level;
-    // Never grant wider access than what the pending request asked for.
-    let effective_access = granted_access.map_or(requested, |g| g.min_level(requested));
     if decision == ApprovalDecision::Always {
         let info = &guard[idx].info;
-        let staged =
-            stage_device_approval(paths, &info.device_id, &info.device_name, effective_access)?;
+        let staged = stage_device_approval(paths, &info.device_id, &info.device_name)?;
         if info.expires_at_ms <= now_ms() {
             guard.remove(idx);
             return Ok(ApprovalResolution::NotFound);
@@ -592,14 +537,10 @@ pub(super) fn resolve_approval(
     }
     let entry = guard.remove(idx);
     drop(guard);
-    let outcome = ApprovalOutcome {
-        decision,
-        access_level: effective_access,
-    };
     for waiter in entry.waiters {
-        let _ = waiter.send(outcome);
+        let _ = waiter.send(decision);
     }
-    Ok(ApprovalResolution::Answered(entry.info, effective_access))
+    Ok(ApprovalResolution::Answered(entry.info))
 }
 
 pub(crate) fn snapshot_json(paths: &GxserverPaths) -> Value {
@@ -636,150 +577,18 @@ mod tests {
     }
 
     #[test]
-    fn legacy_approved_json_defaults_to_control() {
+    fn saved_devices_are_read_and_view_only_ones_ask_again() {
         let (_temp, paths) = test_paths_with_screen_on();
         std::fs::write(
             approved_path(&paths),
-            r#"[{"deviceId":"legacy-phone","deviceName":"Old iPhone","approvedAtMs":12345}]"#,
+            r#"[{"deviceId":"old","deviceName":"Old iPhone","approvedAtMs":12345},
+                {"deviceId":"full","deviceName":"iPhone","approvedAtMs":1,"accessLevel":"control"},
+                {"deviceId":"view","deviceName":"iPad","approvedAtMs":1,"accessLevel":"view"}]"#,
         )
         .unwrap();
-        let device = approved_device(&paths, "legacy-phone").unwrap();
-        assert_eq!(device.access_level, RemoteScreenAccessLevel::Control);
-    }
-
-    #[test]
-    fn approve_view_only_persists_and_set_device_access_updates() {
-        let (_temp, paths) = test_paths_with_screen_on();
-        let (pending, mut rx, created) = request_approval(
-            &paths,
-            "phone-view-1",
-            "Phone",
-            RemoteScreenAccessLevel::Control,
-        )
-        .unwrap();
-        assert!(created);
-        assert_eq!(
-            pending.requested_access_level,
-            RemoteScreenAccessLevel::Control
-        );
-
-        // Owner narrows the grant to View-only on Always allow.
-        let res = resolve_approval(
-            &paths,
-            &pending.approval_id,
-            ApprovalDecision::Always,
-            Some(RemoteScreenAccessLevel::View),
-            None,
-        )
-        .unwrap();
-        assert!(matches!(
-            res,
-            ApprovalResolution::Answered(_, RemoteScreenAccessLevel::View)
-        ));
-        let outcome = rx.try_recv().unwrap();
-        assert_eq!(outcome.decision, ApprovalDecision::Always);
-        assert_eq!(outcome.access_level, RemoteScreenAccessLevel::View);
-
-        let stored = approved_device(&paths, "phone-view-1").unwrap();
-        assert_eq!(stored.access_level, RemoteScreenAccessLevel::View);
-
-        // Owner upgrades the stored device to Control.
-        let updated = match set_device_access(
-            &paths,
-            "phone-view-1",
-            RemoteScreenAccessLevel::Control,
-            None,
-        )
-        .unwrap()
-        {
-            AccessChangeResolution::Updated(dev) => dev,
-            _ => panic!("expected updated device"),
-        };
-        assert_eq!(updated.access_level, RemoteScreenAccessLevel::Control);
-        assert_eq!(
-            approved_device(&paths, "phone-view-1")
-                .unwrap()
-                .access_level,
-            RemoteScreenAccessLevel::Control
-        );
-
-        // Unknown device returns NotFound rather than minting a new approval.
-        assert!(matches!(
-            set_device_access(
-                &paths,
-                "unknown-dev",
-                RemoteScreenAccessLevel::Control,
-                None,
-            )
-            .unwrap(),
-            AccessChangeResolution::NotFound
-        ));
-    }
-
-    #[test]
-    fn pending_view_request_rotates_id_on_control_upgrade_and_caps_granted_access() {
-        let (_temp, paths) = test_paths_with_screen_on();
-        let (first, _rx1, created) =
-            request_approval(&paths, "phone-up-1", "Phone", RemoteScreenAccessLevel::View).unwrap();
-        assert!(created);
-        assert_eq!(first.requested_access_level, RemoteScreenAccessLevel::View);
-
-        // Escalating a pending View request to Control MUST rotate approval_id so clicking an
-        // already-shown "asks only to see" card cannot grant Control.
-        let (second, _rx2, upgraded) = request_approval(
-            &paths,
-            "phone-up-1",
-            "Phone",
-            RemoteScreenAccessLevel::Control,
-        )
-        .unwrap();
-        assert!(upgraded);
-        assert_ne!(second.approval_id, first.approval_id);
-        assert_eq!(
-            second.requested_access_level,
-            RemoteScreenAccessLevel::Control
-        );
-        assert!(matches!(
-            resolve_approval(
-                &paths,
-                &first.approval_id,
-                ApprovalDecision::Always,
-                None,
-                None,
-            )
-            .unwrap(),
-            ApprovalResolution::NotFound
-        ));
-        remove_pending(&second.approval_id);
-
-        // resolve_approval must never grant wider access than requested_access_level.
-        let (view_req, mut rx_view, _) = request_approval(
-            &paths,
-            "phone-cap-1",
-            "Phone",
-            RemoteScreenAccessLevel::View,
-        )
-        .unwrap();
-        let res = resolve_approval(
-            &paths,
-            &view_req.approval_id,
-            ApprovalDecision::Always,
-            Some(RemoteScreenAccessLevel::Control),
-            None,
-        )
-        .unwrap();
-        assert!(matches!(
-            res,
-            ApprovalResolution::Answered(_, RemoteScreenAccessLevel::View)
-        ));
-        assert_eq!(
-            rx_view.try_recv().unwrap().access_level,
-            RemoteScreenAccessLevel::View
-        );
-        assert_eq!(
-            approved_device(&paths, "phone-cap-1").unwrap().access_level,
-            RemoteScreenAccessLevel::View
-        );
+        assert!(is_approved(&paths, "old"));
+        assert!(is_approved(&paths, "full"));
+        assert!(!is_approved(&paths, "view"));
     }
 
     #[cfg(unix)]

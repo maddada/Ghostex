@@ -341,6 +341,8 @@ pub(crate) async fn handle_event_socket_scoped(
             }
         }
     }
+    let _freefall_watcher =
+        (mode == EventStreamMode::Freefall).then(|| state.event_hub.freefall_opened());
     if mode == EventStreamMode::Freefall {
         let snapshot = crate::freefall::current_state_frame(&state).await;
         if outbound_tx.try_send(snapshot).is_err() {
@@ -615,7 +617,8 @@ pub(crate) async fn handle_event_socket_scoped(
     }
     if let Some(client_id) = renderer_client_id {
         state.event_hub.unregister_renderer_client(&client_id).await;
-        crate::freefall::on_renderer_disconnected(&state).await;
+        let state = state.clone();
+        tokio::spawn(async move { crate::freefall::on_renderer_disconnected(&state).await });
     }
     // A socket that disappears without unsubscribing must release its
     // session-chat follower refcounts, or followers would tail forever.
@@ -693,6 +696,8 @@ pub(crate) async fn handle_event_client_message(
                         .register_renderer_client(client_id, outbound_tx.clone())
                         .await,
                 );
+                let state = state.clone();
+                tokio::spawn(async move { crate::freefall::on_renderer_connected(&state).await });
             }
             crate::server::blocking_section(|| {
                 send_presentation_snapshot_for_subscription(

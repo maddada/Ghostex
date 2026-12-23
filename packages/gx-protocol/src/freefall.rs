@@ -415,8 +415,8 @@ impl FreefallCommandOp {
         }
     }
 
-    /// Actions that never drive the computer or approve an action, so a view-only paired device
-    /// may still inspect live state or stop a running Freefall task.
+    /// Actions that never drive the computer or approve an action, so any paired device may look
+    /// at the live state or stop a running Freefall task.
     pub fn action_allowed_without_screen_control(action: &str) -> bool {
         matches!(action, "status" | "stop" | "turnOff")
     }

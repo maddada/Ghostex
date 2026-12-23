@@ -20,7 +20,8 @@ pub(crate) const REMOTE_SCREEN_SOUND_SETTING: &str = "remoteScreenSound";
 pub(crate) const REMOTE_SCREEN_QUALITY_SETTING: &str = "remoteScreenQuality";
 /// Allow agents to take screenshots and drive input (off by default).
 pub(crate) const REMOTE_SCREEN_AGENT_ACCESS_SETTING: &str = "remoteScreenAgentAccess";
-/// Explicit clipboard transfer permission between viewer and host (off by default).
+/// Clipboard on phones: a paired phone may copy from and paste to this computer (off by default;
+/// computers always may).
 pub(crate) const REMOTE_SCREEN_CLIPBOARD_SETTING: &str = "remoteScreenClipboard";
 /// Allow a viewer to send microphone audio into this computer's virtual microphone (off by default).
 pub(crate) const REMOTE_SCREEN_MIC_SETTING: &str = "remoteScreenMic";
@@ -237,15 +238,15 @@ pub(crate) fn macos_major() -> Option<u32> {
     macos_product_version()?.split('.').next()?.parse().ok()
 }
 
-/// Whether Keep Awake can keep a display for Remote screen with the lid closed: Prevent lid-close
-/// sleep (off unless turned on) and Keep Remote screen available with the lid closed (on unless
-/// turned off), both in Settings > Power & Sleep > Power User Flags.
 /// Keep the screen from locking (Settings > Power & Sleep > Power, `keepAwakeScreenUnlocked`): the
 /// phone's locked card suggests it only while it is off, since it stops only a lock by itself.
 pub(crate) fn keeps_screen_unlocked(paths: &GxserverPaths) -> bool {
     read_bool_setting(paths, "keepAwakeScreenUnlocked", false)
 }
 
+/// Whether Keep Awake can keep a display for Remote screen with the lid closed: Prevent lid-close
+/// sleep (off unless turned on) and Keep Remote screen available with the lid closed (on unless
+/// turned off), both in Settings > Power & Sleep > Power User Flags.
 pub(crate) fn closed_lid_mode(paths: &GxserverPaths) -> super::diagnose::ClosedLidMode {
     use super::diagnose::ClosedLidMode;
     if !read_bool_setting(paths, "keepAwakePreventLidSleep", false) {

@@ -472,7 +472,13 @@ pub(crate) fn handle_needs_you_request_with_window(
                 == Some("working");
             let waiting_window = item.screen_target.clone();
             let raise_now = waiting_window.is_some() && !is_working;
-            if raise_now {
+            // With an unread notification nothing is raised now, so the turn's end still may.
+            let unread =
+                crate::notification_feed::store::latest_unread_notification_id(db, &owner_sid)
+                    .ok()
+                    .flatten()
+                    .is_some();
+            if raise_now && !unread {
                 if let Some(open) = record.open.iter_mut().find(|o| o.tag == item.tag) {
                     open.notified = true;
                 }

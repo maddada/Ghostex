@@ -21,8 +21,9 @@ mod remote;
 
 pub(crate) use http::handle_freefall_http;
 pub(crate) use remote::{
-    current_state_frame, on_renderer_disconnected, CAPABILITY_FREEFALL_REMOTE, COMMAND_ENDPOINT,
-    EVENTS_STREAM_FREEFALL, REPORT_STATE_ENDPOINT, STATE_CHANGED_EVENT_TYPE,
+    current_state_frame, on_renderer_connected, on_renderer_disconnected,
+    CAPABILITY_FREEFALL_REMOTE, COMMAND_ENDPOINT, EVENTS_STREAM_FREEFALL, REPORT_STATE_ENDPOINT,
+    STATE_CHANGED_EVENT_TYPE,
 };
 
 /// The routes of this module, for route access (protocol.rs) and the owner gate

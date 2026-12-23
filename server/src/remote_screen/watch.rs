@@ -18,8 +18,8 @@ use serde_json::Value;
 
 use crate::server::AppState;
 
-/// How often a shared screen's helper, idle leases and lock state are checked; nothing runs while
-/// not shared.
+/// How often a shared screen's helper, idle leases and lock state are checked; while nothing is
+/// shared a tick only looks at a flag and the switch.
 const SHARED_CHECK: Duration = Duration::from_secs(3);
 
 /// Idle lock-check cadence on Linux, where [`super::lock::is_screen_locked`] runs `loginctl`
@@ -199,6 +199,24 @@ fn lock_state_transitioned(previous: u8, current_locked: bool) -> bool {
     previous != LOCK_STATE_UNKNOWN && previous != next
 }
 
+/// Whether this computer is locked, as of the last check; asked now when nobody has checked yet
+/// (Remote screen off, or no client connected).
+pub(super) fn locked() -> bool {
+    #[cfg(test)]
+    return super::lock::is_screen_locked();
+    #[cfg(not(test))]
+    match LAST_LOCKED.load(Ordering::Relaxed) {
+        LOCK_STATE_LOCKED => true,
+        LOCK_STATE_UNLOCKED => false,
+        _ => super::lock::is_screen_locked(),
+    }
+}
+
+/// Ghostex has just locked this computer: what it says next must not wait for the next check.
+pub(super) fn note_locked() {
+    LAST_LOCKED.store(LOCK_STATE_LOCKED, Ordering::Relaxed);
+}
+
 /// Whether a viewer of `session_id` has its sound on, as of the last check.
 pub(super) fn listening(session_id: u64) -> bool {
     *LAST_LISTENING.lock().unwrap_or_else(|e| e.into_inner()) == Some(session_id)
@@ -285,6 +303,9 @@ fn should_auto_lock_after_reap(lock_due: bool, lock_on_end_enabled: bool) -> boo
     lock_on_end_enabled && lock_due
 }
 
+/// Input this soon after a viewer went silent may still be its own.
+const VIEWER_INPUT_TAIL_MS: u64 = 5_000;
+
 pub(crate) fn start_remote_screen_watch(state: Arc<AppState>) {
     let _ = STATE.set(state.clone());
     crate::session_needs_you::window::register_live_state(state.clone());
@@ -320,10 +341,19 @@ pub(crate) fn start_remote_screen_watch(state: Arc<AppState>) {
                 ) => due,
             };
             let mut auto_locked = false;
-            if should_auto_lock_after_reap(
-                lock_due,
-                super::gate::remote_screen_lock_on_end_enabled(&state.paths),
-            ) {
+            let lock_due = lock_due
+                && should_auto_lock_after_reap(
+                    lock_due,
+                    super::gate::remote_screen_lock_on_end_enabled(&state.paths),
+                );
+            // Somebody sat down here after the viewer's link dropped: never lock them out.
+            if lock_due
+                && crate::free_computers::person_input_after(
+                    super::helper::viewer_last_seen_ms() + VIEWER_INPUT_TAIL_MS,
+                )
+            {
+                super::helper::trail("not locked: somebody uses this computer");
+            } else if lock_due {
                 // Stop any remaining background agent helper before locking so the screen locks
                 // right when the phone's session ends instead of waiting on the agent.
                 super::helper::stop_all(RemoteScreenStopReason::IdleTimeout);
@@ -448,7 +478,7 @@ pub(crate) fn start_remote_screen_watch(state: Arc<AppState>) {
                 last_waiting_window_probe.map(|prev| tick_now.saturating_duration_since(prev));
             match waiting_window_probe_action(
                 !waiting_windows.is_empty(),
-                super::gate::remote_screen_enabled(&state.paths),
+                screen_enabled,
                 session.is_some(),
                 state.event_hub.client_socket_count(),
                 waiting_elapsed,
@@ -641,16 +671,12 @@ mod tests {
 
         let agent_ro = super::super::helper::ScreenSessionInfo {
             session_id: 1,
-            view_only: true,
-            access_level: ghostex_gx_protocol::remote_screen::RemoteScreenAccessLevel::View,
             started_at_ms: 1000,
             scope: None,
             window_id: None,
             window_scope_locked: false,
             viewer_device_id: None,
             viewer_name: None,
-            control_holder_lease_id: None,
-            control_holder_name: None,
             viewers: Vec::new(),
             agent_active: true,
             agent_controlling: false,
@@ -724,11 +750,7 @@ mod tests {
 
         // Seed LAST_SWITCHES with sharing ON at epoch 0, then install a live viewer lease.
         note_settings_changed(&state);
-        let _lease_guard = super::super::helper::install_test_device_lease(
-            &paths,
-            "phone-open",
-            ghostex_gx_protocol::remote_screen::RemoteScreenAccessLevel::Control,
-        );
+        let _lease_guard = super::super::helper::install_test_device_lease(&paths, "phone-open");
         assert!(super::super::helper::current().is_some());
 
         // 1. Transient unreadable settings file -> note_settings_changed keeps live viewer intact.

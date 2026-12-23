@@ -2,7 +2,7 @@ use serde_json::{json, Map, Value};
 
 use super::{
     broadcast_state_changed, may_answer_screen_request, may_manage_screen, non_empty_str,
-    parse_epoch, parse_optional_access_level, record_audit, EndpointResult, Refusal,
+    parse_epoch, record_audit, EndpointResult, Refusal,
 };
 use crate::{
     remote_screen::{
@@ -35,67 +35,21 @@ pub(super) fn handle_approve(
         ));
     }
     let expected_epoch = parse_epoch(params)?;
-    let access_override = parse_optional_access_level(params)?;
-    // Owner-only accessLevel update for an already-approved device (`deviceId` + `accessLevel`,
-    // no `approvalId`). Reuses `REMOTE_SCREEN_APPROVE_ENDPOINT` so it stays behind the existing
-    // owner door session (`DOOR_SESSION_ENDPOINTS`).
-    let Some(approval_id) = non_empty_str(params, "approvalId") else {
-        let device_id = non_empty_str(params, "deviceId")
-            .ok_or_else(|| Refusal::bad_request("Missing approvalId or deviceId."))?;
-        let access_level = access_override
-            .ok_or_else(|| Refusal::bad_request("Missing accessLevel (view or control)."))?;
-        return match approvals::set_device_access(
-            &state.paths,
-            device_id,
-            access_level,
-            expected_epoch,
-        )
-        .map_err(|msg| Refusal::internal("failed", msg))?
-        {
-            approvals::AccessChangeResolution::SharingOff => {
-                broadcast_state_changed(state);
-                Err(Refusal::screen_off())
-            }
-            approvals::AccessChangeResolution::Updated(device) => {
-                helper::apply_device_access_change(device_id, access_level);
-                record_audit(
-                    "remoteScreen.accessChange",
-                    format!(
-                        "Set Remote screen access for {} to {}",
-                        device.device_name,
-                        access_level.as_str()
-                    ),
-                    device.device_id.clone(),
-                    crate::audit::Outcome::Done,
-                );
-                broadcast_state_changed(state);
-                Ok(json!({ "updated": true, "device": device }))
-            }
-            approvals::AccessChangeResolution::NotFound => Err(Refusal::not_found(
-                "That device is not in the approved devices list or sharing changed.",
-            )),
-        };
-    };
-
+    let approval_id = non_empty_str(params, "approvalId")
+        .ok_or_else(|| Refusal::bad_request("Missing approvalId."))?;
     let decision = params
         .get("decision")
         .and_then(Value::as_str)
         .and_then(ApprovalDecision::parse)
         .ok_or_else(|| Refusal::bad_request("Decision must be once, always, or decline."))?;
-    match approvals::resolve_approval(
-        &state.paths,
-        approval_id,
-        decision,
-        access_override,
-        expected_epoch,
-    )
-    .map_err(|msg| Refusal::internal("failed", msg))?
+    match approvals::resolve_approval(&state.paths, approval_id, decision, expected_epoch)
+        .map_err(|msg| Refusal::internal("failed", msg))?
     {
         ApprovalResolution::SharingOff => {
             broadcast_state_changed(state);
             Err(Refusal::screen_off())
         }
-        ApprovalResolution::Answered(info, effective_access) => {
+        ApprovalResolution::Answered(info) => {
             let outcome = if decision == ApprovalDecision::Decline {
                 crate::audit::Outcome::Denied
             } else {
@@ -104,10 +58,8 @@ pub(super) fn handle_approve(
             record_audit(
                 "remoteScreen.approve",
                 format!(
-                    "Answered Remote screen request for {} ({:?}, {})",
-                    info.device_name,
-                    decision,
-                    effective_access.as_str()
+                    "Answered Remote screen request for {} ({:?})",
+                    info.device_name, decision
                 ),
                 info.device_id.clone(),
                 outcome,
@@ -118,7 +70,6 @@ pub(super) fn handle_approve(
                 "approvalId": info.approval_id,
                 "deviceId": info.device_id,
                 "deviceName": info.device_name,
-                "accessLevel": effective_access.as_str(),
             }))
         }
         ApprovalResolution::NotFound => Err(Refusal::not_found(

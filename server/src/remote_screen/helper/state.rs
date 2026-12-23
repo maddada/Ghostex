@@ -9,8 +9,6 @@ use std::{
 #[cfg(test)]
 use std::time::{Duration, Instant};
 
-#[cfg(test)]
-use ghostex_gx_protocol::remote_screen::RemoteScreenAccessLevel;
 use ghostex_gx_protocol::remote_screen::RemoteScreenStopReason;
 #[cfg(test)]
 use tokio::sync::watch;
@@ -28,6 +26,18 @@ static RUNNING: Mutex<Option<RunningHelper>> = Mutex::new(None);
 static LAST_STOP: Mutex<Option<(RemoteScreenStopReason, u64)>> = Mutex::new(None);
 /// One start or capture-upgrade at a time, so two viewers asking together share one helper.
 pub(super) static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Raised by Stop sharing and by removing a device, so a start allowed before it does not finish
+/// after it (starting a helper takes seconds and has no lease to end yet).
+static REVOKES: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn revoke_count() -> u64 {
+    REVOKES.load(Ordering::SeqCst)
+}
+
+pub(super) fn note_revoked() {
+    REVOKES.fetch_add(1, Ordering::SeqCst);
+}
 
 pub(super) fn now_ms() -> u64 {
     SystemTime::now()
@@ -107,7 +117,7 @@ pub(crate) fn current() -> Option<ScreenSessionInfo> {
         if session.capture_exited() && !cfg!(target_os = "macos") {
             // macOS can terminate the process as the grant changes. Keep the session until
             // the next fresh check can distinguish a revocation from a crash.
-            *guard = None;
+            idle_lock::end_session(&mut guard);
             exited = true;
             None
         } else {
@@ -138,7 +148,6 @@ impl Drop for TestRunningLeaseGuard {
 pub(crate) fn install_test_device_lease(
     paths: &crate::paths::GxserverPaths,
     device_id: &str,
-    access: RemoteScreenAccessLevel,
 ) -> TestRunningLeaseGuard {
     let (signal_tx, _) = watch::channel(LeaseSignal::default());
     let lease = ViewerLease {
@@ -146,20 +155,20 @@ pub(crate) fn install_test_device_lease(
         ticket: "test-ticket-1".into(),
         device_id: Some(device_id.into()),
         device_name: "Test Phone".into(),
-        granted_access_level: access,
         is_device_principal: true,
+        knows_clipboard_switch: true,
+        heartbeats: true,
         started_at_ms: 1000,
         last_activity: Instant::now(),
         last_activity_ms: 1000,
         signal_tx,
     };
-    let holder = access.allows_control().then(|| lease.lease_id.clone());
     let session = RunningHelper {
         session_id: 99,
         sharing_epoch: crate::remote_screen::approvals::generation(paths),
         paths: paths.clone(),
         capture: None,
-        capture_read_only: !access.allows_control(),
+        capture_read_only: false,
         last_viewer: Instant::now(),
         viewer_waiting: false,
         started_at_ms: 1000,
@@ -170,8 +179,7 @@ pub(crate) fn install_test_device_lease(
         window_scope_locked: false,
         problems: Vec::new(),
         leases: vec![lease],
-        control_holder_lease_id: holder,
-        had_control_viewer: access.allows_control(),
+        had_viewer: true,
         agent_last_used: None,
         preserve_session_state: true,
         clipboard_setting: None,
@@ -195,7 +203,7 @@ pub(crate) fn active_target() -> Option<HelperTarget> {
         }
         if session.capture_exited() {
             if !cfg!(target_os = "macos") {
-                *guard = None;
+                idle_lock::end_session(&mut guard);
                 exited = true;
             }
             None
@@ -209,10 +217,12 @@ pub(crate) fn active_target() -> Option<HelperTarget> {
     target
 }
 
-/// Force-stops the running helper and terminates every active viewer lease.
+/// Force-stops the running helper and terminates every active viewer lease. Answers whether it
+/// ran, and whether a person was watching.
 pub(crate) fn stop_all(reason: RemoteScreenStopReason) -> (bool, bool) {
     let removed = {
         let mut guard = running();
+        note_revoked();
         if !matches!(reason, RemoteScreenStopReason::IdleTimeout) {
             idle_lock::PENDING_IDLE_LOCK.store(false, Ordering::SeqCst);
         }
@@ -220,11 +230,11 @@ pub(crate) fn stop_all(reason: RemoteScreenStopReason) -> (bool, bool) {
     };
     match removed {
         Some(session) => {
-            let had_control = session.had_control_viewer;
+            let had_viewer = session.had_viewer;
             drop(session);
             record_stop(reason);
             trail(&format!("stopped screen sharing ({reason:?})"));
-            (true, had_control)
+            (true, had_viewer)
         }
         None => (false, false),
     }

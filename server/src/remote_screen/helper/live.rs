@@ -15,7 +15,7 @@ fn write_stdin_lines(session: &mut RunningHelper, lines: impl IntoIterator<Item 
     let Some(stdin) = session
         .capture
         .as_mut()
-        .and_then(|c| c.child.stdin.as_mut())
+        .and_then(|c| c.child.as_mut()?.stdin.as_mut())
     else {
         return;
     };
@@ -40,7 +40,7 @@ pub(crate) fn sync_sound(paths: &GxserverPaths) {
     };
     let blocked = helper.window_scope_locked || helper.capture_read_only;
     // Read under the same lock as the write: two callers at once must not leave the helper with
-    // the older choice. Locked single-window and view-only sessions keep host system audio off.
+    // the older choice. Sessions locked to one window keep host system audio off.
     let on = !blocked && crate::remote_screen::gate::remote_screen_sound_enabled(paths);
     let line = if on { "sound on\n" } else { "sound off\n" };
     write_stdin_lines(helper, [line.to_string()]);
@@ -63,32 +63,41 @@ pub(crate) fn sync_quality(paths: &GxserverPaths) {
 /// Synchronizes the running helper's microphone gate and Linux FIFO over stdin when
 /// `remoteScreenMic` changes.
 pub(crate) fn sync_mic(paths: &GxserverPaths) {
-    if let Some(helper) = running().as_mut() {
-        write_stdin_lines(
-            helper,
-            crate::remote_screen::mic::helper_stdin_sync_lines(paths),
-        );
+    // Built before the lock: on Linux this runs `pactl`, and a stuck sound server must not hold up
+    // every other Remote screen call.
+    if running().is_none() {
+        return;
     }
+    let lines = crate::remote_screen::mic::helper_stdin_sync_lines(paths);
+    if let Some(helper) = running().as_mut() {
+        write_stdin_lines(helper, lines);
+    }
+}
+
+/// [`sync_mic`] from async code.
+pub(crate) async fn sync_mic_off_thread(paths: &GxserverPaths) {
+    let paths = paths.clone();
+    let _ = tokio::task::spawn_blocking(move || sync_mic(&paths)).await;
 }
 
 /// Mutes or unmutes the phone microphone for the current sharing session only, without changing
 /// the persisted `remoteScreenMic` setting. Returns `None` if no session is running, or
 /// `Some((mic_muted, setting_mic_enabled))`.
 pub(crate) fn set_session_mic_muted(paths: &GxserverPaths, muted: bool) -> Option<(bool, bool)> {
+    lock_live_session().as_ref()?;
+    let setting_enabled = crate::remote_screen::mic::mic_enabled(paths);
+    crate::remote_screen::mic::set_session_muted(muted);
+    // Before the lock, as in `sync_mic`.
+    let lines = crate::remote_screen::mic::helper_stdin_sync_lines(paths);
     let mut guard = lock_live_session();
     let session = guard.as_mut()?;
-    let setting_enabled = crate::remote_screen::mic::mic_enabled(paths);
     session.mic_enabled = setting_enabled;
-    crate::remote_screen::mic::set_session_muted(muted);
     // When unmuting, publish the updated LeaseSignal BEFORE writing `mic on` to helper stdin so
     // `proxy_ws` already allows the `micOffer` frame voxl emits immediately on stdin.
     if !muted {
         session.broadcast_signals();
     }
-    write_stdin_lines(
-        session,
-        crate::remote_screen::mic::helper_stdin_sync_lines(paths),
-    );
+    write_stdin_lines(session, lines);
     if muted {
         session.broadcast_signals();
     }

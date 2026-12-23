@@ -20,9 +20,9 @@ use super::{MicActionOutcome, MicDriverStatus};
 
 const MACOS_DRIVER_ENV_OVERRIDE: &str = "GHOSTEX_MICROPHONE_DRIVER";
 
-const INSTALL_PROMPT: &str = "Ghostex needs administrator permission once to install Ghostex Microphone and restart sound on this Mac. Sound stops for a moment and calls or music will cut off.";
-const RELOAD_PROMPT: &str = "Ghostex needs administrator permission once to restart sound so this Mac picks up Ghostex Microphone. Sound stops for a moment and calls or music will cut off.";
-const UNINSTALL_PROMPT: &str = "Ghostex needs administrator permission once to remove Ghostex Microphone and restart sound on this Mac. Sound stops for a moment and calls or music will cut off.";
+const INSTALL_PROMPT: &str = "Ghostex needs administrator permission to install Ghostex Microphone and restart sound on this Mac. Sound stops for a moment and calls or music will cut off.";
+const RELOAD_PROMPT: &str = "Ghostex needs administrator permission to restart sound so this Mac picks up Ghostex Microphone. Sound stops for a moment and calls or music will cut off.";
+const UNINSTALL_PROMPT: &str = "Ghostex needs administrator permission to remove Ghostex Microphone and restart sound on this Mac. Sound stops for a moment and calls or music will cut off.";
 
 /// Shared plain-language hint when the driver is valid on disk under `/Library/Audio/Plug-Ins/HAL/`
 /// but Core Audio has not loaded it yet.

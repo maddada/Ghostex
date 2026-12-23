@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     constants::GXSERVER_PROTOCOL_VERSION,
-    remote_screen::{approvals, diagnose, gate, helper, lock, mic, permissions, watch, windows},
+    remote_screen::{approvals, diagnose, gate, helper, mic, permissions, watch, windows},
     security::Principal,
     server::AppState,
 };
@@ -99,14 +99,12 @@ pub(in crate::remote_screen) fn status_json(state: &AppState) -> Value {
         "sharingEpoch": snap.sharing_epoch,
         "helperInstalled": helper::helper_binary().is_some(),
         "running": session.is_some(),
-        "locked": lock::is_screen_locked(),
-        "viewOnly": session.map(|info| info.view_only),
-        "accessLevel": session.map(|info| info.access_level.as_str()),
+        "locked": watch::locked(),
+        // Every viewer may control; the field stays for clients that knew it.
+        "viewOnly": session.map(|_| false),
         "startedAtMs": session.map(|info| info.started_at_ms),
         "viewerDeviceId": session.and_then(|info| info.viewer_device_id.clone()),
         "viewerName": session.and_then(|info| info.viewer_name.clone()),
-        "controlHolderLeaseId": session.and_then(|info| info.control_holder_lease_id.clone()),
-        "controlHolderName": session.and_then(|info| info.control_holder_name.clone()),
         "viewerCount": session.map(|info| info.viewers.len()).unwrap_or(0),
         "viewers": session.map(|info| info.viewers.clone()).unwrap_or_default(),
         // What works only in part on the running stream now (watch.rs takes a problem off once it
@@ -159,7 +157,7 @@ pub(in crate::remote_screen) fn status_json(state: &AppState) -> Value {
             "persistentContentCapture".into(),
             json!(permissions::persistent_content_capture()),
         );
-        // A controlling viewer silent this long has its held keys and button let go (proxy.rs);
+        // A viewer silent this long has its held keys and button let go (proxy.rs);
         // the phone says so only when this is present.
         fields.insert(
             "inputReleaseAfterMs".into(),

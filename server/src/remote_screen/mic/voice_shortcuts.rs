@@ -134,7 +134,7 @@ fn read_now() -> Option<Vec<VoiceShortcut>> {
 
 /// Skydive's two buttons from its saved settings.
 ///
-/// CDXC:RemoteScreen 2026-12-22 DECISION: The computer tells the phone which voice apps it has and the shortcut each one uses now: changed on the Mac, the phone follows; not installed, no button; not readable, the app's documented default, marked as such and never claimed as read; a shortcut edited on the phone stays customized (the phone's `micShortcutsModel.ts`).
+/// CDXC:RemoteScreen 2026-12-22 WHY: The computer tells the phone which voice apps it has and the shortcut each one uses now: changed on the Mac, the phone follows; not installed, no button; not readable, the app's documented default, marked as such and never claimed as read; a shortcut edited on the phone stays customized (the phone's `micShortcutsModel.ts`).
 ///
 /// CDXC:RemoteScreen 2026-12-22 WHY: Skydive keeps its shortcuts itself, in its own preferences (`com.openai.sky.dive`, keys `skydive.launcherShortcut` and `skydive.stopShortcut`); the "Open Skydive" row in ChatGPT's settings shows Skydive's own `launcherShortcut` setting, and `~/.codex/keybindings.json` holds none of Skydive's settings. Nothing is saved until the user picks another shortcut, so a missing key means the documented default: Control Space to open, Escape twice within a second to stop (help.openai.com/en/articles/20001745). A saved value has the `keyCode` and `modifiers` fields of Skydive's `GlobalShortcut`; how it is encoded was not seen on a real Mac, so every encoding read here is tested and anything else counts as unreadable.
 fn skydive_shortcuts(

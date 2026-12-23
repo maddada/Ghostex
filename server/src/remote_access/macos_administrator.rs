@@ -7,7 +7,7 @@
 //! from Ghostex. gxserver now asks Authorization Services itself: the dialog names gxserver's
 //! bundle, "Ghostex Server", and shows Ghostex's own sentence. The command then runs as root
 //! through `AuthorizationExecuteWithPrivileges`, deprecated but still exported (macOS 27). It is
-//! looked up at run time, and a macOS without it gets [`AdministratorRun::Unavailable`] so the
+//! looked up at run time, and a macOS without it gets `DetailedRun::Unavailable` so the
 //! caller can fall back to osascript with the same sentence as its prompt. The command's shell
 //! prints its own pid first (the tool runs in the pid of gxserver's child, so it is reaped by that
 //! pid, never with a wait that could take another child) and a per-call random marker after the
@@ -21,6 +21,7 @@ use std::io::Read;
 use std::os::fd::FromRawFd;
 
 /// How an administrator run ended.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AdministratorRun {
     /// The command ran as root and exited 0.
@@ -204,6 +205,7 @@ impl Drop for Authorization {
 /// which never shows a dialog (the tests use that). Commands must not leave background children
 /// holding stdout or stderr open because the pipe is read to EOF.
 #[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn run_as_administrator(
     command: &str,
     prompt: &str,

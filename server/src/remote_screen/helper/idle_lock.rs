@@ -1,6 +1,6 @@
 use std::{
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex, OnceLock,
     },
     time::{Duration, Instant},
@@ -9,13 +9,44 @@ use std::{
 use ghostex_gx_protocol::remote_screen::RemoteScreenStopReason;
 use tokio::sync::watch;
 
-use super::{launch::trail, prune_stale_epoch_locked, record_stop, running, session::ReapOutcome};
+use super::{
+    launch::trail,
+    prune_stale_epoch_locked, record_stop, running,
+    session::{ReapOutcome, RunningHelper},
+};
 
-/// Own state recording that the last controlling human viewer timed out on idle and a
+/// Own state recording that the last human viewer timed out on idle and a
 /// lock-on-end is pending. Set by whichever caller reaps the expired lease (`ensure_for_agent`,
 /// `start_viewer`, or `watch.rs`) and consumed only by `watch.rs` via [`take_pending_idle_lock`],
 /// so non-watcher callers throwing away `ReapOutcome` can never drop a pending lock.
 pub(super) static PENDING_IDLE_LOCK: AtomicBool = AtomicBool::new(false);
+
+/// When the viewer whose silence ended the session was last heard from (epoch milliseconds).
+static VIEWER_LAST_SEEN_MS: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn note_viewer_gone(last_seen_ms: u64) {
+    VIEWER_LAST_SEEN_MS.store(last_seen_ms, Ordering::SeqCst);
+}
+
+/// When the last viewer who went silent was heard from, so the lock spares a person who began to
+/// use the computer since (`watch.rs`).
+pub(crate) fn viewer_last_seen_ms() -> u64 {
+    VIEWER_LAST_SEEN_MS.load(Ordering::SeqCst)
+}
+
+/// Ends a session that nobody stopped (its helper crashed, or a restart failed). With a person's
+/// viewer on it, Lock when sharing ends is due as after the idle timeout; a viewer that comes back
+/// first cancels it.
+pub(super) fn end_session(guard: &mut Option<RunningHelper>) {
+    if let Some(session) = guard.take() {
+        if session.had_viewer {
+            if let Some(seen) = session.leases.iter().map(|l| l.last_activity_ms).max() {
+                note_viewer_gone(seen);
+            }
+            PENDING_IDLE_LOCK.store(true, Ordering::SeqCst);
+        }
+    }
+}
 
 /// Serializes viewer-start entry/exit against `watch.rs` consuming `PENDING_IDLE_LOCK` so a
 /// returning viewer opening in the 3 s window after idle timeout never gets locked out mid-launch.
@@ -45,7 +76,7 @@ impl Drop for ViewerStartGuard {
 }
 
 /// Expires leases that have had no WebSocket activity or heartbeat for `idle_timeout`, and stops
-/// the helper automatically when zero active leases remain. When the last controlling human viewer
+/// the helper automatically when zero active leases remain. When the last human viewer
 /// expires, records [`PENDING_IDLE_LOCK`] so only `watch.rs` consumes it via
 /// [`take_pending_idle_lock`] and non-watcher callers (`ensure_for_agent`, `start_viewer`) can
 /// never lose a pending lock.
@@ -66,8 +97,7 @@ pub(super) fn reap_idle_leases_at(now: Instant, idle_timeout: Duration) -> ReapO
         };
         let (expired_leases, viewers_ended, now_empty) = session.reap_expired_at(now, idle_timeout);
         if now_empty {
-            let had_control_viewer = session.had_control_viewer;
-            if had_control_viewer {
+            if session.had_viewer {
                 PENDING_IDLE_LOCK.store(true, Ordering::SeqCst);
             }
             *guard = None;
@@ -76,15 +106,12 @@ pub(super) fn reap_idle_leases_at(now: Instant, idle_timeout: Duration) -> ReapO
                 expired_leases,
                 viewers_ended,
                 stopped_session: true,
-                had_control_viewer,
             }
         } else if viewers_ended {
             // The last human viewer ended while a background agent is still using the screen:
-            // latch `PENDING_IDLE_LOCK` and consume `had_control_viewer` so `watch.rs` locks
+            // latch `PENDING_IDLE_LOCK` and consume `had_viewer` so `watch.rs` locks
             // immediately on its next tick even if an agent call ran this reap first.
-            let had_control_viewer = session.had_control_viewer;
-            session.had_control_viewer = false;
-            if had_control_viewer {
+            if std::mem::replace(&mut session.had_viewer, false) {
                 PENDING_IDLE_LOCK.store(true, Ordering::SeqCst);
             }
             stop_reason = Some(RemoteScreenStopReason::IdleTimeout);
@@ -92,14 +119,12 @@ pub(super) fn reap_idle_leases_at(now: Instant, idle_timeout: Duration) -> ReapO
                 expired_leases,
                 viewers_ended: true,
                 stopped_session: false,
-                had_control_viewer,
             }
         } else {
             ReapOutcome {
                 expired_leases,
                 viewers_ended: false,
                 stopped_session: false,
-                had_control_viewer: false,
             }
         }
     };
@@ -127,8 +152,8 @@ pub(super) fn reap_idle_leases_at(now: Instant, idle_timeout: Duration) -> ReapO
 }
 
 /// Consumes any latched idle lock-on-end due from [`reap_idle_leases`]. Called only by `watch.rs`.
-/// If a human viewer reconnected before the watcher ran, cancels the immediate lock and preserves
-/// `had_control_viewer = true` on the active session so the screen still locks once sharing ends.
+/// If a human viewer reconnected before the watcher ran, cancels the immediate lock; the screen
+/// still locks once that session ends.
 pub(crate) fn take_pending_idle_lock() -> bool {
     let mut guard = running();
     if !PENDING_IDLE_LOCK.load(Ordering::SeqCst) {
@@ -137,7 +162,7 @@ pub(crate) fn take_pending_idle_lock() -> bool {
     if let Some(session) = guard.as_mut() {
         if !session.leases.is_empty() {
             PENDING_IDLE_LOCK.store(false, Ordering::SeqCst);
-            session.had_control_viewer = true;
+            session.had_viewer = true;
             return false;
         }
     }
@@ -157,7 +182,7 @@ fn try_take_pending_idle_lock_when_no_viewer_starting() -> Option<bool> {
 pub(crate) const PENDING_IDLE_LOCK_WAIT_CAP: Duration = Duration::from_secs(20);
 
 /// Waits for any in-flight [`start_viewer`] call to finish (either admitting the
-/// returning viewer and folding `PENDING_IDLE_LOCK` into `had_control_viewer`, or failing) before
+/// returning viewer and cancelling `PENDING_IDLE_LOCK`, or failing) before
 /// consuming `PENDING_IDLE_LOCK`, waiting at most ~20 s so overlapping retries cannot stall the
 /// lock indefinitely. Called only by `watch.rs`.
 pub(crate) async fn wait_for_viewer_starts_and_take_pending_idle_lock() -> bool {

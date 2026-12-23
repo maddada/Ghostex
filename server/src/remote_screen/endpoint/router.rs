@@ -19,7 +19,6 @@ pub(crate) const REMOTE_SCREEN_START_ENDPOINT: &str = "/api/remoteScreenStart";
 pub(crate) const REMOTE_SCREEN_STOP_ENDPOINT: &str = "/api/remoteScreenStop";
 pub(crate) const REMOTE_SCREEN_LEAVE_ENDPOINT: &str = "/api/remoteScreenLeave";
 pub(crate) const REMOTE_SCREEN_HEARTBEAT_ENDPOINT: &str = "/api/remoteScreenHeartbeat";
-pub(crate) const REMOTE_SCREEN_CONTROL_ENDPOINT: &str = "/api/remoteScreenControl";
 pub(crate) const REMOTE_SCREEN_LOCK_ENDPOINT: &str = "/api/remoteScreenLock";
 pub(crate) const REMOTE_SCREEN_STATUS_ENDPOINT: &str = "/api/remoteScreenStatus";
 pub(crate) const REMOTE_SCREEN_APPROVALS_ENDPOINT: &str = "/api/remoteScreenApprovals";
@@ -39,7 +38,6 @@ pub(crate) const REMOTE_SCREEN_ENDPOINTS: &[&str] = &[
     REMOTE_SCREEN_STOP_ENDPOINT,
     REMOTE_SCREEN_LEAVE_ENDPOINT,
     REMOTE_SCREEN_HEARTBEAT_ENDPOINT,
-    REMOTE_SCREEN_CONTROL_ENDPOINT,
     REMOTE_SCREEN_LOCK_ENDPOINT,
     REMOTE_SCREEN_STATUS_ENDPOINT,
     REMOTE_SCREEN_APPROVALS_ENDPOINT,
@@ -172,9 +170,6 @@ async fn dispatch_remote_screen_http(
         REMOTE_SCREEN_HEARTBEAT_ENDPOINT => {
             leases::handle_heartbeat(state, caller, &params).map(EndpointReply::Ok)
         }
-        REMOTE_SCREEN_CONTROL_ENDPOINT => leases::handle_control(state, caller, &params)
-            .await
-            .map(EndpointReply::Ok),
         REMOTE_SCREEN_LOCK_ENDPOINT => leases::handle_lock(state, caller, &params)
             .await
             .map(EndpointReply::Ok),

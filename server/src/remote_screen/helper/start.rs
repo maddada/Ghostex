@@ -6,7 +6,7 @@ use std::{
 use super::{
     idle_lock::{reap_idle_leases, ViewerStartGuard, PENDING_IDLE_LOCK},
     launch::launch,
-    live::{sync_mic, sync_quality, sync_sound},
+    live::{sync_mic_off_thread, sync_quality, sync_sound},
     lock_live_session, now_ms, prune_stale_epoch_locked, running,
     session::{
         initial_scope, new_lease, CaptureScope, HelperTarget, LaunchSpec, RunningHelper,
@@ -17,8 +17,7 @@ use super::{
 use crate::paths::GxserverPaths;
 
 /// Ensures the screen helper is running for background agent calls (screenshot, wait, input) or
-/// display listing without creating a viewer lease, taking control, appearing in `viewers`, or
-/// setting `had_control_viewer`.
+/// display listing without creating a viewer lease or appearing in `viewers`.
 pub(crate) async fn ensure_for_agent(
     paths: &GxserverPaths,
     idle_timeout: Duration,
@@ -46,7 +45,7 @@ pub(crate) async fn ensure_for_agent(
         match guard.as_mut() {
             Some(session) => {
                 if session.capture_exited() && !cfg!(target_os = "macos") {
-                    *guard = None;
+                    super::idle_lock::end_session(&mut guard);
                     AgentAction::LaunchFresh
                 } else if let Some(capture) = session.capture.as_ref() {
                     if read_only || !session.capture_read_only {
@@ -109,7 +108,7 @@ pub(crate) async fn ensure_for_agent(
             };
             sync_sound(paths);
             sync_quality(paths);
-            sync_mic(paths);
+            sync_mic_off_thread(paths).await;
             Ok(resolved)
         }
         AgentAction::LaunchFresh => {
@@ -145,8 +144,7 @@ pub(crate) async fn ensure_for_agent(
                 window_scope_locked: false,
                 problems,
                 leases: Vec::new(),
-                control_holder_lease_id: None,
-                had_control_viewer: false,
+                had_viewer: false,
                 agent_last_used: Some(now),
                 preserve_session_state: false,
                 clipboard_setting: crate::remote_screen::gate::remote_screen_clipboard_setting(
@@ -177,10 +175,13 @@ pub(in crate::remote_screen) async fn start_viewer(
         crate::remote_screen::approvals::check_sharing_strict(paths, Some(expected_epoch))
             .map_err(|_| StartError::SharingOff)?;
 
+    let revoked = || super::revoke_count() != options.revoke_count;
+    if revoked() {
+        return Err(StartError::Revoked);
+    }
+
     // Reap stale leases before deciding whether other viewers are actively watching.
     reap_idle_leases(options.idle_timeout);
-
-    let want_control = options.want_control && options.granted_access_level.allows_control();
 
     // Check whether a live session already exists and whether we should join it, upgrade its
     // capture process in place (from `--read-only=true` to writable), or restart it because the
@@ -199,7 +200,7 @@ pub(in crate::remote_screen) async fn start_viewer(
         let mut guard = lock_live_session();
         if let Some(session) = guard.as_mut() {
             if session.capture_exited() && !cfg!(target_os = "macos") {
-                *guard = None;
+                super::idle_lock::end_session(&mut guard);
                 ExistingAction::None
             } else {
                 // Count viewers OTHER than the caller's own previous lease (reconnecting device
@@ -223,8 +224,8 @@ pub(in crate::remote_screen) async fn start_viewer(
                 // from a read-only helper to writable, swap only the child capture while keeping
                 // existing viewer tickets valid.
                 let only_background_agent = session.leases.is_empty();
-                let needs_writable =
-                    session.capture_read_only && options.granted_access_level.allows_control();
+                // An agent's screenshots run the helper read-only.
+                let needs_writable = session.capture_read_only;
                 let size_or_scope_changed = session.display != options.display
                     || session.max_pixels != options.max_pixels
                     || session.window_id != options.window_id
@@ -248,7 +249,7 @@ pub(in crate::remote_screen) async fn start_viewer(
                             session.last_viewer = Instant::now();
                         }
                     }
-                    ExistingAction::Joined(session.attach_viewer_lease(&options, want_control))
+                    ExistingAction::Joined(session.attach_viewer_lease(&options))
                 }
             }
         } else {
@@ -256,8 +257,8 @@ pub(in crate::remote_screen) async fn start_viewer(
         }
     };
 
-    let mut carried_had_control = false;
     let mut preserved_session_state = false;
+    let mut carried_viewer = false;
     match action {
         ExistingAction::Joined(join) => return Ok(join),
         ExistingAction::UpgradeToWritable { session_id, scope } => {
@@ -269,47 +270,56 @@ pub(in crate::remote_screen) async fn start_viewer(
                 for_person: true,
             };
             let (new_capture, problems) = launch(paths, &spec, false).await?;
-            let mut guard = running();
-            let Some(session) = guard.as_mut().filter(|s| s.session_id == session_id) else {
-                drop(new_capture);
-                return Err(StartError::Failed(
-                    "Remote screen stopped while upgrading control.".into(),
-                ));
-            };
-            if crate::remote_screen::approvals::check_sharing_strict(paths, Some(sharing_epoch))
-                .is_err()
-            {
-                drop(new_capture);
-                let _ = prune_stale_epoch_locked(&mut guard);
-                return Err(StartError::SharingOff);
-            }
-            if session.capture_read_only {
-                session.capture = Some(new_capture);
-                session.capture_read_only = false;
-                session.problems = problems;
-                if let Some(now) = grants {
-                    session.update_notice(now);
+            let join = {
+                let mut guard = running();
+                let Some(session) = guard.as_mut().filter(|s| s.session_id == session_id) else {
+                    drop(new_capture);
+                    return Err(StartError::Failed(
+                        "Remote screen stopped while it was starting.".into(),
+                    ));
+                };
+                if crate::remote_screen::approvals::check_sharing_strict(paths, Some(sharing_epoch))
+                    .is_err()
+                {
+                    drop(new_capture);
+                    let _ = prune_stale_epoch_locked(&mut guard);
+                    return Err(StartError::SharingOff);
                 }
-            } else {
-                // Another viewer already upgraded the helper while we were launching.
-                drop(new_capture);
-            }
-            let join = session.attach_viewer_lease(&options, want_control);
-            drop(guard);
+                if revoked() {
+                    drop(new_capture);
+                    return Err(StartError::Revoked);
+                }
+                if session.capture_read_only {
+                    session.capture = Some(new_capture);
+                    session.capture_read_only = false;
+                    session.problems = problems;
+                    if let Some(now) = grants {
+                        session.update_notice(now);
+                    }
+                } else {
+                    // Another viewer already upgraded the helper while we were launching.
+                    drop(new_capture);
+                }
+                session.attach_viewer_lease(&options)
+            };
             sync_sound(paths);
             sync_quality(paths);
-            sync_mic(paths);
+            sync_mic_off_thread(paths).await;
             return Ok(join);
         }
         ExistingAction::RestartForSoleViewer => {
-            // Preserve host session mic mute, Linux FIFO, and `had_control_viewer` across a
-            // sole-viewer size/display/window reconnect.
-            let mut guard = running();
-            if let Some(mut old) = guard.take() {
-                carried_had_control = old.had_control_viewer;
+            // Preserve host session mic mute and Linux FIFO across a sole-viewer
+            // size/display/window reconnect.
+            let old = running().take();
+            if let Some(mut old) = old {
                 if !old.leases.is_empty() {
                     old.preserve_session_state = true;
                     preserved_session_state = true;
+                    carried_viewer = old.had_viewer;
+                }
+                // Gone before the next helper starts, so the two never capture at once.
+                if let Some(capture) = old.capture.take() {
+                    let _ = tokio::task::spawn_blocking(move || capture.end()).await;
                 }
                 drop(old);
             }
@@ -317,20 +327,23 @@ pub(in crate::remote_screen) async fn start_viewer(
         ExistingAction::None => {}
     }
 
-    // Launch a fresh helper. Use `--read-only=true` when the initial viewer only has a View grant
-    // (defense in depth). When the viewer has a Control grant (even if starting view-only on
-    // reconnect), launch writable while proxy.rs strictly enforces `has_control = false` so
-    // acquiring control after the first frame needs no helper restart.
-    let capture_read_only = options.granted_access_level.is_view_only();
     let launch_spec = LaunchSpec::from_start_options(&options);
     let (capture, problems) = if grants.is_some_and(|p| !p.screen_recording) {
         (None, Vec::new())
     } else {
-        match launch(paths, &launch_spec, capture_read_only).await {
+        match launch(paths, &launch_spec, false).await {
             Ok((capture, problems)) => (Some(capture), problems),
             Err(err) => {
                 if preserved_session_state {
                     crate::remote_screen::mic::on_helper_stopped(paths);
+                }
+                if carried_viewer {
+                    // The restart ended a session a person watched (`idle_lock::end_session`).
+                    super::idle_lock::note_viewer_gone(now_ms());
+                    PENDING_IDLE_LOCK.store(true, Ordering::SeqCst);
+                    super::record_stop(
+                        ghostex_gx_protocol::remote_screen::RemoteScreenStopReason::HelperExited,
+                    );
                 }
                 return Err(err);
             }
@@ -346,16 +359,22 @@ pub(in crate::remote_screen) async fn start_viewer(
     let window_scope_locked = options.lock_window_scope && options.window_id.is_some();
     let lease = new_lease(&options);
     let lease_id = lease.lease_id.clone();
-    let control_holder_lease_id = want_control.then(|| lease_id.clone());
     let join = {
         let mut guard = running();
-        let carried_pending_lock = PENDING_IDLE_LOCK.swap(false, Ordering::SeqCst);
+        // Under the lock `kick_device` and `stop_all` raise it with, so neither can slip between.
+        if revoked() {
+            drop(guard);
+            drop(capture);
+            crate::remote_screen::mic::on_helper_stopped(paths);
+            return Err(StartError::Revoked);
+        }
+        PENDING_IDLE_LOCK.store(false, Ordering::SeqCst);
         let mut session = RunningHelper {
             session_id: NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed),
             sharing_epoch,
             paths: paths.clone(),
             capture,
-            capture_read_only,
+            capture_read_only: false,
             last_viewer: Instant::now(),
             viewer_waiting: false,
             started_at_ms,
@@ -366,8 +385,7 @@ pub(in crate::remote_screen) async fn start_viewer(
             window_scope_locked,
             problems,
             leases: vec![lease],
-            control_holder_lease_id,
-            had_control_viewer: carried_had_control || carried_pending_lock || want_control,
+            had_viewer: true,
             agent_last_used: None,
             preserve_session_state: false,
             clipboard_setting: options.clipboard_setting,
@@ -385,6 +403,6 @@ pub(in crate::remote_screen) async fn start_viewer(
         join
     };
     sync_sound(paths);
-    sync_mic(paths);
+    sync_mic_off_thread(paths).await;
     Ok(join)
 }

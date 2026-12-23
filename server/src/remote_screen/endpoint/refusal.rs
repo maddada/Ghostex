@@ -1,5 +1,4 @@
 use axum::http::StatusCode;
-use ghostex_gx_protocol::remote_screen::RemoteScreenAccessLevel;
 use serde_json::{json, Map, Value};
 
 use crate::{
@@ -46,13 +45,6 @@ impl Refusal {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, code, message)
     }
 
-    pub(super) fn with_field(mut self, key: &'static str, value: Value) -> Self {
-        self.extra
-            .get_or_insert_with(Map::new)
-            .insert(key.into(), value);
-        self
-    }
-
     pub(super) fn from_problem(status: StatusCode, problem: &diagnose::Problem) -> Self {
         let mut extra = Map::new();
         if let Value::Object(fields) = problem.json() {
@@ -68,10 +60,6 @@ impl Refusal {
             message: problem.message(),
             extra: Some(extra),
         }
-    }
-
-    pub(super) fn message_text(self) -> String {
-        self.message
     }
 
     pub(super) fn into_response(self, endpoint_path: String, request_id: String) -> RoutedResponse {
@@ -116,16 +104,4 @@ pub(super) fn require_sharing_strict(
 ) -> Result<u64, Refusal> {
     let expected = parse_epoch(params)?;
     screen_approvals::check_sharing_strict(&state.paths, expected).map_err(Refusal::from)
-}
-
-pub(super) fn parse_optional_access_level(
-    params: &Map<String, Value>,
-) -> Result<Option<RemoteScreenAccessLevel>, Refusal> {
-    match params.get("accessLevel") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(raw)) => RemoteScreenAccessLevel::parse(raw)
-            .map(Some)
-            .ok_or_else(|| Refusal::bad_request("accessLevel must be view or control.")),
-        Some(_) => Err(Refusal::bad_request("accessLevel must be view or control.")),
-    }
 }

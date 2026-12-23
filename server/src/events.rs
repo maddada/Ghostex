@@ -123,6 +123,8 @@ struct EventHubInner {
     /// Authenticated client event-stream WebSockets open now across all stream modes
     /// (`client_socket_count`), excluding gxserver's own internal `subscribe()` listeners.
     client_sockets: AtomicUsize,
+    /// Freefall streams open now (`freefall_watched`).
+    freefall_sockets: AtomicUsize,
     pending_renderer_commands: Mutex<HashMap<String, oneshot::Sender<Value>>>,
     renderer_clients: Mutex<VecDeque<RendererClient>>,
     server_id: String,
@@ -151,6 +153,19 @@ impl Drop for EventClientSocketGuard {
         self.hub
             .inner
             .client_sockets
+            .fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+pub(crate) struct EventFreefallGuard {
+    hub: GxserverEventHub,
+}
+
+impl Drop for EventFreefallGuard {
+    fn drop(&mut self) {
+        self.hub
+            .inner
+            .freefall_sockets
             .fetch_sub(1, Ordering::Relaxed);
     }
 }
@@ -193,6 +208,7 @@ impl GxserverEventHub {
                 presentation_changes: AtomicU64::new(0),
                 viewers: AtomicUsize::new(0),
                 client_sockets: AtomicUsize::new(0),
+                freefall_sockets: AtomicUsize::new(0),
                 pending_renderer_commands: Mutex::new(HashMap::new()),
                 renderer_clients: Mutex::new(VecDeque::new()),
                 server_id: server_id.into(),
@@ -255,6 +271,17 @@ impl GxserverEventHub {
     /// Auto Sleep pauses while a client that does not say what it shows is connected (`sweep_allowed` in session_auto_sleep.rs). It used to count the hub's broadcast receivers, and gxserver subscribes itself (the script extensions' session watcher, for as long as it runs), so with the app closed the count never reached zero and nothing slept. Count sockets, never `receiver_count()`.
     pub(crate) fn viewer_count(&self) -> usize {
         self.inner.viewers.load(Ordering::Relaxed)
+    }
+
+    /// Counts one open Freefall stream until the returned guard is dropped.
+    pub(crate) fn freefall_opened(&self) -> EventFreefallGuard {
+        self.inner.freefall_sockets.fetch_add(1, Ordering::Relaxed);
+        EventFreefallGuard { hub: self.clone() }
+    }
+
+    /// Whether somebody watches Freefall now.
+    pub(crate) fn freefall_watched(&self) -> bool {
+        self.inner.freefall_sockets.load(Ordering::Relaxed) > 0
     }
 
     /// Counts one authenticated client event-stream WebSocket until the returned guard is dropped.

@@ -1,6 +1,9 @@
 //! Windows virtual audio cable detection and setup guidance.
 
-use std::process::{Command, Stdio};
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 use super::{MicActionOutcome, MicDriverStatus};
 
@@ -12,7 +15,8 @@ fn match_windows_virtual_cable<'a>(device_names: &'a [String]) -> Option<&'a str
         "CABLE Input",
         "VB-Audio",
         "Voicemeeter Input",
-        "Virtual Audio",
+        // Not "Virtual Audio" alone: NVIDIA's driver lists a device of that name with no microphone.
+        "Virtual Audio Cable",
     ];
     CANDIDATES.iter().find_map(|needle| {
         device_names
@@ -23,29 +27,42 @@ fn match_windows_virtual_cable<'a>(device_names: &'a [String]) -> Option<&'a str
 }
 
 fn enumerate_audio_endpoints() -> Vec<String> {
-    let output = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "Get-CimInstance Win32_SoundDevice | Select-Object -ExpandProperty Name",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output();
-    let Ok(output) = output else {
+    use crate::platform::process::{background_command, run_bounded, Keep, RunLimits};
+    static LAST: Mutex<Option<(Instant, Vec<String>)>> = Mutex::new(None);
+    // Asked about every ten seconds while someone watches, and PowerShell takes about one.
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, devices)) = last.as_ref() {
+        if at.elapsed() < Duration::from_secs(60) {
+            return devices.clone();
+        }
+    }
+    let mut command = background_command("powershell.exe");
+    command.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Get-CimInstance Win32_SoundDevice | Select-Object -ExpandProperty Name",
+    ]);
+    let limits = RunLimits {
+        timeout: Duration::from_secs(5),
+        stdin: None,
+        stdout: Keep::Head(64 * 1024),
+        stderr: Keep::Head(0),
+    };
+    let Ok(output) = run_bounded(command, limits) else {
         return Vec::new();
     };
     if !output.status.success() {
         return Vec::new();
     }
-    String::from_utf8_lossy(&output.stdout)
+    let devices: Vec<String> = String::from_utf8_lossy(&output.stdout)
         .lines()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-        .collect()
+        .collect();
+    *last = Some((Instant::now(), devices.clone()));
+    devices
 }
 
 pub(super) fn status() -> MicDriverStatus {

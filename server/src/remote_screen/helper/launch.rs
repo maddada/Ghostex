@@ -4,7 +4,7 @@ use std::{
     net::{SocketAddr, TcpListener, TcpStream},
     path::PathBuf,
     process::Stdio,
-    sync::{Mutex, OnceLock},
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -107,7 +107,7 @@ pub(crate) fn helper_binary() -> Option<PathBuf> {
 #[cfg(target_os = "macos")]
 fn standalone_screen_bundle(source: &std::path::Path) -> std::io::Result<PathBuf> {
     use std::{ffi::CString, io, os::unix::ffi::OsStrExt};
-    static READY: Mutex<bool> = Mutex::new(false);
+    static READY: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
     let mut ready = READY.lock().unwrap_or_else(|e| e.into_inner());
     let root = crate::ghostex_cli::rpc::ghostex_data_home().join("remote-screen.noindex");
     let app = root.join("GhostexScreen.app");
@@ -139,8 +139,8 @@ fn standalone_screen_bundle(source: &std::path::Path) -> std::io::Result<PathBuf
     Ok(app)
 }
 
-/// Computes `--file-transfers` and `--ghostex-sound` launch values. View-only helpers never expose
-/// file browsing/downloads or host system audio.
+/// Computes `--file-transfers` and `--ghostex-sound` launch values. A read-only helper (an
+/// agent's screenshots) never exposes file browsing/downloads or host system audio.
 pub(super) fn helper_file_transfers_and_sound(
     spec: &LaunchSpec,
     read_only: bool,
@@ -211,7 +211,7 @@ pub(super) async fn launch(
         "starting the screen helper for {} ({}{})",
         spec.viewer_name.as_deref().unwrap_or("a viewer"),
         binary.display(),
-        if read_only { ", view only" } else { "" }
+        if read_only { ", read-only" } else { "" }
     ));
     let port = free_loopback_port().map_err(|error| StartError::Failed(error.to_string()))?;
     let password = random_hex(32);
@@ -339,10 +339,7 @@ pub(super) async fn launch(
     .filter(|problem| !problem.blocking)
     .collect();
     Ok((
-        Capture {
-            child,
-            target: HelperTarget { port, password },
-        },
+        Capture::new(child, HelperTarget { port, password }),
         problems,
     ))
 }

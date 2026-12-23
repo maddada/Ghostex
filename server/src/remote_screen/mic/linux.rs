@@ -2,68 +2,110 @@
 
 use std::{
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::Mutex,
+    time::Duration,
 };
 
 use crate::paths::GxserverPaths;
 
 use super::{MicActionOutcome, MicDriverStatus};
 
-const LINUX_SOURCE_NAME: &str = "ghostex_phone_mic";
+const LINUX_SOURCE_PREFIX: &str = "ghostex_phone_mic";
 const LINUX_SOURCE_DESCRIPTION: &str = "Ghostex Microphone";
-const LINUX_FIFO_FILENAME: &str = "ghostex-mic.fifo";
+const PACTL_TIMEOUT: Duration = Duration::from_secs(3);
 const LINUX_MODULE_STATE_FILE: &str = "remote-screen-mic-module";
 
 #[derive(Clone, Debug)]
 struct LinuxPipeSource {
-    module_id: u32,
     fifo_path: PathBuf,
 }
 
 static LINUX_PIPE: Mutex<Option<LinuxPipeSource>> = Mutex::new(None);
 
-fn build_linux_pactl_load_args(fifo_path: &Path) -> Vec<String> {
+/// This gxserver's own mark in the source's and the pipe's name, so two gxservers of one user (a
+/// test server beside the real one) never unload or delete each other's microphone.
+fn server_mark(paths: &GxserverPaths) -> String {
+    use sha2::{Digest as _, Sha256};
+    hex::encode(&Sha256::digest(paths.app_state_dir.as_os_str().as_encoded_bytes())[..4])
+}
+
+fn linux_source_name(paths: &GxserverPaths) -> String {
+    format!("{LINUX_SOURCE_PREFIX}_{}", server_mark(paths))
+}
+
+/// `pactl` joins its arguments with spaces and the sound server splits them again, so the name with
+/// a space needs both kinds of quotes (PipeWire and PulseAudio both read this form).
+fn build_linux_pactl_load_args(source_name: &str, fifo_path: &Path) -> Vec<String> {
     vec![
         "load-module".to_string(),
         "module-pipe-source".to_string(),
-        format!("source_name={LINUX_SOURCE_NAME}"),
+        format!("source_name={source_name}"),
         format!("file={}", fifo_path.display()),
         "format=s16le".to_string(),
         "rate=48000".to_string(),
         "channels=1".to_string(),
-        format!("source_properties=device.description=\"{LINUX_SOURCE_DESCRIPTION}\""),
+        format!("source_properties=\"device.description='{LINUX_SOURCE_DESCRIPTION}'\""),
     ]
 }
 
 fn linux_fifo_path(paths: &GxserverPaths) -> PathBuf {
+    let filename = format!("ghostex-mic-{}.fifo", server_mark(paths));
     if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
         let dir = PathBuf::from(runtime_dir).join("ghostex");
         if std::fs::create_dir_all(&dir).is_ok() {
-            return dir.join(LINUX_FIFO_FILENAME);
+            return dir.join(filename);
         }
     }
-    paths.app_state_dir.join(LINUX_FIFO_FILENAME)
+    paths.app_state_dir.join(filename)
 }
 
 fn parse_pactl_module_id(stdout: &str) -> Option<u32> {
     stdout.trim().parse::<u32>().ok()
 }
 
-fn linux_source_listed(pactl_short_sources: &str) -> bool {
+fn linux_source_listed(pactl_short_sources: &str, source_name: &str) -> bool {
     pactl_short_sources
         .lines()
-        .any(|line| line.split_whitespace().nth(1) == Some(LINUX_SOURCE_NAME))
+        .any(|line| line.split_whitespace().nth(1) == Some(source_name))
+}
+
+/// This server's own pipe modules in `pactl list short modules` (id, name, arguments). The sound
+/// server gives an id out again after it restarts, so a saved one alone may be somebody else's.
+fn own_modules(pactl_short_modules: &str, source_name: &str) -> Vec<u32> {
+    let argument = format!("source_name={source_name}");
+    pactl_short_modules
+        .lines()
+        .filter(|line| line.split_whitespace().any(|word| word == argument))
+        .filter_map(|line| line.split_whitespace().next()?.parse().ok())
+        .collect()
+}
+
+fn unload_own_modules(paths: &GxserverPaths) {
+    let Ok(modules) = pactl_output(&["list", "short", "modules"]) else {
+        return;
+    };
+    for id in own_modules(&modules, &linux_source_name(paths)) {
+        let _ = pactl_output(&["unload-module", &id.to_string()]);
+    }
 }
 
 fn pactl_output(args: &[&str]) -> Result<String, String> {
-    let output = Command::new("pactl")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("pactl unavailable ({e})"))?;
+    use crate::platform::process::{background_command, run_bounded, Keep, RunLimits, Unfinished};
+    let mut command = background_command("pactl");
+    command.args(args);
+    let output = run_bounded(
+        command,
+        RunLimits {
+            timeout: PACTL_TIMEOUT,
+            stdin: None,
+            stdout: Keep::Head(256 * 1024),
+            stderr: Keep::Head(4 * 1024),
+        },
+    )
+    .map_err(|error| match error {
+        Unfinished::Start(error) => format!("pactl unavailable ({error})"),
+        _ => "The sound server is not answering.".to_string(),
+    })?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
@@ -75,9 +117,9 @@ fn pactl_available() -> bool {
     pactl_output(&["info"]).is_ok()
 }
 
-fn source_is_loaded() -> bool {
+fn source_is_loaded(paths: &GxserverPaths) -> bool {
     pactl_output(&["list", "short", "sources"])
-        .map(|out| linux_source_listed(&out))
+        .map(|out| linux_source_listed(&out, &linux_source_name(paths)))
         .unwrap_or(false)
 }
 
@@ -89,7 +131,7 @@ pub(super) fn ensure_pipe_source(paths: &GxserverPaths) -> Result<PathBuf, Strin
     let mut guard = LINUX_PIPE.lock().unwrap_or_else(|e| e.into_inner());
     let fifo = linux_fifo_path(paths);
     if let Some(existing) = guard.as_ref() {
-        if existing.fifo_path.exists() && source_is_loaded() {
+        if existing.fifo_path.exists() && source_is_loaded(paths) {
             return Ok(existing.fifo_path.clone());
         }
     }
@@ -98,17 +140,13 @@ pub(super) fn ensure_pipe_source(paths: &GxserverPaths) -> Result<PathBuf, Strin
             "PipeWire/PulseAudio (pactl) is not running in this desktop session.".to_string(),
         );
     }
-    // Unload any stale persisted module before reloading cleanly.
-    if let Ok(prev) = std::fs::read_to_string(state_file(paths)) {
-        if let Some(prev_id) = parse_pactl_module_id(&prev) {
-            let _ = pactl_output(&["unload-module", &prev_id.to_string()]);
-        }
-        let _ = std::fs::remove_file(state_file(paths));
-    }
-    if !source_is_loaded() && fifo.exists() {
+    // One left by an earlier run (a crash), before loading a clean one.
+    unload_own_modules(paths);
+    let _ = std::fs::remove_file(state_file(paths));
+    if fifo.exists() {
         let _ = std::fs::remove_file(&fifo);
     }
-    let args = build_linux_pactl_load_args(&fifo);
+    let args = build_linux_pactl_load_args(&linux_source_name(paths), &fifo);
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let stdout = pactl_output(&arg_refs)?;
     let module_id = parse_pactl_module_id(&stdout)
@@ -116,7 +154,6 @@ pub(super) fn ensure_pipe_source(paths: &GxserverPaths) -> Result<PathBuf, Strin
     let _ = std::fs::create_dir_all(&paths.app_state_dir);
     let _ = std::fs::write(state_file(paths), format!("{module_id}\n"));
     *guard = Some(LinuxPipeSource {
-        module_id,
         fifo_path: fifo.clone(),
     });
     super::super::helper::trail(&format!(
@@ -128,14 +165,12 @@ pub(super) fn ensure_pipe_source(paths: &GxserverPaths) -> Result<PathBuf, Strin
 
 pub(super) fn cleanup_pipe_source(paths: &GxserverPaths) {
     let mut guard = LINUX_PIPE.lock().unwrap_or_else(|e| e.into_inner());
-    let persisted_id = std::fs::read_to_string(state_file(paths))
-        .ok()
-        .and_then(|s| parse_pactl_module_id(&s));
     let target = guard.take();
-    let module_id = target.as_ref().map(|s| s.module_id).or(persisted_id);
-    if let Some(id) = module_id {
-        let _ = pactl_output(&["unload-module", &id.to_string()]);
+    // Nothing of this server's to take down: a computer that never used the microphone is not asked.
+    if target.is_none() && !state_file(paths).exists() {
+        return;
     }
+    unload_own_modules(paths);
     let _ = std::fs::remove_file(state_file(paths));
     let fifo = target
         .map(|s| s.fifo_path)
@@ -147,7 +182,7 @@ pub(super) fn cleanup_pipe_source(paths: &GxserverPaths) {
 
 pub(super) fn status(paths: &GxserverPaths) -> MicDriverStatus {
     let has_pactl = pactl_available();
-    let loaded = has_pactl && source_is_loaded();
+    let loaded = has_pactl && source_is_loaded(paths);
     let fifo = loaded.then(|| linux_fifo_path(paths).display().to_string());
     MicDriverStatus {
         platform: "linux".to_string(),
@@ -167,7 +202,7 @@ pub(super) fn status(paths: &GxserverPaths) -> MicDriverStatus {
         fallback_device: None,
         pipewire_fifo: fifo,
         install_hint: (!has_pactl).then(|| {
-            "Install PipeWire (pipewire-pulse) or PulseAudio with pactl to expose a virtual microphone without root."
+            "Install PipeWire (the pipewire-pulse package) or PulseAudio with pactl, so apps on this computer can hear your phone."
                 .to_string()
         }),
         setup_url: None,
@@ -176,12 +211,9 @@ pub(super) fn status(paths: &GxserverPaths) -> MicDriverStatus {
 
 pub(super) fn install(paths: &GxserverPaths) -> MicActionOutcome {
     match ensure_pipe_source(paths) {
-        Ok(fifo) => MicActionOutcome {
+        Ok(_) => MicActionOutcome {
             outcome: "installed".into(),
-            message: format!(
-                "Ghostex Microphone PipeWire source is active ({}).",
-                fifo.display()
-            ),
+            message: "Ghostex Microphone is ready.".into(),
             status: status(paths),
         },
         Err(err) => MicActionOutcome {
@@ -196,7 +228,7 @@ pub(super) fn uninstall(paths: &GxserverPaths) -> MicActionOutcome {
     cleanup_pipe_source(paths);
     MicActionOutcome {
         outcome: "uninstalled".into(),
-        message: "Ghostex Microphone PipeWire source was unloaded.".into(),
+        message: "Ghostex Microphone was removed.".into(),
         status: status(paths),
     }
 }

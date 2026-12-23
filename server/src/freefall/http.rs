@@ -29,7 +29,9 @@ fn failure(code: &'static str, message: impl Into<String>) -> DomainStateError {
 fn remote_error_status(code: &str) -> StatusCode {
     match code {
         "invalidParams" | "badRequest" => StatusCode::BAD_REQUEST,
-        "forbidden" | "driveNotAllowed" | "remoteScreenViewOnly" => StatusCode::FORBIDDEN,
+        "forbidden" | "driveNotAllowed" | "remoteScreenApprovalRequired" | "remoteScreenOff" => {
+            StatusCode::FORBIDDEN
+        }
         "turnedOff" | "notInstalled" | "notRunning" | "missingKey" | "confirmExpired"
         | "confirmMismatch" => StatusCode::CONFLICT,
         "dependencyUnavailable" => StatusCode::SERVICE_UNAVAILABLE,

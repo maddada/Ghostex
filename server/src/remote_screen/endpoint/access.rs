@@ -28,8 +28,7 @@ pub(super) fn may_manage_screen(caller: &Principal) -> bool {
     matches!(caller, Principal::Owner { .. } | Principal::LocalAgent)
 }
 
-/// Who may answer "Allow screen control?" or change a device's approved `accessLevel`: the
-/// Ghostex app's owner session on this computer only.
+/// Who may answer "Allow screen control?": the Ghostex app's owner session on this computer only.
 ///
 /// CDXC:RemoteScreen 2026-12-06 WHY: the token file is readable by every agent running as the
 /// user (`Principal::LocalAgent`), so with it any agent could answer Always allow for a device that
@@ -56,34 +55,13 @@ pub(super) fn record_audit(
     );
 }
 
-/// Canonical "may this paired device control the computer" check shared across window switching,
-/// display switching, and Freefall command gating.
-pub(crate) fn device_may_control_with_lease(
-    paths: &crate::paths::GxserverPaths,
-    device_id: &str,
-    active_lease_has_control: Option<bool>,
-) -> bool {
-    match active_lease_has_control {
-        Some(has_control) => has_control,
-        None => {
-            if gate::remote_screen_ask_once(paths) {
-                screen_approvals::approved_device(paths, device_id)
-                    .is_some_and(|d| d.access_level.allows_control())
-            } else {
-                screen_approvals::approved_device(paths, device_id)
-                    .map(|d| d.access_level.allows_control())
-                    .unwrap_or(true)
-            }
-        }
-    }
-}
-
-pub(super) fn device_may_control(paths: &crate::paths::GxserverPaths, device_id: &str) -> bool {
-    device_may_control_with_lease(
-        paths,
-        device_id,
-        helper::device_has_control_lease(device_id),
-    )
+/// Whether this paired device may use the computer's screen: it is watching now, it was answered
+/// Always allow, or this computer does not ask. Shared by the window and display switches, the lock
+/// and Freefall.
+pub(crate) fn device_may_use_screen(paths: &crate::paths::GxserverPaths, device_id: &str) -> bool {
+    helper::device_has_lease(device_id)
+        || !gate::remote_screen_ask_once(paths)
+        || screen_approvals::is_approved(paths, device_id)
 }
 
 pub(super) fn caller_lease_owner(caller: &Principal) -> (Option<&str>, bool) {

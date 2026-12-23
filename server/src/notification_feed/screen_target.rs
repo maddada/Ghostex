@@ -273,7 +273,10 @@ pub(crate) fn record_from_attention_with_db(
 
     // An approval card inside Ghostex keeps opening the chat where its buttons are, even if an
     // older window-linked to-do is still open on the session.
-    let session_waiting_window: Option<(Option<String>, ScreenTarget)> = (!has_typed_approval)
+    // With Remote screen off, or on a "failed" row, the row opens the chat as before.
+    let session_waiting_window: Option<(Option<String>, ScreenTarget)> = (!has_typed_approval
+        && remote_enabled
+        && kind != super::store::NOTIFICATION_FEED_KIND_FAILED)
         .then(|| {
             db.zip(project_id)
                 .and_then(|(db, pid)| {

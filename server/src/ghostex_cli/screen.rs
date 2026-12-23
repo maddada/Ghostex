@@ -135,7 +135,11 @@ fn format_mic_driver_status_line(status: &Value) -> Option<String> {
 
     const RELOAD_FALLBACK_HINT: &str = "Installed, but this Mac has not picked it up yet. Click Restart sound in Settings > Devices > Remote screen: sound stops for a moment, so calls and music cut off and apps that were using sound may need reopening. If it still is not there afterwards, restart this Mac to finish.";
 
-    if loaded {
+    // Only a Mac has the driver this hint is about; on Linux the microphone appears by itself when a
+    // screen opens.
+    let on_mac = driver.get("platform").and_then(Value::as_str) == Some("macos");
+
+    if loaded || (ready && !on_mac && hint.is_none()) {
         Some("Ghostex Microphone: ready.".to_string())
     } else if installed && ready {
         let detail = hint.unwrap_or(RELOAD_FALLBACK_HINT);
@@ -207,7 +211,11 @@ fn switch_command(args: &[String], on: bool) -> CliResult<()> {
 
 fn stop_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
-    let result = call_gxserver_rpc("/api/remoteScreenStop", &json!({}), &parsed.flags)?;
+    let result = call_gxserver_rpc(
+        "/api/remoteScreenStop",
+        &json!({ "force": true }),
+        &parsed.flags,
+    )?;
     if parsed.flags.truthy("json") {
         print_json(&result);
     } else if result

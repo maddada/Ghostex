@@ -2,7 +2,7 @@
 //! word has been played, Ghostex Microphone is the computer's default input, and then the input
 //! that was there at the press comes back.
 //!
-//! CDXC:RemoteScreen 2026-12-22 DECISION: Releasing Hold (or ending Keep on) must restore the computer's own microphone right away rather than waiting for the panel or connection to close. The input switches on each press and goes back as soon as the last word has been played (Keep on: when it is switched off). A press is an explicit user action, so it also switches when another input was picked earlier, and restores what was active at that press. When the phone disconnects it restores at once, and a reconnecting phone switches again on its next press instead of holding the input while idle. It also restores when the viewer loses control, the helper or gxserver stops, and on the next gxserver start after a crash; of two viewers the last one out restores; a view-only viewer never switches; when the previous input is gone, the computer gets the input it would pick itself (the built-in one).
+//! CDXC:RemoteScreen 2026-12-22 WHY: Releasing Hold (or ending Keep on) must restore the computer's own microphone right away rather than waiting for the panel or connection to close. The input switches on each press and goes back as soon as the last word has been played (Keep on: when it is switched off). A press is an explicit user action, so it also switches when another input was picked earlier, and restores what was active at that press. When the phone disconnects it restores at once, and a reconnecting phone switches again on its next press instead of holding the input while idle. It also restores when the helper or gxserver stops, and on the next gxserver start after a crash; of two viewers the last one out restores; when the previous input is gone, the computer gets the input it would pick itself (the built-in one).
 //! CDXC:RemoteScreen 2026-12-22 WHY: being left on Ghostex Microphone for good is the worst this feature can do (the user sits in a call and nobody hears them), so the route is one small state machine with a last net instead of timers per event: claims are per connection (a dead socket of the same lease never ends its new socket's claim); only Core Audio's explicit no counts as "not switched", while a helper that ran out of time or crashed may have switched, so the record stays and a look decides; the record is dropped only when two looks a second apart agree (Restart sound and login answer an empty or partial list for a moment); an input picked at the Mac during a press is left alone when it ends; gxserver gives back as it stops and takes no claim after; and one driver looks again at every claim's end, after a try without a clear answer (1 s doubling to 30 s) and every 30 s on its own. A press switches through the running helper (`/audio-input`, milliseconds); only without one does a `--ghostex-input=` process do it.
 //! SEE-ALSO: server/src/remote_screen/proxy.rs (`mi,1` claims, the helper's `micPlayedOut` ends the claim, `ma,1` only describes; one connection id per socket), server/src/server/foreground.rs (give back on stop), apps/screen-helper/src/main.rs (`--ghostex-input=`), apps/screen-helper/vendor/voxl-server-0.4.0/src/server.rs (`/audio-input`), apps/screen-helper/vendor/voxl-server-0.4.0/src/mic.rs (`micPlayedOut`, the first words held for a reader).
 //!
@@ -209,8 +209,6 @@ pub(crate) struct InputRoute {
     devices: Arc<dyn InputDevices>,
     claims: HashMap<ConnectionId, Claim>,
     connections: HashSet<ConnectionId>,
-    /// Ghostex Microphone was seen as the default while the current claims held.
-    confirmed: bool,
     /// A switch for the current claims without a clear answer: looked at again then.
     switch_at: Option<Instant>,
     switch_step: Duration,
@@ -232,7 +230,6 @@ impl InputRoute {
             devices,
             claims: HashMap::new(),
             connections: HashSet::new(),
-            confirmed: false,
             switch_at: None,
             switch_step: FIRST_RETRY,
             retry_at: None,
@@ -300,9 +297,7 @@ impl InputRoute {
         // Any claim still there, also this socket's own within its grace (a quick tab flip),
         // means Voice goes on; with none this is a new run, and what an earlier one saw is old.
         let ongoing = !self.claims.is_empty();
-        if !ongoing {
-            self.confirmed = false;
-        }
+        if !ongoing {}
         self.connections.insert(conn);
         self.claims.insert(
             conn,
@@ -350,7 +345,6 @@ impl InputRoute {
             };
         }
         if current.as_ref().is_some_and(|d| d.uid == GHOSTEX_MIC_UID) {
-            self.confirmed = true;
             self.switch_at = None;
             let previous = match self.read_record() {
                 Some(record) => record.previous,
@@ -389,7 +383,6 @@ impl InputRoute {
                     current_name.as_deref().unwrap_or("none"),
                     now.elapsed().as_millis()
                 ));
-                self.confirmed = true;
                 self.switch_at = None;
                 RouteOutcome {
                     routed: true,
@@ -471,7 +464,6 @@ impl InputRoute {
             self.released_at = last_end;
         }
         if self.claims.is_empty() {
-            self.confirmed = false;
             self.switch_at = None;
             self.switch_step = FIRST_RETRY;
             if self.retry_at.is_none_or(|at| at <= now) {
@@ -1030,7 +1022,7 @@ pub(crate) fn release(conn: ConnectionId, grace: Duration) {
     WAKE.notify_one();
 }
 
-/// The connection's socket closed: its claim ends after the link-lost grace.
+/// The connection's socket closed: its claim ends at once.
 pub(crate) fn disconnect(conn: ConnectionId) {
     with_route(|route| route.disconnect(conn, Instant::now()));
     WAKE.notify_one();

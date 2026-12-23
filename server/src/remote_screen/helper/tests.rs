@@ -4,7 +4,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ghostex_gx_protocol::remote_screen::RemoteScreenAccessLevel;
 use tokio::sync::watch;
 
 use super::{
@@ -14,7 +13,8 @@ use super::{
     *,
 };
 
-fn make_session_with_leases(leases: Vec<ViewerLease>, holder: Option<&str>) -> RunningHelper {
+fn make_session_with_leases(leases: Vec<ViewerLease>) -> RunningHelper {
+    let had_viewer = !leases.is_empty();
     let session = RunningHelper {
         session_id: 1,
         sharing_epoch: 0,
@@ -31,8 +31,7 @@ fn make_session_with_leases(leases: Vec<ViewerLease>, holder: Option<&str>) -> R
         window_scope_locked: false,
         problems: Vec::new(),
         leases,
-        control_holder_lease_id: holder.map(str::to_string),
-        had_control_viewer: holder.is_some(),
+        had_viewer,
         agent_last_used: None,
         // Default true in synthetic lease tests so parallel test drops don't clobber global
         // `SESSION_MUTED`; the preserve_session_state test explicitly exercises both true and false.
@@ -51,13 +50,10 @@ fn make_lease(
     lease_id: &str,
     ticket: &str,
     device_id: &str,
-    access: RemoteScreenAccessLevel,
     last_activity: Instant,
 ) -> ViewerLease {
     let (signal_tx, _) = watch::channel(LeaseSignal {
         active: true,
-        granted_control: access.allows_control(),
-        has_control: false,
         clipboard_enabled: false,
         file_transfer_enabled: false,
         sound_enabled: false,
@@ -69,8 +65,9 @@ fn make_lease(
         ticket: ticket.into(),
         device_id: Some(device_id.into()),
         device_name: format!("Device {device_id}"),
-        granted_access_level: access,
         is_device_principal: true,
+        knows_clipboard_switch: true,
+        heartbeats: true,
         started_at_ms: 1000,
         last_activity,
         last_activity_ms: 1000,
@@ -79,30 +76,19 @@ fn make_lease(
 }
 
 #[test]
-fn exclusive_control_and_signal_transitions() {
+fn removing_one_viewer_leaves_the_other_connected() {
     let now = Instant::now();
-    let l1 = make_lease("l1", "t1", "d1", RemoteScreenAccessLevel::Control, now);
-    let l2 = make_lease("l2", "t2", "d2", RemoteScreenAccessLevel::Control, now);
+    let l1 = make_lease("l1", "t1", "d1", now);
+    let l2 = make_lease("l2", "t2", "d2", now);
     let rx1 = l1.signal_tx.subscribe();
     let rx2 = l2.signal_tx.subscribe();
-    let mut session = make_session_with_leases(vec![l1, l2], Some("l1"));
+    let mut session = make_session_with_leases(vec![l1, l2]);
 
-    assert!(rx1.borrow().has_control);
-    assert!(!rx2.borrow().has_control);
-    assert_eq!(
-        session.snapshot().control_holder_lease_id.as_deref(),
-        Some("l1")
-    );
-
-    // Removing holder clears control without auto-promoting l2.
     session.remove_lease_at(0);
     session.broadcast_signals();
     assert!(!rx1.borrow().active);
-    assert!(!rx1.borrow().has_control);
     assert!(rx2.borrow().active);
-    assert!(!rx2.borrow().has_control);
-    assert_eq!(session.snapshot().control_holder_lease_id, None);
-    assert!(session.snapshot().view_only);
+    assert_eq!(session.snapshot().viewers.len(), 1);
 }
 
 #[test]
@@ -110,8 +96,8 @@ fn idle_reap_only_expires_stale_leases_and_marks_empty() {
     let now = Instant::now();
     let stale = now - Duration::from_secs(120);
     let fresh = now - Duration::from_secs(10);
-    let l1 = make_lease("l1", "t1", "d1", RemoteScreenAccessLevel::Control, stale);
-    let l2 = make_lease("l2", "t2", "d2", RemoteScreenAccessLevel::View, fresh);
+    let l1 = make_lease("l1", "t1", "d1", stale);
+    let l2 = make_lease("l2", "t2", "d2", fresh);
     let rx1 = l1.signal_tx.subscribe();
     let rx2 = l2.signal_tx.subscribe();
 
@@ -122,14 +108,14 @@ fn idle_reap_only_expires_stale_leases_and_marks_empty() {
         .arg("5")
         .spawn()
         .unwrap();
-    let mut session = make_session_with_leases(vec![l1, l2], Some("l1"));
-    session.capture = Some(Capture {
+    let mut session = make_session_with_leases(vec![l1, l2]);
+    session.capture = Some(Capture::new(
         child,
-        target: HelperTarget {
+        HelperTarget {
             port: 1,
             password: "x".into(),
         },
-    });
+    ));
 
     let (expired, viewers_ended, empty) = session.reap_expired_at(now, Duration::from_secs(90));
     assert_eq!(expired, 1);
@@ -138,7 +124,6 @@ fn idle_reap_only_expires_stale_leases_and_marks_empty() {
     assert!(!rx1.borrow().active);
     assert!(rx2.borrow().active);
     assert_eq!(session.leases.len(), 1);
-    assert_eq!(session.control_holder_lease_id, None);
 
     // Advance time past idle timeout for l2 as well.
     let later = now + Duration::from_secs(95);
@@ -153,20 +138,8 @@ fn idle_reap_only_expires_stale_leases_and_marks_empty() {
 #[test]
 fn device_cannot_replace_another_device_or_owner_lease() {
     let now = Instant::now();
-    let phone1 = make_lease(
-        "l-p1",
-        "t1",
-        "phone-1",
-        RemoteScreenAccessLevel::Control,
-        now,
-    );
-    let mut owner = make_lease(
-        "l-own",
-        "t2",
-        "phone-2",
-        RemoteScreenAccessLevel::Control,
-        now,
-    );
+    let phone1 = make_lease("l-p1", "t1", "phone-1", now);
+    let mut owner = make_lease("l-own", "t2", "phone-2", now);
     owner.is_device_principal = false;
 
     // Phone-2 passing phone-1's leaseId cannot replace phone-1.
@@ -186,16 +159,16 @@ fn session_mic_mute_blocks_signal_without_changing_mic_setting() {
         .unwrap_or_else(|e| e.into_inner());
     super::super::mic::reset_session_mute();
     let now = Instant::now();
-    let l1 = make_lease("l1", "t1", "d1", RemoteScreenAccessLevel::Control, now);
-    let l2 = make_lease("l2", "t2", "d2", RemoteScreenAccessLevel::View, now);
+    let l1 = make_lease("l1", "t1", "d1", now);
+    let l2 = make_lease("l2", "t2", "d2", now);
     let rx1 = l1.signal_tx.subscribe();
     let rx2 = l2.signal_tx.subscribe();
-    let mut session = make_session_with_leases(vec![l1, l2], Some("l1"));
+    let mut session = make_session_with_leases(vec![l1, l2]);
     session.mic_enabled = true;
     session.broadcast_signals();
 
     assert!(rx1.borrow().mic_enabled);
-    assert!(!rx2.borrow().mic_enabled);
+    assert!(rx2.borrow().mic_enabled);
 
     super::super::mic::set_session_muted(true);
     session.broadcast_signals();
@@ -206,7 +179,7 @@ fn session_mic_mute_blocks_signal_without_changing_mic_setting() {
     super::super::mic::reset_session_mute();
     session.broadcast_signals();
     assert!(rx1.borrow().mic_enabled);
-    assert!(!rx2.borrow().mic_enabled);
+    assert!(rx2.borrow().mic_enabled);
 }
 
 #[test]
@@ -248,7 +221,7 @@ fn a_display_id_reaches_the_mac_helper_as_an_id_not_an_index() {
 }
 
 #[test]
-fn view_only_helper_disables_files_and_sound_and_lease_signals() {
+fn read_only_helper_has_no_files_or_sound_and_the_clipboard_switch_is_for_phones() {
     let spec = LaunchSpec {
         viewer_name: Some("Phone".into()),
         file_transfers: true,
@@ -266,55 +239,52 @@ fn view_only_helper_disables_files_and_sound_and_lease_signals() {
     );
 
     let now = Instant::now();
-    let view_lease = make_lease("lv", "tv", "dv", RemoteScreenAccessLevel::View, now);
-    let mut computer_lease = make_lease("lc", "tc", "dc", RemoteScreenAccessLevel::Control, now);
-    computer_lease.is_device_principal = false;
-    let phone_ctrl = make_lease("lp", "tp", "dp", RemoteScreenAccessLevel::Control, now);
-    let rx_view = view_lease.signal_tx.subscribe();
-    let rx_comp = computer_lease.signal_tx.subscribe();
-    let rx_phone = phone_ctrl.signal_tx.subscribe();
-    let mut session =
-        make_session_with_leases(vec![view_lease, computer_lease, phone_ctrl], Some("lc"));
-    session.clipboard_setting = None;
-    session.broadcast_signals();
+    let mut computer = make_lease("lc", "tc", "dc", now);
+    computer.is_device_principal = false;
+    let phone = make_lease("lp", "tp", "dp", now);
+    let mut older_phone = make_lease("lo", "to", "do", now);
+    older_phone.knows_clipboard_switch = false;
+    let rx_computer = computer.signal_tx.subscribe();
+    let rx_phone = phone.signal_tx.subscribe();
+    let rx_older = older_phone.signal_tx.subscribe();
+    let mut session = make_session_with_leases(vec![computer, phone, older_phone]);
+    let clipboard = || {
+        (
+            rx_computer.borrow().clipboard_enabled,
+            rx_phone.borrow().clipboard_enabled,
+            rx_older.borrow().clipboard_enabled,
+        )
+    };
 
-    // View-only grant gets no files, no sound, no clipboard, no mic.
-    let sv = *rx_view.borrow();
-    assert!(!sv.granted_control);
-    assert!(!sv.file_transfer_enabled);
-    assert!(!sv.sound_enabled);
-    assert!(!sv.clipboard_enabled);
-    assert!(!sv.mic_enabled);
-
-    // Unset remoteScreenClipboard keeps clipboard ON for computer controller,
-    // OFF for phone controller.
-    assert!(rx_comp.borrow().clipboard_enabled);
-    session.control_holder_lease_id = Some("lp".into());
+    // Never set: off for phones that know the switch, as before for the others.
+    assert_eq!(clipboard(), (true, false, true));
+    session.clipboard_setting = Some(true);
     session.broadcast_signals();
-    assert!(!rx_phone.borrow().clipboard_enabled);
-    assert!(!rx_comp.borrow().clipboard_enabled);
+    assert_eq!(clipboard(), (true, true, true));
+    session.clipboard_setting = Some(false);
+    session.broadcast_signals();
+    assert_eq!(clipboard(), (true, false, false));
 }
 
 #[test]
-fn agent_warm_session_never_holds_control_or_locks_on_idle() {
+fn agent_warm_session_never_locks_on_idle() {
     let now = Instant::now();
     let child = std::process::Command::new("/bin/sleep")
         .arg("5")
         .spawn()
         .unwrap();
-    let mut session = make_session_with_leases(vec![], None);
-    session.capture = Some(Capture {
+    let mut session = make_session_with_leases(vec![]);
+    session.capture = Some(Capture::new(
         child,
-        target: HelperTarget {
+        HelperTarget {
             port: 1,
             password: "x".into(),
         },
-    });
+    ));
     session.agent_last_used = Some(now);
 
     assert!(session.snapshot().viewers.is_empty());
-    assert_eq!(session.snapshot().control_holder_lease_id, None);
-    assert!(!session.had_control_viewer);
+    assert!(!session.had_viewer);
 
     // Fresh agent activity keeps the helper alive.
     let (expired, viewers_ended, empty) =
@@ -323,17 +293,17 @@ fn agent_warm_session_never_holds_control_or_locks_on_idle() {
     assert!(!viewers_ended);
     assert!(!empty);
 
-    // Idle expiry shuts the helper down without ever setting `had_control_viewer`.
+    // Idle expiry shuts the helper down without ever setting `had_viewer`.
     let (expired2, viewers_ended2, empty2) =
         session.reap_expired_at(now + Duration::from_secs(95), Duration::from_secs(90));
     assert_eq!(expired2, 0);
     assert!(!viewers_ended2);
     assert!(empty2);
-    assert!(!session.had_control_viewer);
+    assert!(!session.had_viewer);
 }
 
 #[test]
-fn control_phone_idle_expiry_signals_viewers_ended_immediately_while_agent_remains_active() {
+fn phone_idle_expiry_signals_viewers_ended_immediately_while_agent_remains_active() {
     let now = Instant::now();
     let child = std::process::Command::new("/bin/sleep")
         .arg("5")
@@ -343,20 +313,19 @@ fn control_phone_idle_expiry_signals_viewers_ended_immediately_while_agent_remai
         "phone-1",
         "t-phone",
         "dev-phone",
-        RemoteScreenAccessLevel::Control,
         now - Duration::from_secs(100),
     );
-    let mut session = make_session_with_leases(vec![phone], Some("phone-1"));
-    session.capture = Some(Capture {
+    let mut session = make_session_with_leases(vec![phone]);
+    session.capture = Some(Capture::new(
         child,
-        target: HelperTarget {
+        HelperTarget {
             port: 1,
             password: "x".into(),
         },
-    });
+    ));
     // Agent is actively using the screen right now (5 s ago).
     session.agent_last_used = Some(now - Duration::from_secs(5));
-    assert!(session.had_control_viewer);
+    assert!(session.had_viewer);
 
     // Phone's lease expires while agent stays active: `viewers_ended` must be true right now
     // even though `now_empty` is false, so lock-on-end locks immediately instead of waiting
@@ -366,17 +335,17 @@ fn control_phone_idle_expiry_signals_viewers_ended_immediately_while_agent_remai
     assert!(viewers_ended);
     assert!(!now_empty);
     assert!(session.leases.is_empty());
-    assert!(session.had_control_viewer);
+    assert!(session.had_viewer);
 
-    // Consuming `had_control_viewer` (as `reap_idle_leases` does) prevents a second lock when
+    // Consuming `had_viewer` (as `reap_idle_leases` does) prevents a second lock when
     // the agent later goes idle.
-    session.had_control_viewer = false;
+    session.had_viewer = false;
     let (expired2, viewers_ended2, now_empty2) =
         session.reap_expired_at(now + Duration::from_secs(95), Duration::from_secs(90));
     assert_eq!(expired2, 0);
     assert!(!viewers_ended2);
     assert!(now_empty2);
-    assert!(!session.had_control_viewer);
+    assert!(!session.had_viewer);
 }
 
 #[test]
@@ -388,8 +357,8 @@ fn host_mic_mute_survives_sole_viewer_restart_and_resets_on_genuine_stop() {
     let now = Instant::now();
 
     // 1. Active session gets muted by host, then restarts for sole viewer (`preserve_session_state = true`).
-    let l1 = make_lease("l1", "t1", "d1", RemoteScreenAccessLevel::Control, now);
-    let mut prev = make_session_with_leases(vec![l1], Some("l1"));
+    let l1 = make_lease("l1", "t1", "d1", now);
+    let mut prev = make_session_with_leases(vec![l1]);
     prev.mic_enabled = true;
     super::super::mic::set_session_muted(true);
     prev.preserve_session_state = true;
@@ -401,9 +370,9 @@ fn host_mic_mute_survives_sole_viewer_restart_and_resets_on_genuine_stop() {
     );
 
     // 2. Replacement session inherits host mute on initial signal and broadcasts mic_enabled=false.
-    let l2 = make_lease("l2", "t2", "d1", RemoteScreenAccessLevel::Control, now);
+    let l2 = make_lease("l2", "t2", "d1", now);
     let rx2 = l2.signal_tx.subscribe();
-    let mut next = make_session_with_leases(vec![l2], Some("l2"));
+    let mut next = make_session_with_leases(vec![l2]);
     next.mic_enabled = true;
     next.broadcast_signals();
     assert!(
@@ -422,7 +391,7 @@ fn host_mic_mute_survives_sole_viewer_restart_and_resets_on_genuine_stop() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn agent_upgrade_preserves_window_scope_display_and_max_pixels() {
+async fn agent_use_keeps_the_viewers_window_scope_display_and_max_pixels() {
     use std::os::unix::fs::PermissionsExt;
 
     let temp = tempfile::tempdir().unwrap();
@@ -452,7 +421,7 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
                 .env("GX_TEST_LAUNCH_LOG", &log_file)
                 .env("GX_TEST_AGENT_UPGRADE_CHILD", "1")
                 .arg("--exact")
-                .arg("remote_screen::helper::lease_tests::agent_upgrade_preserves_window_scope_display_and_max_pixels")
+                .arg("remote_screen::helper::lease_tests::agent_use_keeps_the_viewers_window_scope_display_and_max_pixels")
                 .arg("--nocapture")
                 .output()
                 .unwrap();
@@ -486,13 +455,10 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
             .collect()
     };
 
-    // Case A: view-only viewer locked to a single window + max_pixels; agent triggers writable upgrade.
+    // Case A: a viewer locked to a single window; an agent then uses the same helper.
     let join = start_viewer(
         &paths,
         StartOptions {
-            granted_access_level: RemoteScreenAccessLevel::View,
-            want_control: false,
-            take_control: false,
             is_device_principal: true,
             file_transfers: true,
             sound: true,
@@ -506,6 +472,8 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
             viewer_device_id: Some("phone-window".into()),
             viewer_name: Some("Phone".into()),
             replace_lease_id: None,
+            knows_clipboard_switch: true,
+            revoke_count: revoke_count(),
         },
         None,
         0,
@@ -516,7 +484,7 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
 
     let launches_before = read_launches();
     assert_eq!(launches_before.len(), 1);
-    assert!(launches_before[0].contains(&"--read-only=true".to_string()));
+    assert!(launches_before[0].contains(&"--read-only=false".to_string()));
     assert!(launches_before[0].contains(&"--window=77".to_string()));
     assert!(launches_before[0].contains(&"--allow-display-switch=false".to_string()));
     assert!(launches_before[0].contains(&"--ghostex-sound=false".to_string()));
@@ -527,42 +495,17 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
         .await
         .unwrap();
 
-    let launches_after = read_launches();
-    assert_eq!(launches_after.len(), 2);
-    let upgraded = &launches_after[1];
-    assert!(
-        upgraded.contains(&"--read-only=false".to_string()),
-        "expected writable upgrade, got {upgraded:?}"
-    );
-    assert!(
-        upgraded.contains(&"--window=77".to_string()),
-        "agent upgrade dropped single-window scope: {upgraded:?}"
-    );
-    assert!(
-        upgraded.contains(&"--allow-display-switch=false".to_string()),
-        "agent upgrade dropped window scope lock: {upgraded:?}"
-    );
-    assert!(
-        upgraded.contains(&"--ghostex-sound=false".to_string()),
-        "locked single-window upgrade must keep host sound off: {upgraded:?}"
-    );
-    assert!(
-        upgraded.contains(&"--max-capture-pixels=1280000".to_string()),
-        "agent upgrade dropped max_pixels: {upgraded:?}"
-    );
+    assert_eq!(read_launches().len(), 1);
     let snap = current().unwrap();
     assert_eq!(snap.window_id, Some(77));
     assert!(snap.window_scope_locked);
     assert!(resolve_ticket(&join.ticket).is_some());
     assert!(stop());
 
-    // Case B: display-scoped view-only viewer upgraded by agent keeps display + max_pixels.
+    // Case B: the same for a viewer of one display.
     let join_disp = start_viewer(
         &paths,
         StartOptions {
-            granted_access_level: RemoteScreenAccessLevel::View,
-            want_control: false,
-            take_control: false,
             is_device_principal: true,
             file_transfers: true,
             sound: true,
@@ -576,6 +519,8 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
             viewer_device_id: Some("phone-disp".into()),
             viewer_name: Some("Phone".into()),
             replace_lease_id: None,
+            knows_clipboard_switch: true,
+            revoke_count: revoke_count(),
         },
         None,
         0,
@@ -586,17 +531,17 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
         .await
         .unwrap();
     let launches_disp = read_launches();
-    assert_eq!(launches_disp.len(), 4);
-    let upgraded_disp = &launches_disp[3];
+    assert_eq!(launches_disp.len(), 2);
+    let upgraded_disp = &launches_disp[1];
     assert!(upgraded_disp.contains(&"--read-only=false".to_string()));
     // The id reaches a Mac helper as `--display=id:2` (launch.rs `display_flag`).
     assert!(
         upgraded_disp.contains(&super::launch::display_flag("2")),
-        "agent upgrade dropped display scope: {upgraded_disp:?}"
+        "the display is missing: {upgraded_disp:?}"
     );
     assert!(
         upgraded_disp.contains(&"--max-capture-pixels=2073600".to_string()),
-        "agent upgrade dropped display max_pixels: {upgraded_disp:?}"
+        "max_pixels is missing: {upgraded_disp:?}"
     );
     assert!(resolve_ticket(&join_disp.ticket).is_some());
     assert!(stop());
@@ -635,38 +580,34 @@ fn lock_pending_never_misses_lock_while_agent_works() {
     )
     .unwrap();
 
-    let mut reusable_capture = Some(Capture {
-        child: std::process::Command::new("/bin/sleep")
+    let mut reusable_capture = Some(Capture::new(
+        std::process::Command::new("/bin/sleep")
             .arg("60")
             .spawn()
             .unwrap(),
-        target: HelperTarget {
+        HelperTarget {
             port: 1,
             password: "x".into(),
         },
-    });
+    ));
     let mut play =
         |every_ms: u64, tick_phase: u64, agent_phase: u64, agent_for: u64| -> Option<u64> {
             let idle = Duration::from_secs(90);
             let t0 = Instant::now();
-            let capture = reusable_capture.take().unwrap_or_else(|| Capture {
-                child: std::process::Command::new("/bin/sleep")
-                    .arg("60")
-                    .spawn()
-                    .unwrap(),
-                target: HelperTarget {
-                    port: 1,
-                    password: "x".into(),
-                },
+            let capture = reusable_capture.take().unwrap_or_else(|| {
+                Capture::new(
+                    std::process::Command::new("/bin/sleep")
+                        .arg("60")
+                        .spawn()
+                        .unwrap(),
+                    HelperTarget {
+                        port: 1,
+                        password: "x".into(),
+                    },
+                )
             });
-            let phone = make_lease(
-                "phone",
-                "t-phone",
-                "dev-phone",
-                RemoteScreenAccessLevel::Control,
-                t0,
-            );
-            let mut session = make_session_with_leases(vec![phone], Some("phone"));
+            let phone = make_lease("phone", "t-phone", "dev-phone", t0);
+            let mut session = make_session_with_leases(vec![phone]);
             session.paths = paths.clone();
             session.sharing_epoch = 0;
             session.capture = Some(capture);
@@ -722,29 +663,23 @@ fn lock_pending_never_misses_lock_while_agent_works() {
     }
 
     // Returning viewer before watch ticks cancels the pending lock and preserves
-    // `had_control_viewer = true` even when returning view-only.
+    // `had_viewer = true`.
     let t0 = Instant::now();
     let child = std::process::Command::new("/bin/sleep")
         .arg("5")
         .spawn()
         .unwrap();
-    let phone = make_lease(
-        "phone-old",
-        "t-old",
-        "dev-phone",
-        RemoteScreenAccessLevel::Control,
-        t0,
-    );
-    let mut session = make_session_with_leases(vec![phone], Some("phone-old"));
+    let phone = make_lease("phone-old", "t-old", "dev-phone", t0);
+    let mut session = make_session_with_leases(vec![phone]);
     session.paths = paths.clone();
     session.sharing_epoch = 0;
-    session.capture = Some(Capture {
+    session.capture = Some(Capture::new(
         child,
-        target: HelperTarget {
+        HelperTarget {
             port: 1,
             password: "x".into(),
         },
-    });
+    ));
     session.agent_last_used = Some(t0 + Duration::from_secs(88));
     PENDING_IDLE_LOCK.store(false, Ordering::SeqCst);
     *running() = Some(session);
@@ -753,20 +688,19 @@ fn lock_pending_never_misses_lock_while_agent_works() {
     let _ = reap_idle_leases_at(t0 + Duration::from_secs(91), Duration::from_secs(90));
     assert!(PENDING_IDLE_LOCK.load(Ordering::SeqCst));
 
-    // A view-only viewer reconnects at 92 s before watch ticks.
+    // A viewer reconnects at 92 s before watch ticks.
     let returning = make_lease(
         "phone-back",
         "t-back",
         "dev-phone",
-        RemoteScreenAccessLevel::View,
         t0 + Duration::from_secs(92),
     );
     running().as_mut().unwrap().leases.push(returning);
 
     // watch ticks at 93 s -> cancels immediate lock because viewer is back, AND restores
-    // `had_control_viewer = true` on the active session.
+    // `had_viewer = true` on the active session.
     assert!(!take_pending_idle_lock());
-    assert!(running().as_ref().unwrap().had_control_viewer);
+    assert!(running().as_ref().unwrap().had_viewer);
 
     // Once the returning viewer also goes idle at 183 s, PENDING_IDLE_LOCK latches again and
     // watch locks immediately.
@@ -794,8 +728,8 @@ fn refused_settings_or_offs_read_never_drops_live_session() {
     assert_eq!(epoch, 1);
 
     let now = Instant::now();
-    let lease = make_lease("l1", "t1", "d1", RemoteScreenAccessLevel::Control, now);
-    let mut session = make_session_with_leases(vec![lease], Some("l1"));
+    let lease = make_lease("l1", "t1", "d1", now);
+    let mut session = make_session_with_leases(vec![lease]);
     session.paths = paths.clone();
     session.sharing_epoch = epoch;
     let mut guard = Some(session);
@@ -830,8 +764,8 @@ fn refused_settings_or_offs_read_never_drops_live_session() {
     assert!(guard.is_none());
 
     // Re-open at epoch 1 and verify real off/on cycle (epoch 1 -> 2) prunes immediately.
-    let lease2 = make_lease("l2", "t2", "d1", RemoteScreenAccessLevel::Control, now);
-    let mut session2 = make_session_with_leases(vec![lease2], Some("l2"));
+    let lease2 = make_lease("l2", "t2", "d1", now);
+    let mut session2 = make_session_with_leases(vec![lease2]);
     session2.paths = paths.clone();
     session2.sharing_epoch = epoch;
     let mut guard = Some(session2);
@@ -862,8 +796,8 @@ async fn pending_idle_lock_waits_for_returning_viewer_launch_and_locks_if_launch
 
     // Case A: controlling phone timed out (`PENDING_IDLE_LOCK = true`), a returning viewer
     // enters `start_viewer` and is mid-`launch()`. The watcher MUST wait instead of
-    // locking mid-launch, and once the viewer installs its lease (even view-only), cancel the
-    // immediate lock while preserving `had_control_viewer = true`.
+    // locking mid-launch, and once the viewer installs its lease, cancel the
+    // immediate lock while preserving `had_viewer = true`.
     *running() = None;
     PENDING_IDLE_LOCK.store(true, Ordering::SeqCst);
     let start_guard = ViewerStartGuard::enter();
@@ -879,15 +813,9 @@ async fn pending_idle_lock_waits_for_returning_viewer_launch_and_locks_if_launch
         let mut guard = running();
         let carried = PENDING_IDLE_LOCK.swap(false, Ordering::SeqCst);
         assert!(carried);
-        let lease = make_lease(
-            "phone-returning",
-            "t-ret",
-            "dev-phone",
-            RemoteScreenAccessLevel::View,
-            Instant::now(),
-        );
-        let mut session = make_session_with_leases(vec![lease], None);
-        session.had_control_viewer = carried;
+        let lease = make_lease("phone-returning", "t-ret", "dev-phone", Instant::now());
+        let mut session = make_session_with_leases(vec![lease]);
+        session.had_viewer = carried;
         *guard = Some(session);
     }
     drop(start_guard);
@@ -901,7 +829,7 @@ async fn pending_idle_lock_waits_for_returning_viewer_launch_and_locks_if_launch
         "returning viewer must not get locked out while its helper finishes starting"
     );
     assert!(
-        running().as_ref().unwrap().had_control_viewer,
+        running().as_ref().unwrap().had_viewer,
         "postponed lock must stay remembered on the returning viewer's session"
     );
 

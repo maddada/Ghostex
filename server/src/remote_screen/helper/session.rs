@@ -5,7 +5,7 @@ use std::{
 };
 
 use ghostex_gx_protocol::remote_screen::{
-    RemoteScreenAccessLevel, RemoteScreenScope, RemoteScreenStopReason, RemoteScreenViewerLease,
+    RemoteScreenScope, RemoteScreenStopReason, RemoteScreenViewerLease,
 };
 use subtle::ConstantTimeEq;
 use tokio::sync::watch;
@@ -13,12 +13,11 @@ use tokio::sync::watch;
 use super::{launch::random_hex, lock_live_session, now_ms, record_stop};
 use crate::paths::GxserverPaths;
 
-/// Live control/policy signal pushed over a watch channel to every proxied WebSocket of a lease.
+/// Live policy signal pushed over a watch channel to every proxied WebSocket of a lease. A viewer
+/// whose lease is `active` may use the mouse and keyboard.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LeaseSignal {
     pub(crate) active: bool,
-    pub(crate) granted_control: bool,
-    pub(crate) has_control: bool,
     pub(crate) clipboard_enabled: bool,
     pub(crate) file_transfer_enabled: bool,
     pub(crate) sound_enabled: bool,
@@ -30,16 +29,12 @@ pub(crate) struct LeaseSignal {
 #[derive(Clone, Debug)]
 pub(crate) struct ScreenSessionInfo {
     pub(crate) session_id: u64,
-    pub(crate) view_only: bool,
-    pub(crate) access_level: RemoteScreenAccessLevel,
     pub(crate) started_at_ms: u64,
     pub(crate) scope: Option<RemoteScreenScope>,
     pub(crate) window_id: Option<u32>,
     pub(crate) window_scope_locked: bool,
     pub(crate) viewer_device_id: Option<String>,
     pub(crate) viewer_name: Option<String>,
-    pub(crate) control_holder_lease_id: Option<String>,
-    pub(crate) control_holder_name: Option<String>,
     pub(crate) viewers: Vec<RemoteScreenViewerLease>,
     /// True while a background agent call has an active capture helper running.
     pub(crate) agent_active: bool,
@@ -101,21 +96,10 @@ impl LaunchSpec {
     }
 }
 
-/// Lease identity and exclusive-control state shared across start, heartbeat, and control answers.
-#[derive(Clone, Debug)]
-pub(crate) struct LeaseControlState {
-    pub(crate) lease_id: String,
-    pub(crate) access_level: RemoteScreenAccessLevel,
-    pub(crate) granted_access_level: RemoteScreenAccessLevel,
-    pub(crate) has_control: bool,
-    pub(crate) control_holder_lease_id: Option<String>,
-    pub(crate) control_holder_name: Option<String>,
-}
-
 /// What `/api/remoteScreenStart` returns to the joining viewer.
 #[derive(Clone, Debug)]
 pub(crate) struct ViewerSessionJoin {
-    pub(crate) control: LeaseControlState,
+    pub(crate) lease_id: String,
     pub(crate) ticket: String,
     pub(crate) started_at_ms: u64,
     pub(crate) expires_at_ms: u64,
@@ -158,37 +142,15 @@ pub(crate) struct LeaveOutcome {
     pub(crate) left: bool,
     pub(crate) stopped: bool,
     pub(crate) remaining_viewers: usize,
-    pub(crate) removed_had_control_grant: bool,
-    pub(crate) session_had_control_viewer: bool,
+    /// A person watched the session this ended.
+    pub(crate) had_viewer: bool,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct HeartbeatOutcome {
-    pub(crate) control: LeaseControlState,
+    pub(crate) lease_id: String,
     pub(crate) expires_at_ms: u64,
     pub(crate) viewer_count: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ControlAction {
-    Acquire { take_control: bool },
-    Release,
-    Status,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ControlOutcome {
-    pub(crate) control: LeaseControlState,
-    pub(crate) changed: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ControlError {
-    NotFound,
-    Forbidden,
-    ViewOnly,
-    HeldByOther { holder_name: String },
-    UpgradeFailed(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -198,34 +160,83 @@ pub(crate) struct ReapOutcome {
     /// the helper warm).
     pub(crate) viewers_ended: bool,
     pub(crate) stopped_session: bool,
-    pub(crate) had_control_viewer: bool,
 }
 
 pub(super) struct Capture {
-    pub(super) child: Child,
+    /// `None` only once [`Capture::end`] took it.
+    pub(super) child: Option<Child>,
     pub(super) target: HelperTarget,
 }
 
+/// How long a helper may take to let go of held keys and buttons before it is killed.
+const HELPER_END_WAIT: Duration = Duration::from_millis(800);
+
 impl Capture {
-    pub(super) fn is_alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+    pub(super) fn new(child: Child, target: HelperTarget) -> Self {
+        Self {
+            child: Some(child),
+            target,
+        }
     }
+
+    pub(super) fn is_alive(&mut self) -> bool {
+        self.child
+            .as_mut()
+            .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+    }
+
+    /// Ends the helper and waits for it (blocking, up to [`HELPER_END_WAIT`]).
+    pub(super) fn end(mut self) {
+        if let Some(child) = self.child.take() {
+            end_helper(child);
+        }
+    }
+}
+
+/// CDXC:RemoteScreen 2026-12-23 WHY: the helper is asked to end by closing its stdin, not killed at once: only it knows which keys and buttons its viewers hold, and a kill left a locked ⌘ or a held drag down on the computer after Stop sharing.
+/// SEE-ALSO: apps/screen-helper/src/main.rs (the end of its stdin loop).
+fn end_helper(mut child: Child) {
+    drop(child.stdin.take());
+    let deadline = Instant::now() + HELPER_END_WAIT;
+    while Instant::now() < deadline {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 impl Drop for Capture {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        // Off this thread: captures are dropped under the session lock and on async threads.
+        drop(child.stdin.take());
+        let _ = std::thread::Builder::new()
+            .name("gx-screen-helper-end".to_string())
+            .spawn(move || end_helper(child));
     }
 }
+
+/// See [`ViewerLease::idle_after`].
+const OLDER_VIEWER_IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 pub(super) struct ViewerLease {
     pub(super) lease_id: String,
     pub(super) ticket: String,
     pub(super) device_id: Option<String>,
     pub(super) device_name: String,
-    pub(super) granted_access_level: RemoteScreenAccessLevel,
     pub(super) is_device_principal: bool,
+    /// The phone's app knows this computer's phone clipboard switch.
+    pub(super) knows_clipboard_switch: bool,
+    /// It renews itself with `/api/remoteScreenHeartbeat` ([`ViewerLease::idle_after`]).
+    pub(super) heartbeats: bool,
     pub(super) started_at_ms: u64,
     pub(super) last_activity: Instant,
     pub(super) last_activity_ms: u64,
@@ -247,6 +258,22 @@ impl ViewerLease {
         replace_lease_id.is_some_and(|id| self.lease_id == id)
     }
 
+    /// How long this viewer may be silent before its lease ends.
+    ///
+    /// CDXC:RemoteScreen 2026-12-23 WHY: phones up to 14.1.0 and desktops of that time send no heartbeat, and before leases existed their page picked the picture up again whenever the phone came back from the background. With the 90 s limit they lost the screen for good, and "Allow once" asked again, so they keep a longer one.
+    pub(super) fn idle_after(&self, idle_timeout: Duration) -> Duration {
+        if self.heartbeats {
+            idle_timeout
+        } else {
+            idle_timeout.max(OLDER_VIEWER_IDLE_TIMEOUT)
+        }
+    }
+
+    pub(super) fn expires_at_ms(&self, idle_timeout: Duration) -> u64 {
+        self.last_activity_ms
+            .saturating_add(self.idle_after(idle_timeout).as_millis() as u64)
+    }
+
     pub(super) fn matches_ticket(&self, ticket: &str) -> bool {
         let expected = self.ticket.as_bytes();
         ticket.len() == expected.len() && bool::from(ticket.as_bytes().ct_eq(expected))
@@ -264,15 +291,8 @@ impl ViewerLease {
     }
 
     pub(super) fn deactivate(&self) {
-        self.signal_tx.send_if_modified(|current| {
-            if !current.active && !current.has_control {
-                false
-            } else {
-                current.active = false;
-                current.has_control = false;
-                true
-            }
-        });
+        self.signal_tx
+            .send_if_modified(|current| std::mem::replace(&mut current.active, false));
     }
 }
 
@@ -295,10 +315,11 @@ pub(super) struct RunningHelper {
     pub(super) window_scope_locked: bool,
     pub(super) problems: Vec<crate::remote_screen::diagnose::Problem>,
     pub(super) leases: Vec<ViewerLease>,
-    pub(super) control_holder_lease_id: Option<String>,
-    pub(super) had_control_viewer: bool,
+    /// A person has watched this session, so Lock when sharing ends applies once they are gone
+    /// (an agent's own use never locks).
+    pub(super) had_viewer: bool,
     /// Last time an agent screenshot/wait/input or display-list call used the helper without a
-    /// human viewer lease (never holds control, never appears in `viewers`, never triggers lock).
+    /// human viewer lease (never appears in `viewers`, never triggers lock).
     pub(super) agent_last_used: Option<Instant>,
     /// Set right before dropping on `RestartForSoleViewer` so session-scoped state (host mic mute,
     /// Linux PipeWire FIFO) survives a sole-viewer resize/display/window reconnect.
@@ -336,30 +357,18 @@ impl RunningHelper {
         self.leases.iter().any(|l| l.matches_ticket(ticket))
     }
 
-    pub(super) fn control_holder(&self) -> Option<&ViewerLease> {
-        let id = self.control_holder_lease_id.as_deref()?;
-        self.lease(id)
-    }
-
-    pub(super) fn primary_viewer(&self) -> Option<&ViewerLease> {
-        self.control_holder().or_else(|| self.leases.first())
-    }
-
     pub(super) fn signal_for(&self, lease: &ViewerLease) -> LeaseSignal {
-        let granted_control = lease.granted_access_level.allows_control();
-        let has_control = granted_control
-            && self.control_holder_lease_id.as_deref() == Some(lease.lease_id.as_str());
-        let clipboard_allowed = self.clipboard_setting.unwrap_or(!lease.is_device_principal);
+        // CDXC:RemoteScreen 2026-12-23 WHY: the switch is about phones; computers copy and paste as they always did. While nobody has set it, a phone whose app is older than the switch keeps the clipboard it had (it could not say why a paste did nothing), and a newer one starts with it off.
+        let clipboard_allowed = !lease.is_device_principal
+            || self
+                .clipboard_setting
+                .unwrap_or(!lease.knows_clipboard_switch);
         LeaseSignal {
             active: true,
-            granted_control,
-            has_control,
-            clipboard_enabled: has_control && clipboard_allowed,
-            file_transfer_enabled: granted_control && self.file_transfers_enabled,
-            sound_enabled: granted_control && self.sound_enabled && !self.window_scope_locked,
-            mic_enabled: has_control
-                && self.mic_enabled
-                && !crate::remote_screen::mic::session_muted(),
+            clipboard_enabled: clipboard_allowed,
+            file_transfer_enabled: self.file_transfers_enabled,
+            sound_enabled: self.sound_enabled && !self.window_scope_locked,
+            mic_enabled: self.mic_enabled && !crate::remote_screen::mic::session_muted(),
             window_scope_locked: self.window_scope_locked,
         }
     }
@@ -371,49 +380,26 @@ impl RunningHelper {
     }
 
     pub(super) fn snapshot(&self) -> ScreenSessionInfo {
-        let idle_ms = self.idle_timeout.as_millis() as u64;
-        let holder = self.control_holder();
-        let primary = self.primary_viewer();
+        let first = self.leases.first();
         let viewers = self
             .leases
             .iter()
-            .map(|lease| {
-                let has_control =
-                    self.control_holder_lease_id.as_deref() == Some(lease.lease_id.as_str());
-                let access_level = if has_control {
-                    RemoteScreenAccessLevel::Control
-                } else {
-                    RemoteScreenAccessLevel::View
-                };
-                RemoteScreenViewerLease {
-                    lease_id: lease.lease_id.clone(),
-                    device_id: lease.device_id.clone(),
-                    device_name: lease.device_name.clone(),
-                    access_level,
-                    granted_access_level: lease.granted_access_level,
-                    has_control,
-                    started_at_ms: lease.started_at_ms,
-                    expires_at_ms: lease.last_activity_ms.saturating_add(idle_ms),
-                }
+            .map(|lease| RemoteScreenViewerLease {
+                lease_id: lease.lease_id.clone(),
+                device_id: lease.device_id.clone(),
+                device_name: lease.device_name.clone(),
+                started_at_ms: lease.started_at_ms,
+                expires_at_ms: lease.expires_at_ms(self.idle_timeout),
             })
             .collect();
-        let access_level = if holder.is_some() {
-            RemoteScreenAccessLevel::Control
-        } else {
-            RemoteScreenAccessLevel::View
-        };
         ScreenSessionInfo {
             session_id: self.session_id,
-            view_only: holder.is_none(),
-            access_level,
             started_at_ms: self.started_at_ms,
             scope: self.scope.clone(),
             window_id: self.window_id,
             window_scope_locked: self.window_scope_locked,
-            viewer_device_id: primary.and_then(|l| l.device_id.clone()),
-            viewer_name: primary.map(|l| l.device_name.clone()),
-            control_holder_lease_id: holder.map(|l| l.lease_id.clone()),
-            control_holder_name: holder.map(|l| l.device_name.clone()),
+            viewer_device_id: first.and_then(|l| l.device_id.clone()),
+            viewer_name: first.map(|l| l.device_name.clone()),
             viewers,
             agent_active: self.agent_last_used.is_some() && self.capture.is_some(),
             agent_controlling: self.agent_last_used.is_some()
@@ -433,24 +419,6 @@ impl RunningHelper {
             window_id: self.window_id,
             lock_window_scope: self.window_scope_locked,
             max_pixels: self.max_pixels,
-        }
-    }
-
-    pub(super) fn lease_control_state(&self, idx: usize) -> LeaseControlState {
-        let lease = &self.leases[idx];
-        let has_control = self.control_holder_lease_id.as_deref() == Some(lease.lease_id.as_str());
-        let holder = self.control_holder();
-        LeaseControlState {
-            lease_id: lease.lease_id.clone(),
-            access_level: if has_control {
-                RemoteScreenAccessLevel::Control
-            } else {
-                RemoteScreenAccessLevel::View
-            },
-            granted_access_level: lease.granted_access_level,
-            has_control,
-            control_holder_lease_id: holder.map(|l| l.lease_id.clone()),
-            control_holder_name: holder.map(|l| l.device_name.clone()),
         }
     }
 
@@ -486,12 +454,11 @@ impl RunningHelper {
     pub(super) fn join_info(&self, lease_id: &str) -> Option<ViewerSessionJoin> {
         let idx = self.leases.iter().position(|l| l.lease_id == lease_id)?;
         let lease = &self.leases[idx];
-        let idle_ms = self.idle_timeout.as_millis() as u64;
         Some(ViewerSessionJoin {
-            control: self.lease_control_state(idx),
+            lease_id: lease.lease_id.clone(),
             ticket: lease.ticket.clone(),
             started_at_ms: self.started_at_ms,
-            expires_at_ms: lease.last_activity_ms.saturating_add(idle_ms),
+            expires_at_ms: lease.expires_at_ms(self.idle_timeout),
             idle_timeout_secs: self.idle_timeout.as_secs(),
             display: self.display.clone(),
             max_pixels: self.max_pixels,
@@ -505,13 +472,9 @@ impl RunningHelper {
         })
     }
 
-    /// Replaces the caller's own prior lease if any, appends a fresh lease, applies live policies
-    /// and exclusive-control handoff, folds any pending idle lock, and broadcasts `signal_for`.
-    pub(super) fn attach_viewer_lease(
-        &mut self,
-        options: &StartOptions,
-        want_control: bool,
-    ) -> ViewerSessionJoin {
+    /// Replaces the caller's own prior lease if any, appends a fresh lease, applies live policies,
+    /// folds any pending idle lock, and broadcasts `signal_for`.
+    pub(super) fn attach_viewer_lease(&mut self, options: &StartOptions) -> ViewerSessionJoin {
         let mut idx = 0;
         while idx < self.leases.len() {
             if self.leases[idx].is_replaceable_by(
@@ -532,13 +495,8 @@ impl RunningHelper {
         let lease = new_lease(options);
         let lease_id = lease.lease_id.clone();
         self.leases.push(lease);
-        if super::idle_lock::PENDING_IDLE_LOCK.swap(false, Ordering::SeqCst) {
-            self.had_control_viewer = true;
-        }
-        if want_control && (self.control_holder_lease_id.is_none() || options.take_control) {
-            self.control_holder_lease_id = Some(lease_id.clone());
-            self.had_control_viewer = true;
-        }
+        super::idle_lock::PENDING_IDLE_LOCK.store(false, Ordering::SeqCst);
+        self.had_viewer = true;
         self.broadcast_signals();
         self.join_info(&lease_id).expect("lease inserted")
     }
@@ -546,9 +504,6 @@ impl RunningHelper {
     pub(super) fn remove_lease_at(&mut self, index: usize) -> ViewerLease {
         let removed = self.leases.remove(index);
         removed.deactivate();
-        if self.control_holder_lease_id.as_deref() == Some(removed.lease_id.as_str()) {
-            self.control_holder_lease_id = None;
-        }
         removed
     }
 
@@ -570,8 +525,9 @@ impl RunningHelper {
         let mut idx = 0usize;
         while idx < self.leases.len() {
             let idle = now.saturating_duration_since(self.leases[idx].last_activity);
-            if idle >= idle_timeout {
-                self.remove_lease_at(idx);
+            if idle >= self.leases[idx].idle_after(idle_timeout) {
+                let ended = self.remove_lease_at(idx);
+                super::idle_lock::note_viewer_gone(ended.last_activity_ms);
                 expired += 1;
             } else {
                 idx += 1;
@@ -595,20 +551,19 @@ impl RunningHelper {
 pub(crate) enum StartError {
     HelperMissing,
     SharingOff,
+    /// Stop sharing, or this device removed, while it was starting.
+    Revoked,
     Failed(String),
     /// The helper stopped, and its log says why.
     Diagnosed(Vec<crate::remote_screen::diagnose::Problem>),
 }
 
 pub(crate) struct StartOptions {
-    pub(crate) granted_access_level: RemoteScreenAccessLevel,
-    pub(crate) want_control: bool,
-    pub(crate) take_control: bool,
     pub(crate) is_device_principal: bool,
     pub(crate) file_transfers: bool,
     /// Viewers may hear this computer; changed while the helper runs with [`sync_sound`].
     pub(crate) sound: bool,
-    /// Raw `remoteScreenClipboard` setting (`None` = unset -> on for computers, off for phones).
+    /// Raw `remoteScreenClipboard` setting, the phone clipboard switch (`None` = never set).
     pub(crate) clipboard_setting: Option<bool>,
     pub(crate) mic: bool,
     pub(crate) idle_timeout: Duration,
@@ -623,6 +578,10 @@ pub(crate) struct StartOptions {
     pub(crate) viewer_device_id: Option<String>,
     pub(crate) viewer_name: Option<String>,
     pub(crate) replace_lease_id: Option<String>,
+    /// The start said `clipboardSwitch: true` (phone apps that know the switch).
+    pub(crate) knows_clipboard_switch: bool,
+    /// [`super::revoke_count`] when this start was allowed; one raised since ends it.
+    pub(crate) revoke_count: u64,
 }
 
 pub(crate) fn resolve_ticket(ticket: &str) -> Option<TicketTarget> {
@@ -639,7 +598,7 @@ pub(crate) fn resolve_ticket(ticket: &str) -> Option<TicketTarget> {
         }
         if session.capture_exited() {
             if !cfg!(target_os = "macos") {
-                *guard = None;
+                super::idle_lock::end_session(&mut guard);
                 exited = true;
             }
             None
@@ -713,35 +672,26 @@ pub(crate) fn is_window_scope_locked() -> bool {
         .is_some_and(|session| session.window_scope_locked)
 }
 
-/// Returns the granted access level of a live paired-device lease matching both `device_id` and
-/// `lease_id`, so a phone admitted with "Allow once" keeps its permission across in-session
-/// restarts (Save data / window switch / display switch) without widening what was allowed.
-pub(crate) fn live_lease_granted_access(
-    device_id: &str,
-    lease_id: &str,
-) -> Option<RemoteScreenAccessLevel> {
-    let guard = lock_live_session();
-    let session = guard.as_ref()?;
-    session
-        .leases
-        .iter()
-        .find(|l| {
+/// Whether `device_id` holds the live lease `lease_id`, so a phone admitted with "Allow once"
+/// restarts its own session (Save data, another window or display) without asking again.
+pub(crate) fn device_owns_lease(device_id: &str, lease_id: &str) -> bool {
+    lock_live_session().as_ref().is_some_and(|session| {
+        session.leases.iter().any(|l| {
             l.is_device_principal
                 && l.lease_id == lease_id
                 && l.device_id.as_deref() == Some(device_id)
         })
-        .map(|l| l.granted_access_level)
+    })
 }
 
-/// Whether `device_id` currently holds the exclusive control lease on a running session.
-pub(crate) fn device_has_control_lease(device_id: &str) -> Option<bool> {
-    let guard = lock_live_session();
-    let session = guard.as_ref()?;
-    let lease = session
-        .leases
-        .iter()
-        .find(|l| l.is_device_principal && l.device_id.as_deref() == Some(device_id))?;
-    Some(session.control_holder_lease_id.as_deref() == Some(lease.lease_id.as_str()))
+/// Whether `device_id` is watching this computer's screen now.
+pub(crate) fn device_has_lease(device_id: &str) -> bool {
+    lock_live_session().as_ref().is_some_and(|session| {
+        session
+            .leases
+            .iter()
+            .any(|l| l.is_device_principal && l.device_id.as_deref() == Some(device_id))
+    })
 }
 
 pub(super) fn new_lease(options: &StartOptions) -> ViewerLease {
@@ -757,8 +707,9 @@ pub(super) fn new_lease(options: &StartOptions) -> ViewerLease {
             .clone()
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| "Viewer".to_string()),
-        granted_access_level: options.granted_access_level,
         is_device_principal: options.is_device_principal,
+        knows_clipboard_switch: options.knows_clipboard_switch,
+        heartbeats: false,
         started_at_ms: ts,
         last_activity: now,
         last_activity_ms: ts,

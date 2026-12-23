@@ -161,10 +161,10 @@ impl MacContext {
 fn sleeping_display_steps(name: &str, closed_lid: ClosedLidMode) -> String {
     match closed_lid {
         ClosedLidMode::Off => format!(
-            "Open the lid or wake the display on {name}, then open the screen again; the permissions need no reset. To use {name} with its lid closed next time, turn on Prevent lid-close sleep in Settings > Power & Sleep > Power User Flags on {name} and start Keep Awake before closing the lid."
+            "Open the lid or wake the display on {name}, then open the screen again; the permissions need no reset. To use {name} with its lid closed next time, search Settings on {name} for Prevent lid-close sleep, turn it on and start Keep Awake before closing the lid."
         ),
         ClosedLidMode::NoDisplayHold => format!(
-            "Open the lid or wake the display on {name}, then open the screen again. For the lid closed, also turn on Keep Remote screen available with the lid closed in Settings > Power & Sleep > Power User Flags on {name}."
+            "Open the lid or wake the display on {name}, then open the screen again. For the lid closed, also search Settings on {name} for Keep Remote screen available with the lid closed and turn it on."
         ),
         ClosedLidMode::On => format!(
             "Ghostex keeps a display for Remote screen with the lid closed only while Keep Awake runs. On {name}, start Keep Awake, or open the lid, then open the screen again."
@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(off.code, "remoteScreenDisplayUnavailable");
         assert!(off
             .steps
-            .contains("Prevent lid-close sleep in Settings > Power & Sleep > Power User Flags"));
+            .contains("search Settings on Mac for Prevent lid-close sleep"));
         assert!(!off.steps.contains("keyboard and mouse"));
         let no_display = &from_helper_log(ASLEEP, on(27, ClosedLidMode::NoDisplayHold))[0];
         assert!(no_display
@@ -410,6 +410,6 @@ mod tests {
             .contains("Keep Remote screen available with the lid closed"));
         let held = &from_helper_log(ASLEEP, on(27, ClosedLidMode::On))[0];
         assert!(held.steps.contains("start Keep Awake"));
-        assert!(!held.steps.contains("turn on Prevent lid-close sleep"));
+        assert!(!held.steps.contains("Prevent lid-close sleep, turn it on"));
     }
 }

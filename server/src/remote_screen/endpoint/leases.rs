@@ -1,23 +1,21 @@
-use axum::http::StatusCode;
 use ghostex_gx_protocol::remote_screen::{RemoteScreenLockStatus, RemoteScreenStopReason};
 use serde_json::{json, Map, Value};
 
 use super::{
     broadcast_state_changed, caller_lease_owner, non_empty_str, parse_epoch, record_audit,
-    require_sharing_strict, EndpointResult, Refusal,
+    EndpointResult, Refusal,
 };
 use crate::{
-    remote_screen::{
-        approvals, gate,
-        helper::{self, ControlAction, ControlError},
-        lock,
-    },
+    remote_screen::{approvals, gate, helper, lock, watch},
     security::Principal,
     server::AppState,
 };
 
 /// Records a verified lock-on-end or explicit lock outcome in the hash-chained security audit log.
 pub(in crate::remote_screen) fn audit_lock_outcome(context: &str, result: &lock::LockResult) {
+    if result.locked {
+        watch::note_locked();
+    }
     let outcome = match result.status {
         RemoteScreenLockStatus::Locked | RemoteScreenLockStatus::AlreadyLocked => {
             crate::audit::Outcome::Done
@@ -53,11 +51,13 @@ async fn maybe_lock_after_end(
     left: bool,
     stopped: bool,
     remaining_viewers: usize,
-    removed_had_control_grant: bool,
-    session_had_control_viewer: bool,
+    had_viewer: bool,
+    stopped_here: bool,
 ) -> Option<lock::LockResult> {
+    // Stop sharing is pressed by the person at this computer: never lock them out.
     let auto_lock = stopped
-        && session_had_control_viewer
+        && !stopped_here
+        && had_viewer
         && gate::remote_screen_lock_on_end_enabled(&state.paths);
     if !explicit_lock && !auto_lock {
         return None;
@@ -73,26 +73,8 @@ async fn maybe_lock_after_end(
             audit_lock_outcome("remote screen off denied", &result);
             return Some(result);
         }
-        let authorized = match caller {
-            Principal::Owner { .. } | Principal::LocalAgent => true,
-            Principal::Device { device_id } => {
-                removed_had_control_grant
-                    || approvals::approved_device(&state.paths, device_id)
-                        .is_some_and(|d| d.access_level.allows_control())
-            }
-            _ => false,
-        };
-        if !authorized {
-            let result = lock::LockResult {
-                status: RemoteScreenLockStatus::Denied,
-                locked: false,
-                error: Some("View-only sessions cannot lock this computer.".to_string()),
-            };
-            audit_lock_outcome("view-only denied", &result);
-            return Some(result);
-        }
         // A late leave/stop call for an already-ended session (`!left`)
-        // must never lock the Mac while the user may already be working at it.
+        // must never lock the computer while the user may already be working at it.
         if !left {
             return Some(lock::LockResult {
                 status: RemoteScreenLockStatus::Skipped,
@@ -135,18 +117,25 @@ pub(super) async fn handle_stop_or_leave(
     let lease_id = non_empty_str(params, "leaseId");
     let ticket = non_empty_str(params, "ticket");
 
-    let outcome = if allow_force_stop
-        && !matches!(caller, Principal::Device { .. })
-        && (force || (lease_id.is_none() && ticket.is_none()))
-    {
-        let (stopped, had_control) = helper::stop_all(RemoteScreenStopReason::HostStopped);
+    // CDXC:RemoteScreen 2026-12-23 WHY: Stop sharing sends `force`. An empty stop is how desktops up to 14.1.0 close their own viewer window; it once ended everybody's screen, which was one shared session then, and would now cut off a phone that watches at the same time.
+    let ends_everyone = force && !matches!(caller, Principal::Device { .. });
+    let outcome = if ends_everyone {
+        let (stopped, had_viewer) = helper::stop_all(RemoteScreenStopReason::HostStopped);
         helper::LeaveOutcome {
             left: stopped,
             stopped,
             remaining_viewers: 0,
-            removed_had_control_grant: true,
-            session_had_control_viewer: had_control,
+            had_viewer,
         }
+    } else if allow_force_stop
+        && lease_id.is_none()
+        && ticket.is_none()
+        && !matches!(caller, Principal::Device { .. })
+    {
+        helper::leave_computer_viewers(match caller {
+            Principal::Owner { device_id } => Some(device_id.as_str()),
+            _ => None,
+        })
     } else {
         // Paired devices leaving via legacy `/api/remoteScreenStop {}` only end their own lease
         // so they cannot terminate other active viewers' streams.
@@ -169,8 +158,8 @@ pub(super) async fn handle_stop_or_leave(
         outcome.left,
         outcome.stopped,
         outcome.remaining_viewers,
-        outcome.removed_had_control_grant,
-        outcome.session_had_control_viewer,
+        outcome.had_viewer,
+        ends_everyone,
     )
     .await;
     if outcome.stopped || outcome.left || lock_result.as_ref().is_some_and(|r| r.locked) {
@@ -216,94 +205,12 @@ pub(super) fn handle_heartbeat(
         .ok_or_else(|| Refusal::not_found("That screen session has ended or expired."))?;
     Ok(json!({
         "ok": true,
-        "leaseId": hb.control.lease_id,
-        "accessLevel": hb.control.access_level.as_str(),
-        "grantedAccessLevel": hb.control.granted_access_level.as_str(),
-        "hasControl": hb.control.has_control,
-        "viewOnly": !hb.control.has_control,
+        "leaseId": hb.lease_id,
         "expiresAtMs": hb.expires_at_ms,
         "idleTimeoutSecs": gate::remote_screen_idle_timeout_secs(&state.paths),
-        "locked": lock::is_screen_locked(),
+        "locked": watch::locked(),
         "viewerCount": hb.viewer_count,
-        "controlHolderLeaseId": hb.control.control_holder_lease_id,
-        "controlHolderName": hb.control.control_holder_name,
     }))
-}
-
-pub(super) async fn handle_control(
-    state: &AppState,
-    caller: &Principal,
-    params: &Map<String, Value>,
-) -> EndpointResult {
-    require_sharing_strict(state, params)?;
-    let action = match params
-        .get("action")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("status")
-    {
-        "acquire" => ControlAction::Acquire {
-            take_control: params
-                .get("takeControl")
-                .or_else(|| params.get("force"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        },
-        "release" => ControlAction::Release,
-        "status" => ControlAction::Status,
-        _ => {
-            return Err(Refusal::bad_request(
-                "action must be acquire, release, or status.",
-            ));
-        }
-    };
-    let lease_id = non_empty_str(params, "leaseId");
-    let ticket = non_empty_str(params, "ticket");
-    let (caller_device_id, enforce_owner) = caller_lease_owner(caller);
-    match helper::manage_control(
-        &state.paths,
-        lease_id,
-        ticket,
-        caller_device_id,
-        enforce_owner,
-        action,
-    )
-    .await
-    {
-        Ok(outcome) => {
-            if outcome.changed {
-                broadcast_state_changed(state);
-            }
-            Ok(json!({
-                "leaseId": outcome.control.lease_id,
-                "accessLevel": outcome.control.access_level.as_str(),
-                "grantedAccessLevel": outcome.control.granted_access_level.as_str(),
-                "hasControl": outcome.control.has_control,
-                "viewOnly": !outcome.control.has_control,
-                "changed": outcome.changed,
-                "controlHolderLeaseId": outcome.control.control_holder_lease_id,
-                "controlHolderName": outcome.control.control_holder_name,
-            }))
-        }
-        Err(ControlError::NotFound) => {
-            Err(Refusal::not_found("That screen session has ended or expired."))
-        }
-        Err(ControlError::Forbidden) => Err(Refusal::forbidden(
-            "forbidden",
-            "You can only change control on your own screen session.",
-        )),
-        Err(ControlError::ViewOnly) => Err(Refusal::forbidden(
-            "remoteScreenViewOnly",
-            "This device only has view-only access. Request control approval from the computer first.",
-        )),
-        Err(ControlError::HeldByOther { holder_name }) => Err(Refusal::new(
-            StatusCode::CONFLICT,
-            "remoteScreenControlHeld",
-            format!("{holder_name} is controlling this screen right now."),
-        )
-        .with_field("controlHolderName", Value::from(holder_name))),
-        Err(ControlError::UpgradeFailed(msg)) => Err(Refusal::internal("remoteScreenFailed", msg)),
-    }
 }
 
 pub(super) async fn handle_lock(
@@ -318,9 +225,7 @@ pub(super) async fn handle_lock(
     let allowed = match caller {
         Principal::Owner { .. } | Principal::LocalAgent => true,
         Principal::Device { device_id } => {
-            helper::device_has_control_lease(device_id) == Some(true)
-                || approvals::approved_device(&state.paths, device_id)
-                    .is_some_and(|d| d.access_level.allows_control())
+            helper::device_has_lease(device_id) || approvals::is_approved(&state.paths, device_id)
         }
         _ => false,
     };
@@ -328,12 +233,12 @@ pub(super) async fn handle_lock(
         let denied = lock::LockResult {
             status: RemoteScreenLockStatus::Denied,
             locked: false,
-            error: Some("View-only devices cannot lock this computer.".to_string()),
+            error: Some("This device is not allowed on this computer's screen.".to_string()),
         };
         audit_lock_outcome("explicit lock denied", &denied);
         return Err(Refusal::forbidden(
-            "remoteScreenViewOnly",
-            "View-only devices cannot lock this computer.",
+            "remoteScreenApprovalRequired",
+            "Allow this device on the computer before it locks the screen.",
         ));
     }
     let lock_result = tokio::task::spawn_blocking(lock::lock_screen_and_verify)

@@ -44,6 +44,17 @@ pub(crate) fn is_screen_locked() -> bool {
     }
 }
 
+/// [`is_screen_locked`] from async code: on Linux it runs short commands.
+pub(crate) async fn is_screen_locked_off_thread() -> bool {
+    #[cfg(test)]
+    if let Some(forced) = test_locked_override() {
+        return forced;
+    }
+    tokio::task::spawn_blocking(is_screen_locked)
+        .await
+        .unwrap_or(false)
+}
+
 #[cfg(test)]
 thread_local! {
     static TEST_LOCKED_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
@@ -84,6 +95,16 @@ pub(crate) fn set_test_locked_override(locked: bool) -> TestLockOverrideGuard {
 /// Locks this computer's screen and waits up to [`LOCK_VERIFY_TIMEOUT`] for [`is_screen_locked`]
 /// to confirm that the screen actually locked. Blocking: run via `spawn_blocking`.
 pub(crate) fn lock_screen_and_verify() -> LockResult {
+    // On Windows an administrator prompt or a screen saver also reads as locked, so the lock is
+    // always asked for there and the reading only confirms it.
+    #[cfg(windows)]
+    if let Err(error) = windows_lock_screen() {
+        return LockResult {
+            status: RemoteScreenLockStatus::Failed,
+            locked: false,
+            error: Some(error),
+        };
+    }
     lock_and_verify_with(
         trigger_os_lock,
         is_screen_locked,
@@ -148,6 +169,10 @@ where
 }
 
 fn trigger_os_lock() -> Result<(), String> {
+    // A test must never lock the screen of whoever runs it.
+    if cfg!(test) {
+        return Err("Tests never lock the screen.".to_string());
+    }
     #[cfg(target_os = "macos")]
     {
         macos_lock_screen()
@@ -168,47 +193,178 @@ fn trigger_os_lock() -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 fn linux_screen_locked() -> bool {
-    let Ok(session_id) = std::env::var("XDG_SESSION_ID") else {
-        return false;
-    };
-    let session_id = session_id.trim();
-    if session_id.is_empty() {
-        return false;
-    }
-    let Ok(output) = std::process::Command::new("loginctl")
-        .args(["show-session", session_id, "-p", "LockedHint", "--value"])
-        .output()
-    else {
-        return false;
-    };
-    if !output.status.success() {
-        return false;
-    }
-    String::from_utf8_lossy(&output.stdout).trim() == "yes"
+    linux::locked()
 }
 
 #[cfg(target_os = "linux")]
 fn linux_lock_screen() -> Result<(), String> {
-    let mut cmd = std::process::Command::new("loginctl");
-    cmd.arg("lock-session");
-    if let Ok(session_id) = std::env::var("XDG_SESSION_ID") {
-        let session_id = session_id.trim();
-        if !session_id.is_empty() {
-            cmd.arg(session_id);
+    linux::lock()
+}
+
+/// CDXC:RemoteScreen 2026-12-23 WHY: gxserver's own `XDG_SESSION_ID` is often not the desktop's (it may have been started over SSH or outlive a login), and `loginctl lock-session` answers success although nothing listens for it: on Omarchy the screen stayed open while Ghostex said it had asked for the lock. So the graphical login session is looked up, a lock counts only when it is seen, and the desktop's own locker runs when logind's request changed nothing.
+/// logind's `LockedHint` is set by GNOME and KDE only; elsewhere a running lock program says it, and on Hyprland the compositor (Omarchy's lock has no process of its own).
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::os::unix::fs::MetadataExt as _;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use crate::platform::linux_desktop_env::{get, systemd_user_environment};
+    use crate::platform::process::{background_command, run_bounded, Keep, RunLimits};
+
+    const COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
+    /// How long logind's request may take to lock before the desktop's own locker is run.
+    const LOGIND_WAIT: Duration = Duration::from_millis(1200);
+
+    const LOCK_PROGRAMS: &[&str] = &[
+        "hyprlock",
+        "swaylock",
+        "gtklock",
+        "waylock",
+        "i3lock",
+        "xsecurelock",
+        "kscreenlocker_g",
+    ];
+
+    /// The lockers a desktop without a logind listener comes with, most specific first.
+    const LOCKERS: &[&[&str]] = &[
+        &["omarchy-system-lock"],
+        &["hyprlock"],
+        &["swaylock", "-f"],
+        &["xdg-screensaver", "lock"],
+    ];
+
+    type Environment = Vec<(String, String)>;
+
+    fn answer(mut command: Command, environment: &Environment) -> Option<String> {
+        command.envs(environment.iter().map(|(key, value)| (key, value)));
+        let limits = RunLimits {
+            timeout: COMMAND_TIMEOUT,
+            stdin: None,
+            stdout: Keep::Head(256 * 1024),
+            stderr: Keep::Head(0),
+        };
+        run_bounded(command, limits)
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+            .filter(|text| !text.is_empty())
+    }
+
+    /// The user's graphical login session.
+    fn desktop_session(environment: &Environment) -> Option<String> {
+        let uid = unsafe { libc::getuid() }.to_string();
+        let mut command = background_command("loginctl");
+        command.args(["show-user", &uid, "-p", "Display", "--value"]);
+        answer(command, &Vec::new())
+            .or_else(|| get(environment, "XDG_SESSION_ID").map(str::to_string))
+            .or_else(|| std::env::var("XDG_SESSION_ID").ok())
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty())
+    }
+
+    fn lock_program_runs() -> bool {
+        let uid = unsafe { libc::getuid() };
+        std::fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.bytes().all(|b| b.is_ascii_digit()))
+            })
+            .any(|entry| {
+                std::fs::read_to_string(entry.path().join("comm"))
+                    .is_ok_and(|comm| LOCK_PROGRAMS.contains(&comm.trim()))
+                    && entry.metadata().is_ok_and(|meta| meta.uid() == uid)
+            })
+    }
+
+    /// Hyprland names the session lock among the reasons a monitor can't show one window alone.
+    fn hyprland_locked(environment: &Environment) -> bool {
+        if get(environment, "HYPRLAND_INSTANCE_SIGNATURE").is_none() {
+            return false;
+        }
+        let mut command = background_command("hyprctl");
+        command.args(["-j", "monitors"]);
+        answer(command, environment)
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .is_some_and(|monitors| {
+                monitors.as_array().is_some_and(|monitors| {
+                    monitors.iter().any(|monitor| {
+                        monitor["solitaryBlockedBy"]
+                            .as_array()
+                            .is_some_and(|reasons| reasons.iter().any(|reason| reason == "LOCK"))
+                    })
+                })
+            })
+    }
+
+    pub(super) fn locked() -> bool {
+        if lock_program_runs() {
+            return true;
+        }
+        let environment = systemd_user_environment().unwrap_or_default();
+        let hinted = desktop_session(&environment).is_some_and(|session| {
+            let mut command = background_command("loginctl");
+            command.args(["show-session", &session, "-p", "LockedHint", "--value"]);
+            answer(command, &Vec::new()).as_deref() == Some("yes")
+        });
+        hinted || hyprland_locked(&environment)
+    }
+
+    fn becomes_locked(within: Duration) -> bool {
+        let deadline = Instant::now() + within;
+        loop {
+            if locked() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(150));
         }
     }
-    match cmd.output() {
-        Ok(out) if out.status.success() => return Ok(()),
-        _ => {}
-    }
-    let out = std::process::Command::new("xdg-screensaver")
-        .arg("lock")
-        .output()
-        .map_err(|e| format!("Could not run screen locker: {e}"))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(format!("Screen locker exited with status {}.", out.status))
+
+    pub(super) fn lock() -> Result<(), String> {
+        let environment = systemd_user_environment().unwrap_or_default();
+        if let Some(session) = desktop_session(&environment) {
+            let mut command = background_command("loginctl");
+            command.args(["lock-session", &session]);
+            let _ = answer(command, &Vec::new());
+            if becomes_locked(LOGIND_WAIT) {
+                return Ok(());
+            }
+        }
+        let path = get(&environment, "PATH")
+            .map(str::to_string)
+            .or_else(|| std::env::var("PATH").ok())
+            .unwrap_or_default();
+        for locker in LOCKERS {
+            let Some(program) = std::env::split_paths(&path)
+                .map(|folder| folder.join(locker[0]))
+                .find(|program| program.is_file())
+            else {
+                continue;
+            };
+            let mut command = background_command(program);
+            command
+                .args(&locker[1..])
+                .envs(environment.iter().map(|(key, value)| (key, value)))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            // A locker may run for as long as the screen is locked: it is not waited for here.
+            if let Ok(mut child) = command.spawn() {
+                let _ = std::thread::Builder::new()
+                    .name("gx-screen-locker".to_string())
+                    .spawn(move || child.wait());
+                return Ok(());
+            }
+        }
+        Err("This desktop has no screen locker Ghostex knows.".to_string())
     }
 }
 

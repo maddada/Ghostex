@@ -674,7 +674,10 @@ pub(crate) async fn handle_snapshot_http(
                     Ok(WindowVerifyOutcome::Live(win)) => Some(win),
                     Ok(WindowVerifyOutcome::Closed) => {
                         crate::session_needs_you::window::drop_and_clear_closed_window(state, wid);
-                        audit_snapshot(&format!("window:{wid}"), crate::audit::Outcome::Done);
+                        audit_snapshot(
+                            &format!("window:{wid}"),
+                            crate::audit::Outcome::Failed("The window was closed.".into()),
+                        );
                         return no_store_json(
                             endpoint_path,
                             StatusCode::OK,
@@ -987,7 +990,10 @@ fn map_capture_error(
                 state,
                 window_id.unwrap_or(wid),
             );
-            audit_snapshot(&format!("window:{wid}"), crate::audit::Outcome::Done);
+            audit_snapshot(
+                &format!("window:{wid}"),
+                crate::audit::Outcome::Failed("The window was closed.".into()),
+            );
             no_store_json(
                 endpoint_path,
                 StatusCode::OK,

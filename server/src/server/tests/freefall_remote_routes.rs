@@ -21,7 +21,11 @@ fn enable_freefall(state: &AppState) {
     if let Some(parent) = settings.parent() {
         std::fs::create_dir_all(parent).expect("create settings dir");
     }
-    std::fs::write(&settings, r#"{"freefallEnabled":true}"#).expect("write settings");
+    std::fs::write(
+        &settings,
+        r#"{"freefallEnabled":true,"remoteScreenEnabled":true}"#,
+    )
+    .expect("write settings");
 }
 
 fn write_approved_devices(state: &AppState, json_body: &str) {
@@ -281,19 +285,14 @@ async fn paired_phone_can_drive_freefall_but_cannot_spoof_local_state_and_agents
 }
 
 #[tokio::test]
-async fn view_only_and_unapproved_phones_cannot_drive_freefall_or_approve_confirmations() {
+async fn unapproved_phones_cannot_drive_freefall_or_approve_confirmations() {
     let (_temp, state) = fixture();
     enable_freefall(&state);
-    let view_phone_token = pair_phone_with_id(&state, "phone-view", 'v');
+    let phone_token = pair_phone_with_id(&state, "phone-later", 'v');
     let unapproved_phone_token = pair_phone_with_id(&state, "phone-new", 'n');
     let owner_token = state.security.session_tokens.mint_owner("desktop-owner");
 
-    // Store phone-view as View-only; leave phone-new unapproved (ask-once defaults to true).
-    write_approved_devices(
-        &state,
-        r#"[{"deviceId":"phone-view","deviceName":"View Phone","approvedAtMs":12345,"accessLevel":"view"}]"#,
-    );
-
+    // Neither phone is approved yet (ask-once defaults to true).
     let (tx, mut rx) = state.event_hub.client_channel();
     let _renderer_id = state
         .event_hub
@@ -323,8 +322,8 @@ async fn view_only_and_unapproved_phones_cannot_drive_freefall_or_approve_confir
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Every driving/approval/mode/mic/install action from a view-only phone is rejected with
-    // 403 remoteScreenViewOnly and never reaches the desktop renderer.
+    // Every driving/approval/mode/mic/install action from such a phone is rejected with
+    // 403 remoteScreenApprovalRequired and never reaches the desktop renderer.
     let forbidden_actions = [
         json!({ "action": "start", "startIn": "ask" }),
         json!({ "action": "sendText", "text": "Open Mail and send secret" }),
@@ -343,7 +342,7 @@ async fn view_only_and_unapproved_phones_cannot_drive_freefall_or_approve_confir
         let (status, body) = call(
             &state,
             crate::freefall::COMMAND_ENDPOINT,
-            &view_phone_token,
+            &phone_token,
             None,
             payload.clone(),
         )
@@ -351,16 +350,16 @@ async fn view_only_and_unapproved_phones_cannot_drive_freefall_or_approve_confir
         assert_eq!(
             status,
             StatusCode::FORBIDDEN,
-            "view-only phone should be forbidden for {payload}: {body}"
+            "unapproved phone should be forbidden for {payload}: {body}"
         );
         assert_eq!(
             body["error"],
-            json!("remoteScreenViewOnly"),
+            json!("remoteScreenApprovalRequired"),
             "wrong error code for {payload}: {body}"
         );
     }
 
-    // An unapproved paired phone (default askOnce=true) is also refused with 403 remoteScreenViewOnly.
+    // An unapproved paired phone (default askOnce=true) is also refused with 403.
     for payload in [
         json!({ "action": "start" }),
         json!({ "action": "sendText", "text": "Click" }),
@@ -379,20 +378,24 @@ async fn view_only_and_unapproved_phones_cannot_drive_freefall_or_approve_confir
             StatusCode::FORBIDDEN,
             "unapproved phone should be forbidden for {payload}: {body}"
         );
-        assert_eq!(body["error"], json!("remoteScreenViewOnly"), "{body}");
+        assert_eq!(
+            body["error"],
+            json!("remoteScreenApprovalRequired"),
+            "{body}"
+        );
     }
 
     // Confirm nothing was dispatched to the desktop renderer by those refused calls.
     assert!(
         rx.try_recv().is_err(),
-        "refused view-only Freefall calls must never reach the desktop renderer"
+        "refused Freefall calls must never reach the desktop renderer"
     );
 
-    // View-only phone is still allowed to inspect status, stop a running task, and turnOff.
+    // Such a phone is still allowed to inspect status, stop a running task, and turnOff.
     let (status, body) = call(
         &state,
         crate::freefall::COMMAND_ENDPOINT,
-        &view_phone_token,
+        &phone_token,
         None,
         json!({ "action": "status" }),
     )
@@ -402,7 +405,7 @@ async fn view_only_and_unapproved_phones_cannot_drive_freefall_or_approve_confir
 
     for safe_action in ["stop", "turnOff"] {
         let state_clone = state.clone();
-        let token_clone = view_phone_token.clone();
+        let token_clone = phone_token.clone();
         let act = safe_action.to_string();
         let call_fut = tokio::spawn(async move {
             call(
@@ -446,13 +449,13 @@ async fn view_only_and_unapproved_phones_cannot_drive_freefall_or_approve_confir
         assert_eq!(status, StatusCode::OK, "{safe_action}: {body}");
     }
 
-    // Upgrading phone-view to Control immediately allows sendText and answerConfirm.
+    // Allowing the phone immediately allows sendText and answerConfirm.
     write_approved_devices(
         &state,
-        r#"[{"deviceId":"phone-view","deviceName":"View Phone","approvedAtMs":12346,"accessLevel":"control"}]"#,
+        r#"[{"deviceId":"phone-later","deviceName":"Phone","approvedAtMs":12346}]"#,
     );
     let state_clone = state.clone();
-    let token_clone = view_phone_token.clone();
+    let token_clone = phone_token.clone();
     let upgraded_call = tokio::spawn(async move {
         call(
             &state_clone,

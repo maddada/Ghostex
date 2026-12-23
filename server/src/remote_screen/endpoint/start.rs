@@ -1,11 +1,10 @@
 use axum::http::StatusCode;
-use ghostex_gx_protocol::remote_screen::RemoteScreenAccessLevel;
 use serde_json::{json, Map, Value};
 
 use super::{
     agent::{first_blocking, recheck_permissions},
-    broadcast_screen, broadcast_state_changed, non_empty_str, parse_optional_access_level,
-    require_sharing_strict, EndpointReply, Refusal,
+    broadcast_screen, broadcast_state_changed, non_empty_str, require_sharing_strict,
+    EndpointReply, Refusal,
 };
 use crate::{
     constants::GXSERVER_PROTOCOL_VERSION,
@@ -22,53 +21,12 @@ use crate::{
 /// The smallest `maxPixels` a viewer may ask for (640x360).
 const MIN_MAX_PIXELS: u64 = 640 * 360;
 
-/// Resolves whether a `/api/remoteScreenStart` call should take exclusive control from an existing
-/// viewer when the caller's grant allows control. Legacy 13.10.0 clients omit both `accessLevel`
-/// and `takeControl`; let them take control so they keep pre-lease behavior.
-pub(super) fn resolve_take_control(
-    params: &Map<String, Value>,
-    explicit_access: Option<RemoteScreenAccessLevel>,
-) -> bool {
-    if let Some(explicit) = params.get("takeControl").and_then(Value::as_bool) {
-        return explicit;
-    }
-    if explicit_access.is_some() {
-        return false;
-    }
-    true
-}
-
-/// Parses optional `accessLevel` and/or legacy `viewOnly` parameters on `/api/remoteScreenStart`.
-pub(super) fn parse_requested_access(
-    params: &Map<String, Value>,
-) -> Result<Option<RemoteScreenAccessLevel>, String> {
-    let explicit_level = parse_optional_access_level(params).map_err(Refusal::message_text)?;
-    let explicit_view_only = match params.get("viewOnly") {
-        None | Some(Value::Null) => None,
-        Some(Value::Bool(flag)) => Some(*flag),
-        Some(_) => return Err("viewOnly must be a boolean.".to_string()),
-    };
-    if explicit_level == Some(RemoteScreenAccessLevel::Control) && explicit_view_only == Some(true)
-    {
-        return Err("accessLevel 'control' cannot be combined with viewOnly: true.".to_string());
-    }
-    Ok(explicit_level.or_else(|| {
-        explicit_view_only.map(|v| {
-            if v {
-                RemoteScreenAccessLevel::View
-            } else {
-                RemoteScreenAccessLevel::Control
-            }
-        })
-    }))
-}
-
 struct StartViewerGrant {
     viewer_device_id: Option<String>,
     viewer_name: Option<String>,
     is_device_principal: bool,
-    granted_access_level: RemoteScreenAccessLevel,
-    want_control: bool,
+    /// `helper::revoke_count` as this caller was allowed.
+    revoke_count: u64,
 }
 
 enum StartAccessOutcome {
@@ -80,7 +38,6 @@ async fn resolve_start_viewer_grant(
     state: &AppState,
     caller: &Principal,
     params: &Map<String, Value>,
-    explicit_access: Option<RemoteScreenAccessLevel>,
     replace_lease_id: Option<&str>,
 ) -> Result<StartAccessOutcome, Refusal> {
     let viewer_name_param = params
@@ -90,8 +47,8 @@ async fn resolve_start_viewer_grant(
         .filter(|s| !s.is_empty() && s.len() <= 80)
         .map(str::to_string);
 
+    let mut revoke_count = helper::revoke_count();
     let Principal::Device { device_id } = caller else {
-        let want_control = !matches!(explicit_access, Some(RemoteScreenAccessLevel::View));
         let (viewer_device_id, default_name) = match caller {
             Principal::Owner { device_id } => (Some(device_id.clone()), "This computer"),
             _ => (None, "Local CLI"),
@@ -100,42 +57,27 @@ async fn resolve_start_viewer_grant(
             viewer_device_id,
             viewer_name: viewer_name_param.or_else(|| Some(default_name.to_string())),
             is_device_principal: false,
-            granted_access_level: RemoteScreenAccessLevel::Control,
-            want_control,
+            revoke_count,
         }));
     };
 
     let display_name = viewer_name_param.unwrap_or_else(|| format!("Device {device_id}"));
-    let stored_level =
-        approvals::approved_device(&state.paths, device_id).map(|dev| dev.access_level);
-    let live_lease_level =
-        replace_lease_id.and_then(|id| helper::live_lease_granted_access(device_id, id));
-    // A device admitted with "Allow once" is not persisted in `approved_devices`, so its active
-    // lease (`leaseId` owned by this `device_id`) authorizes in-session restarts (Save data /
-    // window switch / display switch) without re-prompting the computer or widening what was allowed.
-    let existing_grant = stored_level.or(live_lease_level);
-    let (granted, want) = if existing_grant.is_some_and(RemoteScreenAccessLevel::allows_control) {
-        let want = !matches!(explicit_access, Some(RemoteScreenAccessLevel::View));
-        (RemoteScreenAccessLevel::Control, want)
-    } else if existing_grant.is_some()
-        && !(explicit_access == Some(RemoteScreenAccessLevel::Control)
-            && params.get("takeControl").and_then(Value::as_bool) != Some(false))
-    {
-        // Honor the existing view-only grant (persisted or live Allow-once lease) without
-        // prompting. Only an explicit control-upgrade ask prompts the host owner.
-        (RemoteScreenAccessLevel::View, false)
-    } else if existing_grant.is_some() || gate::remote_screen_ask_once(&state.paths) {
-        let requested = explicit_access.unwrap_or(RemoteScreenAccessLevel::Control);
+    // A device admitted with "Allow once" is not saved as approved, so its own live lease lets it
+    // restart its session (Save data, another window or display) without asking again.
+    let allowed = !gate::remote_screen_ask_once(&state.paths)
+        || approvals::is_approved(&state.paths, device_id)
+        || replace_lease_id.is_some_and(|id| helper::device_owns_lease(device_id, id));
+    if !allowed {
         let wait_for_approval = params
             .get("waitForApproval")
             .and_then(Value::as_bool)
             .unwrap_or(true);
-        let Some((pending, rx, created_or_upgraded)) =
-            approvals::request_approval(&state.paths, device_id, &display_name, requested)
+        let Some((pending, rx, created)) =
+            approvals::request_approval(&state.paths, device_id, &display_name)
         else {
             return Err(Refusal::screen_off());
         };
-        if created_or_upgraded {
+        if created {
             state.event_hub.broadcast(json!({
                 "type": "remoteScreenApprovalRequested",
                 "protocolVersion": GXSERVER_PROTOCOL_VERSION,
@@ -145,7 +87,6 @@ async fn resolve_start_viewer_grant(
                 "deviceName": pending.device_name,
                 "requestedAtMs": pending.requested_at_ms,
                 "expiresAtMs": pending.expires_at_ms,
-                "requestedAccessLevel": pending.requested_access_level.as_str(),
                 "sharingEpoch": pending.generation,
             }));
             broadcast_state_changed(state);
@@ -157,7 +98,6 @@ async fn resolve_start_viewer_grant(
                 "deviceId": pending.device_id,
                 "deviceName": pending.device_name,
                 "expiresAtMs": pending.expires_at_ms,
-                "requestedAccessLevel": pending.requested_access_level.as_str(),
                 "sharingEpoch": pending.generation,
             })));
         }
@@ -167,18 +107,10 @@ async fn resolve_start_viewer_grant(
             return Err(Refusal::screen_off());
         }
         match answer {
-            Ok(Ok(outcome))
-                if matches!(
-                    outcome.decision,
-                    ApprovalDecision::Always | ApprovalDecision::Once
-                ) =>
-            {
-                let granted = outcome.access_level;
-                let want = granted.allows_control()
-                    && !matches!(explicit_access, Some(RemoteScreenAccessLevel::View));
-                (granted, want)
+            Ok(Ok(ApprovalDecision::Always | ApprovalDecision::Once)) => {
+                revoke_count = helper::revoke_count();
             }
-            Ok(Ok(_)) => {
+            Ok(Ok(ApprovalDecision::Decline)) => {
                 return Err(Refusal::forbidden(
                     "remoteScreenDeclined",
                     "Screen access was declined on this computer.",
@@ -194,17 +126,13 @@ async fn resolve_start_viewer_grant(
                 ));
             }
         }
-    } else {
-        let granted = explicit_access.unwrap_or(RemoteScreenAccessLevel::Control);
-        (granted, granted.allows_control())
-    };
+    }
 
     Ok(StartAccessOutcome::Granted(StartViewerGrant {
         viewer_device_id: Some(device_id.clone()),
         viewer_name: Some(display_name),
         is_device_principal: true,
-        granted_access_level: granted,
-        want_control: want,
+        revoke_count,
     }))
 }
 
@@ -214,8 +142,6 @@ pub(super) async fn handle_start(
     params: &Map<String, Value>,
 ) -> Result<EndpointReply, Refusal> {
     let checked_epoch = require_sharing_strict(state, params)?;
-    let explicit_access = parse_requested_access(params).map_err(Refusal::bad_request)?;
-    let take_control = resolve_take_control(params, explicit_access);
     let replace_lease_id = non_empty_str(params, "leaseId").map(str::to_string);
     let window_id = match params.get("windowId") {
         None | Some(Value::Null) => None,
@@ -230,14 +156,8 @@ pub(super) async fn handle_start(
         Some(_) => return Err(Refusal::bad_request("lockWindowScope must be a boolean.")),
     };
 
-    let grant = match resolve_start_viewer_grant(
-        state,
-        caller,
-        params,
-        explicit_access,
-        replace_lease_id.as_deref(),
-    )
-    .await?
+    let grant = match resolve_start_viewer_grant(state, caller, params, replace_lease_id.as_deref())
+        .await?
     {
         StartAccessOutcome::Granted(grant) => grant,
         StartAccessOutcome::PendingApproval(body) => return Ok(EndpointReply::Accepted(body)),
@@ -306,9 +226,6 @@ pub(super) async fn handle_start(
     }
 
     let options = helper::StartOptions {
-        granted_access_level: grant.granted_access_level,
-        want_control: grant.want_control,
-        take_control,
         is_device_principal: grant.is_device_principal,
         file_transfers: gate::remote_screen_file_transfer_enabled(&state.paths),
         sound: gate::remote_screen_sound_enabled(&state.paths),
@@ -339,6 +256,9 @@ pub(super) async fn handle_start(
         viewer_device_id: grant.viewer_device_id,
         viewer_name: grant.viewer_name,
         replace_lease_id,
+        knows_clipboard_switch: params.get("clipboardSwitch").and_then(Value::as_bool)
+            == Some(true),
+        revoke_count: grant.revoke_count,
     };
     let viewer = options.viewer_name.clone();
     // Probe only after the existing viewer approval gate. Keep the approved ticket through setup,
@@ -363,6 +283,12 @@ pub(super) async fn handle_start(
                 return Ok(EndpointReply::Ok(body));
             }
             Err(helper::StartError::SharingOff) => return Err(Refusal::screen_off()),
+            Err(helper::StartError::Revoked) => {
+                return Err(Refusal::forbidden(
+                    "remoteScreenDeclined",
+                    "Sharing was stopped on this computer while the screen was opening.",
+                ));
+            }
             Err(helper::StartError::HelperMissing) => {
                 (StatusCode::SERVICE_UNAVAILABLE, diagnose::helper_missing())
             }
@@ -387,11 +313,9 @@ fn session_json(info: &helper::ViewerSessionJoin) -> Value {
     json!({
         // The viewer page, relative to this gxserver; the ticket in it is the page's only key.
         "path": format!("{REMOTE_SCREEN_PROXY_PREFIX}{}/", info.ticket),
-        "leaseId": info.control.lease_id,
-        "viewOnly": !info.control.has_control,
-        "accessLevel": info.control.access_level.as_str(),
-        "grantedAccessLevel": info.control.granted_access_level.as_str(),
-        "hasControl": info.control.has_control,
+        "leaseId": info.lease_id,
+        // Every viewer may control; the field stays for clients that knew it.
+        "viewOnly": false,
         "startedAtMs": info.started_at_ms,
         "expiresAtMs": info.expires_at_ms,
         "idleTimeoutSecs": info.idle_timeout_secs,
@@ -403,8 +327,6 @@ fn session_json(info: &helper::ViewerSessionJoin) -> Value {
         "viewerDeviceId": info.viewer_device_id,
         "viewerName": info.viewer_name,
         "viewerCount": info.viewer_count,
-        "controlHolderLeaseId": info.control.control_holder_lease_id,
-        "controlHolderName": info.control.control_holder_name,
         // What works only in part (watch without control); older viewers ignore it.
         "problems": info.problems.iter().map(diagnose::Problem::json).collect::<Vec<_>>(),
     })

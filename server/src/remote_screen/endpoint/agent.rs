@@ -3,7 +3,7 @@ use base64::Engine as _;
 use serde_json::{json, Map, Value};
 
 use super::{
-    broadcast_state_changed, device_may_control, require_sharing_strict, EndpointResult, Refusal,
+    broadcast_state_changed, device_may_use_screen, require_sharing_strict, EndpointResult, Refusal,
 };
 use crate::{
     remote_screen::{diagnose, gate, helper, lock, permissions, windows},
@@ -21,8 +21,8 @@ fn require_agent_access(state: &AppState) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn require_unlocked(message: &'static str) -> Result<(), Refusal> {
-    if lock::is_screen_locked() {
+async fn require_unlocked(message: &'static str) -> Result<(), Refusal> {
+    if lock::is_screen_locked_off_thread().await {
         return Err(Refusal::new(
             StatusCode::LOCKED,
             "remoteScreenLocked",
@@ -55,6 +55,10 @@ async fn ensure_helper_for_agent(
         Err(helper::StartError::SharingOff) => Err(Refusal::forbidden(
             "remoteScreenOff",
             "Remote screen was turned off or restarted.",
+        )),
+        Err(helper::StartError::Revoked) => Err(Refusal::forbidden(
+            "remoteScreenOff",
+            "Sharing was stopped on this computer.",
         )),
         Err(helper::StartError::Failed(message)) => {
             let waiting = message.contains("Waiting for screen access");
@@ -120,10 +124,10 @@ pub(super) async fn handle_windows(
         .and_then(|v| u32::try_from(v).ok());
     if switch_id.is_some() {
         if let Principal::Device { device_id } = caller {
-            if !device_may_control(&state.paths, device_id) {
+            if !device_may_use_screen(&state.paths, device_id) {
                 return Err(Refusal::forbidden(
-                    "remoteScreenViewOnly",
-                    "View-only sessions cannot switch windows.",
+                    "remoteScreenApprovalRequired",
+                    "Allow this device on the computer before it switches windows.",
                 ));
             }
         }
@@ -163,17 +167,26 @@ pub(super) async fn handle_displays(
             ));
         }
         if let Principal::Device { device_id } = caller {
-            if !device_may_control(&state.paths, device_id) {
+            if !device_may_use_screen(&state.paths, device_id) {
                 return Err(Refusal::forbidden(
-                    "remoteScreenViewOnly",
-                    "View-only sessions cannot switch displays.",
+                    "remoteScreenApprovalRequired",
+                    "Allow this device on the computer before it switches displays.",
                 ));
             }
         }
     }
-    // Switching displays requires a writable helper (`voxl` rejects `POST /displays` with 403 on
-    // `--read-only=true`), while listing displays stays read-only.
-    let target = ensure_helper_for_agent(state, switch_id.is_none(), Some(checked_epoch)).await?;
+    // A phone asks for the list of an open screen, or before opening one: never start the helper
+    // for it, which would tell the person here that an agent uses the screen.
+    let target = if switch_id.is_none() && matches!(caller, Principal::Device { .. }) {
+        match helper::active_target() {
+            Some(target) => target,
+            None => return Ok(windows::list_displays_once().await),
+        }
+    } else {
+        // Switching displays requires a writable helper (`voxl` rejects `POST /displays` with 403
+        // on `--read-only=true`), while listing displays stays read-only.
+        ensure_helper_for_agent(state, switch_id.is_none(), Some(checked_epoch)).await?
+    };
     if let Some(switch_id) = switch_id {
         let body = json!({ "id": switch_id });
         match helper::request_helper(&target, Method::POST, "/displays", Some(&body)).await {
@@ -217,7 +230,7 @@ pub(super) async fn handle_screenshot(
 ) -> EndpointResult {
     let checked_epoch = require_sharing_strict(state, params)?;
     require_agent_access(state)?;
-    require_unlocked("This computer is locked. Unlock it to capture the screen.")?;
+    require_unlocked("This computer is locked. Unlock it to capture the screen.").await?;
     let target = ensure_helper_for_agent(state, true, Some(checked_epoch)).await?;
     match helper::request_helper(&target, Method::GET, "/screenshot", None).await {
         Ok((200, headers, bytes)) => {
@@ -295,7 +308,7 @@ pub(super) async fn handle_input(
 ) -> EndpointResult {
     let checked_epoch = require_sharing_strict(state, &params)?;
     require_agent_access(state)?;
-    require_unlocked("This computer is locked. Unlock it before controlling the screen.")?;
+    require_unlocked("This computer is locked. Unlock it before controlling the screen.").await?;
     let target = ensure_helper_for_agent(state, false, Some(checked_epoch)).await?;
     params.remove("sharingEpoch");
     let payload = Value::Object(params);

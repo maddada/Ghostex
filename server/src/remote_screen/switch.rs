@@ -22,7 +22,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 
-use super::{approvals, gate, helper, lock, permissions};
+use super::{approvals, gate, helper, permissions, watch};
 use crate::domain::DomainStateError;
 use crate::security::Principal;
 use crate::server::AppState;
@@ -82,9 +82,9 @@ fn setup_steps(
         "id": "helper",
         "title": "Screen helper installed",
         "detail": if helper_installed {
-            format!("Ghostex on {computer} includes the screen helper.")
+            format!("Ghostex on {computer} has GhostexScreen.")
         } else {
-            format!("Update Ghostex on {computer} to install the screen helper.")
+            format!("Update Ghostex on {computer} to get GhostexScreen.")
         },
         "status": if helper_installed { "ready" } else { "missing" },
         "required": true,
@@ -126,7 +126,7 @@ fn setup_steps(
             "detail": if input_ok {
                 format!("Allowed for GhostexScreen on {computer}.")
             } else {
-                format!("On {computer}, turn on GhostexScreen in System Settings > Privacy & Security > {input_row} to control the screen (watch-only works without it).")
+                format!("On {computer}, turn on GhostexScreen in System Settings > Privacy & Security > {input_row} to control the screen (watching works without it).")
             },
             "status": if input_ok { "ready" } else { "missing" },
             "required": false,
@@ -137,9 +137,9 @@ fn setup_steps(
             "id": "portal",
             "title": "Desktop screen sharing permission",
             "detail": if portal_token_saved {
-                format!("Saved portal permission is ready on {computer}.")
+                format!("Screen sharing is already allowed on {computer}.")
             } else {
-                format!("The first connect asks {computer}'s desktop portal to allow screen sharing.")
+                format!("The first time a screen opens, {computer}'s desktop asks to allow screen sharing.")
             },
             "status": if portal_token_saved { "ready" } else { "optional" },
             "required": false,
@@ -228,7 +228,7 @@ fn entry_json(state: &AppState, caller: &Principal, params: &Map<String, Value>)
     let platform = gate::platform_label();
     let helper_installed = helper::helper_binary().is_some();
     let session = helper::current();
-    let locked = lock::is_screen_locked();
+    let locked = watch::locked();
     let perms = permissions::cached();
     let portal_saved = gate::portal_token_saved(&state.paths);
     let (steps, steps_ready, can_see, can_control) = setup_steps(

@@ -1,86 +1,12 @@
 use axum::http::StatusCode;
-use ghostex_gx_protocol::remote_screen::RemoteScreenAccessLevel;
 use serde_json::{json, Map, Value};
 
-use super::{
-    start::{parse_requested_access, resolve_take_control},
-    *,
-};
+use super::*;
 use crate::{
     remote_screen::{approvals, gate, helper, mic, snapshot, windows},
     security::Principal,
     server::AppState,
 };
-
-#[test]
-fn resolve_take_control_keeps_legacy_13_10_clients_taking_control() {
-    // Legacy 13.10.0 phone sends neither `accessLevel` nor `takeControl` -> takes control.
-    let legacy: Map<String, Value> = serde_json::from_value(json!({
-        "maxPixels": 2073600,
-        "deviceName": "Old Phone",
-        "waitForApproval": true
-    }))
-    .unwrap();
-    assert!(resolve_take_control(&legacy, None));
-
-    // Explicit `takeControl: false` (modern phone / desktop initial join) does not steal control.
-    let modern_join: Map<String, Value> = serde_json::from_value(json!({
-        "maxPixels": 2073600,
-        "takeControl": false
-    }))
-    .unwrap();
-    assert!(!resolve_take_control(&modern_join, None));
-
-    // Explicit `accessLevel: "view"` or `viewOnly: true` never steals control.
-    let view_only: Map<String, Value> = serde_json::from_value(json!({
-        "accessLevel": "view"
-    }))
-    .unwrap();
-    assert!(!resolve_take_control(
-        &view_only,
-        Some(RemoteScreenAccessLevel::View)
-    ));
-
-    // Explicit `takeControl: true` steals control.
-    let explicit_take: Map<String, Value> = serde_json::from_value(json!({
-        "accessLevel": "control",
-        "takeControl": true
-    }))
-    .unwrap();
-    assert!(resolve_take_control(
-        &explicit_take,
-        Some(RemoteScreenAccessLevel::Control)
-    ));
-}
-
-#[test]
-fn parse_requested_access_handles_additive_and_legacy_params() {
-    let empty = Map::new();
-    assert_eq!(parse_requested_access(&empty).unwrap(), None);
-
-    let mut view = Map::new();
-    view.insert("accessLevel".into(), Value::from("view"));
-    assert_eq!(
-        parse_requested_access(&view).unwrap(),
-        Some(RemoteScreenAccessLevel::View)
-    );
-
-    let mut legacy = Map::new();
-    legacy.insert("viewOnly".into(), Value::Bool(true));
-    assert_eq!(
-        parse_requested_access(&legacy).unwrap(),
-        Some(RemoteScreenAccessLevel::View)
-    );
-
-    let mut conflict = Map::new();
-    conflict.insert("accessLevel".into(), Value::from("control"));
-    conflict.insert("viewOnly".into(), Value::Bool(true));
-    assert!(parse_requested_access(&conflict).is_err());
-
-    let mut bad = Map::new();
-    bad.insert("accessLevel".into(), Value::from("admin"));
-    assert!(parse_requested_access(&bad).is_err());
-}
 
 async fn call_endpoint(
     state: &AppState,
@@ -105,7 +31,7 @@ async fn call_endpoint(
 }
 
 #[tokio::test]
-async fn endpoint_enforces_owner_only_access_updates_and_view_only_gates() {
+async fn only_the_owner_answers_approvals_and_installs_the_microphone() {
     let temp = tempfile::tempdir().unwrap();
     let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_owned()));
     std::fs::create_dir_all(&paths.app_config_dir).unwrap();
@@ -124,7 +50,7 @@ async fn endpoint_enforces_owner_only_access_updates_and_view_only_gates() {
         device_id: "phone-test-1".into(),
     };
 
-    // 1. Unapproved phone asking with waitForApproval=false gets 202 pendingApproval with requestedAccessLevel.
+    // 1. Unapproved phone asking with waitForApproval=false gets 202 pendingApproval.
     let (st, body) = call_endpoint(
         &state,
         &phone,
@@ -134,14 +60,13 @@ async fn endpoint_enforces_owner_only_access_updates_and_view_only_gates() {
     .await;
     assert_eq!(st, StatusCode::ACCEPTED, "{body}");
     let approval_id = body["result"]["approvalId"].as_str().unwrap().to_string();
-    assert_eq!(body["result"]["requestedAccessLevel"], "control");
 
-    // 2. LocalAgent and Device MUST NOT approve or update accessLevel.
+    // 2. LocalAgent and Device MUST NOT approve.
     let (st, _) = call_endpoint(
         &state,
         &local_agent,
         REMOTE_SCREEN_APPROVE_ENDPOINT,
-        json!({ "approvalId": approval_id, "decision": "always", "accessLevel": "control" }),
+        json!({ "approvalId": approval_id, "decision": "always" }),
     )
     .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
@@ -154,7 +79,7 @@ async fn endpoint_enforces_owner_only_access_updates_and_view_only_gates() {
     .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 
-    // 3. Owner answers Always allow narrowed to "view".
+    // 3. Owner answers Always allow; an access level from an older desktop is ignored.
     let (st, body) = call_endpoint(
         &state,
         &owner,
@@ -163,88 +88,7 @@ async fn endpoint_enforces_owner_only_access_updates_and_view_only_gates() {
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{body}");
-    assert_eq!(body["result"]["accessLevel"], "view");
-
-    // 4. View-only phone cannot lock or switch displays.
-    let (st, body) = call_endpoint(&state, &phone, REMOTE_SCREEN_LOCK_ENDPOINT, json!({})).await;
-    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
-    assert_eq!(body["error"], "remoteScreenViewOnly");
-
-    let (st, body) = call_endpoint(
-        &state,
-        &phone,
-        REMOTE_SCREEN_DISPLAYS_ENDPOINT,
-        json!({ "id": 2 }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
-    assert_eq!(body["error"], "remoteScreenViewOnly");
-
-    // 5. View-only phone explicitly requesting "control" triggers a new upgrade prompt.
-    let (st, body) = call_endpoint(
-        &state,
-        &phone,
-        REMOTE_SCREEN_START_ENDPOINT,
-        json!({ "deviceName": "Test Phone", "accessLevel": "control", "waitForApproval": false }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::ACCEPTED, "{body}");
-    let upgrade_id = body["result"]["approvalId"].as_str().unwrap().to_string();
-    assert_eq!(body["result"]["requestedAccessLevel"], "control");
-    approvals::remove_pending(&upgrade_id);
-
-    // 6. Owner updates stored device access directly via /api/remoteScreenApprove { deviceId, accessLevel }.
-    let (st, body) = call_endpoint(
-        &state,
-        &owner,
-        REMOTE_SCREEN_APPROVE_ENDPOINT,
-        json!({ "deviceId": "phone-test-1", "accessLevel": "control" }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{body}");
-    assert_eq!(body["result"]["updated"], true);
-    assert_eq!(body["result"]["device"]["accessLevel"], "control");
-
-    // 7. View-only phone cannot lock via `/api/remoteScreenStop { lock: true }` either.
-    let (st, _) = call_endpoint(
-        &state,
-        &phone,
-        REMOTE_SCREEN_APPROVE_ENDPOINT,
-        json!({ "deviceId": "phone-test-1", "accessLevel": "view" }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::FORBIDDEN);
-
-    // Downgrade phone back to view as owner, then verify lock: true on stop/leave is denied.
-    let (st, _) = call_endpoint(
-        &state,
-        &owner,
-        REMOTE_SCREEN_APPROVE_ENDPOINT,
-        json!({ "deviceId": "phone-test-1", "accessLevel": "view" }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK);
-
-    let (st, body) = call_endpoint(
-        &state,
-        &phone,
-        REMOTE_SCREEN_STOP_ENDPOINT,
-        json!({ "lock": true }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{body}");
-    assert_eq!(body["result"]["lockStatus"], "denied");
-    assert_eq!(body["result"]["locked"], false);
-
-    // 8. LocalAgent still cannot update device access.
-    let (st, _) = call_endpoint(
-        &state,
-        &local_agent,
-        REMOTE_SCREEN_APPROVE_ENDPOINT,
-        json!({ "deviceId": "phone-test-1", "accessLevel": "control" }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(approvals::is_approved(&state.paths, "phone-test-1"));
 
     // 9. Remote devices can read mic driver status, but CANNOT install or uninstall drivers.
     let (st, body) = call_endpoint(
@@ -350,17 +194,7 @@ async fn endpoint_enforces_owner_only_access_updates_and_view_only_gates() {
     .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 
-    // 9b. View-only device cannot switch windows, and Session agents cannot call snapshot.
-    let (st, body) = call_endpoint(
-        &state,
-        &phone,
-        windows::REMOTE_SCREEN_WINDOWS_ENDPOINT,
-        json!({ "windowId": 42 }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
-    assert_eq!(body["error"], "remoteScreenViewOnly");
-
+    // 9b. Session agents cannot call snapshot.
     let agent_session = Principal::Session {
         project_id: "P1".into(),
         session_id: "S1".into(),
@@ -375,17 +209,8 @@ async fn endpoint_enforces_owner_only_access_updates_and_view_only_gates() {
     .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 
-    // Even a control-authorized device calling leave { lock: true } when
-    // no session/lease is active must skip locking (never lock the Mac on an already-ended
-    // screen), while a view-only device still receives denied (checked at step 7 above).
-    let (st, _) = call_endpoint(
-        &state,
-        &owner,
-        REMOTE_SCREEN_APPROVE_ENDPOINT,
-        json!({ "deviceId": "phone-test-1", "accessLevel": "control" }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK);
+    // Leaving with `lock: true` when no session is active skips the lock (never lock a computer
+    // whose screen has already ended).
     let (st, leave_body) = call_endpoint(
         &state,
         &phone,
@@ -590,7 +415,13 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
     assert!(parsed_ctrl.agent_controlling);
 
     // Owner clicking Stop sharing on the bar stops the agent helper and clears agentActive.
-    let (st, _) = call_endpoint(&state, &owner, REMOTE_SCREEN_STOP_ENDPOINT, json!({})).await;
+    let (st, _) = call_endpoint(
+        &state,
+        &owner,
+        REMOTE_SCREEN_STOP_ENDPOINT,
+        json!({ "force": true }),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK);
     let parsed_stopped: ghostex_gx_protocol::remote_screen::RemoteScreenStatus =
         serde_json::from_value(status_json(&state)).unwrap();
@@ -612,13 +443,10 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
     assert!(launches[2].contains(&"--read-only=false".to_string()));
     assert!(helper::stop());
 
-    // 4. Locked single-window view-only session still refuses display switch without upgrading.
+    // 4. A session locked to a single window refuses the display switch.
     let _join = helper::start_viewer(
         &paths,
         helper::StartOptions {
-            granted_access_level: RemoteScreenAccessLevel::View,
-            want_control: false,
-            take_control: false,
             is_device_principal: true,
             file_transfers: false,
             sound: false,
@@ -632,6 +460,8 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
             viewer_device_id: Some("phone-locked".into()),
             viewer_name: Some("Phone".into()),
             replace_lease_id: None,
+            knows_clipboard_switch: true,
+            revoke_count: helper::revoke_count(),
         },
         None,
         0,
@@ -651,7 +481,7 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
     assert!(helper::stop());
 
     // 5. Allow-once live lease keeps permission across same-session Save data / window switch
-    // restarts without re-prompting the Mac, and never widens View -> Control or works after stop.
+    // restarts without re-prompting the Mac, and never works after stop.
     let phone_once = Principal::Device {
         device_id: "phone-once-1".into(),
     };
@@ -660,13 +490,10 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
     };
     assert!(approvals::approved_device(&paths, "phone-once-1").is_none());
 
-    // 5a. Admitted once with Control (simulating Allow once -> live Control lease, not in approved_devices).
+    // 5a. Admitted once (a live lease, not in approved_devices).
     let join_ctrl = helper::start_viewer(
         &paths,
         helper::StartOptions {
-            granted_access_level: RemoteScreenAccessLevel::Control,
-            want_control: true,
-            take_control: true,
             is_device_principal: true,
             file_transfers: true,
             sound: false,
@@ -680,6 +507,8 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
             viewer_device_id: Some("phone-once-1".into()),
             viewer_name: Some("Phone Once".into()),
             replace_lease_id: None,
+            knows_clipboard_switch: true,
+            revoke_count: helper::revoke_count(),
         },
         None,
         0,
@@ -695,7 +524,7 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
             "deviceName": "Phone Once",
             "accessLevel": "control",
             "takeControl": true,
-            "leaseId": join_ctrl.control.lease_id,
+            "leaseId": join_ctrl.lease_id,
             "windowId": 5,
             "lockWindowScope": true,
             "maxPixels": 1280 * 720,
@@ -704,8 +533,6 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{resized}");
-    assert_eq!(resized["result"]["grantedAccessLevel"], "control");
-    assert_eq!(resized["result"]["hasControl"], true);
     let next_lease_id = resized["result"]["leaseId"].as_str().unwrap().to_string();
 
     // Switching to another window with the updated leaseId also succeeds without re-prompting.
@@ -727,7 +554,6 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
     .await;
     assert_eq!(st, StatusCode::OK, "{switched}");
     assert_eq!(switched["result"]["windowId"], 6);
-    assert_eq!(switched["result"]["grantedAccessLevel"], "control");
     let switched_lease_id = switched["result"]["leaseId"].as_str().unwrap().to_string();
 
     // A different device cannot borrow phone-once-1's leaseId.
@@ -764,76 +590,6 @@ http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()
     .await;
     assert_eq!(st, StatusCode::ACCEPTED, "{after_stop}");
     approvals::remove_pending(after_stop["result"]["approvalId"].as_str().unwrap());
-
-    // 5b. Admitted once with View only: Save data / window switch keeps View with no prompt,
-    // while asking for Control MUST still prompt the Mac (never widens).
-    let join_view = helper::start_viewer(
-        &paths,
-        helper::StartOptions {
-            granted_access_level: RemoteScreenAccessLevel::View,
-            want_control: false,
-            take_control: false,
-            is_device_principal: true,
-            file_transfers: false,
-            sound: false,
-            clipboard_setting: Some(false),
-            mic: false,
-            idle_timeout: std::time::Duration::from_secs(90),
-            display: None,
-            window_id: Some(5),
-            lock_window_scope: true,
-            max_pixels: Some(1920 * 1080),
-            viewer_device_id: Some("phone-once-1".into()),
-            viewer_name: Some("Phone Once".into()),
-            replace_lease_id: None,
-        },
-        None,
-        0,
-    )
-    .await
-    .unwrap();
-    let (st, view_resized) = call_endpoint(
-        &state,
-        &phone_once,
-        REMOTE_SCREEN_START_ENDPOINT,
-        json!({
-            "deviceName": "Phone Once",
-            "accessLevel": "view",
-            "takeControl": false,
-            "leaseId": join_view.control.lease_id,
-            "windowId": 5,
-            "lockWindowScope": true,
-            "maxPixels": 1280 * 720,
-            "waitForApproval": false
-        }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{view_resized}");
-    assert_eq!(view_resized["result"]["grantedAccessLevel"], "view");
-    assert_eq!(view_resized["result"]["hasControl"], false);
-    let view_lease_2 = view_resized["result"]["leaseId"]
-        .as_str()
-        .unwrap()
-        .to_string();
-
-    // Trying to widen View -> Control MUST still ask the Mac owner.
-    let (st, widen_body) = call_endpoint(
-        &state,
-        &phone_once,
-        REMOTE_SCREEN_START_ENDPOINT,
-        json!({
-            "deviceName": "Phone Once",
-            "accessLevel": "control",
-            "takeControl": true,
-            "leaseId": view_lease_2,
-            "waitForApproval": false
-        }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::ACCEPTED, "{widen_body}");
-    assert_eq!(widen_body["result"]["requestedAccessLevel"], "control");
-    approvals::remove_pending(widen_body["result"]["approvalId"].as_str().unwrap());
-    assert!(helper::stop());
 }
 
 #[cfg(unix)]
@@ -873,11 +629,7 @@ async fn locked_host_refuses_snapshot_windows_screenshot_input_and_confirms_lock
     let phone = Principal::Device {
         device_id: "phone-ctrl-lock".into(),
     };
-    let _lease_guard = helper::install_test_device_lease(
-        &paths,
-        "phone-ctrl-lock",
-        RemoteScreenAccessLevel::Control,
-    );
+    let _lease_guard = helper::install_test_device_lease(&paths, "phone-ctrl-lock");
 
     // 1. Status reports locked: true.
     let status = status_json(&state);
@@ -1077,7 +829,7 @@ async fn sharing_epoch_fences_off_on_across_all_approval_and_grant_paths() {
     assert_eq!(st, StatusCode::NOT_FOUND, "{stale_ans}");
     assert!(approvals::approved_device(&paths, "phone-epoch-1").is_none());
 
-    // Legacy client omitting sharingEpoch on a fresh epoch1 request still works (View grant).
+    // Legacy client omitting sharingEpoch on a fresh epoch1 request still works.
     let (st, req1) = call_endpoint(
         &state,
         &phone,
@@ -1103,82 +855,19 @@ async fn sharing_epoch_fences_off_on_across_all_approval_and_grant_paths() {
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{legacy_ok}");
-    assert_eq!(
-        approvals::approved_device(&paths, "phone-epoch-1")
-            .unwrap()
-            .access_level,
-        RemoteScreenAccessLevel::View
-    );
+    assert!(approvals::is_approved(&paths, "phone-epoch-1"));
 
-    // 2. Settings access-level change (`deviceId` + `accessLevel`) obeys sharingEpoch.
     let epoch2 = cycle_off_on();
     assert_eq!(epoch2, epoch1 + 1);
-    let (st, stale_upgrade) = call_endpoint(
-        &state,
-        &owner,
-        REMOTE_SCREEN_APPROVE_ENDPOINT,
-        json!({
-            "deviceId": "phone-epoch-1",
-            "accessLevel": "control",
-            "sharingEpoch": epoch1
-        }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::NOT_FOUND, "{stale_upgrade}");
-    assert_eq!(
-        approvals::approved_device(&paths, "phone-epoch-1")
-            .unwrap()
-            .access_level,
-        RemoteScreenAccessLevel::View
-    );
-    let (st, fresh_upgrade) = call_endpoint(
-        &state,
-        &owner,
-        REMOTE_SCREEN_APPROVE_ENDPOINT,
-        json!({
-            "deviceId": "phone-epoch-1",
-            "accessLevel": "control",
-            "sharingEpoch": epoch2
-        }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{fresh_upgrade}");
-    assert_eq!(
-        approvals::approved_device(&paths, "phone-epoch-1")
-            .unwrap()
-            .access_level,
-        RemoteScreenAccessLevel::Control
-    );
-    // Omitting sharingEpoch (cleared while Settings refreshes after toggle) also works.
-    let (st, omitted_epoch_change) = call_endpoint(
-        &state,
-        &owner,
-        REMOTE_SCREEN_APPROVE_ENDPOINT,
-        json!({ "deviceId": "phone-epoch-1", "accessLevel": "view" }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{omitted_epoch_change}");
-    let (st, restore_control) = call_endpoint(
-        &state,
-        &owner,
-        REMOTE_SCREEN_APPROVE_ENDPOINT,
-        json!({ "deviceId": "phone-epoch-1", "accessLevel": "control" }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "{restore_control}");
 
-    // 3. "Allow once" live lease, Take control, Snapshot, Single window, File transfer
+    // 3. "Allow once" live lease, Snapshot, Single window, File transfer
     // ticket, and Microphone mute: a lease minted in epoch2 must NOT survive an off/on cycle
     // to epoch3 even without a watcher tick.
-    let _lease_guard = helper::install_test_device_lease(
-        &paths,
+    let _lease_guard = helper::install_test_device_lease(&paths, "phone-once-epoch");
+    assert!(helper::device_owns_lease(
         "phone-once-epoch",
-        RemoteScreenAccessLevel::Control,
-    );
-    assert_eq!(
-        helper::live_lease_granted_access("phone-once-epoch", "test-lease-1"),
-        Some(RemoteScreenAccessLevel::Control)
-    );
+        "test-lease-1"
+    ));
     assert!(
         windows::authorize_screen_caller(&paths, &allow_once_phone, false, Some(epoch2)).is_ok()
     );
@@ -1187,10 +876,10 @@ async fn sharing_epoch_fences_off_on_across_all_approval_and_grant_paths() {
     assert_eq!(epoch3, epoch2 + 1);
 
     // 3a. "Allow once" lease is purged across off/on (cannot bypass ask-once on restart).
-    assert_eq!(
-        helper::live_lease_granted_access("phone-once-epoch", "test-lease-1"),
-        None
-    );
+    assert!(!helper::device_owns_lease(
+        "phone-once-epoch",
+        "test-lease-1"
+    ));
     let (st, stale_start) = call_endpoint(
         &state,
         &allow_once_phone,
@@ -1226,52 +915,16 @@ async fn sharing_epoch_fences_off_on_across_all_approval_and_grant_paths() {
 
     // 3b. File transfer & WebSocket proxy ticket from epoch2 is invalidated after off/on.
     {
-        let _g = helper::install_test_device_lease(
-            &paths,
-            "phone-once-epoch",
-            RemoteScreenAccessLevel::Control,
-        );
+        let _g = helper::install_test_device_lease(&paths, "phone-once-epoch");
         let _epoch4 = cycle_off_on();
         assert!(helper::resolve_ticket("test-ticket-1").is_none());
     }
 
-    // 3c. Take control: stale sharingEpoch -> 403 remoteScreenOff; legacy omission on a
-    // pre-off/on lease -> 404 notFound because the lease was pruned on epoch change.
-    let epoch4 = approvals::generation(&paths);
-    let _ctrl_guard = helper::install_test_device_lease(
-        &paths,
-        "phone-once-epoch",
-        RemoteScreenAccessLevel::Control,
-    );
-    let epoch5 = cycle_off_on();
-    assert_eq!(epoch5, epoch4 + 1);
-    let (st, stale_ctrl) = call_endpoint(
-        &state,
-        &allow_once_phone,
-        REMOTE_SCREEN_CONTROL_ENDPOINT,
-        json!({ "action": "acquire", "leaseId": "test-lease-1", "sharingEpoch": epoch4 }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::FORBIDDEN, "{stale_ctrl}");
-    assert_eq!(stale_ctrl["error"], "remoteScreenOff");
-
-    let (st, legacy_stale_ctrl) = call_endpoint(
-        &state,
-        &allow_once_phone,
-        REMOTE_SCREEN_CONTROL_ENDPOINT,
-        json!({ "action": "acquire", "leaseId": "test-lease-1" }),
-    )
-    .await;
-    assert_eq!(st, StatusCode::NOT_FOUND, "{legacy_stale_ctrl}");
-
+    let epoch5 = approvals::generation(&paths);
     // 3d. Snapshot & Single window: stale epoch -> 403 remoteScreenOff; Allow-once phone
     // omitting epoch after off/on -> 403 remoteScreenApprovalRequired; approved legacy phone
     // omitting epoch -> authorized.
-    let _snap_guard = helper::install_test_device_lease(
-        &paths,
-        "phone-once-epoch",
-        RemoteScreenAccessLevel::Control,
-    );
+    let _snap_guard = helper::install_test_device_lease(&paths, "phone-once-epoch");
     let epoch6 = cycle_off_on();
     assert_eq!(epoch6, epoch5 + 1);
     let (st, stale_snap) = call_endpoint(
@@ -1322,11 +975,7 @@ async fn sharing_epoch_fences_off_on_across_all_approval_and_grant_paths() {
 
     // 3e. Microphone mute: stale epoch -> 403 remoteScreenOff; omitting epoch after off/on
     // -> 404 notFound (stale session pruned).
-    let _mic_guard = helper::install_test_device_lease(
-        &paths,
-        "phone-once-epoch",
-        RemoteScreenAccessLevel::Control,
-    );
+    let _mic_guard = helper::install_test_device_lease(&paths, "phone-once-epoch");
     let epoch7 = cycle_off_on();
     assert_eq!(epoch7, epoch6 + 1);
     let (st, stale_mic) = call_endpoint(
@@ -1495,11 +1144,7 @@ async fn new_start_and_data_refused_while_files_unreadable_while_open_heartbeat_
         approvals::check_sharing_strict(&state.paths, Some(2)),
         Ok(2)
     );
-    let _open = helper::install_test_device_lease(
-        &state.paths,
-        "phone-always-1",
-        RemoteScreenAccessLevel::Control,
-    );
+    let _open = helper::install_test_device_lease(&state.paths, "phone-always-1");
 
     // During a brief settings read hiccup while the session IS open, the open session's
     // heartbeat (both new phone with `sharingEpoch: 2` and legacy phone omitting it) still

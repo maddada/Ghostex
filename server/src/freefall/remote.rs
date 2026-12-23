@@ -116,6 +116,12 @@ impl RemoteStateStore {
     }
 }
 
+/// How long the desktop app may be gone before Freefall stops.
+#[cfg(not(test))]
+const RENDERER_BACK_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+#[cfg(test)]
+const RENDERER_BACK_WAIT: std::time::Duration = std::time::Duration::from_millis(10);
+
 fn store() -> &'static Mutex<RemoteStateStore> {
     static STORE: OnceLock<Mutex<RemoteStateStore>> = OnceLock::new();
     STORE.get_or_init(Default::default)
@@ -176,8 +182,12 @@ pub(crate) async fn current_state_frame(state: &AppState) -> Value {
     state_frame(state, payload)
 }
 
-/// Broadcasts `freefallStateChanged` to full `/api/events` and `stream=freefall` subscribers.
+/// Broadcasts `freefallStateChanged` to `stream=freefall` subscribers, the only ones who read it;
+/// with none, nothing is put together (while somebody talks a report comes several times a second).
 pub(super) async fn broadcast_state_changed(state: &AppState, client: Client) {
+    if !state.event_hub.freefall_watched() {
+        return;
+    }
     let app_connected = state.event_hub.has_renderer_client().await;
     let paths = state.paths.clone();
     let payload =
@@ -205,6 +215,8 @@ pub(super) async fn note_server_state_changed(state: &AppState, client: Client, 
 /// renderer remains connected, clears any active Freefall live state, stops any leftover brain, and
 /// notifies remote clients so stale "on" or confirmation cards disappear immediately.
 pub(crate) async fn on_renderer_disconnected(state: &AppState) {
+    // CDXC:Freefall 2026-12-23 WHY: the app's own socket also closes when it falls behind or gxserver sheds it, and is back a moment later. Stopping at once cut off the running task halfway though Ghostex had never closed.
+    tokio::time::sleep(RENDERER_BACK_WAIT).await;
     if state.event_hub.has_renderer_client().await {
         return;
     }
@@ -213,6 +225,22 @@ pub(crate) async fn on_renderer_disconnected(state: &AppState) {
         return;
     }
     let _ = tokio::task::spawn_blocking(brain::stop).await;
+    broadcast_state_changed(state, Client::native()).await;
+}
+
+/// Called when a desktop app connects: reads its Freefall state and tells the phones watching, so
+/// one that showed "Ghostex is closed" follows by itself.
+pub(crate) async fn on_renderer_connected(state: &AppState) {
+    if !state.event_hub.freefall_watched() {
+        return;
+    }
+    let _ = dispatch_to_desktop(
+        state,
+        FreefallCommandOp::Status.to_renderer_payload(),
+        STATUS_RENDERER_TIMEOUT_MS,
+        Client::native(),
+    )
+    .await;
     broadcast_state_changed(state, Client::native()).await;
 }
 
@@ -297,7 +325,7 @@ async fn dispatch_to_desktop(
         if message.contains("Unsupported renderer command") {
             return Err(failure(
                 "dependencyUnavailable",
-                "Ghostex on this computer is too old for remote Freefall commands; update it there once.",
+                "Update Ghostex on this computer to use Freefall from your phone.",
             ));
         }
         return Err(failure("freefallCommandFailed", message));
@@ -332,47 +360,29 @@ async fn dispatch_to_desktop(
 
 /// Checks whether `caller` may drive Freefall or answer safety confirmations.
 ///
-/// CDXC:Freefall 2026-12-21 WHY:
-/// A paired device restricted to Remote screen "View only" (whether stored as `view`, granted
-/// "Allow once — View only", downgraded live, or currently not holding the control lease) must
-/// not bypass that restriction by driving the computer through Freefall or approving Freefall's
-/// own safety prompts. The local desktop owner (`Principal::Owner`) and user-owned local CLI
-/// calls outside Ghostex sessions (`Principal::LocalAgent`) always retain control; a paired
-/// `Principal::Device` requires control (matching `remote_screen/endpoint.rs`).
-fn caller_may_control_freefall_with_lease(
-    paths: &crate::paths::GxserverPaths,
-    caller: &Principal,
-    active_lease_has_control: Option<bool>,
-) -> bool {
-    match caller {
-        Principal::Owner { .. } | Principal::LocalAgent => true,
-        Principal::Device { device_id } => crate::remote_screen::device_may_control_with_lease(
-            paths,
-            device_id,
-            active_lease_has_control,
-        ),
-        _ => false,
-    }
-}
-
+/// CDXC:Freefall 2026-12-21 WHY: Freefall operates this computer, so a paired device drives it, or
+/// answers its confirmations, only when it may use this computer's screen
+/// (`device_may_use_screen`); otherwise it would get around the screen's own Allow question. The
+/// desktop owner (`Principal::Owner`) and the user's own terminal (`Principal::LocalAgent`) always
+/// may.
 pub(super) fn caller_may_control_freefall(
     paths: &crate::paths::GxserverPaths,
     caller: &Principal,
 ) -> bool {
-    let active_lease = match caller {
+    match caller {
+        Principal::Owner { .. } | Principal::LocalAgent => true,
         Principal::Device { device_id } => {
-            crate::remote_screen::device_has_control_lease(device_id)
+            crate::remote_screen::device_may_use_screen(paths, device_id)
         }
-        _ => None,
-    };
-    caller_may_control_freefall_with_lease(paths, caller, active_lease)
+        _ => false,
+    }
 }
 
 /// Handles `POST /api/freefallCommand` from the owner's devices (desktop, web, paired phone, or
 /// user terminal outside Ghostex; agents, peers, extensions and guests are rejected earlier by
-/// `owner_only` in `server/security_gates.rs`). Paired devices restricted to Remote screen
-/// view-only may only call `status`, `stop`, and `turnOff`; all driving commands and confirmation
-/// answers require screen control and return `403 remoteScreenViewOnly` otherwise.
+/// `owner_only` in `server/security_gates.rs`). A paired device that may not use this
+/// computer's screen may only call `status`, `stop`, and `turnOff`; everything else answers
+/// `403 remoteScreenApprovalRequired`.
 pub(super) async fn handle_command(
     state: &AppState,
     caller: &Principal,
@@ -387,9 +397,18 @@ pub(super) async fn handle_command(
         .filter(|value| !value.is_empty())
         .unwrap_or("status");
 
-    // Enforce the view-only gate before inspecting parameters so restricted devices always get
-    // `403 remoteScreenViewOnly` on any driving action.
+    // Before the parameters are looked at, so a device that may not use the screen always gets the
+    // same answer.
     if !FreefallCommandOp::action_allowed_without_screen_control(action) {
+        // CDXC:Freefall 2026-12-23 WHY: driving Freefall from a phone is controlling this computer's screen, so Allow remote screen covers it too. Stop, Turn off and the state stay reachable.
+        if matches!(caller, Principal::Device { .. })
+            && !crate::remote_screen::remote_screen_enabled(&state.paths)
+        {
+            return Err(failure(
+                "remoteScreenOff",
+                "Turn on Allow remote screen on this computer to use Freefall from your phone.",
+            ));
+        }
         let paths = state.paths.clone();
         let caller_clone = caller.clone();
         let may_control =
@@ -398,8 +417,8 @@ pub(super) async fn handle_command(
                 .map_err(|error| failure("internalError", error.to_string()))?;
         if !may_control {
             return Err(failure(
-                "remoteScreenViewOnly",
-                "This device only has view-only access on this computer. Request control approval to drive Freefall or answer confirmations.",
+                "remoteScreenApprovalRequired",
+                "Open this computer's screen from this device once, and allow it there, to use Freefall.",
             ));
         }
     }
@@ -579,102 +598,40 @@ mod tests {
     }
 
     #[test]
-    fn freefall_control_gate_enforces_view_only_active_leases_and_ask_once() {
+    fn freefall_needs_a_device_that_may_use_the_screen() {
         let temp = tempfile::tempdir().expect("tempdir");
         let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
         std::fs::create_dir_all(&paths.app_config_dir).expect("config dir");
         std::fs::create_dir_all(&paths.app_state_dir).expect("state dir");
-
+        let device = |id: &str| Principal::Device {
+            device_id: id.to_string(),
+        };
         let owner = Principal::Owner {
             device_id: "desktop-1".to_string(),
-        };
-        let phone_view = Principal::Device {
-            device_id: "phone-view".to_string(),
-        };
-        let phone_ctrl = Principal::Device {
-            device_id: "phone-ctrl".to_string(),
-        };
-        let phone_new = Principal::Device {
-            device_id: "phone-new".to_string(),
         };
         let session = Principal::Session {
             project_id: "P1".to_string(),
             session_id: "S1".to_string(),
             role: crate::security::SessionRole::Agent,
         };
-
+        // A record written with an access level still reads.
         std::fs::write(
             paths.app_state_dir.join("remote-screen-approved.json"),
-            r#"[
-              {"deviceId":"phone-view","deviceName":"View","approvedAtMs":1,"accessLevel":"view"},
-              {"deviceId":"phone-ctrl","deviceName":"Ctrl","approvedAtMs":2,"accessLevel":"control"}
-            ]"#,
+            r#"[{"deviceId":"phone-ok","deviceName":"Phone","approvedAtMs":1,"accessLevel":"control"}]"#,
         )
         .expect("write approved");
 
-        assert!(caller_may_control_freefall_with_lease(&paths, &owner, None));
-        assert!(caller_may_control_freefall_with_lease(
-            &paths,
-            &Principal::LocalAgent,
-            None
-        ));
-        assert!(!caller_may_control_freefall_with_lease(
-            &paths, &session, None
-        ));
-
-        assert!(!caller_may_control_freefall_with_lease(
-            &paths,
-            &phone_view,
-            None
-        ));
-        assert!(!caller_may_control_freefall_with_lease(
-            &paths,
-            &phone_view,
-            Some(false)
-        ));
-        assert!(caller_may_control_freefall_with_lease(
-            &paths,
-            &phone_ctrl,
-            None
-        ));
-        assert!(caller_may_control_freefall_with_lease(
-            &paths,
-            &phone_ctrl,
-            Some(true)
-        ));
-        assert!(!caller_may_control_freefall_with_lease(
-            &paths,
-            &phone_ctrl,
-            Some(false)
-        ));
-
-        assert!(!caller_may_control_freefall_with_lease(
-            &paths,
-            &phone_new,
-            Some(false)
-        ));
-        assert!(caller_may_control_freefall_with_lease(
-            &paths,
-            &phone_new,
-            Some(true)
-        ));
-
-        assert!(!caller_may_control_freefall_with_lease(
-            &paths, &phone_new, None
-        ));
+        assert!(caller_may_control_freefall(&paths, &owner));
+        assert!(caller_may_control_freefall(&paths, &Principal::LocalAgent));
+        assert!(!caller_may_control_freefall(&paths, &session));
+        assert!(caller_may_control_freefall(&paths, &device("phone-ok")));
+        assert!(!caller_may_control_freefall(&paths, &device("phone-new")));
 
         std::fs::write(
             crate::shared_settings_file::shared_settings_path(&paths),
             r#"{"remoteScreenAskOnce":false}"#,
         )
         .expect("write settings");
-        assert!(!caller_may_control_freefall_with_lease(
-            &paths,
-            &phone_view,
-            None
-        ));
-        assert!(caller_may_control_freefall_with_lease(
-            &paths, &phone_new, None
-        ));
+        assert!(caller_may_control_freefall(&paths, &device("phone-new")));
     }
 }
