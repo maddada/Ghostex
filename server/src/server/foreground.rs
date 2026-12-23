@@ -945,6 +945,16 @@ pub async fn run_gxserver_foreground(
     let shutdown_tail_started = std::time::Instant::now();
     let mut shutdown_tail_steps: Vec<(&str, u128)> = Vec::new();
     let step_started = std::time::Instant::now();
+    // A phone's Voice panel made Ghostex Microphone the default input: it goes back now, or the
+    // computer would keep a silent microphone after gxserver stops (a call nobody hears). Costs
+    // nothing when no phone switched it; bounded so it cannot hold the exit.
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        tokio::task::spawn_blocking(crate::remote_screen::mic::input_route::give_back_for_shutdown),
+    )
+    .await;
+    shutdown_tail_steps.push(("remoteScreenInput", step_started.elapsed().as_millis()));
+    let step_started = std::time::Instant::now();
     agent_metadata_title_sync_task.abort();
     session_lifecycle_sweep_task.abort();
     session_git_status_refresh_task.abort();
