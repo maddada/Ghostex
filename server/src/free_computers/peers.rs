@@ -44,7 +44,7 @@ fn heard() -> MutexGuard<'static, BTreeMap<String, Heard>> {
 /// known at all, or left out of what an older approved pair may ask.
 fn is_older(error: &str) -> bool {
     error.contains(super::READ_ENDPOINT)
-        && (error.contains("can't use") || error.contains("not a gxserver"))
+        && (error.contains("can't use") || error.contains("No gxserver endpoint"))
         || error.contains("isn't available over a computer pair")
 }
 
@@ -61,9 +61,7 @@ async fn ask(state: Arc<AppState>, server_id: String, name: String) {
     )
     .await;
     let said = match answer {
-        Ok(Ok(answer)) if answer["reading"].is_object() => {
-            Said::Reading(answer["reading"].clone())
-        }
+        Ok(Ok(answer)) if answer["reading"].is_object() => Said::Reading(answer["reading"].clone()),
         Ok(Err(error)) if is_older(&error) => Said::OlderGhostex,
         _ => return,
     };
@@ -192,9 +190,7 @@ fn row(rules: &ComputerRules, row: Row<'_>) -> Value {
     let line = match (&seen, row.reachable) {
         (_, Err("agent access is off")) => "Agent access is off".to_string(),
         (_, Err(_)) => last_seen(),
-        (Seen::Reading { state, since, .. }, _) => {
-            view::status_line(*state, *since, rule, &work)
-        }
+        (Seen::Reading { state, since, .. }, _) => view::status_line(*state, *since, rule, &work),
         (Seen::OlderGhostex, _) => "Update Ghostex there to see if it's in use".to_string(),
         (Seen::Silent, _) => last_seen(),
     };

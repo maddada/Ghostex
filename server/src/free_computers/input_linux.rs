@@ -160,10 +160,7 @@ impl Watch {
             // it sends when opened), number u8.
             let mut events = [0u8; 8 * 64];
             while let Ok(read) = controller.file.read(&mut events) {
-                if events[..read]
-                    .chunks_exact(8)
-                    .any(|event| event[6] == 1)
-                {
+                if events[..read].chunks_exact(8).any(|event| event[6] == 1) {
                     self.controller_at = Some(now_ms());
                 }
                 if read < events.len() {
@@ -187,7 +184,7 @@ fn runtime_dir() -> PathBuf {
 }
 
 /// Windows' Linux: the input is Windows', which only the Ghostex app there can read
-/// (`app_report.rs`).
+/// (`mod.rs`).
 fn is_wsl() -> bool {
     std::fs::read_to_string("/proc/sys/kernel/osrelease")
         .is_ok_and(|release| release.to_ascii_lowercase().contains("microsoft"))
@@ -494,11 +491,7 @@ fn hyprland_fullscreen() -> bool {
                 .ok()?
                 .flatten()
                 .map(|entry| entry.path())
-                .max_by_key(|path| {
-                    path.metadata()
-                        .and_then(|meta| meta.modified())
-                        .ok()
-                })
+                .max_by_key(|path| path.metadata().and_then(|meta| meta.modified()).ok())
         });
     let Some(instance) = instance else {
         return false;
@@ -528,7 +521,10 @@ fn last_ssh_input() -> Option<i64> {
         .flatten()
         .filter_map(|entry| {
             let pid = entry.file_name();
-            pid.to_str()?.bytes().all(|b| b.is_ascii_digit()).then_some(())?;
+            pid.to_str()?
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+                .then_some(())?;
             // `sshd: user@pts/3`, or `sshd-session: user@pts/3`.
             let title = std::fs::read(entry.path().join("cmdline")).ok()?;
             let title = String::from_utf8_lossy(&title);

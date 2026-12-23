@@ -1,6 +1,6 @@
 //! Input, lock and in-use signs on Windows. Windows keeps the last input per login session, so a
 //! gxserver started inside the user's session reads it itself; one that runs outside it (or in
-//! WSL) hears it from the Ghostex app (app_report.rs).
+//! WSL) hears it from the Ghostex app (mod.rs).
 
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::StationsAndDesktops::{
@@ -24,9 +24,8 @@ impl Watch {
     pub(super) fn new() -> Self {
         let mut session = 0u32;
         // Session 0 is where services live; no input ever arrives there.
-        let own_session =
-            unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) } != 0
-                && session != 0;
+        let own_session = unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) } != 0
+            && session != 0;
         Self {
             since: now_ms(),
             own_session,

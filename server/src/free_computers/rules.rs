@@ -21,6 +21,14 @@ pub(crate) const DEFAULT_AWAY_AFTER_MINUTES: u64 = 15;
 /// 8 GB; the coordinator's own computer is only held to a number the user picked.
 pub(crate) const DEFAULT_KEEP_MEMORY_GB: u64 = 2;
 pub(crate) const DEFAULT_KEEP_STORAGE_GB: u64 = 10;
+/// The setup's keys that hold the rules. Only the user changes them.
+pub(crate) const SETUP_KEYS: [&str; 5] = [
+    "computerRules",
+    "unlistedComputers",
+    "awayAfterMinutes",
+    "keepFree",
+    "computers",
+];
 const GB: u64 = 1024 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,8 +95,14 @@ impl ComputerRules {
                     Some((id.clone(), (name, rule)))
                 })
                 .collect(),
-            unlisted: setup["unlistedComputers"].as_str().and_then(Rule::from_word),
-            older: if saved.is_none() { older.cloned() } else { None },
+            unlisted: setup["unlistedComputers"]
+                .as_str()
+                .and_then(Rule::from_word),
+            older: if saved.is_none() {
+                older.cloned()
+            } else {
+                None
+            },
             away_after_minutes: number(&setup["awayAfterMinutes"]),
             keep_memory_gb: number(&setup["keepFree"]["memoryGb"]),
             keep_storage_gb: number(&setup["keepFree"]["storageGb"]),
@@ -137,15 +151,25 @@ impl ComputerRules {
             .unwrap_or(if host { Rule::Always } else { Rule::WhenAway })
     }
 
-    /// Sets one computer's rule. `known` are the computers connected now (`id`, `name`): the ones
-    /// an older Ghostex's switches had off are written down as Never.
-    pub(crate) fn set(&mut self, server_id: &str, name: &str, rule: Rule, known: &[(String, String)]) {
-        if let Some(allowed) = self.older.take() {
-            for (id, name) in known {
-                if !allowed.contains(name) {
-                    self.by_id.insert(id.clone(), (name.clone(), Rule::Never));
-                }
-            }
+    /// Sets one computer's rule. `known` are the computers the page lists (`id`, `name`), whose
+    /// rules are written down as it shows them: the setup is shared, and what is a default on one
+    /// computer (its own is Always) would read differently on the next.
+    pub(crate) fn set(
+        &mut self,
+        server_id: &str,
+        name: &str,
+        rule: Rule,
+        known: &[(String, String)],
+        host_id: &str,
+    ) {
+        for (id, name) in known {
+            let shown = self.rule(id, name, id == host_id);
+            self.by_id
+                .entry(id.clone())
+                .or_insert_with(|| (name.clone(), shown));
+        }
+        // An older Ghostex had some computers off: the ones not connected now stay off.
+        if self.older.take().is_some() {
             self.unlisted = Some(Rule::Never);
         }
         self.by_id
@@ -316,10 +340,12 @@ pub(crate) fn refusal(
         NewWork::Light(_) if claim.light => return None,
         NewWork::Light(reason) => {
             let now = match (reason, seen) {
-                (REASON_IN_USE, Seen::Reading { since: Some(since), .. }) => format!(
-                    "has been in use since {}",
-                    super::view::clock(*since)
-                ),
+                (
+                    REASON_IN_USE,
+                    Seen::Reading {
+                        since: Some(since), ..
+                    },
+                ) => format!("has been in use since {}", super::view::clock(*since)),
                 (REASON_IN_USE, _) => "is in use".to_string(),
                 _ => "can't tell whether it is in use".to_string(),
             };

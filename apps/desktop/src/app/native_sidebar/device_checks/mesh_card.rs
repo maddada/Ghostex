@@ -323,6 +323,7 @@ impl GhostexGpuiApp {
         let (id, name) = (member.id.clone(), member.member.end.name.clone());
         let my_name = shown.me().map_or("", |m| m.member.end.name.as_str());
         let me = shown.me().is_some_and(|m| m.id == id);
+        let server = member.member.end.server_id.as_str();
         let on = member.access == Access::On;
         let may_change = shown.may_change();
         let line = if me {
@@ -392,16 +393,18 @@ impl GhostexGpuiApp {
                 cx,
             );
         }
-        row_frame().child(
-            row.child(name_and_status(&name, line, quiet_ink(), false))
-                .child(Self::agent_switch(on, locked))
-                .child(self.dots_menu(
-                    format!("member-{id}"),
-                    format!("More for {name}"),
-                    rows,
-                    cx,
-                )),
-        )
+        row_frame()
+            .child(
+                row.child(self.name_and_use(c, Some(server), &name, line, cx))
+                    .child(Self::agent_switch(on, locked))
+                    .child(self.dots_menu(
+                        format!("member-{id}"),
+                        format!("More for {name}"),
+                        rows,
+                        cx,
+                    )),
+            )
+            .children(self.readings(c, Some(server)))
     }
 
     /// The menu rows that need a saved connection: the screen and the connections.
@@ -587,18 +590,19 @@ impl GhostexGpuiApp {
                 ),
             };
             card = card.child(
-                row_frame().child(
-                    row_body(gpui::ElementId::Name(
-                        format!("saved-computer-{}", computer.id).into(),
-                    ))
-                    .child(name_and_status(
-                        &computer.name,
-                        line,
-                        quiet_ink(),
-                        block.is_some(),
-                    ))
-                    .child(right),
-                ),
+                row_frame()
+                    .child(
+                        row_body(gpui::ElementId::Name(
+                            format!("saved-computer-{}", computer.id).into(),
+                        ))
+                        .child(if block.is_some() {
+                            name_and_status(&computer.name, line, quiet_ink(), true)
+                        } else {
+                            self.name_and_use(c, server.as_deref(), &computer.name, line, cx)
+                        })
+                        .child(right),
+                    )
+                    .children(self.readings(c, server.as_deref())),
             );
         }
         // Computers to add or removed ones without a saved connection here.

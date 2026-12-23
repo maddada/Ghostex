@@ -1159,7 +1159,8 @@ pub(super) async fn route_sessions_http(
                 request_id,
                 &body_json,
                 |_, db, params, _| {
-                    crate::coordinators::handle_coordinator_setup_endpoint(&path, db, params)
+                    let own = caller.is_users_own_caller();
+                    crate::coordinators::handle_coordinator_setup_endpoint(&path, db, params, own)
                 },
             ).await
         }
@@ -1187,8 +1188,9 @@ pub(super) async fn route_sessions_http(
                 request_id,
                 &body_json,
                 |repository, db, params, _| {
+                    let own = caller.is_users_own_caller();
                     crate::coordinators::handle_coordinator_settings_endpoint(
-                        &path, db, repository, params,
+                        &path, db, repository, params, own,
                     )
                 },
             ).await

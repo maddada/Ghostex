@@ -88,6 +88,8 @@ pub(crate) struct Tracker {
     screen_off_at: Option<i64>,
     busy_at: Option<i64>,
     agent_input: VecDeque<AgentInput>,
+    /// The newest input that was an agent's. It stays theirs after its span is dropped above.
+    agent_at: Option<i64>,
 }
 
 impl Tracker {
@@ -143,11 +145,12 @@ impl Tracker {
         if let Some(at) = look.hardware_at {
             self.user_input(at, away_after_ms);
         }
-        match look.input {
-            Input::At(at) | Input::NoScreen(Some(at)) if !self.was_agent(at) => {
+        if let Input::At(at) | Input::NoScreen(Some(at)) = look.input {
+            if self.was_agent(at) {
+                self.agent_at = self.agent_at.max(Some(at));
+            } else if self.agent_at < Some(at) {
                 self.user_input(at, away_after_ms);
             }
-            _ => {}
         }
         if look.screen_off {
             let off_at = *self.screen_off_at.get_or_insert(now);
@@ -158,10 +161,7 @@ impl Tracker {
             return (Use::Away, Some(off_at));
         }
         if look.busy {
-            let since = self
-                .busy_at
-                .or(self.used_since)
-                .unwrap_or(now);
+            let since = self.busy_at.or(self.used_since).unwrap_or(now);
             self.busy_at = Some(since);
             self.used_since = Some(since);
             // The film or call counts as being here until it ends.
@@ -215,7 +215,9 @@ pub(crate) fn now_ms() -> i64 {
 /// "Real keyboards only" can't be the rule on Linux: m7-arch has no keyboard or mouse of its own, all of the user's input comes in through TwinDesk and Remote screen as virtual devices, so it would read as free all day. The desktop also never says which program made an input. The agent's own hook does say when a tool that clicks or types starts and ends, so input inside that span is left out. An agent driven outside Ghostex has no hook here and reads as the user, which errs on the side of "in use". macOS also tells hardware input apart, which always counts (input_macos.rs).
 pub(crate) fn note_agent_tool(params: &serde_json::Map<String, Value>) {
     let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
-    let event = text("eventName").to_ascii_lowercase().replace(['_', '-'], "");
+    let event = text("eventName")
+        .to_ascii_lowercase()
+        .replace(['_', '-'], "");
     let began = matches!(event.as_str(), "pretooluse" | "beforetool");
     let ended = matches!(
         event.as_str(),
@@ -248,12 +250,43 @@ pub(crate) fn note_agent_tool(params: &serde_json::Map<String, Value>) {
     }
 }
 
+/// The same from a Native agent's host, which has no hooks (acp/screen_input.rs): it reports only
+/// tools that drive the screen, with the time it saw them start and end.
+pub(crate) fn note_native_tool(
+    project_id: &str,
+    session_id: &str,
+    params: &serde_json::Map<String, Value>,
+) {
+    let tool = params
+        .get("toolUseId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let now = now_ms();
+    let at = params
+        .get("at")
+        .and_then(Value::as_i64)
+        .map_or(now, |at| at.clamp(now - 10_000, now));
+    let key = format!("{project_id}/{session_id}/{tool}");
+    if params.get("began").and_then(Value::as_bool) == Some(true) {
+        tracker().agent_began(&key, at);
+    } else {
+        tracker().agent_ended(&key, at);
+    }
+}
+
 /// Tools that move the pointer or press keys on this computer's own screen.
-fn drives_this_computer(tool: &str, input: Option<&Value>) -> bool {
+pub(crate) fn drives_this_computer(tool: &str, input: Option<&Value>) -> bool {
     let tool = tool.to_ascii_lowercase();
-    if ["cua-driver", "cua_driver", "computer-use", "computer_use", "spaceo", "peekaboo"]
-        .iter()
-        .any(|name| tool.contains(name))
+    if [
+        "cua-driver",
+        "cua_driver",
+        "computer-use",
+        "computer_use",
+        "spaceo",
+        "peekaboo",
+    ]
+    .iter()
+    .any(|name| tool.contains(name))
         || tool == "computer"
     {
         return true;
@@ -287,4 +320,3 @@ fn drives_this_computer(tool: &str, input: Option<&Value>) -> bool {
             )
         })
 }
-

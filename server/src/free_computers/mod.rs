@@ -60,7 +60,7 @@ use presence::{now_ms, Input, Look, Use};
 use rules::ComputerRules;
 
 pub(crate) use peers::list_computer_states;
-pub(crate) use presence::note_agent_tool;
+pub(crate) use presence::{drives_this_computer, note_agent_tool, note_native_tool};
 pub(crate) use slow::STARTED_FROM_COMPUTER_KEY;
 pub(crate) use start::{
     check_create, mark_started_from, refusal_for, relay_refusal, NOT_FREE_CODE, START_CHECK_PARAM,
@@ -98,6 +98,9 @@ fn own() -> MutexGuard<'static, Option<Own>> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
+
+/// This gxserver reads the input itself, so it takes no reports.
+static READS_INPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 struct AppReport {
     at: i64,
@@ -138,6 +141,10 @@ fn watch(state: &AppState, stopped: &std::sync::atomic::AtomicBool) {
         let full = looks % LOOKS_PER_READING == 0;
         looks = looks.wrapping_add(1);
         let input = watch.input();
+        READS_INPUT.store(
+            input != Input::Unknown,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let now = now_ms();
         let look = if full {
             let quiet = match input {
@@ -166,8 +173,7 @@ fn watch(state: &AppState, stopped: &std::sync::atomic::AtomicBool) {
                 .map_or(look, |report| report.look),
             _ => look,
         };
-        let (using, since) =
-            presence::tracker().look(look, now, rules.away_after_ms());
+        let (using, since) = presence::tracker().look(look, now, rules.away_after_ms());
         *own() = Some(Own {
             using,
             since,
@@ -239,6 +245,9 @@ pub(crate) fn report_endpoint_value(params: &Map<String, Value>) -> Value {
     let Some(idle) = params.get("idleMs").and_then(Value::as_u64) else {
         return json!({ "taken": false });
     };
+    if READS_INPUT.load(std::sync::atomic::Ordering::Relaxed) {
+        return json!({ "taken": false });
+    }
     let now = now_ms();
     let mut report = app_report();
     let watching_since = report

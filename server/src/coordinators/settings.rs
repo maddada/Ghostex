@@ -509,7 +509,9 @@ pub(super) fn apply_change(
             (None, _) if host => Rule::Always,
             (None, _) => Rule::WhenAway,
         };
-        setup.rules.set(&id, &name, rule, &known);
+        setup
+            .rules
+            .set(&id, &name, rule, &known, &repository.server_id);
         setup.computers = setup.rules.older_list(&known);
     }
     if let Some(minutes) = params.get("awayAfterMinutes") {
@@ -547,8 +549,20 @@ pub fn handle_coordinator_settings_endpoint(
     db: &Connection,
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
+    own: bool,
 ) -> Result<Value, DomainStateError> {
     if endpoint_path == "/api/setCoordinatorSettings" {
+        // CDXC:FreeComputers 2026-12-23 WHY: the rules say where agents may start work, so an agent that could change them would not be held by them.
+        if !own
+            && ["computer", "awayAfterMinutes", "keepFree"]
+                .iter()
+                .any(|key| params.contains_key(*key))
+        {
+            return Err(DomainStateError {
+                code: "forbidden",
+                message: "Only the user can change when agents may start work on a computer, in Settings > Coordinators > Where threads run (`ghostex settings open --tab coordinators`).".into(),
+            });
+        }
         apply_change(db, repository, params)?;
     }
     let mut view = read_view(db, repository)?;
