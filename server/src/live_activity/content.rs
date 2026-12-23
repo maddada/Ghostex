@@ -21,7 +21,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ghostex_gx_chat_core::screen_mask::mask_text;
+use ghostex_gx_chat_core::transcript::screen_mask::mask_chat_text;
 use serde_json::{json, Map, Value};
 
 /// Four rows plus "+N more"; the rows after them go in `moreAgents`.
@@ -780,7 +780,7 @@ fn compare(a: &Shown, b: &Shown) -> std::cmp::Ordering {
 /// `broadcast_mode` masks the private values in names and projects, once `tray::register_known_values` has registered
 /// this computer's.
 ///
-/// CDXC:ScreenshotMode 2026-12-23 WHY: The names are masked before they are cut to `MAX_NAME_CHARS`: a value that the cut splits, such as `alice@exam`, is no longer recognized as one and would reach the lock screen. Computer names stay, as everywhere in Broadcast mode.
+/// CDXC:ScreenshotMode 2026-12-23 WHY: The names are masked before they are cut to `MAX_NAME_CHARS`: a value that the cut splits, such as `alice@exam`, is no longer recognized as one and would reach the lock screen. They are read as the chat reads its text, because Markdown in a title can split a value too (`**Password:** abc123`). Computer names stay, as everywhere in Broadcast mode.
 pub(crate) fn render(
     candidates: &Candidates,
     target: &dyn Fn(&str) -> Option<String>,
@@ -791,7 +791,7 @@ pub(crate) fn render(
 ) -> Value {
     let named = |name: &str| {
         if broadcast_mode {
-            truncate(&mask_text(name))
+            truncate(&mask_chat_text(name))
         } else {
             truncate(name)
         }
