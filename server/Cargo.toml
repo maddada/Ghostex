@@ -48,7 +48,7 @@ tiny-skia = "0.12"
 ghostex-agent-sync = { path = "../packages/agent-sync" }
 # The live subscription to a Work workspace's team Convex project (crate::team_sync). rustls, not the
 # default vendored OpenSSL, so it reuses the TLS stack the server already ships.
-convex = { version = "0.10.4", default-features = false, features = ["rustls-tls-webpki-roots"] }
+convex = { version = "0.11.1", default-features = false, features = ["rustls-tls-webpki-roots"] }
 # The voice agent's provider sockets use the same WebSocket stack as the Ghostex client crates.
 # Axum 0.8.9 and Convex 0.10.4 still bring their own versions (0.29 and 0.28).
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
