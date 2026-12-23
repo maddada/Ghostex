@@ -381,6 +381,33 @@ fn a_page_before_the_harness_row_does_not_make_a_reply_of_the_words_either() {
     assert!(!shape(&items).join(" ").contains("RESULT"));
 }
 
+/// A prompt that opened a turn of its own keeps the call before it in the turn that made it.
+#[test]
+fn a_call_stays_in_its_own_turn_when_a_later_prompt_came_before_its_result() {
+    let rows = with_pages(
+        vec![
+            text("u1", "user", 0, "Go"),
+            call("c1", 1),
+            text("a1", "assistant", 2, "Started it."),
+            text("u2", "user", 60, "And this?"),
+            text("w1", "assistant", 62, "One note."),
+            result("c1", 66),
+            text(
+                "n1",
+                "user",
+                70,
+                "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command \"Build\" completed</summary>\n</task-notification>",
+            ),
+            text("a2", "assistant", 72, "Done."),
+        ],
+        Vec::new(),
+    );
+    let words = shape(&opened(rows, View::default())).join(" ");
+    let (call, prompt) = (words.find("c1+"), words.find("u2"));
+    assert!(call.is_some() && call < prompt, "{words}");
+    assert!(!words.contains("RESULT"), "{words}");
+}
+
 /// Grok names no call ids: its results join their calls in order, live and reopened.
 #[test]
 fn results_without_ids_join_their_calls_across_a_page() {

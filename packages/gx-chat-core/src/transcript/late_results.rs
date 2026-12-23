@@ -14,7 +14,9 @@ use std::sync::Arc;
 use crate::state::ChatRow;
 use crate::transcript::published_pages::is_published_page_row;
 use crate::transcript::tool_fold::{is_tool_only_message, tool_burst_step_for, ToolBurstStep};
-use crate::transcript::turns::{is_omp_wake_kind, is_settled_reply, is_subagent_report};
+use crate::transcript::turns::{
+    is_omp_wake_kind, is_settled_reply, is_subagent_report, mid_response_rows,
+};
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole};
 
 /// A result and the call it answers, with some row that is not a call or result between them.
@@ -112,7 +114,7 @@ pub(crate) fn late_results(rows: &[ChatRow]) -> Vec<LateResult> {
 /// Puts every late result right after its call, in the call's own row, which keeps its id, time and
 /// place; a row left with nothing goes.
 ///
-/// CDXC:SessionChat 2026-12-23 WHY: a harness row (a background task's end, a subagent's report) wakes the agent only when the row before it is a finished reply (`turns::wakes_settled_agent`). Words the agent wrote while a call ran are commentary, which the result after them says; taking that result away would read them as a reply the harness row woke the agent from. So there the call comes down to its result instead.
+/// CDXC:SessionChat 2026-12-23 WHY: a harness row (a background task's end, a subagent's report) wakes the agent only when the row before it is a finished reply (`turns::wakes_settled_agent`). Words the agent wrote while a call ran are commentary, which the result after them says; taking that result away would read them as a reply the harness row woke the agent from. So there the call comes down to its result instead, unless that would take it into the turn of a later prompt.
 pub(crate) fn join_late_results(rows: Vec<ChatRow>) -> Vec<ChatRow> {
     let late = late_results(&rows);
     if late.is_empty() {
@@ -122,7 +124,9 @@ pub(crate) fn join_late_results(rows: Vec<ChatRow>) -> Vec<ChatRow> {
     // What goes in after the block of a row, in the order it arrived.
     let mut added: HashMap<(usize, usize), Vec<ChatBlock>> = HashMap::new();
     for result in &late {
-        let (from, to) = if keeps_words_commentary(&rows, result.result_row) {
+        let (from, to) = if keeps_words_commentary(&rows, result.result_row)
+            && !another_prompt_between(&rows, result.call_row, result.result_row)
+        {
             (
                 (result.call_row, result.call_block),
                 (result.result_row, result.result_block),
@@ -237,6 +241,22 @@ fn keeps_words_commentary(rows: &[ChatRow], at: usize) -> bool {
                 || (row.role == ChatRole::User
                     && crate::transcript::noise::suppressed_turn_label(row).is_some())
         })
+}
+
+/// Whether a prompt that opened a turn of its own stands between the call and the result.
+fn another_prompt_between(rows: &[ChatRow], call: usize, result: usize) -> bool {
+    let prompts = || {
+        rows[call + 1..result].iter().filter(|row| {
+            row.role == ChatRole::User
+                && crate::transcript::noise::suppressed_turn_label(row).is_none()
+        })
+    };
+    if prompts().next().is_none() {
+        return false;
+    }
+    let mid_response = mid_response_rows(rows);
+    let apart = prompts().any(|row| !mid_response.contains(&row.id));
+    apart
 }
 
 /// The ids of the calls in `rows` that have no result there, which a later row may bring; empty for
