@@ -242,6 +242,7 @@ jobs:
           require_file .dependencies/code-server/release/lib/vscode/node_modules/node-pty/build/Release/pty.node
           grep -F promptEditorIpcReady .dependencies/code-server/release/out/node/routes/health.js >/dev/null
           .dependencies/code-server/release/lib/node .dependencies/code-server/release/out/node/entry.js --version >/dev/null
+          .dependencies/code-server/release/lib/vscode/node_modules/@vscode/ripgrep-universal/bin/linux-${{ inputs.arch }}/rg --version >/dev/null
       - name: Package the immutable component
         if: ${{ steps.probe.outputs.action == 'build' }}
         run: |

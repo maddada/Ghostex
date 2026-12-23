@@ -204,11 +204,17 @@ fn write_function_files(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Records which `package.json` the folder's `node_modules` was installed from. Not the earlier
-/// `.ghostex-package.json`: 14.0.0 could write that one after npm had installed an older manifest.
+/// Records which `package.json` the folder's `node_modules` was installed from.
 fn install_stamp_path(dir: &Path) -> PathBuf {
     dir.join("node_modules")
         .join(".ghostex-installed-package.json")
+}
+
+/// The stamp of Ghostex 14.0.0 and older, which could be written after npm had installed an older
+/// manifest. While it exists, one of those versions installed last (people can go back to one), so
+/// the stamp above says nothing about `node_modules`.
+fn earlier_install_stamp_path(dir: &Path) -> PathBuf {
+    dir.join("node_modules").join(".ghostex-package.json")
 }
 
 fn package_json() -> &'static str {
@@ -230,8 +236,18 @@ fn npm_command() -> Command {
 }
 
 pub(super) fn ensure_dependencies(dir: &Path) -> Result<(), String> {
-    if fs::read_to_string(install_stamp_path(dir)).ok().as_deref() == Some(package_json()) {
+    let stamp = install_stamp_path(dir);
+    let earlier_stamp = earlier_install_stamp_path(dir);
+    if !earlier_stamp.exists() && fs::read_to_string(&stamp).ok().as_deref() == Some(package_json())
+    {
         return Ok(());
+    }
+    // Both go before npm runs, the new one first: a failed install must not leave a trusted stamp.
+    for path in [&stamp, &earlier_stamp] {
+        if path.exists() {
+            fs::remove_file(path)
+                .map_err(|error| format!("Could not remove {}: {error}", path.display()))?;
+        }
     }
     // `slack-connect` installs without a deploy, so the folder may still hold the manifest of an
     // older Ghostex: npm must install from the one the stamp below records.
@@ -249,7 +265,7 @@ pub(super) fn ensure_dependencies(dir: &Path) -> Result<(), String> {
     if !status.success() {
         return Err("npm install failed; see the output above.".to_string());
     }
-    let _ = fs::write(install_stamp_path(dir), package_json());
+    let _ = fs::write(&stamp, package_json());
     Ok(())
 }
 
