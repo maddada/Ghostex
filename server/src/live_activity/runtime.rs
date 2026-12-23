@@ -434,7 +434,9 @@ type BoardRows = HashMap<String, Value>;
 
 /// This computer's rows as the phone's session list would hold them now, without what a coordinator's board adds, its
 /// launchers and its board rows, and whether Broadcast mode is on, in which case its private values are registered for
-/// the mask. The mode is read after the sessions, so that switching it on meanwhile lets no name out unmasked.
+/// the mask. The mode is read after the sessions, so that switching it on while they are read still masks their names,
+/// and once for all phones: switched on after that, for example while the push to one phone is on its way, it leaves the
+/// names in the pushes still to come in this pass unmasked.
 fn read_rows(
     shared: &Shared,
     now: i64,
