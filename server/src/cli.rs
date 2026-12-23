@@ -296,8 +296,8 @@ const ENDPOINT_CAPABILITIES: [&str; 27] = [
     // phone shows No project chats start in only for a computer that starts those chats there.
     "noProjectChatsFolder",
     // `answerSessionChatPrompt` takes `questionBind` on a question answer and applies it only to the
-    // card it names (CDXC:SessionChat 2026-12-07 in session_chat_send/question_binding.rs); an
-    // older computer ignores the field, so the phone sends a bound answer only here.
+    // card it names (CDXC:SessionChat in session_chat_send/question_binding.rs); an older computer
+    // ignores the field, so a phone should send a bound answer only where this is listed.
     "questionAnswerBinding",
 ];
 
