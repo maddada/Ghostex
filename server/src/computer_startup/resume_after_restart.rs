@@ -139,11 +139,12 @@ pub(crate) fn resume_sessions(state: Arc<AppState>, sessions: Vec<SessionToResum
                         // CDXC:Coordinators 2026-11-14 DECISION in coordinators/stopped_by_restart.rs
                         // (Q3235, Q3237): a thread this switch carries on compacts first when big.
                         if crate::coordinators::take_compact_after_resume(&session.key()) {
-                            let _ = crate::carry_on_compaction::send_like_coordinator(
+                            let _ = crate::carry_on_compaction::send_compaction(
                                 &state,
                                 &session.project_id,
                                 &session.session_id,
                                 "/compact",
+                                crate::chat_compactions::RESTART,
                             )
                             .await;
                         }

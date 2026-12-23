@@ -277,7 +277,15 @@ fn turn_ends() -> &'static Mutex<HashMap<(String, String), (DateTime<Utc>, bool)
 
 /// A Claude turn that ended on a failed call (`StopFailure`) wakes the recovery pass at once, and
 /// every Claude turn end is remembered for `last_try_answered`.
-pub(crate) fn observe_agent_hook(state: &AppState, endpoint: &str, params: &Map<String, Value>) {
+///
+/// CDXC:AgentProviders 2026-12-23 WHY:
+/// A Native host reports its last turn's `Stop` again when gxserver comes back or the host has news of its own. Counted at the time it arrived, that old end passed for the answer to a "." that was never sent, and the moved chat stayed silent. So the `Stop` of an idle chat is not counted, and that of a chat whose finished turn is known counts from when that turn ended; the end of a command such as `/model` is no answer either.
+pub(crate) fn observe_agent_hook(
+    state: &AppState,
+    endpoint: &str,
+    params: &Map<String, Value>,
+    result: &Value,
+) {
     if endpoint != "/api/ingestAgentHookEvent"
         || !matches!(
             params.get("agentName").and_then(Value::as_str),
@@ -301,13 +309,26 @@ pub(crate) fn observe_agent_hook(state: &AppState, endpoint: &str, params: &Map<
     ) else {
         return;
     };
-    if failed || finished {
-        if let Ok(mut ends) = turn_ends().lock() {
-            ends.insert(
-                (project.to_string(), session.to_string()),
-                (Utc::now(), finished),
-            );
-        }
+    let command =
+        params.get(crate::agents::command_turns::NO_MODEL_TURN_PARAM) == Some(&Value::Bool(true));
+    let ended_at = match result.get("previousActivity").and_then(Value::as_str) {
+        _ if failed => Some(Utc::now()),
+        _ if !finished || command => None,
+        // Nothing ran: the end of a turn the user has seen already.
+        Some("idle") => None,
+        // Known already, by this very end or by the agent's own status report.
+        Some("attention") => result
+            .pointer("/activity/lastChangedAt")
+            .and_then(Value::as_str)
+            .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| at.with_timezone(&Utc)),
+        _ => Some(Utc::now()),
+    };
+    if let (Some(ended_at), Ok(mut ends)) = (ended_at, turn_ends().lock()) {
+        ends.insert(
+            (project.to_string(), session.to_string()),
+            (ended_at, finished),
+        );
     }
     if failed {
         state.accounts.recovery.wake(project, session);
@@ -1340,6 +1361,45 @@ mod failure_notice_tests {
                 params,
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_turn_end_reported_again_is_not_an_answer() {
+        let session = Session::new();
+        let send = |event: &str| {
+            session.hook(json!({ "agentName": "claude", "eventName": event }));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        let answered = |since| last_try_answered(&session.project, &session.session, Some(since));
+        send("UserPromptSubmit");
+        send("Stop");
+        // The host says it again after gxserver came back: still the old turn.
+        let tried = Utc::now();
+        send("Stop");
+        assert!(!answered(tried));
+        // Nor once the user read that turn.
+        let _ = crate::server::dispatch_agent_http_blocking(
+            &session.state,
+            "/api/updateAgentActivity".to_string(),
+            "test-read".to_string(),
+            json!({ "projectId": session.project, "sessionId": session.session, "event": "acknowledge" })
+                .as_object()
+                .cloned()
+                .expect("params"),
+        );
+        assert_eq!(
+            session.stored()["runtimeSettings"]["agentActivity"]["activity"],
+            "idle"
+        );
+        send("Stop");
+        assert!(!answered(tried));
+        // A command's own end says nothing about the try either.
+        send("UserPromptSubmit");
+        session.hook(json!({ "agentName": "claude", "eventName": "Stop", "noModelTurn": true }));
+        assert!(!answered(tried));
+        send("UserPromptSubmit");
+        send("Stop");
+        assert!(answered(tried));
     }
 
     #[tokio::test]

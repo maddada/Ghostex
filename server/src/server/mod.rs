@@ -154,6 +154,7 @@ mod coordinator_remote_note;
 mod coordinator_remote_runtime;
 mod coordinator_work_menu;
 mod machine_settings;
+mod sent_agent_messages;
 mod title_agent_menu;
 pub(crate) use coordinator_remote_runtime::{
     deliver_remote_page_answers, remote_rpc, sync_moved_remote_thread_peer,

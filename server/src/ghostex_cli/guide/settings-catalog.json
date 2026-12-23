@@ -12509,8 +12509,8 @@
     },
     {
       "key": "claudeIdleCompaction",
-      "title": "Compact idle chats before the prompt cache expires",
-      "subtitle": "Claude Code compacts a long chat that has been idle for about 54 minutes, just before its 1-hour prompt cache expires, so your next message doesn't re-read the whole chat uncached. Runs only on a 1-hour cache. Auto Sleep waits for it before sleeping a qualifying Claude chat. In Claude Code's row. Applies to Claude sessions started or resumed after you change it.",
+      "title": "Compact idle Claude chats automatically",
+      "subtitle": "A long Claude chat that has sat idle for almost an hour is compacted automatically, just before it drops out of Claude's cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. It needs a 1-hour cache, and Auto Sleep waits for it. Native chats follow a change at once, Terminal-based ones when you start or reopen them.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12659,8 +12659,8 @@
     },
     {
       "key": "antigravityIdleCompaction",
-      "title": "Compact idle Antigravity chats",
-      "subtitle": "Ghostex compacts a long Antigravity chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above its Compact chats above. Auto Sleep waits for it. In Antigravity's row.",
+      "title": "Compact idle Antigravity chats automatically",
+      "subtitle": "A long Antigravity chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12711,8 +12711,8 @@
     },
     {
       "key": "opencodeIdleCompaction",
-      "title": "Compact idle OpenCode chats",
-      "subtitle": "Ghostex compacts a long OpenCode chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above its Compact chats above. Auto Sleep waits for it. In OpenCode's row.",
+      "title": "Compact idle OpenCode chats automatically",
+      "subtitle": "A long OpenCode chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12763,8 +12763,8 @@
     },
     {
       "key": "grokIdleCompaction",
-      "title": "Compact idle Grok Build chats",
-      "subtitle": "Ghostex compacts a long Grok Build chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above its Compact chats above. Auto Sleep waits for it. In Grok Build's row.",
+      "title": "Compact idle Grok Build chats automatically",
+      "subtitle": "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",

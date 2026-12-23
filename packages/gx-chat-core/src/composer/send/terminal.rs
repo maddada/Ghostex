@@ -33,6 +33,7 @@ pub fn handoff(
         interrupt: false,
         draft_unsaved: false,
         typed: None,
+        auto_compact: false,
         attaching: None,
         retry: None,
         slow: false,

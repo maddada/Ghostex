@@ -252,6 +252,7 @@ pub(crate) fn switch_session_agent(
         "accountSwitch",
         "accountRecovery",
         "accountRecoverySuppressed",
+        crate::accounts::carry_on::RUNTIME_KEY,
         "accountPolicyOverride",
         crate::accounts::hub::launch::RUNTIME_KEY,
     ] {

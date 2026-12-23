@@ -35,9 +35,17 @@ pub(in crate::app::native_chat) fn failure_copy(
             "Image not found",
             "The file was moved or deleted.".to_string(),
         ),
+        "unreachable" => (
+            "Couldn't load this image",
+            if failure.error.trim().is_empty() {
+                "Ghostex couldn't reach the computer it's on.".to_string()
+            } else {
+                failure.error.trim().to_string()
+            },
+        ),
         "tooLarge" => (
             "Can't preview this image",
-            "The file is empty or larger than 20 MB.".to_string(),
+            "The file is empty or larger than 32 MB.".to_string(),
         ),
         "notImage" => (
             "Can't open this image",
@@ -127,6 +135,9 @@ impl ImageViewerWindow {
      * for one that is there but unreadable), and it offers Copy path and, only when the file
      * exists, Open image and Show in Finder. Escape and a click outside still close the preview.
      * Supersedes the same day's centred card with the full path wrapping.
+     *
+     * CDXC:SessionChat 2026-12-23 WHY: Try again stands where reading the file again can help
+     * (`can_try_again`), so a picture that is back does not need the chat opened again.
      */
     pub(super) fn unavailable_card(
         &self,
@@ -184,6 +195,19 @@ impl ImageViewerWindow {
                 p,
                 cx,
                 |this, cx| this.chat.update(cx, |chat, cx| chat.copy_viewer_path(cx)),
+            ));
+        }
+        if failure.can_try_again() && !path.is_empty() {
+            actions = actions.child(self.card_button(
+                "chat-image-missing-try-again",
+                "Try again",
+                "titlebar/refresh.svg",
+                p,
+                cx,
+                |this, cx| {
+                    this.chat
+                        .update(cx, |chat, cx| chat.try_viewer_picture_again(cx))
+                },
             ));
         }
         if locatable {

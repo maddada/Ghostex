@@ -888,6 +888,23 @@ pub(super) fn announce_limit_gave_up(
     repo: &DomainRepository<'_>,
     session: &Value,
 ) {
+    announce_blocked_chat(
+        state,
+        repo,
+        session,
+        LIMIT_GAVE_UP_REASON,
+        crate::push::BlockedWhy::Usage,
+    );
+}
+
+/// The bell row and the phone push for a chat that is blocked for `reason`.
+pub(super) fn announce_blocked_chat(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    session: &Value,
+    reason: &str,
+    why: crate::push::BlockedWhy,
+) {
     let (Some(pid), Some(sid)) = (session["projectId"].as_str(), session["sessionId"].as_str())
     else {
         return;
@@ -911,7 +928,7 @@ pub(super) fn announce_limit_gave_up(
                 .unwrap_or("Session")
                 .to_string(),
             subtitle,
-            body: LIMIT_GAVE_UP_REASON.to_string(),
+            body: reason.to_string(),
             agent_name: notification_agent_icon(session),
             attention_event_id: None,
         },
@@ -925,7 +942,7 @@ pub(super) fn announce_limit_gave_up(
             repo,
             session,
             id,
-            crate::push::BlockedWhy::Usage,
+            why,
             crate::push::PushRoute::default(),
         );
     }

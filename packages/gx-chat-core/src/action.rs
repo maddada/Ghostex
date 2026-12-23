@@ -117,6 +117,8 @@ action_kinds! {
     DismissBoostHint => "dismissBoostHint",
     DismissNativeSwitchOffer => "dismissNativeSwitchOffer",
     SetCoordinatorQualityCollapsed => "setCoordinatorQualityCollapsed",
+    // A new chat's Coordinator switch, `{on}` (menus/draft_coordinator.rs).
+    SetDraftCoordinator => "setDraftCoordinator",
     SetGbotDeskOpen => "setGbotDeskOpen",
     SetCollabGuest => "setCollabGuest",
     ResolveCollabMessage => "resolveCollabMessage",
@@ -275,6 +277,8 @@ action_kinds! {
     RestartInMode => "restartInMode",
     // The Mode menu's "Claude in Chrome" switch (`menus/chrome_switch.rs`).
     SetClaudeChrome => "setClaudeChrome",
+    // An automatic compaction's row turns its setting off or on (`transcript/compaction.rs`).
+    SetAutomaticCompaction => "setAutomaticCompaction",
     // Restart now, under a restart-when-idle switch held by background tasks.
     RestartWaitingNow => "restartWaitingNow",
     ModelMenuView => "modelMenuView",

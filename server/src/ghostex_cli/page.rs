@@ -4,7 +4,9 @@ use crate::ghostex_cli::args::parse_args;
 use crate::ghostex_cli::rpc::{
     request_gxserver_rpc, resolve_gxserver_server_target, CliError, CliResult,
 };
-use crate::visual_pages::{page_id_of, RETIRE_VISUAL_PAGES_ENDPOINT};
+use crate::visual_pages::{
+    page_id_of, REPORT_VISUAL_PAGE_CARD_ENDPOINT, RETIRE_VISUAL_PAGES_ENDPOINT,
+};
 
 /// `ghostex page retire <page>... [--json]`: takes back Ghostex pages the agent published and
 /// replaced, with their open questions (CDXC:Coordinators 2026-11-16 DECISION in
@@ -12,6 +14,7 @@ use crate::visual_pages::{page_id_of, RETIRE_VISUAL_PAGES_ENDPOINT};
 pub fn page_command(args: &[String]) -> CliResult<()> {
     match args.first().map(String::as_str) {
         Some("retire") => retire_command(&args[1..]),
+        Some("card") => card_command(&args[1..]),
         None | Some("help") => {
             println!("{}", crate::ghostex_cli::usage::command_usage("page"));
             Ok(())
@@ -21,6 +24,49 @@ pub fn page_command(args: &[String]) -> CliResult<()> {
             crate::ghostex_cli::usage::command_usage("page")
         ))),
     }
+}
+
+const CARD_USAGE: &str = "page card needs a page, a card and how it goes: ghostex page card <page> <Q12> working|finished|left [--thread <session ref>] [--link <url>] [--text \"<short>\"] [--json]";
+
+/// `ghostex page card <page> <tag> working|finished|left`: how the work of one card the reader sent
+/// on its own goes, shown on the card (server/src/visual_pages/cards.rs).
+fn card_command(args: &[String]) -> CliResult<()> {
+    let parsed = parse_args(args);
+    let [page, card, state] = parsed.rest.as_slice() else {
+        return Err(CliError::Other(CARD_USAGE.to_string()));
+    };
+    let mut params = json!({"page": page, "card": card, "state": state});
+    for key in ["thread", "link", "text"] {
+        if let Some(value) = parsed.flags.string_value(key) {
+            params[key] = json!(value);
+        }
+    }
+    let target = resolve_gxserver_server_target(&parsed.flags, &params)?;
+    let result = request_gxserver_rpc(
+        &target,
+        REPORT_VISUAL_PAGE_CARD_ENDPOINT,
+        &params,
+        &parsed.flags,
+    )?;
+    if parsed.flags.truthy("json") {
+        println!("{result}");
+    } else {
+        println!("{card} now shows as {state} on the page.");
+    }
+    Ok(())
+}
+
+/// The page id and card a `start-thread --card <page>#<Q12>` names.
+pub(crate) fn card_ref(raw: &str) -> CliResult<(String, String)> {
+    raw.rsplit_once('#')
+        .and_then(|(page, card)| Some((page_id_of(page)?, card.trim().to_string())))
+        .filter(|(_, card)| !card.is_empty())
+        .ok_or_else(|| {
+            CliError::Other(
+                "--card names a page and one of its cards: --card <page id>#<Q12> (both are in the <ghostex-page-card> message). No thread was started."
+                    .to_string(),
+            )
+        })
 }
 
 pub(crate) fn looks_like_page_ref(raw: &str) -> bool {
