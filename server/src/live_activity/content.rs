@@ -20,6 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ghostex_gx_chat_core::screen_mask::mask_text;
 use serde_json::{json, Map, Value};
 
 /// Four rows plus "+N more"; the rows after them go in `moreAgents`.
@@ -95,7 +96,8 @@ impl BoardStatus {
     }
 }
 
-/// A row before it knows which phone it is for: both names, so each phone's switch picks one.
+/// A row before it knows which phone it is for: both names, so each phone's switch picks one. The names and the project
+/// are whole here, also in a remembered finish: `render` masks them in Broadcast mode and only then cuts them.
 #[derive(Clone, Debug)]
 pub(crate) struct Shown {
     /// The computer the session runs on (its server id) and its name.
@@ -523,21 +525,17 @@ fn shown_of(
         text(row, "agentIcon"),
         first_non_empty(&[text(row, "agentName"), text(row, "agent")]),
     );
+    let session_name = first_non_empty(&[text(row, "displayTitle"), text(row, "title")]);
+    let project = first_non_empty(&[text(row, "projectName"), text(row, "groupTitle")]);
     Some(Shown {
         server_id: String::new(),
         computer: String::new(),
         session_id: session_id.to_string(),
-        agent_name: truncate(agent_name),
-        session_name: truncate(first_non_empty(&[
-            text(row, "displayTitle"),
-            text(row, "title"),
-        ])),
+        agent_name: agent_name.to_string(),
+        session_name: session_name.to_string(),
         agent_icon: art.to_string(),
         agent_tint: art_tint(art),
-        project: truncate(first_non_empty(&[
-            text(row, "projectName"),
-            text(row, "groupTitle"),
-        ])),
+        project: project.to_string(),
         state,
         started_at_ms: started,
         finished_at_ms: finished,
@@ -776,13 +774,26 @@ fn compare(a: &Shown, b: &Shown) -> std::cmp::Ordering {
 /// it, and a computer the phone does not know gets '' (a tap then opens the app). `show_session_names` is the
 /// phone's switch. A row names its computer (`computer`) when the banner shows more than one; the app's own
 /// builder has no such field yet, and an app that does not read it draws the row as before.
+///
+/// `broadcast_mode` masks the private values in names and projects, once `tray::register_known_values` has registered
+/// this computer's.
+///
+/// CDXC:ScreenshotMode 2026-12-23 WHY: The names are masked before they are cut to `MAX_NAME_CHARS`: a value that the cut splits, such as `alice@exam`, is no longer recognized as one and would reach the lock screen. Computer names stay, as everywhere in Broadcast mode.
 pub(crate) fn render(
     candidates: &Candidates,
     target: &dyn Fn(&str) -> Option<String>,
     show_session_names: bool,
     hide_project_names: bool,
+    broadcast_mode: bool,
     now: i64,
 ) -> Value {
+    let named = |name: &str| {
+        if broadcast_mode {
+            truncate(&mask_text(name))
+        } else {
+            truncate(name)
+        }
+    };
     let mut shown: Vec<&Shown> = candidates
         .list
         .iter()
@@ -804,15 +815,15 @@ pub(crate) fn render(
             "target".into(),
             json!({ "machineId": machine_id, "sessionId": shown.session_id }),
         );
-        row.insert("agentName".into(), json!(leading));
+        row.insert("agentName".into(), json!(named(leading)));
         row.insert("agentIcon".into(), json!(shown.agent_icon));
         row.insert("agentTint".into(), json!(shown.agent_tint));
         row.insert(
             "project".into(),
             json!(if hide_project_names {
-                ""
+                String::new()
             } else {
-                &shown.project
+                named(&shown.project)
             }),
         );
         if several {

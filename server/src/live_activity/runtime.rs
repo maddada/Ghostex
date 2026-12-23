@@ -432,8 +432,12 @@ fn registered_phones(shared: &Shared) -> Option<Vec<LiveActivityPhone>> {
 type BoardRows = HashMap<String, Value>;
 
 /// This computer's rows as the phone's session list would hold them now, without what a coordinator's board adds, its
-/// launchers and its board rows.
-fn read_rows(shared: &Shared, now: i64) -> Result<(Vec<Value>, Vec<Value>, BoardRows), String> {
+/// launchers and its board rows, and whether Broadcast mode is on, in which case its private values are registered for
+/// the mask. The mode is read after the sessions, so that switching it on meanwhile lets no name out unmasked.
+fn read_rows(
+    shared: &Shared,
+    now: i64,
+) -> Result<(Vec<Value>, Vec<Value>, BoardRows, bool), String> {
     let db = open_gxserver_database(&shared.paths).map_err(|error| error.to_string())?;
     let repository = DomainRepository::new(&db, shared.server_id.as_str());
     let sessions = repository
@@ -443,7 +447,11 @@ fn read_rows(shared: &Shared, now: i64) -> Result<(Vec<Value>, Vec<Value>, Board
         .with_project_metadata(|projects| rows_of(projects, &sessions, now))
         .map_err(|error| error.message)?;
     let board_rows = board_rows_of(&db, &repository, &sessions, &rows);
-    Ok((rows, launchers, board_rows))
+    let broadcast_mode = crate::session_chat_notice::screenshot_mode_on_at(&shared.paths);
+    if broadcast_mode {
+        crate::tray::register_known_values(&shared.paths, &db);
+    }
+    Ok((rows, launchers, board_rows, broadcast_mode))
 }
 
 /// The `rows` of coordinators with what their boards add to them, as the phone's session list has it.
@@ -792,7 +800,7 @@ fn pass(
         return None;
     }
     let now = shared.clock.now_ms();
-    let (rows, launchers, board_rows) = match read_rows(shared, now) {
+    let (rows, launchers, board_rows, broadcast_mode) = match read_rows(shared, now) {
         Ok(read) => read,
         Err(error) => {
             shared.log(
@@ -832,7 +840,7 @@ fn pass(
     let mut due = |at: i64| next_due = Some(next_due.map_or(at, |current: i64| current.min(at)));
     for phone in phones {
         let state = states.entry(phone.machine_id.clone()).or_default();
-        if let Some(at) = phone_pass(shared, &phone, state, &candidates, now) {
+        if let Some(at) = phone_pass(shared, &phone, state, &candidates, broadcast_mode, now) {
             due(at);
         }
     }
@@ -854,6 +862,7 @@ fn phone_pass(
     phone: &LiveActivityPhone,
     state: &mut PhoneState,
     candidates: &Candidates,
+    broadcast_mode: bool,
     now: i64,
 ) -> Option<i64> {
     let timings = shared.timings;
@@ -863,14 +872,23 @@ fn phone_pass(
         .any(|stint| !state.known_stints.contains(stint));
     state.known_stints = candidates.working_stints.clone();
     let target = |server_id: &str| phone.machine_id_for(server_id, &shared.server_id);
-    let content = render(
-        candidates,
-        &target,
-        phone.session_names,
-        phone.hide_project_names,
-        now,
-    );
-    let shape = shape_of(&content);
+    let content_with = |broadcast_mode: bool| {
+        render(
+            candidates,
+            &target,
+            phone.session_names,
+            phone.hide_project_names,
+            broadcast_mode,
+            now,
+        )
+    };
+    let content = content_with(broadcast_mode);
+    // CDXC:ScreenshotMode 2026-12-23 WHY: Compared is the content as it would be without Broadcast mode. Compared masked, switching the mode would send every phone an urgent push of its own; the banner follows with the next one.
+    let shape = if broadcast_mode {
+        shape_of(&content_with(false))
+    } else {
+        shape_of(&content)
+    };
     let active = candidates.active();
 
     let Some(token) = phone.activity_token.as_deref() else {

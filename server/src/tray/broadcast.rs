@@ -21,13 +21,14 @@ pub(super) fn masked(text: &str) -> String {
 /// (emails, keys, addresses): this computer's home folder and user name, the saved computers' SSH
 /// hosts, users and Easy Connect addresses, and the saved accounts' emails and personal names, as
 /// the desktop app does (apps/desktop/src/app/broadcast_known_values.rs). Called each time the
-/// menu's sessions are read again; the registry ignores an unchanged list.
+/// menu's sessions are read again, and each time a phone's Live Activity is built, which also
+/// happens without the menu (live_activity/runtime.rs); the registry ignores an unchanged list.
 ///
 /// CDXC:ScreenshotMode 2026-12-19 WHY: the tray first registered only the home folder and user
 /// name, once, so a saved computer's host or an account name in a session title stayed readable in
 /// the menu (tenth review). A computer's display name is never registered (OrcDev: "computer names
 /// stay").
-pub(super) fn register_known_values(
+pub(crate) fn register_known_values(
     paths: &crate::paths::GxserverPaths,
     db: &rusqlite::Connection,
 ) {
