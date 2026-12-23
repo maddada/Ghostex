@@ -60,6 +60,21 @@ pub(crate) fn error(message: impl Into<String>) -> DomainStateError {
     }
 }
 
+/// A failed request: the error to report and, when the service answered with one, its HTTP status.
+pub(crate) struct RequestFailure {
+    pub(crate) error: DomainStateError,
+    pub(crate) status: Option<u16>,
+}
+
+impl From<DomainStateError> for RequestFailure {
+    fn from(error: DomainStateError) -> Self {
+        Self {
+            error,
+            status: None,
+        }
+    }
+}
+
 pub(crate) fn safe_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 200
@@ -122,6 +137,17 @@ impl Client {
         path: &str,
         body: Option<Value>,
     ) -> Result<Value, DomainStateError> {
+        self.try_request(method, path, body)
+            .map_err(|failure| failure.error)
+    }
+
+    /// [`Self::request`] for a caller that needs the HTTP status of a refusal.
+    pub(crate) fn try_request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, RequestFailure> {
         let request = ureq::http::Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.url))
@@ -140,7 +166,7 @@ impl Client {
             return Ok(Value::Null);
         }
         crate::http_agent::read_json(response)
-            .map_err(|_| error("OpenCode returned an invalid response."))
+            .map_err(|_| error("OpenCode returned an invalid response.").into())
     }
 
     /// Sends a request built with a method chosen at run time; `long` lifts the time limit to an hour.
@@ -148,7 +174,7 @@ impl Client {
         &self,
         request: Result<ureq::http::Request<impl ureq::AsSendBody>, ureq::http::Error>,
         long: bool,
-    ) -> Result<ureq::http::Response<ureq::Body>, DomainStateError> {
+    ) -> Result<ureq::http::Response<ureq::Body>, RequestFailure> {
         let request = request.map_err(|_| error("Invalid OpenCode request."))?;
         let mut config = self.agent.configure_request(request);
         if long {
@@ -157,10 +183,11 @@ impl Client {
         self.agent
             .run(config.build())
             .map_err(|failure| match failure {
-                ureq::Error::StatusCode(status) => {
-                    error(format!("OpenCode rejected the request (HTTP {status})."))
-                }
-                _ => error("Could not reach the OpenCode service."),
+                ureq::Error::StatusCode(status) => RequestFailure {
+                    error: error(format!("OpenCode rejected the request (HTTP {status}).")),
+                    status: Some(status),
+                },
+                _ => error("Could not reach the OpenCode service.").into(),
             })
     }
 
@@ -173,15 +200,13 @@ impl Client {
         path: &str,
         directory: &str,
     ) -> Result<Value, DomainStateError> {
-        let response = self.run(
-            ureq::http::Request::builder()
-                .method(method)
-                .uri(format!("{}{path}", self.url))
-                .header("Authorization", &self.authorization)
-                .header("x-opencode-directory", directory)
-                .body(()),
-            false,
-        )?;
+        let request = ureq::http::Request::builder()
+            .method(method)
+            .uri(format!("{}{path}", self.url))
+            .header("Authorization", &self.authorization)
+            .header("x-opencode-directory", directory)
+            .body(());
+        let response = self.run(request, false).map_err(|failure| failure.error)?;
         if response.status() == 204 {
             return Ok(Value::Null);
         }
