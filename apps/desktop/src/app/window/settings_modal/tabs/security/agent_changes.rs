@@ -100,22 +100,20 @@ impl SecurityTab {
             } else {
                 format!("Show {} more", list.len() - FIRST_SHOWN)
             };
-            rows.push(
-                settings_button(
-                    p,
-                    "agent-changes-more",
-                    label,
-                    None,
-                    ButtonVariant::Outline,
-                    false,
-                    None,
-                    |page: &mut Self, _window, cx| {
-                        page.changes.all_shown = !page.changes.all_shown;
-                        cx.notify();
-                    },
-                    cx,
-                ),
-            );
+            rows.push(settings_button(
+                p,
+                "agent-changes-more",
+                label,
+                None,
+                ButtonVariant::Outline,
+                false,
+                None,
+                |page: &mut Self, _window, cx| {
+                    page.changes.all_shown = !page.changes.all_shown;
+                    cx.notify();
+                },
+                cx,
+            ));
         }
         settings_section(
             p,

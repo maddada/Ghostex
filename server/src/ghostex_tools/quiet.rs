@@ -102,7 +102,12 @@ const COMMANDS: &[Entry] = &[
     (&["features"], JSON, 0, &[]),
     (&["phones"], JSON, 0, &[]),
     (&["spaces"], JSON, 0, &[]),
-    (&["open-page"], &[("json", false), ("session", true)], 1, &[]),
+    (
+        &["open-page"],
+        &[("json", false), ("session", true)],
+        1,
+        &[],
+    ),
     (&["coordinator", "setup", "show"], JSON, 0, &[]),
     (
         &["image", "peek"],

@@ -30,7 +30,7 @@ USAGE
   ghostex coordinator start-thread --title <title> (--task <text> | --body-file <path|->)
                               [--work <large|focused|simple>] [--revision <version> --rule <number|default>]
                               [--agent <agent-id> [--allow-hidden]] [--model <m>] [--effort <e>]
-                              [--account <number|email|hub> [--user-named] | --max-weekly <percent|off>]
+                              [--account <number|email|hub> [--user-named]]
                               [--worktree [--base-branch <branch>]]
                               [--project-id <id> | --path <folder>] [--computer <name|auto>]
                               [--light] [--read-only] [--chrome] [--page "<page title>" [--page-ask "<the user's words>"]]
@@ -133,7 +133,6 @@ USAGE
   ghostex coordinator setup explain [--json] [--browser]
   ghostex coordinator setup threads <large|focused|simple> [--agent <a>] [--model <m>] [--effort <e>]
   ghostex coordinator setup low-usage <switch|ask|wait> [--agent <a>]
-  ghostex coordinator setup weekly-cap [<percent> | off] [--json]
 
 WHAT A COORDINATOR IS
   A coordinator is an agent session with a standing role: it
@@ -304,13 +303,8 @@ THREADS
   its 5h and weekly windows decides, then the weekly one. That is when the
   user's Account for new sessions rule (Settings > Accounts) is Auto, Most
   limit remaining or unset; with Most used, Soonest reset or Same as last
-  session, the thread starts on the account that rule picks, and when that one
-  is at or over the cap, on the next one in the rule's own order under it (Same
-  as last session: the most room). Usage is read fresh
-  (a reading older than two minutes is read again). An account at or over the
-  weekly cap is skipped: --max-weekly <percent> for this thread, else the
-  user's cap (setup weekly-cap); --max-weekly off ignores it. When every account
-  with a reading is at or over the cap, start-thread refuses and starts nothing.
+  session, the thread starts on the account that rule picks. Usage is read
+  fresh (a reading older than two minutes is read again).
   The receipt's "account" says which account it picked and why, and "rule" the
   user's rule it followed. Ghostex's own
   rule decides instead when the user pinned an account for new sessions in
@@ -693,7 +687,7 @@ SETUP
   The setup every coordinator shares lives in Settings > Coordinators:
   the agent, model and effort for large,
   focused and simple work, what happens when usage runs low (switch agent,
-  ask, or wait for the reset), the weekly cap and the computers threads may
+  ask, or wait for the reset) and the computers threads may
   run on. A coordinator that should differ (say "use Codex for this
   project") keeps that as a memory note once the user says so. There is no
   setup interview: a new coordinator starts its first reply with the one
@@ -708,9 +702,6 @@ SETUP
   ("use Codex for simple work this week"). They change what the user spends,
   so the user gets one card to approve first. ghostex changes lists each
   change with Undo.
-  setup weekly-cap prints the user's weekly cap for thread accounts, or sets it
-  (a percent from 1 to 100, or off), for when the user states one in words:
-  start-thread never picks an account at or over it.
   setup page, save, copy and suggest are gone and say where the setup went.
 
 COORDINATOR PLAYBOOK

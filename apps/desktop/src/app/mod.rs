@@ -12,6 +12,7 @@
 // edit is the `pub(crate) ` prefix each moved method needs to stay callable
 // from its siblings.
 pub(crate) mod actions;
+pub(crate) mod agent_pages;
 #[cfg(not(ghostex_web))]
 pub(crate) mod broadcast_auto;
 pub(crate) mod broadcast_cover;
@@ -34,7 +35,6 @@ pub(crate) mod remote_browser;
 pub(crate) mod remote_screen_state;
 pub(crate) mod screenshot_mode;
 pub(crate) mod shell_hotkeys;
-pub(crate) mod agent_pages;
 pub(crate) mod switch_requests;
 pub(crate) mod window;
 pub(crate) mod window_activation;

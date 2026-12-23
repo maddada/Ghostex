@@ -202,7 +202,10 @@ fn find_agent<'a>(agents: &'a [Value], name: &str) -> Result<&'a Value> {
                 .any(|key| key_of(agent[*key].as_str().unwrap_or_default()) == wanted)
         })
         .ok_or_else(|| {
-            let names: Vec<&str> = agents.iter().filter_map(|a| a["agentId"].as_str()).collect();
+            let names: Vec<&str> = agents
+                .iter()
+                .filter_map(|a| a["agentId"].as_str())
+                .collect();
             bad(format!(
                 "No agent \"{name}\" is turned on here. Use one of: {}.",
                 names.join(", ")
@@ -544,14 +547,18 @@ async fn space(state: &Arc<AppState>, params: &Map<String, Value>) -> Result<Pla
                             "No project \"{project_id}\" here. `ghostex projects` lists their ids."
                         ))
                     })?;
-                let groups = crate::sidebar_project_collections::read_sidebar_project_collections(&db)?;
-                let grouped = groups["collections"].as_object().into_iter().flatten().any(
-                    |(_, group)| {
-                        group["projectIds"]
-                            .as_array()
-                            .is_some_and(|ids| ids.iter().any(|id| *id == project_id))
-                    },
-                );
+                let groups =
+                    crate::sidebar_project_collections::read_sidebar_project_collections(&db)?;
+                let grouped =
+                    groups["collections"]
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .any(|(_, group)| {
+                            group["projectIds"]
+                                .as_array()
+                                .is_some_and(|ids| ids.iter().any(|id| *id == project_id))
+                        });
                 if grouped {
                     return Err(bad("That project is in a group, and a group moves as one. The user can move it in the sidebar."));
                 }
@@ -590,9 +597,8 @@ async fn space(state: &Arc<AppState>, params: &Map<String, Value>) -> Result<Pla
 }
 
 fn computer_name(params: &Map<String, Value>) -> Plan {
-    let name = ghostex_gx_core::computer_short_names::clean_computer_short_name(text(
-        params, "name",
-    ));
+    let name =
+        ghostex_gx_core::computer_short_names::clean_computer_short_name(text(params, "name"));
     let words = if name.is_empty() {
         "Went back to this computer's own short name".to_string()
     } else {

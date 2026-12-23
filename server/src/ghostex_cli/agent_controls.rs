@@ -72,7 +72,8 @@ fn when(ms: &Value) -> String {
         .unwrap_or_default()
 }
 
-const DAY_WORDS: &str = "today, yesterday, a number of days or weeks (30d, 4w) or a date (2026-12-01)";
+const DAY_WORDS: &str =
+    "today, yesterday, a number of days or weeks (30d, 4w) or a date (2026-12-01)";
 
 fn day_flag(flags: &Flags, key: &str) -> CliResult<Option<i64>> {
     let Some(word) = flags.string_value(key) else {
@@ -381,7 +382,9 @@ pub(super) fn computers(verb: &str, args: &[String]) -> CliResult<()> {
             } else if verb == "wake" {
                 println!("Sent {computer} a wake-up. It can take a minute, and it works only on the same network with waking over the network turned on there. `ghostex computers` shows when it is back.");
             } else {
-                println!("Connecting to {computer} again. `ghostex computers` shows when it is back.");
+                println!(
+                    "Connecting to {computer} again. `ghostex computers` shows when it is back."
+                );
             }
             Ok(())
         }
@@ -432,7 +435,11 @@ fn project_id(name: &str, flags: &Flags) -> CliResult<String> {
             "Several projects are called \"{name}\". Use an id: {}.",
             several
                 .iter()
-                .map(|project| format!("{} ({})", text(project, "projectId"), text(project, "path")))
+                .map(|project| format!(
+                    "{} ({})",
+                    text(project, "projectId"),
+                    text(project, "path")
+                ))
                 .collect::<Vec<_>>()
                 .join(", ")
         ))),
@@ -444,14 +451,21 @@ pub(super) fn projects(verb: &str, args: &[String]) -> CliResult<()> {
     let ParsedArgs { flags, rest, .. } = parse_args(args);
     let on = verb == "reopen";
     if let Some(before) = day_flag(&flags, "unusedFor")?.filter(|_| !on && rest.is_empty()) {
-        let answer = ask(json!({ "op": "unusedProjects", "beforeMs": before }), &flags)?;
+        let answer = ask(
+            json!({ "op": "unusedProjects", "beforeMs": before }),
+            &flags,
+        )?;
         let rows = answer["projects"].as_array().cloned().unwrap_or_default();
         let dry_run = flags.truthy("dryRun");
         if rows.is_empty() {
             println!("Every project was used since then, is pinned or has a chat running.");
         }
         for row in &rows {
-            let line = format!("{} (last used {})", text(row, "name"), when(&row["lastUsedMs"]));
+            let line = format!(
+                "{} (last used {})",
+                text(row, "name"),
+                when(&row["lastUsedMs"])
+            );
             if dry_run {
                 println!("Would close {line}");
                 continue;
@@ -498,7 +512,8 @@ pub(super) fn agents(verb: &str, args: &[String]) -> CliResult<()> {
             &flags,
         );
     }
-    let mut body = json!({ "control": "agentDefault", "agent": name, "reset": flags.truthy("reset") });
+    let mut body =
+        json!({ "control": "agentDefault", "agent": name, "reset": flags.truthy("reset") });
     for key in ["model", "effort"] {
         if let Some(value) = flags.string_value(key) {
             body[key] = json!(value);

@@ -71,7 +71,9 @@ fn card_addresses() -> Vec<String> {
     use std::os::windows::process::CommandExt;
     let mut command = std::process::Command::new("getmac");
     // CREATE_NO_WINDOW
-    command.args(["/fo", "csv", "/nh"]).creation_flags(0x0800_0000);
+    command
+        .args(["/fo", "csv", "/nh"])
+        .creation_flags(0x0800_0000);
     let Ok(output) = command.output() else {
         return Vec::new();
     };

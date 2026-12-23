@@ -1,6 +1,6 @@
 //! `ghostex coordinator setup`: the setup every coordinator shares, kept by gxserver
 //! (coordinators/settings.rs) and changed by the user in Settings > Coordinators. `show` prints it,
-//! `weekly-cap` sets the weekly cap when the user states one in words, `welcome` prints a new
+//! `threads` and `low-usage` change it when the user asks (agent_controls.rs), `welcome` prints a new
 //! coordinator's first reply line, and `explain` shows the How coordinators work page Ghostex
 //! ships.
 //!
@@ -31,10 +31,13 @@ pub(super) fn setup(args: &[String]) -> CliResult<()> {
         "explain" => explain(rest),
         "welcome" => welcome(&parsed),
         "threads" | "low-usage" => crate::ghostex_cli::agent_controls::thread_setup(verb, &parsed),
-        "weekly-cap" => super::thread_account::weekly_cap_command(&parsed),
+        // Removed on 2026-12-24 (thread_account.rs); an agent's older notes may still name it.
+        "weekly-cap" => Err(CliError::Other(
+            "Ghostex has no weekly cap any more. start-thread picks the account with the most room left.".into(),
+        )),
         "page" | "save" | "copy" | "suggest" => Err(CliError::Other(MOVED.into())),
         other => Err(CliError::Other(format!(
-            "Unknown setup command: {other}. Use show, threads, low-usage, welcome, weekly-cap or explain (ghostex coordinator setup --help)."
+            "Unknown setup command: {other}. Use show, threads, low-usage, welcome or explain (ghostex coordinator setup --help)."
         ))),
     }
 }
@@ -102,13 +105,6 @@ fn show(parsed: &ParsedArgs) -> CliResult<()> {
         );
     }
     println!("  When usage runs low: {}.", low_words(setup));
-    match setup["weeklyCap"].as_f64() {
-        Some(cap) => println!(
-            "  Weekly cap: start-thread never picks an account at or over {}% of its weekly window.",
-            cap.round()
-        ),
-        None => println!("  Weekly cap: none."),
-    }
     let allowed: Vec<&str> = settings["computers"]
         .as_array()
         .into_iter()

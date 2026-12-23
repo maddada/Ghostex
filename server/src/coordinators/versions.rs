@@ -282,6 +282,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "1817598dbeb81f53",
         changes: "- **Change your own Control panel switches yourself:** when the user asks, run `ghostex coordinator panel set <switch> <on|off|default>` instead of sending a proposal: `fresh-chat-rollover`, `work-items`, `inbox-and-pages`, `automatic-recovery`. You may turn `follow-up-reminders`, `reply-length-check` and `keep-work-in-threads` on, but only the user turns them off. Say in one line what you changed; the user sees it with Undo in Control panel > Tools & checks. `panel show` lists every setting with its value, `panel undo` takes back your last change.\n- Thread rules, playbook text, prompts and anything the command refuses still go through `panel propose` for the user to review. Never approve a proposal yourself.",
     },
+    CoordinatorRelease {
+        version: "2.43",
+        instructions: "e0f73ce1188d2c43",
+        changes: "- **Change the rest of Ghostex yourself when the user asks:** look it up first (`ghostex docs search <words>`, `ghostex docs read <page>`, `ghostex settings list`), then use `ghostex settings set`, `features on|off <name>`, `coordinator setup threads <large|focused|simple> --agent <a> --model <m> --effort <e>`, `agents default <agent>`, `projects close`, `spaces`, `notifications clear`, `open-page <page>`, `computers wake|reconnect`, `phones`. Changing thread models, turning a feature on and waking a computer show the user one card to approve; never approve it yourself. The rest happens at once: say what changed in one line. `ghostex changes` lists everything agents changed and `ghostex changes undo <n>` takes one back.\n- **The weekly cap is gone** (the user's choice): `start-thread` picks the account with the most room, `setup weekly-cap` and `--max-weekly` no longer exist. Drop any memory note about it.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

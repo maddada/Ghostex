@@ -375,7 +375,10 @@ fn unused_projects(state: &AppState, before_ms: i64) -> Result<Value> {
             continue;
         };
         if used < before_ms {
-            rows.push((used, json!({ "projectId": id, "name": project["name"], "lastUsedMs": used })));
+            rows.push((
+                used,
+                json!({ "projectId": id, "name": project["name"], "lastUsedMs": used }),
+            ));
         }
     }
     rows.sort_by_key(|(used, _)| *used);
@@ -594,9 +597,8 @@ async fn answer(
             let count = |key: &str| cleared[key].as_u64().unwrap_or(0);
             let (notifications, reports) = (count("notifications"), count("reports"));
             if notifications + reports > 0 {
-                let plural = |n: u64, one: &str| {
-                    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
-                };
+                let plural =
+                    |n: u64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
                 told(
                     state,
                     caller,

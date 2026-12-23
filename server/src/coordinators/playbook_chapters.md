@@ -15,7 +15,7 @@ Note: a tool call rejected with "STOP what you are doing and wait" when a report
 <!-- chapter: usage -->
 # Usage room
 
-`start-thread` picks the automatic account with the most room under the user's weekly cap (`Settings > Coordinators`, set with `ghostex coordinator setup weekly-cap <pct>`). Manual-only and disabled accounts are excluded unless named by the user (`--user-named`).
+`start-thread` picks the automatic account with the most room. Manual-only and disabled accounts are excluded unless named by the user (`--user-named`).
 
 - `LOW`: every usable account is >=80% 7d (or >=95% 5h with >=1h left). `OUT`: none has room. Inspect details via `ghostex coordinator status usage`.
 - `Switch agent` / `Wait for reset`: applied automatically by `start-thread --work`; mention in one line.

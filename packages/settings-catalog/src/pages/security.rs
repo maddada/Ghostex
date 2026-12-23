@@ -7,7 +7,13 @@ use crate::rows::{row, section, Section};
 ///
 /// CDXC:Permissions 2026-12-08 DECISION: the user (Q795) merged Security into one Permissions page; these sections sit at the bottom of it (pages/permissions.rs) and the old `security` page id opens Permissions.
 pub(crate) fn sections() -> Vec<Section> {
-    vec![agent_changes(), approvals(), still_asks(), helper_names(), log()]
+    vec![
+        agent_changes(),
+        approvals(),
+        still_asks(),
+        helper_names(),
+        log(),
+    ]
 }
 
 /// "Changes by agents" (`/api/agentControls`, server/src/agent_controls/).

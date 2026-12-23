@@ -519,7 +519,6 @@ How to use this file:
 
 - **When an agent runs low** `coordinatorLowUsage` (Settings UI row without a settings key; use `ghostex settings open`): Switch agent, Ask me or Wait for reset: what new threads do once every account of the agent they use has little room left.
 - **Switch to** `coordinatorLowUsageAgent` (Settings UI row without a settings key; use `ghostex settings open`): With Switch agent: the agent new threads move to, on its model and effort for each kind of work.
-- **Keep every account under** `coordinatorWeeklyCap` (Settings UI row without a settings key; use `ghostex settings open`): No cap, or a share of the weekly limit no new thread starts above (85% of weekly and the like). Also ghostex coordinator setup weekly-cap.
 ### Where threads run
 
 - **When agents may start work on each computer** `coordinatorComputers` (Settings UI row without a settings key; use `ghostex settings open`): Always, Only when I'm away or Never, for this computer and every connected one whose agents are shared. While you use a computer set to Only when I'm away, only reading and writing may start there, and work already running slows down.

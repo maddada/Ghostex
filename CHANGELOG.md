@@ -26,6 +26,9 @@
 - **Send one card of a Live page before the rest.** On a page with five or more questions, every card has Send this one. It sends only that card, so the agent can start on it while the page stays open for the others. You have five seconds to press Unsend. The card then shows when the work is under way and links to the result, and Change lets you send something different. Submit sends the cards you haven’t sent yet. Pages you already have get it too, also on the phone.
 - **A Live page’s count tells your answers from its suggestions.** Touch one card of a page with 22 suggested answers and it says “1 answered · 21 suggested” instead of “22 of 22 answered”.
 - **The chat tells you when and why it was compacted automatically,** instead of showing a "/compact" you never typed. One line says what happened, how much smaller the chat got and why. Its ⋯ menu turns that off, with Undo, or opens the setting, now called Compact idle chats automatically. A coordinator no longer gets a "could not be read" report when one of its threads is compacted while idle.
+- **Ask an agent to change Ghostex for you.** "Use Codex for simple work this week", "turn on Session notes", "start new Claude chats on Opus", "close the projects I have not opened for a month", "clear everything finished before today" or "is my phone up to date?" now work in any chat. Changing which model new threads use, turning a feature on and waking a computer ask you first.
+- **See everything agents changed, with Undo.** Settings > Permissions > Changes by agents lists each change, which chat made it and when, on the computer and the phone.
+- **Keep every account under is gone** from Settings > Coordinators. New threads start on the account with the most room left.
 
 ## 14.1.0 - 2026-12-23
 

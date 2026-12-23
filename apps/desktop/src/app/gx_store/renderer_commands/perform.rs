@@ -194,9 +194,9 @@ impl GhostexGpuiApp {
                     cx,
                 ) {
                     Ok(()) => Ok(json!({ "accepted": true, "action": action, "ok": true })),
-                    Err(error) => {
-                        Ok(json!({ "accepted": false, "action": action, "ok": false, "error": error }))
-                    }
+                    Err(error) => Ok(
+                        json!({ "accepted": false, "action": action, "ok": false, "error": error }),
+                    ),
                 }
             }
             #[cfg(not(ghostex_web))]

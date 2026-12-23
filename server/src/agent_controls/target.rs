@@ -17,17 +17,27 @@ const SAVE_TIMEOUT_MS: u64 = 10_000;
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Target {
     /// Saved settings; the value is `{ key: value }`, `null` for one that was never saved.
-    Settings { keys: Vec<String> },
+    Settings {
+        keys: Vec<String>,
+    },
     /// An installed extension's on/off.
-    Extension { id: String },
+    Extension {
+        id: String,
+    },
     /// The agent, model and effort new threads use for one kind of work.
-    ThreadModel { work: String },
+    ThreadModel {
+        work: String,
+    },
     /// What new threads do when an agent runs low: `{ lowUsage, otherAgent }`.
     LowUsage {},
     /// Whether an agent is offered.
-    AgentShown { id: String },
+    AgentShown {
+        id: String,
+    },
     /// Whether a project is in the sidebar or in Recent Projects.
-    ProjectOpen { id: String },
+    ProjectOpen {
+        id: String,
+    },
     /// The whole Spaces document.
     Spaces {},
     /// This computer's short name.
@@ -84,7 +94,11 @@ impl Target {
             }
             Self::ThreadModel { work } => {
                 let view = call(state, "/api/readCoordinatorSettings", json!({})).await?;
-                let row = &view["setup"]["work"][if work == "focused" { "hard" } else { work.as_str() }];
+                let row = &view["setup"]["work"][if work == "focused" {
+                    "hard"
+                } else {
+                    work.as_str()
+                }];
                 json!({ "agent": row["agent"], "model": row["model"], "effort": row["effort"] })
             }
             Self::LowUsage {} => {
@@ -247,11 +261,8 @@ impl Target {
             .filter(|key| !value[key.as_str()].is_null())
             .map(|key| (key.clone(), value[key.as_str()].clone()))
             .collect();
-        let refused = crate::settings_agent_writable::refused_keys_for_caller(
-            &patch,
-            caller_is_user,
-            false,
-        );
+        let refused =
+            crate::settings_agent_writable::refused_keys_for_caller(&patch, caller_is_user, false);
         // The feature switches agents turn on and off here are not settings of their own.
         let refused: Vec<String> = refused
             .into_iter()
