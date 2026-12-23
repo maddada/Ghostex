@@ -3761,7 +3761,7 @@ pub fn recent_live_pages_summary(
                 .filter(|u| !u.is_empty())
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("/visual/{}", entry.id));
-            let bucket = if entry.awaits_seen || entry.tags.is_empty() {
+            let bucket = if entry.seen_only() {
                 "Statuses"
             } else {
                 "Pings"
