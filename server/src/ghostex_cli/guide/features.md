@@ -9947,6 +9947,11 @@ connection, for example when you open Ghostex again. Tap an
 alert to open its session; a question goes to its question card when Chat is
 available. Notifications on Android are not available yet.
 
+An iPhone app with this notice shows **Update Ghostex on <computer>** behind the
+bell and in **Settings > Notifications** when the Ghostex on a computer is too
+old to notify that iPhone while Ghostex is closed, with a button that updates it
+from the phone.
+
 The iPhone's **Settings > Live Activity > Show Live Activity** controls one
 card on the Lock Screen and the counts in the Dynamic Island. It starts with
 Ghostex open while agents work or wait, lists waiting agents first, then working
