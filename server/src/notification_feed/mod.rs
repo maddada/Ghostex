@@ -12,7 +12,9 @@ pub(crate) mod producer;
 pub(crate) mod security_actions;
 pub(crate) mod store;
 pub(crate) mod thread_read;
+pub(crate) mod worker_ask;
 
 pub(crate) use api::*;
 pub(crate) use failure::*;
 pub(crate) use producer::*;
+pub(crate) use worker_ask::*;

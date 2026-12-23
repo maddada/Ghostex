@@ -104,9 +104,14 @@ pub fn insert_coordinator_presentation_payload(
             if !is_coordinator && thread.is_none() {
                 continue;
             }
-            let raw = thread
-                .as_ref()
-                .and_then(|_| repository.get_session(&key.0, &key.1).ok().flatten());
+            let raw = if thread.is_some()
+                || (is_coordinator
+                    && session.get("lifecycleState").and_then(Value::as_str) == Some("sleeping"))
+            {
+                repository.get_session(&key.0, &key.1).ok().flatten()
+            } else {
+                None
+            };
             let chief_key = chief
                 .get_or_insert_with(|| crate::chief::read_record(db).map(|record| record.key()));
             let is_main = is_coordinator
@@ -130,9 +135,10 @@ pub fn insert_coordinator_presentation_payload(
                 if super::v2_rollout::is_v1_silenced(db, &key) {
                     silence_presentation_coordinator(session);
                 } else {
-                    add_coordinator_unsnoozed_asks(
+                    add_coordinator_open_questions(
                         session,
                         super::work::open_unsnoozed_ask_count(db, &key),
+                        raw.as_ref(),
                     );
                     set_session_coordinator_turn_needs_you(session, db, &key);
                 }
@@ -177,7 +183,14 @@ pub fn insert_coordinator_presentation_payload(
         if !is_coordinator && thread.is_none() {
             continue;
         }
-        let raw = thread.and_then(|_| repository.get_session(&key.0, &key.1).ok().flatten());
+        let raw = if thread.is_some()
+            || (is_coordinator
+                && session.get("lifecycleState").and_then(Value::as_str) == Some("sleeping"))
+        {
+            repository.get_session(&key.0, &key.1).ok().flatten()
+        } else {
+            None
+        };
         let is_main = super::main_coordinator::is_main_in(&mains, session);
         insert_fields(
             session,
@@ -192,9 +205,10 @@ pub fn insert_coordinator_presentation_payload(
             if super::v2_rollout::is_v1_silenced(db, &key) {
                 silence_presentation_coordinator(session);
             } else {
-                add_coordinator_unsnoozed_asks(
+                add_coordinator_open_questions(
                     session,
                     unsnoozed_asks.get(&key).copied().unwrap_or(0),
+                    raw.as_ref(),
                 );
                 set_session_coordinator_turn_needs_you(session, db, &key);
             }
@@ -214,13 +228,29 @@ fn silence_presentation_coordinator(session: &mut Value) {
     }
 }
 
-/// Adds a running coordinator's unsnoozed open work-item asks to `pendingQuestionCount` so every
-/// client (desktop, web, mobile) shows the pink needs-you dot only for unsnoozed asks.
-fn add_coordinator_unsnoozed_asks(session: &mut Value, unsnoozed_asks: usize) {
-    if unsnoozed_asks == 0 {
-        return;
-    }
-    if session.get("lifecycleState").and_then(Value::as_str) != Some("running") {
+/// Adds a running or sleeping coordinator's open unsnoozed work-item asks (and, while sleeping,
+/// its open Live pages/forms and Needs you to-dos that `session_projection` zeroes for non-running
+/// sessions) to `pendingQuestionCount` so every client (desktop, web, and 11.2.1+ phones) keeps
+/// the pink needs-you dot visible on released/sleeping coordinators while stopped/archived
+/// coordinators stay at 0 (CDXC:Notifications 2026-12-23, GitHub #2069, Q1127).
+fn add_coordinator_open_questions(
+    session: &mut Value,
+    unsnoozed_asks: usize,
+    raw_session: Option<&Value>,
+) {
+    let lifecycle = session.get("lifecycleState").and_then(Value::as_str);
+    let extra = match lifecycle {
+        Some("running") => unsnoozed_asks,
+        Some("sleeping") => {
+            let raw_open = raw_session.map_or(0, |raw| {
+                crate::session_chat_open_questions::open_question_count(raw)
+                    + crate::session_needs_you::open_count(raw)
+            });
+            unsnoozed_asks.saturating_add(raw_open)
+        }
+        _ => return,
+    };
+    if extra == 0 {
         return;
     }
     let Some(object) = session.as_object_mut() else {
@@ -232,7 +262,7 @@ fn add_coordinator_unsnoozed_asks(session: &mut Value, unsnoozed_asks: usize) {
         .unwrap_or(0);
     object.insert(
         "pendingQuestionCount".to_string(),
-        Value::from(current.saturating_add(unsnoozed_asks as u64)),
+        Value::from(current.saturating_add(extra as u64)),
     );
 }
 
@@ -316,9 +346,10 @@ pub fn insert_coordinator_session_projection(
         if super::v2_rollout::is_v1_silenced(db, &key) {
             silence_presentation_coordinator(presentation_session);
         } else {
-            add_coordinator_unsnoozed_asks(
+            add_coordinator_open_questions(
                 presentation_session,
                 super::work::open_unsnoozed_ask_count(db, &key),
+                Some(raw_session),
             );
             set_session_coordinator_turn_needs_you(presentation_session, db, &key);
         }

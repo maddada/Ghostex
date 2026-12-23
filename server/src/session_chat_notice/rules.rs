@@ -672,6 +672,16 @@ const CLAUDE_RULES: &[NoticeRule] = &[
             },
             NoticeSignature {
                 scope: NoticeScope::Banner,
+                parts: &[NoticePart::Text("EAI_AGAIN")],
+                corroborators: &[],
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[NoticePart::Text("getaddrinfo")],
+                corroborators: &[],
+            },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
                 parts: &[NoticePart::Text("Request timed out")],
                 corroborators: &[],
             },

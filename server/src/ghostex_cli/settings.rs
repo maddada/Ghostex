@@ -534,6 +534,12 @@ pub(crate) fn not_writable_error(entry: &CatalogEntry) -> CliError {
             "it decides whether agents may switch the user's view, so only the user changes it"
                 .to_string()
         }
+        _ if ghostex_settings_catalog::help::BROADCAST_USER_ONLY_SETTINGS
+            .contains(&entry.key.as_str()) =>
+        {
+            "it decides what is hidden while the user's screen is shared, so only the user changes it"
+                .to_string()
+        }
         _ if ghostex_settings_catalog::help::VOICE_READ_OUT_SETTINGS
             .contains(&entry.key.as_str()) =>
         {

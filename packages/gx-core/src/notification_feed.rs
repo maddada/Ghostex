@@ -132,6 +132,9 @@ fn normalize_item(value: &Value) -> Option<Value> {
     if raw.get("awaitingApproval") == Some(&Value::Bool(true)) {
         item.insert("awaitingApproval".into(), Value::Bool(true));
     }
+    if raw.get("coordinatorAsk") == Some(&Value::Bool(true)) {
+        item.insert("coordinatorAsk".into(), Value::Bool(true));
+    }
     item.insert("projectId".into(), Value::from(project_id));
     if let Some(entry) = raw.get("securityEntry").and_then(Value::as_u64) {
         item.insert("securityEntry".into(), Value::from(entry));
