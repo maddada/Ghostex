@@ -1,0 +1,123 @@
+//! What waits on the user in a session beyond what its chat shows: a coordinator's open cards and
+//! the session's Needs you to-dos, for `get_pending_prompt` and a call's briefing.
+//!
+//! CDXC:VoiceMode 2026-12-23 WHY: `get_pending_prompt` read only the chat and said nothing waits while cards were open in the Inbox. They are read out but never answered by voice, since a misheard "go" would authorize work, so every answer sends the user to the app. Their words go to the provider only when the user asks: a call's briefing carries the counts, and with questions left out of the read-out they never go.
+
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+
+use super::question_forms::short;
+use super::read_out::ReadOut;
+use super::sessions::{SessionInfo, VoiceState};
+use crate::domain::DomainRepository;
+use crate::server::AppState;
+use crate::storage::open_gxserver_database;
+
+/// `waitingForYou` of `get_pending_prompt`: the counts, what the open cards and to-dos ask (on this
+/// computer, `texts` wanted and questions not left out by `settings`), and where the user answers
+/// them. `None` when nothing waits.
+pub(super) async fn waiting(
+    state: &Arc<AppState>,
+    session: &SessionInfo,
+    settings: ReadOut,
+    texts: bool,
+) -> Option<Value> {
+    let mut value = json!({ "counts": session.for_you.to_value()? });
+    let mut note = "Cards and Needs you to-dos can't be answered by voice: the user answers them in the app, as well as any open question not listed under questionForms.".to_string();
+    if session.computer.is_some() {
+        note.push_str(" This session is on another computer: what its to-dos ask can't be read from here, and its cards are not counted.");
+    } else if settings.hides_questions() {
+        note.push_str(" What they ask is hidden by the user's read-out setting for questions: say only how many wait and that they answer them in the app.");
+    } else if !texts {
+        note.push_str(" What they ask is not given here: call get_pending_prompt when the user asks for it.");
+    } else {
+        let (state, session) = (state.clone(), session.clone());
+        let (cards, todos) = tokio::task::spawn_blocking(move || read(&state, &session))
+            .await
+            .unwrap_or_default();
+        for (key, asks) in [("cards", cards), ("needsYou", todos)] {
+            if !asks.is_empty() {
+                value[key] = json!(asks);
+            }
+        }
+    }
+    value["note"] = json!(note);
+    Some(value)
+}
+
+/// `get_pending_prompt`'s answer while the chat shows no prompt: what else waits there, an
+/// approval that can't be read included, or that nothing does.
+pub(super) fn without_prompt(session: &SessionInfo, forms: bool, for_you: bool) -> Value {
+    let (kind, note) = if session.shown.state == Some(VoiceState::WaitingOnApproval) {
+        ("approval", "An approval waits here that can't be read from this call. Tell the user to answer it in Ghostex.")
+    } else if forms {
+        ("questionForms", "")
+    } else if for_you {
+        ("waitingForYou", "")
+    } else if session.computer.is_some() {
+        ("none", "No question card or permission prompt is waiting. Ghostex forms and Live pages in a chat on another computer can't be read from here; the user can answer those in Ghostex.")
+    } else {
+        ("none", "Nothing is waiting for an answer in this session right now.")
+    };
+    let mut answer = json!({ "ok": true, "session": session.to_tool_value(), "kind": kind });
+    if !note.is_empty() {
+        answer["note"] = json!(note);
+    }
+    answer
+}
+
+/// The open cards and to-dos the counts hold. Blocking.
+fn read(state: &AppState, session: &SessionInfo) -> (Vec<Value>, Vec<Value>) {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return Default::default();
+    };
+    let cards = match session.for_you.cards {
+        0 => Vec::new(),
+        _ => crate::coordinators::waiting_cards(
+            &db,
+            &(session.project_id.clone(), session.session_id.clone()),
+        ),
+    };
+    let row = DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .get_session(&session.project_id, &session.session_id)
+        .ok()
+        .flatten()
+        .filter(|_| session.for_you.needs_you > 0)
+        .unwrap_or_default();
+    (
+        cards
+            .iter()
+            .map(|(item, card)| {
+                let reference = if card.tag.is_empty() { item } else { &card.tag };
+                let answers = crate::coordinators::parse_answers(&card.answers);
+                ask(reference, &card.text, answers)
+            })
+            .collect(),
+        crate::session_needs_you::waiting_todos(&row)
+            .into_iter()
+            .map(todo)
+            .collect(),
+    )
+}
+
+fn todo(item: &Value) -> Value {
+    let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default();
+    let answers = item.get("answers").and_then(Value::as_array);
+    let options = answers
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|label| json!({ "label": label, "recommended": label == text("recommended") }))
+        .collect();
+    ask(text("tag"), text("title"), options)
+}
+
+/// One card or to-do as the model gets it: its ref, what it asks and its one-click answers.
+fn ask(reference: &str, text: &str, options: Vec<Value>) -> Value {
+    let mut ask = json!({ "ref": reference, "asks": short(text, 300) });
+    if !options.is_empty() {
+        ask["options"] = json!(options);
+    }
+    ask
+}

@@ -154,7 +154,7 @@ async fn collect_async(state: &Arc<AppState>, session: &SessionInfo) -> Vec<Aske
         .unwrap_or_default()
 }
 
-fn short(text: &str, max: usize) -> String {
+pub(super) fn short(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         text.to_string()
     } else {

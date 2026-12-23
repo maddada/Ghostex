@@ -79,6 +79,19 @@ pub fn open_unsnoozed_ask_counts(db: &Connection) -> HashMap<SessionKey, usize> 
     counts
 }
 
+/// The cards [`open_unsnoozed_ask_count`] counts, oldest work first, each with its item's ref.
+pub(crate) fn waiting_cards(db: &Connection, key: &SessionKey) -> Vec<(String, WorkAsk)> {
+    let read = crate::session_chat_open_questions::read_read_ping_keys(db, &key.0, &key.1);
+    let mut cards = Vec::new();
+    for item in super::list_work_items(db, key).unwrap_or_default() {
+        if item.dropped_at.is_none() {
+            let waiting = waiting_asks(item.number, &item.asks, &read, Utc::now());
+            cards.extend(waiting.map(|ask| (item.reference(), ask.clone())));
+        }
+    }
+    cards
+}
+
 /// Whether a card or a Needs you to-do of `session` (its stored row) waits on the user now. Those of
 /// a silenced v1 coordinator never do: its dot shows none, so they must not keep it awake.
 pub(crate) fn inbox_waits_on_user(

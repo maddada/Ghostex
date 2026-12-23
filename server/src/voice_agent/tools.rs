@@ -15,7 +15,7 @@ use super::computers;
 use super::control;
 use super::focus::{self, FocusScope, Purpose};
 use super::loopback;
-use super::question_forms;
+use super::question_forms::{self, short};
 use super::read_out;
 use super::sessions::{self, Match, SessionInfo};
 use super::show;
@@ -1606,14 +1606,6 @@ fn pending_prompt(chat: &Value) -> PendingPrompt {
     PendingPrompt::None
 }
 
-fn short(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        text.to_string()
-    } else {
-        format!("{}…", text.chars().take(max).collect::<String>())
-    }
-}
-
 /// Remembers the approval, dialog or question card `chat` is currently showing so `answer_prompt`
 /// binds the user's answer to that exact prompt instead of whatever is showing when the answer
 /// arrives.
@@ -1643,7 +1635,7 @@ async fn get_pending_prompt(
     let session = resolve_session(state, memory, args, Purpose::Read).await?;
     let chat = read_chat(state, &session, 20).await?;
     note_pending_read(memory, &session, &chat, true);
-    Ok(pending_view(state, &session, &chat).await)
+    Ok(pending_view(state, &session, &chat, true).await)
 }
 
 /// The `detectedAt` of OMP's own row selection when that is what `session` (an OMP session) waits
@@ -1708,29 +1700,23 @@ fn hidden_choice(
     })
 }
 
-/// What `session` waits on, read from its `chat`: `get_pending_prompt`'s answer.
-async fn pending_view(state: &Arc<AppState>, session: &SessionInfo, chat: &Value) -> Value {
-    // The open questions in its chat (question forms and pages) ride every answer.
+/// What `session` waits on, read from its `chat`: `get_pending_prompt`'s answer. Without `texts`
+/// its cards and to-dos are only counted.
+async fn pending_view(
+    state: &Arc<AppState>,
+    session: &SessionInfo,
+    chat: &Value,
+    texts: bool,
+) -> Value {
+    // The open questions in its chat (question forms and pages), its cards and its to-dos ride
+    // every answer.
     let forms = question_forms::listing(state, session).await;
     let settings = read_out::ReadOut::for_provider(&state.paths);
+    let waiting_for_you = super::inbox::waiting(state, session, settings, texts).await;
     let mut result = match pending_prompt(chat) {
-        PendingPrompt::None if !forms.is_empty() => json!({
-            "ok": true,
-            "session": session.to_tool_value(),
-            "kind": "questionForms",
-        }),
-        PendingPrompt::None if session.computer.is_some() => json!({
-            "ok": true,
-            "session": session.to_tool_value(),
-            "kind": "none",
-            "note": "No question card or permission prompt is waiting. Ghostex forms and Live pages in a chat on another computer can't be read from here; the user can answer those in Ghostex.",
-        }),
-        PendingPrompt::None => json!({
-            "ok": true,
-            "session": session.to_tool_value(),
-            "kind": "none",
-            "note": "Nothing is waiting for an answer in this session right now.",
-        }),
+        PendingPrompt::None => {
+            super::inbox::without_prompt(session, !forms.is_empty(), waiting_for_you.is_some())
+        }
         PendingPrompt::Questions { questions, .. } => json!({
             "ok": true,
             "session": session.to_tool_value(),
@@ -1804,6 +1790,9 @@ async fn pending_view(state: &Arc<AppState>, session: &SessionInfo, chat: &Value
     if !forms.is_empty() {
         result["questionForms"] = json!(forms);
     }
+    if let Some(waiting_for_you) = waiting_for_you {
+        result["waitingForYou"] = waiting_for_you;
+    }
     result
 }
 
@@ -1833,7 +1822,7 @@ pub(super) async fn briefing(
             .unwrap_or(false));
         facts["messages"] = json!(spoken_messages(&chat, READ_DEFAULT, chrono::Local::now()));
         note_pending_read(memory, session, &chat, false);
-        let pending = pending_view(state, session, &chat).await;
+        let pending = pending_view(state, session, &chat, false).await;
         if pending.get("kind").and_then(Value::as_str) != Some("none") {
             let mut pending = pending;
             if let Some(fields) = pending.as_object_mut() {

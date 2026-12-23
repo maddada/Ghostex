@@ -203,6 +203,12 @@ impl ReadOut {
         }
     }
 
+    /// Whether what a card or a Needs you to-do asks is kept from the provider (`inbox.rs`), also
+    /// while the settings file, which may say so, cannot be read.
+    pub(super) fn hides_questions(self) -> bool {
+        self.unreadable || self.levels[QUESTIONS] == Level::Omit
+    }
+
     /// Which of diffs and commands are kept from the provider.
     pub(super) fn omitted(self) -> Omitted {
         Omitted {

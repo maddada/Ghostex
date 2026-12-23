@@ -744,6 +744,11 @@ pub(crate) fn is_snooze_active(until: Option<&str>) -> bool {
 
 /// How many to-dos wait on the user in this session (the pink dot counts them; snoozed ones stay out).
 pub(crate) fn open_count(session: &Value) -> usize {
+    waiting_items(session).len()
+}
+
+/// The to-dos [`open_count`] counts, in the order they were asked.
+pub(crate) fn waiting_items(session: &Value) -> Vec<&Value> {
     // A to-do whose Inbox ping was marked read (`needs-you:<tag>`) leaves the pink dot's count too
     // (gx-chat-core extras/inbox_pings.rs, where the decision lives).
     let read: Vec<String> = crate::session_chat_open_questions::read_ping_keys(session)
@@ -753,16 +758,14 @@ pub(crate) fn open_count(session: &Value) -> usize {
     session
         .pointer(&format!("/runtimeSettings/{RUNTIME_KEY}/open"))
         .and_then(Value::as_array)
-        .map_or(0, |items| {
-            items
-                .iter()
-                .filter(|item| !is_snooze_active(item.get("snoozedUntil").and_then(Value::as_str)))
-                .filter(|item| {
-                    let tag = item.get("tag").and_then(Value::as_str).unwrap_or_default();
-                    tag.is_empty() || !read.iter().any(|known| known.eq_ignore_ascii_case(tag))
-                })
-                .count()
+        .into_iter()
+        .flatten()
+        .filter(|item| !is_snooze_active(item.get("snoozedUntil").and_then(Value::as_str)))
+        .filter(|item| {
+            let tag = item.get("tag").and_then(Value::as_str).unwrap_or_default();
+            tag.is_empty() || !read.iter().any(|known| known.eq_ignore_ascii_case(tag))
         })
+        .collect()
 }
 
 /// Whether a to-do of this session was waiting on the user at `since_ms` (epoch ms): one still
