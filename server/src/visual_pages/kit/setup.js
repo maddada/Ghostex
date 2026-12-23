@@ -35,8 +35,11 @@ function setup(root){
     if(tipFor===button)showTip(button);
   }
   /* The reader's picks so far are kept on the host (PAGE_API's draft), so closing and reopening the page loses nothing. */
-  var userTouched=false;
-  function changed(){userTouched=true;hideSkipConfirm();if(row&&!button.disabled&&bar.classList.contains("gx-said"))say("");syncOptions();syncSeenButton();syncAnswerButton();if(typeof tallied==="function")tallied();if(one)one.sync();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());}
+  /* Which answers are the reader's own (`mine`), for the count: a card whose answer changed while the page was open, or that opened with another answer than the page suggests. The draft keeps their keys (`touched`), so a suggested pick the reader took off and put back still counts after a reopen. */
+  function answerOf(q){var out={};q.collect(out);return JSON.stringify(out);}
+  function opened(){var kept=ghostex.__draft&&ghostex.__draft("touched");questions.forEach(function(q){q.last=answerOf(q);q.mine=q.last!==q.suggested||Array.isArray(kept)&&kept.indexOf(q.key)>=0;});if(typeof tallied==="function")tallied();}
+  function touched(){var more=false;questions.forEach(function(q){var now=answerOf(q);if(now===q.last)return;q.last=now;if(!q.mine)q.mine=more=true;});if(more&&window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("touched",questions.filter(function(q){return q.mine;}).map(function(q){return q.key;}));}
+  function changed(){touched();hideSkipConfirm();if(row&&!button.disabled&&bar.classList.contains("gx-said"))say("");syncOptions();syncSeenButton();syncAnswerButton();if(typeof tallied==="function")tallied();if(one)one.sync();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());}
   addRowChoices(root);
   var made=addCardChoices(root),orphans=[];
   questions=Array.prototype.map.call(root.querySelectorAll("gx-question"),function(qe,index){return question(qe,index,used,changed);});
@@ -234,12 +237,12 @@ function setup(root){
       },function(error){button.disabled=false;say("Not sent yet",null,error.message,true);});
     };
   }
-  /* CDXC:SessionChat 2026-12-15 DECISION: User, shown the always-on pill at the window's bottom right next to the count inside the send bar, picked "B. Move it into the send bar" (Q1642), superseding the 2026-11-11 ("show number of questions answered so far in bottom right corner always") and 2026-11-15 ("Always show") decisions. The count ("3 of 10 answered", or "3 suggested" before the reader changes anything) opens the send bar; a question counts as answered when it has a pick or typed text (`gx-has-answer`), and the count turns green once the reader has answered all. */
+  /* CDXC:SessionChat 2026-12-15 DECISION: User, shown the always-on pill at the window's bottom right next to the count inside the send bar, picked "B. Move it into the send bar" (Q1642), superseding the 2026-11-11 ("show number of questions answered so far in bottom right corner always") and 2026-11-15 ("Always show") decisions. The count ("3 of 10 answered", or "1 answered · 9 suggested" while some picks are only the page's) opens the send bar; a question counts as answered when it has a pick or typed text (`gx-has-answer`), and the count turns green once the reader has answered all. */
   /* The user's one-bar rule (2026-12-16: "should be just 1") and where that bar sits are in the 2026-12-23 DECISION of kit/send_bar.js; a list's "3 of 5 picked" shows in its question's card, never in a bar of its own (the 2026-11-20 DECISION on `bindRows`). */
   if(questions.length&&!seen){
-    /* CDXC:SessionChat 2026-12-15 DECISION: from the approved "Live pages: the final result" page (Q1610): until the reader changes anything, the answers on the page are only the agent's suggestions, so the count reads "3 suggested" (or "2 of 3 suggested") instead of "3 of 3 answered", and turns green only once the reader has answered. */
-    var countText=function(n){var N=questions.length;if(userTouched||n===0)return n+" of "+N+" answered";return n===N?n+" suggested":n+" of "+N+" suggested";};
-    var tallied=function(){var sent=one&&one.count();if(sent){barText(sendCount,sent.long,sent.short);sendCount.classList.toggle("gx-all",sent.all);return;}var n=questions.filter(function(q){return q.el.classList.contains("gx-has-answer");}).length;barText(sendCount,countText(n),n+"/"+questions.length);sendCount.classList.toggle("gx-all",userTouched&&n===questions.length);};
+    /* CDXC:SessionChat 2026-12-23 DECISION: User, asked what the count should say after they touch one card of a page that opened with 22 suggested picks, picked "1 answered, 21 suggested" (Q2405) over keeping "22 of 22 answered": a card counts as answered only once the reader touched it, and the rest stay "suggested". Supersedes the part of the 2026-12-15 decision (Q1610) that counted every pick as answered after the first change; a page nobody touched still reads "22 suggested" (or "20 of 22 suggested"), and the count turns green only once the reader has answered every question. The total is named only while a question is still blank; the short form is the reader's own answers of all. */
+    var countText=function(mine,rest){var N=questions.length,all=mine+rest===N;if(!rest)return mine+" of "+N+" answered";if(!mine)return all?rest+" suggested":rest+" of "+N+" suggested";return mine+(all?"":" of "+N)+" answered \u00b7 "+rest+" suggested";};
+    var tallied=function(){var sent=one&&one.count();if(sent){barText(sendCount,sent.long,sent.short);sendCount.classList.toggle("gx-all",sent.all);return;}var given=questions.filter(function(q){return q.el.classList.contains("gx-has-answer");}),mine=given.filter(function(q){return q.mine;}).length;barText(sendCount,countText(mine,given.length-mine),mine+"/"+questions.length);sendCount.classList.toggle("gx-all",mine===questions.length);};
     tallied();
     new MutationObserver(tallied).observe(root,{subtree:true,attributes:true,attributeFilter:["class"]});
   }
@@ -411,8 +414,8 @@ function setup(root){
   /* An exported page has no Ghostex to send to: Send becomes Export answers, which shows the answers to copy or download, and the page stays open for more (exported.rs). */
   exported=!!ghostex.exported;
   if(exported){askChanges.remove();changeDrawer.remove();if(seen){button.classList.remove("gx-send-seen");button.removeAttribute("data-gx-mode");button.removeAttribute("aria-label");archiveState=sendState=null;button.textContent="";button.append(label);}else{var svg=button.querySelector("svg");if(svg)svg.remove();}barText(label,"Export answers","Export");button.setAttribute("data-gx-tip","Export answers");skipAll.remove();skipConfirm.remove();infoText=seen?"Exports that you saw the page, with your reply if you write one.":"Questions you leave blank are exported as skipped.";info.setAttribute("aria-label",infoText);info.setAttribute("data-gx-tip",infoText);}
-  prefill();var prefillJson=JSON.stringify(collect());
-  var saved=ghostex.__draft&&ghostex.__draft("kit");if(saved&&typeof saved==="object"){restore(saved,true);if(JSON.stringify(collect())!==prefillJson)userTouched=true;}syncOptions();
+  prefill();questions.forEach(function(q){q.suggested=answerOf(q);});
+  var saved=ghostex.__draft&&ghostex.__draft("kit");if(saved&&typeof saved==="object")restore(saved,true);opened();syncOptions();
   syncSeenButton();syncAnswerButton();
   /* Pasted images: see the Clipboard DECISIONs on KIT_SCRIPT. */
   var pendingImages=0,kept={},keptSize=0,savedThumbs=ghostex.__draft&&ghostex.__draft("thumbs");
@@ -495,7 +498,7 @@ function setup(root){
   allPills();
   setupOutsideAnswers();
   /* A newer draft than the one the page was served came after it loaded (PAGE_API's "gx-draft", sent only before the reader changed anything): show it. */
-  document.addEventListener("gx-draft",function(){if(button.disabled||previewState)return;var s=ghostex.__draft("kit"),t=ghostex.__draft("thumbs");boxes().forEach(function(b){b.value="";});if(s&&typeof s==="object"){restore(s,true);if(JSON.stringify(collect())!==prefillJson)userTouched=true;}else{restore({});prefill();}if(t&&typeof t==="object")Object.keys(t).forEach(function(k){keepSmall(k,t[k]);});syncOptions();allPills();syncSeenButton();syncAnswerButton();if(one)one.start();});
+  document.addEventListener("gx-draft",function(){if(button.disabled||previewState)return;var s=ghostex.__draft("kit"),t=ghostex.__draft("thumbs");boxes().forEach(function(b){b.value="";});if(s&&typeof s==="object")restore(s,true);else{restore({});prefill();}opened();if(t&&typeof t==="object")Object.keys(t).forEach(function(k){keepSmall(k,t[k]);});syncOptions();allPills();syncSeenButton();syncAnswerButton();if(one)one.start();});
   function send(out,sent){
     if(ghostex.answered||button.disabled)return;
     if(pendingImages){say("Saving image",null,"Wait for the pasted image to finish saving.",true);return;}
