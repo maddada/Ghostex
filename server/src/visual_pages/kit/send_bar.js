@@ -155,7 +155,15 @@ function sendBar(root,bar,send,label,count,status,info,panels){
   }
   /* Where the caret is in a box too tall to show whole; null when the browser does not say. */
   function caretRect(box){
-    if(box.tagName==="TEXTAREA"){var a=box.getBoundingClientRect();return box.selectionEnd===box.value.length&&box.value?{top:a.bottom-28,bottom:a.bottom}:null;}
+    if(box.tagName==="TEXTAREA"){
+      /* A textarea never says: a copy of it, holding the text up to the caret, is as tall as the caret is low. */
+      var cs=getComputedStyle(box),copy=el("div"),at=box.getBoundingClientRect(),low;
+      ["font","letterSpacing","lineHeight","padding","borderWidth","borderStyle","textIndent","tabSize","overflowWrap"].forEach(function(p){copy.style[p]=cs[p];});
+      copy.style.cssText+=";position:fixed;top:0;left:0;visibility:hidden;box-sizing:border-box;height:auto;white-space:pre-wrap;width:"+(box.clientWidth+parseFloat(cs.borderLeftWidth)+parseFloat(cs.borderRightWidth))+"px";
+      copy.textContent=box.value.slice(0,box.selectionEnd)+"\u200b";document.body.append(copy);
+      low=Math.min(at.bottom,at.top+copy.offsetHeight-parseFloat(cs.paddingBottom)-box.scrollTop);copy.remove();
+      return{top:Math.max(at.top,low-24),bottom:low+4};
+    }
     var sel=box.isContentEditable&&getSelection(),r=sel&&sel.rangeCount?sel.getRangeAt(0):null;if(!r||!box.contains(r.endContainer))return null;
     r=r.cloneRange();r.collapse(false);var c=r.getClientRects()[0];if(c&&c.height)return c;
     r.selectNodeContents(box);r.setStart(sel.getRangeAt(0).endContainer,sel.getRangeAt(0).endOffset);

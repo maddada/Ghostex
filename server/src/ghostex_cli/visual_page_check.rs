@@ -2470,6 +2470,7 @@ mod tests {
               var fake=new EventTarget();fake.scale=1;fake.offsetTop=fake.offsetLeft=0;fake.width=innerWidth;fake.height=innerHeight;
               Object.defineProperty(window,"visualViewport",{{value:fake}});
               window.shows=function(v){{Object.assign(fake,v);fake.dispatchEvent(new Event("resize"));}};</script>
+              <textarea id="own" style="display:block;width:300px;height:700px;font:16px/20px monospace"></textarea>
               <gx-questions>{}</gx-questions>"#,
             question("Q1", "Which layout?", &["Tabs", "One long page"])
         );
@@ -2484,7 +2485,9 @@ mod tests {
               .then(function(){at("zoomed");shows({height:full/1.25,offsetLeft:0,offsetTop:0});return frame();})
               .then(function(){at("stayedZoomed");shows({scale:1,height:full,width:wide,offsetLeft:0,offsetTop:0});return frame();})
               .then(function(){at("closed");return [710,620,530,460].reduce(function(p,h){return p.then(function(){shows({height:h});return frame();});},Promise.resolve());})
-              .then(function(){at("inSteps");out.full=full;out.wide=wide;done(JSON.stringify(out));});})"#;
+              .then(function(){at("inSteps");var own=document.getElementById("own");shows({height:full});own.focus();own.value="x";own.setSelectionRange(1,1);shows({height:300});return frame();})
+              .then(function(){var own=document.getElementById("own");out.shortText=own.getBoundingClientRect().top;own.value=Array(30).join("line\n")+"end";own.setSelectionRange(own.value.length,own.value.length);own.dispatchEvent(new Event("input",{bubbles:true}));return frame();})
+              .then(function(){out.longText=document.getElementById("own").getBoundingClientRect().top+30*20;out.barTop=bar.getBoundingClientRect().top;out.full=full;out.wide=wide;done(JSON.stringify(out));});})"#;
         let Some(seen) = eval_in_page(&body, expression) else {
             return;
         };
@@ -2519,5 +2522,12 @@ mod tests {
         );
         assert_eq!(seen["closed"]["bottom"], seen["full"], "{seen}");
         assert_eq!(seen["inSteps"]["bottom"], 460, "{seen}");
+        let short_text = seen["shortText"].as_f64().unwrap();
+        assert!((0.0..200.0).contains(&short_text), "{seen}");
+        let (long_text, bar_top) = (
+            seen["longText"].as_f64().unwrap(),
+            seen["barTop"].as_f64().unwrap(),
+        );
+        assert!(long_text <= bar_top && long_text > bar_top - 60.0, "{seen}");
     }
 }

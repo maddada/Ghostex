@@ -157,9 +157,11 @@ function placeMention(target){
       if(cr&&(cr.width>0||cr.height>0))r=cr;
     }
   }
+  mentionMenu.style.maxHeight="";
   var w=mentionMenu.offsetWidth||300,h=mentionMenu.offsetHeight||180,vw=document.documentElement.clientWidth||innerWidth,vh=innerHeight,m=8,gap=6,least=m;
   /* A phone's send bar sits on the keyboard (send_bar.js): the menu keeps to what shows above it. */
-  if(document.documentElement.getAttribute("data-gx-bar")==="bottom"){var sb=document.querySelector("body>.gx-send").getBoundingClientRect();if(sb.height)vh=sb.top;if(window.visualViewport)least+=visualViewport.offsetTop;}
+  if(document.documentElement.getAttribute("data-gx-bar")==="bottom"){var sb=document.querySelector("body>.gx-send").getBoundingClientRect();if(sb.height)vh=sb.top;if(window.visualViewport)least+=visualViewport.offsetTop;
+    if(h>vh-least-m){h=Math.max(40,vh-least-m);mentionMenu.style.maxHeight=h+"px";}}
   var x=Math.min(Math.max(r.left,m),Math.max(m,vw-w-m));
   var y=r.bottom+gap;
   if(y+h>vh-m&&r.top-gap-h>=least)y=r.top-gap-h;
@@ -275,5 +277,7 @@ function setupMentions(){
       pickMention(mentionState.selected);return;
     }
   },true);
-  ["scroll","resize"].forEach(function(name){addEventListener(name,function(){if(mentionState&&mentionMenu&&mentionMenu.classList.contains("gx-m-on"))placeMention(mentionState.target);},true);});
+  function follow(){if(mentionState&&mentionMenu&&mentionMenu.classList.contains("gx-m-on"))placeMention(mentionState.target);}
+  /* A phone's keyboard may change only what shows of the page; a frame later the send bar is on it. */
+  ["scroll","resize"].forEach(function(name){addEventListener(name,follow,true);if(window.visualViewport)visualViewport.addEventListener(name,function(){requestAnimationFrame(follow);});});
 }
