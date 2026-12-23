@@ -485,10 +485,10 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
             else {
                 continue;
             };
-            if mode != Mode::Forward && answered_here.iter().any(|done| done.key == question.key) {
-                continue;
-            }
-            if !landed.contains(&question.key.as_str()) {
+            // An answer already waiting here (from another earlier page) is that change then.
+            let here =
+                mode != Mode::Forward && answered_here.iter().any(|done| done.key == question.key);
+            if !here && !landed.contains(&question.key.as_str()) {
                 let own = super::cards::own_answers(&old_kit, &old_question.key, &question.key);
                 let fits = own.get(&question.key).is_none_or(|value| {
                     question.choices.is_empty()
