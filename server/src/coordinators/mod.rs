@@ -89,6 +89,7 @@ mod v2_rollout;
 mod version_upgrades;
 mod versions;
 mod work;
+mod work_prune;
 mod work_requests;
 mod worker_question_ping;
 
@@ -196,5 +197,6 @@ pub use v2_rollout::*;
 pub use version_upgrades::*;
 pub use versions::*;
 pub use work::*;
+pub use work_prune::prune;
 pub use work_requests::*;
 pub(crate) use worker_question_ping::*;
