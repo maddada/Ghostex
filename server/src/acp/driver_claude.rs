@@ -1464,6 +1464,7 @@ fn spawn_and_init_claude(
         let turn_notify_out = turn_notify.clone();
         let act_out = activity.clone();
         let mode_lock_out = mode_sync_lock.clone();
+        let target_out = record_target.cloned();
         let grants_out = state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -1860,6 +1861,8 @@ fn spawn_and_init_claude(
                                     background::report_compaction(
                                         s.background.compacted(used),
                                         &msg["compact_metadata"],
+                                        target_out.as_ref(),
+                                        msg.get("uuid").and_then(Value::as_str),
                                     );
                                 }
                             } else if subtype == Some("background_tasks_changed") {

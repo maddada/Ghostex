@@ -42,6 +42,7 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
         } => {
             settle_accounts(state, *request_id, outcome.as_ref());
             crate::menus::chrome_switch::settled(state, *request_id, outcome.as_ref());
+            crate::transcript::compaction::settled(state, *request_id, outcome.as_ref());
             crate::menus::mode_restart::settled(state, *request_id, outcome.as_ref());
             effects.extend(crate::menus::actions::switch_settled(
                 state,
