@@ -16,6 +16,7 @@ mod encoder;
 mod files;
 mod help;
 mod hub;
+mod jitter;
 #[cfg(target_os = "linux")]
 mod linux;
 mod login;
@@ -23,6 +24,7 @@ mod login;
 mod mac;
 mod mic;
 mod mp4;
+mod presence;
 mod record;
 mod server;
 mod tls;
@@ -98,6 +100,87 @@ const DEFAULT_AUDIO_DEVICE: &str = if cfg!(target_os = "linux") {
 
 /// The running server's hub, for `allow_audio`.
 static HUB: std::sync::OnceLock<std::sync::Arc<hub::Hub>> = std::sync::OnceLock::new();
+/// The running server's microphone channel, for `allow_mic` and `set_mic_sink`.
+static MIC_TX: std::sync::OnceLock<std::sync::mpsc::Sender<mic::MicMsg>> =
+    std::sync::OnceLock::new();
+
+/// Whether viewers may send their microphone to this computer, for a program that embeds the
+/// server. It may change while they watch: off ends active microphone streaming immediately and
+/// hides the microphone control; on re-probes the virtual microphone sink and offers it if ready.
+/// Viewers have no way to change this gate.
+pub fn allow_mic(on: bool) {
+    let changed = mic::set_allowed(on);
+    if let Some(tx) = MIC_TX.get() {
+        if changed || on {
+            let _ = tx.send(mic::MicMsg::HostGate(on));
+        }
+    }
+}
+
+/// Updates the preferred virtual microphone sink (device name/UID on macOS/Windows, or FIFO path
+/// on Linux) while the helper is running.
+pub fn set_mic_sink(sink: Option<String>) {
+    if let Some(tx) = MIC_TX.get() {
+        let _ = tx.send(mic::MicMsg::SetSink(sink));
+    }
+}
+
+/// Probes macOS CoreAudio for the Ghostex Microphone driver and any third-party loopback
+/// fallback, returning JSON (`{"driverLoaded":bool,"fallbackDevice":string|null}`).
+#[cfg(target_os = "macos")]
+pub fn probe_mac_mic_devices_json() -> String {
+    let (driver_loaded, fallback_device) = mac::mic::probe_driver_devices();
+    serde_json::json!({
+        "driverLoaded": driver_loaded,
+        "fallbackDevice": fallback_device,
+    })
+    .to_string()
+}
+
+/// The computer's default input and every input, as JSON for gxserver's default-input switch:
+/// `{"default":{"uid","name","builtIn"}|null,"inputs":[{"uid","name","builtIn"}]}`.
+#[cfg(target_os = "macos")]
+pub fn mac_inputs_json() -> String {
+    const BUILT_IN: u32 = u32::from_be_bytes(*b"bltn");
+    let inputs = mac::mic::input_devices();
+    let entry = |uid: &str, name: &str| {
+        let built_in = inputs
+            .iter()
+            .any(|(u, _, transport)| u == uid && *transport == BUILT_IN);
+        serde_json::json!({ "uid": uid, "name": name, "builtIn": built_in })
+    };
+    serde_json::json!({
+        "default": mac::mic::default_input().map(|(_, uid, name)| entry(&uid, &name)),
+        "inputs": inputs.iter().map(|(uid, name, _)| entry(uid, name)).collect::<Vec<_>>(),
+    })
+    .to_string()
+}
+
+/// Which apps record from Ghostex Microphone and which from another input, as JSON (the
+/// `micListeners` a viewer gets, for diagnosis).
+#[cfg(target_os = "macos")]
+pub fn mac_listeners_json() -> String {
+    let l = mac::mic::listeners();
+    serde_json::json!({
+        "apps": l.apps,
+        "any": l.any,
+        "defaultInput": l.default_input,
+        "defaultIsVirtualMic": l.default_is_virtual_mic,
+        "elsewhere": l.elsewhere.iter().map(|(app, device)| serde_json::json!({ "app": app, "device": device })).collect::<Vec<_>>(),
+    })
+    .to_string()
+}
+
+/// Makes the input with `uid` the computer's default, as JSON: `{"ok":true}` or
+/// `{"ok":false,"error":"…"}`.
+#[cfg(target_os = "macos")]
+pub fn set_mac_default_input_json(uid: &str) -> String {
+    match mac::mic::set_default_input(uid) {
+        Ok(()) => serde_json::json!({ "ok": true }),
+        Err(error) => serde_json::json!({ "ok": false, "error": error }),
+    }
+    .to_string()
+}
 
 /// Whether viewers may hear this computer, for a program that embeds the server. It may change
 /// while they watch: off ends the capture and every viewer's sound at once, and the viewers'
@@ -121,6 +204,8 @@ pub fn allow_audio(on: bool) {
     }
 }
 
+pub use presence::on_viewers_present;
+
 /// Ghostex: ends the program at once. On Linux `std::process::exit` first runs the exit handlers of
 /// the libraries in it, and NVIDIA's waits forever while the encoder is open: the helper stayed,
 /// still sharing the screen, after gxserver had gone.
@@ -143,6 +228,69 @@ pub fn set_motion_framerate(fps: u32, roomy: u32) {
     video::ROOMY_MOTION_FPS.store(roomy, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn wake_hub() {
+    if let Some(hub) = HUB.get() {
+        hub.wake();
+    }
+}
+
+/// Releases any held input and informs every connected client when a captured single window
+/// ends (closed or protected) so viewers immediately clear old pixels and fail closed.
+#[cfg(target_os = "macos")]
+pub(crate) fn notify_source_state(window_id: u32, state: &str) {
+    let Some(hub) = HUB.get() else {
+        return;
+    };
+    if let Some(tx) = hub.input.lock().as_ref() {
+        let _ = tx.send(input::InputEvent::ReleaseAll);
+    }
+    let payload = serde_json::json!({
+        "t": "sourceState",
+        "scope": "window",
+        "windowId": window_id,
+        "state": state,
+    })
+    .to_string();
+    hub.broadcast(|| hub::Out::Text(payload.clone()));
+}
+
+/// Informs viewers why a single-window input event was refused (covered, moved, closed,
+/// protected, minimized, needsAccessibility, notFocused, outOfBounds).
+#[cfg(target_os = "macos")]
+pub(crate) fn notify_input_refused(window_id: u32, refusal: &mac::windows::InputRefusal) {
+    let Some(hub) = HUB.get() else {
+        return;
+    };
+    let mut obj = serde_json::json!({
+        "t": "inputRefused",
+        "scope": "window",
+        "windowId": window_id,
+        "reason": refusal.reason,
+        "detail": refusal.detail,
+    });
+    if let Some(by) = &refusal.covered_by {
+        obj["coveredBy"] = serde_json::json!(by);
+    }
+    let payload = obj.to_string();
+    hub.broadcast(|| hub::Out::Text(payload.clone()));
+}
+
+/// Clears a previous `inputRefused` banner once confined single-window input succeeds again.
+#[cfg(target_os = "macos")]
+pub(crate) fn notify_input_ready(window_id: u32) {
+    let Some(hub) = HUB.get() else {
+        return;
+    };
+    let payload = serde_json::json!({
+        "t": "inputReady",
+        "scope": "window",
+        "windowId": window_id,
+    })
+    .to_string();
+    hub.broadcast(|| hub::Out::Text(payload.clone()));
+}
+
 /// Runs the server with these command-line flags (without the program name) until it's
 /// told to stop. Takes over the calling thread, which on macOS has to be the main thread.
 pub fn run(args: impl IntoIterator<Item = String>) {
@@ -152,6 +300,10 @@ pub fn run(args: impl IntoIterator<Item = String>) {
         return;
     }
     let a = parse_args(args);
+    #[cfg(target_os = "macos")]
+    if mac::windows::maybe_run_cli_oneshot(&a) {
+        return;
+    }
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .try_init();
     // A panic on any thread ends the process, as in voxl's own release build (panic = "abort"),
@@ -221,12 +373,7 @@ async fn serve(a: HashMap<String, String>) {
             .get("preset")
             .cloned()
             .unwrap_or_else(|| "ultrafast".into()),
-        // Ghostex: on Windows only when asked, until someone has tried it there.
-        hardware: match a.get("encoder").map(|s| s.as_str()) {
-            Some("software") => false,
-            Some("hardware") => true,
-            _ => cfg!(target_os = "linux"),
-        },
+        encoder: encoder::EncoderPreference::new(a.get("encoder").map(|s| s.as_str())),
         // Sliced threads: lower latency than one, and x264's slicing overhead grows with thread
         // count, so more than four only add CPU at 2560x1600. Ghostex: at 4K eight take about 14 ms
         // a frame where four take 18 with the `screen` preset, and 60 frames leave 16.7.
@@ -266,6 +413,9 @@ async fn serve(a: HashMap<String, String>) {
         to_client: matches!(clip, "true" | "out"),
     };
     let audio_on = truthy(a.get("audio-enabled"), true);
+    // Single-window scope-locked sessions omit desktop audio so audio from other apps cannot leak.
+    #[cfg(target_os = "macos")]
+    let audio_on = audio_on && !mac::window_scope_locked();
     #[cfg(all(target_os = "linux", not(feature = "pulseaudio")))]
     let audio_on = audio_on && {
         log::info!("desktop audio off: this voxl was built without PulseAudio");
@@ -392,33 +542,31 @@ async fn serve(a: HashMap<String, String>) {
         max_upload_bytes: (range_max(a.get("max-upload-mb"), 0.0) * 1048576.0) as u64,
     });
     log::info!("file transfer: {transfers} under {}", files.root.display());
-    // --microphone-enabled (as in selkies): browser microphone -> a FIFO that a
-    // PulseAudio module-pipe-source reads as the VM's microphone, or on macOS an
-    // output device that loops back to an input (BlackHole and the like).
+    // --microphone-enabled (as in selkies): browser microphone -> a FIFO that PipeWire/PulseAudio
+    // module-pipe-source reads on Linux, the Ghostex Microphone HAL sink (or fallback loopback
+    // device) on macOS, or a virtual audio cable on Windows. Embedded hosts control permission
+    // dynamically via `allow_mic` (`--ghostex-mic=` + `mic on`/`mic off` on stdin); standalone
+    // `voxl --microphone-enabled=true` opens the gate by default when `allow_mic` was not called.
+    let mic_enabled = truthy(a.get("microphone-enabled"), false);
+    mic::set_default_allowed_if_unset(mic_enabled);
     #[cfg(target_os = "linux")]
-    let mic_sink = Some(
-        a.get("microphone-fifo")
-            .cloned()
-            .unwrap_or_else(|| "/tmp/voxl-mic.fifo".into()),
-    );
-    #[cfg(target_os = "macos")]
-    let mic_sink = truthy(a.get("microphone-enabled"), false)
-        .then(|| mac::mic::find_device(a.get("microphone-device").map(|s| s.as_str())))
-        .flatten();
-    // Windows: a virtual audio cable's playback side (VB-CABLE and the like).
-    #[cfg(windows)]
-    let mic_sink = truthy(a.get("microphone-enabled"), false)
-        .then(|| win::mic::find_device(a.get("microphone-device").map(|s| s.as_str())))
-        .flatten();
-    let mic = truthy(a.get("microphone-enabled"), false)
-        .then_some(())
-        .and(mic_sink)
-        .map(|sink| mic::spawn(sink, hub.clone()));
+    let mic_preferred = a
+        .get("microphone-fifo")
+        .cloned()
+        .or_else(|| Some("/tmp/voxl-mic.fifo".into()));
+    #[cfg(not(target_os = "linux"))]
+    let mic_preferred = a.get("microphone-device").cloned();
+    let mic = mic_enabled.then(|| {
+        let tx = mic::spawn(mic_preferred, hub.clone());
+        let _ = MIC_TX.set(tx.clone());
+        tx
+    });
+    let mic_offered = mic.is_some() && mic::allowed() && mic::snapshot().device_ready;
     {
         let mut extra = hub.hello_extra.lock();
         extra.insert("os".into(), std::env::consts::OS.into());
         extra.insert("audio".into(), audio_on.into());
-        extra.insert("mic".into(), mic.is_some().into());
+        extra.insert("mic".into(), mic_offered.into());
         if read_only {
             extra.insert("readOnly".into(), true.into());
         }

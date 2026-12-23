@@ -48,6 +48,7 @@ struct LinuxSettings {
     display_arg: Option<String>,
     selected_display_id: Option<u32>,
     max_pixels: Option<u64>,
+    initial_max_pixels: Option<u64>,
     fps: u32,
     show_cursor: bool,
     portal_token_file: Option<PathBuf>,
@@ -58,6 +59,7 @@ static SETTINGS: Mutex<LinuxSettings> = Mutex::new(LinuxSettings {
     display_arg: None,
     selected_display_id: None,
     max_pixels: None,
+    initial_max_pixels: None,
     fps: 60,
     show_cursor: false,
     portal_token_file: None,
@@ -134,6 +136,7 @@ pub fn init(a: &HashMap<String, String>) {
     s.display_arg = display_arg;
     s.selected_display_id = None;
     s.max_pixels = max_pixels;
+    s.initial_max_pixels = max_pixels;
     s.fps = fps;
     s.show_cursor = if read_only { true } else { show_cursor };
     s.portal_token_file = portal_token_file;
@@ -155,6 +158,28 @@ pub async fn connect() -> Result<(), String> {
 
 pub fn backend() -> BackendKind {
     SETTINGS.lock().backend
+}
+
+/// Lowers (or restores when `None`) the streamed capture pixel cap for slow-decoding viewers.
+pub fn set_max_pixels_cap(requested: Option<u64>) -> bool {
+    const MIN_CLIENT_MAX_PIXELS: u64 = 640 * 480;
+    let mut s = SETTINGS.lock();
+    let next = match requested {
+        Some(px) if px > 0 => {
+            let clamped = px.max(MIN_CLIENT_MAX_PIXELS);
+            Some(match s.initial_max_pixels {
+                Some(init) => clamped.min(init.max(MIN_CLIENT_MAX_PIXELS)),
+                None => clamped,
+            })
+        }
+        _ => s.initial_max_pixels,
+    };
+    if next == s.max_pixels {
+        return false;
+    }
+    s.max_pixels = next;
+    log::info!("capture pixel cap updated to {:?}", s.max_pixels);
+    true
 }
 
 /// Computes streamed dimensions (even for 4:2:0) respecting optional `--max-capture-pixels`.
