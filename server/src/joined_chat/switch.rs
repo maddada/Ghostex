@@ -52,6 +52,19 @@ pub(crate) async fn handle_switch_chat_agent(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
+    // Nothing was said yet: the agent is just replaced, with no line (agents/drafts.rs).
+    if has_no_conversation(&state, &params).await {
+        let mut params = params;
+        params.remove("stopWorking");
+        return match internal_rpc(&state, "/api/switchDraftAgent", Value::Object(params)).await {
+            Ok(result) => routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, result),
+            ),
+            Err(error) => domain_error_response(endpoint_path, request_id, refuse(error)),
+        };
+    }
     // Its own task, so a client that goes away half way never leaves a chat between two agents.
     let switched = tokio::spawn(async move { switch(&state, params).await })
         .await
@@ -71,6 +84,23 @@ pub(super) fn refuse(message: impl Into<String>) -> DomainStateError {
         code: "invalidState",
         message: message.into(),
     }
+}
+
+async fn has_no_conversation(state: &Arc<AppState>, params: &Map<String, Value>) -> bool {
+    let (worker, params) = (state.clone(), params.clone());
+    blocking(move || {
+        let db = open(&worker)?;
+        let session = DomainRepository::new(&db, &worker.metadata.server_id).get_session(
+            &required(&params, "projectId")?,
+            &required(&params, "sessionId")?,
+        )?;
+        Ok(
+            session
+                .is_some_and(|session| crate::agents::session_has_no_conversation(&db, &session)),
+        )
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// Why this chat keeps its agent, for the kinds of chat that are more than a conversation. They
@@ -304,6 +334,14 @@ const PASSING_KEYS: [&str; 14] = [
     crate::session_chat_model_selection_alert::MODEL_SELECTION_FAILURE_KEY,
 ];
 
+/// Where a row keeps the model its agent starts with, next to its launch settings.
+const MODEL_KEYS: [&str; 4] = [
+    crate::agent_model_pins::SESSION_PIN_KEY,
+    "agentCommand",
+    "accountBaseCommand",
+    "accountCommand",
+];
+
 /// The agent that has the chat now, as it has to be to get it back.
 pub(crate) fn part_of(session: &Value, agent_id: &str, turns: usize) -> Option<Part> {
     let agent_session_id = read_runtime_text(session, "agentSessionId")?;
@@ -360,7 +398,7 @@ fn new_row(
         .or_else(|| read_session_text(&plan.project, "path"))
         .map(PathBuf::from);
     let handover = leave::write_handover(
-        state,
+        &state.paths.app_data_dir,
         session,
         &mut joined,
         project_path.as_deref(),
@@ -399,6 +437,30 @@ fn new_row(
             let (_, mut launch) = split_launch(session);
             runtime.extend(part.runtime_settings.clone());
             launch.extend(part.launch_settings.clone());
+            // It had a model of its own here; one picked now replaces it.
+            if params.get("agentModel").is_some_and(Value::is_string) {
+                let mut picked = params.clone();
+                let account: Map<String, Value> = part
+                    .runtime_settings
+                    .iter()
+                    .filter(|(key, value)| {
+                        super::place::ACCOUNT_KEYS.contains(&key.as_str())
+                            && !MODEL_KEYS.contains(&key.as_str())
+                            && !value.is_null()
+                    })
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect();
+                picked.insert("runtimeSettings".into(), Value::Object(account));
+                let (fresh, fresh_launch) =
+                    fresh_row(db, &plan.project, session, &plan.to_id, &picked)?;
+                for key in MODEL_KEYS {
+                    match fresh.get(key) {
+                        Some(value) => runtime.insert(key.to_string(), value.clone()),
+                        None => runtime.remove(key),
+                    };
+                }
+                launch = fresh_launch;
+            }
             runtime.insert("agentSessionId".into(), json!(part.agent_session_id));
             runtime.insert("agentSessionPath".into(), json!(part.agent_session_path));
             runtime.insert(
@@ -409,7 +471,10 @@ fn new_row(
         }
         None => fresh_row(db, &plan.project, session, &plan.to_id, params)?,
     };
-    joined.write_to(&mut runtime);
+    // Nobody said anything yet: there is nothing to keep and no change to point out.
+    if !(nothing_said && joined.last_agent_id.is_empty()) {
+        joined.write_to(&mut runtime);
+    }
     Ok(NewRow {
         runtime,
         launch,
@@ -638,7 +703,29 @@ async fn switch(
         "/api/startSessionProvider"
     };
     let started = match lifecycle(state, start, &project_id, &session_id).await {
-        Ok(_) => watch_start(state, &project_id, &session_id, &plan.to_family).await,
+        Ok(_) => {
+            // Read after the start, which may have changed how the agent runs.
+            let (worker, project, session) =
+                (state.clone(), project_id.clone(), session_id.clone());
+            let native = blocking(move || {
+                let db = open(&worker)?;
+                let row = DomainRepository::new(&db, &worker.metadata.server_id)
+                    .get_session(&project, &session)?;
+                Ok(row
+                    .filter(crate::acp::session_is_acp)
+                    .and_then(|row| read_runtime_text(&row, crate::acp::SESSION_ACP_FAMILY_KEY)))
+            })
+            .await
+            .unwrap_or(None);
+            watch_start(
+                state,
+                &project_id,
+                &session_id,
+                &plan.to_family,
+                native.as_deref(),
+            )
+            .await
+        }
         Err(error) => Start::Failed(error),
     };
     let (code, message) = match started {
@@ -715,9 +802,20 @@ async fn give_back(
         })
         .await;
     }
+    // The other agent's failed start is told in the answer, so its own notice leaves the chat.
+    crate::acp::startup_error::clear(project_id, session_id);
     if plan.running {
         let _ = lifecycle(state, "/api/wakeSession", project_id, session_id).await;
     }
+    if let Ok(mut cache) = state.session_chat_option_cache.lock() {
+        cache.remove(&crate::server::session_observer_key(project_id, session_id));
+    }
+    crate::session_chat_options::schedule_session_chat_option_redetect(
+        state,
+        project_id,
+        session_id,
+        crate::session_chat_follower::session_chat_agent_for_session(&plan.session).as_deref(),
+    );
 }
 
 enum Start {
@@ -734,11 +832,51 @@ async fn watch_start(
     project_id: &str,
     session_id: &str,
     family: &str,
+    native: Option<&str>,
 ) -> Start {
+    use crate::acp::startup_error;
+    let failed = || {
+        startup_error::get(project_id, session_id).map(|error| {
+            if error.is_auth {
+                Start::SignedOut
+            } else {
+                Start::Failed(error.message)
+            }
+        })
+    };
     let started = Instant::now();
     let mut up_since: Option<Instant> = None;
     while started.elapsed() < START_WAIT {
         tokio::time::sleep(Duration::from_millis(500)).await;
+        // A Native host reports a start that failed, and opens its channel once it is ready, which
+        // ends the wait for its launch. Until then a channel is the old agent's, whose host may
+        // look in once more while it ends.
+        if let Some(native) = native {
+            if let Some(failed) = failed() {
+                return failed;
+            }
+            if startup_error::launched_ago(project_id, session_id).is_none()
+                && crate::acp::channel::live(project_id, session_id, "send")
+                    .is_some_and(|channel| channel.agent.strip_prefix("acp:") == Some(native))
+            {
+                // A returning Codex opens its old conversation only when asked to (`open` in
+                // acp/driver_codex.rs). One that can't has reported why by the time it answers.
+                if crate::acp::channel::live(project_id, session_id, "open").is_none()
+                    || crate::acp::channel::request(
+                        project_id,
+                        session_id,
+                        "open",
+                        json!({}),
+                        START_WAIT,
+                    )
+                    .await
+                    .is_ok()
+                {
+                    return Start::Up;
+                }
+            }
+            continue;
+        }
         let detector = crate::session_chat_options::SessionChatOptionDetector::new(state);
         let (project, session, agent) = (
             project_id.to_string(),
@@ -764,18 +902,25 @@ async fn watch_start(
                 return Start::SignedOut;
             }
         }
+        // Asking whether it may use this folder is up too: the chat shows the question.
+        let asks = seen.notice.as_ref().is_some_and(|notice| {
+            [
+                crate::session_chat_notice::SESSION_CHAT_NOTICE_TRUST_PROMPT,
+                crate::session_chat_notice::SESSION_CHAT_NOTICE_PERMISSIONS_WARNING,
+                "permissionPrompt",
+            ]
+            .contains(&notice.kind.as_str())
+        });
         if seen.agent_gone && started.elapsed() > Duration::from_secs(5) {
             return Start::Failed("the agent's program ended".to_string());
         }
         // A signed-out agent can show its box a moment before it says so.
-        if seen.options.is_some()
-            || crate::acp::channel::live(project_id, session_id, "send").is_some()
-        {
+        if asks || seen.options.is_some() {
             let since = *up_since.get_or_insert_with(Instant::now);
             if since.elapsed() >= Duration::from_secs(1) {
                 return Start::Up;
             }
         }
     }
-    Start::Up
+    native.and_then(|_| failed()).unwrap_or(Start::Up)
 }

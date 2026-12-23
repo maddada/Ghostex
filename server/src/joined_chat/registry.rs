@@ -33,6 +33,12 @@ impl Joined {
             .filter(|(start, _)| start == path)
             .map_or(0, |(_, offset)| *offset)
     }
+
+    /// Whether `path` is a copy the agent made of the file it resumed (a fork of Claude Code's), so
+    /// its rows from before this chat's part are told apart by their time.
+    pub(crate) fn copies_older_rows(&self, path: &Path) -> bool {
+        self.start.as_ref().is_some_and(|(start, _)| start != path)
+    }
 }
 
 type Session = (String, String);

@@ -55,6 +55,11 @@ pub struct DraftSyncState {
 /// (`server/src/voice_agent/tools.rs`, `VOICE_DRAFT_CLIENT_ID`).
 pub const VOICE_DRAFT_CLIENT_ID: &str = "gxserver-voice-agent";
 
+/// The `originClientId` of the unsent text of a chat that moved to another project or computer
+/// (`server/src/session_chat_draft_versions.rs`, `MOVED_DRAFT_CLIENT_ID`): it was in this chat's
+/// box before, so an empty box takes it.
+pub const MOVED_DRAFT_CLIENT_ID: &str = "gxserver-chat-move";
+
 /// `editDraft`: the edit's identity becomes the local version the offer compares against, and the
 /// push waits for typing to pause.
 pub fn edited(state: &mut ChatState, text: &str, version: Option<&Value>, context: &ChatContext) {
@@ -278,7 +283,7 @@ fn clear_sent_elsewhere(
     ])
 }
 
-/// A draft the voice agent wrote goes into the field, under its identity, when that loses nothing
+/// A draft the voice agent wrote, or one that moved here with its chat, goes into the field, under its identity, when that loses nothing
 /// typed here: the field is empty, the draft starts with what it holds (the agent added to it), or
 /// it holds exactly the draft gxserver had before (the user told the agent to replace it, and
 /// gxserver keeps the old text in Recovered). Anything else falls through to the offer bar.
@@ -292,7 +297,10 @@ fn adopt_voice_draft(
     incoming: &SyncedDraft,
     previous_content: Option<String>,
 ) -> Option<Vec<Effect>> {
-    if incoming.origin_client_id != VOICE_DRAFT_CLIENT_ID || incoming.parked == Some(true) {
+    let moved = incoming.origin_client_id == MOVED_DRAFT_CLIENT_ID;
+    if !(moved || incoming.origin_client_id == VOICE_DRAFT_CLIENT_ID)
+        || incoming.parked == Some(true)
+    {
         return None;
     }
     let version = incoming.version.clone()?;
@@ -311,8 +319,9 @@ fn adopt_voice_draft(
         return None;
     }
     let loses_nothing = current.trim().is_empty()
-        || incoming.content.starts_with(&current)
-        || previous_content.as_deref() == Some(current.as_str());
+        || !moved
+            && (incoming.content.starts_with(&current)
+                || previous_content.as_deref() == Some(current.as_str()));
     if !loses_nothing {
         return None;
     }

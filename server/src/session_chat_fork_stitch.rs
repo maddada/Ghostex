@@ -893,13 +893,24 @@ pub fn read_session_chat_tail_page_stitched(
         let part_start = joined
             .as_ref()
             .map_or(0, |joined| joined.start_in(hop_path));
-        let part_starts_here = part_start > 0 && page_before_offset <= part_start;
+        let mut part_starts_here = part_start > 0 && page_before_offset <= part_start;
         if part_starts_here {
             chunk.retain(|message| message.byte_offset.is_none_or(|at| at >= part_start));
             file_has_more = false;
             page_before_offset = part_start;
         }
-        let nothing_said_yet = part_start > 0 && chunk.is_empty();
+        // A fork's copy of that file has the same earlier rows, at other places.
+        if let Some(joined) = joined.as_ref().filter(|joined| {
+            hop == 0 && lineage.ancestor_path(1).is_none() && joined.copies_older_rows(hop_path)
+        }) {
+            let rows = chunk.len();
+            chunk.retain(|message| message.timestamp.is_none_or(|at| at >= joined.since));
+            if chunk.len() < rows {
+                part_starts_here = true;
+                file_has_more = false;
+            }
+        }
+        let nothing_said_yet = (part_start > 0 || part_starts_here) && chunk.is_empty();
         if first_read {
             // Only a live tail read of the current file may carry lifecycle;
             // `read_session_chat_tail_page` already suppresses it for a

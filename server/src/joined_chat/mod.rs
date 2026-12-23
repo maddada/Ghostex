@@ -26,11 +26,13 @@
 //! - [`lead_in`]: what the new agent is told, with the user's next message.
 //! - [`leave`]: writes the current agent's part into the history when the chat leaves it.
 //! - [`switch`]: `/api/switchChatAgent`, another agent on the same computer.
+//! - [`fork_at`]: a fork from a message the current agent did not see or can't go back to.
 //! - [`place`]: another project on the same computer (no_project/move_chat.rs moves the row).
 //! - [`computer`]: another computer, `/api/packChatMove` to `/api/finishChatMove`.
 
 pub(crate) mod computer;
 pub(crate) mod dividers;
+pub(crate) mod fork_at;
 pub(crate) mod history;
 pub(crate) mod lead_in;
 pub(crate) mod leave;
@@ -82,6 +84,13 @@ pub(crate) fn current_part(session: &Value) -> std::io::Result<Vec<SessionChatMe
         Some((agent, path)) => rows(agent, &path, false),
         None => Ok(Vec::new()),
     }
+}
+
+/// Whether the current agent's own conversation holds this message, so the agent can go back to it
+/// itself. Always, for a chat that never changed its agent.
+pub(crate) fn agent_has_message(session: &Value, message_id: &str) -> bool {
+    record::JoinedChat::of_session(session).is_none()
+        || current_part(session).is_ok_and(|rows| rows.iter().any(|row| row.id == message_id))
 }
 
 /// Every row of the chat `path` is the transcript of, oldest first; `whole` includes the saved

@@ -30,7 +30,9 @@ pub(crate) fn session_has_no_conversation(db: &Connection, session: &Value) -> b
     if session_is_draft(session) {
         return true;
     }
+    // A joined chat has a conversation while its new agent has said nothing (joined_chat/).
     if session.get("kind").and_then(Value::as_str) != Some("agent")
+        || crate::joined_chat::record::JoinedChat::of_session(session).is_some()
         || crate::agentbox::is_agentbox_session(session)
     {
         return false;

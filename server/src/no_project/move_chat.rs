@@ -278,6 +278,7 @@ fn move_in_place(state: &AppState, plan: &Plan) -> Result<(Value, bool), DomainS
             &moves,
         )?;
         let new_session_id = moves[0].1.clone();
+        crate::session_chat_draft_versions::moved_with_chat(&db, &target_id, &new_session_id)?;
         for (index, (_, id)) in moves.iter().enumerate() {
             let Some(row) = repository.get_session(&target_id, id)? else {
                 continue;

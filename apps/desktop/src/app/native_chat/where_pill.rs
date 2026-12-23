@@ -662,6 +662,31 @@ impl NativeChatView {
         .detach();
     }
 
+    /// Opens the project or the computer list in the details' place, above the pill. The details are
+    /// a window of their own that closes here, so the list opens from the window the chat is drawn
+    /// in once that one is gone, or the focus it hands back would close the list.
+    fn open_place_list(&mut self, machines: bool, cx: &mut Context<Self>) {
+        let Some(main) = self.open_main_window(cx) else {
+            return;
+        };
+        let pill = self.pill_bounds.cell(WHERE_MENU).get();
+        self.draft_machine_chip_bounds.set(pill);
+        self.draft_project_chip_bounds.set(pill);
+        self.close_pill_menu(cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(16))
+                .await;
+            let _ = main.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| {
+                    this.toggle_draft_place_picker(machines, window, cx);
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+    }
+
     /// The details' header while the chat can move: the project and the computer are the two lists a
     /// new chat's bar has (draft_project_picker.rs), and a pick moves the chat there.
     ///
@@ -683,11 +708,6 @@ impl NativeChatView {
             .is_some_and(|(_, _, others)| others);
         let list = |machines: bool, name: String| {
             let opens = !machines || elsewhere;
-            let bounds = if machines {
-                self.draft_machine_chip_bounds.clone()
-            } else {
-                self.draft_project_chip_bounds.clone()
-            };
             let path = if machines {
                 machine_icon(pill)
             } else {
@@ -699,7 +719,6 @@ impl NativeChatView {
                 } else {
                     "where-pill-project"
                 })
-                .relative()
                 .flex()
                 .items_center()
                 .min_w_0()
@@ -716,9 +735,9 @@ impl NativeChatView {
                         })
                         .chat_cursor_pointer()
                         .hover(move |style| style.bg(wash))
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.toggle_draft_place_picker(machines, window, cx);
+                            this.open_place_list(machines, cx);
                         }))
                 })
                 .child(
@@ -750,11 +769,6 @@ impl NativeChatView {
                             .text_color(ink.secondary),
                     )
                 })
-                .child(
-                    canvas(move |painted, _, _| bounds.set(painted), |_, _, _, _| {})
-                        .absolute()
-                        .inset_0(),
-                )
         };
         div()
             .flex()

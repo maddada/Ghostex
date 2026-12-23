@@ -86,6 +86,20 @@ impl JoinedChat {
         }
     }
 
+    /// The record of a fork of this chat: the same history, and nothing only one of the two may
+    /// have (the note, and the earlier agents' conversations, which switching back resumes).
+    pub(crate) fn for_fork(&self) -> Self {
+        Self {
+            notes_from: None,
+            parts: Vec::new(),
+            lead_in: self
+                .lead_in
+                .clone()
+                .filter(|lead_in| lead_in.sent_at.is_none()),
+            ..self.clone()
+        }
+    }
+
     /// The conversation this chat's note and stashed prompts are filed under.
     pub(crate) fn notes_key(session: &Value) -> Option<String> {
         crate::server::read_runtime_text(session, "agentSessionId")

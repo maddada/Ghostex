@@ -30,7 +30,7 @@ pub(crate) enum Change<'a> {
     },
 }
 
-fn internal(error: impl std::fmt::Display) -> DomainStateError {
+pub(super) fn internal(error: impl std::fmt::Display) -> DomainStateError {
     DomainStateError::corrupt_state(format!("This chat's history could not be saved: {error}"))
 }
 
@@ -119,7 +119,7 @@ pub(crate) struct Handover {
 /// CDXC:SessionChat 2026-12-23 DECISION:
 /// User (Q2394): "last 20 turns", plus a file with the rest the agent can open.
 pub(crate) fn write_handover(
-    state: &AppState,
+    data_dir: &Path,
     session: &Value,
     joined: &mut JoinedChat,
     project_path: Option<&Path>,
@@ -146,7 +146,7 @@ pub(crate) fn write_handover(
                 session_title: title.as_deref(),
                 exports_dir: &folder,
                 selection: Some(&selection),
-                data_dir: Some(&state.paths.app_data_dir),
+                data_dir: Some(data_dir),
                 project_path,
             },
             agent,

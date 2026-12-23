@@ -48,6 +48,22 @@ pub(crate) fn for_new_agent(
     format!("{text}\n{MARK}")
 }
 
+/// The conversation up to the message a chat was forked from.
+pub(crate) fn for_message_fork(title: &str, recent: &Path, whole: Option<&Path>) -> String {
+    let mut text = format!(
+        "This chat was forked from an earlier message of the chat {}. Read the conversation up to there before you answer: {}",
+        quoted(title),
+        recent.display()
+    );
+    if let Some(whole) = whole {
+        text.push_str(&format!(
+            "\nThat file has the latest messages. The whole conversation is in {} when you need something older.",
+            whole.display()
+        ));
+    }
+    format!("{text}\n{MARK}")
+}
+
 /// What an agent that had this chat before missed.
 pub(crate) fn for_returning_agent(title: &str, from: &str, missed: &Path) -> String {
     format!(

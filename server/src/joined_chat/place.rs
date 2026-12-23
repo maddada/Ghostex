@@ -32,7 +32,7 @@ pub(crate) fn follows(family: Option<&str>) -> bool {
 }
 
 /// The account a chat's agent runs on, kept when its conversation starts new.
-const ACCOUNT_KEYS: [&str; 10] = [
+pub(super) const ACCOUNT_KEYS: [&str; 10] = [
     "accountId",
     "accountName",
     "accountColor",
@@ -176,7 +176,7 @@ pub(crate) fn on_project(
         }));
     }
     let handover = leave::write_handover(
-        state,
+        &state.paths.app_data_dir,
         session,
         &mut joined,
         Some(&PathBuf::from(&folder)),

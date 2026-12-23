@@ -144,6 +144,25 @@ pub fn read(
     Ok(draft)
 }
 
+/// Who saved the unsent text of a chat that moved to another project or computer. An empty box takes
+/// it as its own (packages/gx-chat-core/src/composer/draft_sync.rs, `MOVED_DRAFT_CLIENT_ID`); the
+/// chat's id is new to every client, so none has it typed there.
+pub(crate) const MOVED_DRAFT_CLIENT_ID: &str = "gxserver-chat-move";
+
+/// The chat's unsent text came along with it when it moved to `project` + `session`.
+pub(crate) fn moved_with_chat(
+    db: &Connection,
+    project: &str,
+    session: &str,
+) -> Result<(), DomainStateError> {
+    db.execute(
+        "UPDATE session_chat_drafts SET originClientId=?3 WHERE projectId=?1 AND sessionId=?2 AND content<>'' AND parked=0",
+        params![project, session, MOVED_DRAFT_CLIENT_ID],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
 /// CDXC:Drafts 2026-09-19 WHY:
 /// Draft writes read the current revision before writing. In a deferred transaction that read pins a WAL snapshot, and if any other connection commits before the first write SQLite fails at once with "database is locked" without consulting the busy timeout (all 220 logged failures ended in under 51 ms). The composer showed that text above the input. Every draft write transaction (here, handoffs, the queue, and prompt app data) therefore starts Immediate, which takes the write lock first and waits for it.
 pub fn save(

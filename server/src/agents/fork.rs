@@ -105,7 +105,8 @@ fn fork_session_with(
             crate::session_chat_follower::session_chat_agent_for_session(&source_session)
                 .as_deref()
                 == Some("claude");
-        if !is_claude {
+        // What another agent said before the chat came to Claude is not in Claude's conversation.
+        if !is_claude || !crate::joined_chat::agent_has_message(&source_session, message_id) {
             return super::fork_handover::fork_session_at_message_via_handover(
                 repository,
                 lifecycle,
@@ -117,6 +118,19 @@ fn fork_session_with(
                 message_id,
             );
         }
+    }
+    let joined = crate::joined_chat::record::JoinedChat::of_session(&source_session);
+    // An agent that had the chat before can be forked from what it knows; a new one has nothing yet.
+    if joined.as_ref().is_some_and(|joined| joined.start.is_none())
+        && crate::joined_chat::current_part(&source_session).is_ok_and(|rows| rows.is_empty())
+    {
+        let agent = read_text_value(&source_session, "agentId")
+            .map(|id| crate::joined_chat::switch::agent_name(&project, &id))
+            .unwrap_or_else(|| "the agent".to_string());
+        return Err(DomainStateError::bad_request(format!(
+            "{agent} has not answered in this chat yet. Send it a message first."
+        ))
+        .into());
     }
     // A side chat runs the main session's own fork command and approval level (CDXC:SideChats
     // 2026-12-14 in server/src/side_chats/launch.rs).
@@ -146,6 +160,14 @@ fn fork_session_with(
     let mut fork_params = create_agent_fork_session_params(&project, &source_session, &plan);
     if let Some(question) = side_chat_question {
         crate::side_chats::mark_fork_params(&mut fork_params, &lifecycle.session_id, question);
+    }
+    if let (Some(joined), Some(runtime)) = (
+        joined.as_ref(),
+        fork_params
+            .get_mut("runtimeSettings")
+            .and_then(Value::as_object_mut),
+    ) {
+        joined.for_fork().write_to(runtime);
     }
     let empryo_fork = plan
         .get("empryoForkSessionId")

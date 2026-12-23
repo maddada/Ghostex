@@ -722,6 +722,15 @@ impl NativeChatView {
             return;
         };
         let mut choices = app.read(cx).gx_store_project_choices();
+        // A started chat leaves for a project; it doesn't go back to No project.
+        if self.where_movable() && !machines {
+            choices.retain(|choice| {
+                !choice.machines.iter().any(|machine| {
+                    app.read(cx)
+                        .gx_store_is_no_project_target(&machine.machine_id, &machine.project_id)
+                })
+            });
+        }
         let machines_of = if machines {
             let Some(choice) = self.draft_choice(cx) else {
                 return;

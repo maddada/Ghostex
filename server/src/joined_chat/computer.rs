@@ -489,7 +489,14 @@ async fn unpack(
     let session_id = read_session_text(&session, "sessionId")
         .ok_or_else(|| internal("the new row has no id"))?;
     let (worker, project, id) = (state.clone(), project_id.clone(), session_id.clone());
-    let filled = blocking(move || fill(&worker, &project, &id, pack)).await;
+    let refs = pack.refs.clone();
+    let filled = blocking(move || {
+        let filled = fill(&worker, &project, &id, pack)?;
+        crate::no_project::moved_refs::record_from_elsewhere(&open(&worker)?, &refs, &project, &id)
+            .map_err(crate::domain::sql_error)?;
+        Ok(filled)
+    })
+    .await;
     let (draft, queue) = match filled {
         Ok(filled) => filled,
         Err(error) => {
@@ -506,7 +513,8 @@ async fn unpack(
                 "projectId": project_id,
                 "sessionId": session_id,
                 "content": draft,
-                "clientId": "chat-move",
+                "clientId": crate::session_chat_draft_versions::MOVED_DRAFT_CLIENT_ID,
+                "draftVersion": { "draftId": uuid::Uuid::new_v4().to_string(), "revision": 1 },
             }),
         )
         .await;
@@ -524,6 +532,10 @@ async fn unpack(
         )
         .await;
     }
+    // Its agent starts at once, so what was queued goes out without anyone opening the chat. One
+    // that can't start says so in the chat, which is here either way.
+    let _ = switch::lifecycle(state, "/api/startSessionProvider", &project_id, &session_id).await;
+    crate::session_chat_queue_runtime::kick_session_chat_queue();
     Ok(answer(&session_id))
 }
 
@@ -652,8 +664,13 @@ fn fill(
         ..JoinedChat::default()
     };
     let project_path = read_session_text(&session, "cwd").map(PathBuf::from);
-    let handover =
-        leave::write_handover(state, &session, &mut joined, project_path.as_deref(), None)?;
+    let handover = leave::write_handover(
+        &state.paths.app_data_dir,
+        &session,
+        &mut joined,
+        project_path.as_deref(),
+        None,
+    )?;
     joined.lead_in = handover.map(|handover| LeadIn {
         text: lead_in::for_moved_chat(
             &pack.title,
