@@ -812,6 +812,12 @@ pub(crate) fn is_snooze_active(until: Option<&str>) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether the session has a to-do or a to-do style status the Inbox may list.
+pub(crate) fn has_any(session: &Value) -> bool {
+    let record = NeedsYouRecord::of(session);
+    !record.open.is_empty() || record.statuses.iter().any(|note| note.seen_at.is_empty())
+}
+
 /// How many to-dos wait on the user in this session (the pink dot counts them; snoozed ones stay out).
 pub(crate) fn open_count(session: &Value) -> usize {
     // A to-do whose Inbox ping was marked read (`needs-you:<tag>`) leaves the pink dot's count too

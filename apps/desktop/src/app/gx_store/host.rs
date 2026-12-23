@@ -219,6 +219,8 @@ pub(crate) struct GxStoreHost {
     pub(super) hud: super::hud::HudHost,
     /// Every computer's notification feed, merged into the bell (notifications/).
     pub(super) notifications: super::notifications::NotificationFeedsHost,
+    /// Every computer's Inbox, joined for the sidebar's Inbox row and its page (inbox/).
+    pub(crate) inbox: super::inbox::InboxHost,
     /// The status item's per-machine views (indicators/).
     pub(super) indicators: super::indicators::IndicatorsHost,
     /// The Unified sidebar's per-machine lists, alive only while it is selected (unified_sidebar.rs).

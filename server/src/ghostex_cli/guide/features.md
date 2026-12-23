@@ -965,6 +965,28 @@ are saved per computer. The web app shows the rail with the items a browser can
 open (no Settings gear and no Theme row, since a browser page has neither
 window); pinning, dragging and choosing which icons stay in view are on the computer only.
 
+### The Inbox of every project
+
+**Inbox**, right under **New session** in the sidebar (at the top of the sessions list on the phone),
+shows what waits for you in every chat of every project, on all your connected computers. The pink
+number counts only pings: questions, approvals, to-dos and Live pages that need an answer. Finished
+work never adds to it.
+
+Click it for the whole list, grouped by project in the sidebar's order: a project's pings first,
+then its finished work under **N finished**. Answer right there: **Done**, **Allow** or **Deny** (with
+the command it allows), **Choices** for a question, **Read** for finished work. For five seconds
+**Undo** takes an answer back; it goes out even if you close Ghostex meanwhile. Click an item's title
+to open it in its chat. On the phone, tap an item to open it, or hold it for its answers. A
+coordinator's threads aren't listed on their own: what they need is in their coordinator's Inbox.
+
+- **Mute a project**: its **⋯** (or a right-click; hold it on the phone) and **Mute project**. It leaves
+  the list and the number until you press **Unmute** under **Muted projects** at the list's end.
+- **Show only some projects**: **All projects** at the top right, then untick the others. Ghostex
+  remembers it. Both choices are kept by the computer the project is on, so your other devices follow.
+- What you snoozed is under **Snoozed** at the list's end, with **Bring back**.
+- A computer that is offline is named at the top; what waits there comes back when it does. The web
+  app lists only the computer it was opened from. A computer needs a Ghostex that has the Inbox.
+
 ### Project and Unified sidebars
 
 There are two sidebars, picked in Settings > Sidebar > Sidebar

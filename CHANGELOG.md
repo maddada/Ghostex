@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **One Inbox for every project.** The sidebar has an **Inbox** row under New session, and the phone has it above its sessions. It lists what waits for you and what finished in every project, on every connected computer. Answer, allow or deny right there, with 5 seconds to undo. Mute a project, or pick which ones show; the pink number counts only what needs you.
+- **Catch up handles everything in one card.** Allow or deny a thread's command, snooze any item, reply to a finished page and mark all finished items read without leaving it. Answers wait 5 seconds behind an Undo, keys 1 to 4 pick one, and each item says what you asked for.
 - **Calmer account tiles at the bottom of the sidebar.** The account's letters sit beside its logo and the numbers line up on the right. The yellow dots are gone, a used-up limit is red, and the round arrow shows only when a saved limit reset is worth using. An account that no computer is signed in to says "Sign in". A Codex account now shows its usage from your other computers too, on the computer and the phone.
 - **Your text is alone on its line in the chat box.** It starts at the left edge even when you type one word, and the model, its effort and the buttons are always the row below. This is the same on the computer, in the browser and on the phone.
 - **The permission mode moved into the model list.** Click the model in the chat box: the Mode row shows the current mode and changes it, also from the keyboard with the arrow keys and Enter. The two small triangles beside the model are gone, and so is the setting Mode in the chat box.
