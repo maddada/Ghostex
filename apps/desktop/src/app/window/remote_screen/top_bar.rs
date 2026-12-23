@@ -54,8 +54,13 @@ pub(super) struct ScreenInfo {
     pub(super) connected: bool,
     /// `linux`, `macos` or `windows`.
     pub(super) os: String,
-    /// That computer lets its viewers only watch.
+    /// Currently non-controlling (either user toggled View only, another viewer holds control, or
+    /// the host granted View only).
     pub(super) read_only: bool,
+    /// That computer's grant lets this viewer only watch (never able to acquire control).
+    pub(super) granted_read_only: bool,
+    /// Clipboard sync allowed for this lease (`true` by default for older servers).
+    pub(super) clipboard: bool,
     pub(super) displays: Vec<(u64, String)>,
     pub(super) display: u64,
     pub(super) download: bool,
@@ -72,6 +77,15 @@ impl ScreenInfo {
     pub(super) fn with_shared(mut self, hello: &Value) -> Self {
         self.os = hello["os"].as_str().unwrap_or_default().to_string();
         self.read_only = hello["readOnly"].as_bool() == Some(true);
+        // Distinguish "not allowed to control" (`grantedAccessLevel == "view"`) from "currently
+        // not holding control" (`readOnly == true`) so toggling View only can always hand control
+        // back. Older servers omit `grantedAccessLevel`.
+        self.granted_read_only = match hello["grantedAccessLevel"].as_str() {
+            Some("view") => true,
+            Some("control") => false,
+            _ => self.read_only,
+        };
+        self.clipboard = hello["clipboard"].as_bool().unwrap_or(true);
         self.display = hello["displays"]["selected"].as_u64().unwrap_or(0);
         self.displays = hello["displays"]["available"]
             .as_array()
@@ -211,6 +225,9 @@ pub(super) struct ScreenBar {
     silent: bool,
     pub(super) sound: SoundControl,
     view_only: bool,
+    /// Authoritative grant from `/api/remoteScreenStart` and `/api/remoteScreenControl` (None on
+    /// older servers that omit `grantedAccessLevel`).
+    granted_read_only_override: Option<bool>,
     actual_size: bool,
     files_open: bool,
     taking_screenshot: bool,
@@ -244,6 +261,7 @@ impl ScreenBar {
             silent: false,
             sound: SoundControl::new(cx),
             view_only: false,
+            granted_read_only_override: None,
             actual_size: false,
             files_open: false,
             taking_screenshot: false,
@@ -350,6 +368,39 @@ impl ScreenBar {
     pub(super) fn quality_failed(&mut self, quality: Option<String>, cx: &mut Context<Self>) {
         self.quality = quality;
         self.show_notice(ghostex_i18n::tr("Could not change the picture"), cx);
+    }
+
+    /// Syncs View only and granted access level from `/api/remoteScreenStart` or
+    /// `/api/remoteScreenControl`, optionally showing a refusal notice in the bar.
+    pub(super) fn set_control_state(
+        &mut self,
+        view_only: bool,
+        granted_read_only: Option<bool>,
+        notice: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.view_only = view_only;
+        if let Some(ro) = granted_read_only {
+            self.granted_read_only_override = Some(ro);
+        }
+        if let Some(text) = notice {
+            self.show_notice(text, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// Tells the user that pasting was blocked because Clipboard is off on the remote computer.
+    pub(super) fn clipboard_refused(&mut self, cx: &mut Context<Self>) {
+        self.show_notice(ghostex_i18n::tr("Clipboard is off on this computer"), cx);
+    }
+
+    fn is_granted_read_only(&self) -> bool {
+        self.granted_read_only_override.unwrap_or_else(|| {
+            self.info
+                .as_ref()
+                .is_some_and(|info| info.granted_read_only)
+        })
     }
 
     /// The menu went away: the page or the screen behind it is told.
@@ -711,12 +762,13 @@ impl ScreenBar {
         );
         let info = self.info.as_ref().filter(|info| info.connected);
         if let Some(info) = info {
-            let watching = self.view_only || info.read_only;
+            let granted_ro = self.is_granted_read_only();
+            let watching = self.view_only || info.read_only || granted_ro;
             controls.push(
                 self.button(
                     "remote-screen-view-only",
                     "titlebar/eye.svg",
-                    if info.read_only {
+                    if granted_ro {
                         "That computer lets you only watch"
                     } else if watching {
                         "Control the computer again"
@@ -726,10 +778,12 @@ impl ScreenBar {
                     watching,
                     cx,
                     |bar, _, cx| {
-                        if bar.info.as_ref().is_some_and(|info| info.read_only) {
+                        if bar.is_granted_read_only() {
                             return;
                         }
-                        bar.view_only = !bar.view_only;
+                        let currently_watching =
+                            bar.view_only || bar.info.as_ref().is_some_and(|info| info.read_only);
+                        bar.view_only = !currently_watching;
                         bar.hint = None;
                         cx.emit(BarEvent::Command(ScreenCommand::ViewOnly(bar.view_only)));
                     },

@@ -19,7 +19,7 @@ use crate::app::helpers::{
 };
 use crate::app::window::native_modal_kit::{approve_presence_hint, this_computer_place};
 use crate::app::window::notice_modal::{
-    GpuiNoticeModalWindow, NoticeModalCommand, NoticeModalHost, NoticeModalItem,
+    GpuiNoticeModalWindow, NoticeModalChoice, NoticeModalCommand, NoticeModalHost, NoticeModalItem,
     NoticeModalPairing, NoticeModalTone,
 };
 use crate::app::window::toast::{
@@ -104,6 +104,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             hint: None,
             middle_label: None,
             pairing: None,
+            choice: None,
         };
     }
     // Windowless web views' cards (app/windowless_switch_back.rs): their own word on Close.
@@ -126,6 +127,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             hint: None,
             middle_label: None,
             pairing: None,
+            choice: None,
         };
     }
     // "Codex isn't installed": Pick another agent (Settings > Agents) and Install Codex, which
@@ -143,11 +145,34 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             hint: None,
             middle_label: Some("Pick another agent".to_string()),
             pairing: None,
+            choice: None,
         };
     }
-    // "Allow screen control?" (app/remote_screen_state.rs): Decline, Allow once, Always allow,
-    // the words and choices the user approved (Q666).
-    if let Some(GpuiAppToastAction::RemoteScreenApproval { .. }) = &toast.action {
+    // "Let <device> see this screen?" / "Let <device> control this screen?"
+    // (app/remote_screen_state.rs): Decline, Allow once, Always allow, with View and control /
+    // View only when a new device asks for control.
+    if let Some(GpuiAppToastAction::RemoteScreenApproval {
+        requested_access_level,
+        selected_access_level,
+        is_control_upgrade,
+        sound_enabled,
+        ..
+    }) = &toast.action
+    {
+        let control_hint = if *sound_enabled {
+            "It can move the pointer, type, use files and hear this computer's sound."
+        } else {
+            "It can move the pointer, type and use files."
+        };
+        let choice = (!*is_control_upgrade && requested_access_level.allows_control()).then(|| {
+            NoticeModalChoice {
+                options: vec![
+                    ("View and control", control_hint),
+                    ("View only", "It sees the screen, nothing else."),
+                ],
+                selected: usize::from(selected_access_level.is_view_only()),
+            }
+        });
         return NoticeModalItem {
             id: toast.id.clone(),
             tone: NoticeModalTone::Approval,
@@ -160,6 +185,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             hint: None,
             middle_label: Some("Allow once".to_string()),
             pairing: None,
+            choice,
         };
     }
     if let Some(GpuiAppToastAction::SecurityApproval {
@@ -188,6 +214,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 hint: Some("Approve only if that is the computer you expect.".to_string()),
                 middle_label: None,
                 pairing: None,
+                choice: None,
             };
         }
         if let Some(ask) = ghostex_gx_protocol::plain_ask::plain_ask(request, &place) {
@@ -211,6 +238,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                     words: ask.words,
                     check: ask.check.unwrap_or_default(),
                 }),
+                choice: None,
             };
         }
         let asker = match request.requested_by.kind.as_str() {
@@ -245,6 +273,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             hint,
             middle_label: None,
             pairing: None,
+            choice: None,
         };
     }
     NoticeModalItem {
@@ -267,6 +296,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
         hint: None,
         middle_label: None,
         pairing: None,
+        choice: None,
     }
 }
 
@@ -411,12 +441,32 @@ impl GhostexGpuiApp {
     }
 
     fn answer_app_notice(&mut self, command: NoticeModalCommand, cx: &mut gpui::Context<Self>) {
+        if let NoticeModalCommand::SelectChoice { id, index } = command {
+            if let Some(notice) = self.app_notices.queue.iter_mut().find(|n| n.id == id) {
+                if let Some(GpuiAppToastAction::RemoteScreenApproval {
+                    requested_access_level,
+                    selected_access_level,
+                    ..
+                }) = notice.action.as_mut()
+                {
+                    *selected_access_level = if index == 1 || requested_access_level.is_view_only()
+                    {
+                        ghostex_gx_protocol::remote_screen::RemoteScreenAccessLevel::View
+                    } else {
+                        ghostex_gx_protocol::remote_screen::RemoteScreenAccessLevel::Control
+                    };
+                    self.sync_app_notice_window(cx);
+                }
+            }
+            return;
+        }
         let (id, deny, close) = match &command {
             NoticeModalCommand::Act { id } => (id.clone(), false, false),
             NoticeModalCommand::Deny { id } => (id.clone(), true, false),
             NoticeModalCommand::Close { id } => (id.clone(), false, true),
             // Only the Remote screen ask has a third button (Allow once).
             NoticeModalCommand::Middle { id } => (id.clone(), false, false),
+            NoticeModalCommand::SelectChoice { .. } => unreachable!(),
         };
         let middle = matches!(command, NoticeModalCommand::Middle { .. });
         let Some(index) = self.app_notices.queue.iter().position(|n| n.id == id) else {
