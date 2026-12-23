@@ -5084,7 +5084,7 @@ When Codex still has to stop first, Settings lists the sessions in the way and
 offers Pause sessions and continue; paused sessions stay in the sidebar and
 resume when you open them.
 
-Hide emails in Settings > Accounts > Privacy > Broadcast privacy keeps the first and last characters before
+Hide emails in Settings > Interface > Broadcast Mode keeps the first and last characters before
 `@` and shows the same `•••••.•••` for every domain, with no blur effect.
 It also masks email addresses in the Chat
 Status Line below the chat box, the Session details panel, and the Customize
@@ -5092,13 +5092,15 @@ session details dialog's previews and hover text. It also covers account choices
 and selected dropdown values, account setup and reconnect fields, and account
 errors and recovery messages in Settings, launchers, and the account usage popup.
 
-Broadcast mode (Settings > Accounts > Privacy > Broadcast privacy, Toggle
+Broadcast mode (Settings > Interface > Broadcast Mode, `ghostex settings open
+--tab broadcastMode`, a page that also lists what is hidden and what still shows; Toggle
 Broadcast Mode in the command palette, where you can also give it a hotkey, or
 `ghostex broadcast on`; it was called Screenshot mode) hides what is private on
 screen while you stream, record or take screenshots. It masks emails, keys and
 tokens (keeping their kind, like `sk-ant-••••••••`), IP addresses, JWTs,
 `NAME=value` secrets, secret link parameters, hosts and SSH users, pairing
-codes and share passcodes, account names (shown as "Account" and a number) and
+codes and share passcodes, account names (shown as "Account" and a number; the
+account's badge of up to two letters or its number stays on the agent logo) and
 your user name and home folder (shown as `~`); computer names stay. It covers
 Settings, the chat (your prompts, tool output and diffs, the chat boxes while you
 type, where a masked value can't be opened with a click or hover, and pill
@@ -5126,7 +5128,7 @@ itself while Ghostex shares this computer's screen (Remote screen) and while
 your phone records or mirrors its screen, and then off again when that stops,
 unless you changed it in between; "Turn off for now" lets it turn on again the
 next time. To stop that, turn off "Turn on Broadcast mode automatically" in
-Settings > Accounts > Privacy (`broadcastAutoOn`, on by default); then a click
+Settings > Interface > Broadcast Mode (`broadcastAutoOn`, on by default); then a click
 on the pill turns Broadcast mode off right away. While it is on, each agent turn
 carries a one-line note asking the agent not to print keys, emails or IPs in
 full. An agent can turn it on or off with `ghostex broadcast on|off` or
@@ -12191,8 +12193,8 @@ to read (under 4.5:1 for text, 3:1 for grey text, the accent, links and status c
 on a fill) or a border or divider all but vanish, the change is saved and the card says so.
 Commands: `ghostex theme list`, `ghostex theme apply <theme> [--background ...]`, `ghostex theme background list|set|image`, `ghostex theme read`, `ghostex theme set <key>=<value> ...`, `ghostex theme save <name>`, `ghostex theme undo`, `ghostex theme redo`, `ghostex theme history`, `ghostex chief design-theme`. Settings: `themeRoles`, `windowArt`, `windowArtLight`, `windowArtDim`, `windowArtBlur`, `windowArtImage`, `windowArtImageLight`, `savedThemes`.
 
-Settings has an **Interface** group in its sidebar, right under Experience, with six pages: these four for the look,
-then Sidebar and Sessions (`ghostex settings open --tab interface` lists their settings):
+Settings has an **Interface** group in its sidebar, right under Experience, with seven pages: these four for the look,
+then Sidebar, Sessions and Broadcast Mode (`ghostex settings open --tab interface` lists the four look pages' settings):
 **Themes** (`--tab theme`): the Design any theme with AI card, Ghostex uses, the setup's themes (Built-in, Community and Your themes; the **Floating Editor** button by its title closes Settings and opens a compact draggable floating window over the app so you see every change live), Artwork, then Customize this look's folded Colours,
 Window transparency, Chat colours (with Chat theme) and Terminal colours (Terminal theme,
 the palettes, Terminal background and its colour, Terminal background opacity, and the
