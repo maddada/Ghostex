@@ -36,7 +36,7 @@
 use serde_json::{json, Map, Value};
 
 use crate::core::Core;
-use crate::keys::{ProjectKey, SessionKey};
+use crate::keys::{MachineId, ProjectKey, SessionKey};
 
 use super::resolve::text_field;
 
@@ -319,11 +319,18 @@ pub fn plan_bulk_request(core: &Core, message: &Value) -> Option<BulkRequest> {
                 ),
                 "sleepInactiveProjectSessions" => (
                     BulkAction::Sleep,
-                    project_rows(core, &project, |row| is_inactive(row) && !row.non_cli_mode),
+                    project_rows(core, &project, |row| {
+                        is_inactive(row)
+                            && !row.non_cli_mode
+                            && !has_busy_threads(core, &project.machine, row)
+                    }),
                 ),
-                "closeInactiveProjectSessions" => {
-                    (BulkAction::Close, project_rows(core, &project, is_inactive))
-                }
+                "closeInactiveProjectSessions" => (
+                    BulkAction::Close,
+                    project_rows(core, &project, |row| {
+                        is_inactive(row) && !has_busy_threads(core, &project.machine, row)
+                    }),
+                ),
                 _ => return None,
             };
             let ids = rows
@@ -423,6 +430,60 @@ pub(super) fn is_inactive(row: &ghostex_gx_protocol::PresentationSession) -> boo
         // A coordinator's thread gxserver reads as working by its transcript, though its hooks
         // say it stopped (server/src/coordinators/live.rs).
         && row.coordinator_thread_state.as_deref() != Some("working")
+}
+
+/// Whether `row` is a coordinator with work left under it: a thread, also one of a coordinator
+/// that is its thread, works, waits on the user or runs a background shell.
+///
+/// CDXC:SessionSleep 2026-12-23 WHY: Closing a coordinator closes everything under it, so a quiet one is not inactive while something still runs there. The thread state alone does not tell: it calls a thread quiet while only a background shell runs or its question is a form in the chat, and done once it was marked done, even mid-turn. Of a thread on another computer only that state is known here. Close and Sleep on the row itself still go through.
+/// SEE-ALSO: server/src/server/coordinator_close.rs (what a close takes along), server/src/coordinators/auto_sleep.rs (the automatic sleep's own rule).
+pub(crate) fn has_busy_threads(
+    core: &Core,
+    machine: &MachineId,
+    row: &ghostex_gx_protocol::PresentationSession,
+) -> bool {
+    let is_coordinator = |row: &ghostex_gx_protocol::PresentationSession| {
+        row.coordinator_role.as_deref() == Some("coordinator")
+    };
+    let active = |state: Option<&str>| matches!(state, Some("working" | "waiting"));
+    let Some(loaded) = core.presentation().loaded_live(machine) else {
+        return false;
+    };
+    let mut coordinators = vec![row];
+    let mut next = 0;
+    while let Some(row) = coordinators.get(next).copied() {
+        next += 1;
+        if !is_coordinator(row) {
+            continue;
+        }
+        let mut remote = row.coordinator_remote_threads.iter().flatten();
+        if remote.any(|thread| active(thread.thread_state.as_deref())) {
+            return true;
+        }
+        let coordinator = SessionKey {
+            machine: machine.clone(),
+            project_id: row.project_id.clone(),
+            session_id: row.session_id.clone(),
+        };
+        for thread in loaded
+            .server_sessions()
+            .filter(|thread| is_thread_of(thread, &coordinator))
+        {
+            if thread.lifecycle_state == LifecycleState::Running
+                && (thread.activity == SessionActivity::Working
+                    || thread.has_question()
+                    || thread.awaiting_approval
+                    || thread.background_work_detected_at.is_some()
+                    || active(thread.coordinator_thread_state.as_deref()))
+            {
+                return true;
+            }
+            if !coordinators.iter().any(|seen| std::ptr::eq(*seen, thread)) {
+                coordinators.push(thread);
+            }
+        }
+    }
+    false
 }
 
 /// The project's rows that pass a test, in the daemon's own array order.
