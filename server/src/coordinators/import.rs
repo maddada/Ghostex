@@ -564,6 +564,7 @@ pub(crate) fn run_coordinator_import(
             notified: false,
             snoozed_until: None,
             kind: "reminder".to_string(),
+            screen_target: None,
         });
         form_ids_to_clear.push(entry.id.clone());
         moved_forms.push(json!({
@@ -600,6 +601,7 @@ pub(crate) fn run_coordinator_import(
             notified: false,
             snoozed_until: None,
             kind: "reminder".to_string(),
+            screen_target: None,
         });
         moved_forms.push(json!({
             "id": oid,

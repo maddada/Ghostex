@@ -203,13 +203,14 @@ pub fn handle_coordinator_endpoint(
             let ask_floor =
                 crate::session_chat_open_questions::highest_question_tag(&key.0, &key.1)
                     .max(crate::session_needs_you::highest_tag(db, &key));
-            // `fromThread`, `fromNeedsYou`, `byThread` and `byUser` are gxserver's own marks,
-            // never a caller's.
+            // `fromThread`, `fromNeedsYou`, `byThread`, `byUser` and `screenTarget` are
+            // gxserver's own marks, never a caller's.
             let mut params = params.clone();
             params.remove("fromThread");
             params.remove("fromNeedsYou");
             params.remove("byThread");
             params.remove("byUser");
+            params.remove("screenTarget");
             let (mut result, _) = super::work::handle_work_request(
                 db, &key, &threads, &params, ask_floor, &chat_tags,
             )?;
@@ -1636,6 +1637,7 @@ fn handle_worker_work_request(
             params.remove("fromThread");
             params.remove("fromNeedsYou");
             params.remove("byThread");
+            params.remove("screenTarget");
             if op == "ask" {
                 params.insert(
                     "fromThread".into(),

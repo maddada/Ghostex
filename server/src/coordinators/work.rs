@@ -312,6 +312,9 @@ pub struct WorkAsk {
     /// "i" on that answer's button (session_needs_you/answer_details.rs). Additive.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub answer_details: std::collections::BTreeMap<String, String>,
+    /// Optional verified desktop window (`ghostex needs-you add --window <id or app>`). Additive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) screen_target: Option<crate::notification_feed::screen_target::ScreenTarget>,
 }
 
 impl WorkAsk {
@@ -975,6 +978,76 @@ pub fn raised_for_user_since(items: &[WorkItem], since: DateTime<Utc>) -> bool {
         })
 }
 
+/// Open, non-snoozed waiting-window targets held by `key`'s non-dropped work items, as
+/// `(asked_at, tag, screen_target)`.
+pub(crate) fn open_window_targets(
+    db: &Connection,
+    key: &SessionKey,
+) -> Vec<(
+    String,
+    String,
+    crate::notification_feed::screen_target::ScreenTarget,
+)> {
+    let now = Utc::now();
+    let Ok(mut statement) = db.prepare_cached(
+        "SELECT asksJson FROM coordinator_work_items \
+         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
+         AND droppedAt IS NULL AND asksJson != '[]'",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = statement.query_map([&key.0, &key.1], |row| row.get::<_, String>(0)) else {
+        return Vec::new();
+    };
+    rows.flatten()
+        .flat_map(|asks_json| serde_json::from_str::<Vec<WorkAsk>>(&asks_json).unwrap_or_default())
+        .filter(|ask| ask.is_open() && !ask.is_snoozed(now))
+        .filter_map(|ask| {
+            let target = ask
+                .screen_target
+                .filter(|t| t.verified && t.window_id.is_some())?;
+            Some((ask.asked_at, ask.tag, target))
+        })
+        .collect()
+}
+
+/// Clears `screen_target` from any open work ask on `key` pointing at `window_id`.
+/// Returns whether any item changed.
+pub(crate) fn clear_window_target_for_coordinator(
+    db: &Connection,
+    key: &SessionKey,
+    window_id: u32,
+) -> bool {
+    let Ok(items) = list_work_items_where(
+        db,
+        key,
+        "SELECT * FROM coordinator_work_items \
+         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
+         AND droppedAt IS NULL AND asksJson != '[]' ORDER BY itemNumber",
+    ) else {
+        return false;
+    };
+    let mut changed = false;
+    for mut item in items {
+        let mut item_changed = false;
+        for ask in &mut item.asks {
+            if ask.is_open()
+                && ask
+                    .screen_target
+                    .as_ref()
+                    .is_some_and(|t| t.window_id == Some(window_id))
+            {
+                ask.screen_target = None;
+                item_changed = true;
+            }
+        }
+        if item_changed && write_work_item(db, key, &item).is_ok() {
+            changed = true;
+        }
+    }
+    changed
+}
+
 pub(crate) fn write_work_item(
     db: &Connection,
     key: &SessionKey,
@@ -1032,6 +1105,11 @@ pub(crate) fn write_work_item(
     )
     .map_err(sql_error)?;
     note_work_items_written();
+    if item.asks.iter().any(|ask| ask.screen_target.is_some())
+        || crate::notification_feed::screen_target::has_window_target_for_session(&key.1)
+    {
+        crate::session_needs_you::window::sync_after_work_item_write(db, &key.0, &key.1);
+    }
     Ok(())
 }
 
@@ -1046,6 +1124,9 @@ pub(crate) fn delete_work_item(
     )
     .map_err(sql_error)?;
     note_work_items_written();
+    if crate::notification_feed::screen_target::has_window_target_for_session(&key.1) {
+        crate::session_needs_you::window::sync_after_work_item_write(db, &key.0, &key.1);
+    }
     Ok(())
 }
 
@@ -4858,6 +4939,9 @@ pub fn handle_work_request(
                     .and_then(|thread| serde_json::from_value(thread.clone()).ok()),
                 chat_question: Some(chat_question),
                 answer_details,
+                screen_target: params
+                    .get("screenTarget")
+                    .and_then(|value| serde_json::from_value(value.clone()).ok()),
                 ..WorkAsk::default()
             });
             // CDXC:Coordinators 2026-11-25 WHY:
