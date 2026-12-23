@@ -153,8 +153,7 @@ pub(crate) struct Candidates {
     /// or finished with something the user must do (`finish_needs_user`). Each has only a `more` row and is in
     /// `statusCounts`, `moreAgents` and `hiddenCount` only.
     pub(crate) extra: Vec<Candidate>,
-    /// Every agent per board status, indexed as `BoardStatus::ALL` (`statusCounts`): `list`, `extra` and the errors
-    /// that are in neither; idle stays 0.
+    /// Every agent per board status, indexed as `BoardStatus::ALL` (`statusCounts`): `list` and `extra`; idle stays 0.
     pub(crate) status_counts: [usize; BoardStatus::ALL.len()],
 }
 
@@ -679,16 +678,6 @@ pub(crate) fn collect_candidates(
                 memory.remove(&key);
             }
             let Some(candidate) = candidate else {
-                // For the 2 minutes after its finish, an error that no one has read is only counted, without a row.
-                let finished_at = host_time(text(&row["attention"], "enteredAt"))
-                    .filter(|_| text(row, "activity") == "attention");
-                if status == BoardStatus::Error
-                    && !agent_name.is_empty()
-                    && finished_at.is_some_and(|at| now - at < FINISHED_ROW_MS)
-                {
-                    count_status(&mut candidates.status_counts, status);
-                    continue;
-                }
                 // A finished agent counts only as a candidate, for its 2 minutes.
                 let waits = matches!(
                     status,
