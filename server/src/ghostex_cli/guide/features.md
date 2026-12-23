@@ -2690,13 +2690,12 @@ free local dictation app from anomalyco/hex (macOS on Apple silicon, Windows and
 Linux): it transcribes with its own models while it runs on that computer, with
 no key and no internet, and the recording never leaves it. Ghostex no longer has
 a speech model of its own; Hex replaced it. To set Hex up, pick Hex as the
-engine and follow its row: Install Hex asks you to confirm (the dialog shows the exact
-command from Hex's own installer: Homebrew's cask on a Mac, Hex's install script on
-Linux and Windows), then your computer's own prompt (Touch ID, Windows Hello or
-your password), and installs Hex 3 for you; a link beside it opens Hex's
-website (anoma.ly/hex) to download it yourself, and a Mac without Homebrew is
-sent there too. If the install fails the row shows the installer's last lines
-and the command to run by hand. An older Hex without Hex 3's local API counts
+engine and follow its row: Install Hex asks you to confirm, then your
+computer's own prompt (Touch ID, Windows Hello or your password), and Ghostex
+downloads Hex 3 from anoma.ly, checks that it is the official version and installs
+it for you. A Mac needs no Homebrew for it. A link beside it opens Hex's website
+(anoma.ly/hex) to download it yourself. If the install fails, the row says why and
+Install Hex tries again. An older Hex without Hex 3's local API counts
 as not installed. Then open Hex (Open Hex starts it and checks again by itself),
 allow the microphone and download a model in Hex's
 settings (Parakeet v3 for English and 24 European languages, Whisper for the
@@ -12482,7 +12481,9 @@ work saved to a hidden git commit first), **Clear build output in idle worktrees
 **Remove leftover test copies** and **Clear agent temp folders**; **Warn when a computer is
 low on space** (on by default) sends the low-disk notification under 20 GB free, on the phone too; and
 **Clean up now…** lists what the switched-on cleanups would remove before it removes
-anything. The scanner is based on disktree by Tobi Lütke (MIT License). Settings keys:
+anything. Without Storage or any switch, Ghostex also clears its own old server files after
+an update: it keeps the version in use, the one before it and any version an open chat
+still uses. The scanner is based on disktree by Tobi Lütke (MIT License). Settings keys:
 `cleanUpMergedThreads`, `storageWorktreeIdleDays`, `storageClearBuildOutput`,
 `storageBuildOutputIdleDays`, `storageRemoveTestCopies`, `storageClearAgentTemp`,
 `storageLowSpaceWarning`.
