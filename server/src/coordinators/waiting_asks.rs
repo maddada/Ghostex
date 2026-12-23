@@ -1,0 +1,98 @@
+//! Which open asks of a coordinator's work items wait on the user, and how many: what the pink dot
+//! counts.
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, Utc};
+use rusqlite::Connection;
+
+use super::work::WorkAsk;
+use super::SessionKey;
+
+/// The asks of work item `item` that wait on the user: open, not snoozed and not marked as read in
+/// the Inbox (`read`, the session's `readPings`), the ones its pink number counts.
+fn waiting_asks<'a>(
+    item: i64,
+    asks: &'a [WorkAsk],
+    read: &'a [String],
+    now: DateTime<Utc>,
+) -> impl Iterator<Item = &'a WorkAsk> + 'a {
+    asks.iter().filter(move |ask| {
+        ask.is_open()
+            && !ask.is_snoozed(now)
+            && !read.contains(&format!("work-ask:W{item}:{}", ask.tag))
+    })
+}
+
+/// How many asks of a coordinator's active work items wait on the user now. A snoozed one waits
+/// again once `snoozed_until` has passed, unless it was marked as read.
+pub fn open_unsnoozed_ask_count(db: &Connection, key: &SessionKey) -> usize {
+    if super::v2_rollout::is_v1_silenced(db, key) {
+        return 0;
+    }
+    let Ok(mut statement) = db.prepare_cached(
+        "SELECT itemNumber, asksJson FROM coordinator_work_items \
+         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
+         AND finishedAt IS NULL AND droppedAt IS NULL",
+    ) else {
+        return 0;
+    };
+    let Ok(rows) = statement.query_map([&key.0, &key.1], |row| Ok((row.get(0)?, row.get(1)?)))
+    else {
+        return 0;
+    };
+    let mut read = None;
+    rows.flatten()
+        .map(|(item, asks): (i64, String)| waiting_in(db, key, item, &asks, &mut read))
+        .sum()
+}
+
+/// [`open_unsnoozed_ask_count`] for every coordinator, in one query (for snapshots).
+/// A database without the table (minimal test fixture) reads as empty.
+pub fn open_unsnoozed_ask_counts(db: &Connection) -> HashMap<SessionKey, usize> {
+    let mut counts: HashMap<SessionKey, usize> = HashMap::new();
+    let Ok(mut statement) = db.prepare_cached(
+        "SELECT coordinatorProjectId, coordinatorSessionId, itemNumber, asksJson \
+         FROM coordinator_work_items \
+         WHERE finishedAt IS NULL AND droppedAt IS NULL",
+    ) else {
+        return counts;
+    };
+    let Ok(rows) = statement.query_map([], |row| {
+        Ok(((row.get(0)?, row.get(1)?), row.get(2)?, row.get(3)?))
+    }) else {
+        return counts;
+    };
+    let mut read: HashMap<SessionKey, Option<Vec<String>>> = HashMap::new();
+    for (key, item, asks) in rows.flatten() {
+        let (key, item, asks): (SessionKey, i64, String) = (key, item, asks);
+        if super::v2_rollout::is_v1_silenced(db, &key) {
+            continue;
+        }
+        let read = read.entry(key.clone()).or_default();
+        let waiting = waiting_in(db, &key, item, &asks, read);
+        if waiting > 0 {
+            *counts.entry(key).or_default() += waiting;
+        }
+    }
+    counts
+}
+
+/// How many of the stored `asks` of `item` wait; `read` holds the coordinator's read asks once an
+/// open one needed them.
+fn waiting_in(
+    db: &Connection,
+    key: &SessionKey,
+    item: i64,
+    asks: &str,
+    read: &mut Option<Vec<String>>,
+) -> usize {
+    let asks = serde_json::from_str::<Vec<WorkAsk>>(asks).unwrap_or_default();
+    if !asks.iter().any(WorkAsk::is_open) {
+        return 0;
+    }
+    let read = read.get_or_insert_with(|| {
+        crate::session_chat_open_questions::read_read_ping_keys(db, &key.0, &key.1)
+    });
+    waiting_asks(item, &asks, read, Utc::now()).count()
+}

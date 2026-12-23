@@ -132,7 +132,7 @@ pub fn insert_coordinator_presentation_payload(
                 } else {
                     add_coordinator_unsnoozed_asks(
                         session,
-                        super::work::open_unsnoozed_ask_count(db, &key),
+                        super::open_unsnoozed_ask_count(db, &key),
                     );
                     set_session_coordinator_turn_needs_you(session, db, &key);
                 }
@@ -169,7 +169,7 @@ pub fn insert_coordinator_presentation_payload(
     let generated_at = now_iso();
     let chief = crate::chief::read_record(db).map(|record| record.key());
     let mains = super::main_coordinator::main_coordinators(db, repository);
-    let unsnoozed_asks = super::work::open_unsnoozed_ask_counts(db);
+    let unsnoozed_asks = super::open_unsnoozed_ask_counts(db);
     for session in sessions {
         let key = session_key(session);
         let thread = threads.get(&(key.0.as_str(), key.1.as_str())).copied();
@@ -318,7 +318,7 @@ pub fn insert_coordinator_session_projection(
         } else {
             add_coordinator_unsnoozed_asks(
                 presentation_session,
-                super::work::open_unsnoozed_ask_count(db, &key),
+                super::open_unsnoozed_ask_count(db, &key),
             );
             set_session_coordinator_turn_needs_you(presentation_session, db, &key);
         }
