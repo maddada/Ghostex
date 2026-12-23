@@ -57,6 +57,8 @@ use crate::state::{ChatContext, ChatState};
 
 mod answers;
 pub(crate) mod held;
+pub mod items;
+mod tour;
 mod why;
 
 /// How long the end card shows before Catch up closes by itself (the user's note on Q654).
@@ -131,6 +133,8 @@ pub struct CatchUpState {
     /// The list in original Inbox order, independent of jumps (a status's row by page id, an ask's dock row by
     /// key), so the card it is on can still be drawn after its agent retires or replaces it.
     pub rows: Vec<(String, Value)>,
+    /// Set while this run is one stop of a Catch up through every project (`tour.rs`).
+    pub tour: Option<tour::Tour>,
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -646,6 +650,26 @@ pub fn value(
         return out;
     }
     let answered = now.answered;
+    let settled = |how: &str| {
+        run.settled
+            .iter()
+            .filter(|(_, settled)| settled == how)
+            .count()
+    };
+    let chips = chips(&[
+        (read, "read"),
+        (answered + settled("answered"), "answered"),
+        (later + run.kept.len(), "for later"),
+        (settled("snoozed"), "snoozed"),
+        (settled("dismissed"), "not needed"),
+    ]);
+    let undo_left = held::left_ms(state, context.now_millis()).map(|left| left as u64);
+    if let Some(next) = run.tour.as_ref().and_then(|tour| tour.next.as_ref()) {
+        out["phase"] = json!("pause");
+        out["counts"] = json!("Done");
+        out["pause"] = tour::next_card(next, close, undo_left);
+        return out;
+    }
     let mut kept_rows = run.kept_rows.clone();
     kept_rows.retain(|kept| {
         let id = text(kept, "id");
@@ -667,27 +691,19 @@ pub fn value(
     }
     out["phase"] = json!("end");
     out["counts"] = json!("Done");
-    let settled = |how: &str| {
-        run.settled
-            .iter()
-            .filter(|(_, settled)| settled == how)
-            .count()
+    let back = if run.tour.is_some() {
+        json!({ "label": "Back to the Inbox", "command": tour::go_on() })
+    } else {
+        json!({ "label": "Back to the chat", "command": close })
     };
     out["end"] = json!({
         "title": "All caught up",
-        "chips": chips(&[
-            (read, "read"),
-            (answered + settled("answered"), "answered"),
-            (later + run.kept.len(), "for later"),
-            (settled("snoozed"), "snoozed"),
-            (settled("dismissed"), "not needed"),
-        ]),
+        "chips": chips,
         "kept": kept_rows,
         "note": if run.later.is_empty() && run.kept.is_empty() { "" } else { "Kept for later. They stay in your Inbox." },
-        "back": { "label": "Back to the chat", "command": close },
+        "back": back,
         // The last answer can still be undone here, so the card waits for that first.
-        "closeAfterMs": held::left_ms(state, context.now_millis())
-            .map_or(END_CLOSES_AFTER_MS, |left| END_CLOSES_AFTER_MS.max(left as u64)),
+        "closeAfterMs": undo_left.map_or(END_CLOSES_AFTER_MS, |left| END_CLOSES_AFTER_MS.max(left)),
     });
     out
 }
@@ -982,7 +998,7 @@ fn read_statuses(state: &mut ChatState, ids: Vec<String>) -> Vec<Effect> {
 /// `inboxCatchUp {op}`: `start`, `read`, `readAll` (every finished item left), `later`, `undo`,
 /// `asks` (Go to the asks), `askLater {key}`, `opened {key}` (a renderer opened that ask), `settle
 /// {key, how, command}` (Snooze or Not needed), `pass {key}` (Next on an ask whose page was
-/// retired), `showRead` (fold or open the list's Done section), `jump {id}` (an item in the list: a
+/// retired), `goOn` and `tour {tour}` (a run that is one of several, `tour.rs`), `showRead` (fold or open the list's Done section), `jump {id}` (an item in the list: a
 /// status's page id or an ask's key comes next) and `close`.
 pub fn handle(
     state: &mut ChatState,
@@ -999,6 +1015,7 @@ pub fn handle(
     let op = field("op");
     if op == "start" {
         let mut effects = held::flush(state, context);
+        let tour = tour::of(params);
         let (rows, statuses) = inbox(state, context);
         let status_rows = caught_up_statuses(&statuses);
         let statuses: Vec<(String, String)> = status_rows
@@ -1013,6 +1030,11 @@ pub fn handle(
             .collect();
         // The hotkey starts it whatever the Inbox holds; there is nothing to show for an empty one.
         if walked.is_empty() && statuses.is_empty() {
+            // One stop of several that emptied on the way there: on to the next.
+            if tour.is_some() {
+                effects.push(tour::next_stop());
+                return effects;
+            }
             effects.push(Effect::Toast {
                 level: "info".to_string(),
                 message: "You're all caught up".to_string(),
@@ -1040,6 +1062,7 @@ pub fn handle(
             statuses,
             asks,
             rows: started,
+            tour,
             sent: before.sent,
             hold_requests: before.hold_requests,
             cancels: before.cancels,
@@ -1054,14 +1077,17 @@ pub fn handle(
     // The next step ends the last one's Undo, so an answer still waiting goes out first.
     let mut effects = if matches!(
         op.as_str(),
-        "close" | "read" | "readAll" | "later" | "askLater" | "pass"
+        "close" | "goOn" | "read" | "readAll" | "later" | "askLater" | "pass"
     ) {
         held::flush(state, context)
     } else {
         Vec::new()
     };
     match op.as_str() {
-        "close" => {
+        "close" | "goOn" => {
+            if op == "goOn" {
+                effects.push(tour::next_stop());
+            }
             let before = std::mem::take(&mut state.extras.panels.inbox_catch_up);
             state.extras.panels.inbox_catch_up = CatchUpState {
                 sent: before.sent,
@@ -1071,6 +1097,14 @@ pub fn handle(
             };
         }
         "asks" => state.extras.panels.inbox_catch_up.pings_first = true,
+        "tour" => {
+            let run = &mut state.extras.panels.inbox_catch_up;
+            let tour = tour::of(params);
+            if run.tour.is_none() || run.tour == tour {
+                return effects;
+            }
+            run.tour = tour;
+        }
         "showRead" => {
             let run = &mut state.extras.panels.inbox_catch_up;
             run.show_read = !run.show_read;

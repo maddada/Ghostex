@@ -1023,7 +1023,7 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   question, ends the page with
   an "Anything else?" box (the reader can type there and paste images), and adds
   the send bar: a row at the top of the page on a computer, flat on the bottom
-  edge on a phone. It covers nothing, so leave no space for it. Nothing is preselected
+  edge on a phone (above the keyboard while the reader types). It covers nothing, so leave no space for it. Nothing is preselected
   unless you mark it `recommended` or `picked` (the reader can also click a
   pick again to clear it), and a question left blank arrives as `"skipped"` (`null` in older
   Ghostex versions). Don't write your

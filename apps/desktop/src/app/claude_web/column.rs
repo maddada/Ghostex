@@ -76,6 +76,15 @@ impl GhostexGpuiApp {
                     window,
                 );
             }
+            Some(super::place::TakeoverPage::Inbox) => {
+                let inbox = self.render_inbox_page(window, cx);
+                return self.render_takeover_native_column(
+                    "ghostex-gpui-inbox-takeover",
+                    inbox,
+                    layout,
+                    window,
+                );
+            }
             Some(super::place::TakeoverPage::Web(_)) | None => {}
         }
         if let Some(place) = self.web_place_on() {
