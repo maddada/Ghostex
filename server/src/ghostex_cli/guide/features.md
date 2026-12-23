@@ -4971,7 +4971,12 @@ narrow chat panes the card uses a compact layout with one row of usage pills per
 account and a short vertical step list.
 A manual switch waits for your next
 message without sending anything. An automatic switch sends a "." to continue
-the interrupted work once the new account is ready. Configured recovery after
+the interrupted work once the new account is ready. If the chat stays idle with no
+answer for a minute, Ghostex sends it once more; after that the chat shows **This chat
+didn't continue** with **Continue** and **Dismiss**, a red dot in the sidebar and a
+bell notification. Stop always ends it. When Ghostex itself restarts in the middle of
+a switch, the chat carries on by itself if Resume sessions after a restart or power
+loss is on, and shows that card if it is off. Configured recovery after
 errors can also continue work on the same account.
 Whether a session keeps going at a limit comes from When an account hits its
 limit in the provider's rules in Settings > Accounts: Switch accounts (the
