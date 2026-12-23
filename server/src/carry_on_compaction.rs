@@ -187,7 +187,7 @@ const ONE_HOUR_MS: i64 = 60 * 60_000;
 /// How much of a Claude transcript's end is read for its last cache write.
 const TRANSCRIPT_TAIL_BYTES: u64 = 512 * 1024;
 
-/// Whether "Compact workers before a coordinator returns to them" is on (on by default).
+/// Whether "Compact workers before giving them more work" is on (on by default).
 pub(crate) fn compact_workers_enabled() -> bool {
     crate::session_lifecycle::read_sidebar_settings(&crate::paths::get_gxserver_paths(None))
         .and_then(|settings| {

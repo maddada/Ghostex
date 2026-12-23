@@ -138,14 +138,7 @@ impl NativeChatView {
         };
         let s = p.scale;
         let title = text(offer, "title");
-        let size = text(offer, "sizeLabel");
-        let idle = text(offer, "idleLabel");
-        let subtitle = if idle.is_empty() {
-            size
-        } else {
-            format!("{size} · idle {idle}")
-        };
-        let body_copy = text(offer, "detail");
+        let detail = text(offer, "detail");
         let compact_hint = if super::keyboard::chat_mac_keys() {
             "⌥↵"
         } else {
@@ -286,16 +279,9 @@ impl NativeChatView {
             ToneCardParts {
                 look,
                 title,
-                detail: subtitle,
+                detail,
                 trailing: vec![close],
-                body: vec![
-                    div()
-                        .id("compact-prompt-body")
-                        .line_height(px(19.6 * s))
-                        .text_color(p.card_muted)
-                        .child(body_copy)
-                        .into_any_element(),
-                ],
+                body: vec![],
                 footer_start: vec![dont_ask_controls],
                 footer_note: None,
                 footer_end: vec![send_now, compact_then_send],

@@ -12559,8 +12559,8 @@
     },
     {
       "key": "compactWorkersBeforeReturn",
-      "title": "Compact workers before a coordinator returns to them",
-      "subtitle": "When a coordinator messages one of its workers after the worker sat idle longer than its prompt cache lasts (5 minutes or 1 hour for Claude, 30 minutes for Codex), Ghostex compacts a worker at or above Compact chats above first, then hands it the message, to save tokens. Messages you type are never held.",
+      "title": "Compact workers before giving them more work",
+      "subtitle": "When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact chats above, under Defaults, are compacted.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12638,7 +12638,7 @@
     {
       "key": "claudeMemory",
       "title": "Claude memory",
-      "subtitle": "Claude Code saves notes about you and your projects and reads them back at the start of every new chat. In Claude Code's row, for the computer picked at the top: Ghostex sets autoMemoryEnabled in every Claude account's settings there, so it applies to Claude run outside Ghostex too. While memory is on for any account, or a project's own .claude/settings.json turns it back on, Claude Code's row says Memory is on with a yellow triangle, and the notice says why old notes can steer agents off course; Turn off switches memory off there, and Dismiss folds the notice into a yellow i beside the switch on that computer.",
+      "subtitle": "Claude keeps notes about you and your projects and reads them at the start of every new chat. Old or wrong notes can steer it off course.\n\nIn Claude Code's row. The switch counts for every Claude account on the computer picked at the top, also outside Ghostex. While memory is on, the row shows a yellow triangle.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12649,7 +12649,7 @@
     {
       "key": "codexMemory",
       "title": "Codex memories",
-      "subtitle": "Codex saves notes about you and your projects and reads them back in new chats. In Codex's row, for the computer picked at the top: Ghostex sets [features] memories in every Codex config there, so it applies to Codex run outside Ghostex too. While memories are on for any account, or a project's own .codex/config.toml turns them back on, Codex's row says Memory is on with a yellow triangle, and the notice says why old notes can steer agents off course; Turn off switches memories off there, and Dismiss folds the notice into a yellow i beside the switch on that computer.",
+      "subtitle": "Codex keeps notes about you and your projects and reads them in new chats. Old or wrong notes can steer it off course.\n\nIn Codex's row. The switch counts for every Codex account on the computer picked at the top, also outside Ghostex. While memory is on, the row shows a yellow triangle.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12839,7 +12839,7 @@
     {
       "key": "agentSessionMode",
       "title": "Session mode",
-      "subtitle": "Choose Native (best for most people: Ghostex talks to the agent directly, so it's more stable; the default on new Chat-first installs; switching a chat to Terminal-based asks first and interrupts any active turn) or Terminal-based (best if you prefer the terminal: the agent's own CLI, with all its options and instant switching between Chat and Terminal). Applies to sessions started or resumed after you change it.",
+      "subtitle": "Native is best for most people. Ghostex talks to the agent directly, so it's more stable. It's the default.\n\nTerminal-based is best if you prefer the terminal. It runs the agent's own CLI with all its options, and you can switch between Chat and Terminal at any time. Applies to new or resumed sessions.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12946,7 +12946,7 @@
     {
       "key": "compactBeforeSendingAbove",
       "title": "Offer to compact before sending",
-      "subtitle": "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic goes by the size each agent compacts at by itself. For Claude that is 367K in a 1M chat: Claude Code's own number, its 400K automatic size minus the 33K it keeps free. For the other agents it is 80% of theirs. Or pick a size, or Never.",
+      "subtitle": "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic goes by the size each agent compacts at by itself. For Claude that is 367K in a 1M chat. For the other agents it is 80% of theirs. Or pick a size, or Never.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
@@ -15077,7 +15077,7 @@
     {
       "key": "backgroundCompaction",
       "title": "Quick Compact",
-      "subtitle": "Turn Quick Compact on or off: Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. On by default.",
+      "subtitle": "Turn Quick Compact on or off. Compacting takes seconds instead of a minute, because Claude and Codex prepare for it while you work. This uses some of your plan's usage. On by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15432,7 +15432,7 @@
     {
       "key": "backgroundCompactionEnabled",
       "title": "Quick Compact",
-      "subtitle": "Turn Quick Compact on or off: Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. On by default.",
+      "subtitle": "Turn Quick Compact on or off. Compacting takes seconds instead of a minute, because Claude and Codex prepare for it while you work. This uses some of your plan's usage. On by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
