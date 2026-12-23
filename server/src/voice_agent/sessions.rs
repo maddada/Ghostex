@@ -649,45 +649,45 @@ pub(super) fn match_session(sessions: &[SessionInfo], query: &str) -> Match<Sess
         .iter()
         .find(|session| session.reference() == trimmed)
         .or_else(|| {
-            sessions.iter().find(|session| {
-                session.session_id == trimmed
-                    || trimmed.ends_with(&format!(":{}", session.reference()))
-            })
+            // This computer's first, wherever the list puts it.
+            sessions
+                .iter()
+                .filter(|session| {
+                    session.session_id == trimmed
+                        || trimmed.ends_with(&format!(":{}", session.reference()))
+                })
+                .min_by_key(|session| session.computer.is_some())
         })
     {
         return Match::One(found.clone());
     }
-    match pick(
-        sessions
-            .iter()
-            .map(|session| {
-                let context = format!(
-                    "{} {} {}",
-                    session.project,
-                    session.agent,
-                    computer_name(&session.computer)
-                );
-                (score(trimmed, &session.title, &context), session.clone())
-            })
-            .collect(),
-    ) {
-        // A name that fits top-level sessions and threads alike means a top-level one: the user
-        // names a thread clearly when they want it.
-        Match::Ambiguous(candidates)
-            if candidates.iter().any(|session| session.thread_of.is_none()) =>
-        {
-            let mut top: Vec<SessionInfo> = candidates
-                .into_iter()
-                .filter(|session| session.thread_of.is_none())
-                .collect();
-            if top.len() == 1 {
-                Match::One(top.remove(0))
-            } else {
-                Match::Ambiguous(top)
-            }
-        }
-        other => other,
+    let mut scored: Vec<(u32, SessionInfo)> = sessions
+        .iter()
+        .map(|session| {
+            let context = format!(
+                "{} {} {}",
+                session.project,
+                session.agent,
+                computer_name(&session.computer)
+            );
+            (score(trimmed, &session.title, &context), session.clone())
+        })
+        .collect();
+    // A name that fits top-level sessions and threads alike means a top-level one: the user names
+    // a thread clearly when they want it. The threads go before `pick` cuts the candidates to
+    // five, or many threads of one name leave a single top-level session standing, taken without
+    // asking although another one fits too.
+    let best = scored.iter().map(|(points, _)| *points).max().unwrap_or(0);
+    let close = |points: u32| match best {
+        1000.. => points >= 1000,
+        _ => points > 0 && points + 60 > best,
+    };
+    let top =
+        |(points, session): &(u32, SessionInfo)| close(*points) && session.thread_of.is_none();
+    if scored.iter().any(top) {
+        scored.retain(top);
     }
+    pick(scored)
 }
 
 pub(super) fn match_project(projects: &[ProjectInfo], query: &str) -> Match<ProjectInfo> {
