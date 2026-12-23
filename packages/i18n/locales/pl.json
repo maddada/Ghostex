@@ -6192,5 +6192,19 @@
  "Compact idle OpenCode chats automatically": "Automatycznie kompaktuj bezczynne czaty OpenCode",
  "A long OpenCode chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "Długi czat OpenCode bezczynny przez 25 minut jest kompaktowany automatycznie, zanim wypadnie z pamięci podręcznej, dzięki czemu następna wiadomość kosztuje mniej. Czat informuje, kiedy to się stało, a trzy kropki w tym miejscu to wyłączają. Tylko czaty o rozmiarze co najmniej takim, jak w ustawieniu Kompaktuj czaty powyżej. Automatyczne usypianie na to czeka.",
  "Compact idle Grok Build chats automatically": "Automatycznie kompaktuj bezczynne czaty Grok Build",
- "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "Długi czat Grok Build bezczynny przez 25 minut jest kompaktowany automatycznie, zanim wypadnie z pamięci podręcznej, dzięki czemu następna wiadomość kosztuje mniej. Czat informuje, kiedy to się stało, a trzy kropki w tym miejscu to wyłączają. Tylko czaty o rozmiarze co najmniej takim, jak w ustawieniu Kompaktuj czaty powyżej. Automatyczne usypianie na to czeka."
+ "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "Długi czat Grok Build bezczynny przez 25 minut jest kompaktowany automatycznie, zanim wypadnie z pamięci podręcznej, dzięki czemu następna wiadomość kosztuje mniej. Czat informuje, kiedy to się stało, a trzy kropki w tym miejscu to wyłączają. Tylko czaty o rozmiarze co najmniej takim, jak w ustawieniu Kompaktuj czaty powyżej. Automatyczne usypianie na to czeka.",
+ "Read your draft": "Odczyt wersji roboczej",
+ "Change your draft": "Zmiana wersji roboczej",
+ "Ask your Background model": "Pytanie modelu w tle",
+ "Read your chats": "Odczyt czatów",
+ "See the message you are writing when you use it in a chat.": "Widzi wiadomość, którą piszesz, gdy używasz go na czacie.",
+ "Change the message you are writing when you use it in a chat.": "Zmienia wiadomość, którą piszesz, gdy używasz go na czacie.",
+ "Send a prompt to your Background model and read its answer.": "Wysyła prompt do modelu w tle i odczytuje jego odpowiedź.",
+ "Read a chat's title and last reply, and know when a reply is done.": "Odczytuje tytuł i ostatnią odpowiedź czatu oraz wie, kiedy odpowiedź jest gotowa.",
+ "It needs the “Change your draft” permission to change your message.": "Potrzebuje uprawnienia „Zmiana wersji roboczej”, aby zmienić Twoją wiadomość.",
+ "It needs the “Ask your Background model” permission to use that model.": "Potrzebuje uprawnienia „Pytanie modelu w tle”, aby użyć tego modelu.",
+ "It needs the “Read your chats” permission to read this chat.": "Potrzebuje uprawnienia „Odczyt czatów”, aby przeczytać ten czat.",
+ "This extension stopped.": "To rozszerzenie zostało zatrzymane.",
+ "This extension took too long, so it was stopped.": "To rozszerzenie działało zbyt długo i zostało zatrzymane.",
+ "{extension} didn't finish": "Rozszerzenie {extension} nie dokończyło działania"
 }

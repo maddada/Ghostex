@@ -71,6 +71,10 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             params: Box::new(serde_json::json!({})),
         }],
         ActionKind::SelectOption => select_option(state, action, context),
+        ActionKind::SetDraftCoordinator => {
+            crate::menus::draft_coordinator::set(state, action);
+            Vec::new()
+        }
         ActionKind::RestartInMode => crate::menus::mode_restart::toggle(state, action),
         ActionKind::SetClaudeChrome => crate::menus::chrome_switch::toggle(state, action),
         ActionKind::SetAutomaticCompaction => crate::transcript::compaction::set(state, action),
@@ -255,7 +259,11 @@ pub fn switch_settled(
 /// The decision tree is `option-dispatch.ts`'s `plan_dispatch`; the plan's steps are then walked
 /// one answer at a time by `crate::menus::dispatch_run`, because the TypeScript awaited them in
 /// order (a `command-confirm-picker` types the command and only then presses Enter).
-fn select_option(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> Vec<Effect> {
+pub(super) fn select_option(
+    state: &mut ChatState,
+    action: &UserAction,
+    context: &ChatContext,
+) -> Vec<Effect> {
     let Some(descriptor_id) = action.params.get("descriptorId").and_then(Value::as_str) else {
         return Vec::new();
     };

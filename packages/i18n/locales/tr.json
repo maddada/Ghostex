@@ -6213,5 +6213,19 @@
  "Compact idle OpenCode chats automatically": "Boştaki OpenCode sohbetlerini otomatik sıkıştır",
  "A long OpenCode chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "25 dakikadır boşta olan uzun bir OpenCode sohbeti, önbellekten düşmeden önce otomatik olarak sıkıştırılır; böylece bir sonraki mesajınız daha az tutar. Sohbet bunun ne zaman olduğunu gösterir ve oradaki üç nokta bunu kapatır. Yalnızca Sohbetleri şu boyutun üzerinde sıkıştır ayarına eşit veya üstündeki sohbetler. Otomatik uyku bunu bekler.",
  "Compact idle Grok Build chats automatically": "Boştaki Grok Build sohbetlerini otomatik sıkıştır",
- "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "25 dakikadır boşta olan uzun bir Grok Build sohbeti, önbellekten düşmeden önce otomatik olarak sıkıştırılır; böylece bir sonraki mesajınız daha az tutar. Sohbet bunun ne zaman olduğunu gösterir ve oradaki üç nokta bunu kapatır. Yalnızca Sohbetleri şu boyutun üzerinde sıkıştır ayarına eşit veya üstündeki sohbetler. Otomatik uyku bunu bekler."
+ "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "25 dakikadır boşta olan uzun bir Grok Build sohbeti, önbellekten düşmeden önce otomatik olarak sıkıştırılır; böylece bir sonraki mesajınız daha az tutar. Sohbet bunun ne zaman olduğunu gösterir ve oradaki üç nokta bunu kapatır. Yalnızca Sohbetleri şu boyutun üzerinde sıkıştır ayarına eşit veya üstündeki sohbetler. Otomatik uyku bunu bekler.",
+ "Read your draft": "Taslağını oku",
+ "Change your draft": "Taslağını değiştir",
+ "Ask your Background model": "Arka plan modeline sor",
+ "Read your chats": "Sohbetlerini oku",
+ "See the message you are writing when you use it in a chat.": "Bir sohbette kullandığınızda yazmakta olduğunuz mesajı görür.",
+ "Change the message you are writing when you use it in a chat.": "Bir sohbette kullandığınızda yazmakta olduğunuz mesajı değiştirir.",
+ "Send a prompt to your Background model and read its answer.": "Arka plan modelinize bir istem gönderir ve yanıtını okur.",
+ "Read a chat's title and last reply, and know when a reply is done.": "Bir sohbetin başlığını ve son yanıtını okur, yanıtın ne zaman bittiğini bilir.",
+ "It needs the “Change your draft” permission to change your message.": "Mesajınızı değiştirmek için “Taslağını değiştir” izni gerekiyor.",
+ "It needs the “Ask your Background model” permission to use that model.": "O modeli kullanmak için “Arka plan modeline sor” izni gerekiyor.",
+ "It needs the “Read your chats” permission to read this chat.": "Bu sohbeti okumak için “Sohbetlerini oku” izni gerekiyor.",
+ "This extension stopped.": "Bu eklenti durdu.",
+ "This extension took too long, so it was stopped.": "Bu eklenti çok uzun sürdüğü için durduruldu.",
+ "{extension} didn't finish": "{extension} tamamlanmadı"
 }

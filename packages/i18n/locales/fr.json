@@ -6114,5 +6114,19 @@
  "Compact idle OpenCode chats automatically": "Compacter automatiquement les chats OpenCode inactifs",
  "A long OpenCode chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "Un long chat OpenCode inactif depuis 25 minutes est compacté automatiquement, avant de sortir du cache, pour que votre prochain message coûte moins cher. Le chat indique quand cela s'est produit, et les trois points à cet endroit le désactivent. Seulement les chats à partir de la taille de Compacter les chats ci-dessus. La Veille auto l'attend.",
  "Compact idle Grok Build chats automatically": "Compacter automatiquement les chats Grok Build inactifs",
- "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "Un long chat Grok Build inactif depuis 25 minutes est compacté automatiquement, avant de sortir du cache, pour que votre prochain message coûte moins cher. Le chat indique quand cela s'est produit, et les trois points à cet endroit le désactivent. Seulement les chats à partir de la taille de Compacter les chats ci-dessus. La Veille auto l'attend."
+ "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "Un long chat Grok Build inactif depuis 25 minutes est compacté automatiquement, avant de sortir du cache, pour que votre prochain message coûte moins cher. Le chat indique quand cela s'est produit, et les trois points à cet endroit le désactivent. Seulement les chats à partir de la taille de Compacter les chats ci-dessus. La Veille auto l'attend.",
+ "Read your draft": "Lire votre brouillon",
+ "Change your draft": "Modifier votre brouillon",
+ "Ask your Background model": "Interroger votre modèle d'arrière-plan",
+ "Read your chats": "Lire vos chats",
+ "See the message you are writing when you use it in a chat.": "Voir le message que vous écrivez quand vous l'utilisez dans un chat.",
+ "Change the message you are writing when you use it in a chat.": "Modifier le message que vous écrivez quand vous l'utilisez dans un chat.",
+ "Send a prompt to your Background model and read its answer.": "Envoyer un prompt à votre modèle d'arrière-plan et lire sa réponse.",
+ "Read a chat's title and last reply, and know when a reply is done.": "Lire le titre et la dernière réponse d'un chat, et savoir quand une réponse est terminée.",
+ "It needs the “Change your draft” permission to change your message.": "Il faut l'autorisation « Modifier votre brouillon » pour modifier votre message.",
+ "It needs the “Ask your Background model” permission to use that model.": "Il faut l'autorisation « Interroger votre modèle d'arrière-plan » pour utiliser ce modèle.",
+ "It needs the “Read your chats” permission to read this chat.": "Il faut l'autorisation « Lire vos chats » pour lire ce chat.",
+ "This extension stopped.": "Cette extension s'est arrêtée.",
+ "This extension took too long, so it was stopped.": "Cette extension a mis trop de temps et a été arrêtée.",
+ "{extension} didn't finish": "{extension} n'a pas terminé"
 }

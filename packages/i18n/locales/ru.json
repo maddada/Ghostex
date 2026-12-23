@@ -6216,5 +6216,19 @@
  "Compact idle OpenCode chats automatically": "Автоматически сжимать неактивные чаты OpenCode",
  "A long OpenCode chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "Длинный чат OpenCode, неактивный 25 минут, сжимается автоматически до того, как выпадет из кеша, чтобы следующее ваше сообщение стоило дешевле. Чат показывает, когда это произошло, а три точки там же это отключают. Только чаты размером не меньше «Сжимать чаты свыше». Автосон ждёт этого.",
  "Compact idle Grok Build chats automatically": "Автоматически сжимать неактивные чаты Grok Build",
- "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "Длинный чат Grok Build, неактивный 25 минут, сжимается автоматически до того, как выпадет из кеша, чтобы следующее ваше сообщение стоило дешевле. Чат показывает, когда это произошло, а три точки там же это отключают. Только чаты размером не меньше «Сжимать чаты свыше». Автосон ждёт этого."
+ "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "Длинный чат Grok Build, неактивный 25 минут, сжимается автоматически до того, как выпадет из кеша, чтобы следующее ваше сообщение стоило дешевле. Чат показывает, когда это произошло, а три точки там же это отключают. Только чаты размером не меньше «Сжимать чаты свыше». Автосон ждёт этого.",
+ "Read your draft": "Читать ваш черновик",
+ "Change your draft": "Менять ваш черновик",
+ "Ask your Background model": "Обращаться к фоновой модели",
+ "Read your chats": "Читать ваши чаты",
+ "See the message you are writing when you use it in a chat.": "Видеть сообщение, которое вы пишете, когда вы используете его в чате.",
+ "Change the message you are writing when you use it in a chat.": "Менять сообщение, которое вы пишете, когда вы используете его в чате.",
+ "Send a prompt to your Background model and read its answer.": "Отправлять запрос фоновой модели и читать её ответ.",
+ "Read a chat's title and last reply, and know when a reply is done.": "Читать название и последний ответ чата и знать, когда ответ готов.",
+ "It needs the “Change your draft” permission to change your message.": "Нужно разрешение «Менять ваш черновик», чтобы изменить ваше сообщение.",
+ "It needs the “Ask your Background model” permission to use that model.": "Нужно разрешение «Обращаться к фоновой модели», чтобы использовать эту модель.",
+ "It needs the “Read your chats” permission to read this chat.": "Нужно разрешение «Читать ваши чаты», чтобы прочитать этот чат.",
+ "This extension stopped.": "Это расширение остановилось.",
+ "This extension took too long, so it was stopped.": "Это расширение работало слишком долго и было остановлено.",
+ "{extension} didn't finish": "{extension}: не удалось завершить"
 }

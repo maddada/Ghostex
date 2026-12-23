@@ -6162,5 +6162,19 @@
  "Compact idle OpenCode chats automatically": "Compactar chats ociosos do OpenCode automaticamente",
  "A long OpenCode chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "Um chat longo do OpenCode que ficou ocioso por 25 minutos é compactado automaticamente, antes de sair do cache, para a sua próxima mensagem custar menos. O chat avisa quando isso aconteceu, e os três pontos ali desativam o recurso. Só chats que atingem o valor de Compactar chats a partir de desse agente. A Suspensão automática espera por ele.",
  "Compact idle Grok Build chats automatically": "Compactar chats ociosos do Grok Build automaticamente",
- "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "Um chat longo do Grok Build que ficou ocioso por 25 minutos é compactado automaticamente, antes de sair do cache, para a sua próxima mensagem custar menos. O chat avisa quando isso aconteceu, e os três pontos ali desativam o recurso. Só chats que atingem o valor de Compactar chats a partir de desse agente. A Suspensão automática espera por ele."
+ "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "Um chat longo do Grok Build que ficou ocioso por 25 minutos é compactado automaticamente, antes de sair do cache, para a sua próxima mensagem custar menos. O chat avisa quando isso aconteceu, e os três pontos ali desativam o recurso. Só chats que atingem o valor de Compactar chats a partir de desse agente. A Suspensão automática espera por ele.",
+ "Read your draft": "Ler o seu rascunho",
+ "Change your draft": "Alterar o seu rascunho",
+ "Ask your Background model": "Perguntar ao seu modelo em segundo plano",
+ "Read your chats": "Ler os seus chats",
+ "See the message you are writing when you use it in a chat.": "Ver a mensagem que você está escrevendo quando a usa em um chat.",
+ "Change the message you are writing when you use it in a chat.": "Alterar a mensagem que você está escrevendo quando a usa em um chat.",
+ "Send a prompt to your Background model and read its answer.": "Enviar um prompt ao seu modelo em segundo plano e ler a resposta.",
+ "Read a chat's title and last reply, and know when a reply is done.": "Ler o título e a última resposta de um chat e saber quando uma resposta termina.",
+ "It needs the “Change your draft” permission to change your message.": "Precisa da permissão “Alterar o seu rascunho” para alterar a sua mensagem.",
+ "It needs the “Ask your Background model” permission to use that model.": "Precisa da permissão “Perguntar ao seu modelo em segundo plano” para usar esse modelo.",
+ "It needs the “Read your chats” permission to read this chat.": "Precisa da permissão “Ler os seus chats” para ler este chat.",
+ "This extension stopped.": "Esta extensão parou.",
+ "This extension took too long, so it was stopped.": "Esta extensão demorou demais e foi interrompida.",
+ "{extension} didn't finish": "{extension} não terminou"
 }

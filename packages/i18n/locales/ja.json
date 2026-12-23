@@ -6235,5 +6235,19 @@
  "Compact idle OpenCode chats automatically": "アイドル状態の OpenCode チャットを自動で圧縮",
  "A long OpenCode chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "25分アイドル状態の長い OpenCode チャットは、キャッシュから外れる前に自動で圧縮されるため、次のメッセージのコストが下がります。圧縮されたときはチャットに表示され、そこの3つの点からオフにできます。「チャットを圧縮するサイズ」以上のチャットのみが対象です。自動スリープはこれを待ちます。",
  "Compact idle Grok Build chats automatically": "アイドル状態の Grok Build チャットを自動で圧縮",
- "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "25分アイドル状態の長い Grok Build チャットは、キャッシュから外れる前に自動で圧縮されるため、次のメッセージのコストが下がります。圧縮されたときはチャットに表示され、そこの3つの点からオフにできます。「チャットを圧縮するサイズ」以上のチャットのみが対象です。自動スリープはこれを待ちます。"
+ "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.": "25分アイドル状態の長い Grok Build チャットは、キャッシュから外れる前に自動で圧縮されるため、次のメッセージのコストが下がります。圧縮されたときはチャットに表示され、そこの3つの点からオフにできます。「チャットを圧縮するサイズ」以上のチャットのみが対象です。自動スリープはこれを待ちます。",
+ "Read your draft": "下書きを読む",
+ "Change your draft": "下書きを変更する",
+ "Ask your Background model": "バックグラウンドモデルに質問する",
+ "Read your chats": "チャットを読む",
+ "See the message you are writing when you use it in a chat.": "チャットで使うときに、入力中のメッセージを読み取ります。",
+ "Change the message you are writing when you use it in a chat.": "チャットで使うときに、入力中のメッセージを変更します。",
+ "Send a prompt to your Background model and read its answer.": "バックグラウンドモデルにプロンプトを送り、その回答を読み取ります。",
+ "Read a chat's title and last reply, and know when a reply is done.": "チャットのタイトルと最後の返信を読み取り、返信が終わったことを知ります。",
+ "It needs the “Change your draft” permission to change your message.": "「下書きを変更する」の許可がないため、メッセージを変更できません。",
+ "It needs the “Ask your Background model” permission to use that model.": "「バックグラウンドモデルに質問する」の許可がないため、そのモデルを使えません。",
+ "It needs the “Read your chats” permission to read this chat.": "「チャットを読む」の許可がないため、このチャットを読めません。",
+ "This extension stopped.": "この拡張機能は停止しました。",
+ "This extension took too long, so it was stopped.": "この拡張機能は時間がかかりすぎたため停止しました。",
+ "{extension} didn't finish": "{extension} は完了しませんでした"
 }

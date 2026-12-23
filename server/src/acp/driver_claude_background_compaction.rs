@@ -982,6 +982,7 @@ pub(super) fn apply_before_send(
         if switched {
             s.background.usage.clear();
             s.usage_used_tokens = None;
+            s.resumed_size = None;
         }
         if message == rules::MessageKind::Compact {
             s.working = false;
