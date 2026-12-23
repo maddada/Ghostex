@@ -1,5 +1,6 @@
 pub(crate) mod api_errors;
 pub(crate) mod autopilot;
+pub(crate) mod carry_on;
 pub(crate) mod claude_background;
 pub(crate) mod claude_config_folders;
 pub(crate) mod claude_connectors;
@@ -43,6 +44,7 @@ mod history_pi;
 mod history_zcode;
 pub(crate) mod hub;
 pub(crate) mod launch;
+pub(crate) mod limit_hold;
 pub(crate) mod limit_wait;
 mod limits_order;
 pub(crate) mod live_usage;

@@ -4,9 +4,9 @@
 //! line of help, and the buttons that fix it.
 //!
 //! - Hex 3 not found: Install Hex and a link to Hex's website. On this computer the app asks for
-//!   the system presence prompt and runs Hex's own installer (`hex_install_plan.rs`,
-//!   `app/voice_agent/hex_install.rs`) after a confirm dialog that shows the command; a remote
-//!   computer's Hex is installed by its gxserver (`/api/managedTools`).
+//!   the system presence prompt (`app/voice_agent/hex_install.rs`) after a confirm dialog; then
+//!   the shown computer's gxserver installs Hex, this one's or a remote one's alike
+//!   (`/api/managedTools`).
 //! - Hex not running: Open Hex (this computer) which then checks again by itself, and Check
 //!   again. Dictating opens it too.
 //! - Hex running: "Hex is running" with a picker of the models it has ready.
@@ -19,12 +19,10 @@
 //! SEE-ALSO: server/src/voice_agent/speech/hex.rs (CDXC:Dictate 2026-11-07), server/src/managed_tools/hex.rs.
 
 use super::super::super::fields::{
-    SettingsDialogSpec, dialog_footer, local_tool_install_id, run_in_terminal_button,
-    settings_dialog, tooltip_text,
+    SettingsDialogSpec, dialog_footer, run_in_terminal_button, settings_dialog, tooltip_text,
 };
-use super::hex_install_plan::{HEX_HOST, HEX_SITE, plan};
 use super::*;
-use gpui::{ClickEvent, FocusHandle, FontWeight};
+use gpui::{ClickEvent, FocusHandle};
 
 /// The Hex model picker's width: room for the longest model names Hex lists ("SenseVoice Small").
 const HEX_MODEL_PICKER_WIDTH: f32 = 240.0;
@@ -36,17 +34,11 @@ const INSTALL_POLL: Duration = Duration::from_secs(2);
 const OPEN_POLL: Duration = Duration::from_millis(1500);
 const OPEN_POLLS: usize = 14;
 
-/// Homebrew's website, for a Mac without it.
-const BREW_SITE: &str = "https://brew.sh";
+/// Hex's website, where people can also download it themselves.
+const HEX_SITE: &str = "https://anoma.ly/hex/";
 
-/// Where Install Hex on this computer stands (`hexInstallState` from the app).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct HexInstallRun {
-    /// `asking` (the system prompt), `installing`, `failed` or `noHomebrew`.
-    pub(crate) phase: String,
-    /// The installer's last lines when it failed.
-    pub(crate) tail: String,
-}
+/// Where Hex is downloaded from, named in the confirm dialog.
+const HEX_HOST: &str = "anoma.ly";
 
 /// What the Hex row says for one state.
 struct HexStatus {
@@ -90,23 +82,16 @@ impl VoiceAgentTab {
             cx.notify();
             return;
         }
-        let phase = message["phase"].as_str().unwrap_or_default();
-        let tail = message["tail"].as_str().unwrap_or_default().to_string();
-        match phase {
-            "done" => {
-                self.dictate.hex_install_run = None;
-                self.refresh_dictate_quietly(cx);
-            }
-            "declined" => {
-                self.dictate.hex_install_run = None;
-                self.dictate.action_error =
-                    Some("Hex wasn't installed: it wasn't approved.".to_string());
+        self.dictate.hex_asking = false;
+        match message["phase"].as_str().unwrap_or_default() {
+            "asking" => self.dictate.hex_asking = true,
+            "approved" => self.install_hex(None, cx),
+            "refused" => {
+                self.dictate.action_error = message["message"].as_str().map(str::to_string)
             }
             _ => {
-                self.dictate.hex_install_run = Some(HexInstallRun {
-                    phase: phase.to_string(),
-                    tail,
-                })
+                self.dictate.action_error =
+                    Some("Hex wasn't installed: it wasn't approved.".to_string())
             }
         }
         cx.notify();
@@ -127,31 +112,12 @@ impl VoiceAgentTab {
     /// The Settings preview opens each install step without clicking (`dictation-install-*`).
     pub(crate) fn apply_hex_preview_state(&mut self, cx: &mut Context<Self>) {
         let preview = self.store.read(cx).request().preview_state.clone();
-        let run = |phase: &str, tail: &str| {
-            Some(HexInstallRun {
-                phase: phase.to_string(),
-                tail: tail.to_string(),
-            })
-        };
         match preview.as_deref() {
             Some("dictation-install-confirm") => self.dictate.hex_install_confirm = true,
-            // As if Install Hex was confirmed: the stubbed app answers over time.
-            Some("dictation-install-autorun") => {
-                self.dictate.hex_install_run = run("asking", "");
-                post_store_message(&self.store, json!({ "type": "hexInstallRun" }), cx);
-            }
-            Some("dictation-install-asking") => self.dictate.hex_install_run = run("asking", ""),
-            Some("dictation-install-running") => {
-                self.dictate.hex_install_run = run("installing", "")
-            }
-            Some("dictation-install-failed") => {
-                self.dictate.hex_install_run = run(
-                    "failed",
-                    "==> Fetching downloads for: hex\nError: anomalyco/tap/hex: Download failed on Cask 'hex' with message: Failed to connect to github.com port 443\nError: Cask 'hex' definition is invalid",
-                )
-            }
-            Some("dictation-install-nobrew") => {
-                self.dictate.hex_install_run = run("noHomebrew", "")
+            Some("dictation-install-asking") => self.dictate.hex_asking = true,
+            // As if Install Hex was approved: the stubbed gxserver answers over time.
+            Some("dictation-install-running" | "dictation-install-failed") => {
+                self.install_hex(None, cx)
             }
             _ => {}
         }
@@ -159,47 +125,24 @@ impl VoiceAgentTab {
 
     /// The status line and help for the Hex row's state.
     fn hex_status(&self, hex: &Value, state: &str, installing: bool) -> HexStatus {
-        let here = if self.dictate.machine.is_none() {
-            crate::host_name::local_computer_name()
-        } else {
-            "that computer".to_string()
-        };
         let none = |title: &str, help: Option<String>| HexStatus {
             title: title.to_string(),
             help,
             steps: Vec::new(),
         };
-        if let Some(run) = &self.dictate.hex_install_run {
-            return match run.phase.as_str() {
-                "asking" => none(
-                    "Waiting for your approval",
-                    Some(format!(
-                        "Confirm with {} to let Ghostex download and install Hex.",
-                        presence_words()
-                    )),
-                ),
-                "installing" => none(
-                    "Installing Hex…",
-                    Some(
-                        "Ghostex is running Hex's installer. It takes a minute or two.".to_string(),
-                    ),
-                ),
-                "noHomebrew" => none(
-                    "Homebrew isn't installed",
-                    Some(format!(
-                        "Ghostex installs Hex on a Mac with Homebrew, which {here} doesn't have. Download Hex from its website instead, or install Homebrew first."
-                    )),
-                ),
-                _ => none(
-                    "Hex didn't install",
-                    Some("Hex's installer stopped with this:".to_string()),
-                ),
-            };
+        if self.dictate.hex_asking {
+            return none(
+                "Waiting for your approval",
+                Some(format!(
+                    "Confirm with {} to let Ghostex download and install Hex.",
+                    presence_words()
+                )),
+            );
         }
         if installing {
             return none(
                 "Installing Hex…",
-                Some("Ghostex finds Hex by itself when it is installed.".to_string()),
+                Some("It takes a minute or two. You can close Settings meanwhile.".to_string()),
             );
         }
         let problem = hex["problem"]["message"].as_str().map(str::to_string);
@@ -262,11 +205,7 @@ impl VoiceAgentTab {
         let state = hex["state"].as_str().unwrap_or("notRunning");
         let local = self.dictate.machine.is_none();
         let installing = self.dictate.hex_install.is_some();
-        let run_phase = self
-            .dictate
-            .hex_install_run
-            .as_ref()
-            .map(|run| run.phase.clone());
+        let asking = self.dictate.hex_asking;
         let status = self.hex_status(hex, state, installing);
         let check_again = settings_button(
             p,
@@ -308,15 +247,11 @@ impl VoiceAgentTab {
                 target_os = "linux"
             ));
         let mut compact = false;
-        let controls: Vec<AnyElement> = match (run_phase.as_deref(), state) {
-            (Some("asking" | "installing"), _) => vec![settings_button(
+        let controls: Vec<AnyElement> = match state {
+            _ if asking => vec![settings_button(
                 p,
                 "dictate-hex-install",
-                if run_phase.as_deref() == Some("asking") {
-                    "Waiting…"
-                } else {
-                    "Installing…"
-                },
+                "Waiting…",
                 None,
                 ButtonVariant::Default,
                 true,
@@ -324,35 +259,7 @@ impl VoiceAgentTab {
                 |_: &mut Self, _window, _cx| {},
                 cx,
             )],
-            (Some("noHomebrew"), _) => vec![
-                self.hex_open_site_button(
-                    p,
-                    "Download Hex",
-                    HEX_SITE,
-                    ButtonVariant::Default,
-                    "dictate-hex-download",
-                    cx,
-                ),
-                check_again,
-                self.hex_link(p, BREW_SITE, "brew.sh", "dictate-brew-site", cx),
-            ],
-            (Some("failed"), _) => {
-                let mut buttons = vec![self.hex_install_button(p, "Try again", false, cx)];
-                // Run in terminal beside the failed install (this computer's, run by the app).
-                if local && let Some(command_id) = local_tool_install_id("hex") {
-                    buttons.push(run_in_terminal_button(
-                        p,
-                        "dictate-hex-run-in-terminal",
-                        &self.store,
-                        command_id,
-                        None,
-                        cx,
-                    ));
-                }
-                buttons.extend([check_again, hex_link]);
-                buttons
-            }
-            (_, "notInstalled") => {
+            "notInstalled" => {
                 let mut buttons = vec![self.hex_install_button(
                     p,
                     if installing {
@@ -384,7 +291,7 @@ impl VoiceAgentTab {
                 buttons.push(hex_link);
                 buttons
             }
-            (_, "ready") => {
+            "ready" => {
                 let options: Vec<SettingOption> = hex["models"]
                     .as_array()
                     .into_iter()
@@ -430,7 +337,7 @@ impl VoiceAgentTab {
                     ]
                 }
             }
-            (_, "notRunning") => {
+            "notRunning" => {
                 let mut buttons = Vec::new();
                 if can_open {
                     buttons.push(open_hex);
@@ -440,14 +347,6 @@ impl VoiceAgentTab {
             }
             _ => vec![check_again],
         };
-        let plan = plan();
-        let failed = run_phase.as_deref() == Some("failed");
-        let tail = self
-            .dictate
-            .hex_install_run
-            .as_ref()
-            .filter(|_| failed)
-            .map(|run| run.tail.clone());
         let version = hex["version"].as_str().unwrap_or_default();
         let tooltip = (state == "ready").then(|| {
             let place = if local {
@@ -457,15 +356,7 @@ impl VoiceAgentTab {
             };
             format!("Hex {version}. Recordings stay on {place}.")
         });
-        let body = hex_body(
-            p,
-            &self.store,
-            &status,
-            tail.map(|tail| (tail, plan.display)),
-            (run_phase.as_deref() == Some("installing")).then_some(plan.display),
-            controls,
-            compact,
-        );
+        let body = hex_body(p, &status, controls, compact);
         let mut spec = RowSpec::new(status.title.clone());
         if let Some(tooltip) = tooltip {
             spec = spec.description(tooltip);
@@ -505,34 +396,6 @@ impl VoiceAgentTab {
             .into_any_element()
     }
 
-    fn hex_open_site_button(
-        &self,
-        p: &SettingsPalette,
-        label: &'static str,
-        url: &'static str,
-        variant: ButtonVariant,
-        id: &'static str,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        settings_button(
-            p,
-            id,
-            label,
-            None,
-            variant,
-            false,
-            None,
-            move |page: &mut Self, _window, cx| {
-                post_store_message(
-                    &page.store,
-                    json!({ "type": "openExternalUrl", "url": url }),
-                    cx,
-                );
-            },
-            cx,
-        )
-    }
-
     /// Install Hex: on this computer, the confirm dialog first; on a remote one, its gxserver.
     fn hex_install_button(
         &self,
@@ -555,7 +418,7 @@ impl VoiceAgentTab {
                     page.dictate.hex_confirm_focus.focus(window, cx);
                     cx.notify();
                 } else {
-                    page.install_hex(cx);
+                    page.install_hex(page.picked_machine(cx), cx);
                 }
             },
             cx,
@@ -597,7 +460,7 @@ impl VoiceAgentTab {
         cx.notify();
     }
 
-    /// The Install Hex confirm: what happens, the exact command, and then the system prompt.
+    /// The Install Hex confirm: what happens, and then the system prompt.
     pub(crate) fn render_hex_install_dialog(
         &mut self,
         p: &SettingsPalette,
@@ -608,7 +471,6 @@ impl VoiceAgentTab {
             return None;
         }
         let p = &p.nested_dialog();
-        let command = plan().display;
         let cancel = settings_button(
             p,
             "dictate-hex-install-cancel",
@@ -634,10 +496,7 @@ impl VoiceAgentTab {
             |page: &mut Self, _window, cx| {
                 page.dictate.hex_install_confirm = false;
                 page.dictate.action_error = None;
-                page.dictate.hex_install_run = Some(HexInstallRun {
-                    phase: "asking".to_string(),
-                    tail: String::new(),
-                });
+                page.dictate.hex_asking = true;
                 post_store_message(&page.store, json!({ "type": "hexInstallRun" }), cx);
                 cx.notify();
             },
@@ -645,13 +504,6 @@ impl VoiceAgentTab {
         );
         let focus: FocusHandle = self.dictate.hex_confirm_focus.clone();
         let body = vec![
-            div()
-                .text_size(px(13.0))
-                .line_height(px(18.0))
-                .text_color(hsla(p.muted))
-                .child(ghostex_i18n::tr("This is the command Ghostex will run:"))
-                .into_any_element(),
-            command_block(p, command),
             div()
                 .text_size(px(13.0))
                 .line_height(px(18.0))
@@ -668,7 +520,7 @@ impl VoiceAgentTab {
                 .width(480.0)
                 .spacing(20.0, 14.0)
                 .description(format!(
-                    "Ghostex will download and install Hex from {HEX_HOST}."
+                    "Hex is a free app that turns your speech into text on your computer. Ghostex downloads it from {HEX_HOST}, checks that it's the official version and installs it."
                 )),
             body,
             Some(dialog_footer(vec![cancel, confirm])),
@@ -683,13 +535,13 @@ impl VoiceAgentTab {
     }
 
     /// Install Hex: Ghostex's install of Hex on the shown computer, followed until it ends.
-    pub(super) fn install_hex(&mut self, cx: &mut Context<Self>) {
+    /// `machine` is `None` for this computer.
+    pub(super) fn install_hex(&mut self, machine: Option<String>, cx: &mut Context<Self>) {
         if self.dictate.hex_install.is_some() {
             return;
         }
         self.dictate.action_error = None;
         self.dictate.hex_failed_run_in_terminal = None;
-        let machine = self.picked_machine(cx);
         let (sender, receiver) = futures::channel::oneshot::channel();
         store_machine_gxserver_rpc(
             &self.store,
@@ -763,15 +615,11 @@ impl VoiceAgentTab {
     }
 }
 
-/// The row's body: the help line, the numbered steps, the installer's output and command when it
-/// failed (or the command while it runs), then the buttons. A `compact` row (Hex running with
-/// nothing to say) is just its buttons, on the right of the status line.
+/// The row's body: the help line, the numbered steps, then the buttons. A `compact` row (Hex
+/// running with nothing to say) is just its buttons, on the right of the status line.
 fn hex_body(
     p: &SettingsPalette,
-    store: &gpui::Entity<super::super::super::store::SettingsStore>,
     status: &HexStatus,
-    failure: Option<(String, &'static str)>,
-    running_command: Option<&'static str>,
     controls: Vec<AnyElement>,
     compact: bool,
 ) -> AnyElement {
@@ -794,14 +642,7 @@ fn hex_body(
     v_flex()
         .w_full()
         .gap(px(10.0))
-        // A failed install leads with its cause; its own help line only introduced the output.
-        .children(
-            status
-                .help
-                .clone()
-                .filter(|_| failure.is_none())
-                .map(&muted_text),
-        )
+        .children(status.help.clone().map(muted_text))
         .when(!status.steps.is_empty(), |this| {
             this.child(
                 v_flex().w_full().gap(px(4.0)).children(
@@ -813,45 +654,8 @@ fn hex_body(
                 ),
             )
         })
-        .when_some(running_command, |this, command| {
-            this.child(command_block(p, command))
-        })
-        // CDXC:Dictation 2026-11-08 WHY: the installer's raw output (Homebrew's "==> Fetching…",
-        // "Error: …") was the row's main content. The cause comes first in a sentence; the output
-        // is under Details with Copy (User, Q2021 on the remote tile audit page).
-        .when_some(failure, |this, (tail, command)| {
-            this.child(muted_text(install_failure_cause(&tail).to_string()))
-                .child(super::super::super::fields::notice::raw_details(
-                    p,
-                    "dictate-hex-install-output",
-                    tail,
-                    store,
-                ))
-                .child(muted_text("To install it yourself, run this:".to_string()))
-                .child(command_block(p, command))
-        })
         .child(controls_row)
         .into_any_element()
-}
-
-/// Why Hex's installer stopped, in a sentence, from the lines it printed.
-fn install_failure_cause(output: &str) -> &'static str {
-    let output = output.to_ascii_lowercase();
-    if [
-        "failed to connect",
-        "could not resolve host",
-        "connection timed out",
-        "port 443",
-    ]
-    .iter()
-    .any(|sign| output.contains(sign))
-    {
-        "Hex's download couldn't reach github.com. Check this computer's internet connection, then try again."
-    } else if output.contains("permission denied") {
-        "Hex's installer wasn't allowed to write its files."
-    } else {
-        "Hex's installer stopped before Hex was installed."
-    }
 }
 
 /// One "1. Install Hex." line: the number in a muted column, the words in the body colour.
@@ -876,29 +680,5 @@ fn numbered_step(p: &SettingsPalette, number: usize, text: &str) -> AnyElement {
                 .text_color(hsla(p.foreground_alpha(0.82)))
                 .child(text.to_string()),
         )
-        .into_any_element()
-}
-
-/// A command in a monospace box that wraps, so the whole line can be read and copied by hand.
-fn command_block(p: &SettingsPalette, command: &str) -> AnyElement {
-    mono_block(p, command.to_string(), p.foreground_alpha(0.9))
-}
-
-fn mono_block(p: &SettingsPalette, text: String, color: gpui::Rgba) -> AnyElement {
-    div()
-        .w_full()
-        .px(px(10.0))
-        .py(px(8.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(hsla(p.hairline))
-        .bg(hsla(p.foreground_alpha(0.035)))
-        .font_family(MODAL_MONO_FONT)
-        .text_size(px(12.0))
-        .line_height(px(17.0))
-        .font_weight(FontWeight::NORMAL)
-        .text_color(hsla(color))
-        .whitespace_normal()
-        .child(text)
         .into_any_element()
 }

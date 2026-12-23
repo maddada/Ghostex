@@ -38,7 +38,6 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 mod hex;
-pub(crate) mod hex_install_plan;
 mod notice;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
@@ -69,11 +68,11 @@ pub(crate) struct DictateState {
     devices_requested: bool,
     /// Install Hex is running on the shown computer (`hex.rs`).
     hex_install: Option<Task<()>>,
-    /// The Install Hex confirm dialog is open (this computer's install, run by the app).
+    /// The Install Hex confirm dialog is open (this computer's install).
     hex_install_confirm: bool,
     hex_confirm_focus: gpui::FocusHandle,
-    /// This computer's install as the app reports it (`hexInstallState`).
-    hex_install_run: Option<hex::HexInstallRun>,
+    /// The system's prompt for this computer's install is up (`hexInstallState`).
+    hex_asking: bool,
     /// Another computer's failed Install Hex: that machine and the Run in terminal id its gxserver
     /// gave the failed job (server/src/shown_commands/installs.rs).
     hex_failed_run_in_terminal: Option<(Option<String>, String)>,
@@ -92,7 +91,7 @@ impl DictateState {
             hex_install: None,
             hex_install_confirm: false,
             hex_confirm_focus: cx.focus_handle(),
-            hex_install_run: None,
+            hex_asking: false,
             hex_failed_run_in_terminal: None,
             hex_opening: None,
         }

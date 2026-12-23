@@ -247,12 +247,20 @@ pub(crate) fn continue_with(
             }),
         );
         progress.insert("phase".into(), json!("resuming"));
+        progress.insert("carriesOn".into(), json!(source != SwitchSource::Manual));
         progress.insert("accountReady".into(), json!(true));
         progress.insert("fromAccountId".into(), json!(alternative.account_id));
         progress.insert("toAccountId".into(), json!(alternative.account_id));
         progress.insert("updatedAt".into(), json!(now.to_rfc3339()));
         mark(&mut progress);
         runtime.insert("accountSwitch".into(), Value::Object(progress));
+        super::carry_on::owe(
+            &mut runtime,
+            session,
+            None,
+            Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT),
+        );
+        runtime[super::carry_on::RUNTIME_KEY]["model"] = json!(alternative.model_label);
         let updated = endpoint::update_session_changes(repo, session, &runtime, Map::new())?;
         super::switch_progress::publish(state, &updated);
         crate::session_chat_notice::suppress_account_usage_notice(pid, sid, now);

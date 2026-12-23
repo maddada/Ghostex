@@ -2729,13 +2729,12 @@ free local dictation app from anomalyco/hex (macOS on Apple silicon, Windows and
 Linux): it transcribes with its own models while it runs on that computer, with
 no key and no internet, and the recording never leaves it. Ghostex no longer has
 a speech model of its own; Hex replaced it. To set Hex up, pick Hex as the
-engine and follow its row: Install Hex asks you to confirm (the dialog shows the exact
-command from Hex's own installer: Homebrew's cask on a Mac, Hex's install script on
-Linux and Windows), then your computer's own prompt (Touch ID, Windows Hello or
-your password), and installs Hex 3 for you; a link beside it opens Hex's
-website (anoma.ly/hex) to download it yourself, and a Mac without Homebrew is
-sent there too. If the install fails the row shows the installer's last lines
-and the command to run by hand. An older Hex without Hex 3's local API counts
+engine and follow its row: Install Hex asks you to confirm, then your
+computer's own prompt (Touch ID, Windows Hello or your password), and Ghostex
+downloads Hex 3 from anoma.ly, checks that it is the official version and installs
+it for you. A Mac needs no Homebrew for it. A link beside it opens Hex's website
+(anoma.ly/hex) to download it yourself. If the install fails, the row says why and
+Install Hex tries again. An older Hex without Hex 3's local API counts
 as not installed. Then open Hex (Open Hex starts it and checks again by itself),
 allow the microphone and download a model in Hex's
 settings (Parakeet v3 for English and 24 European languages, Whisper for the
@@ -4997,7 +4996,12 @@ narrow chat panes the card uses a compact layout with one row of usage pills per
 account and a short vertical step list.
 A manual switch waits for your next
 message without sending anything. An automatic switch sends a "." to continue
-the interrupted work once the new account is ready. Configured recovery after
+the interrupted work once the new account is ready. If the chat stays idle with no
+answer for a minute, Ghostex sends it once more; after that the chat shows **This chat
+didn't continue** with **Continue** and **Dismiss**, a red dot in the sidebar and a
+bell notification. Stop always ends it. When Ghostex itself restarts in the middle of
+a switch, the chat carries on by itself if Resume sessions after a restart or power
+loss is on, and shows that card if it is off. Configured recovery after
 errors can also continue work on the same account.
 Whether a session keeps going at a limit comes from When an account hits its
 limit in the provider's rules in Settings > Accounts: Switch accounts (the
@@ -5009,6 +5013,12 @@ including sessions that are already open, forks, and restored sessions, so a
 change there applies everywhere at once. To make one session behave differently,
 open More actions > More > Switch Account and click Customize under Keep going at a
 limit; Use session defaults returns it to the Settings values.
+A message sent to a Claude or Codex chat at its usage limit, by you or by another
+agent, waits in the chat with **Waiting for an account** and goes in, in order, once
+the chat has moved to another account or its limit has reset. **Send now** on the
+message sends it anyway. With Do nothing, messages don't wait: they are sent as
+usual. After Stop, waiting messages stay where they are until you press Send now or
+write to the chat again.
 After you use a reset, the sessions waiting on that login's limit continue by
 themselves: Ghostex stops the turn each one is stuck in and sends it one Continue,
 the coordinator before its threads. That happens when a reset used from the
@@ -12530,7 +12540,9 @@ work saved to a hidden git commit first), **Clear build output in idle worktrees
 **Remove leftover test copies** and **Clear agent temp folders**; **Warn when a computer is
 low on space** (on by default) sends the low-disk notification under 20 GB free, on the phone too; and
 **Clean up now…** lists what the switched-on cleanups would remove before it removes
-anything. The scanner is based on disktree by Tobi Lütke (MIT License). Settings keys:
+anything. Without Storage or any switch, Ghostex also clears its own old server files after
+an update: it keeps the version in use, the one before it and any version an open chat
+still uses. The scanner is based on disktree by Tobi Lütke (MIT License). Settings keys:
 `cleanUpMergedThreads`, `storageWorktreeIdleDays`, `storageClearBuildOutput`,
 `storageBuildOutputIdleDays`, `storageRemoveTestCopies`, `storageClearAgentTemp`,
 `storageLowSpaceWarning`.
