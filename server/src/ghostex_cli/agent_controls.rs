@@ -212,7 +212,7 @@ pub(super) fn open_page(args: &[String]) -> CliResult<()> {
         )));
     };
     let mut payload = json!({ "page": page });
-    if matches!(*page, "inbox" | "control-panel") {
+    if *page == "control-panel" {
         let (coordinator, _) = super::coordinator::target_coordinator(&parsed)?;
         payload["projectId"] = coordinator["projectId"].clone();
         payload["sessionId"] = coordinator["sessionId"].clone();

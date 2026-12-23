@@ -185,8 +185,8 @@ pub enum RendererVerb {
         route: Option<String>,
         section: Option<String>,
     },
-    /// `openPage` (`ghostex open-page`, and its toast's Open): one of [`APP_PAGES`]. The Inbox
-    /// and the Control panel are one chat's, named by its project and session.
+    /// `openPage` (`ghostex open-page`, and its toast's Open): one of [`APP_PAGES`]. The Control
+    /// panel is one coordinator's, named by its project and session.
     OpenPage {
         page: &'static str,
         coordinator: Option<(String, String)>,
@@ -418,7 +418,7 @@ pub fn plan_renderer_command(
                 .find(|(id, _)| *id == wanted)
                 .ok_or(RendererCommandError::Failed)?;
             let coordinator = trimmed(payload, "projectId").zip(trimmed(payload, "sessionId"));
-            if matches!(*page, "inbox" | "control-panel") && coordinator.is_none() {
+            if *page == "control-panel" && coordinator.is_none() {
                 return Err(RendererCommandError::Failed);
             }
             Ok(RendererVerb::OpenPage { page, coordinator })

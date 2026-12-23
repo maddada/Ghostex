@@ -16,6 +16,7 @@ impl GhostexGpuiApp {
     ) {
         let text = |key: &str| payload[key].as_str().map(str::to_string);
         match payload["page"].as_str().unwrap_or_default() {
+            "inbox" => self.show_inbox_page(cx),
             "devices" => self.open_app_modal_from_bridge(
                 json!({ "modal": "settings", "type": "open", "initialTab": "remote" }),
                 cx,
@@ -25,8 +26,8 @@ impl GhostexGpuiApp {
                 json!({ "type": "setSidebarMode", "mode": "gbots" }),
                 cx,
             ),
-            // The chat whose page it is, where both are one click away.
-            "inbox" | "control-panel" => {
+            // The chat whose page it is, where the panel is one click away.
+            "control-panel" => {
                 if let Some((project_id, session_id)) = text("projectId").zip(text("sessionId")) {
                     let key = SessionKey {
                         machine,

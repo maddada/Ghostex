@@ -12,6 +12,7 @@ mod extension_buttons;
 mod find_prompts;
 mod git_menu;
 mod host_messages;
+mod inbox;
 pub(crate) mod kanban;
 mod main_hub_card;
 mod media_gen;

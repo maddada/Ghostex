@@ -58,7 +58,8 @@ hotkeys Every shortcut and its default binding
   default, Settings > Extensions) and that menu button. Under it, the New session button (Cmd+N) starts a one-click chat
   draft with a setup bar above the message box to pick the project, folder,
   branch, or the No project and Coordinator toggle pills; the agent and model
-  are picked from the model pill at the bottom left (Option+P, or Option+A). The bottom of the sidebar holds your
+  are picked from the model pill at the bottom left (Option+P, or Option+A). **Inbox** under it lists what
+  waits for you in every project, with a count. The bottom of the sidebar holds your
   account usage meters, which are the last thing in it; the usage switch at the
   rail's foot pins and unpins them (point at it to peek), and a right-click on
   them offers Hide all usage meters. There are no other buttons down there:

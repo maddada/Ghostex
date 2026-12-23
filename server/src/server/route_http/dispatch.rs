@@ -988,6 +988,21 @@ async fn route_http_unboxed(
     {
         return response;
     }
+    // Before the areas: an answer given in the Inbox of every project goes out with the headers it
+    // came with (inbox_http.rs), which no area sees.
+    // Boxed, so every other request's future stays as small as it was.
+    if let Some(response) = Box::pin(super::super::inbox_http::route(
+        &state,
+        &caller,
+        &parts.headers,
+        &endpoint.path,
+        &request_id,
+        &body_json,
+    ))
+    .await
+    {
+        return response;
+    }
     let request = RouteHttpRequest {
         state,
         endpoint,

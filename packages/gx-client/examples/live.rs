@@ -161,6 +161,7 @@ fn effect_name(effect: &Effect) -> &'static str {
         Effect::ResubscribePresentation { .. } => "resubscribePresentation",
         Effect::RefetchSidebarHud { .. } => "refetchSidebarHud",
         Effect::RefetchNotificationFeed { .. } => "refetchNotificationFeed",
+        Effect::RefetchInbox { .. } => "refetchInbox",
         Effect::RememberProjectSession { .. } => "rememberProjectSession",
         Effect::ReportSkippedRows { .. } => "reportSkippedRows",
         _ => "other",

@@ -33,6 +33,7 @@ impl GhostexGpuiApp {
             "storage" => _ = self.show_takeover_page(TakeoverPage::Storage, cx),
             "media" => _ = self.show_takeover_page(TakeoverPage::MediaGen, cx),
             "notifications" => self.show_gpui_notifications_popup(window, cx),
+            "inbox" => self.show_inbox_page(cx),
             "devices" => self.open_app_modal_from_bridge(
                 json!({ "modal": "settings", "type": "open", "initialTab": "remote" }),
                 cx,
@@ -44,7 +45,7 @@ impl GhostexGpuiApp {
                 json!({ "type": "setSidebarMode", "mode": "gbots" }),
                 cx,
             ),
-            "inbox" | "control-panel" => {
+            "control-panel" => {
                 let (project_id, session_id) =
                     coordinator.ok_or("Say which chat's page to open.")?;
                 let key = SessionKey {
@@ -56,10 +57,6 @@ impl GhostexGpuiApp {
                 if !self.dispatch_gpui_status_activation(&sidebar_id, cx) {
                     return Err("That chat is not open in Ghostex any more.".into());
                 }
-                if page == "inbox" {
-                    self.request_open_chat_inbox(&sidebar_id, cx);
-                    return Ok(());
-                }
                 let remote = match &key.machine {
                     MachineId::Remote(id) => Some(
                         self.gpui_remote_gxserver_request_target(id)
@@ -70,13 +67,8 @@ impl GhostexGpuiApp {
                 // Its chat may still be opening, so a change asked for in the panel's own text box
                 // has no chat to go to; everything the panel saves itself works.
                 let chat = self
-                    .native_chat_views
-                    .iter()
-                    .find(|(id, _)| {
-                        self.sidebar_id_for_shell_session(**id).as_deref()
-                            == Some(sidebar_id.as_str())
-                    })
-                    .map_or_else(WeakEntity::new_invalid, |(_, view)| view.downgrade());
+                    .visible_native_chat(&sidebar_id)
+                    .map_or_else(WeakEntity::new_invalid, |view| view.downgrade());
                 self.open_coordinator_control(
                     chat,
                     remote,
