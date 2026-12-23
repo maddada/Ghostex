@@ -787,7 +787,7 @@ impl NativeChatView {
                     .bg(p.background.opacity(0.45))
                     .opacity(0.0)
                     .group_hover(CARD_GROUP, |style| style.opacity(1.0))
-                    .child(primary_button(OPEN_PAGE_LABEL, p)),
+                    .child(primary_button("Open page", p)),
             );
         let footer = div()
             .flex()
@@ -961,14 +961,14 @@ impl NativeChatView {
                     .id(SharedString::from(format!("visual-page-open:{key}")))
                     .flex_shrink_0()
                     .role(gpui::Role::Button)
-                    .aria_label(OPEN_PAGE_LABEL)
+                    .aria_label("Open")
                     .chat_cursor_pointer()
                     // The card behind it opens the page too; one press opens it once.
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         open(cx)
                     })
-                    .child(primary_button(OPEN_PAGE_LABEL, p)),
+                    .child(primary_button("Open", p)),
             );
         div()
             .id(SharedString::from(format!("visual-page:{key}")))
@@ -1096,13 +1096,13 @@ impl NativeChatView {
                 .id(SharedString::from(format!("visual-page-open:{key}")))
                 .flex_shrink_0()
                 .role(gpui::Role::Button)
-                .aria_label(OPEN_PAGE_LABEL)
+                .aria_label("Open")
                 .chat_cursor_pointer()
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     open(cx)
                 })
-                .child(primary_button(OPEN_PAGE_LABEL, p)),
+                .child(primary_button("Open", p)),
         );
         let head = super::ask_card::single_line_press_head(
             head,
@@ -1449,13 +1449,6 @@ impl NativeChatView {
         }
     }
 }
-
-/// What a Live page card's button says.
-///
-/// CDXC:SessionChat 2026-12-23 DECISION: User: "for live pages, we need to see "View live page" button please", then picked
-/// the page's card in the chat as one of its places. The button said only "Open"; it uses the words the Finished cards have.
-/// SEE-ALSO: apps/mobile/app/src/chat/native/cards/workItemParts.tsx (`OPEN_PAGE_LABEL`).
-const OPEN_PAGE_LABEL: &str = "Open Live page";
 
 fn primary_button(label: &'static str, p: &ChatAppearance) -> AnyElement {
     let s = p.scale;

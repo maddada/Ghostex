@@ -9114,7 +9114,8 @@ agents, a connection from either side is enough.
   for the next one ("2 of 4"); swipe it down to tuck it into one line, and tap
   that line to open it again. Tap the card's heading to open its session, or
   answer an approval or a single-choice question right on the card. **Open Live
-  page** opens the page a session waits on, **Open Question** takes questions
+  page** opens the page a session waits on right there, full screen, and closing
+  it brings you back to the list. **Open Question** takes questions
   needing several choices, several answers or written text into the session,
   and **Open Chat** opens a session that needs a written reply. Nothing shows
   when nothing waits.
