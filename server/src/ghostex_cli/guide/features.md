@@ -2641,7 +2641,7 @@ Skills, under More in the chat's More actions menu and in the ⋯ menu
 under a terminal view (on the computer and the phone), lists the Ghostex skills
 the session's agent has installed: in the chat a skill goes into the chat box as
 that pill, and in the terminal it is typed into the agent's input; neither sends
-it. Its last row, Manage skills, opens the Agents Hub (on the phone, Settings >
+it. Its last row, Manage skills, opens the Agents Hub (on the phone, Settings > Computer >
 Agents Hub for that computer and project).
 Choose ••• > **Attach a file or folder** in the chat box to attach images, files, or folders. On Linux, choose
 **Images or files…** or **Folders…** before selecting items in the system picker;
@@ -2738,9 +2738,9 @@ picks the xAI or OpenAI key when one is saved, Superwhisper when there is no key
 and it is installed (Linux), and Hex otherwise, then keeps that choice until you
 change it; Dictate never switches engine by itself. Each
 computer has its own engine, and the phone changes it for each computer in its
-Settings > Voice. The phone records and the computer transcribes, so with Hex
+Settings > Computer > Voice. The phone records and the computer transcribes, so with Hex
 picked there, the phone's dictation uses Hex on that computer. To let the phone do
-it by itself, turn on Dictate on this phone in the phone's Settings > Voice: the
+it by itself, turn on Dictate on this phone in the phone's Settings > Voice on this phone: the
 phone's own speech recognizer is quicker and usually less accurate, and keeps no
 recording. The text goes into the chat box as the engine wrote it:
 Ghostex no longer polishes it with AI, removes filler words or keeps a
@@ -2777,7 +2777,7 @@ its provider and key (or Use my ChatGPT sign-in when Codex is signed in there),
 voice, speed, language, call mode, turn words, read-out and memory, all saved on
 that computer. That is how a computer that runs Ghostex's server only gets its
 voice key. On the phone,
-Settings > Voice shows the same Provider and key rows for the computer picked at
+Settings > Computer > Voice shows the same Provider and key rows for the computer picked at
 its top. A problem with the provider or the connection never loses
 what you said: when the transcription fails, a small card above the microphone
 says what went wrong in plain words and that your recording is safe in Settings >
@@ -3905,7 +3905,7 @@ others it is 80% of it: 196K for Codex with 272K, 174K for Grok Build with 256K,
 and lists each agent's size. On the card,
 Don't ask again: This chat stops it in that chat for good, and Always sets Never. Your last pick is
 kept for every project and chat on that computer (`compactBeforeSendingChoice`). On the phone
-the row is under Settings > Chat > Every agent. Settings: `compactBeforeSendingAbove`,
+the row is under Settings > Computer > Agents > Every agent. Settings: `compactBeforeSendingAbove`,
 `offerCompactBeforeSending`.
 Quick Compact (Settings > Extensions, on Staff picks and the Beta tab, on by default) makes
 compacting take seconds in Native Claude and Codex chats, also in the middle of a long job. For
@@ -4291,7 +4291,7 @@ API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt ca
 1-hour cache writes cost more. Ghostex passes a value to Claude only once you have changed it in
 Ghostex (then it wins over your Claude settings files, even when it matches Claude's default); one
 you never touched leaves your own Claude settings in charge. They apply to Claude sessions started
-or resumed afterwards. On the phone they are in Settings › Chat › Claude Code, for the computer
+or resumed afterwards. On the phone they are in Settings › Computer › Agents, for the computer
 picked there (a computer needs this Ghostex version or later). The Session details Cache card shows
 the cache length, when the chat will be compacted if it stays idle, or that a 5-minute cache never
 compacts while idle. Antigravity, OpenCode and Grok Build do not compact an idle chat themselves, so
@@ -5718,7 +5718,7 @@ the Hub's editor: Save (Cmd+S) writes them, and when the file changed on disk
 since you opened it you choose to keep yours or use the one on disk. More holds
 Hooks, Subagents and commands, Agent settings files, Sharing between agents,
 and Apps and MCP servers (Settings > Connectors). On the phone the same page is
-in Settings > Agents Hub, and the chat's Manage skills opens it.
+in Settings > Computer > Agents Hub, and the chat's Manage skills opens it.
 
 Sharing between agents (Agent Sync, under More in Agents Hub) keeps one source of truth in `~/.agents`
 (skills, `main.md` and the other rule files, hook scripts, `.skill-lock.json`)
@@ -6622,7 +6622,7 @@ version of the Projects features in Cursor and Claude Code.
   arriving. Edit them in **Settings > Coordinators > Customize coordinator**
   (**Extra rules**), by right-clicking a coordinator and choosing **Coordinator >
   Playbook Overrides…**, or in its chat's **Control panel** (**Instructions** →
-  **Playbook**); on the phone, in **Settings > Coordinators**. To read the playbook a coordinator follows, right-click it in
+  **Playbook**); on the phone, in **Settings > Computer > Coordinators**. To read the playbook a coordinator follows, right-click it in
   the sidebar (long-press on the phone) and choose **Coordinator > View Playbook**, or
   choose the same in its chat's More actions menu (…). It shows Ghostex's playbook with the reply format
   you chose, read-only, then your overrides in their own box marked as yours,
@@ -6691,7 +6691,7 @@ version of the Projects features in Cursor and Claude Code.
   Sign-ins, keys and installs never copy, and an agent that isn't installed
   there is named and left as it is; a main computer that isn't connected
   shows "<main> is offline", and an older Ghostex says to update it. The
-  phone's Settings › Coordinators has the same Copy. **Thread
+  phone's Settings › Computer › Coordinators has the same Copy. **Thread
   models** picks the agent, model and effort a coordinator starts a thread on
   for large and complex, hard and focused, and simple work: each row opens the
   new session's model picker (agent tabs, every model, and every effort level
@@ -6968,7 +6968,7 @@ the others, that holds every chat that doesn't belong to a project. Its chats
 work in your home folder (`~`), with your secret folders kept out of reach as
 for every agent Ghostex starts there (Settings > Agents > Home folder). To keep
 the files these chats make together, set **No project chats start in** under
-Settings > Projects > Global settings (on the phone, Settings > Chat, for each
+Settings > Projects > Global settings (on the phone, Settings > Computer > Agents, for each
 computer): new No project chats then start in that folder (made if it's
 missing), and chats you already started keep theirs. Blank means the home
 folder. It is
@@ -7078,7 +7078,7 @@ GitHub commands. Changing one of these switches so it no longer matches the leve
 shows **Custom** beside the heading. A computer updated from before levels gets
 the level its Agent approvals switch meant (Full permissions is Skip
 permissions, Keep default is Ask for everything) and keeps every other switch as
-it was. On the phone, **Settings › Permissions** shows the same three levels for
+it was. On the phone, **Settings › Computer › Permissions** shows the same three levels for
 the computer picked at the top. For a separate server running without the app
 in WSL, pair the phone directly with that server and pick it here. Give it
 a distinct name on the phone if it shares the Windows computer's name.
@@ -7095,7 +7095,7 @@ computer can lower the level but never raise it. Settings:
 
 Autopilot keeps your agent sessions moving while you are away, until you turn it
 off. Turn it on in **Settings > Autopilot** (on the phone too: Settings ›
-Autopilot, per computer), from the **Autopilot** pill in any coordinator's chat
+Computer › Autopilot), from the **Autopilot** pill in any coordinator's chat
 (above its chat box, beside Work), or with `ghostex autopilot on` in your own
 terminal outside Ghostex. Only you turn it on or put a project or a session in
 it; an agent that tries is refused, and can only turn it off or take one out. The
@@ -8320,7 +8320,7 @@ speeds, the same gear for the call mode, and the same talk button between
 Mute and Hang up: press and hold it to talk and let go to send, or slide your
 finger off it ("Release to cancel") and let go to send nothing; slide back on
 to keep talking. Stop talking is a pill above the buttons while the agent
-speaks. The call mode is also in the phone's Settings > Voice. With an updated phone app and a
+speaks. The call mode is also in the phone's Settings > Computer > Voice. With an updated phone app and a
 computer that reports the language settings, the page also has a Language row, in every call
 mode, for the language the voice agent speaks in calls from the phone. While Regular is picked,
 an Answer when I say … switch under the call mode names that language's turn words, and while
@@ -8343,7 +8343,7 @@ the phone plays quiet waiting music while the agent works: once the agent has fi
 call, it starts when the agent has been thinking or running a tool for 1.5 s without a break,
 fades out as soon as the agent speaks or you talk, and stops when the call ends. It plays in the
 call's own audio and never plays in recorded-turn calls, Dictate or Read aloud. Its settings
-are in the phone's Settings > Voice under Calls on this phone and are kept on that phone, not on
+are in the phone's Settings > Voice on this phone, under Calls on this phone, and are kept on that phone, not on
 the computer: a Waiting music switch (off until you turn it on), its own volume from 0 to 100 %
 (30 % by default), and a choice of pieces, each with a short preview that also works while the
 switch is off. Calls from the desktop have no waiting music.
@@ -9354,7 +9354,7 @@ agents, a connection from either side is enough.
   one computer doesn't have keeps its place and shows there once you add it.
   The sidebar's width, animations, tooltips, card details and hover buttons,
   and what each window has folded, hidden or filtered stay on each computer.
-  The phone follows the same Sidebar organization (while its Settings > Sync >
+  The phone follows the same Sidebar organization (while its Settings > Computer > Sync >
   Carry settings between computers is on): its sessions list is organized like
   your computers' sidebar, with one list for every computer unless Computers
   is set to A tab each, the Project list's Working and Snoozed sections, the
@@ -9395,7 +9395,7 @@ agents, a connection from either side is enough.
   computers lists each one with its last sync: Remove stops syncing with it,
   Add back lets it sync again. The Ghostex phone app keeps a copy too and
   passes changes on to each computer it connects to, so two computers that
-  never connect to each other still match (phone Settings > Sync > Carry
+  never connect to each other still match (phone Settings > Computer > Sync > Carry
   settings between computers, on by default); a computer's Settings > Sync
   lists the phone, and Remove stops it there. Sign-ins and secrets never sync.
   To have one computer decide, pick it under Settings > Sync > Main computer
@@ -9407,7 +9407,7 @@ agents, a connection from either side is enough.
   on (lists such as Spaces are merged, nothing is deleted), and a setting that follows it shows a small computer icon (its tooltip says "From <name>") in Settings on the
   other computers, with one line at the top of the page naming it; the phone
   shows "From <name>" once per page, with "· offline" when it has not synced
-  with that computer lately (phone Settings > Sync shows the primary).
+  with that computer lately (phone Settings > Computer > Sync shows the primary).
   Changing such a setting on another computer changes it on the primary too.
   While the primary is offline the others keep the settings they got from it,
   and those settings are dimmed and read-only there (one line at the top of
@@ -9878,7 +9878,7 @@ Your own Create link, Show (to see a link and code again later) and turning on S
 
 What their message does is up to you, per chat, under Guest messages in the Share popover: Ask me (the default) holds it as a "Message from <name>" row in the list above your chat box, with their whole message as plain text (Show N more lines for a long one), Decline, Edit (puts it in your chat box to change and send yourself) and Send (click the row for its pictures and any form answers); while they type, "<name> is typing…" shows inside your chat box; Send, turned on for one chat, passes their messages straight to the agent; View only turns their chat box off. A guest's message always reaches the agent labelled with their name. A guest can answer the agent's questions (its forms, quick picks and Live pages); their answers go to the chat the same way their messages do, so under Ask me they wait for you too. A guest can never answer permission prompts, stop the agent, change its model, or see any other chat, file, terminal or setting: Ghostex only lets their link reach that one chat, and only the pictures, pages and HTML files that chat shows or that they sent themselves; any other file stays on your computer.
 
-A link ends after an hour by default (Settings > Shared Chats, or the Link lasts chip in the Share popover, sets 1 hour, 4 hours, 24 hours or Until I stop it for new links). Until I stop it makes a link that never runs out, and the popover says it stays live until you stop it. Stop sharing ends a link at once (it asks first and names who gets disconnected), as does deleting the chat; sharing again makes a new link. When a guest's message waits for you, the popover says so and Review next to their name takes you to its card above the chat box. A guest always needs the code. Remove next to a guest's name closes their page and keeps that browser out of the chat. Settings > Shared Chats also sets Your name (what guests see for you), what new shares start with (Ask me or View only, and how long the link lasts), lists every chat shared right now with Stop sharing and Stop all, and keeps the Guest messages log (Open log shows it): every message guests sent and what you did with it, and who joined, left or was removed. Uninstalling Collab ends every share. The phone has the same Share sheet, cards and Settings › Shared Chats for each computer. The chat runs on your computer, so a guest can only follow it while your computer is on and Ghostex is running.
+A link ends after an hour by default (Settings > Shared Chats, or the Link lasts chip in the Share popover, sets 1 hour, 4 hours, 24 hours or Until I stop it for new links). Until I stop it makes a link that never runs out, and the popover says it stays live until you stop it. Stop sharing ends a link at once (it asks first and names who gets disconnected), as does deleting the chat; sharing again makes a new link. When a guest's message waits for you, the popover says so and Review next to their name takes you to its card above the chat box. A guest always needs the code. Remove next to a guest's name closes their page and keeps that browser out of the chat. Settings > Shared Chats also sets Your name (what guests see for you), what new shares start with (Ask me or View only, and how long the link lasts), lists every chat shared right now with Stop sharing and Stop all, and keeps the Guest messages log (Open log shows it): every message guests sent and what you did with it, and who joined, left or was removed. Uninstalling Collab ends every share. The phone has the same Share sheet, cards and Settings › Computer › Shared Chats. The chat runs on your computer, so a guest can only follow it while your computer is on and Ghostex is running.
 
 The link's traffic goes through Ghostex's share relay, locked end to end with the key after the `#` in the link, so the relay can't read the chat. The relay also serves the page your guest opens, and that page reads the key, so each Ghostex version trusts one exact page: before sharing, Ghostex downloads the page from the relay and checks every file against the version it was built with, and again every hour; if the relay serves anything else, sharing pauses and Settings > Shared Chats says why. The page also checks its own code before it runs. What this can't prove is the page one guest's browser got: a relay that served the right page to your computer and a changed one to a guest would not be caught. The relay's address can't be changed from Ghostex's settings or API.
 
@@ -12528,7 +12528,7 @@ step leaves a card in that chat and, while **Notify me when it steps in** is on,
 the computer and the phone. A session it stopped shows a red dot in the sidebar until it runs again;
 open it to see what was stopped and press Resume. Both switches sync to all your computers (no
 Settings > Sync switch needed), and each computer guards its own sessions; the phone has them under
-Settings > Connection > Memory for each computer. Windows is not guarded yet.
+Settings > Computer > Memory. Windows is not guarded yet.
 Settings: `memoryGuardEnabled`, `memoryGuardNotify`.
 
 ## Data folders
