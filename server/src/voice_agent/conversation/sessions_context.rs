@@ -45,6 +45,11 @@
 //! counting the rows left out kept free when some are, and the notes take what is left: in full,
 //! as a line that only counts the computers, or not at all (`unreachable_lines`). The client frame
 //! still names every unreachable computer.
+//!
+//! CDXC:VoiceMode 2026-12-23 WHY: working sessions stand after the idle ones, so with many sessions
+//! one that works with a card open fell past the bound, was only counted, and the call said nobody
+//! waits. The line counting the rows left out is followed by one naming those that wait on the user
+//! (`waiting_left_out`), and a change in it sends the whole list again.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -69,6 +74,8 @@ const NAME_CHARS: usize = 40;
 const REASON_CHARS: usize = 240;
 /// Room kept in `MODEL_BYTES` for the line that counts the rows left out, when some are.
 const LEFT_LINE_BYTES: usize = 100;
+/// Bytes the line naming the ones left out that wait on the user holds at most.
+const WAITING_LEFT_BYTES: usize = 1_500;
 /// Connected computers that could not be read the model gets by name at most; the rest are
 /// counted.
 const COMPUTERS_NAMED: usize = 3;
@@ -119,6 +126,11 @@ impl Row {
             for_you: session.for_you,
             question_card: state == VoiceState::Working && session.asks_while_working(),
         }
+    }
+
+    /// Whether anything there waits on the user, also while it works.
+    fn waits(&self) -> bool {
+        self.for_you.total() > 0 || self.question_card || self.state.waits()
     }
 
     /// `"Title" (project, on Omarchy, a coordinator running 3 sub-threads)`.
@@ -222,6 +234,8 @@ struct Told {
     counted: HashSet<String>,
     /// How many those are, and how many of them sleep.
     left: (usize, usize),
+    /// What it says of those that wait on the user.
+    waiting_left: String,
     /// The connected computers that could not be read, with why, by name.
     unavailable: Vec<(String, String)>,
     /// The connected computers with sessions in the list, by server id.
@@ -411,9 +425,10 @@ impl SessionsContext {
 }
 
 /// The whole list for the model, at most `MODEL_ROWS` rows and `MODEL_BYTES` bytes in all, and
-/// what it tells. The sessions come first and take the bytes they need, only the line that counts
-/// the rows left out kept free when some are; the notes on connected computers that could not be
-/// read (`unreachable_lines`) take what the sessions leave.
+/// what it tells. The sessions come first and take the bytes they need, only the lines that count
+/// the rows left out and name the waiting ones among them kept free when there are some; the notes
+/// on connected computers that could not be read (`unreachable_lines`) take what the sessions
+/// leave.
 fn model_list(
     rows: &[Row],
     unavailable: &[(String, String)],
@@ -427,6 +442,10 @@ fn model_list(
     let mut fitting = rows_within(rows, room);
     if fitting < rows.len() {
         fitting = rows_within(rows, room.saturating_sub(LEFT_LINE_BYTES));
+        if rows[fitting..].iter().any(Row::waits) {
+            let kept = LEFT_LINE_BYTES + WAITING_LEFT_BYTES;
+            fitting = rows_within(rows, room.saturating_sub(kept));
+        }
     }
     let listed: Vec<Row> = rows[..fitting].to_vec();
     for row in &listed {
@@ -445,13 +464,16 @@ fn model_list(
             left.len()
         )
     };
-    let room = MODEL_BYTES.saturating_sub(text.len() + left_line.len());
+    let waiting_left = waiting_left_out(left);
+    let room = MODEL_BYTES.saturating_sub(text.len() + left_line.len() + waiting_left.len());
     text.push_str(&unreachable_lines(unavailable, room));
     text.push_str(&left_line);
+    text.push_str(&waiting_left);
     let told = Told {
         listed,
         counted: left.iter().map(|row| row.reference.clone()).collect(),
         left: (left.len(), sleeping),
+        waiting_left,
         unavailable: unavailable.to_vec(),
         computers: rows
             .iter()
@@ -460,6 +482,37 @@ fn model_list(
         threads: threads.clone(),
     };
     (text, told)
+}
+
+/// The line that names those of `left` that wait on the user, within `WAITING_LEFT_BYTES`; the ones
+/// past it are counted. Nothing when none wait.
+fn waiting_left_out(left: &[Row]) -> String {
+    let waiting: Vec<&Row> = left.iter().filter(|row| row.waits()).collect();
+    let mut line = String::new();
+    let mut named = 0;
+    for row in &waiting {
+        let entry = format!(
+            "{} {}: {}",
+            if named == 0 {
+                "\nOf those, these wait on the user:"
+            } else {
+                ";"
+            },
+            row.named_with(false),
+            row.spoken_state()
+        );
+        // Room for the words that count the rest.
+        if line.len() + entry.len() + 20 > WAITING_LEFT_BYTES {
+            break;
+        }
+        line.push_str(&entry);
+        named += 1;
+    }
+    match waiting.len() - named {
+        0 if named == 0 => line,
+        0 => line + ".",
+        more => format!("{line}; and {more} more."),
+    }
 }
 
 /// How many of the first `MODEL_ROWS` rows fit in `room` bytes, in order.
@@ -518,11 +571,15 @@ fn unreachable_counted(named: usize, counted: usize) -> String {
 /// What changed for the model between what it was told (`known`) and what a whole list would tell
 /// it now: sessions that opened, were renamed, changed state or their number of sub-threads, or
 /// closed among the rows it gets. `None` when only the whole list says it right: the rows at the
-/// bound, the number left out, the computers that could not be read changed, a session became a
-/// thread or a thread a session (neither opened nor closed), or a connected computer's sessions are
-/// all gone (it was disconnected, which says nothing about its sessions).
+/// bound, the number left out, those of them that wait on the user, the computers that could not be
+/// read changed, a session became a thread or a thread a session (neither opened nor closed), or a
+/// connected computer's sessions are all gone (it was disconnected, which says nothing about its
+/// sessions).
 fn model_changes(known: &Told, now: &Told) -> Option<Vec<String>> {
-    if known.left != now.left || known.unavailable != now.unavailable {
+    if known.left != now.left
+        || known.waiting_left != now.waiting_left
+        || known.unavailable != now.unavailable
+    {
         return None;
     }
     let mut changes = Vec::new();

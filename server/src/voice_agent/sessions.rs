@@ -46,6 +46,10 @@ impl VoiceState {
             Self::Sleeping => 4,
         }
     }
+
+    pub(super) fn waits(self) -> bool {
+        matches!(self, Self::WaitingOnQuestion | Self::WaitingOnApproval)
+    }
 }
 
 /// What a session waits on, in words, and the approval it is when it is one.
@@ -173,6 +177,15 @@ impl SessionInfo {
         self.shown.question_card
             && self.thread_of.is_none()
             && self.shown_state() == VoiceState::Working
+    }
+
+    /// Whether anything there waits on the user, also while it works. A coordinator's thread has no
+    /// dot of its own and counts only with an approval, which turns its coordinator's badge red.
+    pub(super) fn waits_on_user(&self) -> bool {
+        if self.thread_of.is_some() {
+            return self.shown_state() == VoiceState::WaitingOnApproval;
+        }
+        self.for_you.total() > 0 || self.asks_while_working() || self.shown_state().waits()
     }
 
     /// `projectId:sessionId` on this computer; the global `serverId:projectId:sessionId` on

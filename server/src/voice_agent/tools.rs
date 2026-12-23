@@ -27,7 +27,7 @@ const READ_DEFAULT: usize = 6;
 const READ_MAX: usize = 20;
 /// Characters kept of one message, from its end (where the conclusion is).
 const MESSAGE_CHARS: usize = 1_500;
-/// Sessions `list_sessions` returns at most.
+/// Sessions `list_sessions` returns at most, beside the ones past it that wait on the user.
 const LIST_MAX: usize = 40;
 
 fn all_definitions() -> Value {
@@ -1036,6 +1036,8 @@ async fn list_sessions(state: &Arc<AppState>, args: &Value) -> Result<Value, Str
     let total = all.len();
     let count =
         |state: sessions::VoiceState| all.iter().filter(|s| s.shown_state() == state).count();
+    // The ones that wait on the user are never cut off: one that still works stands far down.
+    let past_the_bound = all.iter().skip(LIST_MAX).filter(|s| s.waits_on_user());
     let mut result = json!({
         "ok": true,
         "total": total,
@@ -1044,7 +1046,7 @@ async fn list_sessions(state: &Arc<AppState>, args: &Value) -> Result<Value, Str
         "waitingOnApproval": count(sessions::VoiceState::WaitingOnApproval),
         "idle": count(sessions::VoiceState::Finished),
         "sleeping": count(sessions::VoiceState::Sleeping),
-        "sessions": all.iter().take(LIST_MAX).map(SessionInfo::to_tool_value).collect::<Vec<_>>(),
+        "sessions": all.iter().take(LIST_MAX).chain(past_the_bound).map(SessionInfo::to_tool_value).collect::<Vec<_>>(),
         "truncated": total > LIST_MAX,
     });
     if let Some(matched_as) = matched_as {
