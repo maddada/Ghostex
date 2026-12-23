@@ -128,7 +128,7 @@ fn fork_session_with(
             .map(|id| crate::joined_chat::switch::agent_name(&project, &id))
             .unwrap_or_else(|| "the agent".to_string());
         return Err(DomainStateError::bad_request(format!(
-            "{agent} has not answered in this chat yet. Send it a message first."
+            "Send {agent} a message first, then fork."
         ))
         .into());
     }
