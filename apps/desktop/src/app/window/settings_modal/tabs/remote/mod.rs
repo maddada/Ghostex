@@ -130,6 +130,8 @@ pub(super) enum RemoteFold {
 
 /// The search section of the Overview's "Your computers" card, the mesh, which the app draws.
 pub(crate) const YOUR_COMPUTERS: &str = "yourComputers";
+/// The browser has no mesh card, also when the page's own name is searched.
+const DRAWS_YOUR_COMPUTERS: bool = !cfg!(ghostex_web);
 
 /// The Devices tabs (`device_checks/controls.rs` TABS keys) a Settings search matches, in tab
 /// order; `None` while nothing is searched. The Relay row is listed under Easy Connect but lives in
@@ -142,7 +144,10 @@ pub(crate) fn search_tab_keys(store: &SettingsStore) -> Option<Vec<&'static str>
     if !search.has_matches() {
         return Some(Vec::new());
     }
-    let shows = |anchor: &str| should_show_section(&search.section(anchor), None);
+    let shows = |anchor: &str| {
+        should_show_section(&search.section(anchor), None)
+            && (anchor != YOUR_COMPUTERS || DRAWS_YOUR_COMPUTERS)
+    };
     let relay = search
         .section("easyConnect")
         .visible_keys
@@ -1274,7 +1279,7 @@ impl Render for RemoteTab {
                     layout =
                         layout.child(pair_again::pair_again_line(&t, self.pair_again_waiting, cx));
                 }
-                if searching && shows(YOUR_COMPUTERS) {
+                if searching && DRAWS_YOUR_COMPUTERS && shows(YOUR_COMPUTERS) {
                     if tab_names {
                         layout = layout.child(search_tab_name("Overview"));
                     }
