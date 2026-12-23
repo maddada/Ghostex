@@ -13,12 +13,14 @@
 //
 // Commands: {"cmd":"live","on":true}  {"cmd":"talk","down":true}  {"cmd":"text","text":"..."}
 //           {"cmd":"mode","mode":"background"}  {"cmd":"mute","on":true}  {"cmd":"stop"}
-//           {"cmd":"quit"}
+//           {"cmd":"confirm","id":"...","approved":true}  {"cmd":"quit"}
 // Events:   {"ev":"status",...} {"ev":"live",...} {"ev":"transcript",...} {"ev":"label",...}
 //           {"ev":"say",...} {"ev":"task",...} {"ev":"cmd",...} {"ev":"error",...}
 //           {"ev":"level",...} {"ev":"permissions",...} {"ev":"mode",...} {"ev":"listening",...}
+//           {"ev":"confirm",...} {"ev":"confirm_done",...}
 import AppKit
 import AVFoundation
+import Combine
 import FreefallClient
 import FreefallCore
 
@@ -71,6 +73,9 @@ final class Driver {
     var audioSeq: UInt32 = 0
     var lastLevel = Date.distantPast
     var pendingText: [String] = []
+    /// Tracks the currently displayed overlay confirmation so desktop and phone stay in sync.
+    var activeConfirmID: String?
+    var confirmCancellable: AnyCancellable?
 
     init(_ options: Options) {
         self.options = options
@@ -84,6 +89,24 @@ final class Driver {
             "accessibility": AXPermission.trusted,
             "microphone": MicStreamer.permission == .authorized,
         ])
+        confirmCancellable = overlay.model.$confirm.sink { [weak self] confirm in
+            guard let self else { return }
+            if let c = confirm {
+                if self.activeConfirmID != c.id {
+                    self.activeConfirmID = c.id
+                    emit(["ev": "confirm", "id": c.id, "summary": c.summary])
+                }
+            } else if let prev = self.activeConfirmID {
+                // BuddyModel.answerConfirm clears `confirm` right before invoking `onConfirm`.
+                // Wait one main-queue turn so `onConfirm` can emit the true approval result first;
+                // if `activeConfirmID` is still set, the confirmation was cleared without an answer.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.activeConfirmID == prev else { return }
+                    self.activeConfirmID = nil
+                    emit(["ev": "confirm_done", "id": prev, "approved": false])
+                }
+            }
+        }
         overlay.show()
         connect()
         if live { openMic() }
@@ -93,6 +116,7 @@ final class Driver {
     func connect() {
         session?.close()
         connected = false
+        overlay.model.confirm = nil
         var cfg = SessionConfig()
         cfg.brainURL = options.brain
         cfg.mode = options.mode
@@ -139,6 +163,15 @@ final class Driver {
         emit(["ev": "status", "state": "connecting"])
         session = s
         s.start()
+        let sendConfirm = overlay.model.onConfirm
+        overlay.model.onConfirm = { [weak self] id, approved in
+            sendConfirm?(id, approved)
+            guard let self else { return }
+            if self.activeConfirmID == id {
+                self.activeConfirmID = nil
+            }
+            emit(["ev": "confirm_done", "id": id, "approved": approved])
+        }
     }
 
     func micHandlers() {
@@ -233,6 +266,12 @@ final class Driver {
         if connected { session?.sendText(t) } else { pendingText.append(t) }
     }
 
+    func answerConfirm(id: String, approved: Bool) {
+        guard let current = overlay.model.confirm else { return }
+        guard id.isEmpty || current.id == id else { return }
+        overlay.model.answerConfirm(approved)
+    }
+
     func handle(_ line: String) {
         guard let data = line.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -243,6 +282,11 @@ final class Driver {
         case "text": send(obj["text"] as? String ?? "")
         case "mode": setMode(obj["mode"] as? String ?? "")
         case "mute": setMuted(obj["on"] as? Bool ?? false)
+        case "confirm":
+            answerConfirm(
+                id: obj["id"] as? String ?? "",
+                approved: obj["approved"] as? Bool ?? false
+            )
         case "stop": session?.userStop()
         case "quit": quit()
         default: break

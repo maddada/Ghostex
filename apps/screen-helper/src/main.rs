@@ -4,16 +4,16 @@
 //!
 //! CDXC:RemoteScreen 2026-11-26 DECISION:
 //! User (plan page, Q5110): build remote control on voxl, and "it's fine to use gpl code in ghostex as long as it's a external lib or linked from outside basically". voxl links x264 (GPL-2.0-or-later), so it lives in this separate program that gxserver launches, never compiled into gxserver or the app; deny.toml and THIRD_PARTY_NOTICES.md say so.
-//! SEE-ALSO: server/src/remote_screen/helper.rs (starts it), deny.toml (the licence exception).
+//! SEE-ALSO: server/src/remote_screen/helper/launch.rs (starts it), deny.toml (the licence exception).
 
 /// Flags gxserver may not override: the helper answers on loopback only (gxserver is its one
-/// client) and never plays the viewer's microphone here. Sound is always built in but captured only
-/// while a viewer listens and gxserver allows it ([`SOUND_FLAG`]).
+/// client). Both desktop sound (`SOUND_FLAG`) and viewer microphone (`MIC_FLAG`) are compiled in
+/// but stay gated off until gxserver explicitly allows them over flags or stdin.
 const FIXED_FLAGS: &[&str] = &[
     "--addr=127.0.0.1",
     "--title=Ghostex",
     "--audio-enabled=true",
-    "--microphone-enabled=false",
+    "--microphone-enabled=true",
 ];
 
 /// `--ghostex-sound=true`: viewers may hear this computer (the owner's Sound switch, off unless
@@ -25,16 +25,60 @@ const FIXED_FLAGS: &[&str] = &[
 /// must not be able to turn the sound back on.
 const SOUND_FLAG: &str = "--ghostex-sound=";
 
+/// `--ghostex-mic=true`: viewers may feed their microphone into this computer's virtual microphone
+/// (the owner's Phone microphone switch, off unless given). While the helper runs gxserver changes
+/// it with `mic on` / `mic off` on stdin, and may update the Linux FIFO path with
+/// `mic-fifo <path>`. Same stdin security boundary as `SOUND_FLAG`.
+const MIC_FLAG: &str = "--ghostex-mic=";
+const MIC_FIFO_LINE: &str = "mic-fifo ";
+
+/// `--ghostex-wake-display=true`: gxserver starts this helper for a person (a viewer), not for an
+/// agent, so a sleeping display is turned on before the capture starts. Read here, never passed on.
+const WAKE_DISPLAY_FLAG: &str = "--ghostex-wake-display=";
+
+/// How long a woken display may take to come on before the capture starts anyway.
+#[cfg(target_os = "macos")]
+const WAKE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// `motion-framerate <n> <roomy>` on stdin: the most frames a second while big areas of the screen
 /// change, and the same while the connection has room to spare, as the computer's Remote screen
-/// quality says (server/src/remote_screen/gate.rs); gxserver starts
-/// the helper with `--motion-framerate` and sends this line when the quality changes while it runs.
+/// quality says (server/src/remote_screen/gate.rs); gxserver starts the helper with
+/// `--motion-framerate` and `--roomy-motion-framerate` and sends this line when the quality changes
+/// while it runs.
 const MOTION_FRAMERATE_LINE: &str = "motion-framerate ";
 
 fn main() {
+    let passed: Vec<String> = std::env::args().skip(1).collect();
+    // `--ghostex-permissions=mic`: probe CoreAudio for Ghostex Microphone and any fallback
+    // loopback device as JSON and exit (no TCC privacy identity needed, and safe on older helpers
+    // where the `--ghostex-permissions` prefix exits without launching the server).
+    if passed.iter().any(|arg| arg == MIC_DEVICES_FLAG) {
+        #[cfg(target_os = "macos")]
+        println!("{}", voxl::probe_mac_mic_devices_json());
+        #[cfg(not(target_os = "macos"))]
+        println!("{{\"driverLoaded\":false,\"fallbackDevice\":null}}");
+        return;
+    }
+    // `--ghostex-input=get` / `--ghostex-input=set:<uid>`: read or set the computer's default input
+    // as JSON and exit, for gxserver's default-input switch (server/src/remote_screen/mic/input_route.rs).
+    // Like the probe above it needs no privacy identity: reading and choosing a default device
+    // records nothing.
+    if let Some(action) = passed.iter().find_map(|arg| arg.strip_prefix(INPUT_FLAG)) {
+        #[cfg(target_os = "macos")]
+        match (action, action.strip_prefix("set:")) {
+            (_, Some(uid)) => println!("{}", voxl::set_mac_default_input_json(uid)),
+            ("listeners", None) => println!("{}", voxl::mac_listeners_json()),
+            _ => println!("{}", voxl::mac_inputs_json()),
+        }
+        #[cfg(not(target_os = "macos"))]
+        match action.strip_prefix("set:") {
+            Some(_) => println!("{{\"ok\":false,\"error\":\"unsupported\"}}"),
+            None => println!("{{\"default\":null,\"inputs\":[]}}"),
+        }
+        return;
+    }
     #[cfg(target_os = "macos")]
     become_own_privacy_identity();
-    let passed: Vec<String> = std::env::args().skip(1).collect();
     // `--ghostex-permissions` (or `=ask`): print whether this helper may capture the screen and
     // control input, as JSON, and exit; `ask` first shows macOS's own prompts.
     if let Some(mode) = passed
@@ -59,6 +103,12 @@ fn main() {
                 match line.as_deref().map(str::trim) {
                     Ok("sound on") => voxl::allow_audio(true),
                     Ok("sound off") => voxl::allow_audio(false),
+                    Ok("mic on") => voxl::allow_mic(true),
+                    Ok("mic off") => voxl::allow_mic(false),
+                    Ok(line) if line.starts_with(MIC_FIFO_LINE) => {
+                        let value = line[MIC_FIFO_LINE.len()..].trim();
+                        voxl::set_mic_sink((!value.is_empty()).then(|| value.to_string()));
+                    }
                     Ok(line) if line.starts_with(MOTION_FRAMERATE_LINE) => {
                         let mut rates = line[MOTION_FRAMERATE_LINE.len()..]
                             .split_whitespace()
@@ -71,7 +121,8 @@ fn main() {
                     Err(_) => break,
                 }
             }
-            voxl::leave(0);
+            // A viewer may be holding a key or a mouse button.
+            voxl::let_go_and_leave();
         });
     }
     voxl::allow_audio(
@@ -81,21 +132,155 @@ fn main() {
             .next_back()
             == Some("true"),
     );
+    voxl::allow_mic(
+        passed
+            .iter()
+            .filter_map(|arg| arg.strip_prefix(MIC_FLAG))
+            .next_back()
+            == Some("true"),
+    );
+    #[cfg(target_os = "macos")]
+    if flag_is_true(&passed, WAKE_DISPLAY_FLAG) {
+        if ghostex_power_hold::wake_sleeping_display(WAKE_WAIT) {
+            eprintln!("ghostex-screen: the display is awake for the viewer");
+        } else {
+            eprintln!(
+                "ghostex-screen: the display did not come on within {} s",
+                WAKE_WAIT.as_secs()
+            );
+        }
+    }
+    hold_display_while_watched();
+    voxl::run(voxl_args(passed));
+}
+
+/// The last `<prefix>true|false` among the flags gxserver passed is `true`.
+fn flag_is_true(passed: &[String], prefix: &str) -> bool {
+    passed
+        .iter()
+        .filter_map(|arg| arg.strip_prefix(prefix))
+        .next_back()
+        == Some("true")
+}
+
+/// What voxl gets: gxserver's flags without the ones read here, then the fixed ones.
+fn voxl_args(passed: Vec<String>) -> Vec<String> {
     let mut args: Vec<String> = passed
         .into_iter()
         .filter(|arg| {
             !arg.starts_with(SOUND_FLAG)
+                && !arg.starts_with(MIC_FLAG)
+                && !arg.starts_with(WAKE_DISPLAY_FLAG)
                 && !FIXED_FLAGS
                     .iter()
                     .any(|fixed| arg.split('=').next() == fixed.split('=').next())
         })
         .collect();
     args.extend(FIXED_FLAGS.iter().map(|flag| flag.to_string()));
-    voxl::run(args);
+    args
 }
 
-/// The permission check gxserver runs (server/src/remote_screen/permissions.rs).
+/// CDXC:RemoteScreen 2026-12-22 WHY: a person in another room who only talks into the computer or
+/// watches it sends no input, so the display went dark after the computer's own timer (one minute
+/// on a Mac) and the usual password-on-wake setting locked it; nobody away can unlock it.
+/// So while at least one viewer socket is open the display stays on and the computer awake, as
+/// Chrome Remote Desktop (`HostPowerSaveBlocker`), RustDesk (`keep-awake-during-incoming-sessions`)
+/// and Jump Desktop do. This process holds it, so the hold ends with the last viewer and also when
+/// the helper stops or crashes (the system drops a process's requests with it). Agents open no
+/// viewer socket, so they never hold the display.
+/// A person who comes back to a helper that still runs (joining it, or the page reconnecting
+/// while the lease lives) can find a display that slept after the last viewer left, so the first
+/// arrival also wakes it; the wake at launch covers only a fresh start.
+/// SEE-ALSO: vendor/voxl-server-0.4.0/src/presence.rs (who counts as watching),
+/// packages/power-hold (the request on each system).
+fn hold_display_while_watched() {
+    // Compositors without a session service (Hyprland, Sway) are asked over the Wayland socket.
+    let wayland = std::env::var("WAYLAND_DISPLAY").ok();
+    let Ok(power) = ghostex_power_hold::PowerHold::new(wayland, |problem| {
+        eprintln!("ghostex-screen: could not keep the display on: {problem}");
+    }) else {
+        return;
+    };
+    voxl::on_viewers_present(move |present| {
+        let (hold, wake) = on_presence(present);
+        power.set(hold);
+        if wake {
+            wake_display_now();
+        }
+    });
+}
+
+/// The hold, and whether to wake a sleeping display, when the first viewer arrives (`true`) or the
+/// last one leaves. Only people open viewer sockets (agents use snapshots and input calls), so an
+/// arrival is always a person.
+fn on_presence(present: bool) -> (ghostex_power_hold::Hold, bool) {
+    if present {
+        (ghostex_power_hold::Hold::AwakeAndScreen, true)
+    } else {
+        (ghostex_power_hold::Hold::Nothing, false)
+    }
+}
+
+/// Turns a sleeping display on without waiting for it: this runs under voxl's viewer count, inside
+/// the socket that just opened, and the capture is already running.
+#[cfg(target_os = "macos")]
+fn wake_display_now() {
+    let _ = ghostex_power_hold::wake_sleeping_display(std::time::Duration::ZERO);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn wake_display_now() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strings(flags: &[&str]) -> Vec<String> {
+        flags.iter().map(|flag| flag.to_string()).collect()
+    }
+
+    #[test]
+    fn the_wake_flag_is_read_here_and_not_passed_to_voxl() {
+        let passed = strings(&[
+            "--port=4000",
+            "--ghostex-wake-display=true",
+            "--ghostex-mic=false",
+        ]);
+        assert!(flag_is_true(&passed, WAKE_DISPLAY_FLAG));
+        let args = voxl_args(passed);
+        assert!(args.iter().all(|arg| !arg.starts_with(WAKE_DISPLAY_FLAG)));
+        assert!(args.iter().any(|arg| arg == "--port=4000"));
+    }
+
+    #[test]
+    fn a_person_arriving_holds_and_wakes_the_display_and_the_last_one_leaving_lets_go() {
+        assert_eq!(
+            on_presence(true),
+            (ghostex_power_hold::Hold::AwakeAndScreen, true)
+        );
+        assert_eq!(
+            on_presence(false),
+            (ghostex_power_hold::Hold::Nothing, false)
+        );
+    }
+
+    #[test]
+    fn a_missing_or_false_wake_flag_never_wakes() {
+        assert!(!flag_is_true(&strings(&["--port=4000"]), WAKE_DISPLAY_FLAG));
+        assert!(!flag_is_true(
+            &strings(&[
+                "--ghostex-wake-display=true",
+                "--ghostex-wake-display=false"
+            ]),
+            WAKE_DISPLAY_FLAG
+        ));
+    }
+}
+
+/// The permission and virtual-microphone probes gxserver runs (`permissions.rs`, `mic/macos.rs`).
 const PERMISSIONS_FLAG: &str = "--ghostex-permissions";
+const MIC_DEVICES_FLAG: &str = "--ghostex-permissions=mic";
+const INPUT_FLAG: &str = "--ghostex-input=";
 
 /// CDXC:RemoteScreen 2026-12-17 WHY: macOS answers "may this program record the screen / use
 /// Accessibility" only for the program asking, and the grants belong to GhostexScreen.app, not to
@@ -111,7 +296,14 @@ fn print_permissions(ask: bool) {
         let _ = ask;
         (true, true)
     };
-    println!("{{\"screenRecording\":{screen},\"accessibility\":{input}}}");
+    #[cfg(target_os = "macos")]
+    let persistent = mac_permissions::has_persistent_content_capture();
+    #[cfg(not(target_os = "macos"))]
+    let persistent = false;
+    // `remoteDesktop` is always null: no API reads it without a prompt (server permissions.rs).
+    println!(
+        "{{\"screenRecording\":{screen},\"accessibility\":{input},\"persistentContentCapture\":{persistent},\"remoteDesktop\":null}}"
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -145,6 +337,54 @@ mod mac_permissions {
             value_callbacks: *const c_void,
         ) -> *const c_void;
         fn CFRelease(object: *const c_void);
+        fn CFStringCreateWithCString(
+            allocator: *const c_void,
+            text: *const std::ffi::c_char,
+            encoding: u32,
+        ) -> *const c_void;
+    }
+
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        fn SecTaskCreateFromSelf(allocator: *const c_void) -> *const c_void;
+        fn SecTaskCopyValueForEntitlement(
+            task: *const c_void,
+            entitlement: *const c_void,
+            error: *mut *const c_void,
+        ) -> *const c_void;
+    }
+
+    /// Whether this program is signed with Apple's Persistent Content Capture entitlement, read
+    /// from its own signature (no prompt). It is not in the shipped build until Apple grants it
+    /// (apps/screen-helper/GhostexScreen.persistent-content-capture.entitlements).
+    pub(super) fn has_persistent_content_capture() -> bool {
+        const UTF8: u32 = 0x0800_0100;
+        // SAFETY: CF objects created here are released here; the value is compared, not used.
+        unsafe {
+            let task = SecTaskCreateFromSelf(std::ptr::null());
+            if task.is_null() {
+                return false;
+            }
+            let key = CFStringCreateWithCString(
+                std::ptr::null(),
+                c"com.apple.developer.persistent-content-capture".as_ptr(),
+                UTF8,
+            );
+            let value = if key.is_null() {
+                std::ptr::null()
+            } else {
+                SecTaskCopyValueForEntitlement(task, key, std::ptr::null_mut())
+            };
+            let entitled = !value.is_null() && value == kCFBooleanTrue;
+            if !value.is_null() {
+                CFRelease(value);
+            }
+            if !key.is_null() {
+                CFRelease(key);
+            }
+            CFRelease(task);
+            entitled
+        }
     }
 
     /// (Screen Recording, Accessibility) for this program; `ask` shows the prompts for what is off.

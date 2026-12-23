@@ -205,6 +205,8 @@ pub enum Effect {
     RefetchSidebarHud { machine: MachineId },
     /// `notificationFeedChanged` carries no payload: read `/api/readNotificationFeed`.
     RefetchNotificationFeed { machine: MachineId },
+    /// `inboxChanged` carries no payload: read `/api/readInbox`.
+    RefetchInbox { machine: MachineId },
     /// A `cloudBoxesChanged` frame without a row: read this computer's `/api/cloudBoxes` `list`
     /// again and hand it back as [`Event::CloudBoxesListed`].
     RefetchCloudBoxes,
@@ -654,6 +656,11 @@ impl Core {
                         .note_revision(machine, &frame.header.server_id, revision);
                 }
                 output.effects.push(Effect::RefetchSidebarHud {
+                    machine: machine.clone(),
+                });
+            }
+            ServerEvent::InboxChanged(_) => {
+                output.effects.push(Effect::RefetchInbox {
                     machine: machine.clone(),
                 });
             }

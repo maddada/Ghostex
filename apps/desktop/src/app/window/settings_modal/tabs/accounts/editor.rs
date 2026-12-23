@@ -474,7 +474,9 @@ impl AccountsTab {
             .items_center()
             .child(
                 div()
-                    .size(px(42.0))
+                    .h(px(42.0))
+                    .min_w(px(42.0))
+                    .px(px(8.0))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -1048,7 +1050,9 @@ impl AccountsTab {
                 .items_center()
                 .child(
                     div()
-                        .size(px(32.0))
+                        .h(px(32.0))
+                        .min_w(px(32.0))
+                        .px(px(7.0))
                         .flex_shrink_0()
                         .flex()
                         .items_center()

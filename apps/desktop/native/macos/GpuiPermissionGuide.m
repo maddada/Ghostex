@@ -9,6 +9,28 @@
 
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#include <sys/sysctl.h>
+
+// CDXC:RemoteScreen 2026-12-22 WHY: the guide names the Privacy & Security rows as this Mac's
+// System Settings does: macOS 15 renamed Screen Recording, macOS 27 renamed Accessibility to
+// Device Control and Data Access. The version is read the way gxserver reads it
+// (`kern.osproductversion`, server/src/remote_screen/gate.rs), so both name the same rows.
+// SEE-ALSO: packages/gx-protocol/src/remote_screen.rs (`macos_privacy_names`).
+static long GhostexMacosMajor(void) {
+  char version[32] = {0};
+  size_t size = sizeof(version) - 1;
+  if (sysctlbyname("kern.osproductversion", version, &size, NULL, 0) != 0) return 0;
+  return strtol(version, NULL, 10);
+}
+
+static NSString *GhostexScreenRecordingRow(void) {
+  long major = GhostexMacosMajor();
+  return major == 0 || major >= 15 ? @"Screen & System Audio Recording" : @"Screen Recording";
+}
+
+static NSString *GhostexInputRow(void) {
+  return GhostexMacosMajor() >= 27 ? @"Device Control and Data Access" : @"Accessibility";
+}
 
 /// The largest on-screen window of System Settings in GPUI's global space (points from the
 /// top-left corner of the primary display, y down). False while it is not running, hidden,
@@ -211,6 +233,11 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
 @property(nonatomic) BOOL recording;
 @property(nonatomic) BOOL reduceMotion;
 @property(nonatomic) BOOL demonstrated;
+// GhostexScreen carries Apple's Persistent Content Capture entitlement (the helper reads its own
+// signature, server/src/remote_screen/permissions.rs). Only then does macOS list it under Privacy &
+// Security > Remote Desktop, which stops the monthly screen-recording question. Whether that row
+// is on cannot be read without a prompt, so the "All set" card asks to check it once.
+@property(nonatomic) BOOL remoteDesktop;
 @property(nonatomic) NSRect target;
 @end
 
@@ -292,7 +319,9 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
   BOOL remote = self.screenBundle != nil;
   BOOL compact = !remote && MAX(left, right) < 242;
   CGFloat width = compact ? 92 : 224;
-  CGFloat height = remote ? (self.ready ? 218 : (self.stale ? 284 : 258)) : (compact ? 144 : 242);
+  BOOL remoteDesktopRow = remote && self.ready && self.remoteDesktop;
+  CGFloat height = remote ? (self.ready ? (remoteDesktopRow ? 300 : 218) : (self.stale ? 284 : 258))
+                          : (compact ? 144 : 242);
   if (remote && MAX(left, right) < 242) onLeft = NSApp.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionLeftToRight;
   // In full screen the only clear strip is the leading edge of the sidebar.
   if (compact && MAX(left, right) < 104) onLeft = self.owner.contentView.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionLeftToRight;
@@ -321,8 +350,10 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
   [card addSubview:icon];
   NSString *arrow = onLeft ? @"→" : @"←";
   if (remote) {
-    NSString *title = self.ready ? @"All set" : (self.recording ? @"Screen Recording" : @"Accessibility");
-    NSString *body = self.ready ? @"GhostexScreen can now share and control this Mac." :
+    NSString *title = self.ready ? @"All set" : (self.recording ? GhostexScreenRecordingRow() : GhostexInputRow());
+    NSString *body = self.ready ? (remoteDesktopRow
+                                       ? @"GhostexScreen can now share and control this Mac. One more row: turn on GhostexScreen under Privacy & Security > Remote Desktop, so macOS stops asking every month to allow screen recording."
+                                       : @"GhostexScreen can now share and control this Mac.") :
         (self.stale ? @"This Mac may still list an older GhostexScreen, even with its switch on. Select the old entry, click −, then drag this icon into the list and turn it on."
                     : @"Drag GhostexScreen into the list and turn it on. Already on? Select the old entry, click −, then drag this icon back in.");
     if (self.ready) {
@@ -340,7 +371,7 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
     [self addText:[NSString stringWithFormat:@"Drag %@", arrow] rect:NSMakeRect(0, 40, width, 24) size:14 bold:YES];
   } else {
     [self addText:arrow rect:NSMakeRect(onLeft ? 148 : 28, height - 64, 48, 38) size:28 bold:YES];
-    [self addText:self.recording ? @"Screen Recording" : @"Full Disk Access"
+    [self addText:self.recording ? GhostexScreenRecordingRow() : @"Full Disk Access"
               rect:NSMakeRect(6, 132, width - 12, 22) size:16 bold:YES];
     [self addText:self.recording ? @"Switch Ghostex on. If missing, drag this icon into the list. Quit and reopen if asked."
                                  : @"Drag this icon into the list and switch Ghostex on. Choose Later if offered, then set up Screen Recording."
@@ -420,7 +451,7 @@ void GhostexScreenGuideClose(void) {
   screenGuide = nil;
 }
 
-void GhostexScreenGuideShow(const char *bundle, bool recording, bool stale, bool ready) {
+void GhostexScreenGuideShow(const char *bundle, bool recording, bool stale, bool ready, bool remote_desktop) {
   if (!GhostexScreenGuideOpen()) {
     screenGuide = [GhostexSetupGuide new];
     followSettings(screenGuide);
@@ -431,6 +462,7 @@ void GhostexScreenGuideShow(const char *bundle, bool recording, bool stale, bool
   screenGuide.recording = recording;
   screenGuide.stale = stale;
   screenGuide.ready = ready;
+  screenGuide.remoteDesktop = remote_desktop;
   [screenGuide update];
 }
 

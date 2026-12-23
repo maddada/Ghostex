@@ -9,6 +9,7 @@
 // them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 pub(crate) mod account_readings;
 mod account_reset;
+pub(crate) mod account_tile;
 pub(crate) mod account_usage;
 pub(crate) mod action_execution;
 pub(crate) mod actions_menu_rows;

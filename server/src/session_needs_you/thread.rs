@@ -137,6 +137,11 @@ pub(crate) fn add_for_thread_with(
     // `needs-you add` rules, whereas a worker thread calling `coordinator item ask` directly sets
     // `fromThread` without `fromNeedsYou` and must still run every `item ask` guard (work.rs).
     params.insert("fromNeedsYou".into(), json!(true));
+    if let Some(target) = &new.screen_target {
+        if let Ok(value) = serde_json::to_value(target) {
+            params.insert("screenTarget".into(), value);
+        }
+    }
     let (item, _) =
         handle_work_request(db, &coordinator, &threads, &params, ask_floor, &chat_tags)?;
     let tag = item["asks"]

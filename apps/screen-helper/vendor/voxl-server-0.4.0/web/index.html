@@ -5,6 +5,7 @@
 		<meta
 			name="viewport"
 			content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+		<meta name="color-scheme" content="dark" />
 		<!-- The server fills in the title (index_html in src/server.rs). -->
 		<meta name="application-name" content="{{title}}" />
 		<meta name="apple-mobile-web-app-title" content="{{title}}" />
@@ -27,6 +28,7 @@
 			}
 			/* Dark theme tokens from the Tembo UI package (packages/ui/src/styles/globals.css). */
 			:root {
+				color-scheme: dark;
 				--surface-raised: #212121;
 				--surface-secondary: #383838;
 				--text-title: #ffffffeb;
@@ -70,12 +72,42 @@
 				background: #000;
 				overflow: hidden;
 				overscroll-behavior: none;
+				touch-action: none;
+				-webkit-user-select: none;
+				user-select: none;
+				-webkit-touch-callout: none;
+				-webkit-tap-highlight-color: transparent;
 			}
 			body {
 				display: flex;
 				align-items: center;
 				justify-content: center;
+				box-sizing: border-box;
+				padding-bottom: var(--kb-inset, 0px);
 				-webkit-font-smoothing: antialiased;
+			}
+			/* Hosted picture viewport created by frame.ts when a native host sends `frame`. */
+			#gx-frame {
+				position: fixed;
+				overflow: hidden;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				background: #000;
+				z-index: 1;
+				touch-action: none;
+			}
+			#gx-frame,
+			#surface,
+			#pad,
+			#screen,
+			video.stripe {
+				touch-action: none;
+				-webkit-user-select: none;
+				user-select: none;
+				-webkit-touch-callout: none;
+				-webkit-tap-highlight-color: transparent;
+				overscroll-behavior: none;
 			}
 			#surface {
 				position: relative;
@@ -96,6 +128,7 @@
 			#pad {
 				position: fixed;
 				inset: 0;
+				z-index: 0;
 				touch-action: none;
 			}
 			/* Trackpad mode's cursor (pointer.ts): touch screens show no pointer, so the page
@@ -114,6 +147,74 @@
 			}
 			#surface.trackpad #pointer.none {
 				display: none;
+			}
+			#surface.trackpad #pointer.dragging::after {
+				content: '';
+				position: absolute;
+				left: -6px;
+				top: -6px;
+				width: 14px;
+				height: 14px;
+				border-radius: 50%;
+				border: 2px solid var(--accent);
+				background: color-mix(in srgb, var(--accent) 26%, transparent);
+				pointer-events: none;
+			}
+			/* Touch gesture feedback rings (viewport coordinates, above the video surface). */
+			#touch-fx {
+				position: fixed;
+				inset: 0;
+				z-index: 2;
+				pointer-events: none;
+				overflow: hidden;
+			}
+			.fx-ring {
+				position: fixed;
+				border-radius: 50%;
+				pointer-events: none;
+				transform: translate(-50%, -50%);
+			}
+			.fx-hold {
+				width: 44px;
+				height: 44px;
+				border: 2px solid color-mix(in srgb, var(--accent) 85%, #fff);
+				background: color-mix(in srgb, var(--accent) 16%, transparent);
+				animation: fx-hold-in 0.3s ease-out forwards;
+			}
+			.fx-rclick {
+				width: 54px;
+				height: 54px;
+				border: 2.5px solid var(--accent);
+				background: color-mix(in srgb, var(--accent) 26%, transparent);
+				box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25);
+				animation: fx-pulse 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+			}
+			.fx-tap {
+				width: 28px;
+				height: 28px;
+				border: 1.5px solid rgba(255, 255, 255, 0.7);
+				background: rgba(255, 255, 255, 0.14);
+				animation: fx-pulse 0.2s ease-out forwards;
+			}
+			@keyframes fx-hold-in {
+				from {
+					opacity: 0;
+					transform: translate(-50%, -50%) scale(0.45);
+				}
+				to {
+					opacity: 1;
+					transform: translate(-50%, -50%) scale(1);
+				}
+			}
+			@keyframes fx-pulse {
+				from {
+					opacity: 0.95;
+					transform: translate(-50%, -50%) scale(0.55);
+				}
+				to {
+					opacity: 0;
+					transform: translate(-50%, -50%) scale(1.25);
+				}
 			}
 			.stripe {
 				position: absolute;
@@ -136,6 +237,9 @@
 				resize: none;
 				pointer-events: none;
 				font-size: 16px;
+				color-scheme: dark;
+				-webkit-user-select: text;
+				user-select: text;
 			}
 			svg.i {
 				width: 16px;
@@ -186,7 +290,28 @@
 			}
 			#tools.touch {
 				top: auto;
-				bottom: 12px;
+				bottom: calc(12px + var(--kb-inset, 0px));
+			}
+			#zoom-btn {
+				height: 28px;
+				min-width: 40px;
+				border: 0;
+				padding: 0 8px;
+				border-radius: 8px;
+				background: var(--state-pressed);
+				color: var(--text-title);
+				font: 560 12px/16px var(--font);
+				font-variant-numeric: tabular-nums;
+				cursor: pointer;
+				white-space: nowrap;
+			}
+			#zoom-btn[hidden] {
+				display: none;
+			}
+			#tools.touch #zoom-btn {
+				height: 40px;
+				padding: 0 10px;
+				font-size: 13px;
 			}
 
 			/* Display picker: the app's Select, with a ghost trigger like the composer's pickers. */
@@ -264,6 +389,7 @@
 				outline: none;
 				transform-origin: top left;
 				animation: menu-in 0.15s cubic-bezier(0.23, 1, 0.32, 1);
+				touch-action: pan-y;
 			}
 			#tools.touch #display-menu {
 				top: auto;
@@ -432,6 +558,8 @@
 			#tools.read-only #tp-btn {
 				display: none !important;
 			}
+			#kb-btn.on,
+			#kb-btn.on:hover,
 			#tp-btn.on,
 			#tp-btn.on:hover {
 				background: var(--state-pressed);
@@ -501,6 +629,7 @@
 			#status {
 				position: fixed;
 				inset: 0;
+				z-index: 2;
 				display: flex;
 				align-items: center;
 				justify-content: center;
@@ -510,6 +639,10 @@
 				font: 520 14px/20px var(--font);
 				letter-spacing: -0.1px;
 				pointer-events: none;
+			}
+			#status.error {
+				color: var(--text-strong);
+				background: rgba(0, 0, 0, 0.85);
 			}
 			#stats {
 				position: fixed;
@@ -668,6 +801,8 @@
 			#files-list {
 				flex: 1;
 				overflow-y: auto;
+				touch-action: pan-y;
+				-webkit-overflow-scrolling: touch;
 				padding: 2px 6px 6px;
 				scrollbar-width: thin;
 				scrollbar-color: #ffffff29 transparent;
@@ -863,6 +998,7 @@
 			<canvas id="screen"></canvas>
 			<div id="pointer" class="none"></div>
 		</div>
+		<div id="touch-fx" aria-hidden="true"></div>
 		<textarea
 			id="kbd"
 			autocomplete="off"
@@ -944,6 +1080,14 @@
 					title="Volume"
 					aria-label="Volume" />
 			</div>
+			<button
+				id="zoom-btn"
+				type="button"
+				title="Reset zoom to fit"
+				aria-label="Reset zoom"
+				hidden>
+				1×
+			</button>
 			<button
 				id="kb-btn"
 				class="ib"
