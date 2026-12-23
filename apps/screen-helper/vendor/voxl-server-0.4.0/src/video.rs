@@ -308,10 +308,7 @@ fn flow_ok(hub: &Hub, interval_ms: f64) -> bool {
         if n == 0 {
             continue;
         }
-        let rtt = match c.min_rtt_ms.load(Ordering::Relaxed) {
-            0 => 40,
-            r => r,
-        } as f64;
+        let rtt = c.round_trip();
         // Enough frames in flight to cover one RTT plus decode, but never more than ~rtt+120ms of queue.
         let max_n = (((rtt + 40.0) / interval_ms).ceil() as usize + 2).clamp(3, 40);
         let max_age = rtt as u128 + 120;
@@ -398,6 +395,9 @@ impl RateCtl {
         if self.last_eval.elapsed() < Duration::from_millis(100) {
             return;
         }
+        if hub.new_path.swap(false, Ordering::Relaxed) {
+            *self = RateCtl::new(self.max, self.min);
+        }
         self.last_eval = Instant::now();
         let mut congested = false;
         let mut clear = true;
@@ -409,18 +409,16 @@ impl RateCtl {
             }
             let q = c.delay.lock().queue_ms;
             let (_, age) = c.backlog();
-            let rtt = match c.min_rtt_ms.load(Ordering::Relaxed) {
-                0 => 40,
-                r => r,
-            } as f64;
-            if q > 30.0 || age as f64 > rtt + 80.0 {
+            // Ghostex: on the direct route losing a few packets is normal, one in ten is a full link.
+            let loss = c.loss_permille.load(Ordering::Relaxed);
+            if q > 30.0 || age as f64 > c.round_trip() + 80.0 || loss > 100 {
                 congested = true;
                 let r = c.delivered.lock().rate_bps / 1000.0;
                 if r > 0.0 {
                     rate = rate.min(r);
                 }
             }
-            if q > 15.0 {
+            if q > 15.0 || loss > 50 {
                 clear = false;
             }
             delivered = delivered.max(c.delivered.lock().rate_bps / 1000.0);

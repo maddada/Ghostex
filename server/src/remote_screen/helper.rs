@@ -521,6 +521,15 @@ async fn launch(
     if let Some(max_pixels) = options.max_pixels {
         command.arg(format!("--max-capture-pixels={max_pixels}"));
     }
+    // CDXC:RemoteScreen 2026-12-22 WHY: a second way for the picture to viewers 15 ms away or more,
+    // straight over UDP, which keeps 50 to 60 pictures a second where lost packets leave the tunnel
+    // 8 to 15 (voxl's src/direct/mod.rs). Only Linux: it was built and measured there, and a
+    // program opening a UDP port can make Windows and macOS ask the person at that computer. It
+    // reaches viewers on a VPN or Tailscale and computers with a public address. Through home
+    // routers both sides must learn their outside address, `--direct-stun=<host:port>`; the relays
+    // Easy Connect uses answer that only for tailcat, not for a web page.
+    #[cfg(target_os = "linux")]
+    command.arg("--direct=true");
     #[cfg(target_os = "linux")]
     {
         command.envs(crate::platform::linux_desktop_env::desktop_display_overrides());

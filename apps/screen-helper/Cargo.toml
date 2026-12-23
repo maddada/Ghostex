@@ -31,3 +31,8 @@ lto = "thin"
 # upstream to tembo/voxl; drop this patch once a release has it.
 [patch.crates-io]
 voxl-server = { path = "vendor/voxl-server-0.4.0" }
+# Two changes, in its GHOSTEX-CHANGES.md: a lost packet no longer halves the speed or starts an endless
+# exchange of small packets.
+sctp-proto = { path = "vendor/sctp-proto-0.10.9" }
+# The same: one certificate less to make, a crypto library less to link.
+str0m-rust-crypto = { path = "vendor/str0m-rust-crypto-0.7.0" }

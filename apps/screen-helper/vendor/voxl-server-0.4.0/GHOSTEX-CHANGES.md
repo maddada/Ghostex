@@ -113,6 +113,27 @@ the paint-over settles it:
   returns while the encoder is open.
 - The card has no CRF, so `--crf` and the paint-over CRF are the lowest QP it may use.
 
+## A direct route for the picture to viewers far away
+
+One lost packet holds up everything behind it on a WebSocket. At a 50 ms round trip, 1% lost packets
+left 13 to 18 frames a second of a 60 fps stream; this route shows 54 to 61.
+
+- `src/direct/mod.rs`: with `--direct`, a viewer at least `--direct-min-rtt` milliseconds away is
+  offered a WebRTC data channel (str0m; UDP, unordered, nothing sent again by the channel itself). Only
+  the picture moves to it. Input, sound, the clipboard and all control stay on the WebSocket, and so
+  does the picture whenever the route can't open, goes quiet or crashes (`contain`: a panic on it
+  ends only the route, while any other still ends the helper). `--direct-stun` names a STUN server;
+  without one it opens only where one side can reach the other's own address.
+- `src/direct/repair.rs`: each picture travels with spare packets, as many as the measured loss calls
+  for, that rebuild lost ones without another round trip. What they don't cover is asked for again.
+- `web/src/direct.ts` (rebuilding, in the worker) and `web/src/client/direct.ts` (the connection, on
+  the page). A viewer that doesn't know the offer ignores it and keeps the WebSocket.
+- `src/video.rs`: on this route the bitrate stops growing above 5% lost packets and falls above 10%.
+  Fewer are only repaired.
+- `/stats` says who is on it (`direct`) and what is lost (`loss_permille`).
+- `../sctp-proto-0.10.9` and `../str0m-rust-crypto-0.7.0` are changed copies, each with its own
+  `GHOSTEX-CHANGES.md`.
+
 ## Mac permission guide
 
 When gxserver sets `GHOSTEX_SCREEN_GUIDED`, the Mac backend leaves the Accessibility prompt to Ghostex's floating guide. It still checks access and reports when control is unavailable.

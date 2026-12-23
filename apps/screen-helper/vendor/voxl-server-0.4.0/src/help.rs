@@ -54,6 +54,14 @@ Video:
                                 (experimental, default 1)
   --convert-threads, --coalesce-us
                                 tuning (default 4, 0)
+
+Direct route (the picture over WebRTC beside the WebSocket, for viewers far away):
+  --direct                      offer it (default false)
+  --direct-min-rtt              only to viewers at least this many milliseconds
+                                away (default 15)
+  --direct-stun                 HOST:PORT of a STUN server, which tells both
+                                sides their address outside their router
+                                (default: none is asked)
 ";
 
 #[cfg(not(any(target_os = "macos", windows)))]
