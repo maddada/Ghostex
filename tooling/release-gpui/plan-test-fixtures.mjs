@@ -96,7 +96,6 @@ const FIXTURE_FILES = {
   'tooling/release-gpui/macos-prerequisite.sh': '#!/usr/bin/env bash\n',
   'tooling/release-gpui/macos.sh': '#!/usr/bin/env bash\n',
   'tooling/release-gpui/on-demand-manifest.mjs': '// manifest v2\n',
-  'tooling/release-gpui/patches/code-server-ripgrep-target-validation.patch': '--- a\n+++ b\n',
   'tooling/release-gpui/prepare-references.sh': '#!/usr/bin/env bash\n',
   'tooling/release-gpui/prepare-sparkle.sh': '#!/usr/bin/env bash\n',
   'tooling/release-gpui/prepare-zig.ps1': '# zig\n',

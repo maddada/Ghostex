@@ -27,10 +27,7 @@ export const TOOLCHAIN = Object.freeze({
   bun: '1.4.5',
   dotnet: '8.0.x',
   java: '17.0.19+10',
-  node: '24.22.3',
-  ripgrepPackageVersion: '1.17.1',
-  ripgrepSha256: '2fa16464fd8638588a67c7fc172d3c4b57fbdc65dff366e10b0b0e90734628a6',
-  ripgrepVersion: 'v15.0.1',
+  node: '24.24.0',
   /*
    * The Android job builds the tailcat gomobile bridge from
    * apps/mobile/tailcat-bridge before Gradle compiles against it.
@@ -439,7 +436,6 @@ const COMPOSED_NODES = {
     composedFrom: [],
     id: 'code-server',
     identityRevisionPathspecs: [
-      { pathspec: 'tooling/release-gpui/patches/code-server-ripgrep-target-validation.patch' },
       { pathspec: '.github/workflows/release-gpui-code-server.yml' },
       { pathspec: '.github/workflows/release-gpui-code-server-windows.yml' },
       /* Lives inside the code-server gitlink, so it never appears in this tree. */
@@ -451,7 +447,6 @@ const COMPOSED_NODES = {
       /* The native Windows editor recipe is part of the component identity (CODE_SERVER_RECIPE_INPUTS). */
       { pathspec: 'apps/desktop/scripts/build-windows-code-server.ps1' },
       { pathspec: 'tooling/release-gpui/code-server-component-identity.mjs' },
-      { pathspec: 'tooling/release-gpui/patches/code-server-ripgrep-target-validation.patch' },
       { pathspec: 'tooling/release-gpui/verify-code-server-archive.mjs' },
       { pathspec: 'tooling/release-gpui/verify-windows-native-code-server-archive.mjs' },
       { pathspec: '.github/workflows/release-gpui-code-server.yml' },
@@ -599,8 +594,6 @@ const PRODUCT_LIST = [
     signing: { mode: 'developer-id+notarized' },
     values: {
       node: TOOLCHAIN.node,
-      ripgrep: `${TOOLCHAIN.ripgrepVersion}/${TOOLCHAIN.ripgrepPackageVersion}`,
-      ripgrepSha256: TOOLCHAIN.ripgrepSha256,
       signingMode: 'developer-id+notarized',
       sparkleFeedUrl: SPARKLE_FEED_URL,
       updateSparkle: (context) => String(Boolean(context.scope.updateSparkle)),
