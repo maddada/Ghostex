@@ -6,7 +6,7 @@
 //! User picks on the options page (W770) and implementation-plan page (`f46273a1`):
 //! - Short labels: "Ask for changes…" and "Withdraw page" in both ⋯ menus (Inbox row after
 //!   Snooze; Live page under a new "Ask the agent" section) plus an "Ask for changes" button in
-//!   question pages' bottom bar (`seen-only-bar: A`, inline drawer `change-box: A`).
+//!   question pages' send bar (`seen-only-bar: A`, inline drawer `change-box: A`).
 //! - Withdraw happens right away with a 10-second Undo window (Recent row + Undo toast) before
 //!   telling the agent passively on its next turn (zero wasted wake).
 //! - Finished-but-intact worker threads reopen directly on Ask for changes (with a passive

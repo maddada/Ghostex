@@ -838,7 +838,7 @@ function problems(){
   var boxes=[],walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),t;
   while((t=walker.nextNode())&&boxes.length<6000){
     if(!t.data.trim())continue;var p=t.parentElement;
-    if(!p||p.closest("script,style,textarea,svg,noscript,template,select,.gx-tally,.gx-rowbar,gx-questions>.gx-send")||!visible(p))continue;
+    if(!p||p.closest("script,style,textarea,svg,noscript,template,select,.gx-tally,.gx-rowbar,.gx-send,.gx-bar-panels")||!visible(p))continue;
     var c=clipOf(p),fixed=fixedOf(p);
     textRects(t).forEach(function(r){
       var b={l:Math.max(r.left,c.l),t:Math.max(r.top,c.t),r:Math.min(r.right,c.r),b:Math.min(r.bottom,c.b)};
@@ -861,10 +861,10 @@ function problems(){
       if(out.overlap.length>=SHOWN)break;
     }
   }
-  /* The send bar floats near the window's bottom on purpose, wherever the page is scrolled (CDXC:SessionChat 2026-12-16 DECISION in kit/setup.js), as the answered pill and the list bar of older kits did; what must hold is that at the page's end, where it rests, it covers no text or control. */
-  Array.prototype.forEach.call(document.querySelectorAll(".gx-tally,.gx-rowbar,gx-questions>.gx-send"),function(pill){
-  if(pill&&visible(pill)){
-    var se=document.scrollingElement||document.documentElement,was=se.scrollTop;se.scrollTop=se.scrollHeight;
+  /* The send bar has a row of its own at the top of the page, or flat on a phone's bottom edge (CDXC:SessionChat 2026-12-23 DECISION in kit/send_bar.js), so it covers no text or control with the page at its start or at its end; the answered pill and the list bar of older kits floated, and rest at the end. */
+  Array.prototype.forEach.call(document.querySelectorAll(".gx-tally,.gx-rowbar,body>.gx-send"),function(pill){
+  if(pill&&visible(pill))(pill.classList.contains("gx-send")?[false,true]:[true]).some(function(atEnd){
+    var se=document.scrollingElement||document.documentElement,was=se.scrollTop;se.scrollTop=atEnd?se.scrollHeight:0;
     var q=pill.getBoundingClientRect(),hit=null;
     var covers=function(r){return Math.min(q.right,r.right)-Math.max(q.left,r.left)>2&&Math.min(q.bottom,r.bottom)-Math.max(q.top,r.top)>2;};
     Array.prototype.some.call(document.querySelectorAll("button,a[href],input,select,textarea,label,[role=button]"),function(e){
@@ -873,8 +873,9 @@ function problems(){
     if(!hit){var w2=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),t2;
       while(!hit&&(t2=w2.nextNode())){var p2=t2.parentElement;if(!t2.data.trim()||!p2||pill.contains(p2)||p2.closest("script,style,noscript,template")||!visible(p2))continue;if(textRects(t2).some(covers))hit=p2;}}
     se.scrollTop=was;
-    if(hit&&out.overlap.length<SHOWN)out.overlap.push({element:selector(pill),text:pill.textContent.trim(),fixed:true,other:selector(hit),otherText:hit.textContent.trim().slice(0,60),end:true});
-  }
+    if(hit&&out.overlap.length<SHOWN)out.overlap.push({element:selector(pill),text:pill.textContent.trim(),fixed:true,other:selector(hit),otherText:hit.textContent.trim().slice(0,60),end:atEnd,start:!atEnd});
+    return !!hit;
+  });
   });
   out.ink=ink();
   return out;
@@ -1132,7 +1133,7 @@ pub(crate) fn problem_findings(report: &Value) -> Vec<String> {
         over(fixed),
     ));
     findings.extend(group(
-        "Scrolled to the end, the answered pill covers content. The kit leaves room for it after the page's last box, so something reaches into that room (a fixed height on html or body, or a box placed at the bottom):",
+        "Scrolled to the end, the send bar or the answered pill covers content. The kit leaves room for it after the page's last box, so something reaches into that room (a fixed height on html or body, or a box placed at the bottom):",
         over(pill_at_end),
     ));
     findings.extend(blank_finding(problems.get("ink")));
@@ -2347,7 +2348,7 @@ mod tests {
     const SENT: &str = r#"(function(){var sent=null;ghostex.submit=function(out){sent=out;return Promise.resolve({});};
       document.querySelector(".gx-send-button").click();return JSON.stringify({sent:sent,keys:sent?Object.keys(sent):[],notes:document.querySelectorAll(".gx-notes").length});})()"#;
 
-    /// Every question page ends with the kit's "Anything else?" box just above the send bar (only the hidden skip and send confirmations sit between); its
+    /// Every question page ends with the kit's "Anything else?" box, with only the main button after it when the page scrolls (the send bar has its own row outside the questions); its
     /// text arrives last under "Additional notes", and an empty box sends nothing extra
     /// (CDXC:SessionChat 2026-11-04 DECISION on KIT_SCRIPT).
     #[test]
@@ -2357,14 +2358,15 @@ mod tests {
             question("Q1", "Which layout?", &["Tabs", "One long page"])
         );
         let expression = format!(
-            r#"(function(){{var card=document.querySelector(".gx-notes"),next=card&&card.nextElementSibling;while(next&&next.hidden)next=next.nextElementSibling;
+            r#"(function(){{var card=document.querySelector(".gx-notes"),next=card&&card.nextElementSibling;while(next&&(next.hidden||next.className==="gx-end"))next=next.nextElementSibling;
               var empty=JSON.parse({SENT});
-              return {{order:next&&next.className,title:card&&card.querySelector(".gx-q-title").textContent,empty:empty}};}})()"#
+              return {{after:next&&next.className,bar:!!document.querySelector("body>.gx-send"),title:card&&card.querySelector(".gx-q-title").textContent,empty:empty}};}})()"#
         );
         let Some(empty) = eval_in_page(&body, &format!("JSON.stringify({expression})")) else {
             return;
         };
-        assert_eq!(empty["order"], "gx-send");
+        assert_eq!(empty["after"], Value::Null);
+        assert_eq!(empty["bar"], true);
         assert_eq!(empty["title"], "Anything else?");
         assert_eq!(empty["empty"]["notes"], 1);
         assert_eq!(
