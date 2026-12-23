@@ -955,7 +955,7 @@ impl GhostexGpuiApp {
 
     /// If `target_id` is currently active in a rendered Agents pane in Terminal view and supports
     /// Chat view, switches it into Chat view so the pending Find can run on its transcript.
-    fn switch_active_terminal_to_chat_for_search(
+    pub(crate) fn switch_active_terminal_to_chat_for_search(
         &mut self,
         target_id: &str,
         cx: &mut gpui::Context<Self>,
@@ -981,6 +981,19 @@ impl GhostexGpuiApp {
         self.agents_chat_mode_sessions.insert(shell_id);
         self.ensure_native_chat(shell_id, cx);
         true
+    }
+
+    /// The chat of the session `target_id`, while a pane shows it.
+    pub(crate) fn visible_native_chat(
+        &self,
+        target_id: &str,
+    ) -> Option<Entity<crate::app::native_chat::state::NativeChatView>> {
+        let shell_id = self
+            .native_chat_visible_sessions
+            .iter()
+            .copied()
+            .find(|id| self.sidebar_id_for_shell_session(*id).as_deref() == Some(target_id))?;
+        self.native_chat_views.get(&shell_id).cloned()
     }
 
     fn sidebar_id_for_shell_session(&self, shell_id: TerminalSessionId) -> Option<String> {
@@ -1073,6 +1086,7 @@ impl GhostexGpuiApp {
             self.ensure_native_chat(*session_id, cx);
         }
         self.flush_pending_notification_ask_details(&visible_session_ids, cx);
+        self.flush_inbox_tour(cx);
         self.flush_pending_chat_search(&visible_session_ids, cx);
         // CDXC:SessionChat 2026-09-24 WHY:
         // A parked chat view keeps applying state without repainting (notify_if_shown), so its cached paint is from whenever it was last visible. Without a notify when it becomes visible again, a session switch's first frame was that stale paint and the follow-tail reposition landed frames later: the flicker of switching between chats.

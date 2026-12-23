@@ -66,6 +66,20 @@ impl InboxPage {
                     .text_color(hsla(p.muted))
                     .child(list.summary()),
             )
+            .when(list.pings() + list.finished() > 0, |bar| {
+                bar.child(
+                    small_button(
+                        "inbox-catch-up-all",
+                        Some("titlebar/player-play.svg"),
+                        "Catch up",
+                        false,
+                        p,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.with_app(cx, |app, cx| app.start_inbox_tour(cx));
+                    })),
+                )
+            })
             .when(!list.projects.is_empty(), |bar| {
                 let items = projects_menu(&list);
                 let record = record_menu_owner(&owner);
