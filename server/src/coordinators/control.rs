@@ -224,13 +224,24 @@ pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Resu
     }
     Ok(())
 }
-fn computers(state: &AppState, allowed: &Option<Vec<String>>) -> Result<Value> {
+/// The computers a case may name. One the user set to Never is not `available`; `never` says that
+/// is the only reason, for the official release installs it still takes (free_computers/rules.rs).
+fn computers(
+    state: &AppState,
+    rules: &crate::free_computers::rules::ComputerRules,
+) -> Result<Value> {
     let group = crate::settings_sync::group_view(state)?;
     let main = group.primary.map(|p| p.server_id);
     let local = state.metadata.server_id.clone();
     let mut rows = vec![];
     let mut add = |id: &str, name: &str, available: bool| {
-        rows.push(json!({"id":id,"name":name,"available":available&&allowed.as_ref().is_none_or(|a|a.iter().any(|n|n==name))}))
+        let never =
+            rules.rule(id, name, id == local) == crate::free_computers::rules::Rule::Never;
+        let mut row = json!({"id":id,"name":name,"available":available&&!never});
+        if available && never {
+            row["never"] = json!(true);
+        }
+        rows.push(row)
     };
     add(
         &local,
@@ -249,6 +260,8 @@ fn computers(state: &AppState, allowed: &Option<Vec<String>>) -> Result<Value> {
     rows.sort_by_key(|r| r["id"].as_str().unwrap_or_default().to_owned());
     Ok(json!({"host":local,"main":main,"rows":rows}))
 }
+/// A case's or `--computer`'s "any free computer".
+pub(crate) const AUTO_COMPUTER: &str = "auto";
 fn text<'a>(v: &'a Map<String, Value>, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("").trim()
 }
@@ -296,7 +309,7 @@ pub(crate) fn handle(
     }
     let agents = super::settings::agents_here(repo)?;
     let (setup, stored) = super::settings::shared_setup_as_saved(db, &agents)?;
-    let machines = computers(state, &setup.computers)?;
+    let machines = computers(state, &setup.rules)?;
     let mut shared = super::settings::setup_view(&setup, stored.as_ref());
     // Setup::to_json stamps each read. Only effective values should invalidate an open editor.
     if let Some(m) = shared.as_object_mut() {
@@ -348,7 +361,23 @@ pub(crate) fn handle(
                         return Err(bad(format!("W{number} already has {threads}. Continue there with ghostex agents send, including an approved design’s implementation. If unavailable, wait or ask once. Use --new-thread only for a separate assignment or requested handoff.")));
                     }
                 }
-                return resolve(&current.config, &machines, &rev, params);
+                let picked = resolve(&current.config, &machines, &rev, params)?;
+                // The user's rule for that computer, with what it said last (`start-thread` asks
+                // it first).
+                let flag = |key: &str| params.get(key).and_then(Value::as_bool) == Some(true);
+                let refused = crate::free_computers::refusal_for(
+                    state,
+                    picked["computer"]["id"].as_str().unwrap_or_default(),
+                    picked["computer"]["name"].as_str().unwrap_or_default(),
+                    crate::free_computers::rules::Claim {
+                        light: flag("light"),
+                        release_install: flag("releaseInstall"),
+                    },
+                );
+                return match refused.filter(|_| picked["auto"] != true) {
+                    Some(message) => Err(bad(message)),
+                    None => Ok(picked),
+                };
             }
             "show" | "read" => {}
             "ruleList" => {
@@ -649,6 +678,12 @@ fn resolve(c: &Config, machines: &Value, rev: &str, p: &Map<String, Value>) -> R
     } else {
         &rule.computer
     };
+    // Any free computer: the CLI picks one from the readings and asks again with its id.
+    if computer == AUTO_COMPUTER {
+        return Ok(
+            json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"computer":{"id":AUTO_COMPUTER,"name":"Any free computer"},"local":false,"auto":true}),
+        );
+    }
     let id = match computer {
         "" | "default" => machines["host"].as_str(),
         "main" => machines["main"].as_str(),
@@ -680,7 +715,14 @@ fn resolve(c: &Config, machines: &Value, rev: &str, p: &Map<String, Value>) -> R
                 "Computer {id} is offline or unavailable. No thread started."
             ))
         })?;
-    if target["available"] != true {
+    let install = p.get("releaseInstall").and_then(Value::as_bool) == Some(true);
+    if target["available"] != true && target["never"] == true && !install {
+        return Err(bad(format!(
+            "Not started. {} is set to Never.",
+            text_of(&target["name"])
+        )));
+    }
+    if target["available"] != true && target["never"] != true {
         return Err(bad(format!(
             "{} is unavailable or not allowed for workers.",
             target["name"]

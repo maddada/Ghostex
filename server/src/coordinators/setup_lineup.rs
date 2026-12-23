@@ -431,8 +431,10 @@ pub(crate) struct Setup {
     pub(crate) other_work: Vec<Pick>,
     pub(crate) rule: String,
     pub(crate) never_use: Vec<String>,
-    /// `None` is all computers.
+    /// The names an older Ghostex lets threads run on, written from `rules` (`None` is all).
     pub(crate) computers: Option<Vec<String>>,
+    /// When agents may start work on each computer (free_computers/rules.rs).
+    pub(crate) rules: crate::free_computers::rules::ComputerRules,
 }
 
 impl Setup {
@@ -441,7 +443,7 @@ impl Setup {
     }
 
     pub(crate) fn to_json(&self) -> Value {
-        json!({
+        let mut value = json!({
             "version": SETUP_VERSION,
             "work": {
                 "large": self.work[0].to_json(),
@@ -461,7 +463,9 @@ impl Setup {
                 Some(list) => json!(list),
             },
             "updatedAt": chrono::Utc::now().to_rfc3339(),
-        })
+        });
+        self.rules.write(&mut value);
+        value
     }
 }
 
@@ -575,6 +579,7 @@ pub(crate) fn playbook_setup(agents: &[Agent], own: &Own) -> Setup {
         rule: String::new(),
         never_use: Vec::new(),
         computers: None,
+        rules: Default::default(),
     };
     setup.rule = rule_for(
         &setup.low,
@@ -688,6 +693,10 @@ fn setup_from_json_with(value: &Value, agents: &[Agent], base: &Setup, follow: b
         ),
         _ => None,
     };
+    setup.rules = crate::free_computers::rules::ComputerRules::from_setup(
+        value,
+        setup.computers.as_ref(),
+    );
     setup
 }
 
@@ -790,6 +799,10 @@ pub(crate) fn setup_from_notes(notes: &[String], agents: &[Agent], base: &Setup)
         } else if head == "computers threads may run on" {
             setup.computers =
                 (rest.trim() != "all").then(|| rest.split(", ").map(str::to_string).collect());
+            setup.rules = crate::free_computers::rules::ComputerRules::from_setup(
+                &Value::Null,
+                setup.computers.as_ref(),
+            );
         }
     }
     setup

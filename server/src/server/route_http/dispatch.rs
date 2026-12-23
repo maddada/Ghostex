@@ -786,6 +786,29 @@ async fn route_http_unboxed(
             }
         }
     }
+    // An agent's start passes the user's rule for this computer, and is marked with the computer
+    // it came from (free_computers/start.rs, slow.rs).
+    if crate::coordinators::SESSION_CREATE_ENDPOINTS.contains(&endpoint.path.as_str()) {
+        crate::free_computers::mark_started_from(&caller, &endpoint.path, &mut body_json);
+        let (checked, asked_by, body) = (state.clone(), caller.clone(), body_json.clone());
+        let refused = tokio::task::spawn_blocking(move || {
+            crate::free_computers::check_create(&checked, &asked_by, &body)
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(message) = refused {
+            return routed_json(
+                Some(endpoint.path.clone()),
+                StatusCode::CONFLICT,
+                rpc_error(
+                    crate::free_computers::NOT_FREE_CODE,
+                    message,
+                    Some(request_id),
+                ),
+            );
+        }
+    }
 
     if endpoint.requires_protocol_version && token_extension_id.is_none() {
         let protocol_version = read_protocol_version(&parts.headers, &parts.uri, Some(&body_json));
