@@ -21,6 +21,7 @@ apps/desktop/src/app/gx_store/notifications/.
 */
 
 pub(crate) mod computer_load_banners;
+pub(crate) mod coordinator_ask_banners;
 pub(crate) mod reset_banners;
 
 use std::cell::Cell;
@@ -285,6 +286,8 @@ pub(crate) struct GpuiNotificationFeedItem {
     /// Whether the bell panel has already shown this row (badge cleared), even while still unread.
     pub(crate) seen: bool,
     pub(crate) awaiting_approval: bool,
+    /// Set on coordinator-owned `needsInput` rows fired directly from a worker question in Inbox.
+    pub(crate) coordinator_ask: bool,
     /// The session a click opens when it is not the row's own: a coordinator's thread's approval
     /// opens the coordinator, where the card is relayed (`openProjectId`, `openSessionId`;
     /// CDXC:Notifications 2026-11-14 in server/src/worker_alerts.rs).
@@ -343,6 +346,10 @@ impl GpuiNotificationFeedItem {
                 }),
             awaiting_approval: value
                 .get("awaitingApproval")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            coordinator_ask: value
+                .get("coordinatorAsk")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false),
             open_on: text("openProjectId").zip(text("openSessionId")).filter(
@@ -757,6 +764,7 @@ impl GhostexGpuiApp {
         self.apply_app_icon_badge();
         self.deliver_reset_expiry_banners(&state, cx);
         self.deliver_computer_load_banners(&state, cx);
+        self.deliver_coordinator_ask_banners(&state, cx);
         let in_window = self.in_window_popup_view();
         if notifications_open && (in_window.is_some() || self.titlebar_popup_window.is_some()) {
             let state = self.notification_feed_for_panel(state);

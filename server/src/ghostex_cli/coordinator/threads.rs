@@ -9,6 +9,7 @@ use crate::coordinators::{agent_message, BriefContext, MessageSender};
 use crate::ghostex_cli::{
     agents,
     args::ParsedArgs,
+    free_computers,
     output::print_json,
     rpc::{call_gxserver_rpc, CliError, CliResult},
 };
@@ -155,6 +156,70 @@ fn remote_project_like(
     )))
 }
 
+/// Where a thread runs: the panel's or `--computer`'s choice, checked against the user's rule for
+/// that computer. For any free computer it picks the one with the most room that has this project
+/// and the agent, and answers why it took that one.
+///
+/// CDXC:FreeComputers 2026-12-23 DECISION:
+/// User: "Agents pick by themselves: They choose among the free ones and say where the work ran." "Your rules always apply, and a computer you name always goes first."
+pub(super) fn resolve_launch(
+    coordinator_row: &Value,
+    view: &Value,
+    flags: &crate::ghostex_cli::args::Flags,
+    parsed: &ParsedArgs,
+) -> CliResult<(super::control::Launch, Option<String>)> {
+    use super::control::Launch;
+    let states = free_computers::states(flags);
+    let fits = |row: &Value, agent_id: Option<&str>| -> CliResult<()> {
+        let there = free_computers::flags_for(row, flags);
+        match flag_text(&parsed.flags, "projectId") {
+            // An id names a project of one computer.
+            Some(wanted) => project_is_there(&wanted, &there)?,
+            None if row["local"] == true
+                || parsed.flags.truthy("noProject")
+                || flag_text(&parsed.flags, "path").is_some() => {}
+            None => {
+                remote_project_like(coordinator_row, &there)?;
+            }
+        }
+        if let Some(agent_id) = agent_id {
+            agents::require_startable_agent(agent_id, parsed.flags.truthy("allowHidden"), &there)?;
+        }
+        Ok(())
+    };
+    let launch = Launch::resolve(coordinator_row, flags, parsed).map_err(|error| {
+        free_computers::with_free_ones(error, states.as_deref(), |row| fits(row, None))
+    })?;
+    if !launch.auto() {
+        return Ok((launch, None));
+    }
+    let (pick, _) = thread_pick(&launch, view, flags)?;
+    let agent_id = agents::text(&pick, "agentId").to_string();
+    let light = parsed.flags.truthy("light");
+    let (row, ()) =
+        free_computers::pick(states.as_deref(), light, |row| fits(row, Some(&agent_id)))?;
+    let mut named = parsed.clone();
+    named
+        .flags
+        .insert_text("computer", agents::text(&row, "serverId"));
+    Ok((
+        Launch::resolve(coordinator_row, flags, &named)?,
+        Some(free_computers::why(&row)),
+    ))
+}
+
+/// Whether a computer has the project `--project-id` names.
+fn project_is_there(project_id: &str, flags: &crate::ghostex_cli::args::Flags) -> CliResult<()> {
+    let projects = call_gxserver_rpc("/api/listProjects", &json!({}), flags)?;
+    projects["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|project| project["projectId"] == project_id)
+        .then_some(())
+        .ok_or_else(|| CliError::Other(format!("no project {project_id} there")))
+}
+
 /// CDXC:Coordinators 2026-09-30 WHY:
 /// The task reaches the thread as a message from the coordinator (so its chat shows who sent it and `Reply to` names the coordinator), wrapped with the goal, standing instructions and reporting rules (memory notes are the coordinator's own since 2026-11-07, brief.rs `thread_brief`). The thread is linked before its agent starts, so the supervisor sees its first turn from the beginning.
 pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
@@ -175,10 +240,19 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         ),
         None => task,
     };
+    let kind = free_computers::Kind {
+        light: parsed.flags.truthy("light"),
+        release_install: parsed.flags.truthy("installRelease"),
+    };
+    let task = if kind.light {
+        format!("{}\n\n{}", task.trim_end(), free_computers::LIGHT_LINE)
+    } else {
+        task
+    };
     let (coordinator_row, flags) = target_coordinator(parsed)?;
-    let launch = super::control::Launch::resolve(&coordinator_row, &flags, parsed)?;
-    let parsed = &launch.parsed;
     let view = read_view(&coordinator_row, &flags)?;
+    let (launch, picked_because) = resolve_launch(&coordinator_row, &view, &flags, parsed)?;
+    let parsed = &launch.parsed;
     let coordinator = &view["coordinator"];
     let custom_obj = &coordinator["customization"];
     let build_brief = |task: &str| {
@@ -237,6 +311,8 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         "markedHandovers": true,
         // Kept on the session, for Lean Codex workers (agents/codex_lean.rs).
         crate::agents::codex_lean::COORDINATOR_THREAD_KEY: true,
+        // The computer it runs on checks the user's rule for it (free_computers/start.rs).
+        crate::free_computers::START_CHECK_PARAM: kind.param(),
     });
     if project_id.is_empty() {
         if let Some(folder) = &folder {
@@ -258,7 +334,10 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         agent_id,
         agents::text(&create, "agentModel"),
         agents::text(&create, "agentEffort"),
-        agents::text(&launch.pick["computer"], "name")
+        match &picked_because {
+            Some(why) => format!("{} ({why})", agents::text(&launch.pick["computer"], "name")),
+            None => agents::text(&launch.pick["computer"], "name").to_string(),
+        }
     ));
     // gxserver resolves and checks it the way switch-account does (accounts/launch.rs `requested_account`).
     // `--user-named`: the user named this account, so a manual-only one is allowed (refused

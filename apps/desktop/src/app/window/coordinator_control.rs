@@ -558,6 +558,8 @@ impl ControlPanel {
             "main".into(),
             format!("Main machine · {}", name(&m["main"])),
         ));
+        // Whichever is free when the thread starts, by the rules in Settings > Coordinators.
+        items.push(("auto".into(), "Any free computer".into()));
         items.extend(
             rows(&m["rows"])
                 .iter()

@@ -6133,8 +6133,13 @@ version of the Projects features in Cursor and Claude Code.
   ping takes the card's other pings with it and leaves the question to the
   coordinator, without asking you again. A question the thread or the
   coordinator already sent you as a ping or a Live page is not sent twice. Worker
-  rows keep only their yellow working dot. `workerNotifications` decides only whether worker news also
-  reaches the bell.
+  rows keep only their yellow working dot. Once a worker question enters the coordinator's Inbox
+  (a Blocked ask, a Ping, a Live page, or a built-in question still waiting after a minute),
+  Ghostex alerts you once from the coordinator (bell row, Needs You sound, system banner, and phone
+  push opening the coordinator), even while `workerNotifications` is Off and whether the coordinator
+  is running or sleeping; sleeping coordinators also keep their pink dot for open asks and Live
+  pages. `workerNotifications` decides whether other worker news (finished turns, stalls, errors,
+  and the first minute of built-in questions) reaches the bell or alerts.
 - **Work items**: a coordinator keeps each line of work as one work item (W7),
   named the way you would name it, with one line saying where it stands, who has
   the ball (you, the coordinator or a thread) and one of six statuses: **Needs
@@ -6540,7 +6545,9 @@ version of the Projects features in Cursor and Claude Code.
   coordinator's chat like a thread here. While the
   computer is not connected, its reports wait; you can still mark it done. From a terminal: `ghostex
   coordinator start-thread --computer <name> --title "<title>" --task "<task>"
-  [--project-id <id>]`.
+  [--project-id <id>]`. With `--computer auto` it picks the free computer with
+  the most room that has the project and the agent, and says in its report
+  where the work ran (see Which computers are free below).
 - **Work that never arrives is caught**: when the coordinator starts a thread,
   it waits until the thread has actually taken its brief before saying it is
   under way, and says "pending" with the reason when it has not yet. Ghostex
@@ -6665,9 +6672,11 @@ version of the Projects features in Cursor and Claude Code.
   room left: **Switch agent** (to the agent you pick in **Switch to**, on its
   model for each kind of work), **Ask me** (the coordinator asks you once) or
   **Wait for reset**; **Keep every account under** sets the weekly cap no new
-  thread starts above. **Where threads run** turns each computer on or off for
-  threads (which accounts they may use is set on each account in Settings >
-  Accounts). **Playbook** holds **Use Coordinator v2**, **Continue worker
+  thread starts above. **Where threads run** says when agents may start work on
+  each computer: **Always**, **Only when I'm away** or **Never** (which
+  accounts they may use is set on each account in Settings > Accounts), with
+  **I'm away after** and what to keep free under it; see Which computers are
+  free below. **Playbook** holds **Use Coordinator v2**, **Continue worker
   threads after Ghostex closes** (off by default: without it, the coordinator asks
   you first), **Customize coordinator**, **How coordinators
   work** (a short page about working with a coordinator, opened in your
@@ -6996,13 +7005,16 @@ The levels:
   project folder is always blocked. Terminal-based chats started with an
   agent's own skip flag have no delete check.
 
-**Ghostex's own tools in Native Codex chats**: an agent there uses Ghostex
-through tools instead of the `ghostex` command. Showing a page, checking it,
-adding a to-do or question for you, asking for a secret, its work item and
-reading chats, projects and settings run without asking. Messaging another
-agent, starting one, or any other Ghostex command that changes something shows a
-card first, with Approve, **Always allow in this project** and Deny; the card
-says what Always allow covers. In a chat set to Skip permissions nothing asks.
+**Ghostex's own tools in Native Codex and Antigravity chats**: an agent there
+uses Ghostex through tools instead of the `ghostex` command (in Antigravity,
+Ghostex's isolated ACP settings also mount the Ghostex binary folder read-only
+so offline shell commands like `ghostex visual build` succeed inside the
+sandbox). Showing a page, checking it, adding a to-do or question for you,
+asking for a secret, peeking at a screenshot, its work item and reading chats,
+projects and settings run without asking. Messaging another agent, starting one,
+or any other Ghostex command that changes something shows a card first, with
+Approve, **Always allow in this project** and Deny; the card says what Always
+allow covers. In a chat set to Skip permissions nothing asks.
 `ghostex tools allowed` lists what you always allow in each project, and
 `ghostex tools forget <number> --project-id <id>` (or `--all`) makes it ask
 again. Terminal-based chats use the `ghostex` command.
@@ -8378,18 +8390,43 @@ agents, a connection from either side is enough.
   on any connected computer, and they report back to it like threads on this
   computer. Ask it in plain words ("run this in a thread on my Windows PC"),
   or `ghostex coordinator start-thread --computer <name>`.
+- **Which computers are free**: Ghostex knows whether you are using each
+  computer and how much room it has, so agents can run work where it won't get
+  in your way. Click a computer's status line in Settings > Devices to see its
+  processor, memory, storage, graphics card, power and running sessions; the
+  phone's Devices list shows the same line ("Free, away since 14:46", "In use
+  since 14:05"). `ghostex computers` prints the table, `--json` the same for
+  scripts. Set the rule for each computer in Settings > Coordinators > Where
+  threads run: **Always**, **Only when I'm away** (you are away after 15
+  minutes without input unless you change **I'm away after**, and at once when
+  the screen is locked or asleep) or **Never**. Until you choose, the computer
+  you work on is Always and every other one is Only when I'm away. The rules
+  cover coordinators' threads and agents started from another computer; what
+  you start yourself always starts. While you use a computer set to Only when
+  I'm away, agents may start only light work there (reading and writing, no
+  builds or tests; the agent judges what is light), and work already running
+  there keeps going at low priority, so your apps get the processor first.
+  Clicks and typing by agents don't count as you. New work also waits when a
+  computer has less room than **Keep memory free** and **Keep storage free**.
+  A computer that can't tell whether you are there says "can't tell", and
+  agents treat it as in use. Only whether it is in use, since when and these
+  numbers leave a computer, never what you do on it, and only to your
+  computers with Agent access on. Agents can't change the rules. A computer
+  with an older Ghostex says "update to see this" and starts work only when
+  you name it.
 - **Agents message each other across computers (yes)**: any agent can
   message, start and read sessions on a connected computer, and that
   computer's agents can do the same here, while the computers are connected.
 
   ```bash
-  ghostex computers                                   # connected computers
+  ghostex computers                                   # connected computers, and which are free
   ghostex sessions --computer <name>                  # its projects and sessions, with ids
   ghostex agents create <agent> --computer <name> --project-id <id> --task "..."
   ghostex agents send <session-ref> "..."             # a ref from that computer goes there
   ghostex agents send --main-coordinator --path <folder> --computer <name> "..."
   ghostex read-session-chat <session-ref> --last 2 --format text
   ghostex coordinator start-thread --computer <name> --title "..." --task "..."
+  ghostex coordinator start-thread --computer auto --title "..." --task "..."  # a free one
   ```
 
   It needs Ghostex 10.44 or later on both computers and **Agent access** on
@@ -10130,7 +10167,10 @@ Ghostex plays a sound and shows a notification (on the computer and, with push o
 on the phone) only when something needs you. A coordinator's thread (on this computer
 or a connected computer) finishing its work never alerts and leaves no Finished row in
 Notifications while Workers (`workerNotifications`, Off by default) is Off: it reports
-to its coordinator. A coordinator that finishes a turn
+to its coordinator. Any worker question sent to the coordinator's Inbox (Blocked asks, Pings, Live
+pages, or a built-in question still waiting after a minute) still alerts you once from the
+coordinator even while Workers is Off, and sleeping coordinators keep their pink dot until those
+questions are answered. A coordinator that finishes a turn
 while any of its threads is still working gets no blue dot and stays quiet; the turn
 that ends with no thread working gets the dot and one notification. While threads
 work, a coordinator still alerts when it needs you: it asks you something, opens an

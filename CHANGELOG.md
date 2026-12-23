@@ -9,6 +9,7 @@
 - **Add to Session Context is now called Reference in Session,** in the Files view's right-click menu and in Files on the phone. It works as before: the file's text goes into the session's message box, or its terminal when it shows one, and nothing is sent until you send it.
 - **Close a project from your phone.** Hold it, choose Close Project and tap again to confirm. Its sessions keep running, and Recent Projects brings it back.
 - **Waiting for you on every phone:** approvals, questions and short replies of waiting sessions now sit above the Sessions list on every iPhone and Android phone and on the iPhone Duo laid flat open or half folded, not only on its outer display. The cards stand in one row, as many side by side as fit: two on the open Duo (half folded as a book, one on each side of the fold) and on most phones turned sideways, one with the edge of the next on phones held upright; swipe sideways for more. When nothing waits, "Nothing is waiting for you" stays on top.
+- **Agents know which of your computers are free.** Settings > Devices, on the computer and the phone, shows whether each one is in use or away and since when; on the computer, click the line for its memory, storage and load. In Settings > Coordinators, choose for each computer when agents may start work there: Always, Only when I'm away or Never. Agents pick a free one themselves, start only light work on a computer you're using, and slow down when you come back. Agents start on your other computers only while you're away, unless you change it.
 
 ## 14.1.0 - 2026-12-23
 
