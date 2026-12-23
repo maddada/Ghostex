@@ -37,6 +37,18 @@ fn takes(row: &Value) -> bool {
             ))
 }
 
+/// The request an approval's answers name: two asking for the same command are still two.
+fn request_of(value: &Value) -> Option<&str> {
+    match value {
+        Value::Object(fields) => match fields.get("toolUseId").and_then(Value::as_str) {
+            Some(id) => Some(id),
+            None => fields.values().find_map(request_of),
+        },
+        Value::Array(items) => items.iter().find_map(request_of),
+        _ => None,
+    }
+}
+
 /// The id a row is put off under: its key and what it asks (FNV-1a), so the same row asking for
 /// something else is not covered. A wait's own countdown is left out, or it would never stay put.
 fn id_of(row: &Value) -> String {
@@ -50,9 +62,11 @@ fn id_of(row: &Value) -> String {
     } else {
         [""; 3]
     };
+    let request = approval.then(|| request_of(row)).flatten();
     let hash = [text(row, "key"), text(row, "title")]
         .into_iter()
         .chain(asks)
+        .chain(request)
         .flat_map(|part| part.bytes().chain(std::iter::once(0)))
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)

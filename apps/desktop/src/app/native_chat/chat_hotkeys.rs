@@ -221,8 +221,8 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> bool {
         let dock = &self.snapshot["workDock"];
-        if !dock.is_object() || dock["catchUp"].is_object() {
-            return dock["catchUp"].is_object();
+        if dock["catchUp"].is_object() {
+            return true;
         }
         let button = &dock["catchUpButton"]["command"];
         let command = if button.is_object() {

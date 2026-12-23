@@ -112,6 +112,8 @@ pub struct CatchUpState {
     pub sent: Vec<held::Sent>,
     /// The calls that only keep or drop gxserver's copy of a held answer.
     pub hold_requests: Vec<u64>,
+    /// The copies being dropped, until gxserver says so.
+    pub cancels: Vec<held::Cancel>,
     /// Set while a held answer goes out, so it is not held again.
     pub sending: bool,
     /// The ask on the card and when it was shown: its answers take no click right away.
@@ -1040,6 +1042,7 @@ pub fn handle(
             rows: started,
             sent: before.sent,
             hold_requests: before.hold_requests,
+            cancels: before.cancels,
             ..CatchUpState::default()
         };
         state.core.request_publish();
@@ -1063,6 +1066,7 @@ pub fn handle(
             state.extras.panels.inbox_catch_up = CatchUpState {
                 sent: before.sent,
                 hold_requests: before.hold_requests,
+                cancels: before.cancels,
                 ..CatchUpState::default()
             };
         }

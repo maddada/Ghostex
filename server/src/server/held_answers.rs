@@ -46,6 +46,8 @@ const HELD_METHODS: [&str; 6] = [
     "withdrawVisualPage",
 ];
 const MAX_WAIT: Duration = Duration::from_secs(30);
+/// How long a hold that was cancelled, or taken over, before it arrived stays refused.
+const DROPPED_FOR: Duration = Duration::from_secs(60);
 /// How long an answer the copy got is kept for the client's own late request.
 const KEPT_FOR: Duration = Duration::from_secs(10 * 60);
 const MAX_HELD: usize = 256;
@@ -60,6 +62,9 @@ enum Held {
         answer: watch::Receiver<Option<Arc<KeptAnswer>>>,
         at: Instant,
     },
+    /// Dropped before the hold got here: calls travel on their own, so an Undo can overtake the
+    /// hold it is for, and the late hold must not send the answer after all.
+    Dropped(Instant),
 }
 
 fn holds() -> &'static Mutex<HashMap<Key, Held>> {
@@ -74,6 +79,7 @@ fn locked() -> std::sync::MutexGuard<'static, HashMap<Key, Held>> {
     holds.retain(|_, held| match held {
         Held::Waiting(_) => true,
         Held::Sent { at, .. } => at.elapsed() < KEPT_FOR,
+        Held::Dropped(at) => at.elapsed() < DROPPED_FOR,
     });
     holds
 }
@@ -95,9 +101,11 @@ fn key(headers: &HeaderMap, id: &str) -> Option<Key> {
     Some(hasher.finalize().into())
 }
 
-/// `{op: "hold", holdId, forMs, method, body}` keeps a copy of an answer; `{op: "cancel", holdId}`
-/// (Undo) drops it. `body` is the held call's own params; its session is the outer one, which the
-/// client's host stamps on every call.
+/// `{op: "hold", holdId, forMs, method, body, then?}` keeps a copy of an answer; `{op: "cancel",
+/// holdId}` (Undo) drops it, and says `sent` when it was too late. `body` is the held call's own
+/// params; its session is the outer one, which the client's host stamps on every call. `then` is
+/// the message that follows a board answer, which the client itself sends only once the answer is
+/// recorded: it goes after the copy, unless gxserver already took the answer to a thread.
 pub(super) fn handle(
     state: &Arc<AppState>,
     headers: &HeaderMap,
@@ -125,11 +133,11 @@ pub(super) fn handle(
     };
     if text("op") == "cancel" {
         let mut holds = locked();
-        let waiting = matches!(holds.get(&key), Some(Held::Waiting(_)));
-        if waiting {
-            holds.remove(&key);
+        let sent = matches!(holds.get(&key), Some(Held::Sent { .. }));
+        if !sent {
+            holds.insert(key, Held::Dropped(Instant::now()));
         }
-        return done(json!({ "cancelled": waiting }));
+        return done(json!({ "cancelled": !sent, "sent": sent }));
     }
     let method = text("method");
     let Some(mut inner) = params["body"].as_object().cloned() else {
@@ -138,13 +146,18 @@ pub(super) fn handle(
     if text("op") != "hold" || !HELD_METHODS.contains(&method) {
         return refused("holdSessionChatAnswer holds only an answer.");
     }
-    for name in ["projectId", "sessionId"] {
-        inner.insert(name.to_string(), params[name].clone());
+    let mut then = params["then"].as_object().cloned();
+    for body in std::iter::once(&mut inner).chain(then.as_mut()) {
+        for name in ["projectId", "sessionId"] {
+            body.insert(name.to_string(), params[name].clone());
+        }
     }
     let wait = Duration::from_millis(params["forMs"].as_u64().unwrap_or(0)).min(MAX_WAIT);
     let Some(request) = request_for(headers, method, body_json, inner) else {
         return refused("holdSessionChatAnswer could not keep this answer.");
     };
+    let then =
+        then.and_then(|message| request_for(headers, "sendSessionChatMessage", body_json, message));
     let number = {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -160,6 +173,7 @@ pub(super) fn handle(
         holds.insert(key, Held::Waiting(number));
     }
     let state = state.clone();
+    let then_state = state.clone();
     tokio::spawn(async move {
         tokio::time::sleep(wait).await;
         let sender = {
@@ -181,7 +195,15 @@ pub(super) fn handle(
             Ok(response) => response,
             Err(never) => match never {},
         };
-        let _ = sender.send(Some(Arc::new(keep(response).await)));
+        let answer = keep(response).await;
+        // Before the answer is given to a late request of the client's own, so the message that
+        // client then sends is a repeat of this one (its `sendRequestId`).
+        if let Some((then, result)) = then.zip(answer.result()) {
+            if result["forwardedToThread"] != true {
+                let _ = super::http_dispatch::handle_http_request_inner(then_state, then).await;
+            }
+        }
+        let _ = sender.send(Some(Arc::new(answer)));
     });
     done(json!({ "held": true }))
 }
@@ -227,12 +249,12 @@ pub(super) async fn claim(
     let key = key(headers, id.as_str()?)?;
     let mut answer = {
         let mut holds = locked();
-        match holds.get(&key)? {
-            Held::Waiting(_) => {
-                holds.remove(&key);
+        match holds.get(&key) {
+            Some(Held::Sent { answer, .. }) => answer.clone(),
+            _ => {
+                holds.insert(key, Held::Dropped(Instant::now()));
                 return None;
             }
-            Held::Sent { answer, .. } => answer.clone(),
         }
     };
     let kept = answer.wait_for(Option::is_some).await.ok()?.clone()?;

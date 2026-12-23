@@ -6253,8 +6253,8 @@ version of the Projects features in Cursor and Claude Code.
   number. The bar has **Reply** (as the Inbox row's reply arrow, Reply in the chat
   included), **Later**, **Snooze** (1 hour, 1 day, Indefinite or Custom…) and
   **Dismiss**. Answering moves on to the next, and the answer goes out after
-  five seconds, so **Undo** can still take it back (it goes out even if you close Ghostex
-  meanwhile; an answer sent with a Live page's own button goes at once). Escape,
+  five seconds, or as soon as you answer the next one, so **Undo** can take it
+  back until then (it goes out even if you close Ghostex meanwhile; an answer sent with a Live page's own button goes at once). Escape,
   the **×** or a click outside the card closes Catch up; it stays open while you
   are in another app, and with the **pin** (top right) on, a click outside the
   card leaves it open too. **All caught up** lists what

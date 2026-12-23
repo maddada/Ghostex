@@ -32,17 +32,16 @@ use crate::wire::RpcOutcome;
 pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Effect> {
     // Catch up's held answers allocate ids of their own, so they go before the ones below.
     let mut effects = match event {
-        Event::Tick
-            if state
-                .core
-                .timer_fired(crate::extras::inbox_catch_up::held::TIMER) =>
-        {
-            crate::extras::inbox_catch_up::held::flush(state, context)
-        }
+        Event::Tick => crate::extras::inbox_catch_up::held::tick(state, context),
         Event::RpcSettled {
             request_id,
             outcome,
-        } => crate::extras::inbox_catch_up::held::settle(state, *request_id, outcome.as_ref()),
+        } => crate::extras::inbox_catch_up::held::settle(
+            state,
+            *request_id,
+            outcome.as_ref(),
+            context,
+        ),
         _ => Vec::new(),
     };
     let mut allocated = state.core.next_request_id;
@@ -350,10 +349,7 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
             .values()
             .any(|(k, _, _, _)| k == key)
             || panels.board_answer_sends.values().any(|(k, _, _)| k == key)
-            || panels
-                .board_answer_waiting
-                .iter()
-                .any(|(k, _, _, _, _, _)| k == key)
+            || panels.board_answer_waiting.iter().any(|(k, ..)| k == key)
             || panels.board_change_requests.values().any(|req| match req {
                 crate::state::PendingBoardChange::MarkNoteSeen { key: k, .. }
                 | crate::state::PendingBoardChange::AnswerSuggestion { key: k, .. }

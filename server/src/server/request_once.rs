@@ -185,6 +185,14 @@ pub(super) async fn keep(response: Response<Body>) -> KeptAnswer {
     }
 }
 
+impl KeptAnswer {
+    /// An RPC's own result, when it was not a refusal.
+    pub(super) fn result(&self) -> Option<serde_json::Value> {
+        let mut body: serde_json::Value = serde_json::from_slice(&self.body).ok()?;
+        (self.status.is_success() && body["ok"] == true).then(|| body["result"].take())
+    }
+}
+
 pub(super) fn rebuild(answer: &KeptAnswer) -> Response<Body> {
     let mut response = Response::new(Body::from(answer.body.clone()));
     *response.status_mut() = answer.status;

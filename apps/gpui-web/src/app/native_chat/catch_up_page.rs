@@ -83,7 +83,12 @@ fn page_url(url: &str, light: bool) -> String {
     let query = if query.split('&').any(|pair| pair.starts_with("gx-surface=")) {
         query
     } else {
-        format!("{query}&gx-surface=web_catch_up&gx-bar=1")
+        format!("{query}&gx-surface=web_catch_up")
+    };
+    let query = if query.split('&').any(|pair| pair == "gx-bar=1") {
+        query
+    } else {
+        format!("{query}&gx-bar=1")
     };
     let theme = if light { "light" } else { "dark" };
     format!("{path}?{query}#gx-theme={theme}")
