@@ -4271,11 +4271,11 @@ ended, under the same switch and size, quietly (no finished notice). Agent Auto 
 waits for a qualifying Claude chat's idle compaction to finish (or until its 1-hour cache ends) before sleeping it, while smaller chats,
 already-compacted chats and other agents sleep on the normal schedule. A busy coordinator whose context
 reaches Compact chats above also compacts when it is idle between reports (while Compact idle chats
-before the prompt cache expires is on, for any agent with a compact command): Ghostex queues thread
+automatically is on, for any agent with a compact command): Ghostex queues thread
 reports and notes that arrive while it compacts (urgent reports that need you or are blocked still go
 through right away) and delivers them in arrival order once compaction finishes and the
 coordinator is idle. Expand Claude Code's row in
-Settings > Agents: its Context group has Compact idle chats before the prompt cache expires (on by
+Settings > Agents: its Context group has Compact idle chats automatically (on by
 default), its own Compact chats above (Inherit by default), Compact workers before a coordinator returns to them (on by
 default; waits for Claude's 5-minute or 1-hour cache, or 30 minutes for Codex) and Use a 1-hour
 prompt cache (off by default). Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
@@ -4286,19 +4286,17 @@ you never touched leaves your own Claude settings in charge. They apply to Claud
 or resumed afterwards. On the phone they are in Settings › Chat › Claude Code, for the computer
 picked there (a computer needs this Ghostex version or later). The Session details Cache card shows
 the cache length, when the chat will be compacted if it stays idle, or that a 5-minute cache never
-compacts while idle; a compaction shows in the chat as Context compacted with a note saying it
-happened while idle. Antigravity, OpenCode and Grok Build do not compact an idle chat themselves, so
+compacts while idle. Antigravity, OpenCode and Grok Build do not compact an idle chat themselves, so
 Ghostex does it for them: a chat of theirs at or above Compact chats above that has sat idle for 25
-minutes (counted from the end of its last turn) gets the agent's own compact command, once, and
-shows the compaction like one you asked for. It raises no notification and leaves the chat read or
-unread as it was. Each of the three has Compact idle chats (on by default) in its row's Context group in
+minutes (counted from the end of its last turn) gets the agent's own compact command, once. It raises no notification and leaves the chat read or
+unread as it was. Each of the three has Compact idle chats automatically (on by default) in its row's Context group in
 Settings > Agents; a custom agent that works like one of them follows that agent's settings.
 Compact chats above, under Defaults on Settings > Agents, is the size at and above which a chat
 counts as long for every agent (100K to 500K, 200K by default): idle chats are compacted, and
 Ghostex compacts before carrying a session on. The card before sending has a size of its own, Offer
 to compact before sending. Claude Code,
 Antigravity, OpenCode and Grok Build each also have their own Compact chats above in their row,
-shown while their Compact idle chats is on: Inherit (the default, shown with the shared size, as
+shown while their Compact idle chats automatically is on: Inherit (the default, shown with the shared size, as
 in Inherit (200K)) follows the shared size, and a size chosen there sets when that agent's idle
 chats are compacted. A chat
 idle for more than 30 minutes is left as it is, a Terminal-based chat with text typed in its
@@ -4309,6 +4307,17 @@ Copilot chat. Settings: `claudeIdleCompaction`, `claudeIdleCompactAbove`,
 `antigravityIdleCompaction`, `opencodeIdleCompaction`, `grokIdleCompaction`,
 `claudeCodeIdleCompactAbove`, `antigravityIdleCompactAbove`, `opencodeIdleCompactAbove`,
 `grokIdleCompactAbove`.
+
+Why was my chat compacted: when a chat is compacted without you asking, it shows one quiet line that
+says what happened, how much smaller the chat got and why: while idle, before a coordinator's
+message, before your message (the compact card's countdown ran out), by Quick Compact, when the chat
+was full, after a restart or a usage limit. It never shows as a `/compact` you typed; one you typed
+or pressed stays yours. The line's three dots turn that kind of compaction off for every chat it
+covers, with Undo, and open its setting. Turning it off counts for the open chat at once, except for
+a Terminal-based Claude chat, which keeps it until you reopen it; the line says so. An agent that
+compacts by itself because it ran out of room can't be stopped from Ghostex. Compactions from before
+this version, whose reason was never recorded, say only Chat compacted. On the phone the line and
+its menu are the same.
 
 Files & Links: More actions > Files & Links (or its shortcut, Option+Ctrl+L
 on macOS and Ctrl+Alt+Shift+L on Windows and Linux, changeable in Settings >
@@ -6514,8 +6523,8 @@ version of the Projects features in Cursor and Claude Code.
   event) is held instead of waking the coordinator, and rides along with the
   thread's next real report (or is flushed if the thread closes, stays idle
   without follow-up work, or after 30 minutes). When a coordinator's context
-  reaches **Compact chats above** while **Compact idle chats before the prompt
-  cache expires** is on, Ghostex lets it compact once idle between reports,
+  reaches **Compact chats above** while **Compact idle chats
+  automatically** is on, Ghostex lets it compact once idle between reports,
   holds non-urgent thread reports and notes that arrive while it compacts
   (questions, Needs you and Blocked reports still go through right away), and
   delivers them in arrival order once compaction finishes and the coordinator is

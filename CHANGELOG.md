@@ -18,6 +18,7 @@
 - **Copy and paste between the phone and a computer's screen is now a switch,** Clipboard on phones in Settings > Devices > Remote screen, off until you turn it on. The phone shows the text and asks each time.
 - **Lock a computer when you're done with its screen,** from the phone when you end it, or every time with Lock this computer when sharing ends.
 - **View only is gone from Remote screen's bar.** A device you allow can see and control the screen.
+- **The chat tells you when and why it was compacted automatically,** instead of showing a "/compact" you never typed. One line says what happened, how much smaller the chat got and why. Its ⋯ menu turns that off, with Undo, or opens the setting, now called Compact idle chats automatically. A coordinator no longer gets a "could not be read" report when one of its threads is compacted while idle.
 
 ## 14.1.0 - 2026-12-23
 

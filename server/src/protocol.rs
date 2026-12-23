@@ -778,6 +778,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/refreshAgentModelLineup"
         // CDXC:AgentProviders 2026-12-22 WHY: remote-allowed like refreshAgentModelLineup: an opened model picker lists the models of the computer it is for (agent_model_reads.rs). It carries only an agent id and whether to wait.
         | "/api/agentModelPickerOpened"
+        // CDXC:SessionChat 2026-12-23 WHY: remote-allowed like restartSessionInMode: a compaction's row turns its setting off on the computer that did it. It takes only the compaction settings (chat_compactions.rs).
+        | "/api/setAutomaticCompaction"
         // CDXC:SessionChat 2026-11-14 WHY: remote-allowed like reloadSessionAgent: the Mode menu's "Restart in Bypass when idle" restarts the agent on the machine that runs it; it carries only ids, the mode and on or off (session_chat_mode_restart.rs).
         | "/api/restartSessionInMode"
         // CDXC:Connectors 2026-12-11 WHY: remote-allowed like restartSessionInMode: Session details' Reload connectors restarts the agent on the machine that runs it; it carries only ids (connectors/reload/api.rs).

@@ -150,10 +150,21 @@ impl NativeChatView {
                     &text(status, "tone"),
                     delivery_preview.as_deref(),
                     retry,
+                    (index == 0)
+                        .then(|| self.compaction_menu_button(id, &suppressed["compaction"], p, cx))
+                        .flatten(),
                     p,
                     cx,
                 )
             }));
+        // The note belongs to the row above it, so it sits right under it, not a card's gap away.
+        let rows = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .child(rows)
+            .children(self.compaction_note(id, &suppressed["compaction"], p, cx));
         if suppressed["expandable"] != true {
             return rows.into_any_element();
         }
@@ -315,6 +326,7 @@ impl NativeChatView {
         tone_name: &str,
         preview: Option<&str>,
         retry_target: Option<(String, String, Vec<String>)>,
+        more: Option<AnyElement>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -350,7 +362,22 @@ impl NativeChatView {
         });
         // A tooltip never repeats a sentence that is already in full view.
         let has_preview = preview.is_some_and(|first_line| !first_line.is_empty());
-        let sentence = gpui::StyledText::new(label.clone());
+        let found = if subject == "compaction" {
+            self.label_highlights(&format!("compaction:{message_id}"), &label)
+        } else {
+            Vec::new()
+        };
+        let sentence = gpui::StyledText::new(label.clone()).with_highlights(found.into_iter().map(
+            |(range, background)| {
+                (
+                    range,
+                    gpui::HighlightStyle {
+                        background_color: Some(background),
+                        ..Default::default()
+                    },
+                )
+            },
+        ));
         let sentence_layout = sentence.layout().clone();
         let retried = self.retried_delivery_notices.contains(message_id);
         let trailing: Option<AnyElement> =
@@ -423,6 +450,7 @@ impl NativeChatView {
                     .child(sentence),
             )
             .children(trailing)
+            .children(more)
             .tooltip(move |window, cx| {
                 if !has_preview && sentence_layout.text() == label {
                     return cx.new(|_| gpui::EmptyView).into();

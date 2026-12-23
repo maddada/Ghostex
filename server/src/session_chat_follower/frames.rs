@@ -345,6 +345,12 @@ pub(super) fn emit_snapshot_frame(
         &config.project_id,
         &config.session_id,
     );
+    crate::chat_compactions::annotate_messages(
+        &mut rows,
+        &config.project_id,
+        &config.session_id,
+        false,
+    );
     crate::chat_message_numbers::annotate_messages_nonblocking(
         &mut rows,
         &config.project_id,
@@ -458,6 +464,12 @@ pub(super) fn emit_appended_frame(
         &mut rows,
         &config.project_id,
         &config.session_id,
+    );
+    crate::chat_compactions::annotate_messages(
+        &mut rows,
+        &config.project_id,
+        &config.session_id,
+        true,
     );
     crate::chat_message_numbers::annotate_messages(
         &mut rows,
