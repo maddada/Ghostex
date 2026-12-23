@@ -76,8 +76,8 @@ pub(crate) fn session_daemon_zmx(zmx: GxserverResolvedTool) -> GxserverResolvedT
     zmx
 }
 
-/// Removes the clones no running program uses any more, each with its LaunchServices entries, and
-/// clears, once, the entries of copies deleted while still registered. Runs off-thread.
+/// Removes the clones no running program uses any more, each once its LaunchServices entries are
+/// gone, and clears, once, the entries of copies deleted while still registered. Runs off-thread.
 #[cfg(target_os = "macos")]
 pub(crate) fn remove_unused_session_hosts() {
     let _ = std::thread::Builder::new()
@@ -333,21 +333,21 @@ mod macos {
     const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
     /// Best-effort `lsregister -u` for a clone that is about to be deleted or already is, so no
-    /// entry for a missing app stays in LaunchServices. `-10814` (`kLSApplicationNotFoundErr`)
-    /// means there was none.
-    fn unregister_bundle(app_path: &Path) {
+    /// entry for a missing app stays in LaunchServices. Returns whether the entry is gone; `-10814`
+    /// (`kLSApplicationNotFoundErr`) means there was none.
+    fn unregister_bundle(app_path: &Path) -> bool {
         match Command::new(LSREGISTER)
             .arg("-u")
             .arg(app_path)
             .stdin(Stdio::null())
             .output()
         {
-            Ok(output) if output.status.success() => {}
+            Ok(output) if output.status.success() => true,
             Ok(output) => {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 if stderr.contains("-10814") || stdout.contains("-10814") {
-                    return;
+                    return true;
                 }
                 let detail = if !stderr.trim().is_empty() {
                     stderr.trim()
@@ -360,12 +360,14 @@ mod macos {
                     output.status,
                     detail
                 );
+                false
             }
             Err(error) => {
                 eprintln!(
                     "[gxserver] failed to run lsregister -u {}: {error}",
                     app_path.display()
                 );
+                false
             }
         }
     }
@@ -383,14 +385,16 @@ mod macos {
     }
 
     /// Unregisters the app in a clone's folder and the gxserver package's apps inside it (the
-    /// GhostexSessions.app daemons run from): tccd registers both.
-    fn unregister_host_dir_bundles(host_dir: &Path) {
+    /// GhostexSessions.app daemons run from): tccd registers both. Returns whether every entry is gone.
+    fn unregister_host_dir_bundles(host_dir: &Path) -> bool {
+        let mut gone = true;
         for app in app_bundles_in(host_dir) {
             for nested in app_bundles_in(&app.join(GXSERVER_PACKAGE_IN_APP)) {
-                unregister_bundle(&nested);
+                gone &= unregister_bundle(&nested);
             }
-            unregister_bundle(&app);
+            gone &= unregister_bundle(&app);
         }
+        gone
     }
 
     /// Marks that `clear_deleted_copies` already ran under this root (a file, which `remove_unused` leaves alone).
@@ -447,7 +451,7 @@ mod macos {
     }
 
     /// Removes every copy but `current` that no running program was started from, and partial copies left by an ended gxserver.
-    /// Unregisters each copy (both of its bundles) from LaunchServices before deleting it, so no entry outlives its folder.
+    /// Unregisters each copy (both of its bundles) from LaunchServices before deleting it. A copy whose entries could not all be removed stays for the next cleanup, because nothing looks for an entry again once its folder is gone. Partial copies were never registered, so they always go.
     pub(super) fn remove_unused(root: &Path, current: Option<&str>) {
         let _guard = CLONE_LOCK
             .lock()
@@ -475,8 +479,9 @@ mod macos {
             if running.iter().any(|exe| exe.starts_with(&path)) {
                 continue;
             }
-            unregister_host_dir_bundles(&path);
-            let _ = fs::remove_dir_all(&path);
+            if name.contains(".partial-") || unregister_host_dir_bundles(&path) {
+                let _ = fs::remove_dir_all(&path);
+            }
         }
     }
 
