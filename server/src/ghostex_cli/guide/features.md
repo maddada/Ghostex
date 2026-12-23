@@ -5909,7 +5909,8 @@ version of the Projects features in Cursor and Claude Code.
   `/clear` and the agent's other own commands work in its chat as usual.
   A project can have several coordinators, one per stream of work. In a
   coordinator's chat the effort picker offers Low to XHigh and starts on High. Max, Ultra and
-  Ultracode are dimmed there: a coordinator can't use them (its threads can). From a terminal: `ghostex coordinator
+  Ultracode are dimmed there: a coordinator can't use them (its threads can). In a new chat they
+  dim as soon as you switch **Coordinator** on, and a chat already on one of them goes to High. From a terminal: `ghostex coordinator
   create [--agent <id>] [--goal <text>] [--task <first request>]
   [--model <model>] [--effort <effort>]` (without `--model` or `--effort` it
   starts on the remembered model and effort).
@@ -11014,7 +11015,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Ghostex on your computer and get only what you allowed when you installed
   them: Read your draft, Change your draft, Ask your Background model (it uses
   the model set in Settings > Background model and says so when that is Off), and Read
-  your chats (a chat's title and its last reply). One whose code keeps failing
+  your chats (a chat's title and its last reply). When one tries something it isn't
+  allowed to, the message says what was refused and which permission it needs. One whose code keeps failing
   is switched off, and its page in Settings > Extensions says why; turn it back
   on there. The phone shows the same actions and strips. Extension authors run
   a folder in place with `ghostex extensions dev <folder>` from their own

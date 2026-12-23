@@ -6239,5 +6239,19 @@
  "Previous month": "前の月",
  "Next month": "次の月",
  "Time": "時刻",
- "Snooze for": "スヌーズする長さ"
+ "Snooze for": "スヌーズする長さ",
+ "Read your draft": "下書きを読む",
+ "Change your draft": "下書きを変更する",
+ "Ask your Background model": "バックグラウンドモデルに質問する",
+ "Read your chats": "チャットを読む",
+ "See the message you are writing when you use it in a chat.": "チャットで使うときに、入力中のメッセージを読み取ります。",
+ "Change the message you are writing when you use it in a chat.": "チャットで使うときに、入力中のメッセージを変更します。",
+ "Send a prompt to your Background model and read its answer.": "バックグラウンドモデルにプロンプトを送り、その回答を読み取ります。",
+ "Read a chat's title and last reply, and know when a reply is done.": "チャットのタイトルと最後の返信を読み取り、返信が終わったことを知ります。",
+ "It needs the “Change your draft” permission to change your message.": "「下書きを変更する」の許可がないため、メッセージを変更できません。",
+ "It needs the “Ask your Background model” permission to use that model.": "「バックグラウンドモデルに質問する」の許可がないため、そのモデルを使えません。",
+ "It needs the “Read your chats” permission to read this chat.": "「チャットを読む」の許可がないため、このチャットを読めません。",
+ "This extension stopped.": "この拡張機能は停止しました。",
+ "This extension took too long, so it was stopped.": "この拡張機能は時間がかかりすぎたため停止しました。",
+ "{extension} didn't finish": "{extension} は完了しませんでした"
 }
