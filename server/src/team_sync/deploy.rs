@@ -207,7 +207,8 @@ fn write_function_files(dir: &Path) -> Result<(), String> {
 /// Records which `package.json` the folder's `node_modules` was installed from. Not the earlier
 /// `.ghostex-package.json`: 14.0.0 could write that one after npm had installed an older manifest.
 fn install_stamp_path(dir: &Path) -> PathBuf {
-    dir.join("node_modules").join(".ghostex-installed-package.json")
+    dir.join("node_modules")
+        .join(".ghostex-installed-package.json")
 }
 
 fn package_json() -> &'static str {
