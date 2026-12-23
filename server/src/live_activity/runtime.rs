@@ -428,16 +428,74 @@ fn registered_phones(shared: &Shared) -> Option<Vec<LiveActivityPhone>> {
     )
 }
 
-/// This computer's rows as the phone's session list would hold them now, and its launchers.
-fn read_rows(shared: &Shared, now: i64) -> Result<(Vec<Value>, Vec<Value>), String> {
+/// The rows of this computer's coordinators with what their boards add, by session id (`Source::board_rows`).
+type BoardRows = HashMap<String, Value>;
+
+/// This computer's rows as the phone's session list would hold them now, without what a coordinator's board adds, its
+/// launchers and its board rows.
+fn read_rows(shared: &Shared, now: i64) -> Result<(Vec<Value>, Vec<Value>, BoardRows), String> {
     let db = open_gxserver_database(&shared.paths).map_err(|error| error.to_string())?;
     let repository = DomainRepository::new(&db, shared.server_id.as_str());
     let sessions = repository
         .list_sessions_excluding_stopped(None)
         .map_err(|error| error.message)?;
-    repository
+    let (rows, launchers) = repository
         .with_project_metadata(|projects| rows_of(projects, &sessions, now))
-        .map_err(|error| error.message)
+        .map_err(|error| error.message)?;
+    let board_rows = board_rows_of(&db, &repository, &sessions, &rows);
+    Ok((rows, launchers, board_rows))
+}
+
+/// The `rows` of coordinators with what their boards add to them, as the phone's session list has it.
+fn board_rows_of(
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    sessions: &[Value],
+    rows: &[Value],
+) -> BoardRows {
+    let key_of = |value: &Value| {
+        let text = |key: &str| value[key].as_str().unwrap_or_default().to_string();
+        (text("projectId"), text("sessionId"))
+    };
+    let coordinators: HashSet<_> = crate::coordinators::list_coordinators(db)
+        .unwrap_or_default()
+        .iter()
+        .map(|record| record.key())
+        .collect();
+    let stored: HashMap<_, &Value> = sessions
+        .iter()
+        .map(|session| (key_of(session), session))
+        .collect();
+    let mut board_rows = BoardRows::new();
+    for row in rows {
+        let key = key_of(row);
+        if !coordinators.contains(&key) {
+            continue;
+        }
+        let Some(session) = stored.get(&key).copied() else {
+            continue;
+        };
+        let mut projected = json!({
+            "projectId": row["projectId"],
+            "sessionId": row["sessionId"],
+            "lifecycleState": crate::presentation::effective_lifecycle_state(session),
+            "pendingQuestionCount": row["pendingQuestionCount"],
+            "attention": row["attention"],
+        });
+        crate::coordinators::insert_coordinator_session_projection(
+            &mut projected,
+            db,
+            repository,
+            session,
+        );
+        // Only what it says of the coordinator itself: its link to another coordinator stays out, as in the rows.
+        let mut board_row = row.clone();
+        for field in ["pendingQuestionCount", "attention"] {
+            board_row[field] = projected[field].take();
+        }
+        board_rows.insert(key.1, board_row);
+    }
+    board_rows
 }
 
 /// One computer's mobile summary rows (running sessions of active projects, zmx only, as the phone
@@ -734,7 +792,7 @@ fn pass(
         return None;
     }
     let now = shared.clock.now_ms();
-    let (rows, launchers) = match read_rows(shared, now) {
+    let (rows, launchers, board_rows) = match read_rows(shared, now) {
         Ok(read) => read,
         Err(error) => {
             shared.log(
@@ -747,10 +805,12 @@ fn pass(
     };
     let remote_due = refresh_remotes(shared, remotes, now);
     let this_name = crate::connected_computers::this_computer_name();
+    let no_board_rows = BoardRows::new();
     let mut sources = vec![Source {
         server_id: &shared.server_id,
         computer: &this_name,
         rows: &rows,
+        board_rows: &board_rows,
         launchers: &launchers,
         read_at: now,
     }];
@@ -762,6 +822,7 @@ fn pass(
             server_id,
             computer: &list.name,
             rows: &list.rows,
+            board_rows: &no_board_rows,
             launchers: &list.launchers,
             read_at: list.read_at,
         });

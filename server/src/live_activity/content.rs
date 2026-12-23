@@ -109,7 +109,8 @@ pub(crate) struct Shown {
     pub(crate) agent_tint: u32,
     pub(crate) project: String,
     pub(crate) state: RowState,
-    pub(crate) started_at_ms: i64,
+    /// None when no time is known for the state (only in `moreAgents`, where `startedAt` is then empty).
+    pub(crate) started_at_ms: Option<i64>,
     pub(crate) finished_at_ms: Option<i64>,
     pub(crate) has_question: bool,
     /// `board_status_of`.
@@ -118,14 +119,16 @@ pub(crate) struct Shown {
     sort_time: i64,
 }
 
-/// A working, waiting or recently finished agent; `shown` is None when it cannot have a row (no start time,
-/// or identifiers outside the deep link's pattern), and it then counts in "+N more".
+/// A working, waiting or recently finished agent; `shown` is None when it cannot have a row in `agents` (no start
+/// time, or identifiers outside the deep link's pattern). Without `more` either, it counts in "+N more".
 #[derive(Clone, Debug)]
 pub(crate) struct Candidate {
     pub(crate) state: RowState,
     /// `board_status_of`, also for a candidate without a row, so `statusCounts` counts it.
     pub(crate) status: BoardStatus,
     pub(crate) shown: Option<Shown>,
+    /// Its row for `moreAgents` alone (`waiting_row`), only without `shown`.
+    pub(crate) more: Option<Shown>,
     pub(crate) finished_at_ms: Option<i64>,
 }
 
@@ -146,11 +149,12 @@ pub(crate) struct Candidates {
     pub(crate) read_at: HashMap<String, i64>,
     /// The computers with an agent on the banner (a working, waiting or recently finished candidate).
     pub(crate) shown_computers: HashSet<String>,
-    /// Finished agents that wait for the user (`finish_needs_user`) and have no candidate for an older phone, each as a
-    /// wait since its finish: in `statusCounts`, `moreAgents` and `hiddenCount` only.
-    pub(crate) unread_waits: Vec<Candidate>,
-    /// Every agent per board status, indexed as `BoardStatus::ALL` (`statusCounts`): the candidates and the agents
-    /// that are none, except finished ones; idle stays 0.
+    /// Agents an older phone does not count although they wait for the user: at rest with an open question, or finished
+    /// with something the user must do (`finish_needs_user`). Each has only a `more` row and is in `statusCounts`,
+    /// `moreAgents` and `hiddenCount` only.
+    pub(crate) extra: Vec<Candidate>,
+    /// Every agent per board status, indexed as `BoardStatus::ALL` (`statusCounts`): `list`, `extra` and the errors
+    /// that are in neither; idle stays 0.
     pub(crate) status_counts: [usize; BoardStatus::ALL.len()],
 }
 
@@ -161,6 +165,11 @@ pub(crate) struct Source<'a> {
     /// Its name, which a row carries when the banner shows more than one computer.
     pub(crate) computer: &'a str,
     pub(crate) rows: &'a [Value],
+    /// By session id, its coordinators' rows with what their boards add, which their `status` comes from. Empty for a
+    /// connected computer: its boards are not in this computer's database.
+    ///
+    /// CDXC:Notifications 2026-12-23 WHY: They stay apart from `rows` because `rows` alone make what an older phone reads and what decides about a push. A coordinator's open cards in `rows` would change that phone's rows and send it pushes it does not get today.
+    pub(crate) board_rows: &'a HashMap<String, Value>,
     pub(crate) launchers: &'a [Value],
     pub(crate) read_at: i64,
 }
@@ -487,32 +496,29 @@ fn board_status_of(row: &Value) -> BoardStatus {
     }
 }
 
-/// The candidate a mobile session row makes at `now` (ms), or None (not an agent, idle, or a finish older
-/// than 2 minutes).
-pub(crate) fn candidate_for(row: &Value, launchers: &[Value], now: i64) -> Option<Candidate> {
-    let agent_name = truncate(&session_agent_name(row, launchers));
-    if agent_name.is_empty() {
+/// An agent session's row in `state` since `started` (ms; None: no time is known), or None with an id outside the deep
+/// link's pattern. `collect_candidates` adds the computer.
+fn shown_of(
+    row: &Value,
+    agent_name: &str,
+    status: BoardStatus,
+    state: RowState,
+    started: Option<i64>,
+    finished: Option<i64>,
+) -> Option<Shown> {
+    let session_id = text(row, "sessionId");
+    if !routable(session_id) {
         return None;
     }
-    let activity = text(row, "activity");
-    let attention = row.get("attention").filter(|value| value.is_object());
-    let attention_text = |key: &str| attention.map(|value| text(value, key)).unwrap_or("");
-    let in_attention = activity == "attention";
-    let question = has_question(row);
-    let awaiting_approval = flag(row, "awaitingApproval");
-    let waits_on_user = awaiting_approval || question;
-    let status = board_status_of(row);
-    let agent = text(row, "agent");
     let art = resolve_art_id(
         text(row, "agentIcon"),
-        first_non_empty(&[text(row, "agentName"), agent]),
+        first_non_empty(&[text(row, "agentName"), text(row, "agent")]),
     );
-    let session_id = text(row, "sessionId").to_string();
-    let shown_with = |state: RowState, started: i64, finished: Option<i64>, sort_time: i64| Shown {
+    Some(Shown {
         server_id: String::new(),
         computer: String::new(),
-        session_id: session_id.clone(),
-        agent_name: agent_name.clone(),
+        session_id: session_id.to_string(),
+        agent_name: truncate(agent_name),
         session_name: truncate(first_non_empty(&[
             text(row, "displayTitle"),
             text(row, "title"),
@@ -526,60 +532,80 @@ pub(crate) fn candidate_for(row: &Value, launchers: &[Value], now: i64) -> Optio
         state,
         started_at_ms: started,
         finished_at_ms: finished,
-        has_question: state == RowState::Waiting && question,
+        has_question: state == RowState::Waiting && has_question(row),
         status,
-        sort_time,
+        sort_time: finished.or(started).unwrap_or(i64::MAX),
+    })
+}
+
+/// The row in `moreAgents` of an agent that waits for the user in `status` and has no other row. `row` is the one
+/// `status` comes from.
+///
+/// Its time is that of its attention. Without it, the row has no time, except a wait after a finish, which then has no
+/// row.
+fn waiting_row(row: &Value, agent_name: &str, status: BoardStatus) -> Option<Shown> {
+    let entered = row
+        .get("attention")
+        .and_then(|attention| host_time(text(attention, "enteredAt")));
+    let since = match status {
+        BoardStatus::Waiting => Some(entered?),
+        _ => entered,
     };
-    let can_route = routable(&session_id);
+    shown_of(row, agent_name, status, RowState::Waiting, since, None)
+}
+
+/// The candidate a mobile session row makes at `now` (ms), or None (not an agent, idle, or a finish older
+/// than 2 minutes). `status` is its session's board status.
+pub(crate) fn candidate_for(
+    row: &Value,
+    agent_name: &str,
+    status: BoardStatus,
+    now: i64,
+) -> Option<Candidate> {
+    if agent_name.is_empty() {
+        return None;
+    }
+    let activity = text(row, "activity");
+    let attention = row.get("attention").filter(|value| value.is_object());
+    let attention_text = |key: &str| attention.map(|value| text(value, key)).unwrap_or("");
+    let in_attention = activity == "attention";
+    let awaiting_approval = flag(row, "awaitingApproval");
+    let waits_on_user = awaiting_approval || has_question(row);
+    let found = |state: RowState, started: Option<i64>, finished: Option<i64>| {
+        let shown = shown_of(row, agent_name, status, state, started, finished);
+        Candidate {
+            state,
+            status,
+            // An older phone reads no row without its start.
+            shown: shown.filter(|shown| shown.started_at_ms.is_some()),
+            more: None,
+            finished_at_ms: finished,
+        }
+    };
     let attention_suppressed = attention
         .and_then(|value| value.get("alerts"))
         .and_then(Value::as_bool)
         == Some(false);
-    let recent_finish = host_time(attention_text("enteredAt"))
-        .filter(|finished_at| now - finished_at < FINISHED_ROW_MS)
-        .filter(|_| !is_worker_thread(row) && !attention_suppressed);
 
-    // Without a finished row, a finish that needs the user is a wait like any other below.
-    if in_attention
-        && attention_finished(row)
-        && !waits_on_user
-        && (recent_finish.is_some() || status != BoardStatus::Waiting)
-    {
-        let finished_at = recent_finish?;
-        let work_start = host_time(attention_text("workingStartedAt"));
-        let shown = match work_start {
-            Some(start) if can_route && start <= finished_at => Some(shown_with(
-                RowState::Finished,
-                start,
-                Some(finished_at),
-                finished_at,
-            )),
-            _ => None,
-        };
-        return Some(Candidate {
-            state: RowState::Finished,
-            status,
-            shown,
-            finished_at_ms: Some(finished_at),
-        });
+    if in_attention && attention_finished(row) && !waits_on_user {
+        if is_worker_thread(row) || attention_suppressed {
+            return None;
+        }
+        let finished_at = host_time(attention_text("enteredAt"))?;
+        if now - finished_at >= FINISHED_ROW_MS {
+            return None;
+        }
+        let work_start = host_time(attention_text("workingStartedAt"))
+            .filter(|started| *started <= finished_at);
+        return Some(found(RowState::Finished, work_start, Some(finished_at)));
     }
     if in_attention || awaiting_approval {
-        let since = host_time(attention_text("enteredAt")).filter(|_| can_route);
-        return Some(Candidate {
-            state: RowState::Waiting,
-            status,
-            shown: since.map(|since| shown_with(RowState::Waiting, since, None, since)),
-            finished_at_ms: None,
-        });
+        let since = host_time(attention_text("enteredAt"));
+        return Some(found(RowState::Waiting, since, None));
     }
     if activity == "working" {
-        let since = host_time(text(row, "workingStartedAt")).filter(|_| can_route);
-        return Some(Candidate {
-            state: RowState::Working,
-            status,
-            shown: since.map(|since| shown_with(RowState::Working, since, None, since)),
-            finished_at_ms: None,
-        });
+        let since = host_time(text(row, "workingStartedAt"));
+        return Some(found(RowState::Working, since, None));
     }
     None
 }
@@ -594,8 +620,12 @@ pub(crate) fn collect_candidates(
     let mut candidates = Candidates::default();
     // A finish that needed the user and was read since is only a finish; one still unread comes anew from its row.
     for candidate in memory.values_mut() {
-        if candidate.status == BoardStatus::Waiting {
+        if matches!(
+            candidate.status,
+            BoardStatus::Waiting | BoardStatus::Question
+        ) {
             candidate.status = BoardStatus::Finished;
+            candidate.more = None;
             if let Some(shown) = candidate.shown.as_mut() {
                 shown.status = BoardStatus::Finished;
             }
@@ -611,14 +641,29 @@ pub(crate) fn collect_candidates(
                 continue;
             }
             let key = format!("{}\n{session_id}", source.server_id);
-            let mut candidate = candidate_for(row, source.launchers, now);
-            if let Some(shown) = candidate
-                .as_mut()
-                .and_then(|candidate| candidate.shown.as_mut())
-            {
-                shown.server_id = source.server_id.to_string();
-                shown.computer = source.computer.to_string();
-            }
+            let board_row = source.board_rows.get(session_id).unwrap_or(row);
+            let agent_name = session_agent_name(row, source.launchers);
+            let status = board_status_of(board_row);
+            let here = |shown: Shown| Shown {
+                server_id: source.server_id.to_string(),
+                computer: source.computer.to_string(),
+                ..shown
+            };
+            let waiting = || waiting_row(board_row, &agent_name, status).map(here);
+            let candidate = candidate_for(row, &agent_name, status, now).map(|candidate| {
+                let shown = candidate.shown.map(here);
+                let asks = matches!(status, BoardStatus::Approval | BoardStatus::Question);
+                let more = if asks && shown.is_none() && candidate.state != RowState::Working {
+                    waiting()
+                } else {
+                    None
+                };
+                Candidate {
+                    shown,
+                    more,
+                    ..candidate
+                }
+            });
             if let Some(candidate) = candidate
                 .as_ref()
                 .filter(|candidate| candidate.state == RowState::Finished)
@@ -631,20 +676,35 @@ pub(crate) fn collect_candidates(
                 memory.remove(&key);
             }
             let Some(candidate) = candidate else {
-                // No candidate (idle, blocked while idle): still counted by its board status. A finished agent
-                // counts only as a candidate, for its 2 minutes.
-                let status = board_status_of(row);
-                if status != BoardStatus::Finished
-                    && !session_agent_name(row, source.launchers).is_empty()
+                // An error is only counted, without a row. With its finish still on the banner it is handled below.
+                if status == BoardStatus::Error
+                    && !agent_name.is_empty()
+                    && !memory.contains_key(&key)
                 {
                     count_status(&mut candidates.status_counts, status);
+                    continue;
                 }
+                // A finished agent counts only as a candidate, for its 2 minutes.
+                let waits = matches!(
+                    status,
+                    BoardStatus::Question | BoardStatus::Error | BoardStatus::Waiting
+                );
+                if !waits || agent_name.is_empty() {
+                    continue;
+                }
+                if memory.contains_key(&key) {
+                    count_status(&mut candidates.status_counts, status);
+                    continue;
+                }
+                candidates.extra.push(Candidate {
+                    state: RowState::Waiting,
+                    status,
+                    shown: None,
+                    more: waiting(),
+                    finished_at_ms: None,
+                });
                 continue;
             };
-            if attention_finished(row) && candidate.status == BoardStatus::Waiting {
-                candidates.unread_waits.push(candidate);
-                continue;
-            }
             match candidate.state {
                 RowState::Working => {
                     candidates.working += 1;
@@ -673,7 +733,7 @@ pub(crate) fn collect_candidates(
             candidates.list.push(candidate.clone());
         }
     }
-    for candidate in candidates.list.iter().chain(&candidates.unread_waits) {
+    for candidate in candidates.list.iter().chain(&candidates.extra) {
         count_status(&mut candidates.status_counts, candidate.status);
     }
     candidates
@@ -726,67 +786,54 @@ pub(crate) fn render(
         .filter_map(|candidate| candidate.shown.as_ref())
         .collect();
     shown.sort_by(|a, b| compare(a, b));
-    let listed = shown.len();
     let several = candidates.shown_computers.len() > 1;
-    let mut unread_waits: Vec<&Shown> = candidates
-        .unread_waits
-        .iter()
-        .filter_map(|candidate| candidate.shown.as_ref())
-        .collect();
-    unread_waits.sort_by(|a, b| compare(a, b));
-    // Their computers count only for their own rows: an older phone's rows stay as they were.
-    let several_with_waits = unread_waits
-        .iter()
-        .map(|shown| &shown.server_id)
-        .chain(&candidates.shown_computers)
-        .collect::<HashSet<_>>()
-        .len()
-        > 1;
-    shown.extend(unread_waits);
-    let rows: Vec<Value> = shown
-        .iter()
-        .enumerate()
-        .map(|(index, shown)| {
-            let leading = if show_session_names && !shown.session_name.is_empty() {
-                &shown.session_name
+    let row_of = |shown: &Shown, several: bool| {
+        let leading = if show_session_names && !shown.session_name.is_empty() {
+            &shown.session_name
+        } else {
+            &shown.agent_name
+        };
+        let machine_id = target(&shown.server_id)
+            .filter(|id| routable(id))
+            .unwrap_or_default();
+        let mut row = Map::new();
+        row.insert(
+            "target".into(),
+            json!({ "machineId": machine_id, "sessionId": shown.session_id }),
+        );
+        row.insert("agentName".into(), json!(leading));
+        row.insert("agentIcon".into(), json!(shown.agent_icon));
+        row.insert("agentTint".into(), json!(shown.agent_tint));
+        row.insert(
+            "project".into(),
+            json!(if hide_project_names {
+                ""
             } else {
-                &shown.agent_name
-            };
-            let machine_id = target(&shown.server_id)
-                .filter(|id| routable(id))
-                .unwrap_or_default();
-            let mut row = Map::new();
-            row.insert(
-                "target".into(),
-                json!({ "machineId": machine_id, "sessionId": shown.session_id }),
-            );
-            row.insert("agentName".into(), json!(leading));
-            row.insert("agentIcon".into(), json!(shown.agent_icon));
-            row.insert("agentTint".into(), json!(shown.agent_tint));
-            row.insert(
-                "project".into(),
-                json!(if hide_project_names {
-                    ""
-                } else {
-                    &shown.project
-                }),
-            );
-            if several || (index >= listed && several_with_waits) {
-                row.insert("computer".into(), json!(truncate(&shown.computer)));
-            }
-            row.insert("state".into(), json!(shown.state.wire()));
-            row.insert("startedAt".into(), json!(iso(shown.started_at_ms)));
-            if let Some(finished) = shown.finished_at_ms {
-                row.insert("finishedAt".into(), json!(iso(finished)));
-                row.insert("expiresAt".into(), json!(iso(finished + FINISHED_ROW_MS)));
-            }
-            if shown.has_question {
-                row.insert("hasQuestion".into(), json!(true));
-            }
-            Value::Object(row)
-        })
+                &shown.project
+            }),
+        );
+        if several {
+            row.insert("computer".into(), json!(truncate(&shown.computer)));
+        }
+        row.insert("state".into(), json!(shown.state.wire()));
+        row.insert(
+            "startedAt".into(),
+            json!(shown.started_at_ms.map(iso).unwrap_or_default()),
+        );
+        if let Some(finished) = shown.finished_at_ms {
+            row.insert("finishedAt".into(), json!(iso(finished)));
+            row.insert("expiresAt".into(), json!(iso(finished + FINISHED_ROW_MS)));
+        }
+        if shown.has_question {
+            row.insert("hasQuestion".into(), json!(true));
+        }
+        Value::Object(row)
+    };
+    let agents: Vec<Value> = shown
+        .iter()
+        .take(MAX_ROWS)
+        .map(|shown| row_of(shown, several))
         .collect();
-    let agents = &rows[..listed.min(MAX_ROWS)];
     let content = fit(json!({
         "updatedAt": iso(data_time(candidates, now)),
         "counts": { "working": candidates.working, "waiting": candidates.waiting },
@@ -794,7 +841,37 @@ pub(crate) fn render(
         "agents": agents,
     }));
     let content = with_board_statuses(content, &shown, candidates);
-    with_more_rows(content, &shown, rows)
+
+    // The rows an older phone never gets. Their computers count only for themselves: its own rows stay as they were.
+    let only_more: Vec<&Shown> = candidates
+        .list
+        .iter()
+        .chain(&candidates.extra)
+        .filter_map(|candidate| candidate.more.as_ref())
+        .collect();
+    let several_with_more = only_more
+        .iter()
+        .map(|shown| &shown.server_id)
+        .chain(&candidates.shown_computers)
+        .collect::<HashSet<_>>()
+        .len()
+        > 1;
+    let in_agents = content["agents"].as_array().map_or(0, Vec::len);
+    let mut rest: Vec<(&Shown, bool)> = shown
+        .iter()
+        .skip(in_agents)
+        .map(|shown| (*shown, several))
+        .chain(only_more.iter().map(|shown| (*shown, several_with_more)))
+        .collect();
+    rest.sort_by(|(a, _), (b, _)| {
+        let urgency = |shown: &Shown| (shown.status as usize, shown.started_at_ms.is_none());
+        urgency(a).cmp(&urgency(b)).then_with(|| compare(a, b))
+    });
+    let rest = rest
+        .into_iter()
+        .map(|(shown, several)| (shown.status, row_of(shown, several)))
+        .collect();
+    with_more_rows(content, rest)
 }
 
 /// Drops rows from the end into "+N more" until the content fits (the app does the same for its own).
@@ -812,8 +889,8 @@ fn fit(mut content: Value) -> Value {
     content
 }
 
-/// The fitted `content` with each row's `status`, the `statusCounts` and, with `unread_waits`, the `hiddenCount`, or as
-/// it was when they do not fit. `moreCount` cannot count the unread waits: an older phone would show another number.
+/// The fitted `content` with each row's `status`, the `statusCounts` and, with `extra` agents, the `hiddenCount`, or as
+/// it was when they do not fit. `moreCount` cannot count the extra agents: an older phone would show another number.
 ///
 /// CDXC:Notifications 2026-12-22 WHY: They come only after `fit`, and only all together. Fitted with them, a large
 /// content would drop rows an older phone shows; with only some of them, a phone's header and rows would disagree.
@@ -830,9 +907,9 @@ fn with_board_statuses(content: Value, shown: &[&Shown], candidates: &Candidates
         .map(|(status, count)| (status.to_string(), json!(count)))
         .collect::<Map<String, Value>>()
         .into();
-    if !candidates.unread_waits.is_empty() {
+    if !candidates.extra.is_empty() {
         let more = full["moreCount"].as_u64().unwrap_or(0) as usize;
-        full["hiddenCount"] = json!(more + candidates.unread_waits.len());
+        full["hiddenCount"] = json!(more + candidates.extra.len());
     }
     if full.to_string().len() > CONTENT_BYTES_MAX {
         return content;
@@ -841,25 +918,17 @@ fn with_board_statuses(content: Value, shown: &[&Shown], candidates: &Candidates
 }
 
 /// The `content` with the sessions that are not in `agents` in `moreAgents`, as many as the budget holds, each with its
-/// `status`. `rows` are the rows of all `shown`. `moreCount` counts these sessions too: a phone that reads `moreAgents`
-/// takes them off, unless `hiddenCount` says how many have no row. A content without its statuses gets none, so that a
-/// phone's header and rows agree.
+/// `status`. `rest` are their rows, the most urgent first. `moreCount` counts these sessions too: a phone that reads
+/// `moreAgents` takes them off, unless `hiddenCount` says how many have no row. A content without its statuses gets
+/// none, so that a phone's header and rows agree.
 ///
 /// CDXC:Notifications 2026-12-22 WHY: They have a field of their own because an older phone draws every row in `agents`
 /// and has room for four. The most urgent come first: in the order of `agents` a new approval stands behind every older
 /// wait and would be the first one left out.
-fn with_more_rows(mut content: Value, shown: &[&Shown], rows: Vec<Value>) -> Value {
+fn with_more_rows(mut content: Value, rest: Vec<(BoardStatus, Value)>) -> Value {
     if content.get("statusCounts").is_none() {
         return content;
     }
-    let in_agents = content["agents"].as_array().map_or(0, Vec::len);
-    let mut rest: Vec<(BoardStatus, Value)> = shown
-        .iter()
-        .map(|shown| shown.status)
-        .zip(rows)
-        .skip(in_agents)
-        .collect();
-    rest.sort_by_key(|(status, _)| *status as usize);
     let used = content.to_string().len() + r#","moreAgents":[]"#.len();
     let mut room = CONTENT_BYTES_MAX.saturating_sub(used);
     let mut more = Vec::new();
