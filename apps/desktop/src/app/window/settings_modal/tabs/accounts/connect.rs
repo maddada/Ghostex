@@ -313,15 +313,15 @@ impl AccountsTab {
         }
         cx.notify();
         let this = cx.weak_entity();
-        let source = self.client.read(cx).machine().map(str::to_string);
+        let epoch = self.helpers.computer_epoch;
         let key = key.to_string();
         super::client::AccountsClient::call(
             &self.client.clone(),
             params,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
-                    // The page shows another computer now, whose flow may have the same key.
-                    if source.as_deref() != page.client.read(cx).machine() {
+                    // The page moved to another computer since, whose flow may have the same key.
+                    if page.helpers.computer_epoch != epoch {
                         return;
                     }
                     if let Err(error) = &result
@@ -375,7 +375,7 @@ impl AccountsTab {
     fn show_refusal_after_reread(&mut self, key: String, error: String, cx: &mut Context<Self>) {
         self.load_helper_tools_then(
             false,
-            false,
+            self.helpers_were_read(),
             Some(Box::new(move |page, tools, cx| {
                 if let Some(flow) = page.flows.get_mut(&key) {
                     flow.starting = false;

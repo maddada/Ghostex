@@ -42,7 +42,7 @@ pub(crate) struct HelperToolsState {
     pub(crate) menu: Option<String>,
     /// Goes up each time the page shows another computer: an answer to a question asked before
     /// that is the last computer's, and is dropped.
-    computer_epoch: u64,
+    pub(super) computer_epoch: u64,
     /// The shown computer stopped answering, so its helpers are read again once it is back.
     pub(crate) missed: bool,
 }
@@ -176,6 +176,29 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) {
         self.load_helper_tools_then(fresh, announce, None, cx);
+    }
+
+    /// Whether this computer's helpers were read before. Such a read's news (an install that ended)
+    /// happened while the page watched, so it is announced and Install & sign in goes on; a first
+    /// read's finished jobs are old.
+    pub(super) fn helpers_were_read(&self) -> bool {
+        !self.helpers.tools.is_empty()
+    }
+
+    /// The shown computer answers again: its helpers may have changed, or were never read. A read
+    /// that fails is tried again on the next answer.
+    pub(super) fn reload_missed_helpers(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.helpers.missed) {
+            return;
+        }
+        self.load_helper_tools_then(
+            false,
+            self.helpers_were_read(),
+            Some(Box::new(|page, tools, _cx| {
+                page.helpers.missed |= tools.is_err();
+            })),
+            cx,
+        );
     }
 
     /// [`Self::load_helper_tools`], then `then` with the answer. Neither happens when the page has

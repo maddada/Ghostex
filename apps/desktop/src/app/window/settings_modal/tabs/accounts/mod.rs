@@ -538,10 +538,7 @@ impl AccountsTab {
                         page.helpers.missed = true;
                         return;
                     };
-                    // The computer answers again: its helpers may have changed, or were never read.
-                    if std::mem::take(&mut page.helpers.missed) {
-                        page.load_helper_tools(false, false, cx);
-                    }
+                    page.reload_missed_helpers(cx);
                     if page.sign_ins_denied(cx) {
                         return;
                     }
