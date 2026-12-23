@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -16,7 +16,7 @@ use super::approvals::{asked_form_fields, handle_incoming_form, handle_incoming_
 use super::http::{is_auth_error, readable_provider_error_message, OpenCodeHttp};
 use super::mirror::{extract_usage_from_messages, sync_child_mirror, tokens_total};
 use super::state::{extract_model_from_info_or_messages, OpenCodeActivityReporter, OpenCodeState};
-use super::{HTTP_TIMEOUT, MIRROR_DELTA_DEBOUNCE};
+use super::{HTTP_TIMEOUT, INTERRUPTED_TEXT_READ_INTERVAL, MIRROR_DELTA_DEBOUNCE};
 
 pub(super) fn reconcile_session(
     http: &OpenCodeHttp,
@@ -207,6 +207,9 @@ pub(super) fn spawn_sse_loop(
                     backoff = Duration::from_millis(250);
                     if was_reconnect {
                         reconcile_session(&http, &state, &activity, true);
+                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        s.live_text_interrupted = true;
+                        s.show_saved_live_text();
                     }
                     let mut reader = BufReader::new(resp.into_body().into_reader());
                     let mut line = String::new();
@@ -252,6 +255,33 @@ pub(super) fn spawn_sse_loop(
             backoff = (backoff * 2).min(Duration::from_secs(5));
         }
     });
+}
+
+/// Handles a delta of a text part that lost some to a reconnect; false when the part is whole.
+///
+/// CDXC:SessionChat 2026-12-23 WHY: The new event stream opens before the messages are read, so deltas waiting in it are already in the text that was read, and appending them would show words twice. Deltas carry no offset and replies repeat words, so they cannot be matched by text either. Until the part ends, its deltas are dropped and its text is read from `/message` instead.
+fn follow_interrupted_text(
+    http: &OpenCodeHttp,
+    state: &Arc<Mutex<OpenCodeState>>,
+    session_id: &str,
+) -> bool {
+    {
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        if !s.live_text_interrupted {
+            return false;
+        }
+        if s.last_interrupted_read.elapsed() < INTERRUPTED_TEXT_READ_INTERVAL {
+            return true;
+        }
+        s.last_interrupted_read = Instant::now();
+    }
+    if let Ok(messages) = http.fetch_messages(session_id) {
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        s.messages = messages;
+        s.show_saved_live_text();
+        s.write_mirror_now();
+    }
+    true
 }
 
 fn handle_sse_event(
@@ -383,6 +413,7 @@ fn handle_sse_event(
 
     // Main session events
     match kind {
+        "session.text.delta" if follow_interrupted_text(http, state, &main_sid) => {}
         "session.execution.started" => {
             {
                 let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -509,6 +540,7 @@ fn handle_sse_event(
             {
                 let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                 if kind == "session.text.started" {
+                    s.live_text_interrupted = false;
                     s.live_stream_text.clear();
                     s.live_stream_started_at = None;
                 } else {
@@ -528,6 +560,9 @@ fn handle_sse_event(
                 let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                 s.live_parts.prune(&msgs);
                 s.messages = msgs;
+                if kind == "session.text.ended" && std::mem::take(&mut s.live_text_interrupted) {
+                    s.show_saved_live_text();
+                }
                 s.write_mirror_now();
             }
         }
