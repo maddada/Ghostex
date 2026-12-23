@@ -420,6 +420,7 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
                 "catchUp",
                 "files",
                 "changes",
+                "beads",
                 "newTerminal",
                 "stashPrompt",
                 "skills",
@@ -465,6 +466,10 @@ fn nodes(ids: &[&'static str]) -> Vec<LayoutNode> {
 /// With it the user said "remove prompt editor from the phone fully": the phone's chat and
 /// terminal menus have no Prompt Editor (the desktop keeps its own). Supersedes the phone chat's
 /// flat More of 2026-11-20 (Q4292); the other spots keep theirs.
+///
+/// CDXC:ContextMenus 2026-12-23 WHY:
+/// Branches lists this chat's forks, not Git's branches, so it stands in Chat beside Fork. That
+/// also leaves Files and code one row of tiles with Beads in it.
 fn phone_chat_more() -> Vec<LayoutNode> {
     use LayoutNode::{Group, Row, Separator};
     vec![
@@ -481,12 +486,13 @@ fn phone_chat_more() -> Vec<LayoutNode> {
         ),
         Group(
             "Files and code",
-            nodes(&["files", "changes", "newTerminal", "branches"]),
+            nodes(&["files", "changes", "beads", "newTerminal"]),
         ),
         Group(
             "Chat",
             nodes(&[
                 "fork",
+                "branches",
                 "switchAccount",
                 "linkTo",
                 "export",
