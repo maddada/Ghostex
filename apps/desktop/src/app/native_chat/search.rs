@@ -473,8 +473,14 @@ impl NativeChatView {
 }
 
 /// The labels gx-chat-core's `visible_segments` searches, by the prefix of their key: a tool
-/// row's name, its preview line, and a reasoning row's headline.
-const SEARCHED_LABELS: [&str; 3] = ["tool:", "tool-preview:", "reasoning:"];
+/// row's name, its preview line, a reasoning row's headline, and an automatic compaction's two lines.
+const SEARCHED_LABELS: [&str; 5] = [
+    "tool:",
+    "tool-preview:",
+    "reasoning:",
+    "compaction:",
+    "compaction-note:",
+];
 
 /// The find for one row's labels: the query, the two backgrounds, and the selected occurrence
 /// when it is in one of this row's labels (the core's `activeLabel`).

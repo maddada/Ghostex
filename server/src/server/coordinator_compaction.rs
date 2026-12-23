@@ -989,11 +989,12 @@ pub(super) async fn run_coordinator_compaction(
             }
         }
     }
-    let sent = crate::carry_on_compaction::send_like_coordinator(
+    let sent = crate::carry_on_compaction::send_compaction(
         &state,
         &coordinator.0,
         &coordinator.1,
         command,
+        crate::chat_compactions::COORDINATOR,
     )
     .await;
     let now = now_ms();

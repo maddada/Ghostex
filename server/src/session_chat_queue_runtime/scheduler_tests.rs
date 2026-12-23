@@ -16,6 +16,7 @@ fn row(startup_send: bool, age_hours: i64) -> SessionChatQueuedPrompt {
         updated_at: created,
         version: None,
         paused: false,
+        compact_reason: None,
     }
 }
 

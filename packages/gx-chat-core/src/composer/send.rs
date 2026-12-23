@@ -285,6 +285,8 @@ pub fn begin_named(
         // The receiving computer has no revision to consume with the send.
         draft_unsaved: !capabilities.can_sync_draft,
         typed,
+        auto_compact: mode == SubmissionMode::Compact
+            && state.composer.compact_prompt_auto_run.is_some(),
         attaching,
         retry: None,
         slow: false,
@@ -325,6 +327,12 @@ fn raise_interrupted_toast(state: &mut ChatState, context: &ChatContext) {
 fn draw_at_enter(state: &mut ChatState, context: &ChatContext, submission: &mut Submission) {
     // A side chat's question shows in the side chat, not in this transcript.
     if crate::composer::side_chat::starts_side_chat(state, &submission.text) {
+        submission.drawn = true;
+        return;
+    }
+    // Nobody typed the countdown's `/compact`: the working strip shows it running, and its own row
+    // says why once it is done (`transcript/compaction.rs`).
+    if submission.auto_compact {
         submission.drawn = true;
         return;
     }
@@ -609,6 +617,7 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             }]
         }
         SendPhase::SendCompact | SendPhase::SendText => {
+            let automatic = phase == SendPhase::SendCompact && submission.auto_compact;
             let (body, version, images, send_request_id) = match phase {
                 SendPhase::SendCompact => (
                     "/compact".to_string(),
@@ -664,6 +673,9 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             );
             if let (true, Effect::SendRpc { params, .. }) = (interrupt, &mut effect) {
                 params["interrupt"] = json!(true);
+            }
+            if let (true, Effect::SendRpc { params, .. }) = (automatic, &mut effect) {
+                params["compactReason"] = json!(crate::transcript::compaction::BEFORE_SENDING);
             }
             vec![effect]
         }
