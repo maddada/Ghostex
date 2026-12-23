@@ -111,7 +111,7 @@ fn cut(text: &str, chars: usize) -> String {
 }
 
 impl Row {
-    fn of(session: &SessionInfo, state: VoiceState) -> Self {
+    fn of(session: &SessionInfo, (state, for_you): (VoiceState, ForYou)) -> Self {
         Self {
             reference: session.reference(),
             project_id: session.project_id.clone(),
@@ -123,7 +123,7 @@ impl Row {
             agent: session.agent.clone(),
             state,
             sub_threads: session.threads,
-            for_you: session.for_you,
+            for_you,
             question_card: state == VoiceState::Working && session.asks_while_working(),
         }
     }
@@ -255,10 +255,11 @@ struct Pending {
 /// The list the call follows, and what the model and the client last got of it.
 #[derive(Default)]
 pub(super) struct SessionsContext {
-    /// Each session's turn state as last read, and the state it is listed in, which follows a
-    /// change of that turn state once it held for two reads.
+    /// Each session's turn state as last read, and the state it is listed in with what waits there.
+    /// Both follow a change of that turn state together once it held for two reads, so a card that
+    /// opens as a turn begins is never said of an idle session.
     seen: HashMap<String, VoiceState>,
-    settled: HashMap<String, VoiceState>,
+    settled: HashMap<String, (VoiceState, ForYou)>,
     /// The settled list, in the watcher's order (waiting first); `None` before the first list.
     rows: Option<Vec<Row>>,
     /// The connected computers the last read could not reach, with why, by name.
@@ -293,7 +294,7 @@ impl SessionsContext {
         {
             let reference = session.reference();
             let previous = self.seen.insert(reference.clone(), session.state);
-            let shown = session.shown_state();
+            let shown = (session.shown_state(), session.for_you);
             let settled = match (previous, self.settled.get(&reference)) {
                 // A session seen for the first time is listed as it is.
                 (None, _) | (_, None) => shown,
