@@ -861,9 +861,10 @@ function problems(){
       if(out.overlap.length>=SHOWN)break;
     }
   }
-  /* The send bar has a row of its own at the top of the page, or flat on a phone's bottom edge (CDXC:SessionChat 2026-12-23 DECISION in kit/send_bar.js), so it covers no text or control with the page at its start or at its end; the answered pill and the list bar of older kits floated, and rest at the end. */
+  /* The send bar has a row of its own at the top of the page, or flat on a phone's bottom edge (CDXC:SessionChat 2026-12-23 DECISION in kit/send_bar.js), so it covers no text or control where it rests: with the page at its start for the row at the top, at its end for the one at the bottom (between the two, the page scrolls behind it). The answered pill and the list bar of older kits rest at the end. */
   Array.prototype.forEach.call(document.querySelectorAll(".gx-tally,.gx-rowbar,body>.gx-send"),function(pill){
-  if(pill&&visible(pill))(pill.classList.contains("gx-send")?[false,true]:[true]).some(function(atEnd){
+  if(pill&&visible(pill)){
+    var atEnd=!pill.classList.contains("gx-send")||document.documentElement.getAttribute("data-gx-bar")==="bottom";
     var se=document.scrollingElement||document.documentElement,was=se.scrollTop;se.scrollTop=atEnd?se.scrollHeight:0;
     var q=pill.getBoundingClientRect(),hit=null;
     var covers=function(r){return Math.min(q.right,r.right)-Math.max(q.left,r.left)>2&&Math.min(q.bottom,r.bottom)-Math.max(q.top,r.top)>2;};
@@ -873,9 +874,8 @@ function problems(){
     if(!hit){var w2=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),t2;
       while(!hit&&(t2=w2.nextNode())){var p2=t2.parentElement;if(!t2.data.trim()||!p2||pill.contains(p2)||p2.closest("script,style,noscript,template")||!visible(p2))continue;if(textRects(t2).some(covers))hit=p2;}}
     se.scrollTop=was;
-    if(hit&&out.overlap.length<SHOWN)out.overlap.push({element:selector(pill),text:pill.textContent.trim(),fixed:true,other:selector(hit),otherText:hit.textContent.trim().slice(0,60),end:atEnd,start:!atEnd});
-    return !!hit;
-  });
+    if(hit&&out.overlap.length<SHOWN)out.overlap.push({element:selector(pill),text:pill.textContent.trim(),fixed:true,other:selector(hit),otherText:hit.textContent.trim().slice(0,60),end:atEnd});
+  }
   });
   out.ink=ink();
   return out;
