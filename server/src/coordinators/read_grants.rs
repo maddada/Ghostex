@@ -87,12 +87,86 @@ pub fn read_grants(db: &Connection, project_id: &str, session_id: &str) -> Vec<R
         .collect()
 }
 
-/// Forgets what `(project_id, session_id)` was handed: it was unlinked or removed.
+/// Forgets what `(project_id, session_id)` was handed: it was unlinked, resolved, or removed.
 pub fn clear_read_grants(db: &Connection, project_id: &str, session_id: &str) {
     let _ = db.execute(
         "DELETE FROM metadata WHERE key = ?1",
         [metadata_key(project_id, session_id)],
     );
+}
+
+/// Removes stale `sessionReadGrants:*` metadata rows: sessions that no longer exist or are
+/// stopped, threads already marked resolved, or grants untouched past `max_age_days` whose session
+/// is not currently working (Q1131).
+pub fn prune_stale_read_grants(db: &Connection, max_age_days: i64) -> usize {
+    let Ok(mut stmt) =
+        db.prepare("SELECT key, value FROM metadata WHERE key LIKE 'sessionReadGrants:%'")
+    else {
+        return 0;
+    };
+    let rows: Vec<(String, String)> = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .ok()
+        .map(|it| it.flatten().collect())
+        .unwrap_or_default();
+    let cutoff = chrono::Utc::now() - chrono::Duration::days(max_age_days.max(1));
+    let mut removed = 0usize;
+    for (key, raw_val) in rows {
+        let rest = key.strip_prefix(METADATA_PREFIX).unwrap_or_default();
+        let Some((pid, sid)) = rest.split_once(':') else {
+            continue;
+        };
+        let thread = read_thread(db, pid, sid).ok().flatten();
+        let thread_resolved = thread.as_ref().is_some_and(|t| t.is_resolved());
+        let session_state: Option<(String, String)> = db
+            .query_row(
+                "SELECT lifecycleState, runtimeSettingsJson FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+                params![pid, sid],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        let should_delete = match session_state {
+            None => true,
+            Some((lifecycle, runtime_json)) => {
+                if lifecycle == "stopped" || thread_resolved {
+                    true
+                } else {
+                    let is_working = serde_json::from_str::<Value>(&runtime_json)
+                        .ok()
+                        .and_then(|v| {
+                            v.pointer("/agentActivity/state")
+                                .and_then(Value::as_str)
+                                .map(|s| s == "working")
+                        })
+                        .unwrap_or(false);
+                    if is_working {
+                        false
+                    } else {
+                        serde_json::from_str::<Value>(&raw_val)
+                            .ok()
+                            .and_then(|v| {
+                                v.get("updatedAt")
+                                    .and_then(Value::as_str)
+                                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                            })
+                            .is_some_and(|updated| updated.with_timezone(&chrono::Utc) < cutoff)
+                    }
+                }
+            }
+        };
+        if should_delete
+            && db
+                .execute("DELETE FROM metadata WHERE key = ?1", [&key])
+                .is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 pub fn grants_json(grants: &[ReadGrant]) -> Value {

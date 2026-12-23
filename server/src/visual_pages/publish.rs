@@ -579,21 +579,26 @@ fn publish_page_detailed(
                     );
                 }
                 let source_key = source.map(|path| super::source_key_of(&path.to_string_lossy()));
-                crate::coordinators::record_unlinked_coordinator_page(
-                    &db,
-                    &origin.target_key,
-                    crate::coordinators::PendingPageLink {
-                        id: id.clone(),
-                        title: title.to_string(),
-                        thread_title: origin.thread_title.clone(),
-                        bucket,
-                        url,
-                        source: source_key,
-                        requested,
-                        recorded_at: chrono::Utc::now()
-                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                    },
-                );
+                // CDXC:Coordinators 2026-12-23 DECISION (Q1129 `one-place-no-auto-mirror`):
+                // v2 coordinators already get worker Live pages straight in Inbox and chat cards;
+                // never record legacy `coordinatorUnlinkedPages` entries that nag v2 to echo links.
+                if !crate::coordinators::is_coordinator_v2(&db, &origin.target_key) {
+                    crate::coordinators::record_unlinked_coordinator_page(
+                        &db,
+                        &origin.target_key,
+                        crate::coordinators::PendingPageLink {
+                            id: id.clone(),
+                            title: title.to_string(),
+                            thread_title: origin.thread_title.clone(),
+                            bucket,
+                            url,
+                            source: source_key,
+                            requested,
+                            recorded_at: chrono::Utc::now()
+                                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                        },
+                    );
+                }
             }
         }
     }
