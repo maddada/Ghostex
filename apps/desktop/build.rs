@@ -1188,6 +1188,11 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
         generate_linux_libcef_stubs(&manifest_dir);
         link_linux_gtk_module_guard(&manifest_dir);
+        // The remote screen viewer's NVIDIA decoder; it opens the driver at run time.
+        println!("cargo:rerun-if-changed=native/linux/nvdec");
+        cc::Build::new()
+            .file("native/linux/nvdec/nvdec_shim.c")
+            .compile("ghostex_nvdec_shim");
         return;
     }
 

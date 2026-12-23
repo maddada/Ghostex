@@ -88,7 +88,7 @@ fn watch_closed(conn: Connection, session_handle: OwnedObjectPath) -> Result<(),
         .spawn(move || {
             if closed.next().is_some() {
                 log::error!("the desktop stopped sharing the screen");
-                std::process::exit(1);
+                crate::leave(1);
             }
         })
         .map_err(|e| format!("spawn portal-closed: {e}"))?;

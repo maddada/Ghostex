@@ -9398,8 +9398,8 @@ shows whether this computer can capture its screen (on Linux with GNOME or KDE
 the desktop asks for screen sharing once, and Reset permission makes it ask
 again), Picture while things move (how viewers see this screen while you
 scroll or move a window: Sharp keeps text readable at up to 15 frames a second,
-Balanced, the default, shows up to 30, Smooth up to 60 but text can turn blocky
-on a slow connection; typing and small changes always show at once), Sound
+Balanced, the default, shows up to 60 on a fast connection and 30 on a slower
+one, Smooth always up to 60 but text can turn blocky on a slow connection; typing and small changes always show at once), Sound
 (viewers can hear this computer, on by default), File transfers
 (viewers can send and download files, on by default),
 Allow agents to use this screen (off by default) and the devices you always

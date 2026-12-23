@@ -79,10 +79,39 @@ the paint-over settles it:
   after a frame where at least a quarter of the macroblocks changed (`BIG_MOTION_SHARE` in
   `src/video.rs`), the next frame waits for 1/N of a second, and such a frame may use the bits of the
   frames it stands for (its VBV cap times `fps / N`). Typing and small changes still go out at once.
-- Ghostex passes `--preset=superfast` (sharper motion than `ultrafast` for about a quarter more CPU,
-  measured on a scrolled page of text) and the computer's Picture while things move as
-  `--motion-framerate`, and changes it on a running helper with a `motion-framerate N` line on stdin
+- `--roomy-motion-framerate=N` (default: the same as `--motion-framerate`) is the limit while the
+  connection has room to spare: the bitrate target has climbed past 10 Mbit/s, or 60 frames of the
+  size the last big ones had fit under it, and nothing was congested for two seconds
+  (`RateCtl::roomy` in `src/video.rs`).
+- `--preset=screen` in `src/x264_shim.c`: `ultrafast` plus CABAC, one subpixel step, small intra
+  blocks and the 8x8 transform. Close to `superfast` on scrolled text in about half the time.
+- `--encoder-threads` defaults to at most eight threads instead of four.
+- Ghostex passes `--preset=screen` and the computer's Picture while things move as the two frame
+  rates, and changes them on a running helper with a `motion-framerate N ROOMY` line on stdin
   (`apps/screen-helper/src/main.rs`).
+
+## Linux: a 4K screen at 60 frames a second
+
+- `src/linux/wlroots.rs`: a captured frame's buffer is handed to the video thread instead of copied
+  twice, three buffers taking turns, and the capture thread holds for three quarters of a frame
+  instead of a whole one, which often missed the next change.
+- `src/convert.rs` `scale_bgrx_rows`: sums rows, then columns, on four threads; the same pixels in
+  about a fifth of the time.
+
+## Encoding on an NVIDIA card (Linux, and Windows when asked)
+
+- `src/nvenc/nvenc_shim.c`: H.264 through NVENC, with the calls `src/encoder.rs` makes to x264. The
+  driver's `libcuda.so.1` and `libnvidia-encode.so.1` are opened at run time, so the helper needs
+  neither to build nor to start. `nvEncodeAPI.h` is NVIDIA's MIT-licensed header from
+  FFmpeg/nv-codec-headers n11.1.5.3 (driver 470 or newer).
+- `--encoder=auto` (the default) uses the card and falls back to x264 when it can't open (no NVIDIA
+  card, its memory is full, a picture wider than 4096) or stops in the middle of a stream.
+  `--encoder=software` always uses x264, and so does a picture split into stripes.
+- Windows builds have the same encoder (`nvcuda.dll`, `nvEncodeAPI64.dll`), used only with
+  `--encoder=hardware`: nobody has run it on a Windows computer yet.
+- `leave()` in `src/lib.rs` ends the helper without the libraries' exit handlers: NVIDIA's never
+  returns while the encoder is open.
+- The card has no CRF, so `--crf` and the paint-over CRF are the lowest QP it may use.
 
 ## Mac permission guide
 

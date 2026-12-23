@@ -47,7 +47,7 @@ const QUALITIES: [(&str, &str, &str); 3] = [
     (
         "balanced",
         "Balanced",
-        "The picture changes up to 30 times a second while things move, and text mostly stays readable.",
+        "The picture changes up to 60 times a second while things move on a fast connection, and up to 30 on a slower one so text mostly stays readable.",
     ),
     (
         "smooth",

@@ -242,6 +242,8 @@ pub struct Stats {
     pub grab_us: AtomicU64,
     pub convert_us: AtomicU64,
     pub flow_blocked: AtomicU64,
+    /// Ghostex: about how many bits a frame takes while big areas move.
+    pub big_frame_bits: AtomicU64,
     pub paintovers: AtomicU64,
     pub keyframes: AtomicU64,
     pub refines: AtomicU64,

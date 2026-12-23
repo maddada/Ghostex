@@ -225,7 +225,7 @@ zbus = { version = "5", default-features = false, features = ["blocking-api"] }
 cef-dll-sys = { path = "../../.dependencies/cef-rs/sys", default-features = false }
 # CDXC:RemoteScreen 2026-12-06 WHY: Linux native GPUI remote screen viewer (app/window/remote_screen/native_viewer.rs).
 # Ghostex's CEF omits H.264 and GPUI on Wayland cannot reparent a GTK/WebKitGTK child view, so the
-# Linux viewer decodes voxl's H.264 stream directly with OpenH264 (BSD-2-Clause, compiled from source,
+# Linux viewer decodes voxl's H.264 stream with OpenH264 where there is no NVIDIA card to do it (BSD-2-Clause, compiled from source,
 # zero external runtime libraries) over tungstenite (already in the lockfile via tokio-tungstenite).
 openh264 = { version = "0.9", default-features = false, features = ["source"] }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }

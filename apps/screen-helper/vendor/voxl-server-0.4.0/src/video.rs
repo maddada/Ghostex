@@ -18,6 +18,8 @@ pub struct VideoConfig {
     pub enable_resize: bool,
     pub fps: u32,
     pub preset: String,
+    /// Ghostex: encode on the graphics card when it can (`--encoder`).
+    pub hardware: bool,
     pub threads: u32,
     pub convert_threads: usize,
     pub crf: f32,
@@ -34,6 +36,9 @@ pub struct VideoConfig {
 /// The most frames a second while big areas change (`crate::set_motion_framerate`); 0 = no limit.
 pub(crate) static MOTION_FPS: AtomicU32 = AtomicU32::new(0);
 
+/// Ghostex: the same limit while the connection has room to spare (`RateCtl::roomy`).
+pub(crate) static ROOMY_MOTION_FPS: AtomicU32 = AtomicU32::new(0);
+
 /// A capture is big motion when at least 1/`BIG_MOTION_SHARE` of its macroblocks changed: a
 /// scrolled page or a moved window, not typing, a cursor or a small video.
 const BIG_MOTION_SHARE: usize = 4;
@@ -43,6 +48,8 @@ struct Job {
     /// How many frame intervals this frame stands for: a big-motion frame held back to the motion
     /// frame rate gets the bits of the frames it replaces.
     span: u32,
+    /// Big areas moved.
+    big: bool,
     idx: usize,
     force_idr: bool,
     paintover: bool,
@@ -104,7 +111,7 @@ pub fn spawn(
                     log::info!("capture geometry changed: {e}");
                 } else {
                     log::error!("capture loop ended: {e}");
-                    std::process::exit(1);
+                    crate::leave(1);
                 }
             }
             drop(cap);
@@ -117,7 +124,7 @@ pub fn spawn(
                 hub.resize_req.lock().take();
                 p = switch_display(request, &cfg, &hub, &mut screen).unwrap_or_else(|e| {
                     log::error!("display switch failed: {e}");
-                    std::process::exit(1);
+                    crate::leave(1);
                 });
                 continue;
             }
@@ -131,7 +138,7 @@ pub fn spawn(
                 Ok(p) => p,
                 Err(e) => {
                     log::error!("video restart failed: {e}");
-                    std::process::exit(1);
+                    crate::leave(1);
                 }
             };
         })
@@ -231,6 +238,7 @@ fn build(cfg: &VideoConfig, hub: &Arc<Hub>) -> Result<Pipeline, String> {
             (cfg.threads / layout.len() as u32).max(1)
         };
         let ecfg = EncoderConfig {
+            hardware: cfg.hardware && layout.len() == 1,
             width: w,
             height: sh,
             fps: cfg.fps,
@@ -342,10 +350,15 @@ struct RateCtl {
     /// Delivery rate observed at the last congestion: the path's likely capacity.
     ceiling: f64,
     ceiling_at: Instant,
+    /// See `RateCtl::roomy`.
+    roomy: bool,
 }
 
 /// Starting point for a new session's bitrate cap (kbit/s).
 const START_KBPS: f64 = 8000.0;
+
+/// Ghostex: the target (kbit/s) from which a connection counts as roomy.
+const ROOMY_KBPS: f64 = 10_000.0;
 
 impl RateCtl {
     fn new(max: f64, min: f64) -> Self {
@@ -360,7 +373,25 @@ impl RateCtl {
             slow_start: true,
             ceiling: f64::MAX,
             ceiling_at: past,
+            roomy: false,
         }
+    }
+
+    /// Ghostex: whether the connection carries enough for 60 moving frames a second to look as
+    /// good as 30. Either the target says so: measured on fast scrolled 4K text with the `screen`
+    /// preset, 60 frames match what `superfast` gave at 30 from about 8 Mbit/s and beat it above.
+    /// Or the picture is easy: frames of the size the last big ones had (`frame_bits`) fit under
+    /// the target 60 times a second. The target climbs only while the content presses against it,
+    /// so an easy page would otherwise stay at 30 on the fastest connection. Any congestion ends
+    /// it for two seconds.
+    fn roomy(&mut self, frame_bits: u64) -> bool {
+        let enough = if self.roomy { START_KBPS } else { ROOMY_KBPS };
+        // Frames get smaller at 60 a second, as less moves between them, so this does not flip
+        // back and forth.
+        let easy = frame_bits as f64 * 60.0 / 1000.0 <= self.target;
+        self.roomy =
+            (easy || self.target >= enough) && self.last_dec.elapsed() >= Duration::from_secs(2);
+        self.roomy
     }
 
     fn update(&mut self, hub: &Hub, clients: &[Arc<crate::hub::Client>]) {
@@ -673,7 +704,12 @@ fn capture_loop(
         let since = last_capture.elapsed();
         // Ghostex: while big areas keep changing, fewer frames with more bits each: text stays
         // readable as it scrolls, where 60 starved frames a second turned it into blocks.
-        let motion_fps = MOTION_FPS.load(Ordering::Relaxed);
+        // With room to spare those bits are there anyway, so the higher limit applies.
+        let motion_fps = if rc.roomy(hub.stats.big_frame_bits.load(Ordering::Relaxed)) {
+            ROOMY_MOTION_FPS.load(Ordering::Relaxed)
+        } else {
+            MOTION_FPS.load(Ordering::Relaxed)
+        };
         let slowed = last_big && !want_key && motion_fps > 0 && motion_fps < cfg.fps;
         let min_wait = if slowed {
             Duration::from_secs_f64(1.0 / motion_fps as f64).mul_f64(0.85)
@@ -852,6 +888,7 @@ fn capture_loop(
             .send(Job {
                 buf,
                 span,
+                big: last_big,
                 idx,
                 force_idr: want_key,
                 paintover,
@@ -1224,6 +1261,19 @@ fn stripe_worker(
             }
             Err(e) => {
                 log::error!("{e}");
+                if s.enc.on_card() {
+                    s.cfg.hardware = false;
+                    match Encoder::new(&s.cfg) {
+                        // Opens with an IDR on the next frame, like the reopen above.
+                        Ok(e) => {
+                            log::info!("encoding on the processor from here on");
+                            s.enc = e;
+                            motion = MotionQuality::default();
+                            s.applied_kbps = 0;
+                        }
+                        Err(e) => log::error!("encoder reopen failed: {e}"),
+                    }
+                }
                 None
             }
         };
@@ -1340,6 +1390,11 @@ fn encode_loop(
         hub.stats.encode_us.fetch_add(enc_us, Ordering::Relaxed);
         hub.stats.encoded.fetch_add(1, Ordering::Relaxed);
         hub.stats.bytes.fetch_add(total as u64, Ordering::Relaxed);
+        if job.big && !all_key {
+            let before = hub.stats.big_frame_bits.load(Ordering::Relaxed);
+            let bits = (before + total as u64 * 8) / 2;
+            hub.stats.big_frame_bits.store(bits, Ordering::Relaxed);
+        }
         if all_key {
             hub.stats.keyframes.fetch_add(1, Ordering::Relaxed);
         }
@@ -1542,6 +1597,7 @@ mod tests {
         fn new(correct: bool, crf: f32, max_kbps: u32) -> Run {
             Run {
                 enc: Encoder::new(&EncoderConfig {
+                    hardware: false,
                     width: W as u32,
                     height: H as u32,
                     fps: 60,
