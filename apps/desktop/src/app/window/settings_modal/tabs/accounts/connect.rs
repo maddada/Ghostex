@@ -43,6 +43,9 @@ pub(crate) struct FlowState {
     pub(crate) consent: bool,
     pub(crate) job: Option<Value>,
     pub(crate) error: String,
+    /// The helpers were read again after this sign-in was refused for a missing one, so the page's
+    /// list is newer than the refusal.
+    helper_reread: bool,
     pub(crate) starting: bool,
     /// Details (the helper's output) is open.
     pub(crate) terminal: bool,
@@ -62,6 +65,7 @@ impl FlowState {
             consent,
             job,
             error: String::new(),
+            helper_reread: false,
             starting: false,
             terminal: false,
             code: String::new(),
@@ -70,6 +74,12 @@ impl FlowState {
             codex_browser: false,
         }
     }
+}
+
+/// Whether gxserver refused a sign-in because Claude Swap or Codex Swap isn't installed there
+/// (`setupStart` in server/src/accounts/setup.rs).
+fn refused_for_missing_helper(error: &str) -> bool {
+    error.contains("in Settings > Accounts first")
 }
 
 pub(crate) fn job_active(job: &Value) -> bool {
@@ -262,6 +272,7 @@ impl AccountsTab {
         };
         flow.starting = true;
         flow.error.clear();
+        flow.helper_reread = false;
         flow.job = None;
         flow.code.clear();
         flow.opened_url = false;
@@ -302,12 +313,23 @@ impl AccountsTab {
         }
         cx.notify();
         let this = cx.weak_entity();
+        let source = self.client.read(cx).machine().map(str::to_string);
         let key = key.to_string();
         super::client::AccountsClient::call(
             &self.client.clone(),
             params,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
+                    // The page shows another computer now, whose flow may have the same key.
+                    if source.as_deref() != page.client.read(cx).machine() {
+                        return;
+                    }
+                    if let Err(error) = &result
+                        && refused_for_missing_helper(error)
+                    {
+                        page.show_refusal_after_reread(key, error.clone(), cx);
+                        return;
+                    }
                     if let Some(flow) = page.flows.get_mut(&key) {
                         flow.starting = false;
                         match result {
@@ -343,6 +365,25 @@ impl AccountsTab {
                     cx.notify();
                 });
             },
+            cx,
+        );
+    }
+
+    /// A sign-in refused for a missing helper keeps its starting state until the helpers are read
+    /// again, so what it then says (and whether Install shows) follows that computer's current
+    /// helpers instead of the list from when the page opened.
+    fn show_refusal_after_reread(&mut self, key: String, error: String, cx: &mut Context<Self>) {
+        self.load_helper_tools_then(
+            false,
+            false,
+            Some(Box::new(move |page, tools, cx| {
+                if let Some(flow) = page.flows.get_mut(&key) {
+                    flow.starting = false;
+                    flow.helper_reread = tools.is_ok();
+                    flow.error = error;
+                }
+                cx.notify();
+            })),
             cx,
         );
     }
@@ -1150,13 +1191,15 @@ impl AccountsTab {
                     .unwrap_or("The sign-in did not finish.")
                     .to_string()
             };
-            // Refused while the helper was missing, which it no longer is.
-            let installed = self
-                .helpers
-                .tools
-                .iter()
-                .any(|tool| tool.provider() == provider && tool.installed());
-            let message = if installed && message.contains("in Settings > Accounts first") {
+            // Refused while the helper was missing, which it no longer is: only a list read after
+            // the refusal can say so.
+            let installed = self.flows.get(key).is_some_and(|flow| flow.helper_reread)
+                && self
+                    .helpers
+                    .tools
+                    .iter()
+                    .any(|tool| tool.provider() == provider && tool.installed());
+            let message = if installed && refused_for_missing_helper(&message) {
                 format!(
                     "{} is installed now. Try again to sign in.",
                     helper_label(provider)
