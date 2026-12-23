@@ -39,7 +39,7 @@ fn all_definitions() -> Value {
         {
             "type": "function",
             "name": "list_sessions",
-            "description": "List the user's open agent sessions with title, project, agent and state (working, waiting on a question, waiting on an approval, idle, sleeping). Waiting sessions come first. A coordinator (orchestrator true) is followed by its sub-threads, the sessions it runs for the user: each has subThreadOf (its coordinator's title) and is not a top-level session. A session on another computer the user connected has computer (that computer's name); unavailableComputers names connected computers whose sessions could not be read, and why. An idle session with olderOpenQuestions still has that many open questions from earlier turns in its chat; it is not waiting on the user, so mention them only when the user asks about open questions.",
+            "description": "List the user's open agent sessions with title, project, agent and state (working, waiting on a question, waiting on an approval, idle, sleeping). Waiting sessions come first. A coordinator (orchestrator true) is followed by its sub-threads, the sessions it runs for the user: each has subThreadOf (its coordinator's title) and is not a top-level session. A session on another computer the user connected has computer (that computer's name); unavailableComputers names connected computers whose sessions could not be read, and why. waitingForYou counts what waits on the user in a session, as the pink dot in the app counts it (openQuestions in its chat, a coordinator's cards, needsYou to-dos): such a session waits on the user even while it is working, and so does a working one with questionCardOpen (its agent's question card). get_pending_prompt reads what they ask.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1034,7 +1034,8 @@ async fn list_sessions(state: &Arc<AppState>, args: &Value) -> Result<Value, Str
         }
     }
     let total = all.len();
-    let count = |state: sessions::VoiceState| all.iter().filter(|s| s.state == state).count();
+    let count =
+        |state: sessions::VoiceState| all.iter().filter(|s| s.shown_state() == state).count();
     let mut result = json!({
         "ok": true,
         "total": total,

@@ -333,11 +333,11 @@ pub(crate) fn open_question_count(session: &Value) -> usize {
 /// (`OpenAsker::latest_turn`), as last recorded and filtered the same way; `None` when the record
 /// predates `latestIds` (written by an older gxserver, here or on a connected computer).
 ///
-/// CDXC:VoiceMode 2026-11-26 WHY: the voice agent called an idle session "waiting on a question"
-/// for questions from earlier turns, after the user had moved the session on. It now counts a
-/// finished session as waiting only for the questions of the turn that just finished, the rule
-/// the notifications already follow ("Questions from earlier turns never notify again", the
-/// Notifications DECISION at the top of this file). The pink dot still counts every open question.
+/// CDXC:VoiceMode 2026-12-23 WHY: the voice agent announces a finished turn as waiting on a
+/// question only for the questions of that turn, the rule the notifications already follow
+/// ("Questions from earlier turns never notify again", the Notifications DECISION at the top of
+/// this file). What it lists counts every open question, as the pink dot does (`ForYou` in
+/// voice_agent/sessions.rs).
 pub(crate) fn latest_open_question_count(session: &Value) -> Option<usize> {
     let Some(record) = session.pointer(&format!("/runtimeSettings/{RUNTIME_KEY}")) else {
         return Some(0);

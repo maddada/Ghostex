@@ -51,7 +51,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::super::sessions::{SessionInfo, SessionsRead, VoiceState};
+use super::super::sessions::{ForYou, SessionInfo, SessionsRead, VoiceState};
 use super::{Conversation, Ended};
 
 /// Rows the model gets at most in a `[Ghostex sessions]` message.
@@ -95,7 +95,8 @@ struct Row {
     agent: String,
     state: VoiceState,
     sub_threads: Option<usize>,
-    older_open_questions: usize,
+    for_you: ForYou,
+    question_card: bool,
 }
 
 fn cut(text: &str, chars: usize) -> String {
@@ -115,7 +116,8 @@ impl Row {
             agent: session.agent.clone(),
             state,
             sub_threads: session.threads,
-            older_open_questions: session.older_open_questions,
+            for_you: session.for_you,
+            question_card: state == VoiceState::Working && session.asks_while_working(),
         }
     }
 
@@ -158,19 +160,14 @@ impl Row {
         }
     }
 
-    /// Its state in words.
+    /// Its state in words, with how many of each kind wait on the user.
     fn spoken_state(&self) -> String {
         let mut state = self.state.as_str().to_string();
-        if self.older_open_questions > 0 {
-            state.push_str(&format!(
-                " ({} older open question{} in its chat)",
-                self.older_open_questions,
-                if self.older_open_questions == 1 {
-                    ""
-                } else {
-                    "s"
-                }
-            ));
+        if self.question_card {
+            state.push_str(", with a question card open");
+        }
+        if self.for_you.total() > 0 {
+            state.push_str(&format!(" ({} waiting for you)", self.for_you.said()));
         }
         state
     }
@@ -244,7 +241,8 @@ struct Pending {
 /// The list the call follows, and what the model and the client last got of it.
 #[derive(Default)]
 pub(super) struct SessionsContext {
-    /// Each session's state as last read, and the state that held for two reads.
+    /// Each session's turn state as last read, and the state it is listed in, which follows a
+    /// change of that turn state once it held for two reads.
     seen: HashMap<String, VoiceState>,
     settled: HashMap<String, VoiceState>,
     /// The settled list, in the watcher's order (waiting first); `None` before the first list.
@@ -281,10 +279,12 @@ impl SessionsContext {
         {
             let reference = session.reference();
             let previous = self.seen.insert(reference.clone(), session.state);
+            let shown = session.shown_state();
             let settled = match (previous, self.settled.get(&reference)) {
                 // A session seen for the first time is listed as it is.
-                (None, _) | (_, None) => session.state,
-                (Some(previous), _) if previous == session.state => session.state,
+                (None, _) | (_, None) => shown,
+                // Only its turn can flicker; a card or an approval counts at once.
+                (Some(previous), _) if previous == session.state => shown,
                 (_, Some(settled)) => *settled,
             };
             self.settled.insert(reference, settled);
@@ -547,7 +547,8 @@ fn model_changes(known: &Told, now: &Told) -> Option<Vec<String>> {
                     ));
                 }
                 if before.state != row.state
-                    || before.older_open_questions != row.older_open_questions
+                    || before.for_you != row.for_you
+                    || before.question_card != row.question_card
                 {
                     changes.push(format!("{} is now {}.", row.named(), row.spoken_state()));
                 }

@@ -849,7 +849,8 @@ pub(crate) async fn autopilot_answer_recommended(
         thread_of: None,
         threads: None,
         computer: None,
-        older_open_questions: 0,
+        for_you: Default::default(),
+        shown: Default::default(),
     };
     // A page that asks nothing but waits to be marked seen (`awaitsSeen`, visual_pages/publish.rs)
     // counts in the session's open questions, yet has no question to answer: Autopilot tried to
@@ -942,7 +943,8 @@ pub(crate) async fn autopilot_answer_with(
         thread_of: None,
         threads: None,
         computer: None,
-        older_open_questions: 0,
+        for_you: Default::default(),
+        shown: Default::default(),
     };
     let config = crate::autopilot::read_config(&state.paths);
     let asked: Vec<Asked> = collect_async(state, &session)
