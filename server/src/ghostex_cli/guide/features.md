@@ -2643,7 +2643,7 @@ the session's agent has installed: in the chat a skill goes into the chat box as
 that pill, and in the terminal it is typed into the agent's input; neither sends
 it. Its last row, Manage skills, opens the Agents Hub (on the phone, Settings >
 Agents Hub for that computer and project).
-Choose ••• > **Attach a file or folder** in the chat box to attach images, files, or folders. On Linux, choose
+Choose ••• > **Attach a file or folder** in the chat box (on the phone, the **Attach** tile) to attach images, files, or folders. On Linux, choose
 **Images or files…** or **Folders…** before selecting items in the system picker;
 the terminal's attachment action offers the same choices.
 Click a picture in the chat (a thumbnail, or a picture in a reply) to open it
@@ -3988,7 +3988,7 @@ Chat follows the app theme by default. In Settings > Themes > Chat colours, set 
 
 The chat's size follows Scale in Settings > Size & Zoom (see Appearance and app): Scale sizes the chat together with the sidebar, Files and the terminal text, and with Scale areas separately on, Chat zoom (%) sizes it alone, including messages, controls, and the prompt composer, from 70% to 200% in 5% steps (`sessionChatZoomPercent`). With a chat focused, Cmd+= and Cmd+- (Ctrl on Windows and Linux) step whichever of the two applies, so every chat changes size together and the new level is saved; Cmd+0 sets it back to 100%.
 
-To search a chat, press Cmd+F (Ctrl+F on Windows and Linux) with the chat focused, including while typing in the chat box. Only what you can see is searched: text inside a folded turn, tool group, thinking or collapsed card, or the hidden part of a long message behind Show more, is skipped until you open it. Every matching word is highlighted, the current one more strongly, and the counter shows which match you are on. The search starts at the newest match, the one nearest the bottom of the chat, and counts from there (1/42 is the newest; a + after the total means older messages aren't loaded yet): Shift+Enter or the up arrow goes to the previous, older match (loading older messages when it needs them), Enter or the down arrow back toward the newest, and the chat scrolls to it. Escape or the close button ends the search and returns you to the chat box. On the phone, Search Conversation in the session's menu opens the same search.
+To search a chat, press Cmd+F (Ctrl+F on Windows and Linux) with the chat focused, including while typing in the chat box. Only what you can see is searched: text inside a folded turn, tool group, thinking or collapsed card, or the hidden part of a long message behind Show more, is skipped until you open it. Every matching word is highlighted, the current one more strongly, and the counter shows which match you are on. The search starts at the newest match, the one nearest the bottom of the chat, and counts from there (1/42 is the newest; a + after the total means older messages aren't loaded yet): Shift+Enter or the up arrow goes to the previous, older match (loading older messages when it needs them), Enter or the down arrow back toward the newest, and the chat scrolls to it. Escape or the close button ends the search and returns you to the chat box. On the phone, **Search** in the chat box's ⋯ menu, or Search Conversation in the terminal's ⋯ menu, opens the same search.
 
 Toggle chat and terminal for a session with one click on the pane header or
 the pane hotkey. Compatible agents can default to chat. On macOS and Linux,
@@ -4386,7 +4386,7 @@ Ctrl+Shift+G on Windows and Linux) does the same while you are in a chat: it
 maximizes the chat box with your text in it, and pressing it again restores it.
 As space gets tighter, toolbar buttons move into More actions one at a time:
 Note, then Terminal View. The microphone never moves: it always stays right
-next to Send. Attaching is the first row under •••.
+next to Send. Attaching is the first row under ••• (on the phone, the **Attach** tile).
 If the options still do not fit beside the model, they move into More
 actions > More; the model pill shortens instead of moving.
 Controls return as space opens up; More actions, Dictate and Send or Stop stay visible.
@@ -7420,7 +7420,7 @@ stays on one line: search is an icon until you press it (then the field takes th
   computer runs an older Ghostex, the view shows a card asking to update it
   and the Board still works.
 - On the phone, **Beads** sits beside **Changes** in a session's long-press
-  menu, the chat box's ⋯ menu (under **More**) and the terminal's ⋯ menu, while the computer has Beads turned on. It shows the same tree with the filters
+  menu and the terminal's ⋯ menu, and under **More** in the chat box's ⋯ menu, while the computer has Beads turned on. It shows the same tree with the filters
   (scroll them sideways), search, **Show done** (finished epics and their
   beads) and the sync pill (tap it for Pull and Push). Tap a bead to open it full screen: close, defer, claim, answer a
   decision, change its priority, labels and links, and comment. Its **Send to
@@ -9885,7 +9885,7 @@ voice agent's xAI and OpenAI key fields, where the key is then read from
 read. "Check a 1Password reference", under the 1Password accounts, tries a reference and says only
 whether it worked.
 
-Choose ••• > Attach a file or folder > Secret or type /secret in an empty chat box and select Secret.
+Choose ••• > Attach a file or folder (on the phone, **Attach**) > Secret or type /secret in an empty chat box and select Secret.
 Enter a public name and a private value. Choose Save privately. The attachment appears
 above your draft and below your sent message. The agent gets the name and
 file path. Pasting a recognized key fills an open request or offers a new
