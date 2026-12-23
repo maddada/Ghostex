@@ -470,7 +470,10 @@ fn fan_out(shared: &Shared, events: VecDeque<AlertEvent>, start: Option<AgentSta
             let expires_at = start.occurred_at_ms.min(now) + SILENT_TTL_MS;
             data.registrations
                 .iter()
-                .filter(|_| expires_at > now)
+                .filter(|registration| {
+                    // The start message only wakes an iPhone's background task; Android has none.
+                    expires_at > now && !data.channels.contains_key(&registration.machine_id)
+                })
                 .map(|registration| SilentJob {
                     session_id: start.session_id.clone(),
                     machine_id: registration.machine_id.clone(),
@@ -529,12 +532,14 @@ fn take_due_silent(shared: &Shared) -> Option<SilentJob> {
 
 /// The phone's current token when the job still applies to it, after charging its budget.
 enum Admission {
-    /// The phone's token, its "Show session names" switch, and the sound this one plays, if any.
+    /// The phone's token, its "Show session names" switch, the sound this one plays, if any, and
+    /// the Android channel it goes to.
     Send {
         token: String,
         session_names: bool,
         hide_project_names: bool,
         sound: Option<String>,
+        channel: Option<String>,
     },
     Later(i64),
     Drop,
@@ -588,20 +593,26 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
                 .map_or(DEFAULT_SOUND, |sounds| sounds.for_kind(effective_kind))
                 .to_string()
         });
+        let channel = data
+            .channels
+            .get(&job.machine_id)
+            .map(|channels| channels.for_push(effective_kind, plays).to_string());
         Some(Admission::Send {
             token,
             session_names,
             hide_project_names,
             sound,
+            channel,
         })
     });
-    let (token, session_names, hide_project_names, sound) = match admission {
+    let (token, session_names, hide_project_names, sound, channel) = match admission {
         Admission::Send {
             token,
             session_names,
             hide_project_names,
             sound,
-        } => (token, session_names, hide_project_names, sound),
+            channel,
+        } => (token, session_names, hide_project_names, sound, channel),
         Admission::Later(at) => {
             job.not_before = at;
             requeue(shared, |queue| queue.jobs.push(job));
@@ -625,6 +636,7 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
         hide_project_names,
         crate::session_chat_notice::screenshot_mode_on(),
         sound.as_deref(),
+        channel.as_deref(),
         effective_kind,
         ttl_secs,
     ) else {
@@ -713,6 +725,7 @@ fn send_silent(shared: &Shared, mut job: SilentJob, next_receipt_due: &mut Optio
             session_names: false,
             hide_project_names: false,
             sound: None,
+            channel: None,
         })
     });
     let Admission::Send { token, .. } = admission else {
