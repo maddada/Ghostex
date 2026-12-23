@@ -106,6 +106,12 @@ pub(super) struct OpenMoreMenu {
 }
 
 impl GpuiVisualPageModalWindow {
+    /// Whether the menu offers Ask for changes: gxserver says the page can take one, or the page's
+    /// bar shows it and the window's row has no room for it.
+    fn offers_ask_for_changes(&self) -> bool {
+        self.can_ask_for_changes || self.send_bar.ask_folded()
+    }
+
     /// Whether the menu offers Snooze: the page still waits for answers and gxserver named the
     /// session that published it.
     fn can_snooze(&self) -> bool {
@@ -152,7 +158,7 @@ impl GpuiVisualPageModalWindow {
             self.can_snooze(),
             self.star_state(),
             self.reference_rows(),
-            self.can_ask_for_changes,
+            self.offers_ask_for_changes(),
             self.send_bar.skip_all_folded(),
             self.can_withdraw,
             self.page_theme,
@@ -240,7 +246,7 @@ impl GpuiVisualPageModalWindow {
         let snooze = self.can_snooze();
         let star = self.star_state();
         let reference = self.reference_rows();
-        let ask_for_changes = self.can_ask_for_changes;
+        let ask_for_changes = self.offers_ask_for_changes();
         let skip_all = self.send_bar.skip_all_folded();
         let withdraw = self.can_withdraw;
         let theme = self.page_theme;
@@ -410,6 +416,8 @@ impl GpuiVisualPageModalWindow {
             MoreAction::AskForChanges => {
                 if let Some(surface) = &self.surface {
                     surface.update(cx, |surface, _| {
+                        // The box is typed in at once.
+                        surface.focus();
                         surface.execute_app_owned_script(
                             "window.__ghostexKit&&window.__ghostexKit.openChangeBox&&window.__ghostexKit.openChangeBox();",
                         )

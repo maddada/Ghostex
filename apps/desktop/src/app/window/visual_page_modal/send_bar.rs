@@ -110,13 +110,20 @@ impl SendBar {
         }
     }
 
+    /// Whether the ⋯ menu has to offer Ask for changes, which the row has no room for.
+    pub(super) fn ask_folded(&self) -> bool {
+        self.fold >= 2 && self.can_press("ask")
+    }
+
     /// Whether the ⋯ menu has to offer Skip all, which the row has no room for.
     pub(super) fn skip_all_folded(&self) -> bool {
-        self.fold >= 3
-            && self
-                .items
-                .iter()
-                .any(|item| item.id == "skip" && !item.disabled)
+        self.fold >= 3 && self.can_press("skip")
+    }
+
+    fn can_press(&self, id: &str) -> bool {
+        self.items
+            .iter()
+            .any(|item| item.id == id && !item.disabled)
     }
 }
 
@@ -343,7 +350,7 @@ impl GpuiVisualPageModalWindow {
         });
         let ring = gpui::rgba(muted);
         let ringed = |button: gpui::Stateful<gpui::Div>| {
-            button.when(item.focused, |button| button.shadow(focus_ring(ring)))
+            button.when(item.focused, |button| button.child(focus_ring(ring)))
         };
         if item.kind == ItemKind::Info {
             return ringed(button.w(px(INFO_WIDTH)).mr(px(GAP)).rounded_full())
@@ -381,15 +388,15 @@ impl GpuiVisualPageModalWindow {
     }
 }
 
-/// The ring the Tab key draws round a control in the window's row.
-pub(super) fn focus_ring(ink: gpui::Rgba) -> Vec<gpui::BoxShadow> {
-    vec![gpui::BoxShadow {
-        color: ink.into(),
-        offset: gpui::point(px(0.0), px(0.0)),
-        blur_radius: px(0.0),
-        spread_radius: px(2.0),
-        inset: false,
-    }]
+/// The ring the Tab key draws round a control in the window's row. An outline of its own, since a
+/// shadow would show through the controls' see-through fills.
+pub(super) fn focus_ring(ink: gpui::Rgba) -> gpui::Div {
+    div()
+        .absolute()
+        .inset(px(-2.0))
+        .rounded_full()
+        .border_2()
+        .border_color(ink)
 }
 
 /// The page's key caps ("⌘ Enter", "Ctrl Enter") as the app's tooltip writes them.

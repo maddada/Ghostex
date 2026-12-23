@@ -1141,7 +1141,7 @@ impl GpuiVisualPageModalWindow {
         let ringed = |name: &str, button: gpui::Stateful<gpui::Div>| {
             let ring = gpui::rgba(if light { 0x71717bff } else { 0x8b919aff });
             button.when(focused == name, |button| {
-                button.shadow(send_bar::focus_ring(ring))
+                button.child(send_bar::focus_ring(ring))
             })
         };
         let status = div().flex().items_center().h_full().pl(px(12.0)).when(
