@@ -250,6 +250,19 @@ fn message_segments(
     if message["suppressed"].is_object() {
         // Status and inline rows are one-line cards; the rest fold their text away.
         let kind = message["suppressed"]["kind"].as_str().unwrap_or_default();
+        // An automatic compaction's row says what happened and why, so its words are found.
+        let compaction = &message["suppressed"]["compaction"];
+        if compaction.is_object() {
+            out.push(Segment {
+                text: str_of(&message["suppressed"], "label"),
+                label: Some(format!("compaction:{id}")),
+            });
+            out.push(Segment {
+                text: str_of(compaction, "note"),
+                label: Some(format!("compaction-note:{id}")),
+            });
+            return;
+        }
         if kind != "status" && kind != "inline" && folds.open(&format!("suppressed:{id}"), false) {
             out.push(markdown(body));
         }

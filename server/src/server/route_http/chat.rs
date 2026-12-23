@@ -209,6 +209,10 @@ pub(super) async fn route_chat_http(
             )
             .await
         }
+        crate::chat_compactions::SET_ENDPOINT => {
+            crate::chat_compactions::handle_set_http(&state, endpoint.path, request_id, &body_json)
+                .await
+        }
         "/api/agentModelPickerOpened" => {
             crate::agent_model_reads::handle_picker_opened_http(
                 &state,

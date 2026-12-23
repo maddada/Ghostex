@@ -60,6 +60,37 @@ fn saved_image_above_old_preview_limit_can_be_read() {
     assert_eq!(response.response.status(), StatusCode::OK);
 }
 
+/// The chat says "The file was moved or deleted" for this one refusal, so nothing else gives it.
+#[cfg(unix)]
+#[test]
+fn only_a_picture_that_is_not_there_is_refused_as_missing() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let read = |path: &std::path::Path| {
+        crate::session_chat_files::handle_read_session_chat_image_http(
+            "/api/readSessionChatImage".to_string(),
+            "missing-test".to_string(),
+            &json!({"params":{"path":path}}),
+            |_| None,
+        )
+        .response
+        .status()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    assert_eq!(read(&temp.path().join("gone.png")), StatusCode::NOT_FOUND);
+    let folder = temp.path().join("closed");
+    fs::create_dir(&folder).unwrap();
+    let path = folder.join("there.png");
+    fs::write(&path, b"\x89PNG\r\n\x1a\n").unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+    let may_look_anyway = fs::metadata(&path).is_ok();
+    let status = read(&path);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    // Root reads through any folder.
+    if !may_look_anyway {
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+}
+
 #[test]
 fn typed_operation_scope_rejection_details_match_private_typescript_shape() {
     let mut params = Map::new();

@@ -189,6 +189,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         ActionKind::SelectOption
         | ActionKind::RestartInMode
         | ActionKind::SetClaudeChrome
+        | ActionKind::SetAutomaticCompaction
         | ActionKind::SetDraftCoordinator
         | ActionKind::RestartWaitingNow
         | ActionKind::ModelMenuView

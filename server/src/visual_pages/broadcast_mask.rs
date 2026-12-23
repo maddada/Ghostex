@@ -43,11 +43,20 @@ fn mask_json_strings(value: &mut serde_json::Value, known: &[KnownValue]) {
     }
 }
 
-/// `html` with its shown text masked and the Broadcast mode marker in its head.
-pub(super) fn masked_page(html: String) -> String {
-    let known = known_values();
-    let masked = mask_html(&html, &known);
-    super::serve::in_head(masked, BROADCAST_SCRIPT)
+/// The stored page with its shown text masked.
+pub(super) fn masked_page(html: &str) -> String {
+    mask_html(html, &known_values())
+}
+
+/// The rendered page with the Broadcast mode marker in its head.
+///
+/// CDXC:ScreenshotMode 2026-12-23 WHY:
+/// The marker goes in last, once the page is rendered. In the stored page it stood between `<head>` and the built-in block, where `published_block` (builtin.rs) looks for that block, so a masked page kept the block it was published with: its policy tag refused the page's own pictures (`/visual/<id>/asset/…`, so the app and the phone showed none of them) and, in WebKit, its answers and drafts, and its script stayed as old as the page.
+pub(super) fn with_marker(page: Vec<u8>) -> Vec<u8> {
+    match String::from_utf8(page) {
+        Ok(html) => super::serve::in_head(html, BROADCAST_SCRIPT).into_bytes(),
+        Err(error) => error.into_bytes(),
+    }
 }
 
 /// This computer's home folder and user name, the private values gxserver knows without the app

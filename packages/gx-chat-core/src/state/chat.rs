@@ -102,6 +102,9 @@ pub struct CoreState {
     /// True once the host has supplied `offerCompactBeforeSending` via `ChatSettings` or the user
     /// picked "Don't ask again: Always", so a remote or stale `readSessionChat` cannot overwrite it.
     pub offer_compact_before_sending_from_host: bool,
+    /// The switches of the chat's automatic compactions and what was changed from a row
+    /// (`transcript/compaction.rs`).
+    pub compaction: crate::transcript::compaction::CompactionSwitches,
     /// The user's last pick on the compact-before-sending card (`compactBeforeSendingChoice`:
     /// `"compact-picked"` or `"send"`), app-wide; `None` has never picked, which runs Send now.
     pub compact_before_sending_choice: Option<String>,

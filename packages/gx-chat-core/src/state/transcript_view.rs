@@ -154,7 +154,9 @@ pub struct TranscriptViewState {
     /// Sections already walked, so reopening one is not several more round trips.
     pub deferred_cache: DeferredWorkCache,
     /// The `readSessionChatImage` reads in flight, by request id, with the path asked for.
-    pub image_requests: BTreeMap<u64, String>,
+    pub image_requests: BTreeMap<u64, crate::transcript::picture_reads::PictureRead>,
+    /// The pictures that could not be read and go again by themselves, by path.
+    pub picture_retries: BTreeMap<String, crate::transcript::picture_reads::PictureRetry>,
     /// A digest of each picture file's bytes the chat has read, by path: a picture an agent read
     /// that is the same picture as one the user showed at another path stays out of a closed
     /// fold's strip (`transcript/read_images.rs`). Bumped `picture_digests_revision` when a new
@@ -364,6 +366,7 @@ impl Default for TranscriptViewState {
             deferred_requests: BTreeMap::new(),
             deferred_cache: DeferredWorkCache::default(),
             image_requests: BTreeMap::new(),
+            picture_retries: BTreeMap::new(),
             picture_digests: Default::default(),
             picture_digests_revision: 0,
             page_thumbnail_requests: BTreeMap::new(),
