@@ -1,9 +1,13 @@
-//! The page window's top band and its round controls, in points. Plain constants with no `crate::*`,
+//! The page window's and the dock ask panel's top bands and their round controls, in points. Plain constants with no `crate::*`,
 //! so `native_modal_demo` can include this file for its `page-window-band` preview.
 
-/// The band over the page's top edge that holds the floating controls and moves the window
-/// (CDXC:SessionChat 2026-11-04 DECISION in visual_page_modal.rs).
+/// The dock ask panel's band over its content, which holds its floating controls.
 pub(crate) const TOP_BAND_HEIGHT: f32 = 36.0;
+/// The page window's band over the page's top edge, which holds the floating controls and, across
+/// from them, the page's send bar (visual_page_modal/send_bar.rs), and moves the window
+/// (CDXC:SessionChat 2026-11-04 DECISION in visual_page_modal.rs). The controls' inset above and
+/// below them.
+pub(crate) const PAGE_BAND_HEIGHT: f32 = 42.0;
 /// The floating controls' diameter, and how far they sit from the window's top edge and from its
 /// side edge, the same both ways.
 ///
