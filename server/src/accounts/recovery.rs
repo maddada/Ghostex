@@ -965,7 +965,8 @@ pub(crate) fn plan_session(
         return Ok(None);
     }
     if recovery["status"].as_str() == Some("waiting")
-        && crate::session_chat_notice_progress::has_cleared_error(state, pid, sid)
+        && (crate::session_chat_notice_progress::has_cleared_error(state, pid, sid)
+            || super::limit_hold::answered_since(&session))
         && crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
             .is_none()
     {

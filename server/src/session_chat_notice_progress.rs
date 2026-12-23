@@ -240,11 +240,11 @@ fn lift_switch_suppression_after(
 }
 
 /// BLOCKING (a bounded transcript tail read, kept while the file is unchanged). When the agent last
-/// wrote something of its own, an error record of its CLI's not counted; `None` when its
-/// conversation cannot be read or holds nothing of the agent's.
-pub(crate) fn last_answer_at(session: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
-    static MEMO: std::sync::LazyLock<crate::file_memo::FileMemo<Option<i64>>> =
-        std::sync::LazyLock::new(crate::file_memo::FileMemo::new);
+/// answered and when it last recorded a usage limit, in milliseconds.
+fn answer_and_limit(session: &Value) -> Option<(Option<i64>, Option<i64>)> {
+    static MEMO: std::sync::LazyLock<
+        crate::file_memo::FileMemo<Option<(Option<i64>, Option<i64>)>>,
+    > = std::sync::LazyLock::new(crate::file_memo::FileMemo::new);
     let agent = crate::session_chat_follower::session_chat_agent_for_session(session);
     let path = crate::session_chat::resolve_session_chat_transcript_path(
         crate::session_chat::resolve_session_chat_transcript_agent(agent.as_deref())?,
@@ -257,9 +257,27 @@ pub(crate) fn last_answer_at(session: &Value) -> Option<chrono::DateTime<chrono:
     )?;
     MEMO.get_or_read(&path, || {
         let text = crate::session_chat_options::transcript_tail_text(&path).ok()?;
-        scan_transcript(&text, None).response_at
+        let scan = scan_transcript(&text, None);
+        Some((scan.response_at, scan.usage_limit_error_at))
     })
-    .and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
+}
+
+/// BLOCKING, as `answer_and_limit`. When the agent last wrote something of its own, an error record
+/// of its CLI's not counted; `None` when its conversation cannot be read or holds nothing of the
+/// agent's.
+pub(crate) fn last_answer_at(session: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    answer_and_limit(session)?
+        .0
+        .and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
+}
+
+/// BLOCKING, as `answer_and_limit`. When the agent recorded the usage limit its conversation ends
+/// on; `None` once it answered after it.
+pub(crate) fn open_usage_limit_at(session: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    let (answered, limit) = answer_and_limit(session)?;
+    limit
+        .filter(|at| answered.is_none_or(|answered| *at >= answered))
+        .and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
 }
 
 /// What one transcript tail says about a notice: when the agent last answered, and when it last recorded this error, a usage limit, a disabled account or a sign-in error.

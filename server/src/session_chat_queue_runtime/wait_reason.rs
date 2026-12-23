@@ -9,6 +9,8 @@
 
 use chrono::{DateTime, Utc};
 
+use crate::accounts::limit_hold::RowWaitsFor;
+
 /// A row's reason shows once it has waited this long: shorter waits are a normal turn ending.
 pub(super) const WAIT_REASON_SHOWN_AFTER_MS: i64 = 60_000;
 
@@ -65,6 +67,8 @@ pub(super) enum WaitReason {
     Closed,
     ModelChange,
     AccountRecovery,
+    /// The chat stands at its usage limit (accounts/limit_hold.rs).
+    AtLimit(RowWaitsFor),
     MissingLogin,
     StartFailed,
     /// The agent exited again and Ghostex may not restart it on its own yet: its card offers
@@ -97,6 +101,18 @@ impl WaitReason {
             Self::Closed => "Waiting for the session to be opened again.",
             Self::ModelChange => "Sends once the model change is done.",
             Self::AccountRecovery => "Waiting for the agent's account to be ready again.",
+            Self::AtLimit(RowWaitsFor::Account) => {
+                "Waiting for an account. This sends once the chat can go on."
+            }
+            Self::AtLimit(RowWaitsFor::Stopped) => {
+                "You stopped this chat at its usage limit. This sends once you write to it again."
+            }
+            Self::AtLimit(RowWaitsFor::Retry) => {
+                "Changing the account didn't work. This sends once you retry it or write to the chat again."
+            }
+            Self::AtLimit(RowWaitsFor::Continue) => {
+                "Sends after you press Continue on the usage limit card."
+            }
             // The mockup's words for a message held behind the chat's sign-in card
             // (session_chat_agent_sign_in.rs).
             Self::MissingLogin => "Sends once you're signed in.",
@@ -138,6 +154,10 @@ impl WaitReason {
             Self::Closed => "Closed",
             Self::ModelChange => "Changing model",
             Self::AccountRecovery => "Account not ready",
+            Self::AtLimit(RowWaitsFor::Account) => "Waiting for an account",
+            Self::AtLimit(RowWaitsFor::Stopped) => "Stopped",
+            Self::AtLimit(RowWaitsFor::Continue) => "Waiting for Continue",
+            Self::AtLimit(RowWaitsFor::Retry) => "Waiting for Retry",
             Self::MissingLogin => "Not signed in",
             Self::StartFailed => "Didn't start",
             Self::AgentExited => "Agent exited",
@@ -163,6 +183,7 @@ impl WaitReason {
             Self::Closed => "closed",
             Self::ModelChange => "modelChange",
             Self::AccountRecovery => "accountRecovery",
+            Self::AtLimit(_) => "atLimit",
             Self::MissingLogin => "missingLogin",
             Self::StartFailed => "startFailed",
             Self::AgentExited => "agentExited",
@@ -189,10 +210,17 @@ impl WaitReason {
             self,
             Self::MissingLogin
                 | Self::AccountRecovery
+                | Self::AtLimit(_)
                 | Self::AgentUpdating
                 | Self::AgentExited
                 | Self::TerminalDraft
         )
+    }
+
+    /// The user may send it anyway: a limit can be misread, and its account may have room again
+    /// (accounts/limit_hold.rs).
+    pub(super) fn offers_send_now(&self) -> bool {
+        matches!(self, Self::AtLimit(_))
     }
 
     /// Part of the input-box ladder, whose clock must survive the send path's retry spacing.

@@ -78,6 +78,10 @@ pub struct SessionChatQueuedPrompt {
     /// Optional on the wire: a client from before it shows the sentence alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_label: Option<String>,
+    /// The message waits for an account and can go in anyway (accounts/limit_hold.rs): its card in
+    /// the chat offers Send now. Written only then; a client from before it shows no button.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub send_now: bool,
     pub created_at: String,
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,6 +100,7 @@ pub struct SessionChatQueuedPrompt {
 pub(crate) struct QueueWait {
     pub text: String,
     pub label: String,
+    pub send_now: bool,
 }
 
 /// The waiting reasons the scheduler shows, by prompt id. In memory only: a reason is a reading
@@ -627,6 +632,7 @@ pub fn handle_session_chat_queue_endpoint(
                     error_message: None,
                     wait_reason: None,
                     wait_label: None,
+                    send_now: false,
                     created_at: now_iso(),
                     updated_at: now_iso(),
                     version: None,
@@ -1514,12 +1520,15 @@ fn read_snapshot(
                     Some(QueueWait {
                         text: PAUSED_WAIT_REASON.to_string(),
                         label: PAUSED_WAIT_LABEL.to_string(),
+                        send_now: false,
                     })
                 } else {
                     queue_wait_reason(&id)
                 };
+                let send_now = wait.as_ref().is_some_and(|wait| wait.send_now);
                 let (wait_reason, wait_label) = wait.map(|wait| (wait.text, wait.label)).unzip();
                 Ok(SessionChatQueuedPrompt {
+                    send_now,
                     wait_reason,
                     wait_label,
                     id,
@@ -1676,6 +1685,7 @@ fn append_prompt(
             error_message: None,
             wait_reason: None,
             wait_label: None,
+            send_now: false,
             created_at: now_iso(),
             updated_at: now_iso(),
             version: Some(next_version),
@@ -2577,10 +2587,11 @@ fn read_prompt(
         |row| {
             let id: String = row.get(0)?;
             let version: i64 = row.get(8)?;
-            let (wait_reason, wait_label) = queue_wait_reason(&id)
-                .map(|wait| (wait.text, wait.label))
-                .unzip();
+            let wait = queue_wait_reason(&id);
+            let send_now = wait.as_ref().is_some_and(|wait| wait.send_now);
+            let (wait_reason, wait_label) = wait.map(|wait| (wait.text, wait.label)).unzip();
             Ok(SessionChatQueuedPrompt {
+                send_now,
                 wait_reason,
                 wait_label,
                 id,

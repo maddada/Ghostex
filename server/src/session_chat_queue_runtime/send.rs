@@ -1430,6 +1430,9 @@ async fn send_session_chat_message_locked(
                 &target,
                 "session-chat-interrupt-and-send",
             );
+            // Stopping the turn was only the way in: the message sets the chat going, so what waits
+            // behind it at a usage limit is not stopped (accounts/limit_hold.rs).
+            let _ = crate::accounts::recovery::user_action(state, project_id, session_id, false);
         }
         // The terminal path below checks this on its fresh screen reading; here the check runs as the
         // message is handed over, so Stop always wins (CDXC:AgentProviders 2026-12-23 in
@@ -1925,6 +1928,8 @@ async fn send_session_chat_message_locked(
             &target,
             "session-chat-interrupt-and-send",
         );
+        // As above: the message sets the chat going again.
+        let _ = crate::accounts::recovery::user_action(state, project_id, session_id, false);
     }
     steps.insert(
         0,
