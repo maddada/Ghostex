@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- **Add to Session Context is now called Reference in Session,** in the Files view's right-click menu and in Files on the phone. It works as before: the file's text goes into the session's message box, or its terminal when it shows one, and nothing is sent until you send it.
-
 ## 14.1.0 - 2026-12-23
 
 **Ghostex 14.1.0 is out.** Add a computer once and it links up with all your others, write in a shorter chat box that stays put, and see your words while you dictate.

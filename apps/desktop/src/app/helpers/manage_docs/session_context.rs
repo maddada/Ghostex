@@ -43,7 +43,7 @@ pub(crate) fn manage_session_context_prompt(
     relative-path block. The CEF response strips this private prompt before
     dispatch; only the selected live agent terminal receives it.
     */
-    let unavailable = "Select a file to reference in a session.";
+    let unavailable = "Select a file to add to session context.";
     let (target, path, metadata) = manage_docs_action_item(context, path, unavailable)?;
     /*
     CDXC:Docs 2026-08-09:
@@ -56,17 +56,17 @@ pub(crate) fn manage_session_context_prompt(
         return Err(unavailable.to_string());
     }
     if metadata.len() > MANAGE_SESSION_CONTEXT_MAX_BYTES as u64 {
-        return Err("File is too large to reference in a session.".to_string());
+        return Err("File is too large to add to session context.".to_string());
     }
     let data = fs::read(&target).map_err(|_| unavailable.to_string())?;
     if data.len() > MANAGE_SESSION_CONTEXT_MAX_BYTES {
-        return Err("File is too large to reference in a session.".to_string());
+        return Err("File is too large to add to session context.".to_string());
     }
     if data.contains(&0) {
-        return Err("Only UTF-8 text files can be referenced in a session.".to_string());
+        return Err("Only UTF-8 text files can be added to session context.".to_string());
     }
     let text = String::from_utf8(data)
-        .map_err(|_| "Only UTF-8 text files can be referenced in a session.".to_string())?;
+        .map_err(|_| "Only UTF-8 text files can be added to session context.".to_string())?;
     let fence = manage_session_context_fence(&text);
     let language = manage_session_context_language(&relative_path);
     let fence_header = if language.is_empty() {

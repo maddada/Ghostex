@@ -437,11 +437,11 @@ impl GhostexGpuiApp {
 
     /// Adds `prompt` to the session's input: after the chat box's draft when the session is shown
     /// as a chat, else pasted into its terminal. With `reveal` the app switches to the Agents view
-    /// and focuses the pane first (Reference in Session); without it the text lands while the
+    /// and focuses the pane first (Add to Session Context); without it the text lands while the
     /// current view stays put.
     ///
     /// CDXC:Docs 2026-10-25 DECISION:
-    /// User (Q574): Files' Reference in Session adds its text to the chat box when the target session is shown as a chat, through the same append path as review comments (after the draft, never replacing it); a session in terminal view keeps getting it pasted into the terminal. Before this the text went into the hidden terminal behind the chat.
+    /// User (Q574): Files' Add to Session Context adds its text to the chat box when the target session is shown as a chat, through the same append path as review comments (after the draft, never replacing it); a session in terminal view keeps getting it pasted into the terminal. Before this the text went into the hidden terminal behind the chat.
     pub(crate) fn insert_manage_file_context_into_agents_session(
         &mut self,
         shell_session_id: TerminalSessionId,
@@ -779,7 +779,7 @@ fn dropped_path_terminal_word(path: &std::path::Path) -> Option<String> {
     Some(out)
 }
 
-/// Where text added to a session (Reference in Session) goes.
+/// Where text added to a session (Add to Session Context) goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SessionContextDestination {
     /// After the chat box's draft (`append_to_session_chat_composer`).

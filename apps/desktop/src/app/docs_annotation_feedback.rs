@@ -3,7 +3,7 @@
 //!
 //! CDXC:Docs 2026-09-15 DECISION:
 //! User: "just send for the chat that's currently last active in the currently active project basically so the user can change that agent session by just clicking in the sidebar", "add the annotations either to the chat or the agent cli depending on what's currently active in that agent session", and "if we're not sure anyways we can just show a toast that we copied the annotations to the clipboard" with the copy sound, both for agents whose input box cannot be detected and when detection says the box is not available.
-//! The text is added to the composer or pasted into the terminal without pressing Enter, the same way Reference in Session works, so the user can read it and add to it before sending.
+//! The text is added to the composer or pasted into the terminal without pressing Enter, the same way Add to Session Context works, so the user can read it and add to it before sending.
 //! User: sending must not switch the app to the Agents view ("why does submitting switch to the agents view forcefully? Please disable that behavior"); Docs is a side pane, so the notes land in the session's chat or terminal while Docs stays on screen, and only the target tab is selected in its pane.
 //! SEE-ALSO: apps/desktop/src/app/native_docs/annotations/feedback.rs (the text), server/src/session_chat_composer.rs (`read_session_terminal_tail`, the input-box verdict).
 
