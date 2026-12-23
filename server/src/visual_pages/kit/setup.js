@@ -118,6 +118,7 @@ function setup(root){
     syncChangeDrawer();
     if(window.ghostex&&ghostex.__refresh)ghostex.__refresh();
     changeDrawer.hidden=false;
+    if(!row&&changeDrawer.scrollIntoView)changeDrawer.scrollIntoView({block:"nearest"});
     changeInput.focus({preventScroll:true});
     return true;
   }
@@ -185,7 +186,7 @@ function setup(root){
   var canShowAskChanges=!seen&&!(window.ghostex&&(ghostex.exported||ghostex.shared))&&!window.__gxReadOnly;
   button.type="button";if(seen){var archiveText=root.getAttribute("submit")||"Seen";button.classList.add("gx-send-seen");button.setAttribute("data-gx-mode","archive");button.setAttribute("aria-label",archiveText);archiveState=el("span","gx-btn-state gx-btn-archive");archiveState.insertAdjacentHTML("afterbegin",'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>');archiveLabel=el("span",null,archiveText);archiveState.append(archiveLabel);sendState=el("span","gx-btn-state gx-btn-send");sendLabel=el("span",null,"Send to agent");sendState.append(sendLabel);sendState.setAttribute("aria-hidden","true");button.append(archiveState,sendState);status.append(info);bar.append(status,button);}else{button.append(label);bar.append(sendCount,status,info);if(canShowAskChanges)bar.append(askChanges);bar.append(skipAll,button);}if(notesCard)root.append(notesCard);
   /* The seen footer stays at the page's end, in place; a question page's bar goes to its row (kit/send_bar.js). */
-  var row=null;if(seen)root.append(bar);else{barText(label,"Submit");panels.append(changeDrawer,skipConfirm);row=sendBar(root,bar,button,label,sendCount,status,info,panels);root.__gxRow=row;}
+  var row=null;if(seen)root.append(changeDrawer,bar);else{barText(label,"Submit");panels.append(changeDrawer,skipConfirm);row=sendBar(root,bar,button,label,sendCount,status,info,panels);root.__gxRow=row;}
   /* `long` is what the bar says instead of the count, `short` its few words for a tight row, `full` the whole sentence, shown under the row. */
   function say(long,short,full,error){if(row){row.say(long,short,full,error);return;}if(!long&&!full)return;status.classList.toggle("gx-error",!!error);status.textContent=full||long;}
   skipAll.addEventListener("click",function(){

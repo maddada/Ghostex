@@ -242,6 +242,11 @@ impl GpuiVisualPageModalWindow {
         self.send_bar.fold = fold;
         if self.send_bar.told_fold != Some(fold) {
             self.send_bar.told_fold = Some(fold);
+            // An open menu's rows depend on the fold too.
+            if self.more_menu.is_some() {
+                let view = cx.entity();
+                cx.defer(move |cx| view.update(cx, |this, cx| this.refresh_more_menu(cx)));
+            }
             if let Some(surface) = self.surface.clone() {
                 cx.defer(move |cx| {
                     surface.update(cx, |surface, _| {

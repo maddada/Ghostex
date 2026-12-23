@@ -601,6 +601,8 @@ html[data-gx-bar=window][data-gx-scrolled] .gx-bar-line{display:block;position:f
 .gx-bar-panels>*{pointer-events:auto;box-sizing:border-box;width:100%;border:1px solid var(--gx-line-strong);border-radius:14px;background:color-mix(in srgb,var(--gx-fg) 5%,var(--gx-bg));box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:none;backdrop-filter:none;color:var(--gx-text)}
 .gx-bar-panels>.gx-skip-confirm{background:color-mix(in srgb,var(--gx-warn) 14%,var(--gx-bg))}
 .gx-bar-panels>[hidden]{display:none}
+/* However tall the reader drags the box, it shrinks to keep Send to agent in the window. */
+.gx-bar-panels>.gx-change-drawer{max-height:calc(100vh - 62px - var(--gx-bar-bottom,0px) - var(--gx-keyboard,0px))}
 html[data-gx-controls=right] .gx-bar-panels{left:8px;right:auto;align-items:flex-start}
 html[data-gx-bar=top] .gx-bar-panels{top:46px}
 html[data-gx-bar=bottom] .gx-bar-panels{top:auto;left:0;right:0;bottom:calc(var(--gx-bar-bottom,57px) + 8px);width:min(720px,calc(100% - 28px));margin:0 auto;align-items:flex-end}
