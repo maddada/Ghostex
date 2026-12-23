@@ -358,6 +358,9 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
         return Vec::new();
     }
     let now = now_ms();
+    // Before the returns below: a chat the user took back, or out of Autopilot, may sleep again now,
+    // also while this computer is offline.
+    drop_ended_nudges(&mut memory);
     let gate = network_gate(&mut memory, crate::network_status::offline_since());
     log_network(state, &gate, now);
     if matches!(gate, NetworkGate::Hold { .. }) {
@@ -444,7 +447,6 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
             continue;
         }
         if autopilot::user_has_it(&key.0, &key.1, now) {
-            pilot.nudge_due = false;
             continue;
         }
         // Its agent's API stopped answering although the computer is online: nothing sent to it
@@ -521,6 +523,20 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
         covered: covered.len(),
     };
     plans
+}
+
+/// Lets go of the sessions Autopilot no longer looks after, whatever it last saw in them.
+fn drop_ended_nudges(memory: &mut Memory) {
+    let mut dropped = false;
+    for (key, pilot) in memory.pilots.iter_mut() {
+        if pilot.nudge_due && !autopilot::heals_stuck(&key.0, &key.1) {
+            pilot.nudge_due = false;
+            dropped = true;
+        }
+    }
+    if dropped {
+        publish_nudges_due(memory);
+    }
 }
 
 /// Tells the automatic sleeps which sessions Autopilot is about to carry on.
@@ -1823,7 +1839,7 @@ mod nudge_due_tests {
     }
 
     /// One look at the chat, published as `tick` publishes it; whether Autopilot acts now.
-    fn look(state: &AppState, session: &Value) -> bool {
+    fn look(state: &AppState, session: &Value) -> (bool, Memory) {
         let key = (
             text_field(session, "projectId"),
             text_field(session, "sessionId"),
@@ -1847,7 +1863,7 @@ mod nudge_due_tests {
         let mut memory = Memory::default();
         memory.pilots.insert(key, pilot);
         publish_nudges_due(&memory);
-        plan.is_some()
+        (plan.is_some(), memory)
     }
 
     fn is_due(session: &Value) -> bool {
@@ -1865,7 +1881,8 @@ mod nudge_due_tests {
             temp.path().to_path_buf(),
         )));
         let waiting = idle_chat(&state, temp.path(), WAITS, 6);
-        assert!(!look(&state, &waiting));
+        let (acts, mut memory) = look(&state, &waiting);
+        assert!(!acts);
         assert!(is_due(&waiting));
         for trigger in [
             "automatic",
@@ -1887,13 +1904,16 @@ mod nudge_due_tests {
             let body = String::from_utf8_lossy(&body);
             assert!(body.contains("\"autopilotNudgeDue\""), "{trigger}: {body}");
         }
+        // Autopilot no longer covers the chat (it is off in tests): the hold ends without a new look.
+        drop_ended_nudges(&mut memory);
+        assert!(!is_due(&waiting));
         // Its round is over: Autopilot acts, and nothing holds the chat any more.
         let due = idle_chat(&state, temp.path(), WAITS, 11);
-        assert!(look(&state, &due));
+        assert!(look(&state, &due).0);
         assert!(!is_due(&due));
         // A chat that waits for nothing sleeps as before.
         let finished = idle_chat(&state, temp.path(), "The build passed.", 6);
-        assert!(!look(&state, &finished));
+        assert!(!look(&state, &finished).0);
         assert!(!is_due(&finished));
     }
 }
