@@ -463,6 +463,7 @@ fn notify_feed_and_phones(
                 worker: false,
                 open_session_id: None,
                 url: shape.url,
+                screen_target: None,
             });
             true
         }

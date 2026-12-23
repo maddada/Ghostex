@@ -1306,6 +1306,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:RemoteScreen 2026-12-22: big moves at up to 60 frames a second on a fast connection, else 30 (server/src/remote_screen/gate.rs `Quality`).
     ("remoteScreenQuality", J::Str("balanced")),
     ("remoteScreenFileTransfer", J::Bool(true)),
+    ("remoteScreenClipboard", J::Bool(false)),
+    ("remoteScreenMic", J::Bool(false)),
+    ("remoteScreenLockOnEnd", J::Bool(false)),
+    ("remoteScreenNotificationTarget", J::Str("windowOnly")),
     ("remoteScreenAgentAccess", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),
     ("commandsPanelSide", J::Str("bottom")),

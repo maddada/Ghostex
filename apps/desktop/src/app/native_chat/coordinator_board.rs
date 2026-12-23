@@ -631,9 +631,13 @@ pub(crate) struct CoordinatorBoardView {
     /// Read message was pressed on this Being built page, at this time: its panel opens once the
     /// core says the message is open (being_built_panel.rs), since on the web the core answers later.
     pub(super) being_built_asked: Option<(String, web_time::Instant)>,
-    /// Pending open of the first open ask's details panel after clicking a notification for this
-    /// session (dock_ask_modal.rs `request_open_first_ask_details`).
-    pub(super) pending_open_ask_details: Option<web_time::Instant>,
+    /// Pending open of an ask's details panel (the named one, else the first open one) after a
+    /// notification or an Inbox row for this session was clicked (dock_ask_modal.rs
+    /// `request_open_ask_details`).
+    pub(super) pending_open_ask_details: Option<(web_time::Instant, Option<String>)>,
+    /// This chat's Catch up starts as one stop of several once its Inbox has come in, with what
+    /// comes after it (native_inbox/tour.rs).
+    pub(crate) pending_catch_up_stop: Option<(web_time::Instant, Value)>,
     /// Whether the panel's last left press began on one of its controls that close it
     /// (dock_ask_modal.rs `closes_panel`): a drag that only ends on one selected text, and
     /// leaves the panel open.

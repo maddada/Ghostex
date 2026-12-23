@@ -28,6 +28,7 @@ pub(crate) mod model;
 pub(crate) mod native_beads;
 pub(crate) mod native_changes;
 pub(crate) mod native_chat;
+pub(crate) mod native_inbox;
 pub(crate) mod native_kanban;
 pub(crate) mod native_media_gen;
 pub(crate) mod native_sidebar;

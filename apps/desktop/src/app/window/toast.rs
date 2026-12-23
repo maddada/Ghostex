@@ -305,6 +305,9 @@ pub(crate) enum GpuiAppToastAction {
     RemoteScreenApproval {
         approval_id: String,
         decision: RemoteScreenDecision,
+        /// Host `sharingEpoch` active when this request card was presented, sent back on answer
+        /// so a late click after an off/on cycle cannot match a newer epoch.
+        sharing_epoch: Option<u64>,
     },
     /// "Trust <project>'s project file?": Not now or Trust this project, answered to the call
     /// waiting on it (app/project_file_trust.rs).

@@ -53,6 +53,11 @@ else
 fi
 
 if [[ "$CODE_SIGN_IDENTITY" == "-" ]]; then
+	# The deep pass gives GhostexScreen no entitlements, so the switch would be ignored without a word.
+	if [[ -n "${GHOSTEX_SCREEN_PROVISIONING_PROFILE:-}" ]]; then
+		echo "GHOSTEX_SCREEN_PROVISIONING_PROFILE needs a Developer ID signing identity, not ad hoc signing (see CDXC:RemoteScreen on prepare_screen_persistent_capture)." >&2
+		exit 1
+	fi
 	codesign --force --deep --pagesize 16384 --sign - "$SIGN_TARGET"
 	codesign --verify --deep --strict --verbose=2 "$SIGN_TARGET"
 	exit 0
@@ -64,7 +69,7 @@ echo "Identity: $CODE_SIGN_IDENTITY"
 
 FRAMEWORKS_PATH="$APP_PATH/Contents/Frameworks"
 CEF_ENTITLEMENTS="$(mktemp -t ghostex-gpui-cef-entitlements.XXXXXX.plist)"
-trap 'rm -f "$CEF_ENTITLEMENTS"' EXIT
+trap 'rm -f "$CEF_ENTITLEMENTS" "${SCREEN_PROFILE_DECODED:-}" "${SCREEN_ENTITLEMENTS:-}"' EXIT
 cat >"$CEF_ENTITLEMENTS" <<'EOF_ENTITLEMENTS'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -96,7 +101,12 @@ if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
 	repo_root="$(cd "$script_dir/../../.." && pwd)"
 	SIGNATURE_CACHE_DIR="${GHOSTEX_BUILD_CACHE_DIR:-$repo_root/build/${GHOSTEX_MACOS_ARCH:-$(uname -m)}/build-cache}/signatures"
 	mkdir -p "$SIGNATURE_CACHE_DIR"
-	SIGNATURE_RECIPE="$( { cat "${BASH_SOURCE[0]}"; printf '%s\0' "$CODE_SIGN_IDENTITY" "$CODE_SIGN_TIMESTAMP_FLAG"; } | shasum -a 256 | cut -d ' ' -f 1)"
+	# The profile's content, not its path, decides GhostexScreen's signature.
+	screen_profile_digest=""
+	if [[ -n "${GHOSTEX_SCREEN_PROVISIONING_PROFILE:-}" && -f "$GHOSTEX_SCREEN_PROVISIONING_PROFILE" ]]; then
+		screen_profile_digest="$(shasum -a 256 "$GHOSTEX_SCREEN_PROVISIONING_PROFILE" | cut -d ' ' -f 1)"
+	fi
+	SIGNATURE_RECIPE="$( { cat "${BASH_SOURCE[0]}"; printf '%s\0' "$CODE_SIGN_IDENTITY" "$CODE_SIGN_TIMESTAMP_FLAG" "$screen_profile_digest"; } | shasum -a 256 | cut -d ' ' -f 1)"
 fi
 
 signature_stamp_path() {
@@ -312,13 +322,81 @@ sign_gxserver_bundles() {
 	# GhostexTray.app, the tray icon's helper, and GhostexScreen.app, the remote screen helper, are signed the same way (CDXC:Tray and CDXC:RemoteScreen in package-macos-gxserver-bundles.sh).
 	for bundle in "$package_dir/GhostexSessions.app" "$package_dir/GhostexTray.app" "$package_dir/GhostexScreen.app" "$package_dir/GhostexServer.app"; do
 		[[ -d "$bundle" ]] || continue
+		local entitlement_args=() screen_key=0
+		if [[ "$(basename "$bundle")" == "GhostexScreen.app" && -n "${GHOSTEX_SCREEN_PROVISIONING_PROFILE:-}" ]]; then
+			prepare_screen_persistent_capture "$bundle"
+			entitlement_args=(--entitlements "$SCREEN_ENTITLEMENTS")
+			screen_key=1
+		fi
 		sign_code \
 			--force \
 			--options runtime \
+			${entitlement_args[@]+"${entitlement_args[@]}"} \
 			"$CODE_SIGN_TIMESTAMP_FLAG" \
 			--sign "$CODE_SIGN_IDENTITY" \
 			"$bundle"
+		if [[ "$screen_key" == 1 ]]; then
+			require_screen_profile_team "$bundle"
+		fi
 	done
+}
+
+# CDXC:RemoteScreen 2026-12-22 WHY: macOS 15 and later ask at the Mac about once a month whether
+# GhostexScreen may keep recording the screen, and nobody far away can answer ("Without it, macOS
+# can request screen recording approval again, which blocks access when no one is at the Mac",
+# Jump Desktop's permission page). Apple's Persistent Content Capture entitlement lists the helper
+# under Privacy & Security > Remote Desktop instead. It is restricted: Apple grants it to the
+# developer account on request, and a Developer ID build must carry a provisioning profile for
+# GhostexScreen's App ID that includes it, or the helper does not start. So the key is never in a
+# build until GHOSTEX_SCREEN_PROVISIONING_PROFILE names that profile; then the profile is embedded
+# and the helper is signed with the key plus the profile's own app and team identifiers.
+# SEE-ALSO: apps/screen-helper/GhostexScreen.persistent-content-capture.entitlements,
+# server/src/remote_screen/permissions.rs (what the helper reports), Apple's request form at
+# https://developer.apple.com/contact/request/persistent-content-capture/.
+SCREEN_ENTITLEMENTS=""
+SCREEN_PROFILE_DECODED=""
+SCREEN_PROFILE_TEAM=""
+prepare_screen_persistent_capture() {
+	local bundle="$1" profile="$GHOSTEX_SCREEN_PROVISIONING_PROFILE" bundle_id app_id team granted script_dir
+	if [[ ! -f "$profile" ]]; then
+		echo "GHOSTEX_SCREEN_PROVISIONING_PROFILE names no file: $profile" >&2
+		exit 1
+	fi
+	SCREEN_PROFILE_DECODED="$(mktemp -t ghostex-screen-profile.XXXXXX)"
+	/usr/bin/security cms -D -i "$profile" -o "$SCREEN_PROFILE_DECODED"
+	bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist")"
+	app_id="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$SCREEN_PROFILE_DECODED")"
+	team="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.team-identifier' "$SCREEN_PROFILE_DECODED")"
+	granted="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.persistent-content-capture' "$SCREEN_PROFILE_DECODED" 2>/dev/null || true)"
+	rm -f "$SCREEN_PROFILE_DECODED"
+	if [[ "$granted" != "true" ]]; then
+		echo "The profile in GHOSTEX_SCREEN_PROVISIONING_PROFILE does not grant Persistent Content Capture." >&2
+		exit 1
+	fi
+	if [[ "$app_id" != "$team.$bundle_id" ]]; then
+		echo "The profile is for $app_id, not $team.$bundle_id (GhostexScreen.app)." >&2
+		exit 1
+	fi
+	SCREEN_PROFILE_TEAM="$team"
+	script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+	SCREEN_ENTITLEMENTS="$(mktemp -t ghostex-screen-entitlements.XXXXXX)"
+	cp "$script_dir/../../screen-helper/GhostexScreen.persistent-content-capture.entitlements" "$SCREEN_ENTITLEMENTS"
+	/usr/libexec/PlistBuddy \
+		-c "Add :com.apple.application-identifier string $app_id" \
+		-c "Add :com.apple.developer.team-identifier string $team" \
+		"$SCREEN_ENTITLEMENTS"
+	cp "$profile" "$bundle/Contents/embedded.provisionprofile"
+}
+
+# A helper signed by another team than its profile's is killed at launch, like one without a
+# profile; fail the build instead of shipping it.
+require_screen_profile_team() {
+	local bundle="$1" signed_team
+	signed_team="$(codesign -dv "$bundle" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+	if [[ "$signed_team" != "$SCREEN_PROFILE_TEAM" ]]; then
+		echo "GhostexScreen.app is signed by team ${signed_team:-none}, but its profile is for team $SCREEN_PROFILE_TEAM: macOS would not start it." >&2
+		exit 1
+	fi
 }
 
 # The bundled Ctrl+G Monaco prompt-editor helper is a nested app bundle, so
@@ -340,6 +418,29 @@ if [[ -d "$GHOSTEX_EDITOR_APP" ]] && ! reuse_signature "$GHOSTEX_EDITOR_APP"; th
 		"$CODE_SIGN_TIMESTAMP_FLAG" \
 		--sign "$CODE_SIGN_IDENTITY" \
 		"$GHOSTEX_EDITOR_APP"
+fi
+
+# The bundled MIT CoreAudio AudioServerPlugIn virtual microphone driver is
+# installed into /Library/Audio/Plug-Ins/HAL/ on user request, so notarization
+# and coreaudiod require its Mach-O bundle binary and outer .driver bundle to be
+# Developer ID signed with hardened runtime and a secure timestamp (no special
+# entitlements needed).
+GHOSTEX_MICROPHONE_DRIVER="$APP_PATH/Contents/Resources/GhostexMicrophone.driver"
+if [[ -d "$GHOSTEX_MICROPHONE_DRIVER" ]] && ! reuse_signature "$GHOSTEX_MICROPHONE_DRIVER"; then
+	if [[ -x "$GHOSTEX_MICROPHONE_DRIVER/Contents/MacOS/GhostexMicrophone" ]]; then
+		sign_code \
+			--force \
+			--options runtime \
+			"$CODE_SIGN_TIMESTAMP_FLAG" \
+			--sign "$CODE_SIGN_IDENTITY" \
+			"$GHOSTEX_MICROPHONE_DRIVER/Contents/MacOS/GhostexMicrophone"
+	fi
+	sign_code \
+		--force \
+		--options runtime \
+		"$CODE_SIGN_TIMESTAMP_FLAG" \
+		--sign "$CODE_SIGN_IDENTITY" \
+		"$GHOSTEX_MICROPHONE_DRIVER"
 fi
 
 sign_nested_resource_code "$APP_PATH/Contents/Resources/Web"

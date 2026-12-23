@@ -40,8 +40,8 @@ Video:
   --preset                      x264 preset (default ultrafast), or screen:
                                 close to superfast's picture in about half the
                                 time on scrolled text
-  --encoder                     auto (default): the graphics card where it can
-                                (Linux with an NVIDIA card), else x264;
+  --encoder                     auto (default): the graphics chip where it can
+                                (a Mac, Linux with an NVIDIA card), else x264;
                                 hardware: the same, on Windows too;
                                 software: always x264
   --encoder-threads             x264 sliced threads (default min(8, cores/4))
@@ -89,7 +89,8 @@ Desktop (the X11 display in $DISPLAY):
 const DESKTOP: &str = "
 Desktop (this Mac's screen):
   --display                     display to stream: an index (0 is the main
-                                display) or a display ID
+                                display) or a display ID; id:<ID> is
+                                always an ID
   --capture-scale               streamed pixels per point (default: native,
                                 within the budget)
   --max-capture-pixels          pixel budget for the automatic scale

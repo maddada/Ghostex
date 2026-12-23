@@ -188,6 +188,7 @@ pub(crate) fn announce_pool_blocked(
         worker: false,
         open_session_id: None,
         url: Some("ghostex://accounts".to_string()),
+        screen_target: None,
     });
 }
 
@@ -213,6 +214,7 @@ pub(crate) fn announce_usage_low(
         worker: false,
         open_session_id: None,
         url: None,
+        screen_target: None,
     });
 }
 
@@ -281,11 +283,14 @@ fn enqueue_row_alert(
         })
         .unwrap_or_else(|| "Agent".to_string());
     let session_title = crate::coordinators::session_title_of(session);
+    let notification_id = text("id");
+    let screen_target =
+        crate::notification_feed::screen_target::push_target_for_notification(notification_id);
     state.push.enqueue_alert(AlertEvent {
         kind,
         project_id: text("projectId").to_string(),
         session_id: text("sessionId").to_string(),
-        notification_id: text("id").to_string(),
+        notification_id: notification_id.to_string(),
         agent_name,
         project_name: text("subtitle").to_string(),
         session_title,
@@ -293,6 +298,7 @@ fn enqueue_row_alert(
         worker: route.worker,
         open_session_id: route.open_session_id,
         url: None,
+        screen_target,
     });
 }
 

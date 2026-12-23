@@ -270,6 +270,7 @@ pub(crate) async fn rpc_envelope_with_timeout(
                 | "/api/readSidebarHud"
                 | "/api/readWorkspaces"
                 | "/api/remoteAccessStatus"
+                | "/api/remoteScreenMicStatus"
                 | "/api/remoteScreenStatus"
                 | "/api/tailcatStatus" => "The request timed out. Try again.",
                 _ => {

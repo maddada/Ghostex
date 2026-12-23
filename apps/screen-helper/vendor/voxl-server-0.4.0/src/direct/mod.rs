@@ -10,13 +10,13 @@
 //! picture alone (and the viewer's acks for it) moves to a WebRTC data channel, the only UDP a web
 //! page can open: packets carry spares that rebuild lost ones (`repair.rs`), what is still missing
 //! is asked for again, and the speed follows delay and heavy loss instead of every single loss
-//! (`RateCtl`). Input, sound and everything else stay on the WebSocket, which is also how the two
+//! (`ClientLinkCtl`). Input, sound and everything else stay on the WebSocket, which is also how the two
 //! sides find each other, so only a viewer that is already let in can open this. The picture goes
 //! back to the WebSocket when the route can't be opened or goes quiet.
 //!
 //! SEE-ALSO: web/src/direct.ts (the viewer's packets), web/src/client/direct.ts (its connection),
-//! ../../sctp-proto-0.10.9 (the data channel, patched), server/src/remote_screen/helper.rs (the
-//! options gxserver passes).
+//! ../../sctp-proto-0.10.9 (the data channel, patched), server/src/remote_screen/helper/launch.rs
+//! (the options gxserver passes).
 
 mod repair;
 
@@ -196,10 +196,8 @@ pub fn stop(client: &Client) {
 /// late, or lost, and must neither be waited for nor slow the new one down.
 fn change_ways(hub: &Hub, client: &Client) {
     client.started.store(false, Ordering::Relaxed);
-    client.inflight.lock().clear();
     client.needs_keyframe.store(true, Ordering::Relaxed);
     client.new_path();
-    hub.new_path.store(true, Ordering::Relaxed);
     hub.wake();
 }
 
@@ -423,13 +421,17 @@ fn on_text(
     queue: &mut VecDeque<Bytes>,
     loss: &mut f32,
 ) {
+    if client.heard() {
+        hub.wake();
+    }
     let (cmd, rest) = text.split_once(',').unwrap_or((text, ""));
     let mut numbers = rest.split(',').map_while(|n| n.parse::<u32>().ok());
     match cmd {
-        // a,<frame>,<ms its picture waited for repairs>
+        // a,<frame>,<ms its decoder took>,<ms it waited for repairs>, as on the WebSocket.
         "a" => {
             if let Some(id) = numbers.next() {
-                client.on_ack(id, numbers.next().unwrap_or(0));
+                let decode_ms = numbers.next().map(f64::from);
+                client.on_ack(id, decode_ms, numbers.next().unwrap_or(0).into());
                 hub.wake();
             }
         }

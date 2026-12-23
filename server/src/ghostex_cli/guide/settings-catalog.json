@@ -16459,6 +16459,41 @@
       "agentWritable": false
     },
     {
+      "key": "remoteScreenMic",
+      "title": "Phone microphone",
+      "subtitle": "Let a viewer talk into this computer. Apps here hear it as Ghostex Microphone.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenMicDriver",
+      "title": "Ghostex Microphone",
+      "subtitle": "The microphone your apps pick to hear your phone. Install or remove it on a Mac, set up VB-CABLE on Windows; Linux needs nothing.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenClipboard",
+      "title": "Clipboard on phones",
+      "subtitle": "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your other computers always can.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
       "key": "remoteScreenFileTransfer",
       "title": "File transfers",
       "subtitle": "Allow viewers to send and download files while connected.",
@@ -16474,6 +16509,41 @@
       "key": "remoteScreenAgentAccess",
       "title": "Allow agents to use this screen",
       "subtitle": "Off by default. Lets agents take screenshots and click when you ask.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenNotificationTarget",
+      "title": "Opened from a notification",
+      "subtitle": "What your phone shows when you tap a to-do about one window: only that window, or the whole screen zoomed to it.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "enum",
+      "default": "windowOnly",
+      "options": [
+        {
+          "label": "That window",
+          "value": "windowOnly"
+        },
+        {
+          "label": "Whole screen",
+          "value": "fullDisplayZoom"
+        }
+      ],
+      "agentWritable": false,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "remoteScreenLockOnEnd",
+      "title": "Lock this computer when sharing ends",
+      "subtitle": "Locks the screen when the last viewer leaves.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",

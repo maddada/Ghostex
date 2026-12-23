@@ -1,6 +1,7 @@
 // Presenting decoded frames and fitting the desktop to the window.
 import type { Stripe, StripeFrame } from '../protocol';
 import type { App } from './app';
+import type { HostFrame } from './frame';
 
 interface StripeOut {
 	video: HTMLVideoElement;
@@ -42,9 +43,11 @@ export function createVideo(
 	app: App,
 	canvas: HTMLCanvasElement,
 	useVideo: boolean,
-	onLayout: () => void,
+	onLayout: (focusZoomed: boolean) => void,
 	/** Never larger than one desktop pixel per screen pixel (zoom.ts, actual size). */
-	actual: () => boolean
+	actual: () => boolean,
+	frame?: HostFrame,
+	focusPoint?: () => { x: number; y: number }
 ) {
 	let outs: StripeOut[] = [];
 	let stripes: Stripe[] = [[0, 1]];
@@ -88,8 +91,17 @@ export function createVideo(
 	function layout() {
 		const { w: dw, h: dh } = app.desk;
 		if (!dw) return;
-		const vw = window.innerWidth,
-			vh = window.innerHeight + app.inset;
+		if (
+			frame &&
+			focusPoint &&
+			frame.applyFocusZoom(dw, dh, focusPoint())
+		) {
+			onLayout(true);
+			return;
+		}
+		const fb = frame?.bounds();
+		const vw = fb ? fb.width : window.innerWidth,
+			vh = fb ? fb.height : window.innerHeight + app.inset;
 		const dpr = window.devicePixelRatio || 1;
 		// Snap the height so every stripe boundary lands on a whole device pixel;
 		// otherwise the stacked stripe layers show hairline seams.
@@ -100,7 +112,7 @@ export function createVideo(
 		app.view.scale = devH / dpr / dh;
 		app.surface.style.width = `${dw * app.view.scale}px`;
 		app.surface.style.height = `${dh * app.view.scale}px`;
-		onLayout();
+		onLayout(false);
 	}
 
 	return { build, present, layout };

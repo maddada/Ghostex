@@ -336,8 +336,8 @@ pub fn usage() -> String {
             "Connect the Ghostex bot in Grok Bot (xAI) so the user can drive agents from it and agents can reach them: connect keeps its webhook routine's address and key (asked without showing it, never printed), notify sends the user a note through it, brief is the bot's current command list",
         ),
         format_help_command(
-            "needs-you add \"what to do\" [--detail text] [--command text] [--answer label]... | list [--all] | done Q<n> | drop Q<n>",
-            "Put a step only the user can do (a sudo command, a tap on their phone, a sign-in, a check by eye) above this session's chat box as a to-do with a Done button; it stays until they press Done or you clear it, and their answer arrives as \"Q61: Done\". Add one without being asked whenever such a step blocks your work",
+            "needs-you add \"what to do\" [--detail text] [--command text] [--window id|app] [--answer label]... | list [--all] | done Q<n> | drop Q<n>",
+            "Put a step only the user can do (a sudo command, a tap on their phone, a sign-in, a check by eye) above this session's chat box as a to-do with a Done button; it stays until they press Done or you clear it, and their answer arrives as \"Q61: Done\". Add one without being asked whenever such a step blocks your work. Pass --window <id|app> on a Mac when the step happens in another window on this computer so tapping its notification opens that window only",
         ),
         format_help_command(
             "message show <M12|G9jt7.M12> | list [--last N] [--grep words]",

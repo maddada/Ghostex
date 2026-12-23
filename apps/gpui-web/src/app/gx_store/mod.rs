@@ -26,6 +26,7 @@ mod gx_store_lifted {
 pub(crate) mod git;
 pub(crate) mod host;
 mod hud;
+mod inbox;
 /// The current Language's file and its download (the desktop's file, CDXC:Languages 2026-12-03).
 pub(crate) mod language_files;
 pub(crate) mod machine_short_names;
@@ -102,6 +103,7 @@ pub(crate) use cloud_boxes::{
     resolve_remote_visual_page_url,
 };
 pub(crate) use host::GxStoreHost;
+pub(crate) use inbox::InboxItemRef;
 #[allow(unused_imports)]
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, write_agent_choices,
