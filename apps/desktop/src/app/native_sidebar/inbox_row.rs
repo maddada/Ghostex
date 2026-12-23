@@ -2,8 +2,8 @@
 //! wait across every project, and a click opens the page that lists them (app/native_inbox/).
 //!
 //! CDXC:Inbox 2026-12-23 DECISION:
-//! User's picks on the options page: "Sidebar row" (a row under New session with the name and a
-//! pink count), and "Count only pings", so finished work never adds to the number. "Hide when
+//! User's picks on the options page: "Sidebar row" (a row under New session with the name, a
+//! pink count and a play button that starts Catch up), and "Count only pings", so finished work never adds to the number. "Hide when
 //! empty" was not picked: the row stays when nothing waits.
 //! SEE-ALSO: packages/gx-core/src/inbox_list.rs (what counts), native_sidebar/render.rs and
 //! selectors.rs (where the row goes), apps/mobile/app/src/inbox/InboxRow.tsx (the phone's row).
@@ -29,7 +29,9 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         let scale = appearance.scale;
         let showing = self.inbox_showing();
-        let count = self.gx_store.inbox.list().count();
+        let list = self.gx_store.inbox.list();
+        let count = list.count();
+        let waits = list.pings() + list.finished() > 0;
         let insets = self.native_sidebar_side_insets(scale);
         let label = ghostex_i18n::tr(LABEL);
         let radius = px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale);
@@ -78,6 +80,34 @@ impl GhostexGpuiApp {
                 cx.stop_propagation();
                 app.toggle_inbox_page(window, cx);
             }));
+        let play = waits.then(|| {
+            let hover = appearance.session_hover;
+            div()
+                .id("native-sidebar-inbox-catch-up")
+                .role(gpui::Role::Button)
+                .aria_label("Catch up through every project")
+                .flex_shrink_0()
+                .size(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_HEIGHT * scale))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(radius)
+                .cursor_pointer()
+                .hover(move |button| button.bg(hover))
+                .tooltip(|window, cx| {
+                    crate::app::screenshot_mode::tooltip("Catch up through every project")
+                        .build(window, cx)
+                })
+                .child(titlebar_svg_icon(
+                    "titlebar/player-play.svg",
+                    13.0 * scale,
+                    appearance.chrome_icon,
+                ))
+                .on_click(cx.listener(|app, _, _, cx| {
+                    cx.stop_propagation();
+                    app.start_inbox_tour(cx);
+                }))
+        });
         let row = self.sidebar_focus_stop(
             row,
             "inbox",
@@ -91,6 +121,7 @@ impl GhostexGpuiApp {
             .pl(px(insets.left))
             .pr(px(insets.right))
             .child(row)
+            .children(play)
             .into_any_element()
     }
 }
