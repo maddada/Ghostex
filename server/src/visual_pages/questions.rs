@@ -46,6 +46,8 @@ struct CachedQuestions {
     /// When it was last asked for (a counter), so the least used goes first when the cache is full.
     used: u64,
     questions: Arc<Vec<PageQuestion>>,
+    /// The page's own script sends answers (`ghostex.submit`), so it asks with no question kit.
+    submits: bool,
 }
 
 #[derive(Default)]
@@ -73,6 +75,18 @@ pub(crate) fn stored_page_questions(
     gxserver_state_dir: &Path,
     id: &str,
 ) -> Option<Arc<Vec<PageQuestion>>> {
+    read_stored_page(gxserver_state_dir, id).map(|(questions, _)| questions)
+}
+
+/// Whether the stored page `id` asks something: it has questions, or a script of its own that sends
+/// answers (`ghostex.submit`), as `ghostex show` decides `awaitsSeen` (show.rs
+/// `page_question_tags`). `None` when it cannot be read.
+pub(crate) fn stored_page_asks(gxserver_state_dir: &Path, id: &str) -> Option<bool> {
+    read_stored_page(gxserver_state_dir, id)
+        .map(|(questions, submits)| submits || !questions.is_empty())
+}
+
+fn read_stored_page(gxserver_state_dir: &Path, id: &str) -> Option<(Arc<Vec<PageQuestion>>, bool)> {
     if !is_page_id(id) {
         return None;
     }
@@ -95,14 +109,20 @@ pub(crate) fn stored_page_questions(
         if let Some(entry) = cache.pages.get_mut(id) {
             if entry.len == len && entry.modified == modified {
                 entry.used = clock;
-                return Some(Arc::clone(&entry.questions));
+                return Some((Arc::clone(&entry.questions), entry.submits));
             }
         }
     }
     // Read after the stat: a file replaced in between is newer than the stamp kept with it, so the
     // next call reads it again rather than keeping an old parse.
     let bytes = fs::read(&path).ok()?;
-    let questions = Arc::new(parse_questions(&String::from_utf8_lossy(&bytes)));
+    let (questions, submits) = {
+        let html = String::from_utf8_lossy(&bytes);
+        (
+            Arc::new(parse_questions(&html)),
+            html.contains("ghostex.submit("),
+        )
+    };
     drop(bytes);
     if let Ok(mut cache) = questions_cache().lock() {
         if cache.pages.len() >= QUESTIONS_CACHE_LIMIT && !cache.pages.contains_key(id) {
@@ -123,10 +143,11 @@ pub(crate) fn stored_page_questions(
                 modified,
                 used,
                 questions: Arc::clone(&questions),
+                submits,
             },
         );
     }
-    Some(questions)
+    Some((questions, submits))
 }
 
 /// The title on a page's record ("Live page" when it has none), without reading its HTML.

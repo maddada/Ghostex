@@ -788,11 +788,12 @@ fn carries_held_notes(text: &str, source: SessionChatMessageSource) -> bool {
     ) && !matches!(text.trim_start().chars().next(), Some('/' | '!'))
 }
 
-/// Whether the held messages go inside the releasing message: Claude Code queues a message typed
-/// while it works and, when its reply ends without a tool call, runs it as a turn of its own
-/// (GitHub #677: one message and two held notes made three turns and three replies). Codex and
-/// the others take a message typed mid-turn into the running turn, and show each note as the
-/// agent message it is.
+/// Whether the held messages and Ghostex system notes go inside the releasing message: Claude Code
+/// and Codex both run a separate follow-up message submitted mid-turn or right after a reply as an
+/// extra turn of its own (GitHub #677 for Claude Code; CDXC:Coordinators 2026-12-13 DECISION Q1115
+/// for Codex, where separate `<ghostex-system>` follow-ups added ~20% extra token overhead on
+/// long-running coordinators). `gx-chat-core` and 11.2.1+ phones already strip `<ghostex-system>`
+/// blocks from the user's visible chat row.
 fn takes_held_notes_inside(state: &AppState, project_id: &str, session_id: &str) -> bool {
     open_gxserver_database(&state.paths)
         .ok()
@@ -803,7 +804,10 @@ fn takes_held_notes_inside(state: &AppState, project_id: &str, session_id: &str)
                 .flatten()
         })
         .is_some_and(|session| {
-            session_chat_agent_for_session(&session).as_deref() == Some("claude")
+            matches!(
+                session_chat_agent_for_session(&session).as_deref(),
+                Some("claude" | "codex")
+            )
         })
 }
 

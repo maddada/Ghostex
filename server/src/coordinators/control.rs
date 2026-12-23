@@ -48,6 +48,13 @@ pub(crate) struct Config {
     pub reminders: Option<bool>,
     pub reply_length_check: Option<bool>,
     pub block_subagents: Option<bool>,
+    /// Experimental: start a fresh backend conversation with a compact handover packet when this
+    /// Coordinator v2 hits its compaction threshold (Q1117, defaults off).
+    /// Stored in the sibling outer metadata key `freshChatRollover` (never inside `row["config"]`
+    /// on disk) so older `gxserver` builds with `deny_unknown_fields` on `Config` keep parsing
+    /// saved coordinator controls cleanly on downgrade.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fresh_chat_rollover: Option<bool>,
 }
 impl Config {
     pub(super) fn customize(&self, c: &mut ResolvedCustomization) {
@@ -85,6 +92,9 @@ impl Config {
         if let Some(v) = self.block_subagents {
             c.block_subagents = v;
             c.has_explicit_block_subagents = true
+        }
+        if let Some(v) = self.fresh_chat_rollover {
+            c.fresh_chat_rollover = v;
         }
     }
     fn validate(&self) -> Result<()> {
@@ -166,8 +176,13 @@ impl Draft {
 }
 pub(crate) fn config(db: &Connection, k: &SessionKey) -> Result<Config> {
     let row = read_metadata(db, &storage(k))?;
-    serde_json::from_value(row.get("config").cloned().unwrap_or(json!({})))
-        .map_err(|_| bad("Could not read coordinator controls. Reopen the control panel."))
+    let mut cfg: Config =
+        serde_json::from_value(row.get("config").cloned().unwrap_or(json!({})))
+            .map_err(|_| bad("Could not read coordinator controls. Reopen the control panel."))?;
+    if cfg.fresh_chat_rollover.is_none() {
+        cfg.fresh_chat_rollover = row.get("freshChatRollover").and_then(Value::as_bool);
+    }
+    Ok(cfg)
 }
 fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
     if k.1.is_empty() {
@@ -206,15 +221,17 @@ fn save_with_stale_tags(
     } else {
         Vec::new()
     };
-    write_metadata(
-        db,
-        &storage(k),
-        &json!({
-            "config": d.config,
-            "firstRequest": d.first_request,
-            "nonce": uuid::Uuid::new_v4().to_string(),
-        }),
-    )?;
+    let mut stored_config = d.config.clone();
+    let fresh_chat_rollover = stored_config.fresh_chat_rollover.take();
+    let mut payload = json!({
+        "config": stored_config,
+        "firstRequest": d.first_request,
+        "nonce": uuid::Uuid::new_v4().to_string(),
+    });
+    if let Some(enabled) = fresh_chat_rollover {
+        payload["freshChatRollover"] = json!(enabled);
+    }
+    write_metadata(db, &storage(k), &payload)?;
     Ok(stale_tags)
 }
 pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
@@ -280,6 +297,22 @@ pub(crate) fn checks(
         }
     }
     checks
+}
+
+/// Whether experimental Fresh-Chat Rollover is enabled for this coordinator (per-coordinator
+/// control panel toggle overrides the project/global setting; defaults to `false`, Q1117).
+pub(crate) fn fresh_chat_rollover_enabled(
+    paths: &crate::paths::GxserverPaths,
+    db: &Connection,
+    repo: &DomainRepository<'_>,
+    k: &SessionKey,
+) -> bool {
+    if let Ok(c) = config(db, k) {
+        if let Some(v) = c.fresh_chat_rollover {
+            return v;
+        }
+    }
+    super::customize::resolve_customization(db, repo, paths, Some(&k.0)).fresh_chat_rollover
 }
 pub(crate) fn handle(
     state: &AppState,
@@ -451,6 +484,9 @@ pub(crate) fn handle(
                 let mut c =
                     Draft::parse(params.get("draft").ok_or_else(|| bad("Missing draft."))?)?.config;
                 c.profile = name.into();
+                // Keep shared profiles go-back safe: experimental per-coordinator toggles stay on
+                // the coordinator rather than inside saved profile blobs.
+                c.fresh_chat_rollover = None;
                 profiles[name] = json!(c);
                 write_metadata(db, PROFILES, &profiles)?;
                 return Ok(json!({"profiles":profiles}));

@@ -22,8 +22,14 @@ use crate::coordinators::{self, SessionKey};
 use crate::presentation::effective_lifecycle_state;
 use crate::session_chat_queue_runtime::SessionChatTranscriptGate;
 
-/// How long an over-threshold coordinator must stay idle before Ghostex sends its compact command.
+/// How long an over-threshold coordinator must stay idle before Ghostex sends its compact command
+/// (also the hard-cap idle wait for Coordinator v2).
 const COORDINATOR_COMPACT_IDLE_MS: i64 = 4_000;
+/// CDXC:Coordinators 2026-12-13 DECISION (Q1116 `idle-opportunistic`):
+/// Between the soft threshold (~175K at the 200K default) and hard cap (~210K), wait for a
+/// natural ~50s quiet pause before compacting a Coordinator v2 so active back-and-forth bursts
+/// are not interrupted mid-conversation.
+const COORDINATOR_COMPACT_OPPORTUNISTIC_IDLE_MS: i64 = 50_000;
 /// How long a compacting coordinator must stay idle after compaction before queued reports go out.
 const COMPACT_FINISH_STABILITY_MS: i64 = 4_000;
 /// Grace period after sending `/compact` when no active/compacting state was observed yet.
@@ -35,6 +41,20 @@ const COMPACT_MAX_WAIT_MS: i64 = 5 * 60_000;
 
 fn compact_idle_ms() -> i64 {
     coordinators::test_scaled(COORDINATOR_COMPACT_IDLE_MS).max(200)
+}
+
+fn opportunistic_idle_ms() -> i64 {
+    coordinators::test_scaled(COORDINATOR_COMPACT_OPPORTUNISTIC_IDLE_MS).max(400)
+}
+
+/// Soft (opportunistic quiet-pause) and hard (short-pause cap) token thresholds for Coordinator v2.
+/// At the default `min_tokens = 200_000`, this yields `(175_000, 210_000)`.
+pub(crate) fn v2_compaction_thresholds(min_tokens: u64) -> (u64, u64) {
+    let soft = (min_tokens.saturating_mul(7) / 8)
+        .max(100_000)
+        .min(min_tokens);
+    let hard = min_tokens.saturating_add(10_000);
+    (soft, hard)
 }
 
 fn finish_stability_ms() -> i64 {
@@ -290,6 +310,7 @@ enum CompactPhase {
     },
     Compacting {
         initiated_by_ghostex: bool,
+        seeded_by_rollover: bool,
         started_at: i64,
         before_tokens: Option<u64>,
         saw_active: bool,
@@ -335,6 +356,13 @@ pub(super) struct CompactionStart {
     pub(super) command: &'static str,
     pub(super) tokens: u64,
     pub(super) threshold: u64,
+    pub(super) use_fresh_chat_rollover: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CompactStartMode {
+    Compact,
+    FreshChatRollover,
 }
 
 impl CoordinatorCompactionTracker {
@@ -467,6 +495,7 @@ impl CoordinatorCompactionTracker {
                 }
                 CompactPhase::Compacting {
                     initiated_by_ghostex,
+                    seeded_by_rollover,
                     started_at,
                     before_tokens,
                     saw_active,
@@ -520,16 +549,26 @@ impl CoordinatorCompactionTracker {
                         };
                         if done {
                             let before = *before_tokens;
+                            let already_seeded = *seeded_by_rollover;
                             let queued_count = entry.queued_thread_seqs.len();
+                            let soft_floor = if coordinators::is_coordinator_v2(db, &key) {
+                                v2_compaction_thresholds(settings.min_tokens).0
+                            } else {
+                                settings.min_tokens
+                            };
                             entry.phase = CompactPhase::Idle {
                                 idle_since: None,
                                 last_compacted_at: Some(now),
                                 worked_since_compaction: false,
-                                dropped_below_threshold: tokens
-                                    .is_some_and(|t| t < settings.min_tokens),
+                                dropped_below_threshold: tokens.is_some_and(|t| t < soft_floor),
                                 failed_until: None,
                                 ignore_external_until_cleared: false,
                             };
+                            if !already_seeded {
+                                // Q1115: guarantee non-hook agents (Codex) receive the live
+                                // SQLite coordinator work summary on their very next turn.
+                                let _ = coordinators::mark_compaction_needs_summary(db, key);
+                            }
                             finish_release(key, entry);
                             if let Some(pinned) =
                                 coordinators::standing_rules::pinned_rules_block(db, key)
@@ -562,6 +601,7 @@ impl CoordinatorCompactionTracker {
                             );
                             entry.phase = CompactPhase::Compacting {
                                 initiated_by_ghostex: false,
+                                seeded_by_rollover: false,
                                 started_at: now,
                                 before_tokens: tokens,
                                 saw_active: true,
@@ -608,7 +648,13 @@ impl CoordinatorCompactionTracker {
                         repository,
                         &session,
                     );
-                    if tokens.is_some_and(|t| t < settings.min_tokens) {
+                    let is_v2 = coordinators::is_coordinator_v2(db, &key);
+                    let (soft_threshold, hard_threshold) = if is_v2 {
+                        v2_compaction_thresholds(settings.min_tokens)
+                    } else {
+                        (settings.min_tokens, settings.min_tokens)
+                    };
+                    if tokens.is_some_and(|t| t < soft_threshold) {
                         *dropped_below_threshold = true;
                     }
                     let cooldown_ok = match *last_compacted_at {
@@ -619,7 +665,7 @@ impl CoordinatorCompactionTracker {
                         }
                     };
                     let (Some(command), Some(current_tokens)) =
-                        (command, tokens.filter(|t| *t >= settings.min_tokens))
+                        (command, tokens.filter(|t| *t >= soft_threshold))
                     else {
                         *idle_since = None;
                         continue;
@@ -629,8 +675,25 @@ impl CoordinatorCompactionTracker {
                         continue;
                     }
 
+                    let required_idle_ms = if is_v2 && current_tokens < hard_threshold {
+                        opportunistic_idle_ms()
+                    } else {
+                        compact_idle_ms()
+                    };
                     let since = *idle_since.get_or_insert(now);
-                    if now - since >= compact_idle_ms() {
+                    if now - since >= required_idle_ms {
+                        let use_fresh_chat_rollover = is_v2
+                            && coordinators::control::fresh_chat_rollover_enabled(
+                                &state.paths,
+                                db,
+                                repository,
+                                &key,
+                            );
+                        let effective_threshold = if current_tokens >= hard_threshold {
+                            hard_threshold
+                        } else {
+                            soft_threshold
+                        };
                         entry.phase = CompactPhase::Starting {
                             started_at: now,
                             tokens: current_tokens,
@@ -641,7 +704,8 @@ impl CoordinatorCompactionTracker {
                             coordinator: key.clone(),
                             command,
                             tokens: current_tokens,
-                            threshold: settings.min_tokens,
+                            threshold: effective_threshold,
+                            use_fresh_chat_rollover,
                         });
                     }
                 }
@@ -761,11 +825,11 @@ impl CoordinatorCompactionTracker {
         }
     }
 
-    /// Records the result of sending the compact command asynchronously.
+    /// Records the result of sending the compact or rollover command asynchronously.
     pub(super) fn note_start_result(
         &mut self,
         coordinator: &SessionKey,
-        result: Result<(), ()>,
+        result: Result<CompactStartMode, ()>,
         now: i64,
     ) {
         let Some(entry) = self.entries.get_mut(coordinator) else {
@@ -777,9 +841,10 @@ impl CoordinatorCompactionTracker {
             _ => return,
         };
         match result {
-            Ok(()) => {
+            Ok(mode) => {
                 entry.phase = CompactPhase::Compacting {
                     initiated_by_ghostex: true,
+                    seeded_by_rollover: mode == CompactStartMode::FreshChatRollover,
                     started_at: now,
                     before_tokens: tokens,
                     saw_active: false,
@@ -847,7 +912,8 @@ fn log_compact_finished(
     );
 }
 
-/// Sends the compact command to a coordinator and records whether compaction started.
+/// Runs Fresh-Chat Rollover (when opted in on a Coordinator v2) or sends the compact command,
+/// falling back cleanly to `/compact` if rollover cannot run before the backend thread changes.
 pub(super) async fn run_coordinator_compaction(
     state: Arc<AppState>,
     memory: Arc<Mutex<SupervisorMemory>>,
@@ -858,7 +924,71 @@ pub(super) async fn run_coordinator_compaction(
         command,
         tokens,
         threshold,
+        use_fresh_chat_rollover,
     } = start;
+    if use_fresh_chat_rollover {
+        match coordinators::rollover::run_fresh_chat_rollover(&state, &coordinator, tokens).await {
+            coordinators::rollover::RolloverOutcome::Completed => {
+                let now = now_ms();
+                if let Ok(mut memory) = memory.lock() {
+                    memory.compactions.note_start_result(
+                        &coordinator,
+                        Ok(CompactStartMode::FreshChatRollover),
+                        now,
+                    );
+                }
+                return;
+            }
+            coordinators::rollover::RolloverOutcome::ClearedSeedFailed(error) => {
+                let _ = state.logger.log_routine(
+                    DiagnosticLogScenario::ServerLifecycle,
+                    GxserverLogInput {
+                        level: LogLevel::Warn,
+                        event: "coordinatorFreshChatRolloverSeedFailed".to_string(),
+                        server_id: Some(state.metadata.server_id.clone()),
+                        request_id: None,
+                        client: None,
+                        duration_ms: None,
+                        error: Some(error.chars().take(300).collect()),
+                        details: Some(json!({
+                            "coordinatorProjectId": coordinator.0,
+                            "coordinatorSessionId": coordinator.1,
+                            "tokens": tokens,
+                        })),
+                    },
+                );
+                let now = now_ms();
+                if let Ok(mut memory) = memory.lock() {
+                    memory.compactions.note_start_result(
+                        &coordinator,
+                        Ok(CompactStartMode::Compact),
+                        now,
+                    );
+                }
+                return;
+            }
+            coordinators::rollover::RolloverOutcome::FallbackToCompact(reason) => {
+                let _ = state.logger.log_routine(
+                    DiagnosticLogScenario::ServerLifecycle,
+                    GxserverLogInput {
+                        level: LogLevel::Info,
+                        event: "coordinatorFreshChatRolloverFallback".to_string(),
+                        server_id: Some(state.metadata.server_id.clone()),
+                        request_id: None,
+                        client: None,
+                        duration_ms: None,
+                        error: Some(reason.chars().take(300).collect()),
+                        details: Some(json!({
+                            "coordinatorProjectId": coordinator.0,
+                            "coordinatorSessionId": coordinator.1,
+                            "tokens": tokens,
+                            "fallbackCommand": command,
+                        })),
+                    },
+                );
+            }
+        }
+    }
     let sent = crate::carry_on_compaction::send_compaction(
         &state,
         &coordinator.0,
@@ -912,9 +1042,11 @@ pub(super) async fn run_coordinator_compaction(
         }
     }
     if let Ok(mut memory) = memory.lock() {
-        memory
-            .compactions
-            .note_start_result(&coordinator, sent.map_err(|_| ()), now);
+        memory.compactions.note_start_result(
+            &coordinator,
+            sent.map(|()| CompactStartMode::Compact).map_err(|_| ()),
+            now,
+        );
     }
 }
 
