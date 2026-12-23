@@ -5,6 +5,7 @@
 - **Your text is alone on its line in the chat box.** It starts at the left edge even when you type one word, and the model, its effort and the buttons are always the row below. This is the same on the computer, in the browser and on the phone.
 - **The permission mode moved into the model list.** Click the model in the chat box: the Mode row shows the current mode and changes it, also from the keyboard with the arrow keys and Enter. The two small triangles beside the model are gone, and so is the setting Mode in the chat box.
 - **Add to Session Context is now called Reference in Session,** in the Files view's right-click menu and in Files on the phone. It works as before: the file's text goes into the session's message box, or its terminal when it shows one, and nothing is sent until you send it.
+- **Close a project from your phone.** Hold it, choose Close Project and tap again to confirm. Its sessions keep running, and Recent Projects brings it back.
 
 ## 14.1.0 - 2026-12-23
 

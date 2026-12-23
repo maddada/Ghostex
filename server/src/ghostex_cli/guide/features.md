@@ -1303,7 +1303,9 @@ while it stays in its project.
 Close Project parks the project in Recent Projects (a remote machine's project
 goes to that machine's Recent Projects, which Quick Access lists); when it held
 the active session, Ghostex stays in the current Space and switches to an awake
-session of the next project in the list.
+session of the next project in the list. On the phone, long-press a project (in the
+Unified list, hold a project group's header) and choose Close Project, then tap it
+again to confirm. Recent Projects reopens it.
 To change a project's name, choose Rename Project in its right-click menu and type the
 new name, or run `ghostex rename-project` with `--project-id`, `--path` or
 `--name` and the new name (`--computer <name>` renames a project on a connected
