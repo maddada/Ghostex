@@ -103,6 +103,9 @@ const CONTINUE: &str = "Continue the unfinished task from the last confirmed pro
 /// SEE-ALSO: server/src/accounts/limit_wait.rs (the card's facts), packages/gx-chat-core/src/questions/account_wait.rs (its words and buttons), server/src/session_chat_send/answer_http.rs (Continue, Not now and Stop), server/src/session_chat_notice/classify.rs (`parse_notice_reset`), server/src/server/coordinator_runtime.rs (`note_thread_resumed_after_limit`).
 pub(crate) const PAUSED_AFTER_RESTART: &str =
     "Ghostex restarted while this session waited for its usage limit.";
+/// Why a chat with a queued message that failed is not continued.
+pub(super) const QUEUED_MESSAGE_NEEDS_REVIEW: &str =
+    "A queued message needs your review before this chat can continue.";
 /// Small margin past the reset time parsed from an agent's own limit message before sending
 /// Continue: clock times ("resets 3pm") only carry minute precision, so a full minute clears
 /// the boundary; relative durations ("resets in 30s") carry seconds.
@@ -267,7 +270,13 @@ pub(crate) fn start(state: Arc<AppState>) {
         }
     });
 }
-fn log(state: &AppState, level: LogLevel, event: &str, error: Option<String>, details: Value) {
+pub(super) fn log(
+    state: &AppState,
+    level: LogLevel,
+    event: &str,
+    error: Option<String>,
+    details: Value,
+) {
     let _ = state.logger.log(GxserverLogInput {
         level,
         event: event.to_string(),
@@ -1613,7 +1622,14 @@ pub(crate) fn plan_session(
                 } else {
                     t
                 })
-                .unwrap_or(now + backoff(attempts))
+                .unwrap_or(
+                    now + if reset.is_some_and(|t| now - t < chrono::Duration::minutes(10)) {
+                        // The limit has just reset: its next reading is a minute or two away.
+                        chrono::Duration::minutes(1)
+                    } else {
+                        backoff(attempts)
+                    },
+                )
                 .to_rfc3339());
             // An untracked default login has no trustworthy quota reading. Retry it conservatively rather than inventing an available percentage.
             if current_id.is_some() {
@@ -1688,7 +1704,7 @@ pub(crate) fn plan_session(
     let queue = crate::session_chat_queue::read_session_chat_queue_snapshot_with(db, pid, sid);
     if queue.queue.iter().any(|p| p.state != "queued") {
         recovery["status"] = json!("needsAttention");
-        recovery["reason"] = json!("A queued message needs review before recovery can continue.");
+        recovery["reason"] = json!(QUEUED_MESSAGE_NEEDS_REVIEW);
         save(state, repo, &session, recovery)?;
         return Ok(None);
     }

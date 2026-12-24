@@ -144,7 +144,7 @@ pub(super) fn plan(
     let queue = crate::session_chat_queue::read_session_chat_queue_snapshot_with(db, pid, sid);
     if queue.queue.iter().any(|prompt| prompt.state != "queued") {
         waiting["status"] = json!("needsAttention");
-        waiting["reason"] = json!("A queued message needs review before recovery can continue.");
+        waiting["reason"] = json!(recovery::QUEUED_MESSAGE_NEEDS_REVIEW);
         recovery::save(state, repo, &session, waiting)?;
         return Ok(None);
     }
@@ -175,7 +175,14 @@ pub(super) fn plan(
     waiting["updatedAt"] = json!(now.to_rfc3339());
     waiting[KEY] = json!(TRIED);
     if let Err(error) = woken {
-        waiting["reason"] = json!(error.message);
+        recovery::log(
+            state,
+            crate::logging::LogLevel::Warn,
+            "accountRecoveryWakeFailed",
+            Some(error.message),
+            json!({ "projectId": pid, "sessionId": sid, "attempt": attempt }),
+        );
+        waiting["reason"] = json!("This chat could not start again. Ghostex will try again soon.");
         waiting["nextAttemptAt"] = json!((now + recovery::backoff(attempt)).to_rfc3339());
         recovery::save(state, repo, &session, waiting)?;
         return Ok(None);
