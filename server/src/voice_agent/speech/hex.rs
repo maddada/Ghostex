@@ -15,7 +15,8 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -332,6 +333,36 @@ pub(crate) fn transport_failure(error: &ureq::Error, timeout: Duration) -> Failu
     .detail(error.to_string())
 }
 
+/// Whether one of Ghostex's own sounds is in Hex (see [`Client::transcribe`]).
+static TAKEN: Mutex<bool> = Mutex::new(false);
+static FREE: Condvar = Condvar::new();
+/// Between two tries while Hex is busy with a sound of its own.
+const BUSY_PAUSE: Duration = Duration::from_millis(100);
+
+struct Turn;
+
+impl Turn {
+    fn wait(until: Instant) -> Option<Self> {
+        let taken = TAKEN
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let left = until.saturating_duration_since(Instant::now());
+        let (mut taken, _) = FREE
+            .wait_timeout_while(taken, left, |taken| *taken)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (!std::mem::replace(&mut *taken, true)).then_some(Turn)
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *TAKEN
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = false;
+        FREE.notify_one();
+    }
+}
+
 /// A client for one running Hex.
 pub(crate) struct Client {
     base: String,
@@ -456,6 +487,8 @@ impl Client {
     }
 
     /// `POST /transcriptions` with a WAV body: the raw transcript.
+    ///
+    /// CDXC:HeyGhostex 2026-12-24 WHY: Hex takes one sound at a time and refuses another at once (429). Hey Ghostex has its words written while they are spoken and asks about each circle meanwhile, so a check refused that way lost a circle's place. Ghostex's own requests therefore wait for each other, and for Hex's own dictation, within the time they have.
     pub(crate) fn transcribe(
         &self,
         model: &HexModel,
@@ -466,6 +499,29 @@ impl Client {
         if wav.len() as u64 > MAX_UPLOAD_BYTES {
             return Err(status_failure(413, "", &model.name));
         }
+        let until = Instant::now() + timeout;
+        let busy = || status_failure(429, "", &model.name);
+        let _turn = Turn::wait(until).ok_or_else(busy)?;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left <= BUSY_PAUSE {
+                return Err(busy());
+            }
+            match self.transcribe_now(model, language, wav, left)? {
+                Some(text) => return Ok(text),
+                None => std::thread::sleep(BUSY_PAUSE),
+            }
+        }
+    }
+
+    /// `None` while Hex is busy with another sound.
+    fn transcribe_now(
+        &self,
+        model: &HexModel,
+        language: Option<&str>,
+        wav: &[u8],
+        timeout: Duration,
+    ) -> Result<Option<String>, Failure> {
         let response = crate::http_agent::answering_agent()
             .post(format!(
                 "{}{}",
@@ -483,6 +539,9 @@ impl Client {
             Ok(mut response) => {
                 let status = response.status().as_u16();
                 let body = response.body_mut().read_to_string().unwrap_or_default();
+                if status == 429 {
+                    return Ok(None);
+                }
                 if status != 200 {
                     return Err(status_failure(status, &body, &model.name));
                 }
@@ -493,6 +552,7 @@ impl Client {
                             .as_str()
                             .map(|text| text.trim().to_string())
                     })
+                    .map(Some)
                     .ok_or_else(|| {
                         Failure::transient(
                             "hexFailed",
