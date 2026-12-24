@@ -2804,7 +2804,7 @@ its provider and key (or Use my ChatGPT sign-in when Codex is signed in there),
 voice, speed, language, call mode, turn words, read-out and memory, all saved on
 that computer. That is how a computer that runs Ghostex's server only gets its
 voice key. On the phone,
-Settings > Computer > Voice shows the same Provider and key rows for the computer picked at
+Settings > Computer > Voice Agent shows the same Provider and key rows for the computer picked at
 its top. A problem with the provider or the connection never loses
 what you said: when the transcription fails, a small card above the microphone
 says what went wrong in plain words and that your recording is safe in Settings >
@@ -8395,7 +8395,7 @@ Voice Agent leaves the sidebar. Dictate keeps working: Settings > Dictation
 still shows the key its engine needs and Past recordings. Turn it back on and everything returns, with your voice
 settings as you left them.
 
-Settings: `voiceAgentHidden` (off by default, which keeps the voice agent on), `voiceAgentProvider`, `voiceAgentXaiVoice`, `voiceAgentOpenaiVoice`, `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`, `voiceAgentTurnWords`, `voiceAgentReadQuestions` (whole by default), `voiceAgentReadDiffs`, `voiceAgentReadCommands`, `voiceAgentReadCode`, `voiceAgentReadPaths` and `voiceAgentReadLongAnswers` (summarize by default; these six are changed in Settings > Voice Agent or in the phone's Settings > Voice, which also works for a computer that runs only gxserver, and not with `ghostex settings set`); the Memory row (`voiceAgentMemory`) forgets the remembered conversation. Hotkeys: Toggle Voice Agent, Session: Voice Call, Hold to Talk (`holdToTalk`).
+Settings: `voiceAgentHidden` (off by default, which keeps the voice agent on), `voiceAgentProvider`, `voiceAgentXaiVoice`, `voiceAgentOpenaiVoice`, `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`, `voiceAgentTurnWords`, `voiceAgentReadQuestions` (whole by default), `voiceAgentReadDiffs`, `voiceAgentReadCommands`, `voiceAgentReadCode`, `voiceAgentReadPaths` and `voiceAgentReadLongAnswers` (summarize by default; these six are changed in Settings > Voice Agent or in the phone's Settings > Computer > Voice Agent, which also works for a computer that runs only gxserver, and not with `ghostex settings set`); the Memory row (`voiceAgentMemory`) forgets the remembered conversation. Hotkeys: Toggle Voice Agent, Session: Voice Call, Hold to Talk (`holdToTalk`).
 
 ## Freefall (Mac, Linux and Windows, off by default)
 
@@ -8722,7 +8722,7 @@ agents, a connection from either side is enough.
   round trip stays over 400 ms for 30 seconds, or when its link drops twice in
   five minutes, and as fine again after a minute under the limit. A slow
   computer's row in the Connections sheet offers Send logs.
-  Settings > Connection starts with a map of your computers (tap one for Open
+  The phone's Settings > Devices starts with a map of your computers (tap one for Open
   screen, Manage and Remove computer), then lists every computer with its
   status and its live way of connecting (each opens that computer's page),
   then Auto-reconnect on disconnect and Troubleshooting > Logs. Logs is also in the menu at the top of the Sessions
@@ -10200,8 +10200,8 @@ had switched off as Off and take the defaults for the rest. The first answered
 iOS permission prompt turns notifications on if allowed and leaves them off if
 denied; after a denial, **Open iOS Settings** leads to the system controls.
 **Attention notification sound** and **Alert me for** stay under Sound.
-An alert names the session, or with **Show session names** off (Settings > Live
-Activity) the agent and project, such as **Codex · My project**, with
+An alert names the session, or with **Show session names** off (Settings >
+Notifications) the agent and project, such as **Codex · My project**, with
 **Finished**, **Waiting for approval**, **Waiting for you**, **Has a question**, **Ended with an error** or
 **Reported to its coordinator** under it, never prompt or reply text. Stopping
 an agent yourself does not send an error alert. Alerts and the attention sound
