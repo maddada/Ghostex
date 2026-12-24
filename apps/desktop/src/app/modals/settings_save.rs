@@ -7,11 +7,8 @@ use serde_json::{Map, Value};
 
 use crate::app::helpers::*;
 use crate::app::model::*;
+use crate::app::window::settings_modal::store::SETTINGS_WINDOW_MEMORY_KEYS;
 use crate::*;
-
-/// Settings keys only the Settings window reads back: where it reopens, which
-/// window/settings_modal/store.rs saves as the reader scrolls and changes pages.
-const SETTINGS_WINDOW_MEMORY_KEYS: &[&str] = &["settingsModalNavigation"];
 
 thread_local! {
     /// The settings the last consumer refresh was given; process-wide, like the settings.
