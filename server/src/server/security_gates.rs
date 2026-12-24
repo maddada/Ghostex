@@ -1145,6 +1145,8 @@ fn sensitive_action(
         }
         "/api/interruptSessionChat" => interrupt_action(state, caller, params),
         "/api/setCoordinatorSettings"
+        | "/api/setCoordinatorSetup"
+        | "/api/copyCoordinatorSettings"
         | "/api/updateExtensionState"
         | "/api/dispatchRendererCommand" => agent_controls_action(state, endpoint_path, params),
         _ => match security::route_access(endpoint_path) {
@@ -1171,16 +1173,21 @@ fn agent_controls_action(
     let request = |action, summary: String| {
         Some(ActionRequest::new(action, summary).params(Value::Object(params.clone())))
     };
+    let thread_models = || {
+        request(
+            SensitiveAction::ChangeThreadModels,
+            "Change which model new threads use".to_string(),
+        )
+    };
     match endpoint_path {
         "/api/setCoordinatorSettings" => ["work", "lowUsage", "otherAgent"]
             .iter()
             .any(|key| params.contains_key(*key))
-            .then(|| {
-                request(
-                    SensitiveAction::ChangeThreadModels,
-                    "Change which model new threads use".to_string(),
-                )
-            })?,
+            .then(thread_models)?,
+        "/api/setCoordinatorSetup" => thread_models(),
+        "/api/copyCoordinatorSettings" => {
+            matches!(text(params, "op"), Some("apply" | "undo")).then(thread_models)?
+        }
         "/api/updateExtensionState" => {
             (params.get("patch")?.get("enabled")? == true).then_some(())?;
             let id = text(params, "id")?;

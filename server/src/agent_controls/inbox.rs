@@ -6,7 +6,9 @@ use serde_json::{json, Value};
 use super::Result;
 use crate::domain::{sql_error, DomainRepository, DomainStateError};
 use crate::server::AppState;
-use crate::session_needs_you::store::{self, NeedsYouRecord};
+use crate::session_needs_you::{
+    notify_changed, write_lock, write_record, NeedsYouRecord, RUNTIME_KEY,
+};
 use crate::storage::open_gxserver_database;
 
 /// The sessions whose Inbox holds reports.
@@ -14,7 +16,7 @@ fn reporting_sessions(db: &rusqlite::Connection) -> Result<Vec<(String, String)>
     let mut statement = db
         .prepare(&format!(
             "SELECT projectId, sessionId FROM sessions WHERE json_array_length(runtimeSettingsJson, '$.{}.statuses') > 0",
-            store::RUNTIME_KEY
+            RUNTIME_KEY
         ))
         .map_err(sql_error)?;
     let rows = statement
@@ -39,7 +41,7 @@ pub(super) fn clear(state: &AppState, before_ms: i64) -> Result<Value> {
         crate::notification_feed::broadcast_notification_feed_changed(state);
     }
     let mut reports = 0;
-    let _lock = store::write_lock();
+    let _lock = write_lock();
     let now = crate::coordinators::now_iso();
     for (project_id, session_id) in &reporting_sessions(&db)? {
         let Some(session) = repository.get_session(project_id, session_id)? else {
@@ -54,15 +56,8 @@ pub(super) fn clear(state: &AppState, before_ms: i64) -> Result<Value> {
             }
         }
         if cleared > 0 {
-            store::write(&db, project_id, session_id, &record)?;
-            crate::session_needs_you::changed(
-                state,
-                &db,
-                &repository,
-                project_id,
-                session_id,
-                &record,
-            );
+            write_record(&db, project_id, session_id, &record)?;
+            notify_changed(state, &db, &repository, project_id, session_id, &record);
             reports += cleared;
         }
     }

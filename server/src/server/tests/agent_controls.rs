@@ -157,6 +157,23 @@ async fn which_model_threads_use_asks_first() {
         .asks(json!({"op": "change", "control": "lowUsage", "choice": "ask"}))
         .await;
     assert!(controls.changes().await.is_empty());
+    // The older routes to the same setup are no way around the card.
+    for (path, params) in [
+        ("setCoordinatorSettings", json!({"lowUsage": "ask"})),
+        ("setCoordinatorSetup", json!({"default": null})),
+        ("copyCoordinatorSettings", json!({"op": "undo"})),
+    ] {
+        let request = rpc_request(
+            &format!("/api/{path}"),
+            &controls.agent,
+            json!({ "protocolVersion": 1, "params": params }),
+        );
+        let response = handle_http_request(controls.state.clone(), request)
+            .await
+            .expect("response");
+        let body = response_json(response).await;
+        assert_eq!(body["error"], "approvalRequired", "{path}: {body}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
