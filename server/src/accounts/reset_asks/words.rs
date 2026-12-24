@@ -179,9 +179,12 @@ pub(super) fn question(provider: Provider, shown: &[Shown], auto_redeem: bool) -
     let mut details = BTreeMap::new();
     for (label, answer) in &offered {
         let text = match answer {
-            Answer::Plan => format!("Opens Ghostex AI with a message you can change first. {used}"),
+            Answer::Plan => "Opens Ghostex AI with a message you can change.".to_string(),
             Answer::Use => used.clone(),
-            Answer::Expire => "Nothing uses it by itself, not even Auto-redeem.".to_string(),
+            Answer::Expire => format!(
+                "Nothing uses {} by itself, not even Auto-redeem.",
+                if one { "it" } else { "them" }
+            ),
             _ => continue,
         };
         details.insert(label.to_string(), text);

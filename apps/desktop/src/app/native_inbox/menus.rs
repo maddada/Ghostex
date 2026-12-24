@@ -40,6 +40,7 @@ pub(super) fn choices(session: &SessionKey, row: &Value) -> Vec<Value> {
             let mut item = json!({
                 "label": label,
                 "detail": description,
+                "twoLineRow": true,
                 "command": {
                     "type": "inboxMenu",
                     "op": "answer",

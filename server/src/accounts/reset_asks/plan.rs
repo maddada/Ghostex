@@ -20,12 +20,11 @@ const PREPARED_DRAFT_CLIENT_ID: &str = "gxserver-prepared";
 /// well"), with the facts Ghostex AI needs. Everything in it is theirs to change before it is sent.
 fn prompt(ask: &Ask, shown: &[Shown]) -> String {
     let one = words::count(shown) == 1;
-    let (these, them) = if one {
+    let (these, each) = if one {
         ("this reset", "it")
     } else {
-        ("these resets", "them")
+        ("these resets", "each one")
     };
-    let expires = if one { "it expires" } else { "they expire" };
     let resets: Vec<String> = shown
         .iter()
         .map(|reset| format!("- {}", words::reset_line(reset, true)))
@@ -36,7 +35,7 @@ fn prompt(ask: &Ask, shown: &[Shown]) -> String {
         None => String::new(),
     };
     format!(
-        "Look at all my projects and give me one choices page with everything you recommend we tackle, so we use {these} well.\n\nMy {} {}:\n{}\n\nGhostex uses {them} by itself when that account's limit runs out, or {LAST_CALL_MINUTES} minutes before {expires}. So there is room for what is left of the week now, and a full week after.\n\n- Ask each project's main coordinator what is open, and look yourself where there is none.\n- Say how big each piece of work is, and mark what you recommend.\n- When I have picked, have each project's main coordinator start it on the accounts above.{model}\n- Merging and releasing still ask me first.",
+        "Look at all my projects and give me one choices page with everything you recommend we tackle, so we use {these} well.\n\nMy {} {}:\n{}\n\nGhostex uses {each} by itself when that account's weekly limit runs out, or {LAST_CALL_MINUTES} minutes before it expires. So there is room for what is left of the week now, and a full week after.\n\n- Ask each project's main coordinator what is open, and look yourself where there is none.\n- Say how big each piece of work is, and mark what you recommend.\n- When I have picked, have each project's main coordinator start it on the accounts above.{model}\n- Merging and releasing still ask me first.",
         words::provider_name(ask.provider),
         if one { "reset" } else { "resets" },
         resets.join("\n"),
@@ -59,7 +58,12 @@ pub(super) fn prepare(
     };
     let (content, version) = match unsent {
         Some(draft) => (
-            format!("{}\n\n{prompt}", draft.content.trim_end()),
+            // An earlier prompt nobody changed gives way to this one.
+            if draft.origin_client_id == PREPARED_DRAFT_CLIENT_ID {
+                prompt
+            } else {
+                format!("{}\n\n{prompt}", draft.content.trim_end())
+            },
             // The same draft one revision on, so sending it retires the user's own text too.
             draft.version.map_or_else(fresh, |version| DraftVersion {
                 draft_id: version.draft_id,
