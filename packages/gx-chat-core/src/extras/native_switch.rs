@@ -49,7 +49,7 @@ pub const SWITCH_MODES_INFO: &str = "Native: Best for most people. Ghostex talks
 /// reopens the agent Terminal-based, so all of them go; a Terminal-based chat keeps them, since
 /// there they only show its terminal.
 pub fn switch_to_terminal_based_hidden(state: &ChatState) -> bool {
-    state.session.non_cli_mode && !state.core.composer_row.switch_to_terminal_based
+    state.session.is_native() && !state.core.composer_row.switch_to_terminal_based
 }
 
 /// Drops the `switchToTerminal` buttons of a card's `actions` while
@@ -81,10 +81,19 @@ pub fn canonical_native_agent(raw: &str) -> Option<(&'static str, &'static str)>
     }
 }
 
-/// Computes the "Switch to Native" offer for this chat, or `None` when switching does not apply.
+/// Computes the "Switch to Native" offer for this chat, or `None` when switching does not apply or
+/// is not known to apply yet.
+///
+/// CDXC:AgentProviders 2026-12-24 DECISION:
+/// User: "When a chat is loading on the PC and on the phone, I always see the "Switch to native"
+/// pill appear at the bottom. Please don't show me the pills at the bottom except the ones that are
+/// true." The offer needs a chat known to be Terminal-based, and the chip also needs the chat known
+/// not to be a thread, to be chat-first and not dismissed: any of these still unknown means no chip,
+/// never a guess. A saved copy names none of them (`session/apply.rs` `apply_saved_copy`), so the
+/// chip comes with the first live read, which carries all of them. The rest of the strip follows `extras/saved_copy.rs` `true_from_a_copy`.
 pub fn project(state: &ChatState) -> Option<NativeSwitchOffer> {
     if !state.session.native_mode_switch_capable
-        || state.session.non_cli_mode
+        || state.session.non_cli_mode != Some(false)
         || state.session.collab_guest.is_some()
     {
         return None;
@@ -126,10 +135,10 @@ pub fn project(state: &ChatState) -> Option<NativeSwitchOffer> {
             list.iter()
                 .any(|entry| canonical_native_agent(entry).is_some_and(|(f, _)| f == family))
         } else {
-            state.session.native_switch_dismissed.unwrap_or(false)
+            state.session.native_switch_dismissed.unwrap_or(true)
         }
     } else {
-        state.session.native_switch_dismissed.unwrap_or(false)
+        state.session.native_switch_dismissed.unwrap_or(true)
     };
     let dismissed = dismissed_by_settings
         || state
@@ -153,10 +162,10 @@ pub fn project(state: &ChatState) -> Option<NativeSwitchOffer> {
                 .unwrap_or("chat");
             !pref.eq_ignore_ascii_case("terminal")
         } else {
-            state.session.preferred_chat_first.unwrap_or(true)
+            state.session.preferred_chat_first.unwrap_or(false)
         }
     } else {
-        state.session.preferred_chat_first.unwrap_or(true)
+        state.session.preferred_chat_first.unwrap_or(false)
     };
 
     let queued = state.session.switch_to_native_queued;
@@ -165,9 +174,10 @@ pub fn project(state: &ChatState) -> Option<NativeSwitchOffer> {
         format!("{reason}\nClick × to cancel.")
     });
     // Keep the strip chip visible on Terminal chats (including coordinators) even when Native is
-    // already the default for new chats, until this chat is actually Native (`non_cli_mode == true`)
+    // already the default for new chats, until this chat is actually Native (`non_cli_mode == Some(true)`)
     // or the user explicitly dismisses the chip per agent.
-    let show_chip = queued || (!state.session.is_coordinator_thread && chat_first && !dismissed);
+    let show_chip =
+        queued || (state.session.is_coordinator_thread == Some(false) && chat_first && !dismissed);
 
     Some(NativeSwitchOffer {
         family: family.to_string(),
