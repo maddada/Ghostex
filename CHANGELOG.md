@@ -39,6 +39,9 @@
 - **Ghostex no longer closes by itself right after it starts on a Mac.** It could happen when a web page opened at the same moment as the window.
 - **History, Reload and Annotate keep working in the Browser after you change a setting.** Their shortcuts, Cmd+Y among them, stopped until Ghostex was opened again.
 - **Setting up dictation takes one click.** Press Install Hex on the microphone, in Settings or on the phone: one dialog downloads Hex, checks that it's the official one, gets its speech model and lets you try it. Hide it and keep working, or cancel and continue later. Remove Hex in Settings > Dictation takes it off again.
+- **A coordinator's pink dot stays while a question of finished work still waits for you,** and its alert stays unread until you answer.
+- **The first question an agent sends you after Ghostex starts rings,** and old questions from your other computers no longer ring again when Ghostex starts or they reconnect.
+- **Live pages that build their questions with their own script open properly again.** Ghostex could write a question number into the script and break it.
 
 ## 14.1.0 - 2026-12-23
 
