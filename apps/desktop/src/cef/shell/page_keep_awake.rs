@@ -2,8 +2,8 @@
 //! into still holds text they have not sent.
 //!
 //! CDXC:CefRuntime 2026-09-30 WHY:
-//! CEF's AudioHandler cannot answer "is this page playing": attaching one captures the page's
-//! audio streams instead of sending them to the speakers. The page is asked instead, over the
+//! CEF's AudioHandler cannot answer "is this page playing": it says when a page starts to be
+//! heard, never when that ends (shell/page_sound.rs), and an unsent text is not its business. The page is asked instead, over the
 //! DevTools protocol the appearance code already drives. Comparing form fields with their
 //! defaults does not work either, because React keeps an input's default in step with its value,
 //! so every page gets a listener that remembers the last field typed into, and the question asks

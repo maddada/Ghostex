@@ -17,6 +17,7 @@ use gpui::px;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::ManagedTooltipPlacement;
 
+use crate::app::browser_tab_sound::sound_icon;
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
@@ -175,6 +176,12 @@ impl GhostexGpuiApp {
             asleep,
             drag,
         } = self.browser_page_tab_parts(entry);
+        let sound = self.browser_tab_sound(tab_id);
+        // A pinned tab has room for one icon only.
+        let icon = match sound.filter(|_| pinned) {
+            Some(sound) => sound_icon(sound),
+            None => icon,
+        };
         let view = cx.entity().clone();
         let tooltip_title = title.clone();
         let tab_frame = Self::view_strip_tab_frame(
@@ -243,6 +250,9 @@ impl GhostexGpuiApp {
                         .text_ellipsis()
                         .child(title),
                 )
+            })
+            .when_some(sound.filter(|_| !pinned), |this, sound| {
+                this.child(self.render_browser_tab_speaker(tab_id, sound, cx))
             })
             // Every tab closes like a view tab, the empty "New Tab" placeholder included: closing
             // the Browser's last tab closes the Browser view and brings back the view picker.

@@ -17,6 +17,7 @@ use gpui_component::v_flex;
 
 use crate::GhostexGpuiApp;
 use crate::app::browser_page_crash::crash_card;
+use crate::app::browser_tab_sound::tab_sound;
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
@@ -295,6 +296,10 @@ impl GhostexGpuiApp {
                     tab,
                     page(tab_id).is_some(),
                     selected == Some(tab_id),
+                )
+                .children(
+                    tab_sound(tab, page(tab_id).is_some())
+                        .map(|sound| self.render_project_tab_speaker(project, tab_id, sound, cx)),
                 )
                 .on_mouse_down(
                     MouseButton::Left,

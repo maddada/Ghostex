@@ -8878,5 +8878,9 @@
  "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex 无法判断哪个权限级别更新，因此保留了较低的级别。要提高它，请打开 设置 > 智能体权限。",
  "This page crashed": "此页面已崩溃",
  "It stopped working. Reload opens it again, but text you typed there may be lost.": "页面已停止工作。点击“重新加载”可再次打开，但你在其中输入的文字可能会丢失。",
- "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "页面内存不足。点击“重新加载”可再次打开，但你在其中输入的文字可能会丢失。"
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "页面内存不足。点击“重新加载”可再次打开，但你在其中输入的文字可能会丢失。",
+ "Mute Tab": "将标签页静音",
+ "Unmute Tab": "取消标签页静音",
+ "Mute tab": "将标签页静音",
+ "Unmute tab": "取消标签页静音"
 }

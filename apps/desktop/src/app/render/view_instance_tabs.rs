@@ -27,6 +27,7 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::ManagedTooltipPlacement;
 use gpui_component::v_flex;
 
+use crate::app::browser_tab_sound::sound_icon;
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
@@ -220,6 +221,13 @@ impl GhostexGpuiApp {
             pinned,
             drag,
         } = tab;
+        let sound = match &instance {
+            ViewInstance::BrowserPage(page) => {
+                let sound = self.browser_tab_sound(page.tab_id);
+                sound.map(|sound| (page.tab_id, sound))
+            }
+            _ => None,
+        };
         let select = instance.clone();
         let shows_drop_marker =
             row == ViewInstanceRow::BrowserPages && self.browser_page_row_drop_index == Some(index);
@@ -309,7 +317,10 @@ impl GhostexGpuiApp {
             .when(shows_drop_marker, |this| {
                 this.child(view_strip_drop_line(index == 0))
             })
-            .children(icon)
+            .children(match sound.filter(|_| pinned) {
+                Some((_, sound)) => Some(sound_icon(sound)),
+                None => icon,
+            })
             .when(!pinned, |this| {
                 this.child(
                     div()
@@ -323,6 +334,9 @@ impl GhostexGpuiApp {
                             label.to_string(),
                         )),
                 )
+            })
+            .when_some(sound.filter(|_| !pinned), |this, (tab, sound)| {
+                this.child(self.render_browser_tab_speaker(tab, sound, cx))
             })
             // A pinned tab closes from its menu only, as the strip's pinned tabs do.
             .when(closable && !pinned, |this| {

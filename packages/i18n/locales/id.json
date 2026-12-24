@@ -8871,5 +8871,9 @@
  "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex tidak dapat memastikan tingkat izin mana yang lebih baru, jadi tingkat yang lebih rendah dipertahankan. Untuk menaikkannya, buka Pengaturan > Izin Agen.",
  "This page crashed": "Halaman ini berhenti mendadak",
  "It stopped working. Reload opens it again, but text you typed there may be lost.": "Halaman ini tidak berfungsi lagi. Muat ulang akan membukanya kembali, tetapi teks yang Anda ketik di sana mungkin hilang.",
- "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Halaman ini kehabisan memori. Muat ulang akan membukanya kembali, tetapi teks yang Anda ketik di sana mungkin hilang."
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Halaman ini kehabisan memori. Muat ulang akan membukanya kembali, tetapi teks yang Anda ketik di sana mungkin hilang.",
+ "Mute Tab": "Bisukan tab",
+ "Unmute Tab": "Bunyikan tab",
+ "Mute tab": "Bisukan tab",
+ "Unmute tab": "Bunyikan tab"
 }

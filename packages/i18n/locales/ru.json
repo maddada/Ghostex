@@ -8875,5 +8875,9 @@
  "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex не смог определить, какой уровень разрешений новее, поэтому оставил более низкий. Чтобы повысить его, откройте Настройки > Разрешения агентов.",
  "This page crashed": "Страница аварийно закрылась",
  "It stopped working. Reload opens it again, but text you typed there may be lost.": "Она перестала работать. «Перезагрузить» откроет её снова, но введённый там текст может пропасть.",
- "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Ей не хватило памяти. «Перезагрузить» откроет её снова, но введённый там текст может пропасть."
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Ей не хватило памяти. «Перезагрузить» откроет её снова, но введённый там текст может пропасть.",
+ "Mute Tab": "Выключить звук вкладки",
+ "Unmute Tab": "Включить звук вкладки",
+ "Mute tab": "Выключить звук вкладки",
+ "Unmute tab": "Включить звук вкладки"
 }

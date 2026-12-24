@@ -8872,5 +8872,9 @@
  "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "O Ghostex não conseguiu saber qual nível de permissão é mais recente, então manteve o mais baixo. Para aumentá-lo, abra Configurações > Permissões dos agentes.",
  "This page crashed": "Esta página travou",
  "It stopped working. Reload opens it again, but text you typed there may be lost.": "Ela parou de funcionar. Recarregar abre a página de novo, mas o texto que você digitou nela pode se perder.",
- "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Ela ficou sem memória. Recarregar abre a página de novo, mas o texto que você digitou nela pode se perder."
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Ela ficou sem memória. Recarregar abre a página de novo, mas o texto que você digitou nela pode se perder.",
+ "Mute Tab": "Silenciar aba",
+ "Unmute Tab": "Reativar som da aba",
+ "Mute tab": "Silenciar aba",
+ "Unmute tab": "Reativar som da aba"
 }
