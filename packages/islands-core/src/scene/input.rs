@@ -3,7 +3,7 @@
 //! Two fingers sideways slide the strip, which always comes to rest on a stop. While a chat has the
 //! focus, up and down belongs to the island under the pointer (its chat scrolls), except over the
 //! ground, an island's bar, a gap or a slice at the edge, where it changes lanes. With nothing
-//! focused, or with Command and Option held, it changes lanes from anywhere. A web page that can
+//! focused, or with the keys for it held, it changes lanes from anywhere. A web page that can
 //! scroll sideways under the pointer gets a swipe before the strip does, which has it from the
 //! page's edge. A gesture keeps the direction it started with, and whoever it began with.
 //!
@@ -32,8 +32,8 @@ pub struct Scroll {
     pub dy: f32,
     pub phase: Phase,
     pub shift: bool,
-    /// Command and Option are both held.
-    pub lanes_key: bool,
+    /// The keys for it are held, so it is the lanes' wherever the pointer is.
+    pub always: bool,
     pub sideways: Sideways,
 }
 
@@ -405,7 +405,7 @@ impl Scene {
                 raw: from,
             };
         }
-        if s.lanes_key || !self.scrolls_vertically(s.pos) {
+        if s.always || !self.scrolls_vertically(s.pos) {
             let from = self.lane_pos.value;
             return Track::Lanes { from, raw: from };
         }
@@ -552,28 +552,33 @@ impl Scene {
             return Route::Content;
         }
         let sideways = dx.abs() > dy.abs();
-        if !sideways && !self.in_overview() && !s.lanes_key && self.scrolls_vertically(s.pos) {
+        if !sideways && !self.in_overview() && !s.always && self.scrolls_vertically(s.pos) {
             return Route::Content;
         }
         if self.now - self.swipe.wheel_at < NOTCH {
             return Route::Taken;
         }
         self.swipe.wheel_at = self.now;
+        self.step(sideways, if sideways { dx } else { dy } < 0.0);
+        Route::Taken
+    }
+
+    /// One island along the lane, or one lane on: what a notch of a mouse wheel is worth.
+    pub fn step(&mut self, sideways: bool, on: bool) {
         if sideways {
-            self.act(if dx < 0.0 {
+            self.act(if on {
                 Action::FocusRight
             } else {
                 Action::FocusLeft
             });
-        } else {
-            let dir = if dy < 0.0 { 1 } else { -1 };
-            if self.in_overview() {
-                self.step_row(dir);
-            } else {
-                self.swipe_to_lane(self.lanes.at() as i32 + dir);
-            }
+            return;
         }
-        Route::Taken
+        let dir = if on { 1 } else { -1 };
+        if self.in_overview() {
+            self.step_row(dir);
+        } else {
+            self.swipe_to_lane(self.lanes.at() as i32 + dir);
+        }
     }
 
     /// A pinch: fingers together zooms out to every lane, apart goes into the island or the lane
