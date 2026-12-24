@@ -53,8 +53,6 @@ pub(super) fn section_heading_title(id: &str, is_no_project: bool) -> String {
     // `sidebar_view/lanes.rs`).
     let of_a_lane = match id {
         "threads" => Some("Threads"),
-        "recent" => Some("Recent"),
-        "more" => Some("More chats"),
         "pages" => Some("Web pages"),
         _ => None,
     };

@@ -7,7 +7,10 @@
 //! User, of the Undo starting over the sidebar's right edge: "this is overlapping here wish it wasn't overlapping and it was always anchoreed to be outside of the sidebar". A sidebar action's notice starts a small gap right of the sidebar's outer edge, which is the work area card's left edge, never of the row, whose right end is inset by an amount each layout picks for itself. Its shadow is cut at that edge. It follows the sidebar as it is resized or slides, sits beside the rail while the sidebar is hidden, and beside the floating sidebar while that is out. A row that is no longer drawn leaves its notice at the height it was last drawn at, superseding the 2026-12-22 rule that sent it above the chat's controls. In a narrow window the card narrows and its title ends in ….
 //!
 //! CDXC:AppModal 2026-12-22 WHY:
-//! The stacks are placed while the window prepaints, after the sidebar and the chats laid out this frame, so a chat box that grows or a sidebar that scrolls moves its toast in the same frame. The chats and the sidebar are cached views whose measuring canvases only run when they draw again; a reused frame keeps its bounds, so their last measurement is still where they are. A chat drawn this frame marks itself (`drawn_chat_marker`), so a chat hidden behind another view never anchors a toast.
+//! The stacks are placed while the window prepaints, after the sidebar and the chats laid out this frame, so a chat box that grows or a sidebar that scrolls moves its toast in the same frame. The chats and the sidebar are cached views whose measuring canvases only run when they draw again; a reused frame keeps its bounds, so their last measurement is still where they are. A chat drawn this frame marks itself (`drawn_marker`), so a chat hidden behind another view never anchors a toast.
+//!
+//! CDXC:AppModal 2026-12-24 DECISION:
+//! User, of a toast above the Inbox: "I see it flicker between this position and this position at the bottom center of the app. We need it to stay above the inbox and not flicker between two positions." A mark belongs to the view that drew it and lasts until that view draws again: Ghostex Flow's strip is a cached view, so in a frame that reuses it no chat marks itself, and marks cleared by every frame of the window sent the toast to the bottom centre for that frame. A stack also stays above the chat it first sat above while that chat is drawn, when the focus goes elsewhere too; only a toast that came from another chat moves it.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -30,8 +33,10 @@ thread_local! {
     /// A row that is gone keeps its last one, so the notice about it stays where it was.
     static SIDEBAR_ROWS: RefCell<HashMap<WindowId, HashMap<String, Bounds<Pixels>>>> =
         RefCell::new(HashMap::new());
-    /// The chat views drawn in the window's frame so far (`begin_toast_frame`).
-    static DRAWN_CHATS: RefCell<Vec<EntityId>> = const { RefCell::new(Vec::new()) };
+    /// What each view drew when it last drew: chats, and views that draw chats themselves, each
+    /// with how far from its own place it was shown (`begin_toast_frame`).
+    static DRAWN: RefCell<HashMap<EntityId, Vec<(EntityId, gpui::Point<Pixels>)>>> =
+        RefCell::new(HashMap::new());
 }
 
 /// A chat row the sidebar laid out at `bounds`.
@@ -103,19 +108,22 @@ fn beside_origin(
     gpui::point(edge + px(ANCHOR_GAP) - card_shift, y)
 }
 
-/// The window's root starts drawing: no chat is drawn yet.
-pub(crate) fn begin_toast_frame() {
-    DRAWN_CHATS.with_borrow_mut(Vec::clear);
+/// `view`, the window's root or a view that draws chats itself, starts drawing: it has drawn no
+/// chat yet.
+pub(crate) fn begin_toast_frame(view: EntityId) {
+    DRAWN.with_borrow_mut(|drawn| drawn.entry(view).or_default().clear());
 }
 
-/// An invisible mark in a hosted chat that says the chat drew this frame.
-pub(crate) fn drawn_chat_marker(chat: EntityId) -> impl IntoElement {
+/// An invisible mark beside `what`, a hosted chat or a view that draws chats itself, that says the
+/// view around it drew it, `moved` from its own place.
+pub(crate) fn drawn_marker(what: EntityId, moved: gpui::Point<Pixels>) -> impl IntoElement {
     canvas(
-        move |_, _, _| {
-            DRAWN_CHATS.with_borrow_mut(|drawn| {
-                if !drawn.contains(&chat) {
-                    drawn.push(chat);
-                }
+        move |_, window, _| {
+            let by = window.current_view();
+            DRAWN.with_borrow_mut(|drawn| {
+                let drawn = drawn.entry(by).or_default();
+                drawn.retain(|(known, _)| *known != what);
+                drawn.push((what, moved));
             });
         },
         |_, _, _, _| {},
@@ -124,8 +132,21 @@ pub(crate) fn drawn_chat_marker(chat: EntityId) -> impl IntoElement {
     .size_0()
 }
 
-fn chat_drawn(chat: EntityId) -> bool {
-    DRAWN_CHATS.with_borrow(|drawn| drawn.contains(&chat))
+/// How far from its own place `chat` is shown in the frame of the window whose root is `root`, or
+/// `None` when it isn't in it.
+fn chat_drawn(root: EntityId, chat: EntityId) -> Option<gpui::Point<Pixels>> {
+    DRAWN.with_borrow(|drawn| {
+        let shown_by = |view: EntityId| {
+            let shown = drawn.get(&view)?.iter().find(|(what, _)| *what == chat);
+            shown.map(|(_, moved)| *moved)
+        };
+        shown_by(root).or_else(|| {
+            drawn
+                .get(&root)?
+                .iter()
+                .find_map(|(view, _)| shown_by(*view))
+        })
+    })
 }
 
 /// The toast stacks of one window and what they sit next to.
@@ -134,11 +155,10 @@ pub(crate) struct ToastPlacement {
     pub(crate) main: Option<gpui::Entity<GpuiAppToastWindow>>,
     /// The stack beside the sidebar.
     pub(crate) beside: Option<BesideSidebar>,
-    /// The chats whose controls the main stack may sit above, best first.
+    /// The chats whose controls the main stack may sit above, best first after the ones its toasts
+    /// came from and the one it already sits above. Only a chat in this frame counts
+    /// (`drawn_marker`).
     pub(crate) chats: Vec<gpui::Entity<NativeChatView>>,
-    /// Only a chat marked drawn this frame counts (`drawn_chat_marker`); the web build passes the
-    /// one chat it shows.
-    pub(crate) drawn_only: bool,
 }
 
 impl ToastPlacement {
@@ -185,11 +205,23 @@ impl ToastPlacement {
             px(0.0)
         };
         let margin = px(EDGE_MARGIN);
-        let controls = self.chats.iter().find_map(|chat| {
-            if self.drawn_only && !chat_drawn(chat.entity_id()) {
-                return None;
-            }
-            chat.read(cx).toast_anchor_bounds()
+        let controls = self.main.as_ref().and_then(|main| {
+            let stack = main.read(cx);
+            let above = stack.above.get();
+            let stays = self
+                .chats
+                .iter()
+                .find(|chat| Some(chat.entity_id()) == above);
+            let came_from: Vec<_> = stack.source_chats().collect();
+            let mut chats = came_from.iter().chain(stays).chain(&self.chats);
+            let root = window.current_view();
+            let (chat, controls) = chats.find_map(|chat| {
+                let moved = chat_drawn(root, chat.entity_id())?;
+                let controls = chat.read(cx).toast_anchor_bounds()?;
+                Some((chat.entity_id(), controls + moved))
+            })?;
+            stack.above.set(Some(chat));
+            Some(controls)
         });
         // The cards' centre line, the stack's bottom edge and the cards' width.
         let (centre_x, bottom, card_width) = match controls {
@@ -312,6 +344,7 @@ impl GpuiAppToastWindow {
                 toasts,
                 hovered_toast_id: None,
                 hovered_switch_button: None,
+                above: Default::default(),
             }));
         }
         cx.notify();

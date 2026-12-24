@@ -23,6 +23,9 @@
 - **Flow: the sidebar follows you.** Go to another chat or lane by keys or a swipe, and the list scrolls to it when it is out of sight.
 - **Drag a chat, a coordinator too, wherever you want it in the sidebar.** Drop it on another project to put it there, or between two to give it a place of its own, with the threads it started. In Flow that is a lane of its own. Only its place changes: it keeps working in its own project, and Undo or a drop on that project puts it back. Right-click does it too: Show under project in Classic, Move to lane in Flow. To make a chat work in another project, right-click it and choose Move to project.
 - **Home is the first Space.** Ghostex AI and the chats without a project are there, in Classic and in Flow, so your other Spaces hold just your projects.
+- **Flow: every lane has its own colour.** A square with two letters of its name stands where the crown was, in the list and in the narrow column of the closed sidebar. Other coordinators in a lane have a white crown.
+- **Flow: New lane is the button at the top of the sidebar,** where Classic has Add project. In Flow, Add Project is in the ☰ menu.
+- **Flow lists your chats without a project at Home,** like Classic, instead of folding them away under More chats.
 - **Flow: projects in a Group are lanes like all others,** in the order Classic has them, so every folder is a lane you can drag onto another.
 - **Flow keeps the chats of a computer that is not connected,** faded, as Classic does.
 - **Flow has everything of a Space that comes from another workspace.** Its projects and chats were left out there, so a Space that is full in Classic looked empty. Lanes that are new to your list open by themselves when a chat in them runs or waits for you.
@@ -33,6 +36,7 @@
 - **Flow: Back and Forward go through the chats you opened there,** one by one and across lanes. Classic and Flow each keep their own way back.
 - **Flow starts with the chat you had open.** The first switch showed an empty new chat instead.
 - **Flow: a question you open from the Inbox lands over its own chat,** also while the lane still slides there.
+- **Notices stay where they are.** In Flow they could jump from above the Inbox to the bottom of the window for a moment. The “Moved … Undo” message now shows beside the sidebar instead of over its edge.
 - **Flow: Undo puts a moved chat back where it was in its lane.** It came back as the last one.
 - **Flow: a new terminal takes dictation and emoji right away.** After a visit to Classic the first one needed a click before.
 - **Popout works in Flow.** Right-click an island or a chat in the sidebar and choose Popout to give a chat or terminal a window of its own, as in Classic. It stays open whichever lane or Space you go to, and when you switch between Flow and Classic. Bring Back puts it in its lane again.
@@ -93,6 +97,11 @@
 - **A Browser page that stays blank repairs itself.** Ghostex draws it again, and opens it anew once if that didn't help. It waits while you have text typed there.
 - **A Browser page that crashes says so.** A card takes its place, with Reload to open it again. Before, the page stayed empty.
 - **Mute a Browser tab.** A tab that plays sound shows a speaker. Click it to mute the tab, and again to hear it, or right-click the tab.
+- **Many clicks show right away, also for a chat on another computer.** Pin, park, snooze, star or tag a chat, rename or remove a project, delete or send a waiting message, commit, withdraw or snooze a Live page or switch account, and you see it at once. If it can't be done, it goes back to how it was and Ghostex says why. On the phone, snooze and project changes do the same.
+- **A chat's row says what is happening to it:** Moving…, Going to sleep…, Being made… (a fork) or Opening… (a closed chat you reopen). A fork and a reopened chat have their row from your click.
+- **Your reply to an Inbox card shows in the chat right away.** The card went away at once, but your answer took about 5 seconds to show.
+- **A chat on another computer opens at once** with its saved messages, and catches up from there.
+- **On the phone, a new chat opens on your tap.** Type while the computer starts it. A message you send early goes out as soon as the chat is ready, and your text stays if it can't start.
 
 ## 14.1.0 - 2026-12-23
 
