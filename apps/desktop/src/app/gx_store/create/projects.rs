@@ -279,6 +279,7 @@ impl GhostexGpuiApp {
         if !output.changes.is_empty() {
             self.gx_store.sidebar_list.note_changes(&output.changes);
             self.gx_store_update_sidebar_list(cx);
+            #[cfg(not(ghostex_web))]
             self.gx_store_publish_workspace_focus(cx);
         }
     }
