@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
+use super::finished_thread_backlog::mark_old_threads;
 use super::route_http::sleep_work_cleanup_session;
 use super::work_cleanup_threads::is_idle_thread;
 use super::{dispatch_zmx_lifecycle_http_blocking, schedule_presentation_session_delta, AppState};
@@ -31,12 +32,19 @@ use crate::work_mode::{cleaned_thread_holds_place, presentation_session_work};
 const INTERVAL: Duration = Duration::from_secs(120);
 /// How long a finished thread stays open for a follow-up or a look.
 const QUIET_BEFORE_CLOSE_MS: i64 = 60 * 60 * 1000;
+/// How many threads one pass looks into (their folder, chat and open questions) and how many it
+/// closes, at most. The next pass goes on behind the last one, so a pile of old done threads goes a
+/// few at a time and the ones that stay never hold up the rest.
+const LOOKS_PER_PASS: usize = 8;
+const CLOSES_PER_PASS: usize = 3;
 
 /// What the pass does with one marked thread now.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Verdict {
     /// It was reopened, closed or removed: the mark has nothing left to do.
     Forget,
+    /// Not its turn yet, and nothing beyond its records was looked into.
+    Wait,
     /// Something is still in it; asked again next time.
     Keep,
     /// Only its agent still runs: it goes to sleep first, under the sleep's own rules.
@@ -50,20 +58,27 @@ pub(crate) fn spawn_finished_thread_close_task(
 ) -> tokio::task::JoinHandle<()> {
     let state = state.clone();
     let mut shutdown = state.shutdown_tx.subscribe();
+    let started_at = crate::presentation::now_iso();
     tokio::spawn(async move {
+        let mut old_threads_marked = false;
+        let mut last_looked_at = None;
         loop {
+            if !old_threads_marked {
+                old_threads_marked = mark_old_threads(&state, &started_at).await;
+            }
             tokio::select! {
                 _ = shutdown.recv() => break,
                 _ = tokio::time::sleep(INTERVAL) => {}
             }
-            run_once(&state).await;
+            run_once(&state, &mut last_looked_at).await;
         }
     })
 }
 
-async fn run_once(state: &Arc<AppState>) {
+/// `last_looked_at`: the last thread an earlier pass looked into.
+async fn run_once(state: &Arc<AppState>, last_looked_at: &mut Option<SessionKey>) {
     let reader = state.clone();
-    let Ok(marked) = tokio::task::spawn_blocking(move || {
+    let Ok(mut marked) = tokio::task::spawn_blocking(move || {
         open_gxserver_database(&reader.paths)
             .map(|db| coordinators::list_finished_by_itself(&db))
             .unwrap_or_default()
@@ -72,24 +87,37 @@ async fn run_once(state: &Arc<AppState>) {
     else {
         return;
     };
+    if let Some(last) = last_looked_at {
+        let next = marked.partition_point(|key| &*key <= last);
+        marked.rotate_left(next);
+    }
+    let (mut looks, mut closes) = (0, 0);
     for key in marked {
-        if step(state, &key).await == Verdict::Sleep {
+        let may_look = looks < LOOKS_PER_PASS && closes < CLOSES_PER_PASS;
+        let verdict = step(state, &key, may_look).await;
+        if matches!(verdict, Verdict::Forget | Verdict::Wait) {
+            continue;
+        }
+        looks += 1;
+        closes += usize::from(verdict != Verdict::Keep);
+        if verdict == Verdict::Sleep {
             sleep_work_cleanup_session(state, &key.0, &key.1).await;
             // Every rule again, now against a session with no program running in it.
-            step(state, &key).await;
+            step(state, &key, true).await;
         }
+        *last_looked_at = Some(key);
     }
 }
 
 /// Judges one thread and, when it may go, forgets or closes it in the same breath.
-async fn step(state: &Arc<AppState>, key: &SessionKey) -> Verdict {
+async fn step(state: &Arc<AppState>, key: &SessionKey, may_look: bool) -> Verdict {
     let (state, key) = (state.clone(), key.clone());
     tokio::task::spawn_blocking(move || {
-        let verdict = judge(&state, &key).unwrap_or(Verdict::Keep);
+        let verdict = judge(&state, &key, may_look).unwrap_or(Verdict::Keep);
         match verdict {
             Verdict::Forget => forget(&state, &key),
             Verdict::Close => close(&state, &key),
-            Verdict::Keep | Verdict::Sleep => {}
+            Verdict::Wait | Verdict::Keep | Verdict::Sleep => {}
         }
         verdict
     })
@@ -103,8 +131,9 @@ fn forget(state: &AppState, key: &SessionKey) {
     }
 }
 
-/// BLOCKING. `None` when something could not be read, which keeps the thread.
-fn judge(state: &AppState, key: &SessionKey) -> Option<Verdict> {
+/// BLOCKING. `None` when something could not be read, which keeps the thread. `may_look`: whether
+/// this pass may still look beyond the thread's records.
+fn judge(state: &AppState, key: &SessionKey, may_look: bool) -> Option<Verdict> {
     let (project_id, session_id) = (key.0.as_str(), key.1.as_str());
     let db = open_gxserver_database(&state.paths).ok()?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -115,7 +144,10 @@ fn judge(state: &AppState, key: &SessionKey) -> Option<Verdict> {
         return Some(Verdict::Forget);
     };
     let lifecycle = effective_lifecycle_state(&session);
-    if !thread.is_resolved() || lifecycle == "stopped" {
+    if !thread.is_resolved()
+        || lifecycle == "stopped"
+        || !coordinators::finished_by_itself_still_holds(&db, key).ok()?
+    {
         return Some(Verdict::Forget);
     }
     let project = repository.get_project(project_id).ok()??;
@@ -132,14 +164,14 @@ fn judge(state: &AppState, key: &SessionKey) -> Option<Verdict> {
             .is_empty()
         || coordinators::thread_owes_work(project_id, session_id)
     {
-        return Some(Verdict::Keep);
+        return Some(Verdict::Wait);
     }
     let quiet_since =
         chrono::DateTime::parse_from_rfc3339(&crate::presentation::last_active_at(&session))
             .ok()?
             .timestamp_millis();
-    if chrono::Utc::now().timestamp_millis() - quiet_since < QUIET_BEFORE_CLOSE_MS {
-        return Some(Verdict::Keep);
+    if chrono::Utc::now().timestamp_millis() - quiet_since < QUIET_BEFORE_CLOSE_MS || !may_look {
+        return Some(Verdict::Wait);
     }
     let presentation = build_presentation_session_delta(&db, &repository, project_id, session_id)
         .ok()?

@@ -6170,7 +6170,9 @@ version of the Projects features in Cursor and Claude Code.
   an hour of quiet. It stays open while something is left in it: a question or an
   approval, a page you have not answered, a queued or half-written message,
   background work, changes not committed or pushed, an open pull request, a merged worktree
-  to clean up, a pin or tag, or anything you wrote in it yourself. A closed
+  to clean up, a pin or tag, or anything you wrote in it yourself. Threads that were
+  already done before Ghostex did this close under the same rules, a few at a time after
+  the update, except the ones the coordinator kept open on purpose. A closed
   thread is not lost: when a follow-up comes, the coordinator reopens it or
   messages it, and the same conversation resumes under the coordinator with
   everything it knew. A message you send it in its chat reopens it the same
