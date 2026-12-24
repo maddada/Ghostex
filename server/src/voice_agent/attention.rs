@@ -84,6 +84,13 @@ pub(super) fn attention(session: &Value, thread: ThreadState) -> Option<Attentio
     }
 }
 
+/// How many of `all` the call lists in the words of `key` ([`Attention::key`]).
+pub(super) fn count(all: &[SessionInfo], key: &str) -> usize {
+    all.iter()
+        .filter(|s| s.attention().is_some_and(|it| it.key() == key))
+        .count()
+}
+
 /// A session whose screen may say what its agent rang for.
 pub(super) struct Bell {
     project_id: String,

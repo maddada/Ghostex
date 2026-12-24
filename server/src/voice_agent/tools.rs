@@ -1039,11 +1039,7 @@ async fn list_sessions(state: &Arc<AppState>, args: &Value) -> Result<Value, Str
             .filter(|s| s.attention().is_none() && s.shown_state() == state)
             .count()
     };
-    let counted = |key: &str| {
-        all.iter()
-            .filter(|s| s.attention().is_some_and(|it| it.key() == key))
-            .count()
-    };
+    let counted = |key: &str| super::attention::count(&all, key);
     // The ones that wait on the user are never cut off: one that still works stands far down.
     let past_the_bound = all.iter().skip(LIST_MAX).filter(|s| s.waits_on_user());
     let mut result = json!({
