@@ -1953,6 +1953,9 @@ where they are while you open, change and close views.
   also shows a "Model change failed" row in the list above the chat box; click it
   for the agent's diagnostic, including the model and thinking level you picked.
   Pick model opens the model menu.
+- "Claude switched to Sonnet 5.6" with "Your organization doesn't allow Opus 5.6." under it
+  (with whichever models they are) means your organization's Claude settings don't allow
+  the model you picked, so Claude uses another one. Only your administrator can change that.
 - "Claude switched to Opus 4.8" in a chat (with whichever model it was) means Claude Code
   moved the chat to another model by itself, after its safety check stopped a reply. The
   line under it says why. The chat stays on that model; pick the old one again in the

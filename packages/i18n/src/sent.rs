@@ -10,11 +10,18 @@
 use crate::{language, tr, tr_args, Language};
 
 const SENT: &[&str] = &[
+    "A biology safety check stopped the reply. Pick your old model in the chat box to go back.",
+    "A biology safety check stopped {model}'s reply. Pick {same} in the chat box to go back.",
+    "A cybersecurity safety check stopped the reply. Pick your old model in the chat box to go back.",
+    "A cybersecurity safety check stopped {model}'s reply. Pick {same} in the chat box to go back.",
+    "A safety check stopped the reply. Pick your old model in the chat box to go back.",
+    "A safety check stopped {model}'s reply. Pick {same} in the chat box to go back.",
     "Agents can only read through this workspace's connectors for now, and the damaged file is kept as {file}. Set the rules again in Settings > Connectors.",
     "Agents can only read through this workspace's connectors until it can. Check that you can open {path}.",
     "Autopilot is off, on its strictest settings, and the damaged file is kept as {file}. Set it up again in Settings > Autopilot.",
     "Autopilot stays off until it can. Check that you can open {path}.",
     "Autopilot's settings file was damaged",
+    "Claude switched to {model}",
     "Connector rules file was damaged",
     "Couldn't apply the permission level everywhere",
     "Couldn't bring this chat's work along, so it wasn't restored. Try again, or restart Ghostex if it keeps happening.",
@@ -48,6 +55,8 @@ const SENT: &[&str] = &[
     "The lower level is saved but isn't in effect everywhere yet. Ghostex keeps trying, or restart Ghostex to apply it.",
     "This file is a link to a place outside the project, or to a file that is gone. Change the real file instead, or replace the link.",
     "Your last saved settings are back, and the damaged file is kept as {file}. Check them in Settings > Autopilot.",
+    "Your organization doesn't allow the model you picked.",
+    "Your organization doesn't allow {model}.",
     "{path} is damaged, and Ghostex couldn't set it aside. Move the file somewhere else, then try again.",
     "{path} is damaged, so the skill is still on for Claude. Repair or remove the file, then try again.",
 ];

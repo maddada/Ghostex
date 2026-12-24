@@ -12,6 +12,17 @@ use crate::transcript::noise::shown_model_name;
 /// The custom message type gxserver gives the row, whose details are `from`, `to` and `category`.
 pub const MODEL_REFUSAL_FALLBACK: &str = "model-refusal-fallback";
 
+/// The same row when the organization's settings do not allow the model that was asked for (`from`).
+/// It has a type of its own because a chat from before it would give a safety check as the reason;
+/// that one shows the message's text instead.
+///
+/// CDXC:SessionChat 2026-12-24 DECISION:
+/// User (Q2705, T3 Code comparison page, "A note when your organization does not allow a model"): the chat says that Claude uses another model because of the organization, in the same row as after a safety check, instead of Claude's own sentence with raw model names.
+pub const MODEL_RESTRICTION: &str = "model-restriction";
+
+/// The `reason` in a restriction's details.
+pub const ORGANIZATION: &str = "organization";
+
 fn details(message: &ChatMessage) -> Option<&Value> {
     if message.role != ChatRole::System {
         return None;
@@ -19,7 +30,9 @@ fn details(message: &ChatMessage) -> Option<&Value> {
     message
         .custom_message
         .as_ref()
-        .filter(|custom| custom.custom_type == MODEL_REFUSAL_FALLBACK)?
+        .filter(|custom| {
+            [MODEL_REFUSAL_FALLBACK, MODEL_RESTRICTION].contains(&custom.custom_type.as_str())
+        })?
         .details
         .as_ref()
 }
@@ -38,8 +51,14 @@ fn title(details: &Value) -> Option<String> {
     Some(format!("Claude switched to {}", model_name(details, "to")?))
 }
 
-/// Why it moved, and how to go back.
+/// Why it moved, and how to go back when that is possible.
 fn note(details: &Value) -> String {
+    if details["reason"] == ORGANIZATION {
+        return match model_name(details, "from") {
+            Some(from) => format!("Your organization doesn't allow {from}."),
+            None => "Your organization doesn't allow the model you picked.".to_string(),
+        };
+    }
     let check = match details["category"].as_str() {
         Some("cyber") => "A cybersecurity safety check",
         Some("bio") => "A biology safety check",
