@@ -1817,7 +1817,10 @@ where they are while you open, change and close views.
   (Rename, then the place's own: Pin and Popout in the sidebar, Files and
   Links and Side Chat in the chat box), then the place's own rows (Snooze and
   Park in the sidebar; the chat box's folded controls, View and Stop Reading in
-  a chat), then Coordinator, Mark Thread Done, Copy and Tag As. **More** holds
+  a chat), then Coordinator, Mark Thread Done, Copy and Tag As. The phone
+  chat's ⋯ starts with two rows of tiles instead (one while two panes are
+  open): Rename, Files & Links, Side Chat and Attach, then Files, Changes, New
+  Terminal and Search. **More** holds
   Sleep, Fork, Bring Back to Parent, Full Reload, Switch Account, Delayed Send and Note, then Close
   After Done, Handoff / Export, Link to, Branches, Make Coordinator and
   Postpone By, then the place's rarer rows (Move to Group, Sleep Below and
