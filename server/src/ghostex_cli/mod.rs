@@ -448,6 +448,8 @@ fn dispatch(argv: &[String]) -> CliResult<i32> {
         println!("{}", usage::command_usage(command_name));
         return Ok(0);
     }
+    let mut args = args;
+    args::spell_out_help(&mut args);
     if let Some(help) = help_further_along(command_name, &args) {
         run_command(command_name, &help)?;
         return Ok(exit_code());
