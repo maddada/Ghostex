@@ -159,6 +159,9 @@ pub(crate) fn manage_unsupported_file_preview(
     })
 }
 
+/// The save of a link that leads out of the project, or to a file that is gone.
+const LINK_NOT_SAVED: &str = "This file is a link to a place outside the project, or to a file that is gone. Change the real file instead, or replace the link.";
+
 pub(crate) fn manage_save_project_file(
     context: ManageDocsContext<'_>,
     path: Option<&str>,
@@ -188,7 +191,7 @@ pub(crate) fn manage_save_project_file(
     // Saving replaces the file, so a linked one (CLAUDE.md pointing at AGENTS.md) is saved where it
     // points; replacing the link would leave the real file unchanged and split the two.
     let target = if fs::symlink_metadata(&target).is_ok_and(|file| file.file_type().is_symlink()) {
-        manage_existing_url(&path)?
+        manage_existing_url(&path).map_err(|_| LINK_NOT_SAVED.to_string())?
     } else {
         target
     };
