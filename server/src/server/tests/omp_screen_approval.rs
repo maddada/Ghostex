@@ -565,6 +565,7 @@ async fn the_next_approval_shows_its_card_when_another_read_saw_the_first_answer
             working: true,
             agent_session_id: Some("omp-session".into()),
             agent_session_path: Some(transcript.clone()),
+            native: false,
         })
     };
     let frames: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
