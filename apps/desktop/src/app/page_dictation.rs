@@ -51,12 +51,15 @@ pub(crate) const PAGE_DICTATION_BRIDGE_SCRIPT: &str = PAGE_DICTATION_SCRIPT;
 
 impl PageDictation {
     /// Gives `surface`'s page the microphone (where enabled), video bridge, and Live page submit
-    /// handoff into `pending_actions`.
+    /// handoff into `pending_actions`. `change_sent` runs once the reader's request for a change is
+    /// on its way, for the Files view to close the page (CDXC:LivePages 2026-12-24 in
+    /// server/src/visual_pages/kit/setup.js).
     pub(crate) fn attach(
         surface: &Entity<CefSurface>,
         shown: PageShown,
         page_url: String,
         machine_id: Option<String>,
+        change_sent: Rc<dyn Fn(&mut App)>,
         cx: &mut App,
     ) -> Option<Self> {
         // The Files viewer shares its single queue with the same submit + video host as the popup.
@@ -123,6 +126,9 @@ impl PageDictation {
                                     machine_id.clone(),
                                     cx,
                                 );
+                                if message["type"] == "change" {
+                                    change_sent(cx);
+                                }
                             }
                         }
                         return;
