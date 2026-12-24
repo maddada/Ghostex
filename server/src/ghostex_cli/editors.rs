@@ -620,12 +620,15 @@ fn error_name_for_cli_error(error: &CliError) -> &'static str {
 // ---------------------------------------------------------------------------
 
 pub fn editor_daemon_command(args: &[String]) -> CliResult<()> {
+    const USAGE: &str = "Usage: ghostex editor-daemon <ensure|status|warm|shutdown>";
+    if crate::ghostex_cli::args::asks_for_help(args) {
+        println!("{USAGE}");
+        return Ok(());
+    }
     let parsed = parse_args(args);
     let action = parsed.rest.first().map(String::as_str).unwrap_or("");
     if !["ensure", "status", "warm", "shutdown"].contains(&action) {
-        return Err(CliError::Other(
-            "Usage: ghostex editor-daemon <ensure|status|warm|shutdown>".to_string(),
-        ));
+        return Err(CliError::Other(USAGE.to_string()));
     }
 
     let socket_path = resolve_ghostex_editor_socket_path().map_err(CliError::Other)?;
