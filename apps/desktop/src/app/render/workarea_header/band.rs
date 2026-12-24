@@ -285,11 +285,8 @@ impl GhostexGpuiApp {
     }
 
     fn workarea_header_row_width_with_reserve(&self, window: &Window, reserve: f32) -> f32 {
-        let band_width = (command_pane_workspace_width(
-            window,
-            self.sidebar_width,
-            self.sidebar_layout_collapsed(),
-        ) - reserve)
+        let band_width = (command_pane_workspace_width(window, self.sidebar_extent_at_rest())
+            - reserve)
             .max(0.0);
         if !self.workarea_header_hosts_view_tab_strip() {
             #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -303,10 +300,30 @@ impl GhostexGpuiApp {
             self.project_editor_shell.workarea_split_ratio,
             split_span,
         );
-        // The spacer around the macOS lights sits inside the header's share (`render_workarea_header`).
-        let notch_spacer = self
-            .work_area_card_notch()
-            .map_or(0.0, |notch| notch.width - WORK_AREA_FRAME_BORDER);
-        (split_span * ratio - notch_spacer).max(0.0)
+        (split_span * ratio - self.workarea_header_notch_spacer()).max(0.0)
+    }
+
+    /// The spacer around the macOS lights, which sits inside the header's share of the split
+    /// (`render_workarea_header`).
+    fn workarea_header_notch_spacer(&self) -> f32 {
+        self.work_area_card_notch()
+            .map_or(0.0, |notch| notch.width - WORK_AREA_FRAME_BORDER)
+    }
+
+    /// The widths of the panes beside the view panel and of the view panel, once nothing moves and
+    /// with the panel in the window: the split of what the work area's own frame leaves.
+    pub(crate) fn workarea_split_widths_at_rest(&self, window: &Window) -> (f32, f32) {
+        let frame =
+            self.work_area_gutter_at_rest() + WORK_AREA_FRAME_MARGIN + 2.0 * WORK_AREA_FRAME_BORDER;
+        let row = self.workarea_header_row_width_at_rest(window);
+        let band = command_pane_workspace_width(window, self.sidebar_extent_at_rest())
+            - self.workarea_header_trailing_dock_reserve_at_rest(window);
+        if !self.workarea_header_hosts_view_tab_strip() {
+            return ((row - frame).max(0.0), 0.0);
+        }
+        let span = (band - WORKSPACE_SPLIT_HANDLE_THICKNESS).max(1.0);
+        let ratio = (row + self.workarea_header_notch_spacer()) / span;
+        let span = (span - frame).max(0.0);
+        (span * ratio, span * (1.0 - ratio))
     }
 }

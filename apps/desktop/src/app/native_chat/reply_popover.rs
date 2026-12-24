@@ -1895,12 +1895,7 @@ impl ReplyPopover {
                                         .build(window, cx)
                                 })
                             })
-                            .child(
-                                gpui::svg()
-                                    .path(icon)
-                                    .size(px(13.0 * s))
-                                    .text_color(p.muted),
-                            ),
+                            .child(icon.element_in(13.0 * s, s, p.muted, super::fonts::CHAT_MONO)),
                     )
                 })
                 .on_mouse_move(cx.listener(move |popover, _, _, cx| {

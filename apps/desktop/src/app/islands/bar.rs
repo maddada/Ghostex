@@ -1,7 +1,7 @@
 //! An island's bar: which chat, terminal or page it shows and how that is doing, its tabs when it holds several, and
 //! on hover the buttons that fill the window with it or close it.
 
-use ghostex_islands_core::{Action, ContentKind, DragSource, Tile, Width};
+use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, Tile, Width};
 use gpui::{
     AnyElement, Context, Div, Hsla, InteractiveElement as _, IntoElement as _, MouseButton,
     MouseDownEvent, ParentElement as _, Role, SharedString, Stateful,
@@ -9,11 +9,12 @@ use gpui::{
     relative,
 };
 
-use super::page_bar::{PAGE_CONTROLS_LEAST, PageFace};
+use super::page_bar::{PAGE_CONTROLS_LEAST, PageAsked, PageFace, PageWish};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, readable};
 use crate::app::consts::TITLEBAR_ICON_TERMINAL;
 use crate::app::helpers::*;
+use crate::app::model::TabSound;
 
 pub(super) const TEXT: f32 = 13.5;
 const BUTTON: f32 = 26.0;
@@ -36,8 +37,8 @@ enum Icon {
     Site(Favicon),
 }
 
-/// A tab's title, icon and dot.
-type TabLook = (SharedString, Option<Icon>, Option<Hsla>);
+/// A tab's title, icon, dot and speaker.
+type TabLook = (SharedString, Option<Icon>, Option<Hsla>, Option<TabSound>);
 
 /// All that a bar's looks depend on, to tell when a picture of it is out of date.
 #[derive(PartialEq)]
@@ -76,6 +77,11 @@ pub(super) fn face_icon(face: &Face, size: f32) -> Option<AnyElement> {
         }
     };
     Some(div().flex_none().child(icon).into_any_element())
+}
+
+/// What a page's speaker says, while it has one.
+pub(super) fn sound(face: &Face) -> Option<TabSound> {
+    face.page.as_ref()?.sound
 }
 
 pub(super) fn dot(color: Hsla) -> Div {
@@ -145,7 +151,29 @@ pub(super) fn still_button(
         .child(titlebar_svg_icon(icon, size, titlebar_icon_color()))
 }
 
+/// The speaker of a page, and the button it is.
+const SPEAKER_ICON: f32 = 12.0;
+pub(super) const SPEAKER: f32 = 16.0;
+
 impl IslandsStage {
+    /// The speaker of a page that is heard or muted, which mutes it and back.
+    pub(super) fn speaker(
+        &self,
+        page: ContentId,
+        face: &Face,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let (id, label) = match sound(face)? {
+            TabSound::Playing => ("mute", "Mute tab"),
+            TabSound::Muted => ("unmute", "Unmute tab"),
+        };
+        let speaker = button(id, sound(face)?.icon(), SPEAKER_ICON, SPEAKER, label, "");
+        Some(speaker.on_click(cx.listener(move |_, _, _, cx| {
+            let wish = PageWish::ToggleMuted;
+            cx.emit(PageAsked { page, wish });
+        })))
+    }
+
     /// Fills `bar`, which is where the bar goes, `width` wide.
     pub(super) fn bar(
         &self,
@@ -212,6 +240,7 @@ impl IslandsStage {
                         .children(face_icon(face, ICON))
                         .when(shows, |what| what.child(title(face, TEXT)))
                         .children(face.dot.map(dot))
+                        .children(self.speaker(content, face, cx))
                         .children(add_tab_btn)
                 } else {
                     let page = page.map_or(0.0, |_| PAGE_CONTROLS_LEAST + GAP);
@@ -286,7 +315,9 @@ impl IslandsStage {
         BarLook {
             page: face.and_then(|face| face.page.clone()),
             tabs: faces
-                .map(|face| face.map(|face| (face.title.clone(), icon(face), face.dot)))
+                .map(|face| {
+                    face.map(|face| (face.title.clone(), icon(face), face.dot, sound(face)))
+                })
                 .collect(),
             active: tile.active,
             ink: titlebar_text_color(),
@@ -325,6 +356,7 @@ impl IslandsStage {
             fits
         };
         let own = face.dot.filter(|_| fits(DOT));
+        let heard = sound(face).filter(|_| fits(SPEAKER_ICON));
         behind.retain(|_| fits(DOT));
         let more = tile.tabs.len() - 1;
         let more = (more > 0).then(|| SharedString::from(format!("+{more}")));
@@ -334,6 +366,11 @@ impl IslandsStage {
         bar.children(face_icon(face, SMALL_ICON))
             .when(shows, |bar| bar.child(title(face, SMALL_TEXT)))
             .children(own.map(dot))
+            .children(
+                heard.map(|sound| {
+                    titlebar_svg_icon(sound.icon(), SPEAKER_ICON, titlebar_icon_color())
+                }),
+            )
             .children(more.map(|more| {
                 div()
                     .flex_none()

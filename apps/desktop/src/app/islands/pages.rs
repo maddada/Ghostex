@@ -175,6 +175,24 @@ impl GhostexGpuiApp {
             .update(cx, |pane, cx| pane.show(Shows::Nothing, cx));
     }
 
+    /// Makes the page `surface` shows once more. False when it is no island's.
+    pub(crate) fn open_island_page_again(
+        &mut self,
+        surface: &Entity<CefSurface>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mut pages = self.islands.pages.iter();
+        let Some(id) =
+            pages.find_map(|(id, page)| (page.surface.as_ref() == Some(surface)).then_some(*id))
+        else {
+            return false;
+        };
+        self.sleep_island_page(id, cx);
+        self.ensure_island_page(id, true, cx);
+        self.show_island_page(id, true, cx);
+        true
+    }
+
     /// Runs the pages on screen. Zoomed out it shows those that run already, and starts only the one
     /// that gets the focus: loading all of them at once is too much for what can be seen of them
     /// there, and most of them are out of view again when the window is back in a lane.
@@ -193,19 +211,30 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// What is in the place of a page that runs.
+    pub(super) fn island_page_stand_in(&self, id: ContentId) -> Option<Shows> {
+        if let Some(cover) = self.island_page_cover(id) {
+            return Some(Shows::Covered(cover));
+        }
+        let tab = self.island_page_tab(self.islands.contents.page(id)?)?;
+        let surface = self.island_page_surface(id)?.clone();
+        Some(Shows::Crashed(tab.runtime_crash?, surface))
+    }
+
     /// Puts a page that runs on screen or away, and the cover in its place or off it.
     fn show_island_page(&mut self, id: ContentId, shown: bool, cx: &mut Context<Self>) {
-        let cover = self.island_page_cover(id);
+        let stand_in = self.island_page_stand_in(id);
+        let covered = stand_in.is_some();
         let Some(page) = self.islands.pages.get_mut(&id) else {
             return;
         };
-        page.show(shown && cover.is_none(), cx);
+        page.show(shown && !covered, cx);
         let Some(surface) = &page.surface else {
             return;
         };
-        if std::mem::replace(&mut page.covered, cover.is_some()) != cover.is_some() {
-            let shows = cover.map_or_else(|| Shows::Page(surface.clone()), Shows::Covered);
-            page.pane.update(cx, |pane, cx| pane.show(shows, cx));
+        let shows = stand_in.unwrap_or_else(|| Shows::Page(surface.clone()));
+        page.pane.update(cx, |pane, cx| pane.show(shows, cx));
+        if std::mem::replace(&mut page.covered, covered) != covered {
             if self.islands.focused == Some(id) {
                 self.islands_hand_over_keyboard();
             }
@@ -279,6 +308,13 @@ impl GhostexGpuiApp {
         };
         pane.update(cx, |pane, cx| pane.show(shows, cx));
         let started = surface.is_some();
+        let muted = started
+            && self
+                .browser_tabs_of_mut(&page.project)
+                .is_some_and(|tabs| tabs.note_new_page(page.tab));
+        if let Some(surface) = surface.as_ref().filter(|_| muted) {
+            surface.update(cx, |surface, _| surface.set_muted(true));
+        }
         if let Some(known) = self.islands.pages.get_mut(&id) {
             known.surface = surface;
             known.covered = covered;
@@ -303,26 +339,34 @@ impl GhostexGpuiApp {
         let profile = self.island_page_profile(page, &tab, cx)?;
         self.rest_page_of_todays_window(page, cx);
         cef::note_flow_page();
-        let browser = CefBrowser::new(
-            self.parent_ns_view,
-            &tab.cef_url(),
-            &profile,
-            pane_prepaint_background_color(),
-            true,
-            None,
-            Some(self.island_page_popups(page, cx)),
-            None,
-            Some(self.island_page_events(page, cx)),
-            Some(self.island_page_media_access(page, tab.profile_id, cx)),
-            None,
-            None,
-            None,
-            None,
-            None,
-            tab.device_view.user_agent(),
-            self.background_page_frame,
-            true,
-        );
+        let popups = self.island_page_popups(page, cx);
+        let events = self.island_page_events(page, cx);
+        let media_access = self.island_page_media_access(page, tab.profile_id, cx);
+        let (parent, frame) = (self.parent_ns_view, self.background_page_frame);
+        let browser = self
+            .cpu_frame_tabs
+            .create(Some(tab.notification_target), || {
+                CefBrowser::new(
+                    parent,
+                    &tab.cef_url(),
+                    &profile,
+                    pane_prepaint_background_color(),
+                    true,
+                    None,
+                    Some(popups),
+                    None,
+                    Some(events),
+                    Some(media_access),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    tab.device_view.user_agent(),
+                    frame,
+                    true,
+                )
+            });
         let browser = match browser {
             Ok(browser) => Rc::new(browser),
             Err(error) => {
@@ -338,6 +382,7 @@ impl GhostexGpuiApp {
         let background = cef::browser_pane_background();
         let surface = cx.new(|cx| CefSurface::from_browser(name, background, true, browser, cx));
         CefSurface::learn_devtools_target_id(&surface, cx);
+        self.repair_page_if_blank(&surface, tab.notification_target, cx);
         self.relay_browser_page_notifications(&surface, profile, tab.notification_target, cx);
         Some(surface)
     }
@@ -445,6 +490,7 @@ impl GhostexGpuiApp {
                 }
         );
         let tabs = self.browser_tabs_of_mut(&page.project);
+        let mut covers = false;
         let changed = match event {
             PageEvent::AddressChanged(url) => {
                 if let Some(page) = self.islands.pages.get(&id) {
@@ -469,8 +515,16 @@ impl GhostexGpuiApp {
                 can_go_back,
                 can_go_forward,
             } => tabs.is_some_and(|tabs| {
+                covers = is_loading && tabs.tab(tab).is_some_and(|tab| tab.runtime_crash.is_some());
                 tabs.record_page_loading_state_change(tab, is_loading, can_go_back, can_go_forward)
             }),
+            PageEvent::SoundChanged(sounding) => {
+                tabs.is_some_and(|tabs| tabs.record_page_sound(tab, sounding))
+            }
+            PageEvent::Crashed { out_of_memory } => {
+                covers = tabs.is_some_and(|tabs| tabs.record_page_crash(tab, out_of_memory));
+                covers
+            }
             PageEvent::CloseRequested => {
                 let stage = self.islands_stage(cx);
                 let at = stage.read(cx).scene.lanes.place(id);
@@ -532,6 +586,9 @@ impl GhostexGpuiApp {
         if document {
             self.take_new_island_document(id, cx);
         }
+        if covers {
+            self.islands_reconcile(cx);
+        }
         if changed {
             self.islands_list_lone_pages(cx);
             cx.notify();
@@ -546,7 +603,7 @@ impl GhostexGpuiApp {
         let (covered, surface) = (known.covered, known.surface.clone());
         if let Some(surface) = surface {
             self.mask_new_browser_document(surface.entity_id(), cx);
-            if self.island_page_cover(id).is_some() != covered {
+            if self.island_page_stand_in(id).is_some() != covered {
                 self.islands_reconcile(cx);
             }
         }
@@ -561,7 +618,7 @@ impl GhostexGpuiApp {
             icon: None,
             view_icon: None,
             terminal: false,
-            page: tab.map(PageFace::of),
+            page: tab.map(|tab| PageFace::of(tab, self.island_page_surface(id).is_some())),
             dot: None,
             both: false,
             body: self

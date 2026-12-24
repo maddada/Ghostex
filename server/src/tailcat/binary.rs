@@ -1,7 +1,6 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    process::Stdio,
     time::Duration,
 };
 
@@ -210,31 +209,24 @@ fn is_executable_file(path: &Path) -> bool {
 }
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
+const VERSION_OUTPUT_CAP: usize = 64 * 1024;
 
 pub fn read_tailcat_binary_version(binary_path: &Path) -> Option<String> {
-    let mut child = crate::platform::process::background_command(binary_path)
-        .arg("version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let deadline = std::time::Instant::now() + VERSION_TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => {
-                if std::time::Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return None;
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            Err(_) => return None,
-        }
-    }
-    let output = child.wait_with_output().ok()?;
+    use crate::platform::process::{background_command, run_bounded, Keep, RunLimits};
+    let mut command = background_command(binary_path);
+    command.arg("version");
+    // Bound both the helper and reading its output under one limit, so a stuck helper
+    // or a descendant holding stdout open cannot freeze Easy Connect status reads.
+    let output = run_bounded(
+        command,
+        RunLimits {
+            timeout: VERSION_TIMEOUT,
+            stdin: None,
+            stdout: Keep::AtMost(VERSION_OUTPUT_CAP),
+            stderr: Keep::Head(0),
+        },
+    )
+    .ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     let version = text.lines().next().unwrap_or_default().trim().to_string();
     if version.is_empty() {

@@ -299,6 +299,39 @@ fn wake() {
     wake_signal().notify_one();
 }
 
+/// Dials the linked computer called `name` (or with that server id) again now, however long its
+/// failures made it wait; answers its name. `None` when several have that name.
+pub(crate) fn reconnect_now(paths: &GxserverPaths, name: &str) -> Option<String> {
+    let mut found: Vec<_> = links::read(paths)
+        .outgoing
+        .into_iter()
+        .filter(|link| {
+            link.state == LinkState::Linked
+                && (link.name.eq_ignore_ascii_case(name)
+                    || link
+                        .server_id
+                        .as_deref()
+                        .is_some_and(|id| id.eq_ignore_ascii_case(name)))
+        })
+        .collect();
+    if found.len() > 1 {
+        return None;
+    }
+    let link = found.pop()?;
+    let server_id = link.server_id.as_deref()?;
+    note_success(server_id);
+    // A grant from a moment ago would count as fresh, and nothing would be dialed.
+    if let Some(open) = live()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get_mut(server_id)
+    {
+        open.last_grant = None;
+    }
+    wake();
+    Some(link.name)
+}
+
 fn in_flight_links() -> &'static Mutex<HashSet<String>> {
     static IN_FLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()))

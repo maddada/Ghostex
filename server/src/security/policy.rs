@@ -526,6 +526,18 @@ impl SecurityState {
             Some(AsksWhen::AgentAsks) if action.action == SensitiveAction::EasyConnectEnable => {
                 you || self.is_remembered(EASY_CONNECT_ENABLE)
             }
+            // What an agent changes only after the user's tap (CDXC:AgentControls 2026-12-24 in
+            // agent_controls/mod.rs): one in a Ghostex pane that reads the token file is an agent.
+            Some(AsksWhen::AgentAsks)
+                if matches!(
+                    action.action,
+                    SensitiveAction::ChangeThreadModels
+                        | SensitiveAction::TurnOnFeature
+                        | SensitiveAction::WakeComputer
+                ) =>
+            {
+                caller.is_users_own_caller()
+            }
             // Lets someone new in when an agent does it; your own click is the approval.
             Some(AsksWhen::AgentAsks) => you,
             None => true,

@@ -31,6 +31,7 @@ pub(crate) fn is_agent_switch_request_action(action: &str) -> bool {
             | "openBrowserPane"
             | "openPaths"
             | "openSettings"
+            | "openPage"
             | "renameCommand"
     )
 }
@@ -369,6 +370,26 @@ pub(crate) fn emit_renderer_command_toast(
             (
                 title,
                 search,
+                "Open".to_string(),
+                requester_icon.clone(),
+                None,
+                None,
+                None,
+            )
+        }
+        "openPage" => {
+            let page = str_in_map(&payload, "page").unwrap_or_default();
+            let target = ghostex_gx_core::APP_PAGES
+                .iter()
+                .find(|(id, _)| *id == page)
+                .map_or("a page", |(_, title)| *title);
+            let title = match requester_prefix {
+                Some(requester) => format!("{requester} wants to open {target}"),
+                None => format!("Open {target}"),
+            };
+            (
+                title,
+                None,
                 "Open".to_string(),
                 requester_icon.clone(),
                 None,

@@ -194,7 +194,7 @@ fn removing_a_held_row_takes_it_out_of_the_queue_and_reopens_the_form() {
         .or_default()
         .sent = Some(json!({"q": "5 Oct"}));
     let request = removing_a_held_row(&mut state);
-    assert_eq!(delivery_state(&state), ["queued"], "until gxserver has it");
+    assert!(state.pending.sends.is_empty(), "on the press");
     let answered = settle_queue_mutation(
         &mut state,
         request,

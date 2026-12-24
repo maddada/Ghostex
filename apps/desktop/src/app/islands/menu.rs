@@ -11,6 +11,7 @@ use super::page_bar::PageAsked;
 use super::page_menu::{page_rows, wish_of_row};
 use super::stage::{CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
 use crate::GhostexGpuiApp;
+use crate::app::model::TabSound;
 use crate::app::native_sidebar::menus::SidebarMenuOpener;
 
 /// What a picked row says it is for (native_sidebar/actions.rs).
@@ -95,7 +96,9 @@ impl IslandsStage {
         let content = content.map(|tab| tab.content);
         if let Some(page) = content.filter(|content| content.kind == ContentKind::Page) {
             items.push(line());
-            items.extend(page_rows(page.id, row));
+            let face = self.face(page.id).and_then(|face| face.page.as_ref());
+            let muted = face.is_some_and(|page| page.sound == Some(TabSound::Muted));
+            items.extend(page_rows(page.id, muted, row));
         }
         if let Some(content) = content
             && self.face(content.id).is_some_and(|face| face.both)

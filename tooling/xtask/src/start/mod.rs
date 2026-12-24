@@ -2,6 +2,8 @@
 
 mod close;
 mod install;
+#[cfg(unix)]
+mod macos_prerequisites;
 mod sweep;
 mod windows;
 #[cfg(windows)]
@@ -216,6 +218,10 @@ impl Start {
     ) -> Res<i32> {
         if self.opts.install_only {
             return self.install_staged_build();
+        }
+        #[cfg(unix)]
+        if self.is_darwin {
+            self.check_macos_prerequisites()?;
         }
         let gpui_dir = root().join("apps").join("desktop");
         let require_wsl_runtime =
@@ -513,6 +519,10 @@ impl Start {
         if self.targets_windows {
             self.ensure_reference_checkout("code-server", "ci/build/build-code-server.sh")?;
             self.ensure_reference_checkout("wmx", "Cargo.toml")?;
+        }
+        // The macOS start builds zmx itself, unless ZMX_ROOT names another checkout.
+        if self.is_darwin && env_trimmed("ZMX_ROOT").is_none() {
+            self.ensure_reference_checkout("zmx", "build.zig.zon")?;
         }
         self.ensure_reference_checkout("zed", "crates/gpui/Cargo.toml")?;
         self.ensure_reference_checkout("cef-rs", "cef/Cargo.toml")?;
