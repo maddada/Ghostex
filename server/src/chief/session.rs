@@ -539,7 +539,13 @@ fn create_chief_session(
             .or(hand_pick),
     };
     if let Some(old) = previous {
-        move_coordinator(db, old, &record.key())?;
+        move_coordinator(db, old, &record.key()).map_err(|error| {
+            eprintln!("Could not move Ghostex AI to its new chat: {}", error.message);
+            DomainStateError {
+                code: error.code,
+                message: "Couldn't move Ghostex AI to a new chat, so it stays in the old one. Try again, or restart Ghostex if it keeps happening.".to_string(),
+            }
+        })?;
         if verified {
             if crate::session_chat_send::merge_held_for_handoff(
                 db,
