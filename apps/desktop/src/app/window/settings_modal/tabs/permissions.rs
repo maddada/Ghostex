@@ -1465,7 +1465,7 @@ impl Render for PermissionsTab {
             let name = self.machine_name.clone().unwrap_or_default();
             blocks.push(PageBlock::plain(static_note(
                 &p,
-                format!("Project overrides, Allowed folders, approvals and the security log name {name}'s own projects and folders, so they are changed in Settings on {name}."),
+                format!("Project overrides, Allowed folders, approvals and the Activity log name {name}'s own projects and folders, so they are changed in Settings on {name}."),
                 false,
             )));
         }

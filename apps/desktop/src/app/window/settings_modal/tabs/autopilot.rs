@@ -11,6 +11,8 @@
 //! User: "we should have settings area for autopilot specifically", with every hard limit as its own toggle ("add all those as toggles in the page in settings for autopilot please"), the auto-answer toggle with its 5/10/15-minute wait, the approval-cards toggle, the supervisor model ("Opus 5.5 medium" or "sol 6.1 high"), a sweep slider, and "Summary and log: in the autopilot page in settings pls. make that page intuitive please i trust u. it should have log there."
 //!
 //! CDXC:Permissions 2026-12-06 DECISION: User: "keep autopilot just for few things that it makes sense to keep it for (stuff that needs turning it off and on when i go to sleep for example". The page keeps an On/Off switch, Which sessions, When it asks a question, the limit resets, the supervisor and What it did. The Off/Careful/Full/Custom presets, When it asks permission, Removals Claude flags as dangerous, Let read-only threads leave plan mode, the hard limits and GitHub commands left it: the level on Settings > Permissions answers permission prompts, and the last three moved there (tabs/permissions.rs). gxserver still keeps and honours the old choices, so a phone's Autopilot page works as before. Supersedes the 2026-11-14 decisions on this page about the presets and the permission row (Q3030, Q3031, Q3033).
+//!
+//! CDXC:Autopilot 2026-12-24 DECISION: User, approving the help check's finding that this page never said Autopilot answers approval cards, with "Add one sentence and a switch": the page says so and has the switch "Answer approval cards" again, on by default (the 2026-11-13 decision in config.rs). Turning it off leaves every card for the user; which cards a hard limit holds stays on Settings > Agent Permissions. Supersedes only the part of 2026-12-06 that took this choice off the page; the presets and the level stay gone.
 //! SEE-ALSO: server/src/autopilot/config.rs (the choices and their defaults), packages/settings-catalog/src/pages/autopilot.rs (its search rows).
 use super::super::super::native_modal_kit::{MODAL_MONO_FONT, looks_like_path, path_link};
 use super::super::catalog::SettingOption;
@@ -250,7 +252,7 @@ impl AutopilotTab {
                 }
             )
         } else {
-            "Turn it on when you go to sleep or step away. It carries on a session that stopped while its background job finished or mid-task, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, and restarts one whose terminal ended. What agents may do without asking is on Settings > Agent Permissions.".to_string()
+            "Turn it on when you go to sleep or step away. It carries on a session that stopped while its background job finished or mid-task, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, and restarts one whose terminal ended. It also answers approval cards, which you can turn off here once Autopilot is on. The hard limits it keeps to are under Settings > Agent Permissions.".to_string()
         };
         let mut rows = vec![toggle_field_with(
             p,
@@ -379,7 +381,8 @@ impl AutopilotTab {
         );
     }
 
-    /// What it does while you are away: stuck sessions (always), questions, limit resets.
+    /// What it does while you are away: stuck sessions (always), questions, approval cards, limit
+    /// resets.
     fn allowed_section(
         &mut self,
         p: &SettingsPalette,
@@ -444,13 +447,34 @@ impl AutopilotTab {
             |page: &mut Self, value, _, cx| page.set(live_page_patch(&value), cx),
             cx,
         ));
+        let answers_cards = config["answerApprovals"].as_bool() == Some(true);
+        rows.push(toggle_field_with(
+            p,
+            "autopilotAnswerApprovals",
+            RowSpec::new("Answer approval cards").description(
+                match (answers_cards, config["tier"].as_str()) {
+                    (false, _) => "Approval cards wait for you.",
+                    // Safe steps, chosen on an older Ghostex or a phone of one.
+                    (true, Some("decide")) => {
+                        "Autopilot approves only safe steps inside the project, such as edits, tests and local commits. It declines hard limits, and other cards wait for you."
+                    }
+                    (true, _) => {
+                        "Autopilot approves what an agent asks for as soon as the card shows. It declines the hard limits you haven't turned on in Settings > Agent Permissions."
+                    }
+                },
+            ),
+            answers_cards,
+            None,
+            |page: &mut Self, checked, _, cx| page.set(json!({ "answerApprovals": checked }), cx),
+            cx,
+        ));
         // CDXC:Autopilot 2026-11-21 in server/src/autopilot/config.rs (`use_limit_resets`): off by
         // default, and only this page, your terminal or your phone turns it on.
         rows.push(toggle_field_with(
             p,
             "autopilotUseLimitResets",
             RowSpec::new("Use a limit reset when an account hits its limit").description(
-                "When a session Autopilot covers waits on its Claude account's usage limit and no other account has room, Autopilot uses one of that account's limit resets: the soonest-expiring one that clears the limit, once Anthropic confirms the account is at that limit. It waits if the limit lifts on its own within 30 minutes. Each use is in the security log and the bell. Off by default; only you can turn it on.",
+                "When a session Autopilot covers waits on its Claude account's usage limit and no other account has room, Autopilot uses one of that account's limit resets: the soonest-expiring one that clears the limit, once Anthropic confirms the account is at that limit. It waits if the limit lifts on its own within 30 minutes. Each use is in the Activity log and the bell. Off by default; only you can turn it on.",
             ),
             config["useLimitResets"].as_bool() == Some(true),
             None,
@@ -592,7 +616,7 @@ impl AutopilotTab {
             // User, on the old "It hasn't been needed yet" line: "why has this never been
             // needed??" It wakes only for what the rules can't settle, so the line says which.
             None => format!(
-                "Not started yet. It wakes only for what Autopilot's rules can't settle: a session still frozen after an interrupt and a reload, or (with Answer questions on) a question with no recommended choice (when it answers questions). Until then the rules handle everything. Once started, its chat shows under Autopilot in Ghostex AI.{}",
+                "Not started yet. It wakes only for what Autopilot's rules can't settle: a session still frozen after an interrupt and a reload, or (with Answer questions on) a question with no recommended choice (when it answers questions). Until then the rules handle everything. Once started, Open supervisor here opens its chat.{}",
                 if question_choice(&config) == "wait" {
                     " Questions wait for you, so they stay with you."
                 } else {
@@ -610,9 +634,8 @@ impl AutopilotTab {
                     .unwrap_or_else(|| {
                         if agent == "codex" { "Codex" } else { "Claude" }.to_string()
                     });
-                let comma = if label.contains(',') { "," } else { "" };
                 format!(
-                    "Runs on {label}{comma} under Autopilot in Ghostex AI. Woken {} time{}{}{}.",
+                    "Runs on {label}. Woken {} time{}{}{}.",
                     wakes,
                     if wakes == 1 { "" } else { "s" },
                     supervisor["lastWakeAt"]
