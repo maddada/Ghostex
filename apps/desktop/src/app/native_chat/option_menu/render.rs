@@ -606,6 +606,8 @@ impl ChatOptionMenuPanel {
                 {
                     self.selected = Some(index);
                     self.show_row(index);
+                    // In place of a scroll Home or an arrow asked for that has not run yet.
+                    self.scroll.scroll_to_item(index);
                     match tile {
                         Some(tile) => {
                             self.selected_tile = tile;

@@ -186,12 +186,22 @@ pub fn hotkey_keys(label: &str) -> Vec<String> {
 /// `text` with every icon as its word, `+` between the keys of one hotkey: for a screen reader, a
 /// page drawn by the browser engine, a search and anything else that has only words.
 pub fn key_words(text: &str) -> String {
+    spell_icons(text, false)
+}
+
+/// [`key_words`] of a text that is only hotkeys, where a `,` or `;` is a key too (`Ctrl+,`).
+pub fn chord_words(label: &str) -> String {
+    spell_icons(label, true)
+}
+
+fn spell_icons(text: &str, only_hotkeys: bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut after_icon = false;
     for character in text.chars() {
         let word = key_icon_word(character);
         if after_icon
-            && (word.is_some() || !(character.is_whitespace() || ":;,.)·".contains(character)))
+            && (word.is_some()
+                || !character.is_whitespace() && (only_hotkeys || !":;,.)·".contains(character)))
         {
             out.push('+');
         }
@@ -325,6 +335,17 @@ mod tests {
         assert_eq!(words("cmd+alt+shift+m", false), "Ctrl+Alt+Shift+M");
         assert_eq!(words("cmd+shift+backspace", true), "Shift+Cmd+Backspace");
         assert_eq!(words("ctrl+k ctrl+s", false), "Ctrl+K Ctrl+S");
+    }
+
+    #[test]
+    fn a_comma_is_a_key_in_a_hotkey_and_a_comma_in_a_sentence() {
+        assert_eq!(chord_words(&hotkey_icons("cmd+,", false)), "Ctrl+,");
+        assert_eq!(
+            chord_words(&hotkey_icons("ctrl+k ctrl+s", false)),
+            "Ctrl+K Ctrl+S"
+        );
+        let enter = icons_in_text("Shift+Enter, then Tab", false);
+        assert_eq!(key_words(&enter), "Shift+Enter, then Tab");
     }
 
     #[test]

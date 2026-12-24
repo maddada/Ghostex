@@ -583,7 +583,6 @@ impl GpuiContextMenu {
             }
         }
         // Shared menu geometry: 10px row insets, 6px outer padding, and a 1px border.
-        let check_width = if row.checked { 28.0 } else { 0.0 };
         let icon_width = if row.icon.is_some() {
             TITLEBAR_POPUP_MENU_ROW_ICON_SIZE + 8.0
         } else {
@@ -591,7 +590,7 @@ impl GpuiContextMenu {
         };
         // The 24px slack keeps the widest row whole: this measures with the main window's text style,
         // which can run narrower than the popup's, and with less slack "Browser Tab" drew as "Browser…".
-        line.width.as_f32() + 34.0 + 24.0 + check_width + icon_width + extra
+        line.width.as_f32() + 34.0 + 24.0 + icon_width + extra
     }
 
     pub(crate) fn content_width(&self, window: &Window) -> f32 {
@@ -620,8 +619,11 @@ impl GpuiContextMenu {
                 ),
             })
             .fold(0.0_f32, f32::max);
-        // Every row's letter and arrow columns, the label's gap included.
-        let keys_width = if self.has_submenus() { 46.0 } else { 26.0 };
+        // Every row's letter column and the arrows' or ticks', the gaps included.
+        let keys_width = match self.marks_width() {
+            0.0 => 26.0,
+            marks => 34.0 + marks,
+        };
         (label_width + keys_width)
             .ceil()
             .clamp(96.0, 400.0)
@@ -662,11 +664,23 @@ impl GpuiContextMenu {
         menu_letters(&labels)
     }
 
-    /// Whether a row of this menu opens a submenu.
-    fn has_submenus(&self) -> bool {
-        self.entries
+    /// The width of the column right of the letters: the popup's own tick (its margin and size,
+    /// less the row's gap) in a menu with a ticked row, a submenu's arrow, or none.
+    fn marks_width(&self) -> f32 {
+        let ticked = self.entries.iter().any(|entry| {
+            matches!(entry, ContextMenuEntry::Row(row) | ContextMenuEntry::RowWithMore { row, .. } if row.checked)
+        });
+        if ticked {
+            20.0
+        } else if self
+            .entries
             .iter()
             .any(|entry| matches!(entry, ContextMenuEntry::Submenu { .. }))
+        {
+            12.0
+        } else {
+            0.0
+        }
     }
 
     /// What each letter does: what a click on its row does (titlebar/menu_picks.rs).
@@ -723,7 +737,7 @@ impl GpuiContextMenu {
         icon: Option<&'static str>,
         disabled: bool,
         chevron: bool,
-        arrows: bool,
+        marks: f32,
         destructive: bool,
     ) -> PopupMenuItem {
         Self::row_element_with_more(
@@ -733,7 +747,7 @@ impl GpuiContextMenu {
             icon,
             disabled,
             chevron,
-            arrows,
+            marks,
             destructive,
             None,
         )
@@ -747,7 +761,7 @@ impl GpuiContextMenu {
         icon: Option<&'static str>,
         disabled: bool,
         chevron: bool,
-        arrows: bool,
+        marks: f32,
         destructive: bool,
         more: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     ) -> PopupMenuItem {
@@ -759,7 +773,7 @@ impl GpuiContextMenu {
                 icon,
                 disabled,
                 chevron,
-                arrows,
+                marks,
                 destructive,
                 more.clone(),
             )
@@ -767,7 +781,8 @@ impl GpuiContextMenu {
     }
 
     /// A row's contents: its icon, label, subtitle, letter, chevron and ⋯.
-    /// `arrows` keeps the chevron's column in a row without one, so the letters line up.
+    /// `marks` is the width of the arrows' and ticks' column (`marks_width`), kept in a row that
+    /// has neither, so the letters line up.
     #[allow(clippy::too_many_arguments)]
     fn row_content(
         label: SharedString,
@@ -776,7 +791,7 @@ impl GpuiContextMenu {
         icon: Option<&'static str>,
         disabled: bool,
         chevron: bool,
-        arrows: bool,
+        marks: f32,
         destructive: bool,
         more: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     ) -> gpui::Div {
@@ -848,14 +863,20 @@ impl GpuiContextMenu {
                         .map(|key| menu_key_cell(key, titlebar_popup_menu_foreground(), 1.0)),
                 )
                 .when(chevron, |row| {
-                    row.child(div().flex_none().opacity(0.6).child(titlebar_svg_icon(
-                        TITLEBAR_ICON_CHEVRON_RIGHT,
-                        12.0,
-                        titlebar_popup_menu_foreground(),
-                    )))
+                    row.child(
+                        div()
+                            .flex_none()
+                            .ml(px((marks - 12.0).max(0.0)))
+                            .opacity(0.6)
+                            .child(titlebar_svg_icon(
+                                TITLEBAR_ICON_CHEVRON_RIGHT,
+                                12.0,
+                                titlebar_popup_menu_foreground(),
+                            )),
+                    )
                 })
-                .when(arrows && !chevron && more.is_none(), |row| {
-                    row.child(div().flex_none().w(px(12.0)))
+                .when(marks > 0.0 && !chevron && more.is_none(), |row| {
+                    row.child(div().flex_none().w(px(marks)))
                 })
                 .when_some(more.clone(), |row, more| {
                     row.child(
@@ -915,7 +936,8 @@ impl GpuiContextMenu {
             row.icon,
             row.disabled,
             false,
-            self.has_submenus(),
+            // The popup draws a ticked row's tick there itself.
+            if row.checked { 0.0 } else { self.marks_width() },
             row.destructive,
             more,
         )
@@ -1031,7 +1053,7 @@ impl GpuiContextMenu {
         let press = self.confirm_press(index, row);
         let reopen = self.reopen_armed();
         let keyboard_press = press.clone();
-        let arrows = self.has_submenus();
+        let marks = if row.checked { 0.0 } else { self.marks_width() };
         let (label, subtitle, icon, disabled, destructive) = (
             row.label.clone(),
             row.subtitle.clone(),
@@ -1053,7 +1075,7 @@ impl GpuiContextMenu {
                 icon,
                 disabled,
                 false,
-                arrows,
+                marks,
                 destructive || is_armed,
                 None,
             )

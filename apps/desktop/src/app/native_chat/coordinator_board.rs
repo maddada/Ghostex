@@ -3268,6 +3268,9 @@ impl NativeChatView {
             let agent_icon = text(&row, "agentIcon");
             let entries = board_menu_entries(&row);
             let letters = MenuRowLetters::new(&entries, str::to_owned);
+            let opens_page =
+                |entry: &Value| matches!(text(entry, "submenu").as_str(), "tags" | "snooze");
+            let arrows = entries.iter().any(opens_page);
             for (index, entry) in entries.into_iter().enumerate() {
                 let label = text(&entry, "label");
                 let icon = match text(&entry, "icon").as_str() {
@@ -3282,7 +3285,7 @@ impl NativeChatView {
                     Some((icon, foreground)),
                     false,
                 );
-                if matches!(text(&entry, "submenu").as_str(), "tags" | "snooze") {
+                if opens_page(&entry) {
                     row_element = row_element.child(
                         svg()
                             .path("titlebar/chevron-right.svg")
@@ -3290,6 +3293,9 @@ impl NativeChatView {
                             .flex_shrink_0()
                             .text_color(foreground),
                     );
+                } else if arrows {
+                    // The arrow's column, so the letters line up.
+                    row_element = row_element.child(div().w(px(14.0 * s)).flex_shrink_0());
                 }
                 let view = view.clone();
                 panel = panel.child(row_element.on_click(move |_, _, cx| {

@@ -167,8 +167,11 @@ impl GhostexGpuiApp {
                 panel.items.as_slice()
             };
             let letters = panel.letters();
-            // A menu with a submenu keeps the arrow's column in every row with a key, so the keys line up.
-            let arrows = rows.iter().any(row_has_arrow);
+            // A menu with an arrow or a tick keeps that column in every row with a key, so the keys
+            // line up.
+            let marks = rows
+                .iter()
+                .any(|item| row_has_arrow(item) || item["checked"] == true);
             for (item_index, item) in rows.iter().enumerate() {
                 if item["separator"] == true {
                     content = content.child(
@@ -799,7 +802,7 @@ impl GhostexGpuiApp {
                             ))
                         })
                         .when(
-                            arrows
+                            marks
                                 && !heading
                                 && !row_has_arrow(item)
                                 && has_key

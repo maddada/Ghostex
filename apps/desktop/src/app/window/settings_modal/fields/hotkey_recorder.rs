@@ -183,7 +183,7 @@ fn format_label(text: &str, mac: bool) -> String {
 /// CDXC:Hotkeys 2026-12-24 DECISION:
 /// User: hotkeys are key icons "everywhere in the app", with no "+". This page also writes them in words, so an icon nobody knows yet can be looked up here. An unassigned hotkey shows just `-` (2026-09-27).
 fn chord(label: &str, words: Option<gpui::Rgba>) -> AnyElement {
-    let in_words = ghostex_settings_catalog::key_icons::key_words(label).replace('+', " ");
+    let in_words = ghostex_settings_catalog::key_icons::chord_words(label).replace('+', " ");
     // A lone letter already is its word.
     let spelled = words.filter(|_| in_words != label).map(|color| {
         div()
