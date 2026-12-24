@@ -1887,7 +1887,10 @@ where they are while you open, change and close views.
   (Rename, then the place's own: Pin and Popout in the sidebar, Files and
   Links and Side Chat in the chat box), then the place's own rows (Snooze and
   Park in the sidebar; the chat box's folded controls, View and Stop Reading in
-  a chat), then Coordinator, Mark Thread Done, Copy and Tag As. **More** holds
+  a chat), then Coordinator, Mark Thread Done, Copy and Tag As. The phone
+  chat's ⋯ starts with two rows of tiles instead (one while two panes are
+  open): Rename, Files & Links, Side Chat and Attach, then Files, Changes, New
+  Terminal and Search. **More** holds
   Sleep, Fork, Bring Back to Parent, Full Reload, Switch Account, Delayed Send and Note, then Close
   After Done, Export, Link to, Branches, Make Coordinator and
   Postpone By, then the place's rarer rows (Move to Group, Sleep Below and
@@ -2754,7 +2757,7 @@ the session's agent has installed: in the chat a skill goes into the chat box as
 that pill, and in the terminal it is typed into the agent's input; neither sends
 it. Its last row, Manage skills, opens the Agents Hub (on the phone, Settings > Computer >
 Agents Hub for that computer and project).
-Choose ••• > **Attach a file or folder** in the chat box to attach images, files, or folders. On Linux, choose
+Choose ••• > **Attach a file or folder** in the chat box (on the phone, the **Attach** tile) to attach images, files, or folders. On Linux, choose
 **Images or files…** or **Folders…** before selecting items in the system picker;
 the terminal's attachment action offers the same choices.
 In the web app you can attach, paste or drag in images and files up to 32 MB each; folders
@@ -4189,7 +4192,7 @@ Chat follows the app theme by default. In Settings > Themes > Chat colours, set 
 
 The chat's size follows Scale in Settings > Size & Zoom (see Appearance and app): Scale sizes the chat together with the sidebar, Files and the terminal text, and with Scale areas separately on, Chat zoom (%) sizes it alone, including messages, controls, the prompt composer and the full screen Inbox, from 70% to 200% in 5% steps (`sessionChatZoomPercent`). With a chat focused, Cmd+= and Cmd+- (Ctrl on Windows and Linux) step whichever of the two applies, so every chat changes size together and the new level is saved; Cmd+0 sets it back to 100%.
 
-To search a chat, press Cmd+F (Ctrl+F on Windows and Linux) with the chat focused, including while typing in the chat box. Only what you can see is searched: text inside a folded turn, tool group, thinking or collapsed card, or the hidden part of a long message behind Show more, is skipped until you open it. Every matching word is highlighted, the current one more strongly, and the counter shows which match you are on. The search starts at the newest match, the one nearest the bottom of the chat, and counts from there (1/42 is the newest; a + after the total means older messages aren't loaded yet): Shift+Enter or the up arrow goes to the previous, older match (loading older messages when it needs them), Enter or the down arrow back toward the newest, and the chat scrolls to it. Escape or the close button ends the search and returns you to the chat box. On the phone, Search Conversation in the session's menu opens the same search.
+To search a chat, press Cmd+F (Ctrl+F on Windows and Linux) with the chat focused, including while typing in the chat box. Only what you can see is searched: text inside a folded turn, tool group, thinking or collapsed card, or the hidden part of a long message behind Show more, is skipped until you open it. Every matching word is highlighted, the current one more strongly, and the counter shows which match you are on. The search starts at the newest match, the one nearest the bottom of the chat, and counts from there (1/42 is the newest; a + after the total means older messages aren't loaded yet): Shift+Enter or the up arrow goes to the previous, older match (loading older messages when it needs them), Enter or the down arrow back toward the newest, and the chat scrolls to it. Escape or the close button ends the search and returns you to the chat box. On the phone, **Search** in the chat box's ⋯ menu (**Search Conversation** while two panes are open), or Search Conversation in the terminal's ⋯ menu, opens the same search.
 
 In a Terminal-based chat, the terminal button in the chat box (or Terminal View in its
 More actions menu) shows the agent's terminal, and Chat View in the bar under the terminal
@@ -4580,7 +4583,7 @@ Ctrl+Shift+G on Windows and Linux) does the same while you are in a chat: it
 maximizes the chat box with your text in it, and pressing it again restores it.
 As space gets tighter, toolbar buttons move into More actions one at a time:
 Note, then Terminal View. The microphone never moves: it always stays right
-next to Send. Attaching is the first row under •••.
+next to Send. Attaching is the first row under ••• (on the phone, the **Attach** tile).
 If the options still do not fit beside the model, they move into More
 actions > More; the model pill shortens instead of moving.
 Controls return as space opens up; More actions, Dictate and Send or Stop stay visible.
@@ -7690,7 +7693,7 @@ stays on one line: search is an icon until you press it (then the field takes th
   computer runs an older Ghostex, the view shows a card asking to update it
   and the Board still works.
 - On the phone, **Beads** sits beside **Changes** in a session's long-press
-  menu and the terminal's ⋯ menu, while the computer has Beads turned on. It shows the same tree with the filters
+  menu and the terminal's ⋯ menu, and under **More** in the chat box's ⋯ menu, while the computer has Beads turned on. It shows the same tree with the filters
   (scroll them sideways), search, **Show done** (finished epics and their
   beads) and the sync pill (tap it for Pull and Push). Tap a bead to open it full screen: close, defer, claim, answer a
   decision, change its priority, labels and links, and comment. Its **Send to
@@ -10267,7 +10270,7 @@ whether it worked. With another computer connected, the "Editing settings for"
 picker shows that computer's accounts read only (names, accounts and whether
 each is signed in, never a value); change them in Settings on that computer.
 
-Choose ••• > Attach a file or folder > Secret or type /secret in an empty chat box and select Secret.
+Choose ••• > Attach a file or folder (on the phone, **Attach**) > Secret or type /secret in an empty chat box and select Secret.
 Enter a public name and a private value. Choose Save privately. The attachment appears
 above your draft and below your sent message. The agent gets the name and
 file path. Pasting a recognized key fills an open request or offers a new

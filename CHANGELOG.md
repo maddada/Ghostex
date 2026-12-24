@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The phone chat's ••• starts with two rows of tiles:** Rename, Files & Links, Side Chat and Attach, then Files, Changes, New Terminal and Search. Files, Changes and New Terminal are no longer under More. Beads is there while the computer has Beads turned on, and Branches moved next to Fork.
+
 ## 14.2.0 - 2026-12-25
 
 **Ghostex 14.2.0 is out.** Keep one chat when you change its agent, project or computer, take a message back before the agent gets it, and clear what waits for you in every project from one Inbox.

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 ///
 /// CDXC:SessionChat 2026-12-22 DECISION:
 /// User, on the pictures of the built chat box: "let's remove + button, show ... instead, terminal button needs to be closer to the send button also we need to order these buttons on the right: ... | terminal | voice | send button". The row is ••• (with Note after it while there is one), Terminal View, Dictate and Send, all round; attaching is the first row under ••• (actions.rs, `attach_row`) and has no button of its own. Supersedes the paperclip button. Maximize left the row for the text's top right corner, from four lines (composer_rows.rs). The phone's NativeComposer.tsx matches.
-/// This order is also the order controls fold into More actions. Files and links left this row for More actions on 2026-10-15 (actions.rs, `files_links_row`).
+/// This order is also the order controls fold into More actions. Files and links left this row for More actions on 2026-10-15 (actions.rs, `files_links_row`). On the phone, attaching left the rows under ••• for a tile above them on 2026-12-23 (gx-core sidebar_menu/layout.rs, `phone_chat_more`).
 ///
 /// CDXC:SessionChat 2026-10-20 DECISION:
 /// User: "Please make the dictation button always show up here. At the bottom right next to the send button." Dictate is not in this list: `render_toolbar` draws it right before Send and it never folds into More actions. The phone does the same (apps/mobile/app/src/chat/native/composer/menus.ts).
