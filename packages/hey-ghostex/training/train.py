@@ -1,11 +1,11 @@
-"""usage: train.py <name> <minutes>. Trains on data/train-*.npz + LibriSpeech + MUSAN; prints held-out results."""
+"""usage: train.py <name> <minutes> [<weights to go on from>]. Trains on data/train-*.npz + LibriSpeech + MUSAN; prints held-out results."""
 import sys,glob,time,random,numpy as np,torch,soundfile as sf,os
 from concurrent.futures import ThreadPoolExecutor
 from model import *
 name,minutes=sys.argv[1],float(sys.argv[2]); dev='cuda'; torch.set_num_threads(4); torch.manual_seed(1); rng=np.random.default_rng(1); os.nice(10)
 def clips(kind):
     w=[];y=[];t=[]
-    for f in sorted(glob.glob(f'data/{kind}-*.npz')):
+    for f in sorted(glob.glob(f'data/{kind}-*.npz')+(glob.glob('data/train2-*.npz') if kind=='train' else [])):
         d=np.load(f); w+=np.split(d['wav'],np.cumsum(d['len'])[:-1]); y+=list(d['y']); t+=list(d['t'])
     return w,np.array(y),t
 def pcm(f):
@@ -70,6 +70,7 @@ def batch(np_,nn_,ns,nm):
     x=torch.cat([p,q,cut(speech_g,ns,L)]); m=cut(noise_g,nm,L)
     return torch.cat([mix(x),m*10**torch.empty(nm,1,device=dev).uniform_(-2,0)]),off/16000
 front=Front().to(dev); net=Net().to(dev); opt=torch.optim.AdamW(net.parameters(),2e-3,weight_decay=1e-3); T0=time.time(); step=0; hard=None
+if len(sys.argv)>3: net.load_state_dict(torch.load(sys.argv[3],map_location=dev))
 P,N,S,M=192,192,384,64
 def mask(f):  # SpecAugment
     n,b,t=f.shape; f=f.clone()

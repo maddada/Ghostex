@@ -8,7 +8,7 @@ use crate::spectrum::{Spectrum, BANDS, HOP, WINDOW};
 pub const SAMPLE_RATE: usize = 16_000;
 const WEIGHTS: &[u8] = include_bytes!("../model/hey-ghostex.bin");
 /// How sure the network has to be, unless setup measured the user's own voice.
-pub const THRESHOLD: f32 = 0.5;
+pub const THRESHOLD: f32 = 0.4;
 /// The sound kept in memory: the name and the first words after it, for Hex to check.
 const KEEP: usize = SAMPLE_RATE * 3;
 /// From this score on the network has no doubt.
