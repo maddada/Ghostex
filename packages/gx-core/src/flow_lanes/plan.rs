@@ -233,11 +233,6 @@ impl<'a> Plan<'a> {
     fn delete(&mut self, lane: &str) -> Planned {
         let lane = self.lane(lane)?;
         let name = self.lane_name(&lane);
-        if is_group_lane_id(&lane) {
-            return Err(format!(
-                "{name} is a Group of projects, so it can't be deleted. Take its projects out of the Group, or hide the lane."
-            ));
-        }
         if founder_of(&lane).is_some() {
             if !self.holds_others(&lane) {
                 return Err(format!(
@@ -353,7 +348,10 @@ impl<'a> Plan<'a> {
             return Err("The lane's new place is missing.".to_string());
         }
         for id in order {
-            self.lane(id)?;
+            // Classic's order names its Groups too.
+            if !is_group_lane_id(id) {
+                self.lane(id)?;
+            }
         }
         self.place_own_lanes(&lane, order);
         let name = self.lane_name(&lane);
@@ -543,7 +541,7 @@ impl<'a> Plan<'a> {
     /// The lane an id means now, or why the edit can't be made.
     fn lane(&self, lane: &str) -> Result<String, String> {
         let lane = self.document.resolve(lane);
-        if is_id(lane) && self.document.can_exist(lane) {
+        if is_id(lane) && self.document.can_hold(lane) {
             return Ok(lane.to_string());
         }
         Err("That lane is not there any more.".to_string())

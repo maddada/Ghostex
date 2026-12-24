@@ -235,6 +235,7 @@ pub fn card_action(
         .switch_before
         .insert(request_id, state.session.account_switch_queued.clone());
     cards.calls.insert(request_id, card.to_string());
+    crate::menus::switch_press::begin(state, &request, request_id, true);
     state.core.request_publish();
     Some(Some(Effect::SendRpc {
         request_id,

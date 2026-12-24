@@ -368,6 +368,10 @@ fn read_view(
         "continueWorkersAfterRestart": super::continue_workers_after_restart(
             &crate::paths::get_gxserver_paths(None)
         ),
+        // "Close finished workers", the same way.
+        "closeFinishedWorkers": super::closes_finished_workers(
+            &crate::paths::get_gxserver_paths(None)
+        ),
     }))
 }
 

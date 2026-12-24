@@ -69,6 +69,7 @@ pub(crate) fn relay_forwards(forwarded: &str) -> bool {
         && forwarded != crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT
         && forwarded != crate::coordinators::REPOINT_REMOTE_THREAD_ENDPOINT
         && forwarded != crate::agents::subworker_links::SUBWORKER_SESSIONS_ENDPOINT
+        && forwarded != crate::coordinators::FINISHED_WORKERS_ENDPOINT
         && super::scope::is_peer_allowed(forwarded)
 }
 

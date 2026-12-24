@@ -96,6 +96,11 @@ impl GhostexGpuiApp {
         ghostex_gx_core::is_running_claude_cloud_page(&self.gx_store.core, url)
     }
 
+    /// A crashed page is hidden behind its card, which may be on screen and needs it for Reload.
+    fn keeps_browser_tab_awake(&self, tab: &BrowserTab) -> bool {
+        tab.runtime_crash.is_some() || self.keeps_claude_cloud_page_awake(&tab.url)
+    }
+
     /// CDXC:SessionSleep 2026-09-30 DECISION:
     /// User: "sleep the web runtime when we can if nothing is needing it so it stops taking ram", following the Auto Sleep settings. A page off screen for its Auto Sleep time is closed and its tab or view stays in place, reloading when selected: browser tabs of every project after Browser Auto Sleep, Files pages and website or extension views after Project Auto Sleep, and Off keeps them. Pages playing sound, pages whose last edited box still holds text (asked of the page, `cef/shell/page_keep_awake.rs`) and the page each background Space opens on stay awake, the last because the user wants swiping between Spaces "to show the web pages instant" (CDXC:Spaces 2026-09-30). The timers only marked views asleep and hid their pages, which kept every renderer running. VS Code keeps its own Auto Sleep, which also stops the code-server the other projects share. The runtime's own core cannot restart within one run, so it stays until the app quits.
     /// 2026-10-23: a Claude cloud session's claude.ai page also stays awake, but "only while the cloud session runs" (the user's answer), because the page is where Ghostex reads whether the session is working or needs the user (CDXC:ClaudeCloud in app/claude_cloud_page.rs); once the session is brought to this computer or fails, its page sleeps like any other.
@@ -153,7 +158,7 @@ impl GhostexGpuiApp {
                     !self
                         .browser_tabs
                         .tab(**tab_id)
-                        .is_some_and(|tab| self.keeps_claude_cloud_page_awake(&tab.url))
+                        .is_some_and(|tab| self.keeps_browser_tab_awake(tab))
                 })
                 .filter(|(_, surface)| web_page_is_due(surface, limit, cx))
                 .map(|(tab_id, _)| *tab_id)
@@ -175,7 +180,7 @@ impl GhostexGpuiApp {
                                     .parked_browser_tabs_by_project
                                     .get(project_id)
                                     .and_then(|tabs| tabs.tab(**tab_id))
-                                    .is_some_and(|tab| self.keeps_claude_cloud_page_awake(&tab.url))
+                                    .is_some_and(|tab| self.keeps_browser_tab_awake(tab))
                                 && web_page_is_due(surface, limit, cx)
                         })
                         .map(|(tab_id, _)| (project_id.clone(), *tab_id))

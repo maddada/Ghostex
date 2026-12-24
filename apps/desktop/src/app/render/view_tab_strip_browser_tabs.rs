@@ -14,14 +14,12 @@ use gpui::Window;
 use gpui::div;
 use gpui::prelude::FluentBuilder as _;
 use gpui::px;
-use gpui_component::tooltip::ManagedTooltipExt as _;
-use gpui_component::tooltip::ManagedTooltipPlacement;
 
+use crate::app::browser_tab_sound::{sound_icon, title_tooltip};
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
 use crate::app::render::view_tab_strip::ViewStripTabSlot;
-use crate::app::render::view_tab_strip::view_tab_strip_tooltip_text;
 use crate::*;
 
 const VIEW_STRIP_BROWSER_TAB_GROUP: &str = "ghostex-gpui-view-strip-browser-tab";
@@ -175,8 +173,16 @@ impl GhostexGpuiApp {
             asleep,
             drag,
         } = self.browser_page_tab_parts(entry);
+        let sound = self.browser_tab_sound(tab_id);
+        // A pinned tab has room for one icon only.
+        let icon = match sound.filter(|_| pinned) {
+            Some(sound) => sound_icon(sound),
+            None => icon,
+        };
         let view = cx.entity().clone();
+        let beside_speaker = sound.is_some() && !pinned;
         let tooltip_title = title.clone();
+        let label_tooltip = title.clone();
         let tab_frame = Self::view_strip_tab_frame(
             format!(
                 "ghostex-gpui-view-strip-browser-tab-{}-{}",
@@ -199,9 +205,7 @@ impl GhostexGpuiApp {
                     })
             })
             .when(asleep && !is_showing, |this| this.opacity(0.72))
-            .managed_tooltip_with_placement(ManagedTooltipPlacement::Below, move |window, cx| {
-                titlebar_tooltip(view_tab_strip_tooltip_text(&tooltip_title), window, cx)
-            })
+            .when(!beside_speaker, |this| title_tooltip(this, tooltip_title))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
@@ -236,13 +240,18 @@ impl GhostexGpuiApp {
             .when(!pinned, |this| {
                 this.child(
                     div()
+                        .id("label")
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
+                        .when(beside_speaker, |label| title_tooltip(label, label_tooltip))
                         .child(title),
                 )
+            })
+            .when_some(sound.filter(|_| !pinned), |this, sound| {
+                this.child(self.render_browser_tab_speaker(tab_id, sound, cx))
             })
             // Every tab closes like a view tab, the empty "New Tab" placeholder included: closing
             // the Browser's last tab closes the Browser view and brings back the view picker.

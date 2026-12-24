@@ -22,6 +22,8 @@ use crate::coordinators::{
 use crate::session_chat_interactive::SessionChatInteractivePrompt;
 
 const TICK: Duration = Duration::from_secs(3);
+/// How often a card shown here is read again on its thread's computer.
+const CARD_TICK: Duration = Duration::from_secs(1);
 /// As for local threads: hooks dip between tool calls, so a turn counts as finished only after
 /// the thread stayed out of work this long.
 const FINISH_STABILITY_MS: i64 = 4_000;
@@ -466,9 +468,26 @@ pub(super) struct PendingRemoteReport {
     marker: Option<i64>,
 }
 
+/// The computers a pass is running for.
+pub(super) type PolledComputers = Arc<Mutex<HashSet<String>>>;
+
 struct ComputerPollGuard {
-    in_flight: Arc<Mutex<HashSet<String>>>,
+    in_flight: PolledComputers,
     server_id: String,
+}
+
+impl ComputerPollGuard {
+    /// `None` while another one runs for that computer.
+    fn admit(in_flight: &PolledComputers, server_id: &str) -> Option<Self> {
+        in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(server_id.to_string())
+            .then(|| Self {
+                in_flight: in_flight.clone(),
+                server_id: server_id.to_string(),
+            })
+    }
 }
 
 impl Drop for ComputerPollGuard {
@@ -483,14 +502,21 @@ impl Drop for ComputerPollGuard {
 
 pub(crate) fn start_coordinator_remote_runtime(state: Arc<AppState>) {
     let memory = Arc::new(Mutex::new(RemoteSupervisorMemory::default()));
-    let polling_computers: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let polling_computers: PolledComputers = Arc::default();
+    let rechecked_computers: PolledComputers = Arc::default();
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
         let mut clock = crate::ticks::steady_interval(TICK);
+        let mut card_clock = crate::ticks::steady_interval(CARD_TICK);
         loop {
-            tokio::select! {
+            let recheck = tokio::select! {
                 _ = shutdown.recv() => break,
-                _ = clock.tick() => {}
+                _ = clock.tick() => false,
+                _ = card_clock.tick() => true,
+            };
+            let with_cards = crate::coordinators::remote_threads_with_cards();
+            if recheck && with_cards.is_empty() {
+                continue;
             }
             let listing_state = state.clone();
             let by_computer = tokio::task::spawn_blocking(move || {
@@ -498,34 +524,44 @@ pub(crate) fn start_coordinator_remote_runtime(state: Arc<AppState>) {
             })
             .await
             .unwrap_or_default();
-            for (server_id, threads) in by_computer {
-                let admitted = {
-                    let mut in_flight = polling_computers
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    in_flight.insert(server_id.clone())
+            for (server_id, mut threads) in by_computer {
+                let polled = if recheck {
+                    threads.retain(|thread| with_cards.contains(&thread.key()));
+                    &rechecked_computers
+                } else {
+                    &polling_computers
                 };
-                if !admitted {
+                if threads.is_empty() {
                     continue;
                 }
-                let poll_guard = ComputerPollGuard {
-                    in_flight: polling_computers.clone(),
-                    server_id: server_id.clone(),
+                let Some(poll_guard) = ComputerPollGuard::admit(polled, &server_id) else {
+                    continue;
                 };
                 let task_state = state.clone();
                 let task_memory = memory.clone();
+                let task_polling = polling_computers.clone();
                 tokio::spawn(async move {
                     let _guard = poll_guard;
                     let ticking_state = task_state.clone();
                     let ticking_memory = task_memory.clone();
                     let reports = tokio::task::spawn_blocking(move || {
-                        tick_computer(
-                            &ticking_state,
-                            &ticking_memory,
-                            &server_id,
-                            threads,
-                            now_ms(),
-                        )
+                        if recheck {
+                            recheck_cards(
+                                &ticking_state,
+                                &ticking_memory,
+                                &task_polling,
+                                &server_id,
+                                threads,
+                            )
+                        } else {
+                            tick_computer(
+                                &ticking_state,
+                                &ticking_memory,
+                                &server_id,
+                                threads,
+                                now_ms(),
+                            )
+                        }
                     })
                     .await
                     .unwrap_or_default();
@@ -538,10 +574,73 @@ pub(crate) fn start_coordinator_remote_runtime(state: Arc<AppState>) {
     });
 }
 
+/// Reads the cards that `threads` of one computer show here again, and gives a thread whose card
+/// changed there its whole pass now. A read is one small row, so an unchanged card costs little;
+/// a pass already running for that computer is left to finish, and the next read looks again.
+pub(super) fn recheck_cards(
+    state: &AppState,
+    memory: &Mutex<RemoteSupervisorMemory>,
+    polling: &PolledComputers,
+    server_id: &str,
+    threads: Vec<RemoteThreadRecord>,
+) -> Vec<PendingRemoteReport> {
+    let Some(computer) =
+        crate::connected_computers::find(server_id).filter(|computer| computer.agent_access)
+    else {
+        return Vec::new();
+    };
+    let changed: Vec<RemoteThreadRecord> = threads
+        .into_iter()
+        .filter(|thread| {
+            let shown = crate::coordinators::remote_thread_card(&thread.key());
+            read_thread_wait(&computer, thread).is_some_and(|read| {
+                shown.map(|card| card["key"].clone()).unwrap_or_default() != read["card"]["key"]
+            })
+        })
+        .collect();
+    if changed.is_empty() {
+        return Vec::new();
+    }
+    let Some(_guard) = ComputerPollGuard::admit(polling, server_id) else {
+        return Vec::new();
+    };
+    tick_computer(state, memory, server_id, changed, now_ms())
+}
+
+/// The thread's wait and card as its own computer reads them.
+fn read_thread_wait(computer: &ConnectedComputer, thread: &RemoteThreadRecord) -> Option<Value> {
+    let (coordinator_project, coordinator_session) = thread.coordinator_key();
+    remote_rpc(
+        computer,
+        crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT,
+        json!({
+            "projectId": thread.project_id,
+            "sessionId": thread.session_id,
+            "coordinatorProjectId": coordinator_project,
+            "coordinatorSessionId": coordinator_session,
+        }),
+    )
+}
+
 pub(crate) fn remote_rpc(computer: &ConnectedComputer, path: &str, params: Value) -> Option<Value> {
     remote_rpc_response(computer, path, params, false)
         .filter(|(status, _)| status.is_success())
         .and_then(|(_, envelope)| envelope.get("result").cloned())
+}
+
+/// [`remote_rpc`] for an answer that takes its computer longer than a read.
+pub(super) fn remote_rpc_within(
+    computer: &ConnectedComputer,
+    path: &str,
+    params: Value,
+    timeout: Duration,
+) -> Option<Value> {
+    let response = send_remote_rpc_within(computer, path, params, false, timeout)?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let envelope: Value = crate::http_agent::read_json(response).ok()?;
+    envelope.get("result").cloned()
 }
 
 /// Best-effort peer sync after a remote thread moves from one local coordinator to another.
@@ -653,6 +752,16 @@ fn send_remote_rpc(
     params: Value,
     as_user: bool,
 ) -> Option<ureq::http::Response<ureq::Body>> {
+    send_remote_rpc_within(computer, path, params, as_user, REMOTE_READ_TIMEOUT)
+}
+
+fn send_remote_rpc_within(
+    computer: &ConnectedComputer,
+    path: &str,
+    params: Value,
+    as_user: bool,
+    timeout: Duration,
+) -> Option<ureq::http::Response<ureq::Body>> {
     // The grant goes only to a listener of this account: once the tunnel drops, its port could be
     // someone else's (ghostex_paths::loopback_owner, as relay.rs and settings_sync do).
     ghostex_paths::loopback_owner::check_url(&computer.base_url).ok()?;
@@ -673,7 +782,7 @@ fn send_remote_rpc(
     }
     request
         .config()
-        .timeout_global(Some(REMOTE_READ_TIMEOUT))
+        .timeout_global(Some(timeout))
         .http_status_as_error(false)
         .build()
         .send(body.to_string())
@@ -894,17 +1003,7 @@ fn tick_computer(
             && !crate::coordinators::remote_relay_paused(&key)
             && crate::coordinators::remote_read_due(&key, observation == RemoteObservation::Idle)
         {
-            let (coordinator_project, coordinator_session) = thread.coordinator_key();
-            let read = remote_rpc(
-                &computer,
-                crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT,
-                json!({
-                    "projectId": thread.project_id,
-                    "sessionId": thread.session_id,
-                    "coordinatorProjectId": coordinator_project,
-                    "coordinatorSessionId": coordinator_session,
-                }),
-            );
+            let read = read_thread_wait(&computer, &thread);
             let known = read
                 .clone()
                 .or_else(|| crate::coordinators::remote_thread_read(&key));

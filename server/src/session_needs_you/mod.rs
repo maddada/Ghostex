@@ -57,6 +57,7 @@ pub(crate) use store::{
 };
 pub(crate) use suggestion_answers::resume as resume_suggestion_answers;
 pub(crate) use thread::{
-    add_for_thread_with, forward_answer, thread_ask_of, ThreadAsk, ThreadAskOptions,
+    add_for_thread_with, add_left_over_ask, forward_answer, thread_ask_of, ThreadAsk,
+    ThreadAskOptions,
 };
 pub(crate) use window::{clear_closed_window_target, resolve_http_window_for_request};

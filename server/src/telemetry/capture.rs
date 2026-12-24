@@ -241,8 +241,9 @@ pub fn mobile_keep_awake_connected() {
 
 /// Zero-PII onboarding funnel milestone (`taxonomy::ONBOARDING_STEPS`). The four
 /// once-per-install milestones (`super::onboarding::FUNNEL_MILESTONES`) go through
-/// [`onboarding_milestone`], wherever they come from.
-pub fn onboarding_step(step: &'static str) {
+/// [`onboarding_milestone`], wherever they come from. `screen` is the setup screen that was
+/// showing when setup ended (`completed`, `skipped`); any other step carries none.
+pub fn onboarding_step(step: &'static str, screen: Option<&'static str>) {
     if super::onboarding::FUNNEL_MILESTONES.contains(&step) {
         onboarding_milestone(step);
         return;
@@ -251,11 +252,13 @@ pub fn onboarding_step(step: &'static str) {
     if step == "started" {
         super::onboarding::note_started();
     }
-    capture(
-        taxonomy::EVENT_ONBOARDING_STEP,
-        &[("step", PropertyValue::Enum(step))],
-    );
-    if matches!(step, "completed" | "skipped") {
+    let ended = matches!(step, "completed" | "skipped");
+    let mut properties = vec![("step", PropertyValue::Enum(step))];
+    if let Some(screen) = screen.filter(|_| ended) {
+        properties.push(("screen", PropertyValue::Enum(screen)));
+    }
+    capture(taxonomy::EVENT_ONBOARDING_STEP, &properties);
+    if ended {
         super::gate::mark_onboarding_released();
         super::task::notify_activity();
     }
