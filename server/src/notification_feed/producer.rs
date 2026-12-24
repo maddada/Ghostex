@@ -198,6 +198,10 @@ fn record_attention_row(
                 )
             })
             .unwrap_or_else(|| "Finished a turn".to_string()),
+        // The menu Claude draws in a terminal after a safety check (model_switch_question.rs).
+        _ if params.contains_key(crate::model_switch_question::TERMINAL_MENU_PARAM) => {
+            crate::model_switch_question::TERMINAL_MENU_TITLE.to_string()
+        }
         _ => approval_body(activity)
             .or_else(|| {
                 last_assistant_message_text(session).map(|text| {

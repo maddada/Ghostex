@@ -276,7 +276,40 @@ pub(crate) fn refuse_unless_user(
         .flatten()
 }
 
-/// The same for the menu Claude draws in a terminal, when `screen` shows it.
+/// What the chat's card for the menu Claude draws in a terminal says, and its notification.
+pub(crate) const TERMINAL_MENU_TITLE: &str = "A safety check stopped Claude";
+
+/// What the hook command adds to a Notification it forwards for that menu.
+pub(crate) const TERMINAL_MENU_PARAM: &str = "safetyCheckMenu";
+
+/// Claude Code's Notification about that menu, which it sends about six seconds after drawing it.
+pub(crate) fn notification_tells_of_menu(payload: &Value) -> bool {
+    payload.get("message").and_then(Value::as_str) == Some("Session paused")
+}
+
+/// Reads the screen of a chat whose hook just told of that menu, so its red dot and card also show
+/// when nobody has the chat open: only a screen reading sets them.
+pub(crate) fn terminal_menu_shown(state: &crate::server::AppState, params: &Map<String, Value>) {
+    if !params.contains_key(TERMINAL_MENU_PARAM) {
+        return;
+    }
+    let field = |key: &str| params.get(key).and_then(Value::as_str).map(str::to_string);
+    let (Some(project_id), Some(session_id)) = (field("projectId"), field("sessionId")) else {
+        return;
+    };
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::session_chat_options::SessionChatOptionDetector::new(&state).detect_blocking(
+            &project_id,
+            &session_id,
+            Some("claude"),
+            true,
+        );
+    });
+}
+
+/// Refuses an answer that did not come from the user, as [`refuse_unless_user`] does, to the menu
+/// Claude draws in a terminal, when `screen` shows it.
 pub(crate) fn refuse_menu_unless_user(
     caller: Option<&crate::security::Principal>,
     params: &Map<String, Value>,

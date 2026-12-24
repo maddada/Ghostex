@@ -75,8 +75,11 @@ pub fn tr_sent(message: &str) -> String {
     if SENT.contains(&message) {
         return tr(message).to_owned();
     }
+    // The longest: "A safety check stopped {model}" also fits what a longer sentence says.
     SENT.iter()
-        .find_map(|sentence| Some(tr_args(sentence, &filled_in(sentence, message)?)))
+        .filter_map(|sentence| Some((sentence, filled_in(sentence, message)?)))
+        .max_by_key(|(sentence, _)| sentence.len())
+        .map(|(sentence, filled)| tr_args(sentence, &filled))
         .unwrap_or_else(|| message.to_owned())
 }
 
