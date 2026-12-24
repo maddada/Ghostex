@@ -74,7 +74,7 @@ fn popup_signature(
         .keys_in_order()
         .into_iter()
         .filter_map(|key| app.session_popup_shell_session(&key))
-        .filter_map(|id| app.native_chat_views.get(&id))
+        .filter_map(|id| app.native_chat_view_for_shell_session(id))
         .map(|chat| {
             let chat = chat.read(cx);
             (
@@ -92,18 +92,19 @@ fn popup_signature(
             let session = shell.and_then(|id| app.agents_workspace.session(id));
             (
                 shell,
-                shell.is_some_and(|id| app.agents_chat_mode_sessions.contains(&id)),
+                shell.is_some_and(|id| app.session_shows_chat(id, cx)),
                 shell
-                    .and_then(|id| app.native_chat_views.get(&id))
-                    .map(Entity::entity_id),
+                    .and_then(|id| app.native_chat_view_for_shell_session(id))
+                    .map(|chat| chat.entity_id()),
                 shell
                     .and_then(|id| app.agents_gpui_engine_terminals.get(&id))
-                    .map(|record| record.view.entity_id()),
+                    .map(|record| record.view.entity_id())
+                    .or_else(|| app.popped_out_view_id(shell?)),
                 session.map(|session| session.presentation_state),
                 shell
                     .map(|id| app.agents_workspace_tab_display_title(id))
                     .unwrap_or_default(),
-                session.and_then(|session| session.agent_icon),
+                shell.and_then(|id| app.agents_terminal_agent_icon(id)),
                 key,
             )
         })
@@ -349,8 +350,7 @@ impl GhostexGpuiApp {
         let agent_icon = active
             .as_ref()
             .and_then(|key| self.session_popup_shell_session(key))
-            .and_then(|id| self.agents_workspace.session(id))
-            .and_then(|session| session.agent_icon);
+            .and_then(|id| self.agents_terminal_agent_icon(id));
         // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
         window.set_window_title(&crate::app::screenshot_mode::masked_string(title.clone()));
         // The selected session's Work panel, from the popup's own header.
@@ -453,8 +453,18 @@ impl GhostexGpuiApp {
         let row_id = key.to_sidebar_session_id();
         let shell = self.session_popup_shell_session(key);
         let title = self.session_popup_title(key);
-        let chat = shell.is_some_and(|id| self.agents_chat_mode_sessions.contains(&id));
+        if !self.popped_out_in_step(key) {
+            let app = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| app.islands_reconcile(cx));
+            });
+        }
+        let popped_out = shell.and_then(|id| self.render_popped_out(id, cx));
+        let chat = shell.is_some_and(|id| self.session_shows_chat(id, cx));
         let body = match shell {
+            Some(_) if let Some((view, _)) = popped_out => view,
+            // It is made in a moment.
+            Some(id) if self.is_island_shell_session(id) => self.render_session_chat_skeleton(),
             Some(session_id) if chat => self.render_session_chat_surface_content(session_id, cx),
             Some(session_id) => self.render_session_popup_terminal(&row_id, session_id, cx),
             None if !self.gx_store_sidebar_list_ready() => self.render_session_chat_skeleton(),
@@ -511,6 +521,8 @@ impl GhostexGpuiApp {
                 .capture_any_mouse_down(move |_: &MouseDownEvent, window, cx| {
                     let handle = gpui::Focusable::focus_handle(focus_view.read(cx), cx);
                     window.focus(&handle, cx);
+                    // Or the root of this window takes it as the press reaches it.
+                    window.prevent_default();
                 })
                 .child(terminal_content_frame(
                     div().size_full().child(view),

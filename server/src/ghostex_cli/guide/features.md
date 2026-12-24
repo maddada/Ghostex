@@ -11932,8 +11932,9 @@ With transparency on, popups show the same glass as the main window. Popups
 open again with their tabs at the next launch. Browser tabs stay in the main
 window. A popup shows sessions of the project the main window is on; a session
 of another project shows a card until the main window switches to its project.
-Popups are part of Classic: while the window shows Ghostex Flow there is no
-Popout, and open popups close and come back when you return to Classic.
+Popups stay open when you go from Classic to Ghostex Flow and back. In Flow a
+popup shows its sessions whichever lane or project you are in (see **Popout in
+Flow** there).
 
 Hotkey: Session: Popout (`popOutPane`) pops the focused pane's session out, or
 brings it back when it is already in a popup.
@@ -12094,9 +12095,17 @@ another agent, and when. The list of lanes also says who put a chat where it is.
 The Inbox works in Flow too: its row under **New chat** opens it in the strip's place, and a
 click on one of its rows opens that chat as an island. **Catch up** goes from island to island.
 
+**Popout in Flow** moves a chat or a terminal out of its lane into a small window of its own,
+the same one as in Classic, with its tabs, Keep on Top and Bring Back. Right-click an island's
+bar or a session in the sidebar and choose **Popout**, Option-click the session, or use the
+Session: Popout hotkey (`popOutPane`) for the island you are in. The window has nothing to do
+with lanes: going to another lane or Space, zooming out and closing islands leave it as it is.
+Clicking the session in the sidebar brings its window to the front. **Bring Back** shows it as an
+island in its lane again; closing the window puts it back there too, without moving you. Web
+pages stay in the lanes.
+
 The views, browser tabs, the Commands pane, Claude cloud sessions and Cloud Boxes still
 open in Classic, and opening a view from the rail or a link switches back to it.
-Popout is not in Flow yet either; popups you have open come back with Classic.
 
 Related settings: `islandsEnabled`, `preferredAgentInterface`, `confirmSessionClose`,
 `panelAnimationSpeed`, `flowSwipeKeys`, `flowSidewaysWheelKeys`.
