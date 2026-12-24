@@ -11,6 +11,7 @@ use crate::{language, tr, tr_args, Language};
 
 const SENT: &[&str] = &[
     "A new chat opens when it is ready. This can take a few minutes.",
+    "A safety check stopped a helper",
     "A safety check stopped it as well. Try again, or open a new chat with an empty box.",
     "A safety check stopped {model}",
     "Agents can only read through this workspace's connectors for now, and the damaged file is kept as {file}. Set the rules again in Settings > Connectors.",
@@ -42,6 +43,7 @@ const SENT: &[&str] = &[
     "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.",
     "Ghostex uses the last saved rules until it can. Check that you can open {path}.",
     "Ghostex uses your last saved settings until it can. Check that you can open {path}.",
+    "Its part of the work may be missing. Check the answer before you use it.",
     "Kept your lower permission level",
     "Nothing was lost. Press Try Again, or restart Ghostex if it keeps happening.",
     "On Windows, the Bot API works only with a GBot on Claude Code. Change the agent {name} runs on in its Profile, then try again.",

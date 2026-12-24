@@ -8910,5 +8910,7 @@
  "Mute Tab": "タブをミュート",
  "Unmute Tab": "タブのミュートを解除",
  "Mute tab": "タブをミュート",
- "Unmute tab": "タブのミュートを解除"
+ "Unmute tab": "タブのミュートを解除",
+ "A safety check stopped a helper": "安全チェックがヘルパーを停止しました",
+ "Its part of the work may be missing. Check the answer before you use it.": "担当していた作業が抜けている可能性があります。使う前に回答を確認してください。"
 }

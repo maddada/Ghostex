@@ -8907,5 +8907,7 @@
  "Mute Tab": "Wycisz kartę",
  "Unmute Tab": "Wyłącz wyciszenie karty",
  "Mute tab": "Wycisz kartę",
- "Unmute tab": "Wyłącz wyciszenie karty"
+ "Unmute tab": "Wyłącz wyciszenie karty",
+ "A safety check stopped a helper": "Kontrola bezpieczeństwa zatrzymała pomocnika",
+ "Its part of the work may be missing. Check the answer before you use it.": "Może brakować jego części pracy. Sprawdź odpowiedź, zanim jej użyjesz."
 }

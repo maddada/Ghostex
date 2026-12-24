@@ -8909,5 +8909,7 @@
  "Mute Tab": "Выключить звук вкладки",
  "Unmute Tab": "Включить звук вкладки",
  "Mute tab": "Выключить звук вкладки",
- "Unmute tab": "Включить звук вкладки"
+ "Unmute tab": "Включить звук вкладки",
+ "A safety check stopped a helper": "Проверка безопасности остановила помощника",
+ "Its part of the work may be missing. Check the answer before you use it.": "Его части работы может не хватать. Проверьте ответ, прежде чем использовать его."
 }

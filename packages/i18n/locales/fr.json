@@ -8906,5 +8906,7 @@
  "Mute Tab": "Couper le son de l'onglet",
  "Unmute Tab": "Rétablir le son de l'onglet",
  "Mute tab": "Couper le son de l'onglet",
- "Unmute tab": "Rétablir le son de l'onglet"
+ "Unmute tab": "Rétablir le son de l'onglet",
+ "A safety check stopped a helper": "Un contrôle de sécurité a arrêté un assistant",
+ "Its part of the work may be missing. Check the answer before you use it.": "Sa partie du travail manque peut-être. Vérifie la réponse avant de l'utiliser."
 }

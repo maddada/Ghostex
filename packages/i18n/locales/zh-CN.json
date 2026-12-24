@@ -8912,5 +8912,7 @@
  "Mute Tab": "将标签页静音",
  "Unmute Tab": "取消标签页静音",
  "Mute tab": "将标签页静音",
- "Unmute tab": "取消标签页静音"
+ "Unmute tab": "取消标签页静音",
+ "A safety check stopped a helper": "安全检查停止了一个助手",
+ "Its part of the work may be missing. Check the answer before you use it.": "它负责的部分可能缺失。使用前请检查回答。"
 }

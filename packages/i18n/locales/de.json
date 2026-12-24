@@ -8904,5 +8904,7 @@
  "Mute Tab": "Tab stummschalten",
  "Unmute Tab": "Stummschaltung des Tabs aufheben",
  "Mute tab": "Tab stummschalten",
- "Unmute tab": "Stummschaltung des Tabs aufheben"
+ "Unmute tab": "Stummschaltung des Tabs aufheben",
+ "A safety check stopped a helper": "Eine Sicherheitsprüfung hat einen Helfer gestoppt",
+ "Its part of the work may be missing. Check the answer before you use it.": "Sein Teil der Arbeit fehlt vielleicht. Prüfe die Antwort, bevor du sie verwendest."
 }
