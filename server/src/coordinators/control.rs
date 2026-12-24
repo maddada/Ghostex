@@ -169,6 +169,15 @@ impl Draft {
         Ok(d)
     }
 }
+/// Puts coordinator `k`'s own controls over the customization of its project.
+pub(crate) fn apply_controls(
+    db: &Connection,
+    k: &SessionKey,
+    custom: &mut ResolvedCustomization,
+) -> Result<()> {
+    config(db, k)?.customize(custom);
+    Ok(())
+}
 pub(crate) fn config(db: &Connection, k: &SessionKey) -> Result<Config> {
     let row = read_metadata(db, &storage(k))?;
     serde_json::from_value(row.get("config").cloned().unwrap_or(json!({})))

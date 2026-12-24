@@ -803,6 +803,7 @@ fn empty_result() -> ReadSessionChatResult {
         available_agents: None,
         switchable_agents: None,
         chat_agents: None,
+        chat_stays: None,
         uses_own_login: None,
         catch_up: None,
         session_details: None,

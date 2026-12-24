@@ -83,6 +83,15 @@ pub enum HealReportKind {
     GaveUp {
         reason: GiveUpReason,
     },
+    /// The user gave the thread another agent before its last turn was reported
+    /// (joined_chat/role.rs).
+    AgentChanged {
+        from: String,
+        to: String,
+        /// Its turn was stopped for the change.
+        stopped: bool,
+        last_words: Option<String>,
+    },
 }
 
 /// A report waiting for a thread's coordinator; `id` lets the delivery acknowledge exactly it.
@@ -397,6 +406,25 @@ pub fn report_text(report: &HealReport, thread_ref: &str) -> String {
                     " Ghostex could not tell it to carry on ({}), so tell it yourself: ghostex agents send {thread_ref} \"carry on\".",
                     error.trim()
                 )),
+            }
+            body
+        }
+        HealReportKind::AgentChanged {
+            from,
+            to,
+            stopped,
+            last_words,
+        } => {
+            let mut body = format!(
+                "Ghostex thread report: the user moved this thread from {from} to {to}, in the same session. {to} gets the task, the rules and the whole conversation with its next message."
+            );
+            body.push_str(&if *stopped {
+                format!(" {from}'s turn was stopped for it, so its work may be half done. {to} starts when it gets a message: if the work should go on, ghostex agents send {thread_ref} \"carry on\".")
+            } else {
+                format!(" {from} had finished its turn.")
+            });
+            if let Some(words) = last_words {
+                body.push_str(&format!("\n\n{from}'s last message:\n\n{words}"));
             }
             body
         }

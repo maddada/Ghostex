@@ -257,7 +257,9 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
     // host stamped on the call (coordinators/relay.rs `relayed_thread`), naming the card it was
     // clicked on when it names none (`name_clicked_approval`).
     // Switch to <agent> on a limit card (coordinators/relay.rs `switch_agent_offer`) is Stop on the
-    // thread, here or on its computer, and then a note to the coordinator below.
+    // thread, here or on its computer, and then the same thread goes on with that agent below
+    // (joined_chat/switch.rs). One on another computer, or whose new agent did not start, is
+    // carried on in a new thread by the coordinator instead.
     let switch_agent = relayed
         .as_ref()
         .and_then(|_| body.pointer("/params"))
@@ -382,18 +384,37 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             .ok()
             .flatten()
             .unwrap_or_else(|| (String::new(), true));
-            let message = if is_coordinator {
-                crate::coordinators::switch_agent_message(&thread_ref, &title, agent_id)
-            } else {
-                crate::coordinators::switch_agent_lead_message(&thread_ref, &title, agent_id)
-            };
-            let send_id = format!("switch-agent-{}-{}", relayed.thread.1, relayed.key);
-            if let Err(error) =
-                crate::server::send_to_coordinator(state, &relayed.coordinator, &message, &send_id)
-                    .await
-            {
-                eprintln!("could not ask the coordinator to switch the thread's agent: {error}");
-            }
+            let state = std::sync::Arc::new(state.clone());
+            let (relayed_thread, coordinator) =
+                (relayed.thread.clone(), relayed.coordinator.clone());
+            let (here, key) = (relayed.server_id.is_none(), relayed.key.clone());
+            let agent_id = agent_id.to_string();
+            // The new agent takes a moment to come up; the click is answered before that.
+            tokio::spawn(async move {
+                let switched = here
+                    && crate::joined_chat::switch::carry_on_with(
+                        &state,
+                        &relayed_thread,
+                        &agent_id,
+                    )
+                    .await;
+                let message = if switched {
+                    crate::coordinators::switched_agent_message(&thread_ref, &title, &agent_id)
+                } else if is_coordinator {
+                    crate::coordinators::switch_agent_message(&thread_ref, &title, &agent_id)
+                } else {
+                    crate::coordinators::switch_agent_lead_message(&thread_ref, &title, &agent_id)
+                };
+                let send_id = format!("switch-agent-{}-{key}", relayed_thread.1);
+                if let Err(error) =
+                    crate::server::send_to_coordinator(&state, &coordinator, &message, &send_id)
+                        .await
+                {
+                    eprintln!(
+                        "could not tell the coordinator about the thread's other agent: {error}"
+                    );
+                }
+            });
         }
     }
     if let Some(relayed) = relayed {
