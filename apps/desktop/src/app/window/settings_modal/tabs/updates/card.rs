@@ -95,7 +95,7 @@ fn pill_base(p: &SettingsPalette, item: &Value, id: String) -> gpui::Stateful<gp
 }
 
 /// A small turning loader (an install or update that runs).
-pub(super) fn spinner(p: &SettingsPalette, id: &str, size: f32) -> AnyElement {
+pub(crate) fn spinner(p: &SettingsPalette, id: &str, size: f32) -> AnyElement {
     settings_icon("modals/settings/loader-2.svg", size, p.muted)
         .flex_shrink_0()
         .with_animation(

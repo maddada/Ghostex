@@ -276,23 +276,16 @@ impl GhostexGpuiApp {
                         Some(machine_id) => gpui_remote_scoped_project_id(machine_id, &project_id),
                         None => project_id,
                     };
-                    // CDXC:TranscriptExport 2026-10-25 WHY: a project added for a handoff
-                    // gets the handed-off session; activating it would also start its default one.
-                    if !this.git_export_add_project_waiting() {
-                        match &new_project {
-                            Some(choice) => {
-                                this.gx_store_activate_new_project(
-                                    &scoped_project_id,
-                                    choice.start.clone(),
-                                    cx,
-                                );
-                            }
-                            None => {
-                                this.dispatch_gpui_menu_bar_project_activation(
-                                    &scoped_project_id,
-                                    cx,
-                                );
-                            }
+                    match &new_project {
+                        Some(choice) => {
+                            this.gx_store_activate_new_project(
+                                &scoped_project_id,
+                                choice.start.clone(),
+                                cx,
+                            );
+                        }
+                        None => {
+                            this.dispatch_gpui_menu_bar_project_activation(&scoped_project_id, cx);
                         }
                     }
                 }

@@ -6,7 +6,7 @@
 //! pink count and a play button that starts Catch up), and "Count only pings", so finished work never adds to the number. "Hide when
 //! empty" was not picked: the row stays when nothing waits.
 //! SEE-ALSO: packages/gx-core/src/inbox_list.rs (what counts), native_sidebar/render.rs and
-//! selectors.rs (where the row goes), apps/mobile/app/src/inbox/InboxRow.tsx (the phone's row).
+//! selectors.rs (where the row goes), apps/mobile/app/src/screens/triage/TriageDock.tsx (the phone's card).
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -31,7 +31,7 @@ impl GhostexGpuiApp {
         let showing = self.inbox_showing();
         let list = self.gx_store.inbox.list();
         let count = list.count();
-        let waits = list.pings() + list.finished() > 0;
+        let waits = list.pings() + list.review() + list.finished() > 0;
         let insets = self.native_sidebar_side_insets(scale);
         let label = ghostex_i18n::tr(LABEL);
         let radius = px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale);

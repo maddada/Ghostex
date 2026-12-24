@@ -84,7 +84,7 @@ pub fn flow_offers(list: &FlowList, scope: &FlowScope, name: &str, most: usize) 
         }
         let of = FlowOfferOf::Project {
             key: project.key.clone(),
-            chats: lane.coordinator.iter().chain(&lane.chats).map(count).sum(),
+            chats: lane.chat_count(),
         };
         let title = lane.name.clone();
         found.push((fits, true, lane.last_used_ms, FlowOffer { title, of }));
@@ -105,11 +105,6 @@ pub fn flow_offers(list: &FlowList, scope: &FlowScope, name: &str, most: usize) 
     found.sort_by_key(|(_, project, last_used_ms, _)| std::cmp::Reverse((*project, *last_used_ms)));
     found.truncate(most);
     found.into_iter().map(|(.., offer)| offer).collect()
-}
-
-/// A chat and the threads under it.
-fn count(chat: &FlowChat) -> usize {
-    1 + chat.threads.iter().map(count).sum::<usize>()
 }
 
 fn words(text: &str) -> impl Iterator<Item = String> + '_ {

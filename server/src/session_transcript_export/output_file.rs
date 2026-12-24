@@ -5,7 +5,7 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 /// Most bytes of carried files one export's answer holds (`files[].base64Data`).
-const CARRY_ANSWER_MAX_BYTES: u64 = 32 * 1024 * 1024;
+pub(super) const CARRY_ANSWER_MAX_BYTES: u64 = 32 * 1024 * 1024;
 
 /// `<exports dir>/<title-slug>-<sessionId8>-<yyyyMMdd-HHmmss>.md`, suffixed on
 /// collision the same way saved chat attachments are.

@@ -63,7 +63,7 @@ const NO_SESSION_BUS: &str = "unix:path=/nonexistent/ghostex-test-server-has-no-
 /// HOME (CLAUDE_* and CODEX_* go for every server, `INHERITED_PREFIXES`): gnome-keyring's control
 /// socket, a GnuPG home or old agent socket, the pass store, a forwarded p11-kit token server, and
 /// every other agent CLI's config or account folder gxserver knows (server/src/agents, accounts) and
-/// gh's. SSH_AUTH_SOCK stays (see AGENTS.md).
+/// gh's. SSH_AUTH_SOCK stays (see ai/testing.md).
 const LOGIN_STORE_VARIABLES: &[&str] = &[
     "GNOME_KEYRING_CONTROL",
     "GNOME_KEYRING_PID",

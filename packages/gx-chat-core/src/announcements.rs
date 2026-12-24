@@ -602,12 +602,17 @@ fn open_question_form_ids(state: &ChatState) -> BTreeSet<String> {
 }
 
 fn agent_display_name(state: &ChatState) -> String {
+    known_agent_name(state).unwrap_or_else(|| "The agent".to_string())
+}
+
+/// The chat's agent by the name the user knows it by, once it is known.
+pub(crate) fn known_agent_name(state: &ChatState) -> Option<String> {
     let raw = state
         .session
         .agent
         .as_deref()
         .or(state.session.session_agent_id.as_deref());
-    chat_agent_name(state, raw).unwrap_or_else(|| "The agent".to_string())
+    chat_agent_name(state, raw)
 }
 
 fn disarm(state: &mut ChatState) {

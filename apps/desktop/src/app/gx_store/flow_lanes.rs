@@ -311,6 +311,7 @@ impl GhostexGpuiApp {
                     request: host.request + 1,
                     // The chats still empty are where they were when Flow comes back.
                     new_chats: host.new_chats,
+                    sidebar: host.sidebar.while_in_classic(),
                     ..FlowLanesHost::default()
                 };
                 self.gx_store.unified_sidebar.forget_lanes();

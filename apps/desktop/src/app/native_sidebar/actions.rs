@@ -266,7 +266,7 @@ impl GhostexGpuiApp {
         if self.gx_store_run_sidebar_accounts(&command, cx) {
             return;
         }
-        // Git, worktree and Handoff / Export menu items (gx_store/git/actions.rs).
+        // Git, worktree and Export menu items (gx_store/git/actions.rs).
         if self.gx_store_run_sidebar_git(&command, cx) {
             return;
         }

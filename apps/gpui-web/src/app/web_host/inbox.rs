@@ -55,6 +55,11 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Whether one of them fills the work area column in place of the open chat.
+    pub(crate) fn web_hub_page_open(&self) -> bool {
+        self.inbox_open || self.storage_open || self.media_gen_open
+    }
+
     /// The Inbox, Storage and Media Gen share the work area column: one of them shows at a time.
     pub(crate) fn close_web_hub_pages(&mut self) {
         self.inbox_open = false;
