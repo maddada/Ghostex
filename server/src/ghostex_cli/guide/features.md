@@ -7141,6 +7141,11 @@ project's folder under a new session ref, as the same chat: a line says it moved
 everything above it stays. Files the chat made stay where they are in
 your home folder; nothing is copied.
 
+While Ghostex works on a chat, its row says so in place of the time: **Moving…**,
+**Going to sleep…**, **Being made…** (a fork) or **Opening…** (a closed chat you
+reopen). A fork or a reopened chat has its row from the click. If it can't be
+done, the row goes back to how it was and a notice says why.
+
 From the command line: `ghostex create-agent <agent> --no-project` starts a
 chat in No project, `ghostex create-session --no-project` a terminal there,
 `ghostex agents create <agent> --no-project` and `ghostex coordinator
