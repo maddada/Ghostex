@@ -265,7 +265,9 @@ impl GhostexGpuiApp {
             .last_inputs
             .settings
             .unified_sidebar;
-        if !unified || self.islands_on() {
+        #[cfg(not(ghostex_web))]
+        let unified = unified && !self.islands_on();
+        if !unified {
             return None;
         }
         let filter = &self.gx_store.unified_sidebar.filter;
