@@ -231,7 +231,8 @@ impl Row {
     fn client_state(&self) -> &'static str {
         match self.attention {
             Some(Attention::Rang) => return "waitingOnApproval",
-            Some(Attention::AgentExited | Attention::AtUsageLimit | Attention::Blocked) => {
+            Some(Attention::Blocked) => return "waitingOnQuestion",
+            Some(Attention::AgentExited | Attention::AtUsageLimit) => {
                 return if self.for_you.total() > 0 {
                     "waitingOnQuestion"
                 } else {
