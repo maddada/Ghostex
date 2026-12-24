@@ -258,8 +258,8 @@ impl GpuiVisualPageModalWindow {
         let items = self.send_bar.items.clone();
         let place = |wanted: fn(&SendBarItem) -> bool| items.iter().position(wanted);
         // The (i) belongs to the count: the wider gap is on its other side.
-        let count_after_info = place(|item| item.kind == ItemKind::Text)
-            > place(|item| item.kind == ItemKind::Info);
+        let count_after_info =
+            place(|item| item.kind == ItemKind::Text) > place(|item| item.kind == ItemKind::Info);
         let light = self.glass.light;
         Some(
             div()
