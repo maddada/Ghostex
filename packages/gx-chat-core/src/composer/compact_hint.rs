@@ -35,7 +35,9 @@ fn codex_newest_row_at(state: &ChatState) -> Option<i64> {
 /// The hint, or `None` when it does not apply.
 pub fn compact_hint(state: &ChatState, context: &ChatContext) -> Option<CompactHint> {
     let newest = codex_newest_row_at(state)?;
-    if (context.now_ms as i64).saturating_sub(newest) <= CODEX_IDLE_CACHE_MS
+    // A saved copy's newest row may not be the chat's newest any more.
+    if crate::extras::saved_copy::unconfirmed(state)
+        || (context.now_ms as i64).saturating_sub(newest) <= CODEX_IDLE_CACHE_MS
         || crate::session::working::is_working(state)
         || !crate::composer::document::queue(state)
             .capabilities

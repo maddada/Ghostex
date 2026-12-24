@@ -500,7 +500,7 @@ pub fn compose_custom_coordinator_guide(resolved: &ResolvedCustomization) -> Str
     let mut out = base.to_string();
     let mut extras = Vec::new();
     extras.push(
-        "- Keep follow-ups (including implementation) with their original designer. Before each new thread run `ghostex coordinator panel show`, choose the first matching case and pass `--revision <revision> --rule <number|default>`. Propose user-requested edits with `ghostex coordinator panel propose --revision <revision> --body-file -` and wait for user review. Start worker threads with `ghostex coordinator start-thread --title \"<3 to 6 words>\" --task \"<brief>\"` and message running threads with `ghostex agents send <ref> \"<message>\"`."
+        "- Keep follow-ups (including implementation) with their original designer. Before each new thread run `ghostex coordinator panel show`, choose the first matching case and pass `--revision <revision> --rule <number|default>`. Turn your own simple switches on or off with `ghostex coordinator panel set <switch> <on|off>`; propose other panel edits with `ghostex coordinator panel propose --revision <revision> --body-file -` and wait for user review. Start worker threads with `ghostex coordinator start-thread --title \"<3 to 6 words>\" --task \"<brief>\"` and message running threads with `ghostex agents send <ref> \"<message>\"`."
             .to_string(),
     );
     if resolved.work_items {

@@ -293,6 +293,9 @@ impl GhostexGpuiApp {
         session: ghostex_gx_core::SessionKey,
         cx: &mut gpui::Context<Self>,
     ) {
+        // Opening a chat leaves the Inbox, as it turns the desktop's takeover off.
+        self.inbox_open = false;
+        self.inbox_takeover = None;
         // A side chat and any floating chat overlay belong to the session they were opened from,
         // so switching to another session closes them (matching desktop's pane hide/restore).
         let previous = self.open_session.clone();
