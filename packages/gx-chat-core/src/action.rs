@@ -96,6 +96,7 @@ action_kinds! {
     UnsnoozeWorkAsk => "unsnoozeWorkAsk",
     BeingBuilt => "beingBuilt",
     InboxStatuses => "inboxStatuses",
+    InboxReview => "inboxReview",
     InboxPings => "inboxPings",
     InboxCatchUp => "inboxCatchUp",
     RunNeedsYouCommand => "runNeedsYouCommand",

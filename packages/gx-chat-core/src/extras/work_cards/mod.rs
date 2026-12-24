@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use crate::state::{ChatContext, ChatState};
 
 use super::{
-    being_built, inbox_catch_up, inbox_fold, inbox_pings, inbox_statuses, needs_you,
+    being_built, inbox_catch_up, inbox_fold, inbox_pings, inbox_review, inbox_statuses, needs_you,
     needs_you_command, recent_answers, relayed_approvals,
 };
 use crate::extras::work_source::work_of;

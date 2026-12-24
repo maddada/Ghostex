@@ -832,6 +832,19 @@ pub(super) fn note_awaits_seen(
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
 }
 
+/// Marks a page that shows pictures or a video, which the Inbox's Review says on its row.
+pub(super) fn note_has_pictures(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Result<(), StoreAnswersError> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
+    record["hasPictures"] = json!(true);
+    write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
+}
+
 /// Marks a page as fulfilling an explicit coming-page request (`start-thread --page`), preserved
 /// across same-file and `--replaces` republishes so Inbox `Statuses` prioritizes it above auto
 /// proof pages (CDXC:Coordinators 2026-12-09, W151 Q1059).

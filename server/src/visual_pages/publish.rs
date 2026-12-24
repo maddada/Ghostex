@@ -398,6 +398,9 @@ fn publish_page_detailed(
     .map_err(PublishError::Io)?;
     if awaits_seen {
         let _ = note_awaits_seen(&state.paths.root_dir, &id);
+        if shows_pictures(html) {
+            let _ = super::store::note_has_pictures(&state.paths.root_dir, &id);
+        }
     }
     if let Some(origin) = &worker_origin {
         let from_thread = json!({
@@ -933,6 +936,20 @@ pub(crate) fn visual_block_for_published_page(port: u16, summary: &PublishedPage
     format!("```visual\n{}\n```", json!({ "page": page }))
 }
 
+/// Whether the agent's page holds a picture or a video of its own (an inline drawing or an icon is
+/// neither).
+fn shows_pictures(html: &str) -> bool {
+    let html = html.to_ascii_lowercase();
+    ["<img", "<picture", "<video"].iter().any(|tag| {
+        html.match_indices(tag).any(|(at, _)| {
+            html[at + tag.len()..]
+                .chars()
+                .next()
+                .is_some_and(|next| next.is_whitespace() || matches!(next, '>' | '/'))
+        })
+    })
+}
+
 /// Metadata read back from `<id>.json` and `<id>.html` for a page published via `ghostex show`.
 pub(crate) struct PublishedPageSummary {
     pub(crate) id: String,
@@ -943,6 +960,7 @@ pub(crate) struct PublishedPageSummary {
     pub(crate) untagged_questions: bool,
     pub(crate) awaits_seen: bool,
     pub(crate) requested: bool,
+    pub(crate) has_pictures: bool,
     pub(crate) created_ms: Option<i64>,
     pub(crate) imported_ms: Option<i64>,
     pub(crate) answered: bool,
@@ -1060,6 +1078,7 @@ fn read_published_page_summary_with_mode(
         untagged_questions,
         awaits_seen,
         requested: record.get("requested") == Some(&Value::Bool(true)),
+        has_pictures: record.get("hasPictures") == Some(&Value::Bool(true)),
         created_ms,
         imported_ms,
         answered: record.get("answeredAt").is_some_and(|at| !at.is_null()),

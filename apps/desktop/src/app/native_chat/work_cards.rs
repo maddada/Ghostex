@@ -1756,10 +1756,31 @@ impl NativeChatView {
         // and number here pls i dont think we need it". The bar no longer counts the unread
         // statuses; they still show in their own section of the open Inbox (inbox_statuses.rs).
         // Supersedes Q648's gray statuses number beside the pings.
+        //
+        // CDXC:Coordinators 2026-12-24 DECISION:
+        // User (Q2483), of the closed bar: "show count". While the Inbox is folded the bar says
+        // how many items wait in Review ("3 to review", gx-chat-core `inbox_review::bar`), after
+        // the pings. The words drop with the other counts' words, the number stays. What is
+        // finished is still not counted here.
+        let counts: Vec<(&'static str, u64)> = {
+            let mut counts = counts;
+            let review = self.snapshot["workDock"]["reviewBar"]["count"]
+                .as_u64()
+                .filter(|count| *count > 0 && !open);
+            if let Some(count) = review {
+                let at = counts
+                    .iter()
+                    .position(|(group, _)| *group != "needs")
+                    .unwrap_or(counts.len());
+                counts.insert(at, ("review", count));
+            }
+            counts
+        };
         let name_of = |group: &str, count: u64| match group {
             "needs" if count == 1 => ASKS_GROUP_SINGULAR,
             "needs" => ASKS_GROUP_PLURAL,
             "blocked" => "blocked",
+            "review" => "to review",
             _ => "in progress",
         };
         let has_menu = self.snapshot["workDock"]["clearInbox"].is_object();
@@ -1854,22 +1875,28 @@ impl NativeChatView {
         let marks: Vec<AnyElement> = counts
             .into_iter()
             .map(|(group, count)| {
-                let (icon, color) = super::coordinator_board::group_look(group);
-                let color = color.map_or(p.muted, |color| gpui::rgb(color).into());
+                let (icon, color) = if group == "review" {
+                    ("titlebar/eye.svg", super::inbox_statuses::review_ink(p))
+                } else {
+                    let (icon, color) = super::coordinator_board::group_look(group);
+                    (icon, color.map_or(p.muted, |color| gpui::rgb(color).into()))
+                };
                 let group_title = match group {
                     "needs" => ASKS_GROUP_NAME,
                     "blocked" => "Blocked",
+                    "review" => "Review",
                     _ => "In progress",
                 };
-                // Blocked shows its rows in the Inbox itself (inbox_blocked.rs); the other counts
-                // open the Work panel at their group.
-                let tip = if group == "blocked" {
+                // Blocked and Review show their rows in the Inbox itself (inbox_blocked.rs); the
+                // other counts open the Work panel at their group.
+                let in_inbox = matches!(group, "blocked" | "review");
+                let tip = if in_inbox {
                     format!("Show {group_title} in {INBOX_NAME}")
                 } else {
                     format!("Open {group_title} in Work")
                 };
                 let aria = tip.clone();
-                let opens = board.is_object() || group == "blocked";
+                let opens = board.is_object() || in_inbox;
                 let is_hovered = self.board.dock_count_hovered == Some(group);
                 let count_label = if named {
                     format!("{count} {}", name_of(group, count))
@@ -1917,6 +1944,10 @@ impl NativeChatView {
                                 cx.stop_propagation();
                                 if group == "blocked" {
                                     this.open_inbox_at_blocked(window, cx);
+                                    return;
+                                }
+                                if group == "review" {
+                                    this.open_inbox_at_review(cx);
                                     return;
                                 }
                                 this.invoke(

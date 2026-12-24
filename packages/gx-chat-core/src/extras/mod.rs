@@ -34,6 +34,7 @@ pub mod inbox_catch_up;
 pub mod inbox_fold;
 pub mod inbox_hold;
 pub mod inbox_pings;
+pub mod inbox_review;
 pub mod inbox_statuses;
 pub mod minimap;
 pub mod minimap_rail;
