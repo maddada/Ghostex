@@ -17,10 +17,10 @@ pub enum RowWork {
 impl RowWork {
     pub fn label(self) -> &'static str {
         match self {
-            Self::GoingToSleep => "Going to sleep…",
-            Self::Moving => "Moving…",
-            Self::BeingMade => "Being made…",
-            Self::Reopening => "Opening…",
+            Self::GoingToSleep => ghostex_i18n::tr("Going to sleep…"),
+            Self::Moving => ghostex_i18n::tr("Moving…"),
+            Self::BeingMade => ghostex_i18n::tr("Being made…"),
+            Self::Reopening => ghostex_i18n::tr("Opening…"),
         }
     }
 }

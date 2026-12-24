@@ -949,8 +949,7 @@ fn build_session(
     insert_optional(
         &mut details,
         "workLabel",
-        row.work_in_progress
-            .map(|work| ghostex_i18n::tr(work.label()).to_string()),
+        row.work_in_progress.map(|work| work.label().to_string()),
     );
     insert_optional(&mut details, "lastInteractionLabel", last_interaction_label);
     let delayed = row.delayed_send.as_ref();
