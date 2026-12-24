@@ -139,7 +139,6 @@ pub fn drop_send(state: &mut ChatState, pending_id: &str) {
 /// stands, and once `done` (its last picture is in and it is about to leave), an echo like any
 /// other, whose occurrence is counted now, as if Enter had been pressed with the pictures in.
 pub fn update_attaching_send(state: &mut ChatState, pending_id: &str, text: &str, done: bool) {
-    let working = is_working(state) && !steers_into_running_turn(state);
     let Some(at) = state
         .pending
         .sends
@@ -149,6 +148,8 @@ pub fn update_attaching_send(state: &mut ChatState, pending_id: &str, text: &str
         return;
     };
     let mut entry = state.pending.sends.remove(at);
+    // Asked without this bubble, which would make an idle agent look busy.
+    let working = is_working(state) && !steers_into_running_turn(state);
     entry.text = text.to_string();
     entry.awaiting_attachments = !done;
     entry.matching_occurrence = None;

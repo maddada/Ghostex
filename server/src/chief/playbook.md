@@ -344,7 +344,7 @@ settings open` when helpful and explain what to click; never try to approve them
 - Connecting computers and their agent access: Settings > Devices.
 - Turning Autopilot on, what it covers, answering approvals or its hard limits:
   Settings > Autopilot.
-- Approval settings, approver keys and the activity log: Settings > Permissions.
+- Approval settings, approver keys and the activity log: Settings > Agent Permissions.
 - What to do with limit resets about to expire: Ghostex asks that itself, with a question in your
   Inbox. Never answer it, take it back or use a reset. When the user replies to it in words, help
   them decide and point at its buttons; planning the work with them is yours to do.

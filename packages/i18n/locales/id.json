@@ -4381,6 +4381,8 @@
  "Fixed URL": "URL tetap",
  "Fix…": "Perbaiki…",
  "Flat": "Datar",
+ "Flips the mouse wheel while you view another computer's screen from this one.": "Membalik roda mouse saat Anda melihat layar komputer lain dari komputer ini.",
+ "Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad.": "Membalik gulir dua jari saat Anda melihat layar komputer lain dari komputer ini. Magic Mouse dihitung sebagai trackpad.",
  "Floating Capture": "Tangkapan Mengambang",
  "Floating sidebar": "Bilah sisi mengambang",
  "Floating sidebar draws the sidebar as a card floating over the work area, which runs to the window's edges. Framed work area draws the work area as the card beside the sidebar.": "Bilah sisi mengambang menggambar bilah sisi sebagai kartu yang mengambang di atas area kerja, yang membentang sampai tepi jendela. Area kerja berbingkai menggambar area kerja sebagai kartu di samping bilah sisi.",
@@ -8762,6 +8764,8 @@
  "Change the message you are writing when you use it in a chat.": "Mengubah pesan yang sedang Anda tulis saat Anda menggunakannya di chat.",
  "Send a prompt to your Background model and read its answer.": "Mengirim prompt ke model latar belakang Anda dan membaca jawabannya.",
  "Read a chat's title and last reply, and know when a reply is done.": "Membaca judul dan balasan terakhir chat, serta mengetahui saat balasan selesai.",
+ "Reverse mouse scrolling": "Balik arah gulir mouse",
+ "Reverse trackpad scrolling": "Balik arah gulir trackpad",
  "It needs the “Change your draft” permission to change your message.": "Perlu izin “Ubah draf Anda” untuk mengubah pesan Anda.",
  "It needs the “Ask your Background model” permission to use that model.": "Perlu izin “Tanya model latar belakang Anda” untuk memakai model itu.",
  "It needs the “Read your chats” permission to read this chat.": "Perlu izin “Baca chat Anda” untuk membaca chat ini.",
@@ -8798,5 +8802,6 @@
  "Screen sharing isn't included": "Berbagi layar tidak disertakan",
  "The Ghostex on that computer has no screen sharing. Update Ghostex there and try again.": "Ghostex di komputer itu tidak memiliki berbagi layar. Perbarui Ghostex di sana, lalu coba lagi.",
  "Copy report": "Salin laporan",
- "Copy fix steps": "Salin langkah perbaikan"
+ "Copy fix steps": "Salin langkah perbaikan",
+ "Show my chats in the Codex app": "Tampilkan chat saya di aplikasi Codex"
 }

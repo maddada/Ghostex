@@ -43,6 +43,7 @@ use crate::action::{ActionKind, UserAction};
 use crate::composer::attaching::{AttachingHold, AttachmentSlot};
 use crate::composer::queue::DraftVersion;
 use crate::composer::queue_take_back::{QueueTakeBack, QueueTakeBackStage};
+use crate::composer::send::SendPhase;
 use crate::composer::storage::{encode_stored_draft, StoredDraftRecord, UNSEND_STORE};
 use crate::composer::submission::SubmissionMode;
 use crate::effect::Effect;
@@ -110,6 +111,8 @@ pub struct WaitingMessage {
 enum Copy {
     #[default]
     None,
+    /// To be asked for once the uploads of the messages ahead are in ([`keep_owed_copies`]).
+    Owed,
     /// Asked for, or kept (`confirmed`): when it goes out unless it was dropped.
     Kept {
         request: u64,
@@ -129,8 +132,10 @@ pub struct Leaving {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ticket {
     pub id: String,
-    /// When gxserver's copy goes out, while there is one.
+    /// When gxserver's copy goes out, while there may be one.
     copy_until_ms: Option<i64>,
+    /// The delivery call that takes the copy's place has left ([`name_copy`]).
+    named: bool,
     /// gxserver already has the draft revision it goes under.
     pub pushed: bool,
 }
@@ -401,6 +406,11 @@ fn masked(text: &str) -> String {
 /// The copy is the call the message will make. What takes more than that one call (a compact, the
 /// `/clear` ahead of it, a move into a worktree) has none; the record alone stands behind it.
 fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Effect> {
+    if uploads_ahead(state, at) {
+        state.composer.unsend.waiting[at].copy = Copy::Owed;
+        return Vec::new();
+    }
+    state.composer.unsend.waiting[at].copy = Copy::None;
     let waiting = &state.composer.unsend.waiting[at];
     let action = waiting.action.clone();
     if waiting.attaching.is_some()
@@ -492,6 +502,33 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Eff
     effects
 }
 
+/// Whether a message typed before the one at `at` still waits for a picture or file. gxserver's
+/// copies go out by their own clocks, so one kept now could reach the agent ahead of that message.
+fn uploads_ahead(state: &ChatState, at: usize) -> bool {
+    let composer = &state.composer;
+    composer
+        .submitting
+        .iter()
+        .chain(composer.waiting.iter())
+        .any(|submission| submission.attaching.is_some())
+        || composer.unsend.waiting[..at]
+            .iter()
+            .any(|waiting| waiting.attaching.is_some())
+}
+
+/// Asks for the copies that stood back for an upload ahead of them, once it is in or gone.
+fn keep_owed_copies(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    let now = context.now_millis();
+    let mut effects = Vec::new();
+    for at in 0..state.composer.unsend.waiting.len() {
+        let waiting = &state.composer.unsend.waiting[at];
+        if waiting.copy == Copy::Owed && waiting.due_ms > now {
+            effects.extend(keep_copy(state, context, at));
+        }
+    }
+    effects
+}
+
 fn hold_id(id: &str) -> String {
     format!("unsend-{id}")
 }
@@ -571,7 +608,7 @@ fn drop_waiting(state: &mut ChatState, waiting: &WaitingMessage, unsend: bool) -
     crate::composer::attaching::release(state, waiting.attaching.as_ref());
     match waiting.copy {
         Copy::Kept { until_ms, .. } => vec![cancel(state, &waiting.id, until_ms, unsend)],
-        Copy::None => Vec::new(),
+        Copy::None | Copy::Owed => Vec::new(),
     }
 }
 
@@ -761,7 +798,7 @@ fn release(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
 fn leave(state: &mut ChatState, context: &ChatContext, waiting: WaitingMessage) -> Vec<Effect> {
     let copy_until_ms = match waiting.copy {
         Copy::Kept { until_ms, .. } => Some(until_ms),
-        Copy::None => None,
+        Copy::None | Copy::Owed => None,
     };
     // A waiting `/clear` goes first and the message only once it is taken (`clear_arm.rs`), so
     // the bubble gives way until then, as it always did.
@@ -774,6 +811,7 @@ fn leave(state: &mut ChatState, context: &ChatContext, waiting: WaitingMessage) 
             ticket: Some(Ticket {
                 id: waiting.id.clone(),
                 copy_until_ms,
+                named: false,
                 pushed: waiting.pushed,
             }),
         }
@@ -829,11 +867,56 @@ pub fn name_copy(state: &mut ChatState, context: &ChatContext, params: &mut Valu
     else {
         return;
     };
-    if let Some(until_ms) = ticket.copy_until_ms.take() {
-        if context.now_millis() < until_ms {
-            params["heldAs"] = json!(hold_id(&ticket.id));
+    if std::mem::replace(&mut ticket.named, true) {
+        return;
+    }
+    if ticket
+        .copy_until_ms
+        .is_some_and(|until_ms| context.now_millis() < until_ms)
+    {
+        params["heldAs"] = json!(hold_id(&ticket.id));
+    }
+}
+
+/// gxserver's copy of a submission whose words go back to the chat box: it must not go out too.
+pub(super) fn drop_copy(state: &mut ChatState, ticket: Option<Ticket>) -> Option<Effect> {
+    let ticket = ticket?;
+    let until_ms = ticket.copy_until_ms?;
+    // The bubble goes at once, not when gxserver has answered this call.
+    state.core.request_publish();
+    Some(cancel(state, &ticket.id, until_ms, false))
+}
+
+/// Stop: the copies of the messages that left their wait and have not reached the agent go now,
+/// not when the send ahead of them answers, which can be after their copy went out. One whose own
+/// call is on its way took its copy's place already.
+pub(super) fn drop_leaving_copies(state: &mut ChatState) -> Vec<Effect> {
+    let composer = &mut state.composer;
+    let mut dropped = Vec::new();
+    for submission in composer
+        .submitting
+        .iter_mut()
+        .chain(composer.waiting.iter_mut())
+    {
+        let undelivered = submission
+            .phases
+            .iter()
+            .any(|phase| matches!(phase, SendPhase::SendText | SendPhase::QueueText));
+        let calling = submission.request.is_some();
+        let Some(ticket) = submission.unsend.as_mut() else {
+            continue;
+        };
+        if !undelivered || (ticket.named && calling) {
+            continue;
+        }
+        if let Some(until_ms) = ticket.copy_until_ms.take() {
+            dropped.push((ticket.id.clone(), until_ms));
         }
     }
+    dropped
+        .into_iter()
+        .map(|(id, until_ms)| cancel(state, &id, until_ms, true))
+        .collect()
 }
 
 fn cancel(state: &mut ChatState, id: &str, until_ms: i64, unsend: bool) -> Effect {
@@ -995,6 +1078,7 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
     let released = release_due(state, context);
     state.core.publish_after(&released);
     effects.extend(released);
+    effects.extend(keep_owed_copies(state, context));
     effects.extend(drop_parked_copies(state));
     effects.extend(sync_record(state));
     effects

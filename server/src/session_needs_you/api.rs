@@ -562,6 +562,7 @@ pub(crate) fn handle_needs_you_request_with_window(
             let session = session_of(repository, &owner.0, &owner.1)?;
             let mut record = NeedsYouRecord::of(&session);
             let kind = text(params, "kind");
+            let review = super::review::what_to_check(params.get("review"))?;
             let checkpoint = params.get("checkpoint").and_then(Value::as_bool) == Some(true);
             let mut title = text(params, "title");
             // CDXC:Coordinators 2026-12-12 DECISION (Q1105-Q1107 `server-completion-gate`,
@@ -627,7 +628,11 @@ pub(crate) fn handle_needs_you_request_with_window(
             let details = text(params, "details");
             let link_raw = text(params, "link");
             let action = parse_status_action_link(&link_raw);
-            if !availability.is_empty() || !details.is_empty() || action.is_some() {
+            if !availability.is_empty()
+                || !details.is_empty()
+                || action.is_some()
+                || review.is_some()
+            {
                 if let Some(stored) = record.statuses.iter_mut().find(|s| s.id == note.id) {
                     if !availability.is_empty() {
                         stored.availability = availability.clone();
@@ -639,8 +644,13 @@ pub(crate) fn handle_needs_you_request_with_window(
                     }
                     if let Some(act) = action {
                         stored.action = Some(act.clone());
+                        stored.pull_requests = super::review::pull_requests_of([act.url.as_str()]);
                         note.action = Some(act);
                     }
+                    stored.review = review.unwrap_or_default();
+                    super::review::settle_why(stored);
+                    note.review_why = stored.review_why.clone();
+                    note.pull_requests = stored.pull_requests.clone();
                 }
             }
             store::write(db, &owner.0, &owner.1, &record)?;
@@ -665,6 +675,8 @@ pub(crate) fn handle_needs_you_request_with_window(
                 "id": note.id,
                 "title": note.title,
                 "kind": note.kind,
+                "review": !note.review_why.is_empty(),
+                "awaitsPullRequest": super::review::awaits_pull_request(&note),
                 "status": true,
                 "coordinator": thread.is_some(),
             }))
@@ -1199,6 +1211,10 @@ pub(crate) struct StatusNoteExtras {
     /// a different reply (its caller dedupes by reply), and answers that open with the same
     /// sentence get the same title.
     pub(crate) allow_same_title: bool,
+    /// What the agent asked the user to check (`--review`, review.rs).
+    pub(crate) review: String,
+    /// Every link of the finished work, whose open pull requests keep it under Review.
+    pub(crate) links: Vec<String>,
 }
 
 /// Posts a silent to-do style status note (`S<n>`) directly into `session`'s Inbox Statuses
@@ -1304,6 +1320,10 @@ pub(crate) fn add_auto_status_note_with_extras(
         added.action = extras
             .action
             .filter(|a| !a.label.trim().is_empty() && !a.url.trim().is_empty());
+        added.review = extras.review;
+        added.pull_requests =
+            super::review::pull_requests_of(extras.links.iter().map(String::as_str));
+        super::review::settle_why(added);
     }
     store::write(db, project_id, session_id, &record).ok()?;
     changed(state, db, repository, project_id, session_id, &record);
@@ -1480,6 +1500,11 @@ pub(crate) fn route_board_answer(
     params: &Map<String, Value>,
     owner_caller: bool,
 ) -> Result<Option<Value>, DomainStateError> {
+    if endpoint_path == "/api/coordinatorBoard"
+        && text(params, "item") == super::review::REVIEW_ITEM
+    {
+        return super::review::handle(state, db, repository, params, owner_caller).map(Some);
+    }
     if endpoint_path == "/api/coordinatorBoard" && store::is_status_reference(&text(params, "item"))
     {
         return status_seen(state, db, repository, params).map(Some);
@@ -1750,7 +1775,8 @@ fn status_seen(
         changed(state, db, repository, &project_id, &session_id, &record);
         if restore {
             crate::session_chat_dismissed::forget(db, &project_id, &session_id, &[name]);
-        } else {
+        } else if params.get("approved") != Some(&json!(true)) {
+            // An approved one is told by its own message (review.rs).
             crate::session_chat_dismissed::record(db, &project_id, &session_id, &name);
         }
     }

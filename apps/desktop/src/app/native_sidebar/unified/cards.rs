@@ -375,6 +375,9 @@ impl GhostexGpuiApp {
                     return;
                 }
                 app.close_sidebar_extension_view(window, cx);
+                if modifiers.alt && app.open_session_popup_beside_lanes(&session_id, cx) {
+                    return;
+                }
                 app.dispatch_native_sidebar_ui(
                     json!({"type": "selectSession", "sessionId": session_id, "mode": "focus"}),
                     cx,

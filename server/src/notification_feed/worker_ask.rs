@@ -69,7 +69,8 @@ fn worker_turn_stamp(repository: &DomainRepository<'_>, worker: &SessionKey) -> 
 }
 
 fn format_worker_ask_body(first_title: &str, count: usize, any_holds: bool) -> String {
-    let clean = first_title.trim();
+    let clean = ghostex_gx_chat_core::transcript::reference_words::reference_words(first_title);
+    let clean = clean.trim();
     let raw = if count <= 1 {
         let prefix = if any_holds { "Blocked" } else { "Question" };
         if clean.is_empty() {

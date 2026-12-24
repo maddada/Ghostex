@@ -19,6 +19,7 @@
 
 mod answer_details;
 mod api;
+mod review;
 mod runner;
 mod store;
 mod suggestion_answers;
@@ -39,6 +40,11 @@ pub(crate) use api::{
     settle_chat_answers, settle_done_statuses_for_page, todo_pill_answers, todo_question,
     todo_tag_state, todo_tags, turn_ended, update_ghostex_item, withdraw_todos_with,
     GhostexQuestion, StatusNoteExtras, SESSION_NEEDS_YOU_ENDPOINT,
+};
+pub(crate) use review::{
+    is_approval_message, note_opened as note_review_opened, resume as resume_approvals,
+    settle_pull_requests as settle_review_pull_requests,
+    watched_pull_requests as watched_review_pull_requests, what_to_check as review_what_to_check,
 };
 pub(crate) use runner::handle_board_command_op;
 pub(crate) use store::NewItem;

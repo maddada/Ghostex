@@ -20,6 +20,7 @@ mod extensions;
 mod freefall;
 mod grok_bot;
 mod integrations;
+mod mac_permissions;
 mod media_gen;
 mod open_targets;
 mod os_integration;
@@ -74,5 +75,6 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         voice_agent::page(),
         freefall::page(),
         storage::page(),
+        mac_permissions::page(),
     ]
 }

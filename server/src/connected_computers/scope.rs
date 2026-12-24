@@ -192,6 +192,12 @@ pub(crate) fn board_action(body: &serde_json::Value) -> bool {
                 | "move"
                 | "tag"
                 | "beingBuiltDrop"
+                // The Inbox's Review section (session_needs_you/review.rs).
+                | "approve"
+                | "undoApprove"
+                | "opened"
+                | "nothingToCheck"
+                | "check"
         )
     )
 }

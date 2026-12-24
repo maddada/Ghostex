@@ -100,16 +100,6 @@ impl Render for ComposerHost {
                             ))
                             .into_any_element()
                     });
-                    let composer_backdrop = if glass {
-                        crate::app::helpers::window_art_exact_backdrop(cx)
-                    } else {
-                        None
-                    };
-                    let composer_art_panel = if glass {
-                        chat.art_reading_panel(&p)
-                    } else {
-                        None
-                    };
                     div()
                         .size_full()
                         .flex()
@@ -137,8 +127,6 @@ impl Render for ComposerHost {
                                 .on_drop(cx.listener(NativeChatView::drop_composer_files))
                                 .on_drop(cx.listener(NativeChatView::drop_composer_session_rows))
                                 .when(!glass, |band| band.bg(p.background))
-                                .children(composer_backdrop)
-                                .children(composer_art_panel)
                                 .child(composer_band),
                         )
                         .into_any_element()

@@ -396,6 +396,14 @@ impl GhostexGpuiApp {
     /// a page has no windows, so the click only focuses the session.
     pub(crate) fn open_session_popup_for_row(&mut self, _row_id: &str, _cx: &mut Context<Self>) {}
 
+    pub(crate) fn open_session_popup_beside_lanes(
+        &mut self,
+        _row_id: &str,
+        _cx: &mut Context<Self>,
+    ) -> bool {
+        false
+    }
+
     /// The desktop connects to a computer a coordinator's nested thread runs on before opening it
     /// (session_chat_fork_branches.rs); this build streams no other computer, so it never nests one.
     pub(crate) fn open_borrowed_thread_row_when_connected(

@@ -123,6 +123,25 @@ pub(crate) fn panel_overlay(panel: Entity<FreefallPanel>) -> AnyElement {
     .into_any_element()
 }
 
+/// The names macOS gives the lists Freefall is missing from, as this Mac's macOS spells them.
+fn missing_words(missing: &[&'static str]) -> String {
+    let names = ghostex_gx_protocol::remote_screen::macos_privacy_names(
+        crate::app::helpers::gpui_macos_major(),
+    );
+    let names: Vec<_> = missing
+        .iter()
+        .map(|name| match *name {
+            "Screen Recording" => names.screen_recording,
+            "Accessibility" => names.accessibility,
+            other => other,
+        })
+        .collect();
+    match names.as_slice() {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        _ => names.concat(),
+    }
+}
+
 impl FreefallPanel {
     pub(crate) fn new(
         app: WeakEntity<GhostexGpuiApp>,
@@ -541,7 +560,12 @@ impl FreefallPanel {
             FreefallPhase::On => {
                 let mut items = Vec::new();
                 if !view.missing_permissions.is_empty() {
-                    let message = if cfg!(windows) {
+                    let message = if cfg!(target_os = "macos") {
+                        format!(
+                            "macOS blocks Freefall until you allow {}.",
+                            missing_words(&view.missing_permissions)
+                        )
+                    } else if cfg!(windows) {
                         // Windows reports no grants; only a missing microphone shows here.
                         "Freefall can't find a microphone. Connect one, or allow desktop apps to use it in Settings > Privacy & security > Microphone, then turn Freefall on again.".to_string()
                     } else {
@@ -551,6 +575,22 @@ impl FreefallPanel {
                         )
                     };
                     items.push(Self::paragraph(message, colors.bad));
+                    if cfg!(target_os = "macos") {
+                        items.push(
+                            h_flex()
+                                .justify_end()
+                                .child(Self::button(
+                                    "freefall-allow",
+                                    "Allow",
+                                    true,
+                                    colors,
+                                    Self::on_app(app.clone(), |app, cx| {
+                                        app.allow_freefall_on_mac(cx)
+                                    }),
+                                ))
+                                .into_any_element(),
+                        );
+                    }
                 }
                 if view.rows.is_empty() && view.partial.is_none() {
                     items.push(Self::paragraph(

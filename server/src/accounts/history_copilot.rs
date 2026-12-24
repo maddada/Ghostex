@@ -420,10 +420,9 @@ fn apply_mutation_line(line: &str, session: &mut Option<ChatSession>) {
 }
 
 fn strip_copilot_prefix(model: &str) -> &str {
-    if model.len() > 8 && model[..8].eq_ignore_ascii_case("copilot/") {
-        &model[8..]
-    } else {
-        model
+    match model.split_at_checked(8) {
+        Some((prefix, rest)) if !rest.is_empty() && prefix.eq_ignore_ascii_case("copilot/") => rest,
+        _ => model,
     }
 }
 

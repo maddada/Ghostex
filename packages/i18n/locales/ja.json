@@ -4325,6 +4325,8 @@
  "Fixed URL": "固定 URL",
  "Fix…": "修復…",
  "Flat": "フラット",
+ "Flips the mouse wheel while you view another computer's screen from this one.": "このコンピュータから別のコンピュータの画面を見ている間、マウスホイールの向きを逆にします。",
+ "Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad.": "このコンピュータから別のコンピュータの画面を見ている間、2本指スクロールの向きを逆にします。Magic Mouseはトラックパッドとして扱われます。",
  "Floating Capture": "フローティングキャプチャ",
  "Floating sidebar": "フローティングサイドバー",
  "Floating sidebar draws the sidebar as a card floating over the work area, which runs to the window's edges. Framed work area draws the work area as the card beside the sidebar.": "フローティングサイドバーは、サイドバーを作業エリアの上に浮かぶカードとして描画し、作業エリアはウィンドウの端まで広がります。枠付き作業エリアは、作業エリアをサイドバーの横のカードとして描画します。",
@@ -8767,6 +8769,8 @@
  "Change the message you are writing when you use it in a chat.": "チャットで使うときに、入力中のメッセージを変更します。",
  "Send a prompt to your Background model and read its answer.": "バックグラウンドモデルにプロンプトを送り、その回答を読み取ります。",
  "Read a chat's title and last reply, and know when a reply is done.": "チャットのタイトルと最後の返信を読み取り、返信が終わったことを知ります。",
+ "Reverse mouse scrolling": "マウスのスクロールを逆にする",
+ "Reverse trackpad scrolling": "トラックパッドのスクロールを逆にする",
  "It needs the “Change your draft” permission to change your message.": "「下書きを変更する」の許可がないため、メッセージを変更できません。",
  "It needs the “Ask your Background model” permission to use that model.": "「バックグラウンドモデルに質問する」の許可がないため、そのモデルを使えません。",
  "It needs the “Read your chats” permission to read this chat.": "「チャットを読む」の許可がないため、このチャットを読めません。",
@@ -8803,5 +8807,6 @@
  "Screen sharing isn't included": "画面共有が含まれていません",
  "The Ghostex on that computer has no screen sharing. Update Ghostex there and try again.": "そのコンピューターの Ghostex には画面共有がありません。Ghostex をアップデートしてから、もう一度お試しください。",
  "Copy report": "レポートをコピー",
- "Copy fix steps": "修正手順をコピー"
+ "Copy fix steps": "修正手順をコピー",
+ "Show my chats in the Codex app": "自分のチャットを Codex アプリに表示"
 }

@@ -4344,6 +4344,8 @@
  "Fixed URL": "Stały adres URL",
  "Fix…": "Napraw…",
  "Flat": "Płaski",
+ "Flips the mouse wheel while you view another computer's screen from this one.": "Odwraca kółko myszy, gdy oglądasz z tego komputera ekran innego.",
+ "Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad.": "Odwraca przewijanie dwoma palcami, gdy oglądasz z tego komputera ekran innego. Magic Mouse liczy się jako gładzik.",
  "Floating Capture": "Pływające przechwytywanie",
  "Floating sidebar": "Pływający pasek boczny",
  "Floating sidebar draws the sidebar as a card floating over the work area, which runs to the window's edges. Framed work area draws the work area as the card beside the sidebar.": "Pływający pasek boczny rysuje pasek boczny jako kartę unoszącą się nad obszarem roboczym, który sięga do krawędzi okna. Obszar roboczy w ramce rysuje obszar roboczy jako kartę obok paska bocznego.",
@@ -8764,6 +8766,8 @@
  "Change the message you are writing when you use it in a chat.": "Zmienia wiadomość, którą piszesz, gdy używasz go na czacie.",
  "Send a prompt to your Background model and read its answer.": "Wysyła prompt do modelu w tle i odczytuje jego odpowiedź.",
  "Read a chat's title and last reply, and know when a reply is done.": "Odczytuje tytuł i ostatnią odpowiedź czatu oraz wie, kiedy odpowiedź jest gotowa.",
+ "Reverse mouse scrolling": "Odwróć przewijanie myszą",
+ "Reverse trackpad scrolling": "Odwróć przewijanie gładzikiem",
  "It needs the “Change your draft” permission to change your message.": "Potrzebuje uprawnienia „Zmiana wersji roboczej”, aby zmienić Twoją wiadomość.",
  "It needs the “Ask your Background model” permission to use that model.": "Potrzebuje uprawnienia „Pytanie modelu w tle”, aby użyć tego modelu.",
  "It needs the “Read your chats” permission to read this chat.": "Potrzebuje uprawnienia „Odczyt czatów”, aby przeczytać ten czat.",
@@ -8800,5 +8804,6 @@
  "Screen sharing isn't included": "Brak udostępniania ekranu",
  "The Ghostex on that computer has no screen sharing. Update Ghostex there and try again.": "Ghostex na tamtym komputerze nie ma udostępniania ekranu. Zaktualizuj tam Ghostex i spróbuj ponownie.",
  "Copy report": "Kopiuj raport",
- "Copy fix steps": "Kopiuj kroki naprawy"
+ "Copy fix steps": "Kopiuj kroki naprawy",
+ "Show my chats in the Codex app": "Pokazuj moje czaty w aplikacji Codex"
 }

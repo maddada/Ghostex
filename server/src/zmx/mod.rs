@@ -82,6 +82,6 @@ pub(crate) use screen_capture::*;
 pub(crate) use scripts::*;
 pub(crate) use session_glue::*;
 #[cfg(unix)]
-pub(crate) use stranded_daemons::end_stranded_zmx_session_daemons;
+pub(crate) use stranded_daemons::{end_stranded_zmx_session_daemons, on_present_volume};
 pub use types::*;
 pub(crate) use wire_cycle::*;

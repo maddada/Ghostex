@@ -276,6 +276,10 @@ fn publish_page_detailed(
     route_worker_to_coordinator: bool,
     replaces: &[String],
 ) -> Result<PublishOutcome, PublishError> {
+    // Here too, so an older `ghostex` or another computer's page cannot get past it.
+    if let Some(refusal) = super::doubled_page_refusal(html) {
+        return Err(PublishError::Refused(refusal));
+    }
     let raw_publisher = session_ref
         .map(crate::agent_hooks::probing::parse_global_session_ref)
         .and_then(|parts| match parts {
@@ -398,6 +402,9 @@ fn publish_page_detailed(
     .map_err(PublishError::Io)?;
     if awaits_seen {
         let _ = note_awaits_seen(&state.paths.root_dir, &id);
+        if shows_pictures(html) {
+            let _ = super::store::note_has_pictures(&state.paths.root_dir, &id);
+        }
     }
     if let Some(origin) = &worker_origin {
         let from_thread = json!({
@@ -713,6 +720,9 @@ pub(super) fn rewrite_question_tags_if_needed(
                 .max()
                 .unwrap_or(0),
         );
+    // Only a real tag gets a new attribute: the same words in the page's own script are inside a
+    // string there, which the added quotes would end.
+    let real: std::collections::HashMap<usize, usize> = question_tags(html).collect();
     let mut out = String::with_capacity(html.len() + 32);
     let mut cursor = 0;
     let mut remapped: Vec<(String, String)> = Vec::new();
@@ -725,10 +735,13 @@ pub(super) fn rewrite_question_tags_if_needed(
             cursor = start + "<gx-question".len();
             continue;
         }
-        let Some(gt_rel) = html[start..].find('>') else {
+        let Some(end) = real
+            .get(&start)
+            .copied()
+            .or_else(|| html[start..].find('>').map(|gt| start + gt + 1))
+        else {
             break;
         };
-        let end = start + gt_rel + 1;
         out.push_str(&html[cursor..start]);
         let tag_str = &html[start..end];
         let mut replaced = tag_str.to_string();
@@ -755,7 +768,7 @@ pub(super) fn rewrite_question_tags_if_needed(
                     assigned.push(new_tag);
                 }
             }
-        } else if has_missing_tag {
+        } else if has_missing_tag && real.contains_key(&start) {
             if let Ok(num) = crate::session_needs_you::reserve_tag(&db, owner, floor) {
                 floor = floor.max(num);
                 let new_tag = format!("Q{num}");
@@ -846,25 +859,20 @@ pub(crate) fn rewrite_stored_page_tags(
     Ok(true)
 }
 
+/// Where each `<gx-question` start tag of the page begins and ends, none in scripts, styles or
+/// comments.
+fn question_tags(html: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+    super::markup::tokens(html).filter_map(|token| match token {
+        super::markup::Token::Start(tag) if tag.name == "gx-question" => Some((tag.start, tag.end)),
+        _ => None,
+    })
+}
+
 fn has_question_without_tag(html: &str) -> bool {
-    let mut cursor = 0;
-    while let Some(rel) = html[cursor..].find("<gx-question") {
-        let start = cursor + rel;
-        let after = html.as_bytes().get(start + "<gx-question".len()).copied();
-        if matches!(after, Some(b' ' | b'\t' | b'\n' | b'\r' | b'>')) {
-            if let Some(gt_rel) = html[start..].find('>') {
-                let tag_str = &html[start..start + gt_rel + 1];
-                if find_tag_attr_value(tag_str).is_none() {
-                    return true;
-                }
-                cursor = start + gt_rel + 1;
-                continue;
-            }
-            break;
-        }
-        cursor = start + "<gx-question".len();
-    }
-    false
+    question_tags(html).any(|(start, end)| {
+        html[start..].starts_with("<gx-question")
+            && find_tag_attr_value(&html[start..end]).is_none()
+    })
 }
 
 pub(super) fn find_tag_attr_value(open_tag: &str) -> Option<(&str, usize, usize)> {
@@ -917,6 +925,36 @@ pub(crate) fn visual_block_for_published_page(port: u16, summary: &PublishedPage
     format!("```visual\n{}\n```", json!({ "page": page }))
 }
 
+/// Whether the agent's page holds a picture or a video of its own (an inline drawing or an icon is
+/// neither). Styles, scripts and comments are skipped: the ones Ghostex adds name `<img>` themselves.
+fn shows_pictures(html: &str) -> bool {
+    let mut html = html.to_ascii_lowercase();
+    for (open, close) in [
+        ("<style", "</style"),
+        ("<script", "</script"),
+        ("<!--", "-->"),
+    ] {
+        let mut kept = String::with_capacity(html.len());
+        let mut rest = html.as_str();
+        while let Some(at) = rest.find(open) {
+            kept.push_str(&rest[..at]);
+            rest = rest[at..]
+                .find(close)
+                .map_or("", |end| &rest[at + end + close.len()..]);
+        }
+        kept.push_str(rest);
+        html = kept;
+    }
+    ["<img", "<picture", "<video"].iter().any(|tag| {
+        html.match_indices(tag).any(|(at, _)| {
+            html[at + tag.len()..]
+                .chars()
+                .next()
+                .is_some_and(|next| next.is_whitespace() || matches!(next, '>' | '/'))
+        })
+    })
+}
+
 /// Metadata read back from `<id>.json` and `<id>.html` for a page published via `ghostex show`.
 pub(crate) struct PublishedPageSummary {
     pub(crate) id: String,
@@ -927,6 +965,7 @@ pub(crate) struct PublishedPageSummary {
     pub(crate) untagged_questions: bool,
     pub(crate) awaits_seen: bool,
     pub(crate) requested: bool,
+    pub(crate) has_pictures: bool,
     pub(crate) created_ms: Option<i64>,
     pub(crate) imported_ms: Option<i64>,
     pub(crate) answered: bool,
@@ -1044,6 +1083,7 @@ fn read_published_page_summary_with_mode(
         untagged_questions,
         awaits_seen,
         requested: record.get("requested") == Some(&Value::Bool(true)),
+        has_pictures: record.get("hasPictures") == Some(&Value::Bool(true)),
         created_ms,
         imported_ms,
         answered: record.get("answeredAt").is_some_and(|at| !at.is_null()),
