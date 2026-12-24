@@ -47,6 +47,7 @@ pub mod run_location;
 pub mod time;
 
 pub mod settle;
+pub mod switch_press;
 
 pub use crate::menus::actions::handle;
 pub use crate::menus::document::{document, document_with};
