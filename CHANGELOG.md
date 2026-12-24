@@ -82,6 +82,7 @@
 - **Freefall 0.3.1.** Live talks through Gemini Live 1, and OpenAI Realtime 2.1 can be picked. It asks before it types into a password field and never sees password managers. Freefall asks to be installed again once, on first use.
 - **Freefall tells you when your Cua driver is out of date.** Newer versions control browsers much better. Press Update in the Freefall panel, in Settings > Extensions > Freefall or on your phone; Not now hides it until a newer version is out.
 - **On Windows, pages get the keys of your own keyboard layout.** Shortcuts and games that go by a key's place now work on German, French and other layouts, with Draw web pages in the window on.
+- **Browser history leaves out sign-in codes.** Some sites put a one-time code in the address when you sign in; new visits are saved without it.
 
 ## 14.1.0 - 2026-12-23
 
