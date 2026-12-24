@@ -406,7 +406,7 @@ function setup(root){
   }
   if(!window.ghostex){button.disabled=true;askChanges.remove();changeDrawer.remove();skipAll.remove();skipConfirm.remove();if(row)row.close();say("Can't send here",null,"This Ghostex can't send answers from a page; type them in the chat.");return;}
   one=sendOne(questions,{
-    busy:function(){return pendingImages?"Wait for the pasted image to finish saving.":"";},
+    busy:function(){return pendingImages?"Wait for the image to finish saving.":"";},
     redraw:function(){syncOptions();allPills();syncAnswerButton();if(typeof tallied==="function")tallied();},
     save:function(){ghostex.__saveDraft("kit",collect());},
     keep:function(){return !ghostex.__flush||ghostex.__flush();},
@@ -446,6 +446,19 @@ function setup(root){
       return new Promise(function(go){setTimeout(go,waits.shift());}).then(post);});}
     return post().then(function(r){return r.json().catch(function(){return{};}).then(function(j){if(r.ok&&j.ok&&j.path)return j.path;throw new Error(j.error||"The image could not be saved.");});});
   }
+  /* Saves `files` one after another and writes each into the box as `[Image #N](path)`: over `at` (`{start,end}`, where the caret was when they were pasted or picked), at its end without one. */
+  function addImages(area,files,at){
+    var original=area.value,ed=area.__gxBox,start=at?at.start:original.length,end=at?at.end:start,paths=[];
+    pendingImages++;hint(area,files.length>1?"Saving the images…":"Saving the image…");
+    return files.map(hold).reduce(function(chain,held){return chain.then(function(){return held;}).then(function(f){return upload(f).then(function(p){paths.push(p);knownImage(p,f);if(area.__gxThumbs)keepThumb(p,f);});});},Promise.resolve()).then(function(){hint(area,"");},function(error){hint(area,error&&error.message||"The image could not be saved.",true);}).then(function(){
+      pendingImages--;if(!paths.length)return;
+      /* Typing went on while it saved: the place taken at the start no longer fits, so the references go at the end. */
+      var v=area.value,s=v===original?start:v.length,en=v===original?end:s;
+      paths.forEach(function(p){var ref="[Image #"+nextImage()+"]("+p+")",lead=s>0&&!/\s/.test(v.charAt(s-1))?" ":"",ins=lead+ref+" ";v=v.slice(0,s)+ins+v.slice(en);s=en=s+ins.length;area.value=v;});
+      edited(area);
+      if(ed&&document.activeElement===ed)setCaret(ed,s);
+    });
+  }
   root.addEventListener("input",function(e){if(e.target&&e.target.matches&&e.target.matches("textarea.gx-note,textarea.gx-text"))pills(e.target);},true);
   root.addEventListener("paste",function(e){
     var t=e.target,ed=t&&t.closest&&t.closest(".gx-box"),area=ed?ed.__gxArea:t&&t.matches&&t.matches("textarea.gx-note,textarea.gx-text")?t:null;
@@ -453,17 +466,28 @@ function setup(root){
     var files=[];Array.prototype.forEach.call(e.clipboardData&&e.clipboardData.items||[],function(i){if(i.kind==="file"&&/^image\//.test(i.type)){var f=i.getAsFile();if(f)files.push(f);}});
     if(!files.length)return;
     e.preventDefault();
-    var at=ed&&caretIn(ed),original=area.value,start=at?at.start:ed?original.length:area.selectionStart,end=at?at.end:ed?original.length:area.selectionEnd,paths=[];
-    pendingImages++;hint(area,files.length>1?"Saving the pasted images…":"Saving the pasted image…");
-    files.map(hold).reduce(function(chain,held){return chain.then(function(){return held;}).then(function(f){return upload(f).then(function(p){paths.push(p);knownImage(p,f);if(area.__gxThumbs)keepThumb(p,f);});});},Promise.resolve()).then(function(){hint(area,"");},function(error){hint(area,error&&error.message||"The pasted image could not be saved.",true);}).then(function(){
-      pendingImages--;if(!paths.length)return;
-      /* Typing went on while it saved: the selection taken at the paste no longer fits, so the references go at the end. */
-      var v=area.value,s=v===original?start:v.length,en=v===original?end:s;
-      paths.forEach(function(p){var ref="[Image #"+nextImage()+"]("+p+")",lead=s>0&&!/\s/.test(v.charAt(s-1))?" ":"",ins=lead+ref+" ";v=v.slice(0,s)+ins+v.slice(en);s=en=s+ins.length;area.value=v;});
-      edited(area);
-      if(area.__gxBox&&document.activeElement===area.__gxBox)setCaret(area.__gxBox,s);else if(document.activeElement===area)area.setSelectionRange(s,s);
-    });
+    addImages(area,files,ed&&caretIn(ed));
   },true);
+  /* The box and its buttons (Attach, the microphone), which sit over its top right corner. */
+  function fieldOf(area){var field=area.parentNode;if(!field.classList.contains("gx-field")){field=el("div","gx-field");area.before(field);field.append(area,area.__gxBox);}return field;}
+  /* Attach: see the Clipboard 2026-12-24 DECISION on KIT_SCRIPT. An exported page has nowhere to save a picture. */
+  if(!exported)boxes().forEach(function(area){
+    var ed=area.__gxBox;if(!ed||area.__gxAttach)return;
+    var field=fieldOf(area),clip=el("button","gx-attach");clip.type="button";clip.innerHTML=CLIP_ICON;clip.setAttribute("aria-label","Attach images");clip.setAttribute("data-gx-tip","Attach images");area.__gxAttach=clip;field.append(clip);
+    /* The press leaves the keyboard and the caret in the box, which shows where the picture will land. */
+    clip.addEventListener("mousedown",function(e){e.preventDefault();});
+    clip.addEventListener("click",function(){
+      if(area.readOnly||button.disabled)return;
+      var before=area.value,at=caretIn(ed),pick=el("input");pick.type="file";pick.accept="image/png,image/jpeg,image/gif,image/webp,image/bmp";pick.multiple=true;pick.hidden=true;
+      /* The picker takes the focus on a phone, so the box keeps its button and gets the caret back. In the document, or Safari may drop the picker's answer. */
+      field.classList.add("gx-attaching");document.body.append(pick);
+      function finish(){pick.remove();field.classList.remove("gx-attaching");if(!area.readOnly&&!button.disabled&&document.activeElement!==ed){ed.focus();setCaret(ed,at&&area.value===before?at.end:area.value.length);}}
+      pick.addEventListener("cancel",finish);
+      pick.addEventListener("change",function(e){e.stopPropagation();var files=Array.prototype.slice.call(pick.files||[]);finish();if(files.length&&!area.readOnly&&!button.disabled)addImages(area,files,area.value===before?at:null);});
+      pick.click();
+    });
+    boxState(area);
+  });
   /* Dictate: see the CDXC:Dictate 2026-11-16 DECISION in apps/desktop/src/app/window/visual_page_modal/page_dictation.rs. Where the page's host can dictate (`__ghostexHostDictate`: the floating page window) each box gets a microphone; the host records and transcribes, and the words go in at the caret (or over the selection) the box had when the recording started while its text is unchanged, at its end otherwise. */
   var dictateHost=typeof window.__ghostexHostDictate==="function"?window.__ghostexHostDictate:null;
   if(dictateHost){
@@ -480,7 +504,7 @@ function setup(root){
     var dictHint=function(a,text,error){hint(a,text,error);a.__gxDictHint=!!text&&!error;};
     boxes().forEach(function(area){
       var ed=area.__gxBox;if(!ed||area.__gxMic)return;
-      var field=el("div","gx-field"),m=el("button","gx-mic");area.before(field);field.append(area,ed,m);m.type="button";area.__gxMic=m;
+      var field=fieldOf(area),m=el("button","gx-mic");field.classList.add("gx-dictates");field.append(m);m.type="button";area.__gxMic=m;
       /* The press leaves the keyboard and the caret in the box, which shows where the words will land. */
       m.addEventListener("mousedown",function(e){e.preventDefault();});
       m.addEventListener("click",function(){
@@ -516,7 +540,7 @@ function setup(root){
   document.addEventListener("gx-draft",function(){if(button.disabled||previewState)return;var s=ghostex.__draft("kit"),t=ghostex.__draft("thumbs");boxes().forEach(function(b){b.value="";});if(s&&typeof s==="object")restore(s,true);else{restore({});prefill();}opened();if(t&&typeof t==="object")Object.keys(t).forEach(function(k){keepSmall(k,t[k]);});syncOptions();allPills();syncSeenButton();syncAnswerButton();if(one)one.start();});
   function send(out,sent){
     if(ghostex.answered||button.disabled)return;
-    if(pendingImages){say("Saving image",null,"Wait for the pasted image to finish saving.",true);return;}
+    if(pendingImages){say("Saving image",null,"Wait for the image to finish saving.",true);return;}
     if(exported){say("");ghostex.submit(out).then(function(){say("Answers exported","Exported","Answers exported. Send them back to whoever shared this page.");});return;}
     var sendingReply=hasReply();
     button.disabled=true;say(seen&&!sendingReply?"Archiving\u2026":"Sending\u2026");
