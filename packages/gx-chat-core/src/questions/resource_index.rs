@@ -1007,7 +1007,7 @@ pub fn add_linked_pages(askers: &mut Vec<Asker>, view: &IndexView) {
         // nothing reached the Inbox without the mark (a thread's page forwarded from a computer on
         // an older Ghostex, whose answer has no `awaitsSeen`, or a page published without it), so
         // it waited among the pings as "1 question" while gxserver left it out of the pink dot and
-        // notified nothing. A cover's section keeps the mark alone: its index entry lists no tags.
+        // notified nothing. A cover's section keeps the mark alone: one from an older gxserver lists no tags.
         let seen_only = entry.awaits_seen || (cover == "published" && entry.seen_only());
         askers.push(Asker {
             id: entry.id.clone(),

@@ -663,7 +663,7 @@ fn publish_page_detailed(
 /// with atomically reserved `Q<n>` tags from `session_needs_you::reserve_tag`. A question written
 /// without a tag gets one too on a worker's page and on a v2 coordinator's own, so both wait, are
 /// named and are answered alike.
-fn rewrite_question_tags_if_needed(
+pub(super) fn rewrite_question_tags_if_needed(
     state: &AppState,
     owner: &(String, String),
     html: &str,
@@ -686,7 +686,13 @@ fn rewrite_question_tags_if_needed(
         || html.contains("tag=\"AUTO\"")
         || html.contains("tag=\"Q?\"")
         || html.contains("tag='Q?'")
-        || html.contains("tag=\"\"");
+        || html.contains("tag=\"\"")
+        || super::questions::parse_questions(html)
+            .iter()
+            .any(|question| {
+                !question.tag.trim().is_empty()
+                    && super::question_numbers::is_placeholder(&question.tag)
+            });
     let has_missing_tag = has_question_without_tag(html)
         && (retag_collisions || crate::coordinators::is_coordinator_v2(&db, owner));
     if !has_placeholder && !has_collision && !has_missing_tag {
@@ -731,9 +737,7 @@ fn rewrite_question_tags_if_needed(
         let mut replaced = tag_str.to_string();
         if let Some((old_val, val_start, val_end)) = find_tag_attr_value(tag_str) {
             let trimmed = old_val.trim();
-            let is_placeholder = trimmed.is_empty()
-                || trimmed.eq_ignore_ascii_case("auto")
-                || trimmed.eq_ignore_ascii_case("q?");
+            let is_placeholder = super::question_numbers::is_placeholder(trimmed);
             let collides = retag_collisions
                 && !trimmed.is_empty()
                 && taken_tag_refusal(state, owner, &[trimmed.to_string()], source, replaces)
@@ -771,17 +775,7 @@ fn rewrite_question_tags_if_needed(
         cursor = end;
     }
     out.push_str(&html[cursor..]);
-    for (old_tag, new_tag) in remapped {
-        out = out
-            .replace(
-                &format!("data-question=\"{old_tag}\""),
-                &format!("data-question=\"{new_tag}\""),
-            )
-            .replace(
-                &format!("data-question='{old_tag}'"),
-                &format!("data-question='{new_tag}'"),
-            );
-    }
+    out = super::question_numbers::rename_references(&out, &remapped.into_iter().collect());
     (out, assigned)
 }
 
@@ -840,17 +834,7 @@ pub(crate) fn rewrite_stored_page_tags(
         return Ok(false);
     }
     out.push_str(&html[cursor..]);
-    for (old_tag, new_tag) in applied {
-        out = out
-            .replace(
-                &format!("data-question=\"{old_tag}\""),
-                &format!("data-question=\"{new_tag}\""),
-            )
-            .replace(
-                &format!("data-question='{old_tag}'"),
-                &format!("data-question='{new_tag}'"),
-            );
-    }
+    out = super::question_numbers::rename_references(&out, &applied.into_iter().collect());
     let mtime = super::store::read_record(gxserver_state_dir, id)
         .and_then(|rec| rec.get("sourceModifiedMs").and_then(Value::as_u64));
     super::store::replace_page_html(gxserver_state_dir, id, &out, mtime).map_err(
@@ -886,7 +870,7 @@ fn has_question_without_tag(html: &str) -> bool {
     false
 }
 
-fn find_tag_attr_value(open_tag: &str) -> Option<(&str, usize, usize)> {
+pub(super) fn find_tag_attr_value(open_tag: &str) -> Option<(&str, usize, usize)> {
     let bytes = open_tag.as_bytes();
     let mut i = 0;
     while i + 4 < bytes.len() {
@@ -1197,7 +1181,7 @@ fn highest_tag(tags: &[String]) -> Option<u64> {
 /// Three consecutive pages reused colliding tags Q1-Q6 after compaction, knocking open questions
 /// out of the dock. Now also checks open and settled chat tags and previously published pages
 /// from other files (including same-turn `ghostex show` calls not yet pasted into chat).
-fn taken_tag_refusal(
+pub(super) fn taken_tag_refusal(
     state: &AppState,
     key: &(String, String),
     tags: &[String],
@@ -1213,6 +1197,26 @@ fn taken_tag_refusal(
         .iter()
         .filter_map(|id| published_page_summary(&state.paths.root_dir, id, &key.0, &key.1))
         .collect();
+    // The sections opened through links on this chat's pages, each with whether its tags are this
+    // page's to take: an unanswered page of this file.
+    let linked: Vec<(super::file_page::LinkedPageSummary, bool)> =
+        crate::session_chat_open_questions::read_linked_page_ids(&db, &key.0, &key.1)
+            .iter()
+            .filter_map(|id| {
+                let root = &state.paths.root_dir;
+                let page = super::file_page::linked_page_summary(root, id, &key.0, &key.1)?;
+                let own = !page.answered
+                    && same_source_file(source, page_source_path(root, id).as_deref());
+                // One `--replaces` names passes its tags on, as a published page does.
+                let own = own
+                    || (!page.answered
+                        && replaces
+                            .iter()
+                            .filter_map(|text| super::retire::page_id_of(text))
+                            .any(|old| old.eq_ignore_ascii_case(id)));
+                Some((page, own))
+            })
+            .collect();
     // Tags on an earlier unanswered copy of this exact file are replaced on republish, not taken.
     let same_file_open_tags: std::collections::HashSet<String> = published
         .iter()
@@ -1224,6 +1228,12 @@ fn taken_tag_refusal(
     // Also allow republishing an earlier unanswered page in the transcript from the exact same
     // file when it was published before `sessionChatPublishedPages` existed.
     let mut same_file_open_tags = same_file_open_tags;
+    same_file_open_tags.extend(
+        linked
+            .iter()
+            .filter(|(_, own)| *own)
+            .flat_map(|(page, _)| page.tags.iter().cloned()),
+    );
     // A page named by `--replaces` is retired right after this one is stored, so its open tags
     // pass to the new page instead of making it take new numbers (the reader's answers follow
     // them, draft_carry.rs).
@@ -1282,6 +1292,12 @@ fn taken_tag_refusal(
                 } else {
                     format!("{upper} is already on published page “{}”", other.title)
                 });
+            }
+            if let Some((page, _)) = linked
+                .iter()
+                .find(|(page, own)| !*own && page.tags.contains(&upper))
+            {
+                return Some(format!("{upper} is already on page “{}”", page.title));
             }
             match chat_tags.get(&upper) {
                 Some(true) => Some(format!(
