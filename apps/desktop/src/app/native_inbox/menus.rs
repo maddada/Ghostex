@@ -118,7 +118,7 @@ pub(super) fn item_menu(
         let dismiss = (!answered && dismiss.is_object())
             .then(|| item(label, "x", run("notNeeded", label, &dismiss["command"])))
             .flatten();
-        return item("Open chat", "message", chat)
+        return item("Show in chat", "message-share", chat)
             .into_iter()
             .chain(own_page)
             .chain(dismiss)

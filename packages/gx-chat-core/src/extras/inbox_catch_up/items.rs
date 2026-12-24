@@ -117,7 +117,7 @@ fn dismiss_of(row: &Value) -> Value {
 }
 
 /// The row's own ⋯ (`menu`) for a list outside the chat, where there is always a way into it: a row
-/// without Show in chat gets Open chat.
+/// without Show in chat gets it here, at its place.
 fn menu_of(row: &Value) -> Value {
     let Some(rows) = row["menu"].as_array() else {
         return Value::Null;
@@ -133,7 +133,7 @@ fn menu_of(row: &Value) -> Value {
             .iter()
             .position(|entry| entry["action"] == "copyReference")
             .unwrap_or(rows.len());
-        rows.insert(at, json!({ "action": "openChat", "label": "Open chat" }));
+        rows.insert(at, json!({ "action": "openChat", "label": "Show in chat" }));
     }
     Value::Array(rows)
 }
