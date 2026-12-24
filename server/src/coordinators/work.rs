@@ -5233,6 +5233,22 @@ pub fn handle_work_request(
                             open_prs.join("; ")
                         )));
                     }
+                    // CDXC:Coordinators 2026-12-24 WHY:
+                    // GitHub #2130: a result finished with a step left unticked was held out of Inbox > Finished (Q1105 in completion_gate.rs) until that step finished, but the item was already closed, so nothing ever ticked it and the user never saw the report. The agent now ticks its steps first, the way it already does for linked requests.
+                    let open_steps = super::open_step_names(&item);
+                    if repeating.is_none()
+                        && !open_steps.is_empty()
+                        && super::is_coordinator_v2(db, key)
+                    {
+                        let named: Vec<String> = open_steps
+                            .iter()
+                            .map(|step| format!("\"{step}\""))
+                            .collect();
+                        return Err(bad(format!(
+                            "Cannot mark {name} done while it has open steps: {}. Tick each one that is finished or no longer needed with `item step {name} \"<step>\" --done`, then run item done again.",
+                            named.join("; ")
+                        )));
+                    }
                     if repeating.is_none() {
                         // Coordinators v2: auto-tick a single linked user request (or any request
                         // when a worker completes its own ticket) so agents stop spending hundreds
