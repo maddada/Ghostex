@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Large files from the iPhone arrive whole or not at all** on Mac and Linux computers. Sending continues where it stopped when you come back from another app or the connection returns, and your chats, the sessions list and terminals keep working meanwhile. The iPhone’s screen stays on until a file is sent, to any computer.
+- **Large files from the iPhone arrive whole or not at all** on Mac and Linux computers. Sending continues where it stopped when you come back from another app or the connection returns within a minute, and your other chats, the sessions list and terminals keep working meanwhile. The iPhone’s screen stays on until a file is sent, to any computer.
 - **One Inbox for every project.** The sidebar has an **Inbox** row under New session, and the phone has it above its sessions. It lists what waits for you and what finished in every project, on every connected computer. Answer, allow or deny right there, with 5 seconds to undo. Mute a project, or pick which ones show; the pink number counts only what needs you.
 - **Catch up on every project at once.** The play button on the Inbox row goes through everything that waits, one project after the other. A short card names the next project, with Go on or Stop here, and the end brings you back to the Inbox. Works on the phone too.
 - **Catch up handles everything in one card.** Allow or deny a thread's command, snooze any item, reply to a finished page and mark all finished items read without leaving it. Answers wait 5 seconds behind an Undo, keys 1 to 4 pick one, and each item says what you asked for.

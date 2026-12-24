@@ -9118,10 +9118,14 @@ agents, a connection from either side is enough.
 
   When you send a file from the iPhone, keep Ghostex open until it is done; the
   screen stays on meanwhile. To a Mac or Linux computer, sending continues where
-  it stopped when you come back from another app or the connection returns. If
-  nothing moves for 60 seconds on the way there while Ghostex is open, it stops
-  and says so. When you send a file from a chat, stay in that chat or in another
-  open tab until it is done: going back to the sessions list stops it.
+  it stopped when you come back from another app within about two hours or the
+  connection returns. If nothing moves for 60 seconds on the way there while
+  Ghostex is open, it stops and says so; a file from the chat box first starts
+  over once by itself. When you attach a file in a chat, stay in that chat or in
+  another open tab until it is done: once you go back to the sessions list, close
+  the tab or open four other sessions, the chat no longer gets the file, although
+  the iPhone goes on sending it. More messages in the same chat wait until the
+  file of the one before is there; other chats go on as usual.
 
   On the iPhone Duo, half folding it like a laptop keeps terminal output above
   the fold, whether or not the keyboard is up. The keyboard, or the Keys or Agent
