@@ -4,7 +4,9 @@
 //! - `listening.rs`: the microphone that waits for the name (packages/hey-ghostex hears it).
 //! - `flow.rs`: what happens from the name to the end; `state.rs` what it keeps meanwhile.
 //! - `screens.rs`, `floating.rs`: the monitors, and opening a window over other apps.
-//! - `pen.rs`: the pictures of the screens the user draws on; `picture.rs` cuts out each circle.
+//! - `pen.rs`: the pictures of the screens the user draws on; `picture.rs` cuts out each circle,
+//!   `early.rs` takes in what is drawn before the pen is there, and `said.rs` finds the word each
+//!   circle belongs to.
 //! - `card.rs`: the card with the words, drawn on the screen being drawn on or in a window of its own
 //!   (`card_window.rs`) while the mouse is free.
 //! - `tab.rs`: the tab at the screen's edge that shows it is listening.
@@ -20,12 +22,14 @@
 
 mod card;
 mod card_window;
+mod early;
 mod floating;
 mod flow;
 mod front_window;
 mod listening;
 mod pen;
 mod picture;
+mod said;
 mod saved;
 mod screens;
 mod send;

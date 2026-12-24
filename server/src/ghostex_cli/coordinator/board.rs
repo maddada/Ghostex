@@ -58,20 +58,8 @@ pub(super) fn board(parsed: &ParsedArgs) -> CliResult<()> {
     // marked as gxserver stores it ("Yes*,No").
     if let Some(answers) = flag_text(&parsed.flags, "answers") {
         let recommended = flag_text(&parsed.flags, "recommended").unwrap_or_default();
-        let marked = answers
-            .split(',')
-            .map(str::trim)
-            .filter(|answer| !answer.is_empty())
-            .map(|answer| {
-                let answer = answer.trim_end_matches('*');
-                if answer.eq_ignore_ascii_case(&recommended) {
-                    format!("{answer}*")
-                } else {
-                    answer.to_string()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(",");
+        let marked = crate::coordinators::mark_answers(&answers, &recommended, false)
+            .map_err(CliError::Other)?;
         params.insert("answers".into(), json!(marked));
     }
     if parsed.flags.truthy("untested") {

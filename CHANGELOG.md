@@ -19,6 +19,7 @@
 - **Drag a chat, a coordinator too, wherever you want it in the sidebar.** Drop it on another project to put it there, or between two to give it a place of its own, with the threads it started. In Flow that is a lane of its own. Only its place changes: it keeps working in its own project, and Undo or a drop on that project puts it back. Right-click does it too: Show under project in Classic, Move to lane in Flow. To make a chat work in another project, right-click it and choose Move to project.
 - **Home is the first Space.** Ghostex AI and the chats without a project are there, in Classic and in Flow, so your other Spaces hold just your projects.
 - **Flow: projects in a Group are one lane.**
+- **Flow has everything of a Space that comes from another workspace.** Its projects and chats were left out there, so a Space that is full in Classic looked empty. Lanes that are new to your list open by themselves when a chat in them runs or waits for you.
 - **With Flow on, each Space can have its own accounts, connected apps and browser sign-ins.** Right-click a Space in Flow and choose Accounts and connectors. When none of its accounts has room, the chat asks before it uses another one or waits.
 - **Hotkeys are small icons now, everywhere in the app.** Instead of Ctrl+Alt+Shift+Escape you see one small icon per key, side by side. Settings > Hotkeys still writes each hotkey in words next to its icons.
 - **Pick from a right-click menu with one key.** Common actions show a gray letter at the right: S for Snooze, D for Dismiss, R for Rename, C for Copy. Press it while the menu is open to do the action or open its submenu. An action that asks “Are you sure?” still asks; Enter or a click answers. The gray S on the Inbox’s Snooze, which did nothing, is gone.
@@ -77,6 +78,7 @@
 - **Chats no longer show the messages Ghostex sends to the agent by itself.** The instructions a coordinator, Ghostex AI or GBot starts with, "carry on" after a restart or a usage limit, and similar notes are gone from the chat, in old chats too. The agent still gets them. Where Ghostex adds its rules to something you or a coordinator wrote, such as a worker's task, an automation's prompt or a bug report, only the written part shows. The same on the computer, in the browser and on the phone.
 - **Freefall 0.3.1.** Live talks through Gemini Live 1, and OpenAI Realtime 2.1 can be picked. It asks before it types into a password field and never sees password managers. Freefall asks to be installed again once, on first use.
 - **Freefall tells you when your Cua driver is out of date.** Newer versions control browsers much better. Press Update in the Freefall panel, in Settings > Extensions > Freefall or on your phone; Not now hides it until a newer version is out.
+- **On Windows, pages get the keys of your own keyboard layout.** Shortcuts and games that go by a key's place now work on German, French and other layouts, with Draw web pages in the window on.
 
 ## 14.1.0 - 2026-12-23
 
