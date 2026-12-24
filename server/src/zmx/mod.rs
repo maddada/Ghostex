@@ -75,6 +75,8 @@ pub use probe_cache::*;
 pub(crate) use process_identity::*;
 pub use provider::*;
 pub(crate) use screen_capture::*;
+#[cfg(not(windows))]
+pub use scripts::zmx_provider_prompt_editor_setup_shell_command;
 pub(crate) use scripts::*;
 pub(crate) use session_glue::*;
 #[cfg(unix)]

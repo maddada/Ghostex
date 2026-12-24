@@ -586,9 +586,7 @@ fn login_shell_exec_command(login_shell: &str) -> String {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn zmx_provider_prompt_editor_setup_shell_command(
-    prompt_editor: Option<&str>,
-) -> String {
+pub fn zmx_provider_prompt_editor_setup_shell_command(prompt_editor: Option<&str>) -> String {
     /*
     CDXC:PromptEditor 2026-06-30-03:11:
     zmx providers still need a stable EDITOR wrapper so Ctrl+G can block through

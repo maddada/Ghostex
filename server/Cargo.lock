@@ -1610,7 +1610,6 @@ dependencies = [
  "convex",
  "core-foundation",
  "core-foundation-sys",
- "crossterm",
  "flate2",
  "futures-util",
  "ghostex-agent-sync",
