@@ -1103,7 +1103,7 @@ pub type KeptList = (
     KeptOpenSummary,
 );
 
-/// How many work item questions the Inbox lists (`dock` is `extras::work_cards::dock`'s value): one
+/// How many work item questions and to-dos the Inbox lists (`dock` is `extras::work_cards::dock`'s value): one
 /// that points at a Live page still open there is only the page's row.
 pub fn inbox_asks(dock: &serde_json::Value) -> usize {
     dock["rows"]
