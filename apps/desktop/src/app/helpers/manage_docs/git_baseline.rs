@@ -172,7 +172,7 @@ pub(crate) fn manage_git_baseline_payload(
         );
     }
     let baseline = manage_renderable_git_baseline(
-        Some(String::from_utf8_lossy(&baseline_stdout).to_string()),
+        Some(ghostex_docs::text::read_lossy(baseline_stdout)),
         Some(&head_oid),
         None,
         None,

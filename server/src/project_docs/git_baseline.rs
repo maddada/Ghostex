@@ -116,7 +116,7 @@ pub(super) fn git_baseline(root: &Path, file: &Path, _relative_path: &str) -> Va
         return renderable_git_baseline(None, Some(&head_oid), None, Some("binary"), tracked);
     }
     let baseline = renderable_git_baseline(
-        Some(String::from_utf8_lossy(&baseline).to_string()),
+        Some(ghostex_docs::text::read_lossy(baseline)),
         Some(&head_oid),
         None,
         None,
