@@ -27,7 +27,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  packages/core-ui/styles/shadcn.generated.css, generate-chat-agents.mjs regenerates the
  committed chat agent list inside the apps/mobile/app submodule,
  generate-settings-search-words.mjs regenerates the phone Settings search's copy of the
- desktop's words for each setting (from server/src/ghostex_cli/guide/settings-catalog.json
+ desktop's words for each setting and its list of computer-only settings (from server/src/ghostex_cli/guide/settings-catalog.json
  and packages/settings-catalog/src/search_keywords.rs), also inside the submodule, and
  generate-session-menu-layout.mjs regenerates the phone's bundled copy of the one session menu
  (gx-core's layout_json(), packages/gx-core/src/sidebar_menu/layout.rs). All four
@@ -59,7 +59,10 @@ export const RELEASE_BUILD_SCRIPTS = Object.freeze([
     caller: 'release-gpui-android.yml -> tooling/release-mobile/android.sh (also ios-testflight.sh, ota-export.sh)',
     command: 'node apps/mobile/app/scripts/generate-settings-search-words.mjs',
     timeoutMs: 60 * 1000,
-    trackedOutputs: ['apps/mobile/app/src/screens/settings/search/desktopSettingsWords.generated.ts'],
+    trackedOutputs: [
+      'apps/mobile/app/src/screens/settings/search/desktopSettingsWords.generated.ts',
+      'apps/mobile/app/src/screens/settings/search/computerOnlySettings.generated.ts',
+    ],
   },
   {
     // CI: right after generate-settings-search-words.mjs in the same three phone scripts.

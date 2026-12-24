@@ -3,7 +3,7 @@
 //!
 //! CDXC:Settings 2026-12-24 DECISION:
 //! User, of Use a 1-hour prompt cache: "please hide this setting in case the user doesn't user those api keys (not added to the app)"; of Read live status from Claude Code: "If I don't have terminal-based enabled for Claude in any of my sessions, then we just don't show this ... Most people don't use terminal-based, so we need to hide stuff that is terminal-based more unless the user needs them". So the first shows only where Claude is not on a subscription ([`pays_by_token`]), the second only while Claude's Session mode is Terminal-based or there is a Terminal-based Claude chat. A row the user already changed always shows. Use agent hooks follows the second for the three agents it covers (Q2493 "hide"): "It shows only if you use one of those three Terminal-based, or already turned it on."
-//! SEE-ALSO: apps/desktop/src/app/window/settings_modal/store.rs (`hidden_claude_rows`), apps/mobile/app/src/screens/settings/ClaudeCompactionRows.tsx.
+//! SEE-ALSO: apps/desktop/src/app/window/settings_modal/store.rs (`hidden_claude_rows`), apps/mobile/app/src/screens/settings/AgentPage.tsx.
 
 use serde_json::Value;
 
