@@ -174,6 +174,9 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
             }
             continue;
         }
+        if build.went_to_groups(document, &groups) {
+            continue;
+        }
         let space = space_of_lane(document, &build.id, build.space.as_ref(), &input.spaces);
         let place = place_of(document, &build, &groups);
         let order = LaneOrder {
@@ -271,6 +274,18 @@ impl LaneBuild {
             chats: Vec::new(),
             own: None,
         }
+    }
+
+    /// Whether nothing is left in a lane made by hand because its projects are in a Group now, which
+    /// is their lane. It is there again once they leave the Group.
+    fn went_to_groups(&self, document: &FlowDocument, groups: &FlowGroups) -> bool {
+        let is_empty =
+            self.projects.is_empty() && self.coordinator.is_none() && self.chats.is_empty();
+        is_empty
+            && founder_of(&self.id).is_none()
+            && groups
+                .projects()
+                .any(|project| document.lane_of_project(project) == self.id)
     }
 
     fn finish(
@@ -406,7 +421,7 @@ fn place_chats(
         .collect();
     let home = |index: usize| -> Spot {
         let mut at = index;
-        while let Some(parent) = parents[at] {
+        while let Some(parent) = parents[at].filter(|_| !chats[at].linked) {
             if let Some(spot) = by_hand[parent] {
                 return spot;
             }

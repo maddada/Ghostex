@@ -344,7 +344,8 @@ fn own_plan(
     }
 }
 
-/// Adds the threads under the chats that move, down the tree.
+/// Adds the threads under the chats that move, down the tree. A chat that is only linked to one of
+/// them stays with its own project.
 fn with_what_they_started(
     plans: &[GroupPlan],
     goes: &mut HashMap<SessionKey, Target>,
@@ -353,6 +354,7 @@ fn with_what_they_started(
     let threads: Vec<(&SessionKey, &SessionKey)> = plans
         .iter()
         .flat_map(|plan| &plan.rows)
+        .filter(|row| !row.row.is_only_linked())
         .filter_map(|row| Some((row.row.key.as_ref()?, row.row.coordinator_parent.as_ref()?)))
         .filter(|(thread, _)| !apart.contains(thread))
         .collect();

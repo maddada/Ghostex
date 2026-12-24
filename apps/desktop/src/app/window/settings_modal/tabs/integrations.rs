@@ -1444,11 +1444,7 @@ impl IntegrationsTab {
             .read(cx)
             .values()
             .bool("ghostexCaptureSwitchToSession");
-        let hotkey = if cfg!(target_os = "macos") {
-            "Cmd+Ctrl+Shift+S"
-        } else {
-            "Alt+Ctrl+Shift+S"
-        };
+        let hotkey = crate::hotkey_label::terminal_overlay_hotkey_chord_label("cmd+ctrl+shift+s");
         let session_switch = switch_control(
             p,
             "ghostex-capture-switch-to-session",

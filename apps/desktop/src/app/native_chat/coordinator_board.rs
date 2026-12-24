@@ -23,7 +23,7 @@
 //! SEE-ALSO: apps/mobile/app/src/chat/native/cards/CoordinatorBoard.tsx (the phone's sheet),
 //! session_details/mod.rs (the other docked column, whose slide this reuses).
 
-use crate::app::helpers::menu_letters::{lettered_label, menu_letter_reader};
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_letter_reader, menu_row_key};
 use ghostex_gx_core::menu_letters::{MenuLetter, MenuRowLetters};
 
 use super::{
@@ -3101,7 +3101,10 @@ impl NativeChatView {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(lettered_label(label, letter)),
+                        .child(label),
+                )
+                .children(
+                    menu_row_key(letter, None).map(|key| menu_key_cell(key, foreground.into(), s)),
                 )
                 .when(checked, |row| {
                     row.child(
@@ -3265,6 +3268,9 @@ impl NativeChatView {
             let agent_icon = text(&row, "agentIcon");
             let entries = board_menu_entries(&row);
             let letters = MenuRowLetters::new(&entries, str::to_owned);
+            let opens_page =
+                |entry: &Value| matches!(text(entry, "submenu").as_str(), "tags" | "snooze");
+            let arrows = entries.iter().any(opens_page);
             for (index, entry) in entries.into_iter().enumerate() {
                 let label = text(&entry, "label");
                 let icon = match text(&entry, "icon").as_str() {
@@ -3279,7 +3285,7 @@ impl NativeChatView {
                     Some((icon, foreground)),
                     false,
                 );
-                if matches!(text(&entry, "submenu").as_str(), "tags" | "snooze") {
+                if opens_page(&entry) {
                     row_element = row_element.child(
                         svg()
                             .path("titlebar/chevron-right.svg")
@@ -3287,6 +3293,9 @@ impl NativeChatView {
                             .flex_shrink_0()
                             .text_color(foreground),
                     );
+                } else if arrows {
+                    // The arrow's column, so the letters line up.
+                    row_element = row_element.child(div().w(px(14.0 * s)).flex_shrink_0());
                 }
                 let view = view.clone();
                 panel = panel.child(row_element.on_click(move |_, _, cx| {
@@ -3350,7 +3359,7 @@ impl NativeChatView {
         self.invoke(command, cx);
     }
 
-    /// An underlined letter pressed while the card's menu is up. The tags page has none: its rows
+    /// An action's letter pressed while the card's menu is up. The tags page has none: its rows
     /// are the user's own tags.
     fn pick_board_menu_letter(
         &mut self,

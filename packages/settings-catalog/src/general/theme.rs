@@ -105,7 +105,7 @@ pub(crate) fn size_zoom(platform: Platform) -> Section {
         // CDXC:PlatformSupport 2026-11-08 DECISION: User (issue #503): a Linux-only Display scale row (interface_scale.rs has the full decision).
         // Last on the page, as Q4153 arranged it.
         rows.push(
-            row("linuxDisplayScale", "Display scale", "How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). UI Scale applies on top. Default: Automatic.").options(crate::interface_scale::LINUX_DISPLAY_SCALE_OPTIONS),
+            row("linuxDisplayScale", "Display scale", "How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). Scale applies on top. Default: Automatic.").options(crate::interface_scale::LINUX_DISPLAY_SCALE_OPTIONS),
         );
     }
     // Panel sizes, the page's second group (CDXC:Settings 2026-11-19 at [`theming`]).
@@ -126,7 +126,7 @@ pub(crate) fn window_layout() -> Section {
             row("workspaceActivePaneBorderColor", "Active pane outline colour", "Color of the outline around the currently focused pane."),
             row("workspaceActivePaneBorderColorLight", "Active pane outline colour in light mode", "Color of the outline around the currently focused pane. Kept apart for the Light setup."),
             row("panelAnimationSpeed", "Animations", "Set how fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed: Off, Slow, Normal or Fast. Off also stops the sliding in Ghostex Flow. Reduce Motion in your computer settings always turns it off.").options(PANEL_ANIMATION_SPEED_OPTIONS),
-            row("sidebarCollapseAnimationDurationMs", "Fold speed", "How many milliseconds sidebar sections, groups and projects take to fold open and closed, and the floating sidebar and Agents Panel to slide in. 0 turns it off. Animations sets it too."),
+            row("sidebarCollapseAnimationDurationMs", "Fold speed", "How many milliseconds sidebar sections, groups and projects take to fold open and closed. 0 turns it off. Animations sets it too."),
             row("closeSidePanelWithLastTab", "Close side panel with its last tab", "Close the side panel when you close its last tab, instead of showing the Open a view picker."),
             row("commandsPanelSide", "Commands pane side", "Dock the command pane below the workspace or to its right.").options(COMMANDS_PANEL_SIDE_OPTIONS),
     ];

@@ -209,6 +209,7 @@ pub fn flow_input(
                     id,
                     project,
                     parent: row.coordinator_parent.as_ref().and_then(chat_ref),
+                    linked: row.is_only_linked(),
                     title: row.display_title.clone(),
                     status: crate::unified_sidebar::unified_row_status(row),
                     // Ghostex AI and Autopilot's supervisor lead the whole computer, not a lane.

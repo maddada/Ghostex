@@ -35,6 +35,8 @@ pub struct FlowChatInput {
     pub project: usize,
     /// The coordinator (or lead) it is a thread of.
     pub parent: Option<String>,
+    /// It only reports to `parent` and stays in its own project's lane wherever that one is.
+    pub linked: bool,
     pub title: String,
     /// What its row shows; a coordinator's thread only what waits on the user alone.
     pub status: Option<UnifiedStatus>,

@@ -639,6 +639,7 @@ impl ChatOptionMenu {
         let scale = self.appearance.scale;
         let available = self.source_bounds;
         let metrics = self.metrics();
+        let width = width + super::geometry::letters_width(&rows);
         let width = if self.compact {
             super::geometry::fit_width(&rows, width, &self.appearance, cx)
         } else {

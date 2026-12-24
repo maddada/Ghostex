@@ -876,6 +876,12 @@ impl SessionRow {
         self.is_coordinator || self.is_lead
     }
 
+    /// Whether the row only reports to `coordinator_parent`, which neither started it nor owns it: it
+    /// stands with its own project wherever that one is put (`thread_fold.rs`, `placed_chats.rs`).
+    pub(crate) fn is_only_linked(&self) -> bool {
+        self.lead_linked && !self.is_subworker
+    }
+
     /// A coordinator's own thread (not a session linked to a lead): it always shows under its
     /// coordinator, so it offers no Park, Pin or Snooze and no drop into Pinned or Parked
     /// (CDXC:Coordinators 2026-11-25 in server/src/coordinators/thread_shelves.rs).

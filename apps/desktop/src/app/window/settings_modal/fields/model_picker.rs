@@ -1545,11 +1545,13 @@ impl ModelPickerField {
             .as_ref()
             .and_then(|picker| rows(menu).get(picker.active))
             .is_some_and(|row| row["efforts"].as_array().is_some_and(|e| !e.is_empty()));
-        let mut hints = vec!["↑↓ Move"];
+        let mut hints = vec!["↑↓ Move".to_string()];
         if levels {
-            hints.push("←→ Reasoning");
+            hints.push("←→ Reasoning".to_string());
         }
-        hints.extend(["↵ Pick", "Esc Close"]);
+        let key = crate::hotkey_label::key_cap_label;
+        hints.push(format!("{} Pick", key("Enter")));
+        hints.push(format!("{} Close", key("Esc")));
         div()
             .flex_shrink_0()
             .h(px(HINTS_HEIGHT))

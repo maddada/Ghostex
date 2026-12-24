@@ -246,7 +246,7 @@ pub(crate) fn keycap(text: &'static str, lit: bool, colors: ControlColors) -> An
         .text_size(px(11.0))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(if lit { colors.text } else { colors.muted })
-        .child(text)
+        .child(crate::hotkey_label::key_cap_label(text))
         .into_any_element()
 }
 
