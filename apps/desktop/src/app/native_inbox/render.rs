@@ -66,7 +66,7 @@ impl InboxPage {
                     .text_color(hsla(p.muted))
                     .child(list.summary()),
             )
-            .when(list.pings() + list.finished() > 0, |bar| {
+            .when(list.pings() + list.review() + list.finished() > 0, |bar| {
                 bar.child(
                     small_button(
                         "inbox-catch-up-all",
@@ -207,6 +207,13 @@ impl InboxPage {
                             1.0,
                         ))
                     })
+                    .when(!project.review.is_empty(), |line| {
+                        line.child(count_badge(
+                            project.review.len().to_string(),
+                            crate::app::native_chat::review_blue(p.light).into(),
+                            1.0,
+                        ))
+                    })
                     .when(!project.finished.is_empty(), |line| {
                         line.child(count_badge(
                             project.finished.len().to_string(),
@@ -258,7 +265,9 @@ impl InboxPage {
         if folded {
             return column.into_any_element();
         }
-        for row in &project.pings {
+        // CDXC:Inbox 2026-12-24 DECISION: User: "at first, we show the Review ones". What is for
+        // review stands right under the pings, never folded away with the finished work.
+        for row in project.pings.iter().chain(&project.review) {
             column = column.child(self.render_row(project, row, p, cx));
         }
         if !project.finished.is_empty() {
@@ -329,14 +338,26 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (pings, finished) = (project.pings.len(), project.finished.len());
-        let waits = match (pings, finished) {
-            (0, 0) => String::new(),
-            (0, finished) => format!("{finished} finished, not counted"),
-            (1, 0) => "1 ping, not counted".to_string(),
-            (pings, 0) => format!("{pings} pings, not counted"),
-            (1, finished) => format!("1 ping and {finished} finished, not counted"),
-            (pings, finished) => format!("{pings} pings and {finished} finished, not counted"),
+        let parts: Vec<String> = [
+            (
+                project.pings.len(),
+                if project.pings.len() == 1 {
+                    "ping"
+                } else {
+                    "pings"
+                },
+            ),
+            (project.review.len(), "to review"),
+            (project.finished.len(), "finished"),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, words)| format!("{count} {words}"))
+        .collect();
+        let waits = match parts.split_last() {
+            None => String::new(),
+            Some((only, [])) => format!("{only}, not counted"),
+            Some((last, rest)) => format!("{} and {last}, not counted", rest.join(", ")),
         };
         let (machine, project_id) = (project.machine.clone(), project.project_id.clone());
         foot_row(p)

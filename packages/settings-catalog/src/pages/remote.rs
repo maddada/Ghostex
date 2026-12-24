@@ -88,7 +88,7 @@ pub(crate) fn remote_machines() -> Section {
 }
 
 /// CDXC:RemoteScreen 2026-12-06 DECISION: the Remote screen settings are a section of Settings >
-/// Devices (Q664), off by default; its other rows show only while Remote screen is on.
+/// Devices (Q664), off by default; its other rows show only while Remote screen is on, but the two scrolling rows are about viewing another computer and always show.
 pub(crate) fn remote_screen() -> Section {
     section(
         "remoteScreen",
@@ -114,6 +114,8 @@ pub(crate) fn remote_screen() -> Section {
             ]),
             row("remoteScreenLockOnEnd", "Lock this computer when sharing ends", "Locks the screen when the last viewer leaves."),
             row("remoteScreenApprovedDevices", "Always allowed devices", "The devices you answered Always allow. Remove one and it asks again next time."),
+            row("remoteScreenReverseMouseScroll", "Reverse mouse scrolling", "Flips the mouse wheel while you view another computer's screen from this one."),
+            row("remoteScreenReverseTrackpadScroll", "Reverse trackpad scrolling", "Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad."),
         ],
     )
 }

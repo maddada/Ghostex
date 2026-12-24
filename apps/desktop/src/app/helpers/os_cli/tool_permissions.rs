@@ -1,21 +1,17 @@
 //! The Accessibility and Screen Recording grants of the desktop-control tools (SpaceO and Fast
-//! Computer Use) for Settings > Computer Use: each grant's state, the Grant button's
-//! real system request from the tool's own identity, SpaceO's restart once a grant lands, and
-//! the quick permission-only refresh Settings polls while it is open.
+//! Computer Use) for Settings > macOS Permissions: each grant's state, SpaceO's real system
+//! request from its own identity, and each tool's restart once a grant lands.
 
 use std::{
     path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
 use crate::app::helpers::*;
 
 /// CDXC:ManagedTools 2026-10-14 DECISION:
-/// User: "We should always show the status of each permission after it's done." One row per permission with a live status that stays visible after the grant (Granted, Not granted, Needs restart); Grant makes the tool request its own permission (so it is listed in System Settings) and opens that Privacy pane; Settings re-checks from a fresh process, since a running process never sees a new grant, until the grant lands.
+/// User: "We should always show the status of each permission after it's done." Its live status stays visible after the grant (Allowed, Not allowed, Needs restart); Settings re-checks from a fresh process, since a running process never sees a new grant. Since 2026-12-24 (Q2566) that is one row per tool on Settings > macOS Permissions (CDXC:MacPermissions in packages/gx-protocol/src/mac_permissions.rs), and Computer Use keeps one line that opens it; before, each tool had two rows with a Grant button there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum GpuiToolPermissionState {
     Granted,
@@ -28,15 +24,6 @@ pub(crate) enum GpuiToolPermissionState {
 }
 
 impl GpuiToolPermissionState {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Granted => "granted",
-            Self::NotGranted => "notGranted",
-            Self::NeedsRestart => "needsRestart",
-            Self::Unknown => "unknown",
-        }
-    }
-
     pub(crate) fn from_granted(granted: Option<bool>) -> Self {
         match granted {
             Some(true) => Self::Granted,
@@ -117,7 +104,7 @@ pub(crate) fn gpui_spaceo_permission_report(path: &Path) -> GpuiSpaceoPermission
     }
 }
 
-/// The Grant button for SpaceO: `spaceo setup` as SpaceO's own identity asks macOS for every
+/// Allow for SpaceO: `spaceo setup` as SpaceO's own identity asks macOS for every
 /// missing grant (`CGRequestScreenCaptureAccess`, `AXIsProcessTrustedWithOptions` with the prompt),
 /// which adds `spaceo` to both Privacy lists. `--no-self-test` keeps it from starting a daemon.
 pub(crate) fn gpui_spaceo_request_permissions(path: &Path) -> Result<(), String> {
@@ -161,9 +148,7 @@ pub(crate) fn gpui_spaceo_restart_daemon(path: &Path) -> Option<Result<(), Strin
     Some(result)
 }
 
-static CUA_DRIVER_GRANT_RUNNING: AtomicBool = AtomicBool::new(false);
 static CUA_DRIVER_RESTARTING: AtomicBool = AtomicBool::new(false);
-static CUA_DRIVER_GRANT_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
 /// How long a restarted daemon gets to answer before the restart counts as failed.
 const CUA_DRIVER_RESTART_WAIT: Duration = Duration::from_secs(15);
@@ -283,37 +268,6 @@ pub(crate) fn gpui_cua_driver_resolve_permission_status(
     daemon
 }
 
-/// What a failed `cua-driver permissions grant` said, for the row. `None` when it only gave up
-/// waiting for the switch: Settings keeps watching macOS itself, so that is no failure.
-pub(crate) fn gpui_cua_driver_grant_failure(output: &str) -> Option<String> {
-    if output.contains("Timed out waiting on") {
-        return None;
-    }
-    let lines = || {
-        output
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-    };
-    let line = lines()
-        .find(|line| line.starts_with('\u{274c}') || line.starts_with("Didn't detect"))
-        .or_else(|| lines().last())?;
-    Some(
-        line.trim_start_matches(|character: char| !character.is_ascii_alphanumeric())
-            .to_string(),
-    )
-}
-
-/// True while a Grant click's `cua-driver permissions grant` is still running.
-pub(crate) fn gpui_cua_driver_grant_running() -> bool {
-    CUA_DRIVER_GRANT_RUNNING.load(Ordering::SeqCst)
-}
-
-/// True while Ghostex is restarting CuaDriver's daemon.
-pub(crate) fn gpui_cua_driver_restarting() -> bool {
-    CUA_DRIVER_RESTARTING.load(Ordering::SeqCst)
-}
-
 fn gpui_cua_driver_stop_daemon(path: &Path) -> Result<(), String> {
     let output = gpui_run_command_with_captured_output_timeout(
         path,
@@ -327,38 +281,6 @@ fn gpui_cua_driver_stop_daemon(path: &Path) -> Result<(), String> {
     } else {
         Err(text.trim().to_string())
     }
-}
-
-/// The Grant button for Fast Computer Use: `cua-driver permissions grant` opens
-/// CuaDriver.app through LaunchServices, so its requests and the System Settings entries are
-/// CuaDriver's (`com.trycua.driver`), never Ghostex's. It verifies through the daemon, so a daemon
-/// that is no longer the installed copy is stopped first and the grant starts a current one.
-/// `None` when a Grant is already running: it waits up to minutes, and every extra click would
-/// start another copy.
-pub(crate) fn gpui_cua_driver_request_permissions(path: &Path) -> Option<Result<(), String>> {
-    if CUA_DRIVER_GRANT_RUNNING.swap(true, Ordering::SeqCst) {
-        return None;
-    }
-    let result = (|| {
-        if gpui_cua_driver_permission_status(Some(path), true).daemon_stale {
-            gpui_cua_driver_stop_daemon(path)?;
-        }
-        let output = gpui_run_command_with_captured_output_timeout(
-            path,
-            &["permissions", "grant"],
-            Duration::from_secs(10 * 60),
-            64 * 1024,
-        )?;
-        match output.success {
-            true => Ok(()),
-            false => gpui_cua_driver_grant_failure(&output.combined_text()).map_or(Ok(()), Err),
-        }
-    })();
-    if let Ok(mut error) = CUA_DRIVER_GRANT_ERROR.lock() {
-        *error = result.as_ref().err().cloned();
-    }
-    CUA_DRIVER_GRANT_RUNNING.store(false, Ordering::SeqCst);
-    Some(result)
 }
 
 /// The `.app` a CuaDriver executable belongs to: restarting has to go through it for macOS to
@@ -409,61 +331,6 @@ pub(crate) fn gpui_cua_driver_restart_daemon(path: &Path) -> Option<Result<(), S
     })();
     CUA_DRIVER_RESTARTING.store(false, Ordering::SeqCst);
     Some(result)
-}
-
-/// The per-grant fields both the full status and the quick re-check publish. While the daemon is
-/// down for a restart a granted row still reads as restarting, so it can't flash Granted early.
-pub(crate) fn gpui_cua_driver_add_permission_fields(
-    payload: &mut serde_json::Value,
-    status: &GpuiCuaDriverPermissionStatus,
-) {
-    let restarting = gpui_cua_driver_restarting();
-    let shown = |state: GpuiToolPermissionState| {
-        if restarting && state == GpuiToolPermissionState::Granted {
-            GpuiToolPermissionState::NeedsRestart.as_str()
-        } else {
-            state.as_str()
-        }
-    };
-    payload["cuaDriverAccessibilityPermission"] = serde_json::json!(shown(status.accessibility));
-    payload["cuaDriverScreenRecordingPermission"] =
-        serde_json::json!(shown(status.screen_recording));
-    payload["cuaDriverDaemonStale"] = serde_json::json!(status.daemon_stale);
-    payload["cuaDriverRestarting"] = serde_json::json!(restarting);
-    payload["cuaDriverGrantRunning"] = serde_json::json!(gpui_cua_driver_grant_running());
-    payload["cuaDriverGrantError"] = serde_json::json!(
-        CUA_DRIVER_GRANT_ERROR
-            .lock()
-            .ok()
-            .and_then(|error| error.clone())
-    );
-}
-
-/// A `ghostexCliStatus` update with only the grant fields, cheap enough for Settings to ask for
-/// every few seconds while a grant is pending; the Settings store merges it (`partial`).
-pub(crate) fn gpui_tool_permission_status_message() -> serde_json::Value {
-    let mut payload = serde_json::json!({ "type": "ghostexCliStatus", "partial": true });
-    if let Some(path) = gpui_spaceo_executable_path() {
-        let report = gpui_spaceo_permission_report(&path);
-        payload["spaceoDaemonRunning"] = serde_json::json!(report.daemon_running);
-        payload["spaceoPermissionApp"] = serde_json::json!(report.permission_app);
-        payload["spaceoAccessibilityPermission"] = serde_json::json!(report.accessibility.as_str());
-        payload["spaceoScreenRecordingPermission"] =
-            serde_json::json!(report.screen_recording.as_str());
-        payload["spaceoRestarting"] = serde_json::json!(gpui_spaceo_restarting());
-    }
-    let cua_driver_path = gpui_cua_driver_executable_path();
-    if cua_driver_path.is_some() {
-        let cua_app_installed = gpui_is_dir(Path::new("/Applications/CuaDriver.app"));
-        let cua = gpui_cua_driver_permission_status(cua_driver_path.as_deref(), cua_app_installed);
-        payload["cuaDriverAccessibilityPermissionGranted"] =
-            serde_json::json!(cua.accessibility_granted);
-        payload["cuaDriverScreenRecordingPermissionGranted"] =
-            serde_json::json!(cua.screen_recording_granted);
-        payload["cuaDriverPermissionDetail"] = serde_json::json!(cua.detail);
-        gpui_cua_driver_add_permission_fields(&mut payload, &cua);
-    }
-    payload
 }
 
 /// How many sessions are running in SpaceO right now (`session list --operator`, read-only);
@@ -559,29 +426,6 @@ mod cua_driver_grant_tests {
             Some(&installed),
             &installed
         ));
-    }
-
-    #[test]
-    fn waiting_for_the_switch_is_no_failure_and_real_errors_lose_their_emoji() {
-        assert_eq!(
-            gpui_cua_driver_grant_failure(
-                "checking\n\n\u{26a0}\u{fe0f}  Timed out waiting on: Screen Recording.\nApprove it"
-            ),
-            None
-        );
-        assert_eq!(
-            gpui_cua_driver_grant_failure(
-                "Accessibility and Screen Recording are granted.\n\u{274c} Cua Driver still cannot use direct ScreenCaptureKit capture.\nIn System Settings"
-            )
-            .as_deref(),
-            Some("Cua Driver still cannot use direct ScreenCaptureKit capture.")
-        );
-        assert_eq!(
-            gpui_cua_driver_grant_failure("\nDidn't detect the Cua Driver daemon: timeout\nIf you")
-                .as_deref(),
-            Some("Didn't detect the Cua Driver daemon: timeout")
-        );
-        assert_eq!(gpui_cua_driver_grant_failure("  \n"), None);
     }
 
     #[test]

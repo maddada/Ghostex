@@ -436,7 +436,7 @@ impl GpuiOnboardingWindow {
                         "onboarding-how-agents-ask-info",
                         "onboarding-how-agents-ask",
                         format!(
-                            "{} Pairing and Collab approvals always ask. You can change this in Settings > Permissions.",
+                            "{} Pairing and Collab approvals always ask. You can change this in Settings > Agent Permissions.",
                             picked.description()
                         ),
                     )),
