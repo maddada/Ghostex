@@ -18,7 +18,7 @@ pub(crate) struct Computer {
     /// `local`, or the remote machine's id.
     pub(crate) id: String,
     pub(crate) name: String,
-    pub(crate) icon: &'static str,
+    pub(crate) icon: crate::app::window::native_modal_kit::ComputerGlyph,
     pub(crate) target: Option<crate::GpuiRemoteGxserverRequestTarget>,
 }
 

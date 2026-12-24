@@ -770,9 +770,9 @@ impl Project {
     }
 }
 
-const APPLE: &str = "titlebar/brand-apple.svg";
-const WINDOWS: &str = "titlebar/brand-windows.svg";
-const LINUX: &str = "titlebar/brand-linux.svg";
+const APPLE: &str = "titlebar/computers/brand-apple.svg";
+const WINDOWS: &str = "titlebar/computers/brand-windows.svg";
+const LINUX: &str = "titlebar/computers/brand-linux.svg";
 
 #[derive(Clone, Copy)]
 enum Tile {
@@ -806,7 +806,8 @@ fn computer_icon(
     let content = v_flex()
         .items_center()
         .gap(z(1.5))
-        .child(icon(path, 12.0, ink.dim))
+        // As large as the sidebar draws it, in a 12px line (`ComputerGlyph`).
+        .child(div().my(z(-3.6)).child(icon(path, 19.2, ink.dim)))
         .child(
             div()
                 .size(z(3.0))

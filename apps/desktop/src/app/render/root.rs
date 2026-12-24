@@ -304,17 +304,13 @@ impl Render for GhostexGpuiApp {
         #[cfg(target_os = "macos")]
         self.refresh_window_lights_span();
         let sidebar_frame = self.panel_motion.sidebar.frame();
+        self.note_sidebar_leaves_column(cx);
+        let sidebar_in_column =
+            self.sidebar_closes_to_column() && (sidebar_frame.animating || !sidebar_chrome_visible);
         let rail = self.render_sidebar_rail(window, cx);
-        let card_left_gutter =
-            self.work_area_frame_left_gutter(sidebar_frame.animating || sidebar_chrome_visible);
-        // The card steps around the macOS lights while it starts at the rail's edge, and while the
-        // sidebar slides open, narrowing as the card moves right (`work_area_card_notch`); not while
-        // the sidebar slides closed.
-        let card_notch = if card_left_gutter == 0.0 || !self.sidebar_layout_collapsed() {
-            self.work_area_card_notch()
-        } else {
-            None
-        };
+        let card_left_gutter = self.work_area_gutter_now();
+        // The card steps around the macOS lights while its edge is left of theirs.
+        let card_notch = self.work_area_card_notch();
         // Read before the header and the floating sidebar lay out from `window_controls_shown`.
         self.main_window_fullscreen = window.is_fullscreen();
         #[cfg(target_os = "macos")]
@@ -675,7 +671,10 @@ impl Render for GhostexGpuiApp {
                     // The rail, left of the sidebar; it stays when the sidebar hides
                     // (app/sidebar_rail/).
                     .child(rail)
-                    .when(sidebar_frame.animating, |this| {
+                    .when(sidebar_in_column, |this| {
+                        this.child(self.render_sidebar_with_column(sidebar_frame, window, cx))
+                    })
+                    .when(sidebar_frame.animating && !sidebar_in_column, |this| {
                         this.child(crate::app::panel_motion::clip_panel_horizontally(
                             sidebar_frame,
                             false,
@@ -694,6 +693,16 @@ impl Render for GhostexGpuiApp {
                                 .child(self.render_sidebar_resize_divider(cx))
                                 .into_any_element(),
                         ))
+                        // The glass ring starts at the moving edge: the divider in the clip is
+                        // where it comes to rest.
+                        .child(
+                            div()
+                                .relative()
+                                .flex_none()
+                                .w_0()
+                                .h_full()
+                                .child(crate::app::element::work_area_frame_sidebar_edge_marker()),
+                        )
                     })
                     .when(sidebar_chrome_visible && !sidebar_frame.animating, |this| {
                         this.child(
@@ -738,11 +747,9 @@ impl Render for GhostexGpuiApp {
                         // Islands has no card and no header (app/islands/): the strip has the
                         // whole of the card's place, and starts past the macOS lights.
                         if self.islands_on() {
-                            let left =
-                                card_left_gutter + card_notch.map_or(0.0, |notch| notch.width);
                             let beside_rail =
                                 (card_left_gutter == 0.0).then(|| self.sidebar_rail_width());
-                            let islands = self.render_islands(left, window, cx);
+                            let islands = self.render_islands(card_left_gutter, window, cx);
                             return row
                                 .child(crate::app::element::work_area_frame_glass_ground(
                                     beside_rail,
