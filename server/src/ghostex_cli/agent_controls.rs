@@ -263,7 +263,8 @@ pub(super) fn spaces(args: &[String]) -> CliResult<()> {
             for id in order.iter().filter_map(Value::as_str) {
                 let space = &document["spaces"][id];
                 let count = space["memberProjectIds"].as_array().map_or(0, Vec::len);
-                println!("{} ({count} projects)", text(space, "name"));
+                let projects = if count == 1 { "project" } else { "projects" };
+                println!("{} ({count} {projects})", text(space, "name"));
             }
             return Ok(());
         }

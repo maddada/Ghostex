@@ -84,6 +84,8 @@ struct SessionQueueGate {
     /// First moment this session looked stopped without looking busy since.
     /// `None` means the window has not started (or was just reset).
     stopped_since: Option<DateTime<Utc>>,
+    /// When the last row went out: the next row's window never starts before it.
+    delivered_at: Option<DateTime<Utc>>,
     transcript: SessionChatTranscriptGate,
     /// The head row held for a missing input box, since when, and whether that was logged.
     input_box_hold: Option<InputBoxHold>,
@@ -1211,6 +1213,7 @@ impl SessionChatQueueRuntime {
 
     /// The window starts when the agent's own activity record last changed to stopped
     /// (`idle_since`) when there is one, else on this first tick to see it stopped.
+    /// CDXC:SessionChat 2026-12-24 WHY: the agent's record says stopped for a few milliseconds after it took a row, and that old stamp let the next row straight into the turn the first one had just started: in a new chat, the first of two messages queued with Tab left the queue at once in 7 of 10 tries.
     fn stability_window_elapsed(
         &self,
         key: &str,
@@ -1221,9 +1224,13 @@ impl SessionChatQueueRuntime {
             return false;
         };
         let gate = gates.entry(key.to_string()).or_default();
-        let since = *gate
-            .stopped_since
-            .get_or_insert_with(|| idle_since.filter(|since| *since <= now).unwrap_or(now));
+        let delivered_at = gate.delivered_at;
+        let since = *gate.stopped_since.get_or_insert_with(|| {
+            idle_since
+                .filter(|since| *since <= now)
+                .unwrap_or(now)
+                .max(delivered_at.unwrap_or_default())
+        });
         now.signed_duration_since(since).num_milliseconds() >= SESSION_CHAT_QUEUE_STABILITY_MS
     }
 

@@ -36,6 +36,7 @@ pub(crate) fn rebuild_launch(
     let saved_flag = |key: &str| session.pointer(&format!("/runtimeSettings/{key}")).cloned();
     let marked = |key: &str| saved_flag(key).and_then(|v| v.as_bool()) == Some(true);
     let params = json!({
+        crate::flow_lanes::REBUILDS_PARAM: session["sessionId"],
         "agentId": session["agentId"],
         "draft": is_draft,
         "requireLaunchCommand": true,

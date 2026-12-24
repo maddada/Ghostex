@@ -1,9 +1,8 @@
 use crate::*;
 
 impl GhostexGpuiApp {
-    pub(crate) fn saved_view_pane_state(&self, mode: TitlebarMode) -> GpuiViewPaneState {
-        self.view_pane_layouts
-            .get(GpuiViewPaneLayoutKind::for_mode(mode))
+    fn view_pane_layout_kind(&self) -> GpuiViewPaneLayoutKind {
+        self.islands.view_pane_layout_kind(self.active_mode)
     }
 
     /// The layouts with the active view's live pane values folded in. The live
@@ -11,7 +10,7 @@ impl GhostexGpuiApp {
     /// view or project switch read them through here.
     pub(crate) fn view_pane_layouts_with_live_values(&self) -> GpuiViewPaneLayouts {
         let mut layouts = self.view_pane_layouts.clone();
-        let kind = GpuiViewPaneLayoutKind::for_mode(self.active_mode);
+        let kind = self.view_pane_layout_kind();
         match self.sidebar_visibility_memory {
             GpuiSidebarVisibilityMemory::Shared => {
                 layouts.shared_sidebar_collapsed = self.sidebar_collapsed;
@@ -65,7 +64,7 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn apply_view_pane_state(&mut self, cx: &mut gpui::Context<Self>) {
-        let panes = self.saved_view_pane_state(self.active_mode);
+        let panes = self.view_pane_layouts.get(self.view_pane_layout_kind());
         let was_docked = !self.sidebar_collapsed;
         self.sidebar_collapsed = match self.sidebar_visibility_memory {
             GpuiSidebarVisibilityMemory::Shared => self.view_pane_layouts.shared_sidebar_collapsed,

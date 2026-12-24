@@ -33,7 +33,9 @@ impl GhostexGpuiApp {
     /// `project_id`, remembers that tab as the agent's page: the tab the open put in front of the
     /// project, live or parked.
     pub(crate) fn note_agent_browser_page(&mut self, agent_session: String, project_id: &str) {
-        let tab_id = if self.browser_tabs_project_id.as_deref() == Some(project_id) {
+        let tab_id = if self.islands_on() {
+            self.island_page_in_front(project_id)
+        } else if self.browser_tabs_project_id.as_deref() == Some(project_id) {
             self.browser_tabs
                 .active_tab_id_for_pane(self.browser_tabs.focused_pane)
         } else {
@@ -68,7 +70,11 @@ impl GhostexGpuiApp {
     /// The pages of `project_id`'s Browser, live or parked.
     fn project_browser_pages(&self, project_id: &str, cx: &gpui::App) -> Vec<AgentBrowserPage> {
         let (tabs, surfaces) = self.project_browser_tabs(project_id);
-        let front = tabs.and_then(|tabs| tabs.active_tab_id_for_pane(tabs.focused_pane));
+        let front = if self.islands_on() {
+            self.island_page_in_front(project_id)
+        } else {
+            tabs.and_then(|tabs| tabs.active_tab_id_for_pane(tabs.focused_pane))
+        };
         tabs.map(|tabs| {
             tabs.tabs
                 .iter()
@@ -76,6 +82,7 @@ impl GhostexGpuiApp {
                     tab_id: tab.id,
                     target_id: surfaces
                         .and_then(|surfaces| surfaces.get(&tab.id))
+                        .or_else(|| self.island_surface_of_tab(project_id, tab.id))
                         .and_then(|surface| {
                             surface.read(cx).devtools_target_id().map(str::to_string)
                         }),

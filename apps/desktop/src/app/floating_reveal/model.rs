@@ -267,7 +267,7 @@ impl GhostexGpuiApp {
     pub(crate) fn floating_reveal_available(&self) -> FloatingRevealContent {
         FloatingRevealContent {
             sidebar: self.sidebar_collapsed || self.sidebar_hidden_for_narrow_window,
-            agents_column: self.view_panel_maximized(),
+            agents_column: self.view_panel_maximized() && !self.islands_on(),
         }
     }
 

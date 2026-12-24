@@ -131,7 +131,9 @@ pub use project_tooltip::{
     ProjectTooltip, ProjectTooltipPart, ProjectTooltipRow, ProjectTooltipTone,
 };
 pub use projects::project_sidebar_icon_data_url;
-pub use reveal::{reveal_plan, space_for_focused_row, FocusedRowSpace, SidebarRevealPlan};
+pub use reveal::{
+    reveal_plan, sidebar_mode_of_row, space_for_focused_row, FocusedRowSpace, SidebarRevealPlan,
+};
 pub use session_slot::{rendered_session_ids, session_slot_plan, SessionSlotPlan};
 pub use slot_hotkey::{project_slot_plan, ProjectSlotPlan};
 pub use space_landing::space_landing_project_ids;

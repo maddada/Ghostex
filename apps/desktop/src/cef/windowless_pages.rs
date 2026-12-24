@@ -3,13 +3,16 @@
 //! window, as before; on, every page (the Browser view and its side panel, work area pages, Files,
 //! extension pages and modals, sidebar and Live pages, docked DevTools) renders windowless and
 //! GPUI draws its frames in paint order (`shell/offscreen/`, `app/element/page_frame.rs`). Chat
-//! extension slots are windowless either way.
+//! extension slots and the pages of Ghostex Flow's islands are windowless either way.
 //!
 //! CDXC:CefRuntime 2026-12-10 DECISION:
 //! User, on the "Windowless browser: what works today" page: "add a toggle that i can enable somewhere in the app in experimental place called "windowless web views" / I wanna test this for a while before I enable it for everyone". Off by default until they have tested it, and off keeps today's windowed pages exactly. The choice is fixed once per run: CEF's GPU frame switches and every page's kind are set before the first page is made, so turning it on or off takes effect after a restart (the setting's subtitle says so). Its place in Experimental was superseded on 2026-12-17 (Q1785): the switch is now Settings > Browser > Pages > Draw web pages in the window (CDXC:CefRuntime 2026-12-17 in packages/settings-catalog/src/help/mod.rs).
 //!
 //! CDXC:CefRuntime 2026-12-17 DECISION:
 //! User, on the "Windowless web views on by default?" page, kept it off by default for now (Q1772 "Not yet") and picked every way back to windowed pages (Q1773): a Settings row with a Restart now button, a "Page looks wrong?" row in the Browser's ⋯ menu, an automatic switch-back, and an off switch that works while the app is closed. The switch-back starts with windowed pages (1) on a computer without graphics acceleration, where a Windowless page drew 3 frames a second on 14 CPU cores on Arch (nothing saved; the Settings row says why), (2) after two starts in a row with Windowless on that ended without a clean quit inside their first two minutes (release installs only, as the go-back crash count), and (3) after no Windowless page drew a single frame within 20 seconds of the first one showing; (2) and (3) save the setting off and say so on a "Web pages switched back" card with Try again. `ghostex settings set windowlessWebViews` with the app closed leaves its choice in `pending_choice_file`, saved here before the choice is read; `GHOSTEX_WINDOWLESS_WEB_VIEWS=0` starts one run windowed, and `=1` keeps Windowless on without graphics acceleration (testing).
+//!
+//! CDXC:CefRuntime 2026-12-23 DECISION:
+//! User, asked whether web pages in Ghostex Flow may be drawn inside the window whatever this setting says: "yes. i think we call this "windowless"??". So an island's page is always windowless, chosen page by page (`CefBrowser::new`, app/islands/pages.rs), and today's window keeps following the setting, which stays off by default as they decided on 2026-12-17. The ways back (1) to (3) above are for that setting; in Flow a page that never draws says so in its island with a button that opens it in Classic (app/islands/page_notice.rs), and after two unfinished starts that showed one its windows open in Classic (start_guard.rs).
 //! SEE-ALSO: packages/settings-catalog/src/help/mod.rs (the row's place, CDXC:CefRuntime 2026-12-17 there), main.rs (where it starts), cef/shell/offscreen/mod.rs (CDXC:CefRuntime 2026-12-09, what the windowless path is), app/element/cef_surface.rs (the blank page watchdog), app/windowless_switch_back.rs (the cards), app/window/settings_modal/tabs/general/browser.rs (Restart Now), server/src/ghostex_cli/settings.rs (the closed-app switch).
 
 use std::path::PathBuf;
@@ -19,20 +22,16 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
+use super::start_guard::EVERY_PAGE;
+
 /// The setting's key in the shared settings.
 pub(crate) const WINDOWLESS_WEB_VIEWS_KEY: &str = "windowlessWebViews";
 /// Starts one run with windowed pages whatever the setting says (`0`, `off`, `false`, `no`), or
 /// keeps Windowless on without graphics acceleration (`1`, `on`, `true`, `yes`; for testing in a
 /// virtual display or a virtual machine).
 const START_OVERRIDE_ENV: &str = "GHOSTEX_WINDOWLESS_WEB_VIEWS";
-/// Starts with Windowless on that ended without a clean quit inside their first minutes, in a row,
-/// before the next start switches back.
-const UNFINISHED_STARTS_BEFORE_SWITCH_BACK: u32 = 2;
-/// How long a run with Windowless on must last before it no longer counts as an unfinished start.
-const HEALTHY_AFTER: Duration = Duration::from_secs(120);
 /// How long after the first Windowless page shows some page must have drawn a frame.
 const FIRST_FRAME_DEADLINE: Duration = Duration::from_secs(20);
-const START_GUARD_FILE: &str = "windowless-web-views-starts.json";
 const SWITCHED_BACK_FILE: &str = "windowless-web-views-switched-back.json";
 
 /// Why this run draws pages windowed although the setting asked for Windowless.
@@ -60,17 +59,17 @@ static SOFTWARE_GRAPHICS: AtomicBool = AtomicBool::new(false);
 static ANY_FRAME: AtomicBool = AtomicBool::new(false);
 static BLANK_WATCHDOG_ARMED: AtomicBool = AtomicBool::new(false);
 
-fn state_dir() -> PathBuf {
+pub(super) fn state_dir() -> PathBuf {
     crate::shared_settings::ghostex_storage_paths()
         .state_dir
         .clone()
 }
 
-fn read_json(path: &std::path::Path) -> Option<Value> {
+pub(super) fn read_json(path: &std::path::Path) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-fn write_json(path: &std::path::Path, value: &Value) {
+pub(super) fn write_json(path: &std::path::Path, value: &Value) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -140,48 +139,6 @@ fn start_overridden_off() -> bool {
     start_override() == Some(false)
 }
 
-fn start_guard_path() -> PathBuf {
-    state_dir().join(START_GUARD_FILE)
-}
-
-/// Counts this start with Windowless on and says whether the starts before it ended unfinished
-/// often enough to switch back now. A start that lasts `HEALTHY_AFTER` or quits cleanly clears the
-/// count (`note_finished_start`). Only a release install counts, as the go-back crash count does
-/// (go_back/mod.rs): `cargo xtask start` ends a development build with SIGTERM, which is no clean
-/// quit, and two quick rebuilds would switch Windowless off.
-fn count_start_and_check_unfinished() -> bool {
-    if !crate::go_back::release_install() {
-        return false;
-    }
-    let path = start_guard_path();
-    let state = read_json(&path).unwrap_or(Value::Null);
-    let mut unfinished = state["unfinished"].as_u64().unwrap_or(0) as u32;
-    if state["running"].as_bool() == Some(true) {
-        unfinished = unfinished.saturating_add(1);
-    }
-    if unfinished >= UNFINISHED_STARTS_BEFORE_SWITCH_BACK {
-        let _ = std::fs::remove_file(&path);
-        return true;
-    }
-    write_json(&path, &json!({ "running": true, "unfinished": unfinished }));
-    std::thread::Builder::new()
-        .name("windowless-start-guard".into())
-        .spawn(|| {
-            std::thread::sleep(HEALTHY_AFTER);
-            note_finished_start();
-        })
-        .ok();
-    false
-}
-
-/// This run with Windowless on lasted long enough or quit cleanly: the next start counts afresh.
-pub(crate) fn note_finished_start() {
-    let path = start_guard_path();
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
 /// Whether a start switched Windowless back after unfinished starts and its card has not shown
 /// yet; true once (the "Web pages switched back" card).
 pub(crate) fn take_switched_back() -> bool {
@@ -212,7 +169,7 @@ pub(crate) fn start_windowless_pages(saved_setting: bool) {
             requested: false,
             reason: Some(WindowedReason::StartOverride),
         }
-    } else if count_start_and_check_unfinished() {
+    } else if EVERY_PAGE.gave_up() {
         let _ = save_setting_at_start(false);
         write_json(
             &state_dir().join(SWITCHED_BACK_FILE),
@@ -227,6 +184,7 @@ pub(crate) fn start_windowless_pages(saved_setting: bool) {
             reason: Some(WindowedReason::UnfinishedStarts),
         }
     } else {
+        EVERY_PAGE.begin();
         StartChoice {
             saved,
             requested: true,
@@ -257,7 +215,7 @@ pub(crate) fn windowless_pages() -> bool {
         if requested && start_override() != Some(true) && gpui_draws_in_software() {
             SOFTWARE_GRAPHICS.store(true, Ordering::Release);
             // Pages are windowed here every run: this start says nothing about Windowless.
-            note_finished_start();
+            EVERY_PAGE.finish();
             eprintln!(
                 "Ghostex: web pages are windowed: this computer draws without graphics acceleration"
             );

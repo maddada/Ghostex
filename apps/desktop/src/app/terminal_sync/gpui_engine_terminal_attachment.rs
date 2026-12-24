@@ -100,7 +100,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let Some((origin_view_id, lease)) = (match target.engine_target() {
-            GpuiEngineTerminalEventTarget::Agents(id) => self.agents_gpui_engine_terminals.get(&id),
+            GpuiEngineTerminalEventTarget::Agents(id) => self.agents_terminal_record(id),
             GpuiEngineTerminalEventTarget::Command(id) => {
                 self.command_gpui_engine_terminals.get(&id)
             }
@@ -236,7 +236,7 @@ impl GhostexGpuiApp {
             return;
         };
         let Some((origin_view_id, lease)) = (match target.engine_target() {
-            GpuiEngineTerminalEventTarget::Agents(id) => self.agents_gpui_engine_terminals.get(&id),
+            GpuiEngineTerminalEventTarget::Agents(id) => self.agents_terminal_record(id),
             GpuiEngineTerminalEventTarget::Command(id) => {
                 self.command_gpui_engine_terminals.get(&id)
             }
@@ -337,8 +337,7 @@ impl GhostexGpuiApp {
     ) -> bool {
         match target {
             GpuiEngineTerminalEventTarget::Agents(session_id) => self
-                .agents_gpui_engine_terminals
-                .get(&session_id)
+                .agents_terminal_record(session_id)
                 .is_some_and(|record| record.runtime_session_id == runtime_session_id),
             GpuiEngineTerminalEventTarget::Command(session_id) => self
                 .command_gpui_engine_terminals
@@ -359,7 +358,7 @@ impl GhostexGpuiApp {
         }
         let record = match target {
             GpuiEngineTerminalEventTarget::Agents(session_id) => {
-                self.agents_gpui_engine_terminals.get(&session_id)
+                self.agents_terminal_record(session_id)
             }
             GpuiEngineTerminalEventTarget::Command(session_id) => {
                 self.command_gpui_engine_terminals.get(&session_id)
@@ -617,8 +616,7 @@ impl GhostexGpuiApp {
         }
         let view = match target {
             GpuiEngineTerminalEventTarget::Agents(session_id) => self
-                .agents_gpui_engine_terminals
-                .get(&session_id)
+                .agents_terminal_record(session_id)
                 .map(|record| record.view.clone()),
             GpuiEngineTerminalEventTarget::Command(session_id) => self
                 .command_gpui_engine_terminals
@@ -709,13 +707,15 @@ impl GhostexGpuiApp {
             &mut self.command_terminal_runtime_osc_states,
             cx,
         );
+        let (records, osc_states) = self.islands.terminals_and_osc_states();
+        changed |= mirror_totals(records, osc_states, cx);
         if changed {
             cx.notify();
         }
     }
 
     /// The GPUI-engine record backing a runtime session id, if any
-    /// (Agents and command maps share the runtime-id namespace).
+    /// (Agents, island and command maps share the runtime-id namespace).
     pub(crate) fn gpui_engine_record_for_runtime_session_id(
         &self,
         runtime_session_id: AgentsTerminalRuntimeSessionId,
@@ -723,6 +723,7 @@ impl GhostexGpuiApp {
         self.agents_gpui_engine_terminals
             .values()
             .chain(self.command_gpui_engine_terminals.values())
+            .chain(self.island_terminal_records())
             .find(|record| record.runtime_session_id == runtime_session_id)
     }
 }

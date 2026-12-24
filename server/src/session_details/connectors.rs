@@ -118,6 +118,7 @@ fn read_workspace_group(state: &AppState, project_id: &str, session_id: &str) ->
             }
         }
     }
+    crate::connectors::keep_listed_apps(&state.paths, project_id, session_id, &mut rows);
     Some(json!({
         "workspaceId": workspace,
         "name": entry["name"],

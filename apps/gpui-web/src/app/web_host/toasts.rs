@@ -258,6 +258,8 @@ impl GhostexGpuiApp {
         }
         let state = &mut self.web_host.toasts;
         GpuiAppToastWindow::sync_view(&mut state.view, state.toasts.clone(), cx);
+        // The page itself draws the stack (`render_web_toasts`), so a new one needs it drawn again.
+        cx.notify();
     }
 
     /// The page's toasts above the controls of the chat they came from or the open chat, or at

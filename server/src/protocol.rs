@@ -578,6 +578,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         */
         | "/api/readSidebarSpaces"
         | "/api/updateSidebarSpaces"
+        // Ghostex Flow's lanes: the same kind of document, refused while Flow is off.
+        | "/api/readFlowLanes"
+        | "/api/updateFlowLanes"
         /*
         CDXC:Sessions 2026-09-11 WHY:
         The custom tag catalog belongs to the daemon whose sessions carry the
@@ -1549,6 +1552,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         crate::feedback::FEEDBACK_AGENT_OPTIONS_ENDPOINT => full_local(path),
         // CDXC:Chief 2026-11-08 WHY: another computer's Chief finds this computer's Chief through `status` (`ghostex chief send --computer`), and the desktop reaches a connected computer's Chief through its tunnel. Creating or moving Chief stays with this computer's own app, phone and terminal: the handler refuses peers and sessions (chief/endpoint.rs `may_change_chief`).
         crate::chief::CHIEF_ENDPOINT => remote_allowed(path),
+        // CDXC:Islands 2026-12-23 WHY: Ghostex Flow asks the gxserver it runs on, which knows every connected computer's chats; a connected computer has a Flow of its own and gets the lanes through sync.
+        crate::flow_agent::FLOW_AGENT_ENDPOINT => full_local(path),
         // CDXC:GBots 2026-11-09 WHY: a GBot's chat on a connected computer reads its brief and keeps its memory on the GBot's home computer; that computer's gxserver sends the call (never its relay, relay.rs), and the handler answers only a peer, for a session it started there as that GBot's chat (gbots/computer/home.rs).
         crate::gbots::GBOTS_REMOTE_ENDPOINT => remote_allowed(path),
         /*

@@ -81,10 +81,23 @@ impl Controls {
     }
 
     /// The call is one the user has to approve, and nothing changed yet.
-    async fn asks(&self, params: Value) {
+    async fn asks(&self, params: Value) -> String {
         let (status, body) = self.answer(&self.agent, params.clone()).await;
         assert_ne!(status, StatusCode::OK, "{params}: {body}");
         assert_eq!(body["error"], "approvalRequired", "{params}: {body}");
+        body["approvalId"].as_str().expect("approvalId").to_string()
+    }
+
+    /// The user approves, and the agent's command repeats itself as the CLI does.
+    async fn approved(&self, mut params: Value) -> Value {
+        let id = self.asks(params.clone()).await;
+        self.state
+            .security
+            .approvals
+            .approve_plain(&id, &Principal::LocalAgent, crate::security::now_ms())
+            .expect("approve");
+        params[ghostex_gx_protocol::approval::APPROVAL_ID_PARAM] = json!(id);
+        self.ok(&self.agent, params).await
     }
 
     async fn changes(&self) -> Vec<Value> {
@@ -148,6 +161,11 @@ async fn a_feature_goes_off_at_once_and_on_only_with_the_users_approve() {
     );
     let (status, _) = controls.answer(&user, undo).await;
     assert_ne!(status, StatusCode::OK, "it is undone only once");
+
+    controls.ok(&agent, feature(name, false)).await;
+    controls.approved(feature(name, true)).await;
+    assert!(controls.feature_on(name).await);
+    assert_eq!(controls.changes().await[0]["who"], "Tidy up");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -157,6 +175,10 @@ async fn which_model_threads_use_asks_first() {
         .asks(json!({"op": "change", "control": "lowUsage", "choice": "ask"}))
         .await;
     assert!(controls.changes().await.is_empty());
+    controls
+        .approved(json!({"op": "change", "control": "lowUsage", "choice": "ask"}))
+        .await;
+    assert_eq!(controls.changes().await.len(), 1);
     // The older routes to the same setup are no way around the card.
     for (path, params) in [
         ("setCoordinatorSettings", json!({"lowUsage": "ask"})),

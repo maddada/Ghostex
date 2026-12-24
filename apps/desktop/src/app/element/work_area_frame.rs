@@ -604,6 +604,42 @@ pub(crate) fn work_area_frame_glass_gutter(
     .size_full()
 }
 
+/// The sidebar's tint under a work area with no card, where the islands lie on it as the card lies
+/// on its gutter: the strip above the sidebar, then everything right of it. `beside_rail` is the
+/// rail's width while nothing is between the two.
+#[cfg(not(ghostex_web))]
+pub(crate) fn work_area_frame_glass_ground(beside_rail: Option<f32>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _cx| {
+            if !window_glass_active() {
+                return;
+            }
+            let win_key = window_key(window);
+            let divider =
+                SIDEBAR_DIVIDER_BOUNDS.with(|dividers| dividers.borrow_mut().remove(&win_key));
+            let (left, top) = match (beside_rail, divider) {
+                (None, Some(divider)) => (divider.left(), divider.top()),
+                (rail, _) => (
+                    bounds.left() + px(rail.unwrap_or_default()),
+                    bounds.top() + px(WORK_AREA_FRAME_MARGIN),
+                ),
+            };
+            let tint = sidebar_glass_tint();
+            for (from, to) in [
+                (bounds.origin, point(bounds.right(), top)),
+                (point(left, top), point(bounds.right(), bounds.bottom())),
+            ] {
+                window.paint_quad(gpui::fill(Bounds::from_corners(from, to), tint));
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 /// A zero-paint child of the docked sidebar's divider that records the divider's laid-out bounds
 /// for the glass gutter this frame (see `work_area_frame_glass_gutter`). The divider comes before
 /// the gutter in the body row, so its prepaint runs before the gutter paints.

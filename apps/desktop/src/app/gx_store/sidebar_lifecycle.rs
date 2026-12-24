@@ -457,7 +457,7 @@ impl GhostexGpuiApp {
             }
         }
         if let Some(session) = focus_target {
-            self.gx_store_focus_local_workspace_session(&session, cx);
+            self.gx_store_focus_replacement_session(&session, cx);
         }
     }
 
@@ -515,7 +515,11 @@ impl GhostexGpuiApp {
             self.gx_store_update_sidebar_list(cx);
         }
         if let Some((session, options)) = focus_target {
-            self.gx_store_select_local_workspace_session(&session, None, options, cx);
+            if session == request.session {
+                self.gx_store_select_local_workspace_session(&session, None, options, cx);
+            } else {
+                self.gx_store_focus_replacement_session(&session, cx);
+            }
         }
         self.gx_store.diagnostics.sidebar_lifecycle_ran(
             request,
@@ -526,15 +530,29 @@ impl GhostexGpuiApp {
         answer
     }
 
-    /// `focusLocalWorkspaceSession` with no options, which is what most of these paths send: the
-    /// ordinary selection, never a remount and never a wake intent, because whatever wake was
-    /// needed has already happened.
-    fn gx_store_focus_local_workspace_session(
+    /// Whether the session picked to follow a closed or sleeping one, or a closed project, is
+    /// selected.
+    ///
+    /// CDXC:Islands 2026-12-23 WHY:
+    /// Not in Ghostex Flow. The strip goes to its own next island when one closes and stays where it is when one sleeps; selecting the sidebar's neighbour opened a chat nobody asked for.
+    pub(super) fn gx_store_close_goes_on_elsewhere(&self) -> bool {
+        #[cfg(not(ghostex_web))]
+        return !self.islands_on();
+        #[cfg(ghostex_web)]
+        true
+    }
+
+    /// Hands the focus of a session that closed or went to sleep to the one picked to follow it:
+    /// the ordinary selection, never a remount and never a wake intent.
+    pub(super) fn gx_store_focus_replacement_session(
         &mut self,
         session: &SessionKey,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.gx_store_select_local_workspace_session(session, None, FocusOptions::default(), cx);
+        if self.gx_store_close_goes_on_elsewhere() {
+            let options = FocusOptions::default();
+            self.gx_store_select_local_workspace_session(session, None, options, cx);
+        }
     }
 
     /// The same selection with a placement target, which is what a fork sends: the new pane is
@@ -550,6 +568,10 @@ impl GhostexGpuiApp {
         placement_target: Option<&SessionKey>,
         cx: &mut gpui::Context<Self>,
     ) {
+        #[cfg(not(ghostex_web))]
+        if let Some(source) = placement_target {
+            self.gx_store_flow_chat_forked(source, session);
+        }
         self.swap_agents_workspace_to_project_id(Some(session.project_id.clone()), cx);
         // The store's focus takes the fork (held until its row arrives), so no publish before the
         // attach returns pulls the workspace back to the source's project (focus_publish.rs).
