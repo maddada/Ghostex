@@ -93,6 +93,9 @@ pub(super) struct ActivityState {
     /// focused Ghostex window (GitHub #1312). Kept only while `activity == "attention"`; cleared
     /// automatically when leaving attention or on a fresh attention entry.
     pub(super) quiet_while_viewing: Option<bool>,
+    /// The agent said it waits for the user's permission or answer (user_wait.rs). Unlike the
+    /// attention it came with, looking at the session does not clear it.
+    pub(super) waits_on_user: Option<bool>,
 }
 
 impl ActivityState {
@@ -224,6 +227,13 @@ pub fn compute_activity_update(
             program_status_activity: program_status_activity.clone(),
             reuse_attention_event_id: read_text(params, "reuseAttentionEventId"),
         });
+        next.waits_on_user = next_waits_on_user(
+            &previous,
+            &next,
+            params,
+            event.as_deref(),
+            event_name.as_deref(),
+        );
         if next.activity == "working" && turn_end_keeps_working(params) {
             next.background_only_since = previous
                 .background_only_since
@@ -417,6 +427,7 @@ pub fn settle_entered_turn_end_as_seen(update: &mut ActivityUpdate) {
     state.is_acknowledged = Some(true);
     state.working_started_at = None;
     state.quiet_while_viewing = None;
+    state.waits_on_user = None;
     update.activity = state.to_value();
     update.entered_attention = false;
 }
@@ -574,6 +585,9 @@ impl ActivityState {
         if self.activity == "attention" && self.quiet_while_viewing == Some(true) {
             output.insert("quietWhileViewing".to_string(), Value::Bool(true));
         }
+        if self.waits_on_user == Some(true) {
+            output.insert("waitsOnUser".to_string(), Value::Bool(true));
+        }
         Value::Object(output)
     }
 }
@@ -586,7 +600,7 @@ fn object_field(value: &Value, key: &str) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-fn read_text(params: &Map<String, Value>, key: &str) -> Option<String> {
+pub(super) fn read_text(params: &Map<String, Value>, key: &str) -> Option<String> {
     params
         .get(key)
         .and_then(Value::as_str)
