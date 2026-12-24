@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::state::lane_row_id;
 use crate::GhostexGpuiApp;
-use crate::app::native_sidebar::drag::SidebarDrag;
+use crate::app::native_sidebar::drag::{GROUP_GAP, SidebarDrag};
 
 /// A lane's header being dragged.
 pub(in crate::app::native_sidebar) const LANE_DRAG: &str = "flow-lane";
@@ -36,6 +36,8 @@ enum Over {
     /// How far down the header, from 0 to 1.
     Header(f32),
     Chats,
+    /// The space under its last row.
+    Gap,
     /// The empty space under the list.
     Nothing,
 }
@@ -95,6 +97,9 @@ impl GhostexGpuiApp {
                 Some((target_id.to_string(), Over::Header(down)))
             }
             "session-group" => Some((target_id.to_string(), Over::Chats)),
+            // At Home there is nothing between the groups.
+            GROUP_GAP if flow_lane_of_group(target_id).is_none() => return true,
+            GROUP_GAP => Some((target_id.to_string(), Over::Gap)),
             "ungroup" => {
                 let last = groups.and_then(|groups| groups.last());
                 let last = last.map(|last| last.group_id.clone()).unwrap_or_default();
@@ -161,8 +166,11 @@ impl GhostexGpuiApp {
             let is_home = self.gx_store_flow_scope().is_home();
             return (!is_home).then(|| last.map(|last| (last, true)));
         }
-        let (lane, Over::Header(down)) = (flow_lane_of_group(under)?, over) else {
-            return None;
+        let lane = flow_lane_of_group(under)?;
+        let down = match over {
+            Over::Gap => return Some(Some((lane.to_string(), true))),
+            Over::Header(down) => down,
+            _ => return None,
         };
         let mut groups = self.native_sidebar.listed()?.groups.iter();
         let folded = groups.any(|group| group.group_id == under && group.collapsed);
