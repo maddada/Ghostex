@@ -1,6 +1,8 @@
 use super::super::{appearance::ChatAppearance, mode_section};
 use super::window::ChatOptionMenuPanel;
+use crate::app::helpers::menu_letters::{lettered_label, picked_menu_letter, types_a_character};
 use crate::app::window::native_modal_kit::SideListPlace;
+use ghostex_gx_core::menu_letters::MenuRowLetters;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -312,6 +314,7 @@ impl ChatOptionMenuPanel {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let scale = self.menu.read(cx).appearance.scale;
+        let letters = self.letters();
         let mut strip = div()
             .flex_shrink_0()
             .flex()
@@ -358,7 +361,10 @@ impl ChatOptionMenuPanel {
                             .line_clamp(2)
                             .text_size(px(super::geometry::QUICK_TILE_TEXT * scale))
                             .line_height(px(14.0 * scale))
-                            .child(label),
+                            .child(lettered_label(
+                                label,
+                                letters.letter(index, Some(tile_index)),
+                            )),
                     )
                     .on_click(cx.listener(move |this, _, _window, cx| {
                         cx.stop_propagation();
@@ -379,6 +385,12 @@ impl ChatOptionMenuPanel {
         // User: "make clicking here not close the dropdown please. and make it need to click on this to show the menu", then "apply this to all sub menus like this". No chat menu submenu opens on hover any more (the dock row's Snooze, Branches, the Skills list and the rest): a row with `children` opens only on a press or the right arrow, and hovering it does nothing.
         // The submenu a press opened stays up while other rows are hovered, so hovering never closes it either.
         cx.notify();
+    }
+
+    /// The letters its common actions are picked with (gx-core menu_letters.rs), read from the
+    /// rows as they are now.
+    fn letters(&self) -> MenuRowLetters {
+        MenuRowLetters::new(&self.rows, str::to_owned)
     }
 
     fn key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -565,6 +577,24 @@ impl ChatOptionMenuPanel {
                 };
                 self.activate(index, true, window, cx);
             }
+            // An action's underlined letter does what a click on it does.
+            _ if types_a_character(&event.keystroke) => {
+                if let Some((index, tile)) = picked_menu_letter(event)
+                    .and_then(|letter| self.letters().picks(letter))
+                    .filter(|(index, _)| !self.row_is_armed(*index))
+                {
+                    self.selected = Some(index);
+                    // A row that asks "Are you sure?" is seen asking.
+                    self.scroll.scroll_to_item(index);
+                    match tile {
+                        Some(tile) => {
+                            self.selected_tile = tile;
+                            self.activate_quick(index, tile, cx);
+                        }
+                        None => self.activate(index, true, window, cx),
+                    }
+                }
+            }
             _ => return,
         }
         window.prevent_default();
@@ -599,6 +629,7 @@ impl Render for ChatOptionMenuPanel {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
+        let letters = self.letters();
         for (index, row) in self.rows.iter().enumerate() {
             if row["snoozePicker"].is_object() {
                 body = body.children(self.snooze_picker.clone());
@@ -651,6 +682,9 @@ impl Render for ChatOptionMenuPanel {
                 body = body.child(self.render_pick_send(index, &appearance, border, cx));
                 continue;
             }
+            let letter = letters
+                .letter(index, None)
+                .filter(|_| !self.row_is_armed(index));
             let label = if self.row_is_armed(index) {
                 ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL
             } else {
@@ -840,7 +874,12 @@ impl Render for ChatOptionMenuPanel {
                             .flex()
                             .items_center()
                             .gap(px(6.0 * scale))
-                            .child(div().min_w_0().text_ellipsis().child(label))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_ellipsis()
+                                    .child(lettered_label(label, letter)),
+                            )
                             // A pick-several ask's recommended answer keeps its star.
                             .when(row["pick"] == true && row["recommended"] == true, |this| {
                                 this.child(

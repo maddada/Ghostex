@@ -200,14 +200,15 @@ impl GhostexGpuiApp {
         );
 
         menu = titlebar_popup_git_section(menu.separator(), "Actions");
-        for (row_index, row) in state.rows.iter().enumerate() {
+        let letters = super::menu_picks::git_row_letters(&state.rows);
+        for (row_index, (row, letter)) in state.rows.iter().zip(letters).enumerate() {
             let row = row.clone();
             menu = menu.menu_element_with_disabled(
                 Box::new(RunGpuiTitlebarGitMenuAction {
                     row_index: row_index as u64,
                 }),
                 row.disabled,
-                move |_, _| titlebar_popup_git_action_menu_row(row.clone()),
+                move |_, _| titlebar_popup_git_action_menu_row(row.clone(), letter),
             );
         }
         menu

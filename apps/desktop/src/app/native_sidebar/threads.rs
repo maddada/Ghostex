@@ -532,6 +532,19 @@ pub(crate) struct OlderThreadsRow {
     pub(crate) helpers: bool,
 }
 
+/// What the row says that lists a coordinator's older threads, or tucks them away again.
+pub(super) fn older_threads_label(shown: bool, count: u64, finished: bool) -> String {
+    // CDXC:WorkMode 2026-11-20 SEE-ALSO: gx-core `is_finished_thread` (the user's decision, Q4286): the row names finished threads when they are all it holds.
+    match (shown, count, finished) {
+        (true, _, true) => "Hide finished threads".to_string(),
+        (true, _, false) => "Hide older threads".to_string(),
+        (false, 1, true) => "1 finished thread".to_string(),
+        (false, count, true) => format!("{count} finished threads"),
+        (false, 1, false) => "1 older thread".to_string(),
+        (false, count, false) => format!("{count} older threads"),
+    }
+}
+
 fn older_threads_row(session: &NativeSidebarSession) -> Option<OlderThreadsRow> {
     let threads = session.details.get("coordinatorThreads")?;
     let number = |key: &str| threads.get(key).and_then(Value::as_u64).unwrap_or(0);
@@ -616,19 +629,12 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        // CDXC:WorkMode 2026-11-20 SEE-ALSO: gx-core `is_finished_thread` (the user's decision, Q4286): the row names finished threads when they are all it holds.
-        let finished = row.finished == row.count;
-        let label = match (row.shown, row.count, finished) {
-            // Plain texts, so each has its translation; a helper waits here only once finished.
-            (true, _, _) if row.helpers => "Hide finished helpers".to_string(),
-            (false, 1, _) if row.helpers => "1 finished helper".to_string(),
-            (false, count, _) if row.helpers => format!("{count} finished helpers"),
-            (true, _, true) => "Hide finished threads".to_string(),
-            (true, _, false) => "Hide older threads".to_string(),
-            (false, 1, true) => "1 finished thread".to_string(),
-            (false, count, true) => format!("{count} finished threads"),
-            (false, 1, false) => "1 older thread".to_string(),
-            (false, count, false) => format!("{count} older threads"),
+        // Plain texts, so each has its translation; a helper waits here only once finished.
+        let label = match (row.helpers, row.shown, row.count) {
+            (true, true, _) => "Hide finished helpers".to_string(),
+            (true, false, 1) => "1 finished helper".to_string(),
+            (true, false, count) => format!("{count} finished helpers"),
+            _ => older_threads_label(row.shown, row.count, row.finished == row.count),
         };
         let coordinator = row.coordinator.clone();
         let unified_key = row.unified_key.clone();

@@ -1221,6 +1221,15 @@ pub struct PresentationSession {
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub updated_at: String,
 
+    /// The Global Refs this chat had before it moved to another project or computer. Absent from
+    /// older gxservers and for chats that never moved.
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub moved_from_refs: Vec<String>,
+
     // Lifecycle and activity.
     pub lifecycle_state: LifecycleState,
     #[serde(default, deserialize_with = "crate::de::null_as_default")]

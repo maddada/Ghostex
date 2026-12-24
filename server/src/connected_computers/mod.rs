@@ -7,6 +7,7 @@ mod coordinator_calls;
 mod held_sends;
 mod http;
 mod link_reply;
+mod link_wire;
 pub(crate) mod mesh;
 pub(crate) mod pairs;
 mod peer_listener;

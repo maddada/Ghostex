@@ -14,6 +14,7 @@ use std::path::Path;
 
 use crate::coordinators::{SessionKey, ThreadState};
 use crate::session_chat::SessionChatTurnLifecycleState;
+use crate::session_chat_queue_runtime::SessionChatTranscriptGate;
 use crate::session_git_status::run_git_probe_command_with_status;
 
 /// The reason the helper must stay open, or `None` when it may close. `shared_folder` is its
@@ -124,13 +125,15 @@ fn queued_prompts(db: &rusqlite::Connection, key: &SessionKey) -> Option<i64> {
 
 /// Hooks miss turns (coordinators/live.rs), so the transcript has to say the last one ended.
 fn open_turn(session: &Value) -> Option<&'static str> {
-    let Some(tail) = SessionChatTranscriptGate::default().tail(session, 24) else {
+    let mut gate = SessionChatTranscriptGate::default();
+    let Some(tail) = gate.tail(session, 24) else {
         return Some("its transcript can't be read");
     };
     if tail.messages.is_empty() {
         return Some("its transcript can't be read");
     }
     tail.lifecycle
+        .as_ref()
         .is_some_and(|lifecycle| lifecycle.state == SessionChatTurnLifecycleState::Working)
         .then_some("its last turn has not ended")
 }

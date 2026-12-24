@@ -12,7 +12,7 @@ use ghostex_gx_protocol::freefall::{
 use serde_json::{json, Map, Value};
 
 use super::install::Client;
-use super::{brain, feature, http};
+use super::{brain, cua_driver, feature, http};
 use crate::constants::GXSERVER_PROTOCOL_VERSION;
 use crate::domain::{read_domain_rpc_params, DomainStateError};
 use crate::security::Principal;
@@ -378,6 +378,55 @@ pub(super) fn caller_may_control_freefall(
     }
 }
 
+async fn composed_state(state: &AppState, client: Client) -> Result<Value, DomainStateError> {
+    let app_connected = state.event_hub.has_renderer_client().await;
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || compose_state_json(&paths, client, app_connected))
+        .await
+        .map_err(|error| failure("internalError", error.to_string()))
+}
+
+/// Looks for a newer Cua driver when the last look is old, and tells the phones watching.
+async fn check_cua_driver(state: &AppState, client: Client) {
+    let paths = state.paths.clone();
+    let checked = tokio::task::spawn_blocking(move || {
+        feature::freefall_on(&paths) && cua_driver::check(&paths, client)
+    })
+    .await
+    .unwrap_or(false);
+    if checked {
+        broadcast_state_changed(state, client).await;
+    }
+}
+
+/// The Cua driver notice's actions (cua_driver.rs); `None` for every other action.
+async fn cua_driver_action(
+    state: &AppState,
+    client: Client,
+    action: &str,
+) -> Option<Result<(), DomainStateError>> {
+    let refused = |message| failure("freefallCommandFailed", message);
+    let result = match action {
+        // Answers after the look, for the desktop's panel and Settings.
+        "checkCuaDriver" => {
+            check_cua_driver(state, client).await;
+            return Some(Ok(()));
+        }
+        "dismissCuaDriver" => cua_driver::dismiss(&state.paths),
+        "updateCuaDriver" => {
+            let watching = state.clone();
+            let runtime = tokio::runtime::Handle::current();
+            cua_driver::start(&state.paths, client, move || {
+                let watching = watching.clone();
+                runtime.spawn(async move { broadcast_state_changed(&watching, client).await });
+            })
+        }
+        _ => return None,
+    };
+    broadcast_state_changed(state, client).await;
+    Some(result.map_err(refused))
+}
+
 /// Handles `POST /api/freefallCommand` from the owner's devices (desktop, web, paired phone, or
 /// user terminal outside Ghostex; agents, peers, extensions and guests are rejected earlier by
 /// `owner_only` in `server/security_gates.rs`). A paired device that may not use this
@@ -434,13 +483,10 @@ pub(super) async fn handle_command(
             )
             .await;
         }
-        let app_connected = state.event_hub.has_renderer_client().await;
-        let paths = state.paths.clone();
-        return tokio::task::spawn_blocking(move || {
-            compose_state_json(&paths, client, app_connected)
-        })
-        .await
-        .map_err(|error| failure("internalError", error.to_string()));
+        // The answer doesn't wait for this: a phone watching gets the notice in the next frame.
+        let watching = state.clone();
+        tokio::spawn(async move { check_cua_driver(&watching, client).await });
+        return composed_state(state, client).await;
     }
 
     if action == "turnOff" {
@@ -461,13 +507,7 @@ pub(super) async fn handle_command(
         }
         let _ = tokio::task::spawn_blocking(brain::stop).await;
         note_server_state_changed(state, client, true).await;
-        let app_connected = state.event_hub.has_renderer_client().await;
-        let paths = state.paths.clone();
-        return tokio::task::spawn_blocking(move || {
-            compose_state_json(&paths, client, app_connected)
-        })
-        .await
-        .map_err(|error| failure("internalError", error.to_string()));
+        return composed_state(state, client).await;
     }
 
     let enabled = {
@@ -478,6 +518,12 @@ pub(super) async fn handle_command(
     };
     if !enabled {
         return Err(failure("turnedOff", feature::off_message()));
+    }
+
+    // The Cua driver is this computer's, not the desktop app's: gxserver answers these itself.
+    if let Some(result) = cua_driver_action(state, client, action).await {
+        result?;
+        return composed_state(state, client).await;
     }
 
     let op = FreefallCommandOp::parse_params(&params, "action", Some("status"))

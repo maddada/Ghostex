@@ -2,6 +2,7 @@
 //! messages, the per-phone limits and the worker that sends them through Expo.
 
 pub(crate) mod alert_kinds;
+pub(crate) mod channels;
 pub(crate) mod events;
 pub(crate) mod expo;
 pub(crate) mod limiter;

@@ -8,9 +8,9 @@ use crate::keys::MachineId;
 use crate::presentation_store::PresentationStore;
 use crate::sidebar_view::active_projects::row_keeps_active;
 use crate::sidebar_view::{
-    is_finished_thread, is_recent_thread, lay_out_tree, session_is_snoozed, FoldedStatus,
-    RowNesting, SessionRow, SidebarInputs, SpacesState, ThreadTally, TreeChildren, TreeSpot,
-    TreeStep, OTHER_SPACE_ID,
+    is_finished_thread, is_recent_thread, lay_out_tree, session_is_snoozed, CoordinatorBadge,
+    CoordinatorBadgeTone, FoldedStatus, RowNesting, SessionRow, SidebarInputs, SpacesState,
+    ThreadTally, TreeChildren, TreeSpot, TreeStep, OTHER_SPACE_ID,
 };
 use crate::unified_sidebar::{crew_team_status, picked_space_scope, space_row_spaces};
 
@@ -220,7 +220,7 @@ pub enum FlowRow {
     Chat(FlowChatRow),
     /// "12 older chats, 2 parked", or what folds them away again.
     Older(FlowOlderRow),
-    /// Ungrouped, Recent or More chats.
+    /// Threads, Pinned or Chats in a lane; Ungrouped, Recent or More chats.
     Heading(FlowHeadingRow),
     /// A web page in no lane, with no chat beside it.
     Page(FlowPageRow),
@@ -276,8 +276,15 @@ pub struct FlowChatRow {
     pub nesting: RowNesting,
     /// The coordinator it is a drawn thread of, whose fold it goes with.
     pub under: Option<String>,
-    /// Which heading of Ungrouped it is under.
+    /// The heading it is under: Pinned in a lane, Recent or More chats in Ungrouped.
     pub heading: Option<FlowFold>,
+}
+
+impl FlowChatRow {
+    /// Whether the heading right above it says that it is pinned.
+    pub fn under_pinned(&self) -> bool {
+        self.under.is_none() && matches!(self.heading, Some(FlowFold::LanePinned(_)))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -289,6 +296,8 @@ pub struct FlowOlderRow {
     pub older: usize,
     pub parked: usize,
     pub snoozed: usize,
+    /// They are threads, and the work of every one is over.
+    pub finished: bool,
     pub shown: bool,
     pub depth: u8,
     pub passing_lines: u8,
@@ -303,6 +312,8 @@ pub struct FlowHeadingRow {
     pub holds_focus: bool,
     /// Something typed and not sent is in one of its chats, and it is folded.
     pub draft: bool,
+    /// The coordinator's own badge in Classic, on what folds a lane's threads away.
+    pub crew: Option<CoordinatorBadge>,
 }
 
 /// A web page open in this window. Only the app knows it: the lanes are the same on every
@@ -354,9 +365,11 @@ pub fn flow_sidebar(
     // Also with nothing in it: a drag never changes the list, so it is there to be dropped on.
     if any {
         let (chats, count) = (list.recent.iter().chain(&list.more), pages.len());
-        rows.heading(FlowFold::Ungrouped, chats, count, |rows| {
+        let all = list.recent.len() + list.more.len() + count;
+        rows.heading(FlowFold::Ungrouped, chats, all, |rows| {
             if !list.recent.is_empty() {
-                rows.heading(FlowFold::Recent, list.recent.iter(), 0, |rows| {
+                let count = list.recent.len();
+                rows.heading(FlowFold::Recent, list.recent.iter(), count, |rows| {
                     for chat in &list.recent {
                         rows.chat(chat, None, Some(&FlowFold::Recent));
                     }
@@ -385,7 +398,8 @@ pub fn flow_sidebar(
                 None => (away, Vec::new()),
                 Some(_) => (Vec::new(), away),
             };
-            rows.heading(FlowFold::More, list.more.iter(), count, |rows| {
+            let all = list.more.len() + count;
+            rows.heading(FlowFold::More, list.more.iter(), all, |rows| {
                 rows.more(chats, above, away);
             });
             let (chat, chats) = chats_under.split_at(chats_under.len().min(1));
@@ -535,13 +549,97 @@ impl<'a> Rows<'a> {
             hidden: lane.hidden,
         }));
         if folds && self.has_rows(&fold) {
-            self.block(fold, |rows| rows.lane_chats(lane, chats));
+            self.block(fold, |rows| rows.lane_chats(lane));
         }
     }
 
-    fn lane_chats(&mut self, lane: &'a FlowLane, chats: Vec<&'a FlowChat>) {
-        let fold = FlowFold::LaneOlder(lane.id.clone());
-        let sorted = self.sort(chats, LEAST_LISTED, &fold);
+    /// What is in an open lane: its coordinator's threads, its pinned chats and the others, each
+    /// under a heading. The chats need none while they are alone, and neither do the threads: the
+    /// lane's own fold is their coordinator's then.
+    ///
+    /// CDXC:Islands 2026-12-24 DECISION: User, of a lane that listed the pinned chats first with a pin on each row and nothing else to tell them apart: "why did we lose the pinned and sessions separation in my ghostex folder that got converted to a lane basically?" So a lane has the two headings a project has in Ghostex Classic, and like there the second one is left out while it would be the only one.
+    ///
+    /// CDXC:Islands 2026-12-24 DECISION: User, of a lane whose coordinator had 501 finished or resting threads, all counted as the lane's own chats: "why the f do i see 500+ older chats in the ghostex lane???? this doesn't make sense i had way lower when i was in the classic layout". So the threads of the coordinator a lane's row stands for are not mixed with its chats: they have a fold of their own that starts closed, like a coordinator's in Classic (CDXC:Coordinators 2026-11-20 in sidebar_view/inputs.rs), and the lane's older chats are only its own.
+    fn lane_chats(&mut self, lane: &'a FlowLane) {
+        let parts = lane.parts();
+        let headed = !parts.pinned.is_empty() || !parts.threads.is_empty();
+        if let Some(coordinator) = lane
+            .coordinator
+            .as_ref()
+            .filter(|_| !parts.threads.is_empty())
+        {
+            let alone = parts.pinned.is_empty() && parts.chats.is_empty();
+            self.lane_threads(lane, coordinator, parts.threads, alone);
+        }
+        if !parts.pinned.is_empty() {
+            let fold = FlowFold::LanePinned(lane.id.clone());
+            let (chats, count) = (parts.pinned.iter().copied(), parts.pinned.len());
+            self.heading(fold.clone(), chats, count, |rows| {
+                for chat in &parts.pinned {
+                    rows.chat(chat, Some(&lane.id), Some(&fold));
+                }
+            });
+        }
+        let older = FlowFold::LaneOlder(lane.id.clone());
+        match (parts.chats, headed) {
+            (chats, false) => self.listed(lane, chats, LEAST_LISTED, older),
+            (chats, true) if !chats.is_empty() => {
+                let fold = FlowFold::LaneChats(lane.id.clone());
+                self.heading(fold, chats.clone().into_iter(), chats.len(), |rows| {
+                    rows.listed(lane, chats, LEAST_LISTED, older);
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// The threads of the lane's own coordinator, whose row is the lane's: what Classic has under
+    /// the coordinator's row and in its badge.
+    fn lane_threads(
+        &mut self,
+        lane: &'a FlowLane,
+        coordinator: &'a FlowChat,
+        threads: Vec<&'a FlowChat>,
+        alone: bool,
+    ) {
+        let older = FlowFold::ThreadsOlder(coordinator.id.clone());
+        if alone {
+            self.listed(lane, threads, 0, older);
+            return;
+        }
+        // Its number goes down as they come to rest, also while it is folded.
+        for thread in &threads {
+            self.watch(thread);
+        }
+        let fold = FlowFold::Threads(coordinator.id.clone());
+        let badge = self
+            .nesting(coordinator, TreeSpot::default())
+            .coordinator_badge();
+        let listed = self.sort(threads.clone(), 0, &older).listed;
+        let at = self.out.rows.len();
+        self.heading(fold, threads.clone().into_iter(), listed, |rows| {
+            rows.listed(lane, threads, 0, older);
+        });
+        if let Some(FlowRow::Heading(heading)) = self.out.rows.get_mut(at) {
+            if !heading.open && badge.tone != CoordinatorBadgeTone::Idle {
+                // What the badge says needs no dot beside it.
+                heading.status.approval &= badge.tone != CoordinatorBadgeTone::Approval;
+                heading.status.working &= badge.tone != CoordinatorBadgeTone::Working;
+                heading.crew = Some(badge);
+            }
+        }
+    }
+
+    /// Chats right under a lane's row or a heading in it, the ones `sort` finds older behind a line
+    /// at their end.
+    fn listed(
+        &mut self,
+        lane: &'a FlowLane,
+        chats: Vec<&'a FlowChat>,
+        least: usize,
+        fold: FlowFold,
+    ) {
+        let sorted = self.sort(chats, least, &fold);
         let (listed, older) = sorted.chats.split_at(sorted.listed);
         for chat in listed {
             self.chat(chat, Some(&lane.id), None);
@@ -573,12 +671,17 @@ impl<'a> Rows<'a> {
         let (parked, snoozed): (Vec<_>, Vec<_>) = away.partition(|away| *away == FlowAway::Parked);
         FlowOlderRow {
             shown: self.state.is_open(&fold),
-            fold,
             lane: None,
             under: None,
             older: older.len() - parked.len() - snoozed.len(),
             parked: parked.len(),
             snoozed: snoozed.len(),
+            finished: matches!(fold, FlowFold::ThreadsOlder(_))
+                && older.iter().all(|chat| {
+                    let row = chat.row.as_deref();
+                    row.is_some_and(is_finished_thread)
+                }),
+            fold,
             depth: 0,
             passing_lines: 0,
         }
@@ -601,12 +704,12 @@ impl<'a> Rows<'a> {
         })
     }
 
-    /// A heading over `chats` and as many `pages`, and what `add` adds under it while it is open.
+    /// A heading over `chats` that says `count`, and what `add` adds under it while it is open.
     fn heading(
         &mut self,
         fold: FlowFold,
         chats: impl Iterator<Item = &'a FlowChat>,
-        pages: usize,
+        count: usize,
         add: impl FnOnce(&mut Self),
     ) {
         let chats: Vec<&FlowChat> = chats.collect();
@@ -615,7 +718,7 @@ impl<'a> Rows<'a> {
         let hides_focus = hides_page || chats.iter().any(|chat| self.is_on(chat));
         self.out.rows.push(FlowRow::Heading(FlowHeadingRow {
             fold: fold.clone(),
-            count: chats.len() + pages,
+            count,
             open,
             status: match open {
                 true => FoldedStatus::default(),
@@ -624,6 +727,7 @@ impl<'a> Rows<'a> {
             // More chats keeps the row of the chat or page the user is on.
             holds_focus: !open && hides_focus && fold != FlowFold::More,
             draft: !open && has_draft(chats.iter().copied()),
+            crew: None,
         }));
         if self.has_rows(&fold) {
             self.block(fold, add);
@@ -750,6 +854,11 @@ impl<'a> Rows<'a> {
                 },
             );
         }
+        self.watch(chat);
+    }
+
+    /// Has the rows worked out again when `chat` stops being a recent one.
+    fn watch(&mut self, chat: &FlowChat) {
         if let Some(until) = self.listed_until(chat) {
             let known = self.out.deadline_ms;
             self.out.deadline_ms = Some(known.map_or(until, |known| known.min(until)));
@@ -880,7 +989,7 @@ impl<'a> Rows<'a> {
             u16::try_from(found.count()).unwrap_or(u16::MAX)
         };
         let threads = ThreadTally {
-            total: count(&sorted.chats, &|_| true),
+            total: count(&sorted.chats[..sorted.listed], &|_| true),
             working: count(&sorted.chats, &|row| {
                 row.thread_state.as_deref() == Some("working")
                     || row.lead_linked && row.activity == "working"
@@ -890,7 +999,7 @@ impl<'a> Rows<'a> {
         let team_status = own_team_status(chat, row, threads.approval > 0);
         let below = chat.threads.iter().any(|thread| self.is_on(thread));
         RowNesting {
-            thread_count: threads.total,
+            thread_count: count(&sorted.chats, &|_| true),
             threads,
             collapsed: !open,
             older_threads: count(older, &|_| true),

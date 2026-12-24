@@ -40,7 +40,8 @@ const PERMISSION_HINT: &str = if cfg!(target_os = "windows") {
 } else if cfg!(target_os = "linux") {
     "Ghostex can't use the microphone. Check that this user may use the sound devices (a desktop login does this; otherwise add it to the audio group)."
 } else {
-    "Ghostex can't use the microphone. Allow Ghostex under Microphone in System Settings > Privacy & Security."
+    // The Allow button beside it opens the right list (app/mac_permissions/).
+    "macOS blocks the microphone until you allow it."
 };
 
 /// What to check when the microphone gives only silence.
@@ -55,6 +56,11 @@ pub(crate) const MICROPHONE_KEPT_STOPPING: &str =
     "The microphone kept stopping. Check your sound devices, then try again.";
 
 impl AudioStartError {
+    /// macOS refuses Ghostex the microphone, which an Allow button can help with.
+    pub(crate) fn refused_by_macos(&self) -> bool {
+        cfg!(target_os = "macos") && matches!(self, Self::PermissionDenied)
+    }
+
     /// A sentence for the user, naming the setting to change when there is one.
     pub(crate) fn message(&self) -> String {
         match self {
