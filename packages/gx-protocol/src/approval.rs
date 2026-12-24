@@ -36,7 +36,7 @@ open_string_enum! {
         CollabChangeShare => "collabChangeShare",
         /// Turn on Send mode for a share (a guest types into the agent without approval).
         CollabEnableSendMode => "collabEnableSendMode",
-        /// Approve a guest's message in Approve mode.
+        /// Approve a guest's message in a share set to Ask me.
         CollabApproveGuestMessage => "collabApproveGuestMessage",
         /// Change the Collab relay.
         CollabChangeRelay => "collabChangeRelay",
@@ -160,7 +160,7 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
     (
         SensitiveAction::CollabApproveGuestMessage,
         AsksWhen::Always,
-        "A Collab guest's message, when the share is in Approve mode",
+        "A Collab guest's message, when the share is set to Ask me",
     ),
     (
         SensitiveAction::EasyConnectEnable,

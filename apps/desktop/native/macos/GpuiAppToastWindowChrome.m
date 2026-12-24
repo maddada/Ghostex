@@ -24,6 +24,87 @@ bool GhostexGpuiMayTakeKeyboard(void) {
   }
 }
 
+static char GhostexClosedWindowKey;
+
+static BOOL GhostexGpuiIsGpuiWindow(NSWindow *window) {
+  // An accessibility client makes AppKit swap a window's class for a subclass of it.
+  for (Class type = object_getClass(window); type != Nil; type = class_getSuperclass(type)) {
+    if (strncmp(class_getName(type), "GPUI", 4) == 0) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+static BOOL GhostexGpuiWindowHasClosed(NSWindow *window) {
+  return objc_getAssociatedObject(window, &GhostexClosedWindowKey) != nil;
+}
+
+// Takes the closed window it watches off screen if anything orders it in again. The window owns it
+// (`GhostexClosedWindowKey`), and AppKit sends no notification for such a window's return.
+@interface GhostexClosedWindowWatcher : NSObject
+@end
+
+@implementation GhostexClosedWindowWatcher
+- (void)observeValueForKeyPath:(NSString *)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary *)change
+                       context:(void *)context {
+  if (!((NSWindow *)object).isVisible) {
+    return;
+  }
+  // AppKit is still in the middle of ordering it in.
+  __weak NSWindow *weakWindow = object;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NSWindow *window = weakWindow;
+    if (!window.isVisible) {
+      return;
+    }
+    NSLog(@"Ghostex: a closed window came back on screen and was taken off it");
+    for (NSWindow *child in [window.childWindows copy]) {
+      [window removeChildWindow:child];
+    }
+    [window.parentWindow removeChildWindow:window];
+    [window orderOut:nil];
+  });
+}
+@end
+
+// CDXC:AppModal 2026-12-24 WHY:
+// The user's question card stayed on screen with dead buttons. A menu or tooltip over the card is an
+// AppKit child of the card's window and stayed its child after the card closed. Showing a child
+// orders its whole group in, so if anything still held the closed window for a few milliseconds, the
+// menu taking the keyboard back put the card's last picture on screen again, with no GPUI window
+// behind it to answer a click or close it. A closing window now lets go of its children (hidden with
+// it, as AppKit does), and a closed GPUI window that still comes back on screen is taken off it: GPUI
+// never shows a window again after closing it.
+// SEE-ALSO: closed-window-check.m beside this file fails without either half.
+static void GhostexGpuiKeepClosedWindowsOffScreen(void) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center addObserverForName:NSWindowWillCloseNotification
+                        object:nil
+                         queue:nil
+                    usingBlock:^(NSNotification *note) {
+                      NSWindow *closing = note.object;
+                      if (!GhostexGpuiIsGpuiWindow(closing)) {
+                        return;
+                      }
+                      if (!GhostexGpuiWindowHasClosed(closing)) {
+                        GhostexClosedWindowWatcher *watcher = [GhostexClosedWindowWatcher new];
+                        objc_setAssociatedObject(closing, &GhostexClosedWindowKey, watcher,
+                                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                        [closing addObserver:watcher forKeyPath:@"visible" options:0 context:NULL];
+                      }
+                      for (NSWindow *child in [closing.childWindows copy]) {
+                        [closing removeChildWindow:child];
+                        [child orderOut:nil];
+                      }
+                    }];
+  });
+}
+
 static char GhostexPendingVisibilityObserversKey;
 
 static void GhostexGpuiOrderChildWhenParentVisible(NSWindow *child,
@@ -245,6 +326,7 @@ void GhostexGpuiAttachToastPopupToMainWindow(void *toastNativeView,
       return;
     }
 
+    GhostexGpuiKeepClosedWindowsOffScreen();
     toastWindow.level = mainWindow.level;
     if (toastWindow.parentWindow != mainWindow) {
       [mainWindow addChildWindow:toastWindow ordered:NSWindowAbove];
@@ -281,8 +363,9 @@ static void GhostexGpuiAttachChildWindow(void *modalNativeView,
       return;
     }
 
+    GhostexGpuiKeepClosedWindowsOffScreen();
     modalWindow.level = mainWindow.level;
-    if (modalWindow.parentWindow != mainWindow) {
+    if (modalWindow.parentWindow != mainWindow && !GhostexGpuiWindowHasClosed(mainWindow)) {
       [mainWindow addChildWindow:modalWindow ordered:NSWindowAbove];
     }
     __block id observer = [[NSNotificationCenter defaultCenter]
@@ -535,6 +618,10 @@ void GhostexGpuiShowChildWindowAboveParent(NSWindow *child, NSWindow *parent) {
   }
   if (parent == nil || parent == child) {
     [child orderFront:nil];
+    return;
+  }
+  // What it belonged to is gone, so there is nothing to show it over.
+  if (GhostexGpuiWindowHasClosed(parent)) {
     return;
   }
   if (child.parentWindow != nil) {

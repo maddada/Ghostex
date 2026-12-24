@@ -35,6 +35,63 @@ impl GhostexGpuiApp {
         }
     }
 
+    fn is_dragging_native_group(&self, group: &NativeSidebarGroup) -> bool {
+        let group_id = &group.group_id;
+        let own_line = group.lane.as_ref();
+        let own_line = own_line.filter(|lane| lane.plan.among_projects);
+        if let Some(lead) = own_line.and_then(|lane| lane.lead.as_ref()) {
+            let chat = &lead.row.sidebar_session_id;
+            return self.native_sidebar.is_dragging("session", chat);
+        }
+        #[cfg(not(ghostex_web))]
+        if let Some(lane) = ghostex_gx_core::flow_lanes::flow_lane_of_group(group_id) {
+            return self
+                .native_sidebar
+                .is_dragging(super::flow::LANE_DRAG, lane);
+        }
+        self.native_sidebar.is_dragging("group", group_id)
+    }
+
+    /// `rows` of a lane's section with what comes after them there: the older threads of the
+    /// coordinator its header stands for, or the web pages.
+    fn render_lane_section(
+        &self,
+        lane: &ghostex_gx_core::LaneView,
+        section: &str,
+        rows: AnyElement,
+        hud: &Value,
+        appearance: &SidebarAppearance,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let after = match section {
+            "threads" => lane
+                .lead
+                .as_ref()
+                .and_then(super::threads::OlderThreadsRow::of_lane_lead)
+                .map(|row| self.render_older_threads_row(row, appearance, cx))
+                .into_iter()
+                .collect(),
+            #[cfg(not(ghostex_web))]
+            "pages" => {
+                let pages = lane.plan.pages.iter();
+                pages
+                    .map(|page| self.render_flow_page_row(page, hud, appearance, cx))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        let _ = hud;
+        if after.is_empty() {
+            return rows;
+        }
+        v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .child(rows)
+            .children(after)
+            .into_any_element()
+    }
+
     /// A project's block: its header and, while it is open or folding, its rows and then its
     /// `session_groups` (session_group_tree.rs), which fold with it.
     pub(crate) fn render_native_sidebar_group(
@@ -51,9 +108,8 @@ impl GhostexGpuiApp {
         let scale = appearance.scale;
         // CDXC:Sidebar 2026-09-24 DECISION:
         // User: don't show the Sessions label under a project or worktree when it's the only label there (no pinned, drafts or parked sessions). Superseded 2026-10-04: it no longer comes back while a session is dragged, because a drag must never change the sidebar's layout.
-        let snapshot = self.native_sidebar.snapshot.clone();
-        let hide_lone_sessions_heading =
-            matches!(group.sections.as_slice(), [only] if only.id == "sessions");
+        let snapshot = self.native_sidebar.listed().cloned();
+        let hide_lone_sessions_heading = matches!(group.sections.as_slice(), [only] if matches!(only.id.as_str(), "sessions" | "threads"));
         // CDXC:Autopilot 2026-12-05 DECISION in gx-core sidebar_view/chief.rs
         // `split_autopilot_rows`: in Autopilot's list the Ghostex AI entry holds only Autopilot's
         // rows, drawn bare (no header, heading or fold), the way the Bots list draws only bots.
@@ -150,6 +206,17 @@ impl GhostexGpuiApp {
                                     appearance,
                                     cx,
                                 );
+                                let rows = match &group.lane {
+                                    Some(lane) => self.render_lane_section(
+                                        lane,
+                                        &section.id,
+                                        rows,
+                                        hud,
+                                        appearance,
+                                        cx,
+                                    ),
+                                    None => rows,
+                                };
                                 self.render_native_disclosure(key, rows, cx)
                             });
                         // CDXC:Chief 2026-11-27 DECISION: User (Q5287 B): the Ghostex AI header
@@ -196,10 +263,9 @@ impl GhostexGpuiApp {
         // because a project dropped after an expanded one lands after its sessions too.
         let drop_line = self.native_sidebar_project_drop_line("group", &group.group_id);
         let block = v_flex()
-            .when(
-                self.native_sidebar.is_dragging("group", &group.group_id),
-                |row| row.opacity(0.18),
-            )
+            .when(self.is_dragging_native_group(group), |row| {
+                row.opacity(0.18)
+            })
             .on_children_prepainted(move |bounds, _, cx| {
                 if let (Some(first), Some(last)) = (bounds.first(), bounds.last()) {
                     let bounds = gpui::Bounds {
