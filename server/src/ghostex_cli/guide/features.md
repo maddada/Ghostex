@@ -2974,7 +2974,7 @@ the ids).
 A long message you sent (more than 20 lines or 2,000 characters, such as a
 pasted log) shows its first lines with Show more under them; Show less folds it
 again. Copy still copies the whole message.
-Unsend: every message you send from a chat box waits 3 seconds before the agent gets
+Unsend: every message you send from a chat box waits 5 seconds before the agent gets
 it. It shows in the chat right away, with an arrow, a countdown and three dots beside it.
 Click the arrow (tap it on the phone), or press Esc or Ctrl+Z (Cmd+Z on a Mac), to get it
 back in the chat box with its pictures, files and tags, after anything you typed since. Ctrl+Z does this only while the chat box is empty, since it undoes typing
@@ -2986,7 +2986,7 @@ their order, and a waiting message still goes if you close the window or quit. A
 to an agent's question, side chats, Send now, and messages from agents or the
 `ghostex` command go right away. To turn it off, choose Turn off Unsend under the three
 dots, or use Settings > Chat > Unsend (`chatUnsend`, on by default); type how long
-messages wait in Unsend for (`chatUnsendSeconds`, 3 by default, 1 to 60). Both sync
+messages wait in Unsend for (`chatUnsendSeconds`, 5 by default, 1 to 60). Both sync
 across your computers and phone. The keys are Unsend (`unsendMessage`) and Send now, skip
 the wait (`sendWaitingNow`) in Settings > Hotkeys; Esc always unsends. With an approval
 card up, the first Esc takes the waiting message back and the next one denies the approval.
