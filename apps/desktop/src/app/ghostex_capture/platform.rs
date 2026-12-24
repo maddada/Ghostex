@@ -69,6 +69,7 @@ unsafe extern "C" {
     fn GhostexGpuiCaptureFrontmostPid() -> i32;
     fn GhostexGpuiScreensHaveSeparateSpaces() -> bool;
     fn GhostexGpuiPrimaryMouseButtonDown() -> bool;
+    fn GhostexGpuiPenPointer(x: *mut f64, y: *mut f64, pressed: *mut bool) -> bool;
     fn GhostexGpuiDetachChildWindow(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiDetachChildWindowWhileDragged(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiWindowHasParent(native_view: *mut std::ffi::c_void) -> bool;
@@ -344,6 +345,29 @@ pub(crate) fn pointer(scale: f32) -> Option<Point<Pixels>> {
     }
 }
 
+/// [`pointer`], and whether its primary button is held. For any thread. On Wayland it follows the
+/// pointer only over X11 windows.
+pub(crate) fn pen_pointer(scale: f32) -> Option<(Point<Pixels>, bool)> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = scale;
+        let (mut x, mut y, mut pressed) = (0f64, 0f64, false);
+        unsafe { GhostexGpuiPenPointer(&mut x, &mut y, &mut pressed) }
+            .then(|| (point(px(x as f32), px(y as f32)), pressed))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Some((
+            windows::pointer(scale)?,
+            windows::primary_mouse_button_down(),
+        ))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        x11::pen_pointer(scale)
+    }
+}
+
 /// The app the user is in right now, unless it is Ghostex itself: then the last other app.
 pub(crate) fn frontmost_app() -> FrontmostApp {
     #[cfg(target_os = "macos")]
@@ -530,6 +554,7 @@ mod x11 {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{
         AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt, EventMask, InputFocus,
+        KeyButMask,
     };
     use x11rb::rust_connection::RustConnection;
 
@@ -671,12 +696,17 @@ mod x11 {
     }
 
     pub(super) fn pointer(scale: f32) -> Option<Point<Pixels>> {
+        pen_pointer(scale).map(|(at, _)| at)
+    }
+
+    pub(super) fn pen_pointer(scale: f32) -> Option<(Point<Pixels>, bool)> {
         let (connection, root) = connection()?;
         let reply = connection.query_pointer(*root).ok()?.reply().ok()?;
-        Some(point(
+        let at = point(
             px(reply.root_x as f32 / scale),
             px(reply.root_y as f32 / scale),
-        ))
+        );
+        Some((at, reply.mask.contains(KeyButMask::BUTTON1)))
     }
 
     pub(super) fn frontmost() -> FrontmostApp {

@@ -2900,8 +2900,10 @@ and drag it to another height, the other edge or another screen. While it is on,
 microphone stays open, and only this computer listens: the sound is kept in memory
 for a few seconds and thrown away until you say the name. It stays quiet while you
 dictate, talk with the voice agent or have the computer locked. It uses Dictation's
-Microphone; with none picked it prefers the computer's own over a Bluetooth headset,
-whose sound gets worse while its microphone is open. If it often misses you, press
+Microphone; with none picked it uses the computer's default one, but not a Bluetooth
+headset's, whose sound gets worse while its microphone is open. If the microphone
+keeps stopping, it stops trying and says so on the tab until another one is there;
+pick one in Settings > Dictation > Microphone. If it often misses you, press
 Say it again under Your voice. What you said is kept in Past recordings, except when
 the name was heard by mistake. It is set for each computer, and there is no phone
 version.
@@ -2984,7 +2986,8 @@ A long message you sent (more than 20 lines or 2,000 characters, such as a
 pasted log) shows its first lines with Show more under them; Show less folds it
 again. Copy still copies the whole message.
 Unsend: every message you send from a chat box waits 5 seconds before the agent gets
-it. It shows in the chat right away, with an arrow, a countdown and three dots beside it.
+it. It shows in the chat right away, with three dots, an arrow and a countdown beside it, and
+the keys for unsending and sending now under it.
 Click the arrow (tap it on the phone), or press Esc or Ctrl+Z (Cmd+Z on a Mac), to get it
 back in the chat box with its pictures, files and tags, after anything you typed since. Ctrl+Z does this only while the chat box is empty, since it undoes typing
 otherwise. To send at once, click the countdown (it turns into an up arrow under the
@@ -6193,7 +6196,14 @@ version of the Projects features in Cursor and Claude Code.
 - **Finished threads are closed**: once the coordinator has committed a
   thread's work and expects nothing more from it, it marks the
   thread done and closes its session, so the sidebar keeps only work in flight
-  (it never closes a thread that is still working or waiting on you). A closed
+  (it never closes a thread that is still working or waiting on you). A thread
+  that is marked done by itself, because its work item finished, closes too, after
+  an hour of quiet. It stays open while something is left in it: a question or an
+  approval, a page you have not answered, a queued or half-written message,
+  background work, changes not committed or pushed, an open pull request, a merged worktree
+  to clean up, a pin or tag, or anything you wrote in it yourself. Threads that were
+  already done before Ghostex did this close under the same rules, a few at a time after
+  the update, except the ones the coordinator kept open on purpose. A closed
   thread is not lost: when a follow-up comes, the coordinator reopens it or
   messages it, and the same conversation resumes under the coordinator with
   everything it knew. A message you send it in its chat reopens it the same
@@ -6645,8 +6655,9 @@ version of the Projects features in Cursor and Claude Code.
   and stays in `item list --check` (and automatic system notes) until linked to
   an item (`item add --from R<n>` or `item link W<m> --from R<n>`) or skipped
   with a reason (`item skip R<n> "<why>"`), or until it is 7 days old. Linked
-  requests sit as checklist rows on the item (`item step --request R<n> --done`) and block `item done` until
-  every row is ticked; `item add` flags earlier matching live or archived items
+  requests sit as checklist rows on the item (`item step --request R<n> --done`), and they and the item's own
+  open steps block `item done` until every row is ticked; a finished piece of a bigger task waits for
+  the other pieces, and gets its Finished card as soon as the last of them is done, dropped or put off; `item add` flags earlier matching live or archived items
   (`Asked before:`), supports repeatable `--link`, compacts finished items older
   than 7 days into a searchable one-line archive (`item list --search`, `item
   restore`), moves real items on handover with `item transfer`, and blocks

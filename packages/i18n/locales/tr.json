@@ -8883,5 +8883,7 @@
  "Approval cards wait for you.": "Onay kartları sizi bekler.",
  "Autopilot approves only safe steps inside the project, such as edits, tests and local commits. It declines hard limits, and other cards wait for you.": "Otomatik pilot yalnızca proje içindeki düzenleme, test ve yerel commit gibi güvenli adımları onaylar. Kesin sınırları reddeder, diğer kartlar sizi bekler.",
  "Autopilot approves what an agent asks for as soon as the card shows. It declines the hard limits you haven't turned on in Settings > Agent Permissions.": "Otomatik pilot, kart görünür görünmez ajanın istediğini onaylar. Ayarlar > Ajan İzinleri'nde açmadığınız kesin sınırları reddeder.",
- "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "Varsayılan olarak açıktır. Otomatik pilot açıkken bir ajanın onay kartını görünür görünmez yanıtlar: ajanın istediğini onaylar ve Ayarlar > Ajan İzinleri'nde açmadığınız kesin sınırları reddeder. Kapalıyken tüm onay kartları sizi bekler."
+ "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "Varsayılan olarak açıktır. Otomatik pilot açıkken bir ajanın onay kartını görünür görünmez yanıtlar: ajanın istediğini onaylar ve Ayarlar > Ajan İzinleri'nde açmadığınız kesin sınırları reddeder. Kapalıyken tüm onay kartları sizi bekler.",
+ "unsend": "göndermeyi geri al",
+ "send now": "şimdi gönder"
 }
