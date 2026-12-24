@@ -167,6 +167,7 @@ mod empty_session_cleanup_runtime;
 mod flagged_card_gate;
 pub(crate) use flagged_card_gate::native_answer_refusal;
 pub(crate) mod delete_check;
+mod finished_thread_close;
 mod foreground;
 mod fork_bring_back_http;
 mod http_dispatch;

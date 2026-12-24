@@ -56,7 +56,7 @@ fn published_links() -> &'static Mutex<HashMap<(String, String), String>> {
 ///
 /// CDXC:SessionLinks 2026-12-16 WHY:
 /// Issue #1696: a thread worked on branch X in its project's main folder and opened MR !1632; after the merge a new session in that folder switched to branch Y, and it and the project's coordinator both kept showing !1632 under Merged / Closed. An earlier branch's PR was kept for any session that was the only open one in its folder at some pass, so whichever session sat alone in the shared main folder while it was on X collected X's MR for good. The guide promises earlier branches' PRs only "when it has a worktree of its own", so only a worktree keeps them, and a session in the project's main folder drops the ones it collected (`forget_earlier_branch_links`).
-fn has_own_checkout(project: &Value, cwd: &str) -> bool {
+pub(super) fn has_own_checkout(project: &Value, cwd: &str) -> bool {
     let is_worktree_project = project
         .get("worktree")
         .and_then(|worktree| worktree.get("parentProjectId"))

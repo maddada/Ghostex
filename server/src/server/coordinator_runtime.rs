@@ -846,7 +846,7 @@ fn auto_resolve_finished_item_threads(
             {
                 continue;
             }
-            if set_thread_resolved(db, &tkey.0, &tkey.1, true).unwrap_or(false) {
+            if coordinators::set_thread_finished_by_itself(db, &tkey.0, &tkey.1).unwrap_or(false) {
                 coordinators::clear_read_grants(db, &tkey.0, &tkey.1);
                 if !changed_sessions.contains(&tkey) {
                     changed_sessions.push(tkey);
@@ -2536,11 +2536,10 @@ async fn flush_post_compaction_batch(
                         );
                         if auto_resolve_thread {
                             if let Ok(db) = open_gxserver_database(&settle_state.paths) {
-                                let _ = set_thread_resolved(
+                                let _ = coordinators::set_thread_finished_by_itself(
                                     &db,
                                     &thread.project_id,
                                     &thread.session_id,
-                                    true,
                                 );
                                 any_auto_resolved = true;
                             }
@@ -4213,11 +4212,10 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     })
                                     .unwrap_or(0);
                             if !is_reusable_thread(&title, &thread.task, finished_count, runtime) {
-                                let _ = set_thread_resolved(
+                                let _ = coordinators::set_thread_finished_by_itself(
                                     &db,
                                     &thread.project_id,
                                     &thread.session_id,
-                                    true,
                                 );
                                 coordinators::clear_read_grants(
                                     &db,
