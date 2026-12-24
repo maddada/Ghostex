@@ -20,7 +20,7 @@ from fontTools.ttLib import TTFont
 FIRST = 0x10F100
 INTER = ".dependencies/app-fonts/inter/"
 OUT = "packages/settings-catalog/fonts/GhostexKeys.ttf"
-regular, bold = TTFont(INTER + "Inter-Regular.ttf"), TTFont(INTER + "Inter-Bold.ttf")
+regular, semibold = TTFont(INTER + "Inter-Regular.ttf"), TTFont(INTER + "Inter-SemiBold.ttf")
 EM = regular["head"].unitsPerEm
 CAP = regular["OS/2"].sCapHeight
 # A drawn key is this wide and high, centred on the capitals, with this much room on each side.
@@ -55,14 +55,17 @@ LEFT, BOTTOM = GAP, CAP / 2 - SIDE / 2
 
 
 def letter_key(letter):
-    """The letter cut out of a solid key."""
+    """The letter inside an outlined key, its line as heavy as the strokes of Inter's own symbols."""
 
     def draw(pen):
+        line = SIDE * 0.085
         rounded(pen, LEFT, BOTTOM, SIDE, SIDE, SIDE * 0.25)
-        x0, y0, x1, y1 = bounds(bold, letter)
-        scale = SIDE * 0.56 / (y1 - y0)
+        inner = SIDE - 2 * line
+        rounded(ReverseContourPen(pen), LEFT + line, BOTTOM + line, inner, inner, SIDE * 0.25 - line)
+        x0, y0, x1, y1 = bounds(semibold, letter)
+        scale = SIDE * 0.54 / (y1 - y0)
         place = Transform(scale, 0, 0, scale, LEFT + SIDE / 2 - scale * (x0 + x1) / 2, CAP / 2 - scale * (y0 + y1) / 2)
-        inter(bold, letter, ReverseContourPen(TransformPen(pen, place)))
+        inter(semibold, letter, TransformPen(pen, place))
 
     return draw
 
