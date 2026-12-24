@@ -1162,6 +1162,19 @@ pub(crate) fn plan_session(
     {
         return Ok(None);
     }
+    let limited_at =
+        transcript_limit_at.or_else(|| time(Some(&Value::from(notice.detected_at.as_str()))));
+    // The limit stays in sight until the agent answers the Continue it was sent: not a new one.
+    if notice.kind == "usageLimit"
+        && recovery["status"].as_str() == Some("resumed")
+        && recovery["trigger"].as_str() == Some("usageLimit")
+        && time(recovery.get("lastAttemptAt")).is_some_and(|tried| {
+            transcript_limit_at.is_some_and(|at| at < tried)
+                && now - tried < chrono::Duration::minutes(10)
+        })
+    {
+        return Ok(None);
+    }
     let connection_error =
         notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_STREAM_ERROR;
     // The last continuation was answered: what still looks like a failure is the old one.
@@ -1336,6 +1349,15 @@ pub(crate) fn plan_session(
         if autopilot_reset_wait {
             recovery["autopilotResetWait"] = json!(true);
         }
+        // Right after a Continue: the chat waits for the time the agent named, or for another account.
+        if attempts > 0
+            && hub_id.is_none()
+            && policy.enabled
+            && policy.at_limit == LimitAction::Switch
+            && message_resume_at.is_some_and(|at| at > now)
+        {
+            recovery["waitsForNamedReset"] = json!(true);
+        }
         if connection_error {
             super::api_errors::wake_at(state, pid, sid, exact_next_at);
         } else if message_resume_at.is_some()
@@ -1354,8 +1376,10 @@ pub(crate) fn plan_session(
         }
         save(state, repo, &session, recovery.clone())?;
     }
-    // A second limit in a row waits until the time the agent named. In a chat of a Space that is only
-    // until a reading says its account is full: then the chat asks, or moves inside the Space.
+    // A second limit in a row waits until the time the agent named, or until another account has
+    // room. In a chat of a Space that is only until a reading says its account is full: then the
+    // chat asks, or moves inside the Space.
+    let named_reset_wait = recovery["waitsForNamedReset"] == json!(true);
     let space_asks = notice.kind == "usageLimit"
         && policy.enabled
         && policy.at_limit == LimitAction::Switch
@@ -1365,6 +1389,7 @@ pub(crate) fn plan_session(
         });
     if time(recovery.get("nextAttemptAt")).is_some_and(|t| t > now)
         && !(attempts == 0 && switch_account.is_some())
+        && !(named_reset_wait && (switch_account.is_some() || fall_back.is_some()))
         && !space_asks
     {
         // Q3229: a usage-limit wait that no every-account-full card covers (Wait for reset, or a
@@ -1373,7 +1398,8 @@ pub(crate) fn plan_session(
         if notice.kind == "usageLimit"
             && (policy.at_limit == LimitAction::Wait
                 || current_id.is_none()
-                || autopilot_reset_wait)
+                || autopilot_reset_wait
+                || named_reset_wait)
             && super::limit_wait::enter_reset(&session, &mut recovery, next_at)
         {
             save(state, repo, &session, recovery)?;
@@ -1441,6 +1467,7 @@ pub(crate) fn plan_session(
                 recovery["reason"] = json!(error.message);
                 recovery["nextAttemptAt"] = json!((now + backoff(attempts)).to_rfc3339());
                 recovery["attempt"] = json!(attempts + 1);
+                recovery["waitsForNamedReset"] = Value::Null;
                 session = repo.get_session(pid, sid)?.unwrap_or(session);
                 recovery["restartRequired"] =
                     json!(session["lifecycleState"].as_str() == Some("sleeping"));
@@ -1466,12 +1493,16 @@ pub(crate) fn plan_session(
                 recovery["reason"] = json!(error.message);
                 recovery["nextAttemptAt"] = json!((now + backoff(attempts)).to_rfc3339());
                 recovery["attempt"] = json!(attempts + 1);
+                recovery["waitsForNamedReset"] = Value::Null;
                 save(state, repo, &session, recovery)?;
                 return Ok(None);
             }
             endpoint::publish(state, repo, &session)?;
             return Ok(None);
-        } else if !current.is_some_and(|a| has_room(a, &model, now)) {
+        } else if !current.is_some_and(|a| {
+            has_room(a, &model, limited_at, now)
+                || limit_ran_out(a, &model, limited_at, message_resume_at, now)
+        }) {
             let reset = current
                 .and_then(|a| {
                     a.usage
@@ -1749,9 +1780,48 @@ pub(super) fn trusted_room(account: &DiscoveredAccount, model: &str) -> bool {
             .filter(|w| relevant(w, model))
             .all(|w| w.used_percent < 100.)
 }
-fn has_room(account: &DiscoveredAccount, model: &str, now: DateTime<Utc>) -> bool {
+/// Whether a session limited at `limited_at` can go on where it is.
+///
+/// CDXC:AgentProviders 2026-12-24 WHY:
+/// Accounts are read every two minutes at most, so when a chat runs into its limit the last reading usually still says 97% or so. With no other account free that counted as room: the chat was told "Continue" on the full account, was refused, and then waited for the reset the agent named, days for a 7d limit, without a card and without moving when another account had room. Only a reading taken after the limit says the account has room again.
+fn has_room(
+    account: &DiscoveredAccount,
+    model: &str,
+    limited_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> bool {
     trusted_room(account, model)
-        && reading_time(account).is_some_and(|t| now - t < chrono::Duration::minutes(5))
+        && reading_time(account).is_some_and(|read| {
+            now - read < chrono::Duration::minutes(5) && limited_at.is_none_or(|at| read > at)
+        })
+}
+/// Whether the limit met at `limited_at` is over by the clock: every window the last reading had full
+/// has reset since, and so has the limit the agent named (`named_reset`), where they name a time.
+///
+/// CDXC:AgentProviders 2026-12-24 WHY:
+/// A chat that waits keeps its agent running, and Claude Swap leaves an account's login to the Claude that runs on it. That login expires after some hours and renews only when Claude next does something, so from then on the account's usage could not be read any more, and the chat, which waited for a reading with room, never went on after its reset. The first message there renews the login; if the account is still full after all, its agent says so and the wait starts again.
+fn limit_ran_out(
+    account: &DiscoveredAccount,
+    model: &str,
+    limited_at: Option<DateTime<Utc>>,
+    named_reset: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> bool {
+    let full: Vec<_> = account
+        .usage
+        .iter()
+        .filter(|w| w.id != "spend" && relevant(w, model) && w.used_percent >= 100.)
+        .map(|w| time(w.resets_at.clone().map(Value::from).as_ref()))
+        // One that had reset before the limit is an older limit's.
+        .filter(|reset| !reset.is_some_and(|at| limited_at.is_some_and(|hit| at <= hit)))
+        .collect();
+    let margin = chrono::Duration::seconds(NOTICE_CLOCK_RESET_MARGIN_SECS);
+    account.status == "ready"
+        && (named_reset.is_some() || !full.is_empty())
+        && named_reset.is_none_or(|at| at <= now)
+        && full
+            .iter()
+            .all(|reset| reset.is_some_and(|at| at + margin <= now))
 }
 /// Where an automatic switch at a usage limit takes the session.
 #[derive(Debug, PartialEq)]
