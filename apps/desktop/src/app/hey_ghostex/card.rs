@@ -147,7 +147,9 @@ impl Card<'_> {
             .gap(px(4.0))
             .text_size(px(13.0))
             .text_color(self.c.strong)
-            .child(div().flex_none().child(before.to_string()))
+            .when(!before.is_empty(), |title| {
+                title.child(div().flex_none().child(before.to_string()))
+            })
             .child(
                 div()
                     .min_w_0()
