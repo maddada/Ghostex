@@ -271,21 +271,20 @@ impl ActiveBranchScan {
         let is_prompt = transcript_message_is_branch_prompt(message);
         if is_prompt {
             self.retire_pending_rewind(offset, lineage);
-        } else {
-            self.pass_start_hook(offset, lineage);
         }
+        // Prompts sent after an earlier restart, once a newer prompt went back to before it.
+        let restart_rewound = !is_prompt && self.pass_start_hook(offset, lineage);
         if let Some(verdict) = self.cutoff_verdict(offset, lineage) {
             return verdict;
+        }
+        if restart_rewound {
+            return self.drop_subtree(&lineage.id);
         }
         if is_prompt {
             if let Some(parent_id) = lineage.parent_id.clone() {
                 self.prompt_parent_rows.push((offset, parent_id.clone()));
                 if self.prompt_parents.contains(&parent_id) {
-                    let offsets = self.subtree_offsets(&lineage.id);
-                    let dropped: HashSet<u64> = offsets.iter().copied().collect();
-                    self.kept_tree_rows
-                        .retain(|(offset, _)| !dropped.contains(offset));
-                    return BranchVerdict::DropSubtree { offsets };
+                    return self.drop_subtree(&lineage.id);
                 }
                 if !self.row_offset.contains_key(&parent_id) {
                     self.unresolved.insert(parent_id.clone());
@@ -338,9 +337,18 @@ impl ActiveBranchScan {
         }
     }
 
+    fn drop_subtree(&mut self, root: &str) -> BranchVerdict {
+        let offsets = self.subtree_offsets(root);
+        let dropped: HashSet<u64> = offsets.iter().copied().collect();
+        self.kept_tree_rows
+            .retain(|(offset, _)| !dropped.contains(offset));
+        BranchVerdict::DropSubtree { offsets }
+    }
+
     /// A prompt that hangs off a start hook's row hangs off what that row hangs off, for rule 1 and
-    /// for a pending rewind's proof.
-    fn pass_start_hook(&mut self, offset: u64, lineage: &TranscriptLineage) {
+    /// for a pending rewind's proof. `true` when a newer prompt already hangs there, so the prompts
+    /// under this row were rewound.
+    fn pass_start_hook(&mut self, offset: u64, lineage: &TranscriptLineage) -> bool {
         let parent = lineage.parent_id.as_ref().filter(|_| lineage.start_hook);
         if self.proof_at.as_deref() == Some(lineage.id.as_str()) {
             let leaf = self
@@ -354,13 +362,17 @@ impl ActiveBranchScan {
             }
         }
         let Some(parent_id) = parent.filter(|_| self.prompt_parents.contains(&lineage.id)) else {
-            return;
+            return false;
         };
         self.prompt_parent_rows.push((offset, parent_id.clone()));
+        if self.prompt_parents.contains(parent_id) {
+            return true;
+        }
         if !self.row_offset.contains_key(parent_id) {
             self.unresolved.insert(parent_id.clone());
         }
         self.prompt_parents.insert(parent_id.clone());
+        false
     }
 
     /// Rules 2 and 3 share the same cutoff shape: below it, every tree row is
