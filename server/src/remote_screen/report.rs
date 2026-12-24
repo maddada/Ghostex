@@ -89,13 +89,18 @@ fn missing_from_list_step() -> String {
                 .display()
                 .to_string()
         });
-    // macOS's Go to Folder takes `~`, which keeps the user's name out.
-    let bundle = match home() {
-        Some(home) => bundle.replacen(&home, "~", 1),
-        None => bundle,
+    // macOS's Go to Folder takes `~`, which keeps the user's name out. A folder someone chose can
+    // name them or their work too, so only the usual places are written out.
+    let in_home = home()
+        .filter(|_| std::env::var_os("GHOSTEX_HOME").is_none())
+        .and_then(|home| Some(format!("~{}", bundle.strip_prefix(&home)?)));
+    let place = match in_home {
+        Some(path) => format!("paste {path}"),
+        None if bundle.starts_with("/Applications/") => format!("paste {bundle}"),
+        None => "open the folder that holds GhostexScreen.app".to_string(),
     };
     format!(
-        "- If the switch is already on, select GhostexScreen, click the minus button and drag the new icon from the floating window into the list. To add it manually, click +, press Cmd+Shift+G and paste {bundle}.\n"
+        "- If the switch is already on, select GhostexScreen, click the minus button and drag the new icon from the floating window into the list. To add it manually, click +, press Cmd+Shift+G and {place}.\n"
     )
 }
 
@@ -270,6 +275,10 @@ fn system() -> String {
 /// An Apple chip names its graphics too; the driver is part of macOS.
 #[cfg(target_os = "macos")]
 fn graphics() -> Option<String> {
+    // An Intel Mac's processor name says nothing about its graphics.
+    if cfg!(not(target_arch = "aarch64")) {
+        return None;
+    }
     let output = std::process::Command::new("/usr/sbin/sysctl")
         .args(["-n", "machdep.cpu.brand_string"])
         .output()

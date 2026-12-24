@@ -230,6 +230,8 @@ pub(super) async fn launch(
         .map_err(|error| StartError::Failed(format!("Could not open the helper log: {error}")))?;
     // Where this start's lines begin, so only they are read for problems.
     let log_start = log.metadata().map(|meta| meta.len()).unwrap_or(0);
+    // The last stop is read while the offset is still its own.
+    let _ = super::state::stop_problem(paths);
     LOG_START.store(log_start, Ordering::Relaxed);
     let (file_transfers_arg, effective_sound) = helper_file_transfers_and_sound(spec, read_only);
     let quality = crate::remote_screen::gate::remote_screen_quality(paths);

@@ -413,6 +413,13 @@ impl Render for RemoteScreenWindowRoot {
             {
                 self.web_view = None;
             }
+            #[cfg(target_os = "macos")]
+            {
+                self.covered = false;
+                if let Some(picture) = self.picture.take() {
+                    window.drop_image(picture).ok();
+                }
+            }
             #[cfg(target_os = "linux")]
             {
                 self.native_viewer = None;
