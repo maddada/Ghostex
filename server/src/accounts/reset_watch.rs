@@ -186,7 +186,7 @@ fn lifts_at(limited: &[&UsageWindow]) -> Option<DateTime<Utc>> {
 ///
 /// CDXC:AgentProviders 2026-12-24 DECISION:
 /// User (Q2503 "limit or last minutes", recommended): "When the limit runs out, or 5 minutes before it expires. Whichever comes first." The answer is the permission, so this needs neither Auto-redeem switch and holds for the whole 3 days, not only the last 24 hours.
-/// The limit is the week's (the account's, or the model's a reset is for): a used-up 5-hour limit comes back by itself within hours, and a reset spent on it gives up what the week had left. Only when it would come back after the reset is gone does it count. A reset is never spent on a limit it does not clear.
+/// The limit is the week's (the account's, or the model's a reset is for): a used-up 5-hour limit comes back by itself within hours, and a reset spent on it gives up what the week had left. Only when it would come back after the reset is gone does it count. One model's used-up week does not spend a reset for the whole account either. A reset is never spent on a limit it does not clear.
 fn agreed_use(
     account: &DiscoveredAccount,
     credit: &ResetCredit,
@@ -203,7 +203,14 @@ fn agreed_use(
             Ok(RedeemReason::LastCall)
         };
     }
-    if !fresh || limited.is_empty() {
+    let own: Vec<_> = limited
+        .iter()
+        .filter(|w| match (&credit.scope, &w.model) {
+            (Some(scope), Some(model)) => model.eq_ignore_ascii_case(scope),
+            (scope, model) => scope.is_none() && model.is_none(),
+        })
+        .collect();
+    if !fresh || own.is_empty() {
         return Err("Its limit has not run out.");
     }
     let clears = match credit.clears {
@@ -218,7 +225,7 @@ fn agreed_use(
     if lifts.is_some_and(|at| at <= now + Span::minutes(30) && at < expires_at) {
         return Err("The limit resets on its own within 30 minutes.");
     }
-    if limited.iter().all(|w| w.id == "fiveHour") && lifts.is_none_or(|at| at < last_call) {
+    if own.iter().all(|w| w.is_short()) && lifts.is_none_or(|at| at < last_call) {
         return Err("The 5-hour limit comes back before this reset expires.");
     }
     Ok(RedeemReason::AtLimit)

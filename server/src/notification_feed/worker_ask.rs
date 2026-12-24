@@ -216,15 +216,16 @@ pub(crate) fn notify_coordinator_worker_ask(
     );
 }
 
-/// The alert of a question Ghostex asks for itself in a chat (accounts/reset_asks/): the same bell
-/// row, sound, banner and phone push as a worker's question. Returns the row's id.
-pub(crate) fn notify_ghostex_question(
+/// One alert for the questions Ghostex just asked for itself in a chat (accounts/reset_asks/): the
+/// same bell row, sound, banner and phone push as a worker's. Returns the row's id.
+pub(crate) fn notify_ghostex_questions(
     state: &AppState,
     db: &Connection,
     repository: &DomainRepository<'_>,
     chat: &SessionKey,
-    tag: &str,
-    question: &str,
+    first_tag: &str,
+    first_title: &str,
+    count: usize,
 ) -> Option<String> {
     let session = repository.get_session(&chat.0, &chat.1).ok()??;
     let (title, subtitle) = session_row_heading(repository, &chat.0, &session).ok()?;
@@ -236,9 +237,9 @@ pub(crate) fn notify_ghostex_question(
             kind: NOTIFICATION_FEED_KIND_NEEDS_INPUT,
             title,
             subtitle,
-            body: format_worker_ask_body(question, 1, false),
+            body: format_worker_ask_body(first_title, count, false),
             agent_name: notification_agent_icon(&session),
-            attention_event_id: Some(format!("{WORKER_ASK_NOTIFICATION_PREFIX}{tag}")),
+            attention_event_id: Some(format!("{WORKER_ASK_NOTIFICATION_PREFIX}{first_tag}")),
         },
     )
     .ok()?;

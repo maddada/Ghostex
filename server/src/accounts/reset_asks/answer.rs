@@ -4,7 +4,7 @@ use chrono::Utc;
 use rusqlite::Connection;
 use serde_json::json;
 
-use super::record::{self, Answer, Ask};
+use super::record::{self, Answer, Saved};
 use super::{pass, plan, words};
 use crate::accounts::{runtime, store};
 use crate::logging::{GxserverLogInput, LogLevel};
@@ -16,21 +16,18 @@ pub(crate) struct Answered {
     pub(crate) handled: bool,
 }
 
-/// Whether `tag` is such a question still waiting. Only the user answers it.
-pub(crate) fn is_open_question(
-    db: &Connection,
-    project_id: &str,
-    session_id: &str,
-    tag: &str,
-) -> bool {
+/// Whether `tag` is such a question, answered or not. Only the user answers it or takes the answer
+/// back.
+pub(crate) fn is_question(db: &Connection, project_id: &str, session_id: &str, tag: &str) -> bool {
     record::read(db)
         .asks
         .iter()
-        .any(|ask| ask.answer.is_none() && ask.is(project_id, session_id, tag))
+        .any(|ask| ask.is(project_id, session_id, tag))
 }
 
-pub(super) fn mark_alert_read(state: &AppState, db: &Connection, ask: &mut Ask) {
-    let Some(id) = ask.notification_id.take() else {
+/// Marks an alert read once none of its questions waits.
+pub(super) fn quiet_alert(state: &AppState, db: &Connection, saved: &Saved, id: Option<String>) {
+    let Some(id) = id.filter(|id| !saved.is_in_alert(id)) else {
         return;
     };
     if crate::notification_feed::store::mark_notification_read(db, &id).unwrap_or(0) > 0 {
@@ -67,8 +64,9 @@ pub(crate) fn note_answered(
         };
         ask.answer = Some(answer);
         ask.answered_at = Some(Utc::now().to_rfc3339());
-        mark_alert_read(state, db, ask);
+        let alert = ask.notification_id.take();
         let ask = ask.clone();
+        quiet_alert(state, db, &saved, alert);
         record::write(db, &saved).ok()?;
         (ask, answer)
     };

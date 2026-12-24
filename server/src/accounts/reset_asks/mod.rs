@@ -13,7 +13,7 @@ mod plan;
 mod record;
 mod words;
 
-pub(crate) use answer::{is_open_question, note_answered, note_restored};
+pub(crate) use answer::{is_question, note_answered, note_restored};
 pub(super) use pass::{run, still_agreed, without_refused, Verdicts};
 pub(crate) use peers::{read_endpoint_value, READ_ENDPOINT};
 pub(super) use peers::{read_peers, PeerAsk};

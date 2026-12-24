@@ -236,31 +236,45 @@ impl Chat<'_> {
         true
     }
 
-    /// The bell, the sound and the phone's push for the question, in place of its last ones.
-    fn alert(&self, ask: &mut Ask, shown: &[Shown]) {
-        self.quiet(ask);
+    /// The bell, the sound and the phone's push, once for all questions this look asked or brought
+    /// back: the bell keeps one row per chat.
+    fn send_alerts(&self, saved: &mut Saved) {
+        let mut due: Vec<(&mut Ask, String)> = saved
+            .asks
+            .iter_mut()
+            .filter_map(|ask| ask.alert.take().map(|title| (ask, title)))
+            .collect();
+        let count = due.len();
+        let Some((first, title)) = due.first() else {
+            return;
+        };
         // "Warn before a banked usage reset expires" is off: the question waits in the Inbox alone.
         let wants_alerts = crate::session_lifecycle::read_sidebar_settings(&self.state.paths)
             .and_then(|settings| settings.get(WARN_SETTING)?.as_bool())
             != Some(false);
-        if !wants_alerts {
-            return;
+        let id = wants_alerts
+            .then(|| {
+                crate::notification_feed::notify_ghostex_questions(
+                    self.state,
+                    self.db,
+                    &self.repository,
+                    &(first.project_id.clone(), first.session_id.clone()),
+                    &first.tag,
+                    title,
+                    count,
+                )
+            })
+            .flatten();
+        let mut last = Vec::new();
+        for (ask, _) in &mut due {
+            last.push(std::mem::replace(&mut ask.notification_id, id.clone()));
         }
-        ask.notification_id = crate::notification_feed::notify_ghostex_question(
-            self.state,
-            self.db,
-            &self.repository,
-            &(ask.project_id.clone(), ask.session_id.clone()),
-            &ask.tag,
-            &words::title(ask.provider, shown),
-        );
+        for alert in last {
+            super::answer::quiet_alert(self.state, self.db, saved, alert);
+        }
     }
 
-    fn quiet(&self, ask: &mut Ask) {
-        super::answer::mark_alert_read(self.state, self.db, ask);
-    }
-
-    fn withdraw(&self, ask: &mut Ask) {
+    fn withdraw(&self, ask: &Ask) {
         let _ = crate::session_needs_you::drop_ghostex_item(
             self.state,
             self.db,
@@ -269,7 +283,6 @@ impl Chat<'_> {
             &ask.session_id,
             &ask.tag,
         );
-        self.quiet(ask);
     }
 
     /// `Some(snoozed)` while the question waits in its chat.
@@ -358,6 +371,7 @@ pub(in crate::accounts) fn run(
             &auto_redeem,
         );
         ask_new(&chat, &mut saved, &reading, &open_there, now, &auto_redeem);
+        chat.send_alerts(&mut saved);
         if serde_json::to_string(&saved).unwrap_or_default() != before || !peers.is_empty() {
             record::write(db, &saved)?;
         }
@@ -404,6 +418,7 @@ fn keep_asks(
             .is_some_and(|last| now - last < KEEP_AFTER)
     });
     let mut kept = Vec::new();
+    let mut withdrawn = Vec::new();
     for mut ask in asks {
         for reset in &mut ask.resets {
             if reset.expires().is_none_or(|expires| expires <= now) {
@@ -418,8 +433,7 @@ fn keep_asks(
                 reset.left = reset.left.min(there);
             }
         }
-        let waits = matches!(ask.answer, None | Some(Answer::Words));
-        if !waits {
+        if !ask.waits() {
             kept.push(ask);
             continue;
         }
@@ -430,7 +444,8 @@ fn keep_asks(
                 .all(|reset| is_elsewhere(saved, open_there, own_id, &reset.key))
         {
             // Used, expired, or asked on another computer: nothing is left to answer here.
-            chat.withdraw(&mut ask);
+            chat.withdraw(&ask);
+            withdrawn.push(ask.notification_id);
             continue;
         }
         let shown = shown_of(&ask, reading);
@@ -485,12 +500,15 @@ fn keep_asks(
             ask.reminded = true;
             // A question the user snoozed comes back by itself.
             if open != Some(true) && chat.open(&ask).is_some() {
-                chat.alert(&mut ask, &shown);
+                ask.alert = Some(words::title(ask.provider, &shown));
             }
         }
         kept.push(ask);
     }
     saved.asks = kept;
+    for alert in withdrawn {
+        super::answer::quiet_alert(chat.state, chat.db, saved, alert);
+    }
 }
 
 /// One question per provider for the resets that now expire within 3 days, with those that expire
@@ -543,12 +561,13 @@ fn ask_new(
             asked_at: now.to_rfc3339(),
             reminded: first - now <= REMIND_BEFORE,
             notification_id: None,
+            alert: None,
             answer: None,
             answered_at: None,
         };
         let shown = shown_of(&ask, reading);
         if chat.file(&mut ask, &shown) {
-            chat.alert(&mut ask, &shown);
+            ask.alert = Some(words::title(provider, &shown));
             saved.asks.push(ask);
         }
     }

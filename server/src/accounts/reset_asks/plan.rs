@@ -25,6 +25,7 @@ fn prompt(ask: &Ask, shown: &[Shown]) -> String {
     } else {
         ("these resets", "them")
     };
+    let expires = if one { "it expires" } else { "they expire" };
     let resets: Vec<String> = shown
         .iter()
         .map(|reset| format!("- {}", words::reset_line(reset, true)))
@@ -35,7 +36,7 @@ fn prompt(ask: &Ask, shown: &[Shown]) -> String {
         None => String::new(),
     };
     format!(
-        "Look at all my projects and give me one choices page with everything you recommend we tackle, so we use {these} well.\n\nMy {} {}:\n{}\n\nGhostex uses {them} by itself when that account's limit runs out, or {LAST_CALL_MINUTES} minutes before. So there is room for what is left of the week now, and a full week after.\n\n- Ask each project's main coordinator what is open, and look yourself where there is none.\n- Say how big each piece of work is, and mark what you recommend.\n- When I have picked, have each project's main coordinator start it on the accounts above.{model}\n- Merging and releasing still ask me first.",
+        "Look at all my projects and give me one choices page with everything you recommend we tackle, so we use {these} well.\n\nMy {} {}:\n{}\n\nGhostex uses {them} by itself when that account's limit runs out, or {LAST_CALL_MINUTES} minutes before {expires}. So there is room for what is left of the week now, and a full week after.\n\n- Ask each project's main coordinator what is open, and look yourself where there is none.\n- Say how big each piece of work is, and mark what you recommend.\n- When I have picked, have each project's main coordinator start it on the accounts above.{model}\n- Merging and releasing still ask me first.",
         words::provider_name(ask.provider),
         if one { "reset" } else { "resets" },
         resets.join("\n"),

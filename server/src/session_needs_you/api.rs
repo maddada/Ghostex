@@ -869,6 +869,12 @@ pub(crate) fn handle_needs_you_request_with_window(
                 );
                 return Ok(json!({ "tag": tag, "settled": true, "item": item }));
             }
+            // Ghostex asked it, not this session, and clearing it would hide it from the user.
+            if crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag) {
+                return Err(bad(format!(
+                    "Ghostex asked {tag} itself, so only the user answers it or puts it away."
+                )));
+            }
             {
                 let _lock = store::write_lock();
                 let session = session_of(repository, &project_id, &session_id)?;
@@ -1537,6 +1543,13 @@ pub(crate) fn route_board_answer(
                     "Only the user can restore a standing-rule confirmation card.",
                 ));
             }
+            if !owner_caller
+                && crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag)
+            {
+                return Err(bad(
+                    "Only the user can take back their answer about their limit resets.",
+                ));
+            }
             let untold = dismissed_name(&record, &tag);
             let restored = record.restore(&tag);
             if restored {
@@ -1585,8 +1598,7 @@ pub(crate) fn route_board_answer(
     }
     // A question about expiring limit resets spends or drops one on its answer, so only the user
     // answers it or puts it away (accounts/reset_asks/).
-    if !owner_caller
-        && crate::accounts::reset_asks::is_open_question(db, &project_id, &session_id, &tag)
+    if !owner_caller && crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag)
     {
         return Err(bad(
             "Only the user can answer this question about their limit resets. Tell them it is waiting in the Inbox.",

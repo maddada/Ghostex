@@ -75,8 +75,12 @@ pub(super) struct Ask {
     /// The reminder went out, or the question itself came in the last 24 hours.
     #[serde(default)]
     pub reminded: bool,
+    /// The alert it is in. Questions that come together share one.
     #[serde(default)]
     pub notification_id: Option<String>,
+    /// What its alert says, while this look still has to send it.
+    #[serde(skip)]
+    pub alert: Option<String>,
     #[serde(default)]
     pub answer: Option<Answer>,
     #[serde(default)]
@@ -92,6 +96,10 @@ impl Ask {
         self.project_id == project_id
             && self.session_id == session_id
             && self.tag.eq_ignore_ascii_case(tag)
+    }
+
+    pub(super) fn waits(&self) -> bool {
+        matches!(self.answer, None | Some(Answer::Words))
     }
 
     /// When its first reset that is still there expires.
@@ -119,6 +127,15 @@ pub(super) struct PeerAnswer {
 pub(super) struct Saved {
     pub asks: Vec<Ask>,
     pub peers: Vec<PeerAnswer>,
+}
+
+impl Saved {
+    /// Whether a question that still waits is in this alert.
+    pub(super) fn is_in_alert(&self, notification_id: &str) -> bool {
+        self.asks
+            .iter()
+            .any(|ask| ask.waits() && ask.notification_id.as_deref() == Some(notification_id))
+    }
 }
 
 /// One change at a time. Taken before the to-dos' own lock, never while holding it.

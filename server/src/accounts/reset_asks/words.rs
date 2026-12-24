@@ -48,7 +48,7 @@ pub(super) fn used_percent(account: &DiscoveredAccount, scope: Option<&str>) -> 
         .iter()
         .find(|window| match (scope, window.model.as_deref()) {
             (Some(scope), Some(model)) => model.eq_ignore_ascii_case(scope),
-            (None, None) => window.id == "sevenDay",
+            (None, None) => window.id != "spend" && !window.is_short(),
             _ => false,
         })
         .map(|window| window.used_percent.clamp(0., 100.))
@@ -97,7 +97,7 @@ pub(super) fn reset_line(reset: &Shown, with_time: bool) -> String {
             format!("{} has used {used:.0}% of its {model} week.", reset.account)
         }
         (Some(used), None) => format!("{} has used {used:.0}% of its week.", reset.account),
-        (None, _) => format!("{} has it.", reset.account),
+        (None, _) => format!("Account: {}.", reset.account),
     };
     if reset.left > 1 {
         line.push_str(&format!(" It has {} resets.", reset.left));
