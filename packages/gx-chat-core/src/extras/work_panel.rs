@@ -23,7 +23,7 @@ use ghostex_gx_protocol::snooze;
 use serde_json::{json, Map, Value};
 
 use crate::extras::work_cards::{owner_words, waits_line_in};
-use crate::transcript::reference_words::reference_words;
+use crate::transcript::reference_words::{pieces_value, reference_pieces, words_of};
 
 /// One constant for the group name of items waiting on the user.
 pub const ASKS_GROUP_NAME: &str = "Pings";
@@ -426,8 +426,12 @@ fn item_row(
         .into_iter()
         .flatten()
     {
-        let words = reference_words(text(request, "text")).into_owned();
-        request["text"] = json!(words);
+        let words = reference_pieces(text(request, "text"));
+        request["text"] = json!(words_of(&words));
+        let pieces = pieces_value(&words);
+        if !pieces.is_null() {
+            request["pieces"] = pieces;
+        }
     }
     if !landed_line.is_empty() {
         row["landedLabel"] = json!(landed_line);

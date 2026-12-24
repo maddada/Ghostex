@@ -102,24 +102,51 @@ impl GhostexGpuiApp {
         GpuiAppToastWindow::sync_view(&mut self.app_toast_view, main, cx);
     }
 
-    /// The window's toasts (window/toast/placement.rs): a chat list action's Undo beside its
-    /// sidebar row, the rest above the controls of the chat they came from or the focused chat,
-    /// or at the bottom centre with no chat on screen.
+    /// The sidebar's outer edge this frame, from the window content's left: where the work area
+    /// starts (render/root.rs), past the docked sidebar (sliding or at rest) or beside the rail
+    /// while it is hidden, or the right end of the floating sidebar while that is out.
+    fn sidebar_outer_edge(&self) -> f32 {
+        let docked = self.panel_motion.sidebar.frame().extent;
+        let gutter =
+            self.work_area_frame_left_gutter(docked > 0.0 || !self.sidebar_layout_collapsed());
+        // Ghostex Flow's strip starts past the macOS lights, where the card steps around them.
+        let lights = match self.islands_on() && (gutter == 0.0 || !self.sidebar_layout_collapsed())
+        {
+            true => self.work_area_card_notch().map_or(0.0, |notch| notch.width),
+            false => 0.0,
+        };
+        let card = self.sidebar_rail_width() + docked + gutter + lights;
+        match &self.floating_reveal.panel {
+            Some(panel) if panel.content.sidebar => {
+                card.max(self.floating_reveal_left_inset() + panel.width)
+            }
+            _ => card,
+        }
+    }
+
+    /// The window's toasts (window/toast/placement.rs): a sidebar action's Undo beside the
+    /// sidebar at its row's height, the rest above the controls of the chat they came from or the
+    /// focused chat, or at the bottom centre with no chat on screen.
     pub(crate) fn render_in_window_app_toasts(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
-        let sidebar_shown = !self.sidebar_collapsed || self.floating_reveal.panel.is_some();
         let beside = self.row_toast_view.clone().map(|view| {
-            let row = sidebar_shown
-                .then(|| {
-                    let first = view.read(cx).toasts.first()?.id.clone();
-                    self.app_toast_rows.get(&first).cloned()
-                })
-                .flatten();
-            // A change to Ghostex Flow's lanes names two of them.
-            let widest = match self.islands_on() {
-                true => LANES_TOAST_WIDTH,
-                false => GPUI_APP_TOAST_WIDTH,
-            };
-            (view, row, widest)
+            let first = view.read(cx).toasts.first();
+            let row = first.and_then(|toast| self.app_toast_rows.get(&toast.id).cloned());
+            let panel = self.floating_reveal.panel.as_ref();
+            let floating = panel.filter(|panel| panel.content.sidebar).map(|panel| {
+                let top = panel.anchor.y - self.main_window_bounds.origin.y;
+                (panel.window.window_id(), top)
+            });
+            BesideSidebar {
+                view,
+                row,
+                floating,
+                edge: self.sidebar_outer_edge(),
+                // A change to Ghostex Flow's lanes names two of them.
+                widest: match self.islands_on() {
+                    true => LANES_TOAST_WIDTH,
+                    false => GPUI_APP_TOAST_WIDTH,
+                },
+            }
         });
         let mut chats: Vec<_> = self
             .app_toast_view

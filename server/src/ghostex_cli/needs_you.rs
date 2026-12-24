@@ -182,12 +182,12 @@ fn print_answer(subcommand: &str, answer: &Value) {
             );
         }
         "suggest" if answer["coordinator"] == true => println!(
-            "{} added under Statuses in your coordinator's Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches your coordinator as a message.",
+            "{} added under Suggestions in your coordinator's Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches your coordinator as a message.",
             text("id"),
             text("title"),
         ),
         "suggest" => println!(
-            "{} added under Statuses in the Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches you as a message.",
+            "{} added under Suggestions in the Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches you as a message.",
             text("id"),
             text("title"),
         ),

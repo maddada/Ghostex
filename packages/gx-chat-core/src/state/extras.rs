@@ -196,6 +196,9 @@ pub struct PanelsState {
     /// answer, the message, whether it is a Reply, whether it is the message (else the record),
     /// the call's parameters, and the RPC id it went under.
     pub board_answer_waiting: Vec<(String, String, String, bool, bool, serde_json::Value, u64)>,
+    /// The records of [`Self::board_answer_requests`] that are repeats of one gxserver never
+    /// answered, which it may have taken all the same.
+    pub board_answer_resent: std::collections::BTreeSet<u64>,
     /// Each page's questions answered in the reader's draft, asked, and sent on their own ("Send
     /// this one"), `(answered, total, sent)`, by page id, as its gxserver last said (`extras::work_cards::load_page_counts`).
     pub page_question_counts: std::collections::BTreeMap<String, (u64, u64, u64)>,
@@ -290,6 +293,7 @@ impl Default for PanelsState {
             board_answer_generation: 0,
             board_answer_calls: Default::default(),
             board_answer_waiting: Default::default(),
+            board_answer_resent: Default::default(),
             page_question_counts: Default::default(),
             answered_page_ids: Default::default(),
             page_count_requests: Default::default(),

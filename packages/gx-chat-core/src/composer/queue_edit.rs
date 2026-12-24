@@ -9,6 +9,7 @@
 use serde_json::{json, Value};
 
 use crate::composer::queue::queue_capabilities;
+use crate::composer::submission::SubmissionMode;
 use crate::effect::Effect;
 use crate::state::ChatState;
 use crate::wire::{ChatRpcMethod, RpcOutcome};
@@ -53,9 +54,13 @@ pub fn advance(state: &mut ChatState, request_id: u64, outcome: &RpcOutcome) -> 
         state.composer.queue_edit = Some(edit);
         return Vec::new();
     }
-    // A step that throws ends the action; the removal's failure is already on the error bar.
+    // A step that fails ends the action, and its failure is already on the error bar.
     let RpcOutcome::Ok { result } = outcome else {
-        return Vec::new();
+        return match edit.stage {
+            // The row is still in the queue.
+            QueueEditStage::Removing => Vec::new(),
+            QueueEditStage::Reading | QueueEditStage::Queueing => vec![give_back(&edit.text)],
+        };
     };
     match edit.stage {
         QueueEditStage::Removing => {
@@ -102,6 +107,13 @@ pub fn advance(state: &mut ChatState, request_id: u64, outcome: &RpcOutcome) -> 
         }
         QueueEditStage::Queueing => insert(edit.text),
     }
+}
+
+/// The removed row's words go into the chat box beside what it holds.
+///
+/// CDXC:SessionChat 2026-12-24 WHY: once the removal answered, this edit holds the only copy of the message. A later step that failed (gxserver restarting between the calls, or the chat box's own text refused by the queue) used to end the edit and drop it: the row was gone from the queue and its words were nowhere. The chat box still holds its own text then, so the words are merged with it, never written over it.
+fn give_back(text: &str) -> Effect {
+    crate::composer::send::submission_failed(SubmissionMode::Queue, text)
 }
 
 /// `requests.push({kind: 'composer', method: 'insert', params: {content}})`.
