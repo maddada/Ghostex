@@ -113,6 +113,7 @@ pub(crate) mod native_changes;
 pub(crate) mod native_changes_host;
 pub(crate) mod native_chat;
 pub(crate) mod native_docs;
+pub(crate) mod native_inbox;
 pub(crate) mod native_kanban;
 pub(crate) mod native_media_gen;
 mod native_mode_intro;
