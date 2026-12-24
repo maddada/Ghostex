@@ -2,9 +2,12 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NativeSidebarSnapshot {
+    /// The groups are the lanes of Ghostex Flow (gx_store/lane_list.rs) rather than projects.
+    #[serde(default)]
+    pub(crate) lists_lanes: bool,
     pub(crate) scroll_scope: String,
     pub(crate) rename_request: Option<NativeSidebarRenameRequest>,
     pub(crate) reveal_request: Option<NativeSidebarRevealRequest>,
@@ -80,9 +83,22 @@ impl NativeSidebarSnapshot {
     }
 }
 
+impl NativeSidebarGroup {
+    /// Whether the computer `session` runs on is out of reach. The chats of a lane can be on more
+    /// than one (gx_store/lane_list.rs), and so can those of a project the user put a chat with.
+    pub(crate) fn is_out_of_reach(&self, session: &NativeSidebarSession) -> bool {
+        let own = session.details.get("stale").and_then(Value::as_bool);
+        own.unwrap_or(self.is_stale)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NativeSidebarGroup {
+    /// A lane of Ghostex Flow, or its chats without one, instead of a project: what its header
+    /// draws in place of a project's icon and folder facts.
+    #[serde(skip)]
+    pub(crate) lane: Option<Arc<ghostex_gx_core::LaneView>>,
     #[serde(skip)]
     pub(crate) title_tooltip: Option<ghostex_gx_core::ProjectTooltip>,
     pub(crate) group_id: String,

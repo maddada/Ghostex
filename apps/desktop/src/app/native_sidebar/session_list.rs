@@ -50,7 +50,7 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let snapshot = self.native_sidebar.snapshot.clone();
+        let snapshot = self.native_sidebar.listed().cloned();
         let group_id = group.group_id.clone();
         let appearance = appearance.clone();
         let scale = appearance.scale;
@@ -139,7 +139,7 @@ impl GhostexGpuiApp {
                                 scale,
                                 tops: tops.clone(),
                                 heights: card_heights.clone(),
-                                rows: super::focus_order::SpanRows::Sessions(sessions.clone()),
+                                sessions: sessions.clone(),
                                 built: built.clone(),
                                 kept,
                             },

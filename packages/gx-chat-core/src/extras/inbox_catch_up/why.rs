@@ -11,21 +11,28 @@ use serde_json::{json, Value};
 
 use crate::extras::work_cards::at_ms;
 use crate::state::ChatState;
-use crate::transcript::reference_words::reference_line;
+use crate::transcript::reference_words::{
+    one_line, pieces_value, reference_pieces, words_of, Piece,
+};
 
 use super::text;
 
 /// The most of the words the line and its tooltip carry.
 const MAX_CHARS: usize = 600;
 
-/// `{label, text}`, or `null` when what was asked is not known.
+/// `{label, text, pieces}`, or `null` when what was asked is not known.
 pub(super) fn asked(state: &ChatState, row: &Value) -> Value {
     let words = match crate::extras::work_source::work_of(state) {
         Some(work) => item_of(state, work, row).and_then(|item| request_of(item, row)),
         None => own_message(state, row),
     };
     match words {
-        Some(words) => json!({ "label": "You asked for this", "text": words }),
+        // `pieces` only when a picture is among the words; an older phone draws `text`.
+        Some(words) => json!({
+            "label": "You asked for this",
+            "text": words_of(&words),
+            "pieces": pieces_value(&words),
+        }),
         None => Value::Null,
     }
 }
@@ -171,17 +178,17 @@ fn item_of<'a>(state: &ChatState, work: &'a Value, row: &Value) -> Option<&'a Va
 }
 
 /// The request behind a line of work when the row came: its newest one from before, else its first.
-fn request_of(item: &Value, row: &Value) -> Option<String> {
+fn request_of(item: &Value, row: &Value) -> Option<Vec<Piece>> {
     let rows = item["requests"]["rows"].as_array()?;
     let came = row["at"].as_i64();
     let before = rows.iter().rev().find(|request| {
         came.is_none_or(|came| at_ms(text(request, "at")).is_none_or(|asked| asked <= came))
     });
-    reference_line(text(before.or_else(|| rows.first())?, "text"), MAX_CHARS)
+    line(text(before.or_else(|| rows.first())?, "text"))
 }
 
 /// The user's last message before the row came, in a chat with no lines of work.
-fn own_message(state: &ChatState, row: &Value) -> Option<String> {
+fn own_message(state: &ChatState, row: &Value) -> Option<Vec<Piece>> {
     let messages = &state.messages.composed;
     let from = row["messageId"]
         .as_str()
@@ -203,10 +210,7 @@ fn own_message(state: &ChatState, row: &Value) -> Option<String> {
                 Some(card) => {
                     let words =
                         crate::transcript::page_answers::split_all_page_answers(&card.text).1;
-                    reference_line(
-                        &crate::transcript::page_change::plain_text(&words),
-                        MAX_CHARS,
-                    )
+                    line(&crate::transcript::page_change::plain_text(&words))
                 }
                 None => pictures_only(message),
             },
@@ -215,21 +219,33 @@ fn own_message(state: &ChatState, row: &Value) -> Option<String> {
 
 /// "Image #1 Image #2" for a message of the user's that is pictures and no words, which
 /// `sent_history::card` skips.
-fn pictures_only(message: &ChatMessage) -> Option<String> {
-    let own = message.role == ChatRole::User
-        && message.source == ChatSource::Transcript
-        && !message.queued
-        && !message.blocks.is_empty()
-        && message
-            .blocks
-            .iter()
-            .all(|block| matches!(block, ChatBlock::ImageRef { .. }));
-    own.then(|| {
-        (1..=message.blocks.len())
-            .map(|number| format!("Image #{number}"))
-            .collect::<Vec<_>>()
-            .join(" ")
-    })
+fn pictures_only(message: &ChatMessage) -> Option<Vec<Piece>> {
+    if message.role != ChatRole::User || message.source != ChatSource::Transcript || message.queued
+    {
+        return None;
+    }
+    let mut pieces = Vec::new();
+    for (index, block) in message.blocks.iter().enumerate() {
+        let ChatBlock::ImageRef { path, .. } = block else {
+            return None;
+        };
+        if index > 0 {
+            pieces.push(Piece {
+                text: " ".to_string(),
+                path: None,
+            });
+        }
+        pieces.push(Piece {
+            text: format!("Image #{}", index + 1),
+            path: path.clone().filter(|path| !path.is_empty()),
+        });
+    }
+    (!pieces.is_empty()).then_some(pieces)
+}
+
+fn line(words: &str) -> Option<Vec<Piece>> {
+    let line = one_line(&reference_pieces(words), MAX_CHARS);
+    (!line.is_empty()).then_some(line)
 }
 
 #[cfg(test)]
@@ -248,14 +264,14 @@ mod tests {
     fn asked_in(blocks: Value) -> Option<String> {
         let mut state = ChatState::default();
         state.messages.composed = vec![std::sync::Arc::new(message("a", blocks))];
-        own_message(&state, &json!({ "at": 5 }))
+        own_message(&state, &json!({ "at": 5 })).map(|words| words_of(&words))
     }
 
     #[test]
     fn a_request_stored_with_links_reads_as_words() {
         let of = |words: String| {
             let item = json!({ "requests": { "rows": [{ "text": words }] } });
-            request_of(&item, &json!({}))
+            request_of(&item, &json!({})).map(|words| words_of(&words))
         };
         assert_eq!(
             of(format!("{PICTURE} I went ahead")).unwrap(),

@@ -18,11 +18,12 @@ use std::collections::BTreeSet;
 use crate::core::Core;
 use crate::keys::{ProjectKey, SessionKey};
 
+use super::home_space::HOME_SPACE_ID;
 use super::inputs::SidebarInputs;
 use super::machine_spaces::section_spaces_enabled;
 use super::model::SidebarViewModel;
 use super::reveal::{machine_key, unfiltered};
-use super::spaces::{selection_shows_project, SpaceSelection, SpacesState, OTHER_SPACE_ID};
+use super::spaces::{selection_shows_project, SpaceSelection, OTHER_SPACE_ID};
 
 /// What one of the Space menu's three sleeps acts on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -136,16 +137,11 @@ pub fn plan_space_sleep(
         return None;
     }
     let machine = machine_key(&inputs.ui.selected_machine_id);
-    let spaces = SpacesState::from_wire(
-        &super::workspaces::window_spaces(core.presentation(), inputs, &machine)?.into_owned(),
-    );
-    // The one list files every machine's projects by every machine's Spaces (`merged.rs`).
-    let spaces = match inputs.host.merge_machines && machine.is_local() {
-        true => super::merged::union_spaces_of(core.presentation(), inputs, spaces),
-        false => spaces,
-    };
+    let spaces = super::home_space::row_spaces(core.presentation(), inputs, &machine)?;
     let selection = if space_id == OTHER_SPACE_ID {
         SpaceSelection::Other
+    } else if space_id == HOME_SPACE_ID {
+        SpaceSelection::Home
     } else if spaces.spaces.contains_key(space_id) {
         SpaceSelection::Space(space_id.to_string())
     } else {
@@ -161,13 +157,7 @@ pub fn plan_space_sleep(
         .iter()
         .map(|group| {
             let project = group.space_project.as_ref();
-            selection_shows_project(
-                &selection,
-                &spaces,
-                project.map(|project| project.project_id.as_str()),
-                project.and_then(|project| project.collection_id.as_deref()),
-                project.and_then(|project| project.parent_project_id.as_deref()),
-            )
+            selection_shows_project(&selection, &spaces, project)
         })
         .collect();
 

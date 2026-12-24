@@ -495,6 +495,43 @@ pub(crate) fn has_busy_threads(
     false
 }
 
+/// The message that puts to sleep (or closes) the ones of `sessions` that a project's Sleep Inactive
+/// (or Close Inactive) would, for a set of chats that is no project, as a lane of Ghostex Flow.
+/// `None` when there is none.
+pub fn inactive_sessions_message(
+    core: &Core,
+    sessions: impl Iterator<Item = SessionKey>,
+    action: BulkAction,
+) -> Option<Value> {
+    let inactive = |key: &SessionKey| {
+        // Refused on a computer that is out of reach, like a project's.
+        let live = core.presentation().loaded_live(&key.machine).is_some();
+        let row = core.presentation().session(key).filter(|_| live);
+        row.is_some_and(|row| {
+            is_inactive(&row) && (action == BulkAction::Close || !row.non_cli_mode)
+        })
+    };
+    let ids: Vec<String> = sessions
+        .filter(inactive)
+        .map(|key| key.to_sidebar_session_id())
+        .collect();
+    if ids.is_empty() {
+        return None;
+    }
+    Some(match action {
+        BulkAction::Close => json!({
+            "type": "closeSessions",
+            "sessionIds": ids,
+            "closeSource": "closeInactive",
+        }),
+        _ => json!({
+            "type": "setSessionsSleeping",
+            "sessionIds": ids,
+            "sleeping": action == BulkAction::Sleep,
+        }),
+    })
+}
+
 /// The project's rows that pass a test, in the daemon's own array order.
 ///
 /// The order is rebuilt from `sortKey` rather than read off a list, for the reason

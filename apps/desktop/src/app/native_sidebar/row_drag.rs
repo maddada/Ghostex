@@ -9,7 +9,7 @@ use gpui::{
 use super::{appearance::SidebarAppearance, model::NativeSidebarSession};
 use crate::app::{consts::*, helpers::*};
 
-/// The blue a row lights up in for a drop (drag.rs, flow/list.rs).
+/// The blue a row lights up in for a drop (drag.rs).
 pub(super) const LANDS_COLOR: u32 = 0x60a5fa;
 
 #[derive(Clone)]
@@ -25,7 +25,7 @@ pub(crate) enum RowDragIdentity {
     Session {
         session: Arc<NativeSidebarSession>,
     },
-    /// A lane of Ghostex Flow's list (flow/lane_row.rs).
+    /// A lane of Ghostex Flow's list (flow/lane_header.rs).
     #[cfg_attr(ghostex_web, allow(dead_code))]
     Lane,
     /// A web page of that list (flow/page_row.rs).
@@ -111,8 +111,7 @@ impl RowDragPreview {
                     * scale))
                 // The card's own insets, so the icon and title stay where they were grabbed.
                 .pl(px((5.0
-                    + (super::threads::thread_depth(session)
-                        + super::threads::list_level(session))
+                    + super::threads::thread_depth(session)
                         * super::threads::THREAD_INDENT)
                     * scale))
                 .pr(px(6.0 * scale))
@@ -138,7 +137,6 @@ impl RowDragPreview {
                         .justify_center()
                         .child(super::icons::session_drag_icon(session, appearance)),
                 ),
-            // The lane row's own measures (flow/lane_row.rs).
             RowDragIdentity::Lane => row
                 .h(px(super::session_list::SESSION_HEIGHT * scale))
                 .pl(px(5.0 * scale))

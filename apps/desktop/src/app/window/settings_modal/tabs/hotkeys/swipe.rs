@@ -9,7 +9,7 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{SectionSearch, should_show_setting};
 use super::HotkeysTab;
-use ghostex_settings_catalog::{Platform, swipe_keys};
+use ghostex_settings_catalog::{Platform, hotkey_label, swipe_keys};
 use gpui::{AnyElement, Context, Window};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -47,13 +47,21 @@ impl HotkeysTab {
                 let default = default.and_then(Value::as_str).unwrap_or_default();
                 page.take_swipe_keys(key, default.to_string(), cx);
             });
+            // Each choice is its icons, then the keys in words.
+            let mut options = row.options;
+            for option in &mut options {
+                if option.value != swipe_keys::OFF {
+                    let icons = hotkey_label(&option.value, platform);
+                    option.label = format!("{icons}  {}", option.label.replace('+', " "));
+                }
+            }
             let drawn = select_field(
                 self,
                 p,
                 key,
                 spec,
                 Some(reset),
-                &row.options,
+                &options,
                 &swipe_keys::chosen(platform, key, |key| Some(values.string(key))),
                 None,
                 move |page: &mut Self, value, _window, cx| page.take_swipe_keys(key, value, cx),
@@ -69,7 +77,7 @@ impl HotkeysTab {
                 )
                 .body(format!(
                     "{} already goes with \"{}\". Pick other keys here, or change that one first.",
-                    swipe_keys::keys_label(&refused.value, platform),
+                    hotkey_label(&refused.value, platform),
                     swipe_keys::title(refused.taken_by),
                 ))
                 .action(NoticeAction::secondary(
