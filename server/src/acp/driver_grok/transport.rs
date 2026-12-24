@@ -183,93 +183,42 @@ impl GrokActivityReporter {
         };
         let (tx, rx) = mpsc::channel::<Option<String>>();
         thread::spawn(move || {
-            let mut pending_next: Option<Option<String>> = None;
-            loop {
-                let mut stop_error = match pending_next.take() {
-                    Some(v) => v,
-                    None => match rx.recv() {
-                        Ok(v) => v,
-                        Err(_) => return,
-                    },
-                };
-                while let Ok(next_err) = rx.try_recv() {
-                    if next_err.is_some() {
-                        stop_error = next_err;
-                    }
-                }
-                let (act, sid, perm, interrupted) = {
-                    let s = state.lock().unwrap_or_else(|p| p.into_inner());
-                    let front = s
-                        .pending_requests
-                        .front()
-                        .map(|r| r.to_pending_permission());
-                    let act = if front.is_some() {
-                        "attention"
-                    } else if s.working {
-                        "working"
-                    } else {
-                        "idle"
+            crate::acp::activity_report::deliver_reports(
+                &rx,
+                &crate::acp::activity_report::RETRY_DELAYS,
+                |waiting: Option<String>, newer| newer.or(waiting),
+                |stop_error| {
+                    let (act, sid, perm, interrupted) = {
+                        let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        let front = s
+                            .pending_requests
+                            .front()
+                            .map(|r| r.to_pending_permission());
+                        let act = if front.is_some() {
+                            "attention"
+                        } else if s.working {
+                            "working"
+                        } else {
+                            "idle"
+                        };
+                        (
+                            act,
+                            s.native_session_id.clone(),
+                            front,
+                            s.last_turn_interrupted,
+                        )
                     };
-                    (
+                    ep.report_activity_with_error(
+                        &family,
                         act,
-                        s.native_session_id.clone(),
-                        front,
-                        s.last_turn_interrupted,
+                        sid.as_deref(),
+                        None,
+                        perm.as_ref(),
+                        interrupted,
+                        stop_error.as_deref(),
                     )
-                };
-                let mut ok = ep.report_activity_with_error(
-                    &family,
-                    act,
-                    sid.as_deref(),
-                    None,
-                    perm.as_ref(),
-                    interrupted,
-                    stop_error.as_deref(),
-                );
-                for delay_ms in [500u64, 1_000, 2_000] {
-                    if ok {
-                        break;
-                    }
-                    match rx.recv_timeout(Duration::from_millis(delay_ms)) {
-                        Ok(next_err) => {
-                            pending_next = Some(next_err.or(stop_error));
-                            break;
-                        }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            let (act, sid, perm, interrupted) = {
-                                let s = state.lock().unwrap_or_else(|p| p.into_inner());
-                                let front = s
-                                    .pending_requests
-                                    .front()
-                                    .map(|r| r.to_pending_permission());
-                                let act = if front.is_some() {
-                                    "attention"
-                                } else if s.working {
-                                    "working"
-                                } else {
-                                    "idle"
-                                };
-                                (
-                                    act,
-                                    s.native_session_id.clone(),
-                                    front,
-                                    s.last_turn_interrupted,
-                                )
-                            };
-                            ok = ep.report_activity_with_error(
-                                &family,
-                                act,
-                                sid.as_deref(),
-                                None,
-                                perm.as_ref(),
-                                interrupted,
-                                stop_error.as_deref(),
-                            );
-                        }
-                    }
-                }
-            }
+                },
+            );
         });
         Self { tx: Some(tx) }
     }

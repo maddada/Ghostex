@@ -76,7 +76,8 @@ pub use flags::{
     owns_flags_message, plan_flags_request, FlagsRequest, SessionFlags, FLAGS_MESSAGE_TYPES,
 };
 pub use fork::{
-    apply_fork_answer, owns_fork_message, plan_fork_request, ForkFollowUp, ForkRequest,
+    apply_fork_answer, forked_session, owns_fork_message, plan_fork_request, ForkFollowUp,
+    ForkRequest,
 };
 pub use generate_title::{
     plan_generate_session_title, title_command_runs_agy, TITLE_COMMAND_AGY_REFUSAL,

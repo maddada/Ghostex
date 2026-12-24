@@ -401,7 +401,7 @@ fn close_if_safe(
 }
 
 /// Closes a finished subworker as a session's own Close does, unless anything speaks for keeping it
-/// (subworker_keep_open.rs). Whether it closed.
+/// (session_keep_open.rs). Whether it closed.
 fn close_session_if_safe(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -410,29 +410,9 @@ fn close_session_if_safe(
     opener_ref: &str,
     shared_folder: Option<&str>,
 ) -> bool {
-    if super::subworker_keep_open::keep_open_reason(db, repository, key, shared_folder).is_some() {
-        return false;
-    }
-    let mut params = Map::new();
-    for (name, value) in [
-        ("action", "close"),
-        ("projectId", key.0.as_str()),
-        ("sessionId", key.1.as_str()),
-        ("reason", "subworkerFinished"),
-        ("closeSource", "server.subworkerFinished"),
-        ("closedByRef", opener_ref),
-    ] {
-        params.insert(name.to_string(), json!(value));
-    }
-    dispatch_zmx_lifecycle_http_blocking(
-        state,
-        "/api/transitionSession".to_string(),
-        Uuid::new_v4().to_string(),
-        params,
-    )
-    .response
-    .status()
-    .is_success()
+    super::session_keep_open::subworker_keep_open_reason(db, repository, key, shared_folder)
+        .is_none()
+        && super::session_keep_open::close_by_itself(state, key, "subworkerFinished", opener_ref)
 }
 
 fn tick_remote(state: &AppState, memory: &mut Memory) -> Vec<Question> {

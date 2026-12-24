@@ -85,8 +85,12 @@
 - **Chats no longer show the messages Ghostex sends to the agent by itself.** The instructions a coordinator, Ghostex AI or GBot starts with, "carry on" after a restart or a usage limit, and similar notes are gone from the chat, in old chats too. The agent still gets them. Where Ghostex adds its rules to something you or a coordinator wrote, such as a worker's task, an automation's prompt or a bug report, only the written part shows. The same on the computer, in the browser and on the phone.
 - **Freefall 0.3.1.** Live talks through Gemini Live 1, and OpenAI Realtime 2.1 can be picked. It asks before it types into a password field and never sees password managers. Freefall asks to be installed again once, on first use.
 - **Freefall tells you when your Cua driver is out of date.** Newer versions control browsers much better. Press Update in the Freefall panel, in Settings > Extensions > Freefall or on your phone; Not now hides it until a newer version is out.
+- **Finished workers close by themselves.** Two hours after a coordinator's worker finishes, its chat closes, also while the app is closed. Anything it still needs from you goes to the Inbox first, and answering there opens the chat again with its history. Pinned chats, open questions, running jobs and work that isn't merged keep a chat open. Workers that had already finished close the same way, a few at a time. Turn it off in Settings > Coordinators > Close finished workers.
 - **On Windows, pages get the keys of your own keyboard layout.** Shortcuts and games that go by a key's place now work on German, French and other layouts, with Draw web pages in the window on.
 - **Browser history leaves out sign-in codes.** Some sites put a one-time code in the address when you sign in; new visits are saved without it.
+- **A Browser page that stays blank repairs itself.** Ghostex draws it again, and opens it anew once if that didn't help. It waits while you have text typed there.
+- **A Browser page that crashes says so.** A card takes its place, with Reload to open it again. Before, the page stayed empty.
+- **Mute a Browser tab.** A tab that plays sound shows a speaker. Click it to mute the tab, and again to hear it, or right-click the tab.
 
 ## 14.1.0 - 2026-12-23
 
