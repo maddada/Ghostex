@@ -103,6 +103,11 @@ pub enum Intent {
         project: ProjectKey,
         title: String,
     },
+    /// Say on a session's row what is being done to it, or that it is over.
+    ShowRowWork {
+        session: SessionKey,
+        work: Option<crate::RowWork>,
+    },
     /// Show an optimistic lifecycle or activity value until the daemon reports it, reports
     /// something newer, or the patch expires.
     PatchSession {
@@ -946,6 +951,9 @@ impl Core {
             }
             Intent::RenameProject { project, title } => {
                 output.changes = self.presentation.rename_project(&project, &title);
+            }
+            Intent::ShowRowWork { session, work } => {
+                output.changes = self.presentation.set_row_work(&session, work);
             }
             Intent::TakeBackProjectRename { project, title } => {
                 output.changes = self.presentation.take_back_project_rename(&project, &title);

@@ -140,6 +140,7 @@ impl GhostexGpuiApp {
                     .get("sessionId")
                     .and_then(Value::as_str)
                     .and_then(SessionKey::parse_sidebar_session_id);
+                let task = self.gx_store_say_going_to_sleep(message, task, cx);
                 cx.spawn(async move |this, cx| {
                     if task.await == LifecycleAnswer::Failed {
                         let _ = this.update(cx, |this, cx| {
@@ -274,9 +275,9 @@ impl GhostexGpuiApp {
 
     /// Answers a `forkSession` command in Rust when the store owns it.
     ///
-    /// Nothing local happens until the daemon has made the session, so there is no optimistic
-    /// half here and nothing to take back: the only thing that moves before the call is which
-    /// group is active, and a failed fork leaves the user looking at the row they clicked
+    /// The copy's row shows at once, marked as being made (gx_store/row_work.rs), and goes again
+    /// when the daemon could not make it. No pane moves before the daemon has made the session, so
+    /// a failed fork leaves the user looking at the row they clicked
     /// (packages/gx-core/src/sidebar_actions/fork.rs).
     ///
     /// The source group is the ROW's, so a fork from inside a user-made group activates that group
@@ -323,6 +324,7 @@ impl GhostexGpuiApp {
                 self.gx_store_update_sidebar_list(cx);
             }
         }
+        let copy = self.gx_store_show_copy_being_made(&request.session, cx);
         let path = request.rpc_path;
         let params = request.rpc_params.clone();
         let background = cx.background_executor().clone();
@@ -332,7 +334,7 @@ impl GhostexGpuiApp {
                 gxserver_rpc_result_task(&background, path, params, LIFECYCLE_RPC_TIMEOUT).await;
             let round_trip_ms = started.elapsed().as_millis() as u64;
             let _ = this.update(cx, |this, cx| {
-                this.gx_store_apply_fork_answer(&request, result, round_trip_ms, cx);
+                this.gx_store_apply_fork_answer(&request, copy, result, round_trip_ms, cx);
             });
         })
         .detach();
@@ -342,6 +344,7 @@ impl GhostexGpuiApp {
     fn gx_store_apply_fork_answer(
         &mut self,
         request: &ForkRequest,
+        copy: Option<SessionKey>,
         result: Result<Value, String>,
         round_trip_ms: u64,
         cx: &mut gpui::Context<Self>,
@@ -350,6 +353,13 @@ impl GhostexGpuiApp {
             let document = self.gx_store.workspace_groups.sync.document();
             apply_fork_answer(document, request, result.as_ref().map_err(String::as_str))
         };
+        let made = follow_ups.iter().find_map(|follow_up| match follow_up {
+            ForkFollowUp::PlacePane { session, .. } => Some(session.clone()),
+            _ => None,
+        });
+        if self.gx_store_chat_was_made(copy, made.as_ref(), cx) {
+            return;
+        }
         let mut placed = false;
         for follow_up in follow_ups {
             match follow_up {
