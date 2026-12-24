@@ -355,7 +355,7 @@ pub(crate) fn only_prints_help(command: &str) -> bool {
 /// CDXC:Cli 2026-12-24 DECISION: User: "with --help or -h, nothing may act". `ghostex server restart --help` restarted the live server and `ghostex app-update restart --help` the app, because a group left out of the help gate looked for the flag only in its first word. A group added to `HELP_GATE_EXCLUDED` either looks for it in all its words itself or is listed here.
 fn help_further_along(command: &str, args: &[String]) -> Option<Vec<String>> {
     let (verb, rest) = args.split_first()?;
-    if verb.starts_with('-') && command != "notify" {
+    if verb == "--" || verb.starts_with('-') && command != "notify" {
         return None;
     }
     if !args::asks_for_help(rest) {
@@ -1486,6 +1486,7 @@ mod tests {
         assert_eq!(help("extensions builtin on --help"), None);
         assert_eq!(help("server restart --json"), None);
         assert_eq!(help("notify Done -- --help"), None);
+        assert_eq!(help("notify -- --help"), None);
     }
 
     #[test]

@@ -34,6 +34,10 @@ pub async fn run_from_env() -> Result<()> {
 /// Hook processes run on every tool event and Codex caps Interrupt at 3 seconds. They need neither the daemon runtime nor storage migration and build identity discovery before they can report an event or return outside Ghostex.
 /// CDXC:AgentHooks 2026-11-18 WHY: the statusline helpers run on every status line refresh (about 1.2 a second across 40 Claude sessions in GitHub #666), and each one built the multi-thread runtime, migrated storage and read the build identity before storing one payload. They are dispatched here too.
 pub fn run_hook_command(args: &[String]) -> Option<Result<()>> {
+    // Only as the lone argument: a statusline hook's words are the user's own command.
+    if args.len() == 2 && crate::ghostex_cli::args::asks_for_help(args) {
+        return None;
+    }
     match args.first().map(String::as_str) {
         Some("agent-statusline") => {
             Some(run_statusline_hook(args[1..].to_vec()).map_err(anyhow::Error::from))
