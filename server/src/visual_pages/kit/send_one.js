@@ -230,6 +230,8 @@ function sendOne(questions,host){
     fold.back=moved&&{side:side,from:before[side],scroll:moved.scroll,s:moved.s};
   }
   function press(fold,op){
+    /* Not a script's click (`pressed` in theme.rs). */
+    if(api.__pressed&&!api.__pressed())return;
     var why=host.busy(),unit=fold.unit,given={},shown={},now=Date.now(),before=fold.node.getBoundingClientRect(),name="\u201c"+titleOf(fold)+"\u201d";
     if(why){unit.error=why;draw();return;}
     /* The page's last card answers the page, so words in "Anything else?" must be with Ghostex before it goes: they wait for Submit then. */

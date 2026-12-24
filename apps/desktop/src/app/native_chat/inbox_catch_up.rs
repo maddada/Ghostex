@@ -275,6 +275,10 @@ impl NativeChatView {
                 let Some(answer) = answers::by_hotkey(&ask["answers"], answer) else {
                     return false;
                 };
+                // Held down, the key would answer every ask that slides in.
+                if event.is_held {
+                    return true;
+                }
                 answer["command"].clone()
             }
             ("pause", Some("catchUpRead")) => value["pause"]["go"]["command"].clone(),

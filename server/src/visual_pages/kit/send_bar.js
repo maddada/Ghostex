@@ -188,7 +188,7 @@ function sendBar(root,bar,send,label,count,status,info,panels){
   addEventListener("resize",resized);
   document.addEventListener("focusin",function(){requestAnimationFrame(clearOfBar);});
   document.addEventListener("input",function(){requestAnimationFrame(clearOfBar);});
-  window.__ghostexKit.barPress=function(id){var b=Array.prototype.filter.call(bar.children,function(c){return c.getAttribute("data-gx-item")===id;})[0];if(!b||b.disabled)return false;b.click();return true;};
+  window.__ghostexKit.barPress=function(id){var b=Array.prototype.filter.call(bar.children,function(c){return c.getAttribute("data-gx-item")===id;})[0];if(!b||b.disabled)return false;if(window.ghostex&&ghostex.__press)ghostex.__press();b.click();return true;};
   /* The window says how much it folded, so Tab skips what it does not show. */
   window.__ghostexKit.barFold=function(n){n=Math.max(0,Math.min(LAST,n|0));if(host&&n!==fold){watch.disconnect();setFold(n);watch.observe(bar,WATCH);}};
   if(windowKeys)document.body.append(windowKeys);

@@ -109,6 +109,24 @@ pub fn session_has_question(session: &Value) -> bool {
         || session_awaits_answer(session)
 }
 
+/// Whether the agent of a running session said it waits for the user, card or not
+/// (CDXC:SessionStatus 2026-12-24 in session_status/user_wait.rs).
+pub fn session_agent_waits_on_user(session: &Value) -> bool {
+    effective_lifecycle_state(session) == "running"
+        && crate::session_status::activity_waits_on_user(
+            session.pointer("/runtimeSettings/agentActivity"),
+        )
+}
+
+/// Whether anything in this session waits for the user: an approval, a question, a to-do for them,
+/// a connector or media card, or an agent that only said so. A finished turn's attention alone is
+/// not a wait.
+pub fn session_waits_on_user(session: &Value, generated_at: &str) -> bool {
+    session_awaits_approval(session, generated_at)
+        || session_agent_waits_on_user(session)
+        || crate::presentation::turn_end_waits_on_user(session, generated_at)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -312,6 +330,21 @@ mod tests {
                 !session_awaits_answer(&session(lifecycle, "working", Some(asked_question()))),
                 "{lifecycle}"
             );
+        }
+    }
+    #[test]
+    fn a_session_waits_on_the_user_for_a_card_or_the_agents_word_but_not_for_a_finished_turn() {
+        for activity in ["attention", "idle"] {
+            for prompt in [approval(), asked_question()] {
+                let waiting = session("running", activity, Some(prompt));
+                assert!(session_waits_on_user(&waiting, NOW), "{waiting}");
+            }
+            let mut finished = session("running", activity, None);
+            assert!(!session_waits_on_user(&finished, NOW), "{activity}");
+            finished["runtimeSettings"]["agentActivity"]["waitsOnUser"] = json!(true);
+            assert!(session_waits_on_user(&finished, NOW), "{activity}");
+            finished["lifecycleState"] = json!("sleeping");
+            assert!(!session_waits_on_user(&finished, NOW), "{activity}");
         }
     }
 }
