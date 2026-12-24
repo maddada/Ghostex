@@ -8868,5 +8868,13 @@
  "Couldn't apply the permission level everywhere": "Die Berechtigungsstufe gilt noch nicht überall",
  "The lower level is saved but isn't in effect everywhere yet. Ghostex keeps trying, or restart Ghostex to apply it.": "Die niedrigere Stufe ist gespeichert, gilt aber noch nicht überall. Ghostex versucht es weiter, oder starten Sie Ghostex neu, um sie anzuwenden.",
  "Kept your lower permission level": "Ihre niedrigere Berechtigungsstufe bleibt",
- "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex konnte nicht erkennen, welche Berechtigungsstufe neuer ist, und hat die niedrigere behalten. Um sie zu erhöhen, öffnen Sie Einstellungen > Agent-Berechtigungen."
+ "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex konnte nicht erkennen, welche Berechtigungsstufe neuer ist, und hat die niedrigere behalten. Um sie zu erhöhen, öffnen Sie Einstellungen > Agent-Berechtigungen.",
+ "Install Freefall?": "Freefall installieren?",
+ "Ghostex downloads Freefall {version}, a version we checked, from GitHub and sets it up in its own folder.": "Ghostex lädt Freefall {version}, eine von uns geprüfte Version, von GitHub herunter und richtet es in einem eigenen Ordner ein.",
+ "It takes a few minutes and needs git, and Python 3.11 or uv.": "Das dauert ein paar Minuten und braucht git sowie Python 3.11 oder uv.",
+ "It takes a few minutes and needs git, PipeWire, and Python 3.11 or uv.": "Das dauert ein paar Minuten und braucht git, PipeWire sowie Python 3.11 oder uv.",
+ "It takes a few minutes and needs Apple's Command Line Tools, and Python 3.11 or uv.": "Das dauert ein paar Minuten und braucht die Command Line Tools von Apple sowie Python 3.11 oder uv.",
+ "Freefall is made by Walid Boulanouar and contributors, MIT license.": "Freefall ist von Walid Boulanouar und Mitwirkenden, MIT-Lizenz.",
+ "On Windows, the Bot API works only with a GBot on Claude Code. Change the agent {name} runs on in its Profile, then try again.": "Unter Windows funktioniert die Bot-API nur mit einem GBot auf Claude Code. Ändern Sie in seinem Profil den Agent, auf dem {name} läuft, und versuchen Sie es erneut.",
+ "The Bot API works only with a GBot on Claude Code or Codex. Change the agent {name} runs on in its Profile, then try again.": "Die Bot-API funktioniert nur mit einem GBot auf Claude Code oder Codex. Ändern Sie in seinem Profil den Agent, auf dem {name} läuft, und versuchen Sie es erneut."
 }
