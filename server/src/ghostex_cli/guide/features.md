@@ -7257,7 +7257,8 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   that choice only for a computer with an older Ghostex. Autopilot answers a card as soon as it shows, with no
   wait first. An approval Antigravity shows on its own screen
   (a chat that is not Native), and any card whose command can't be read whole
-  off the screen, always wait for you. In a chat that is not Native, Autopilot
+  off the screen, always wait for you. Turn off **Answer approval cards** on the
+  page (it is on by default) and every card waits for you. In a chat that is not Native, Autopilot
   approves a card only while the agent's terminal shows a permission prompt for
   that same request; otherwise it waits for you. A read-only thread (a coordinator's helper
   started with `--read-only`) never waits on Autopilot and stays read-only:

@@ -12205,9 +12205,20 @@
       "agentWritable": false
     },
     {
+      "key": "autopilotAnswerApprovals",
+      "title": "Answer approval cards",
+      "subtitle": "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.",
+      "tab": "autopilot",
+      "tabTitle": "Autopilot",
+      "section": "allowed",
+      "sectionTitle": "While you are away",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "autopilotUseLimitResets",
       "title": "Use a limit reset when an account hits its limit",
-      "subtitle": "Off by default. When a session Autopilot covers waits on its Claude account's usage limit and no other account has room, Autopilot uses one of that account's limit resets: the soonest-expiring one that clears the limit, once Anthropic confirms the account is at that limit. It waits if the limit lifts on its own within 30 minutes. Each use is in the security log and the bell. Only you can turn it on (agents are refused). Also ghostex autopilot limit-resets on|off.",
+      "subtitle": "Off by default. When a session Autopilot covers waits on its Claude account's usage limit and no other account has room, Autopilot uses one of that account's limit resets: the soonest-expiring one that clears the limit, once Anthropic confirms the account is at that limit. It waits if the limit lifts on its own within 30 minutes. Each use is in the Activity log and the bell. Only you can turn it on (agents are refused). Also ghostex autopilot limit-resets on|off.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
