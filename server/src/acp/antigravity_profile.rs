@@ -28,11 +28,6 @@ use serde_json::Value;
 
 use crate::session_chat_antigravity_mirror::is_safe_antigravity_session_id;
 
-/// The setting that turns the profile on for Native Antigravity chats started from then on.
-pub(crate) const SETTING: &str = "antigravityPrivateProfile";
-/// The id the profile's sign-in goes by in `/api/agentSignIn` (agent_sign_in.rs).
-pub(crate) const SIGN_IN_AGENT: &str = "antigravity-profile";
-
 /// The folder both of the profile's folders sit in, under the home folder.
 const ROOT: &str = ".gemini-profiles";
 /// The profile's `.gemini` folder.
@@ -44,9 +39,6 @@ const CONFIG: &str = "ghostex-config";
 const APP_DATA: &str = "antigravity-cli";
 /// agy's own folder inside a config folder: its account scope and file-kept secrets.
 const AGY_CONFIG: &str = "antigravity";
-/// The file in that folder that says which Google account's keyring entries are this agy's
-/// (accounts/usage_only/antigravity.rs `copy_saved_scope`). Without it agy knows no account.
-const SCOPE_FILE: &str = "credential-user-scope";
 
 /// What the user's `~/.gemini` gives the profile, as links: their own instructions and skills.
 /// Custom agents, plugins, hooks, MCP servers, rules and settings are not linked.
@@ -124,30 +116,18 @@ pub(crate) fn serves_conversation(home: &Path, conversation_id: &str) -> bool {
             && !real_holds_conversation(home, conversation_id))
 }
 
-/// Whether the setting is on, on a computer that can run the profile, while Settings offers it
-/// (off while hidden: settings-catalog availability.rs `NOT_OFFERED`).
-pub(crate) fn turned_on() -> bool {
-    supported_here()
-        && ghostex_settings_catalog::availability::offered(SETTING)
-        && crate::session_lifecycle::read_sidebar_settings(&crate::paths::get_gxserver_paths(None))
-            .as_ref()
-            .and_then(|settings| settings.get(SETTING))
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-}
-
-/// Whether a Native Antigravity chat starts its agy in the profile. A conversation is resumed (or
-/// forked) where it lives, whatever the setting says now: agy finds it nowhere else. A new one
-/// follows the setting.
+/// Whether a Native Antigravity chat starts its agy in the profile: only when it resumes (or forks)
+/// a conversation that lives there, since agy finds it nowhere else.
+///
+/// CDXC:AgentProviders 2026-12-24 DECISION:
+/// User (Q2547 "remove"): "ok so let's remove it for now. then later we'll revisit this if we notice issues with it. keep an md file somewhere about this decision and what we had etc so we bring it back in the future easily if needed". So the setting, its Settings rows and its own sign-in are gone and no new chat starts here; this file keeps only what chats already in the profile need. Supersedes the switch of 2026-11-29 and its hiding on 2026-12-01. How to bring it back: ai/antigravity-private-profile.md.
 pub(crate) fn used_for(home: &Path, resume_id: Option<&str>) -> bool {
     if !supported_here() {
         return false;
     }
-    match resume_id.map(str::trim).filter(|id| !id.is_empty()) {
-        Some(id) if holds_conversation(home, id) => true,
-        Some(id) if real_holds_conversation(home, id) => false,
-        _ => turned_on(),
-    }
+    resume_id
+        .map(str::trim)
+        .is_some_and(|id| !id.is_empty() && holds_conversation(home, id))
 }
 
 /// Called once by the Native host that starts its agy in the profile.
@@ -220,12 +200,6 @@ pub(crate) fn keyring_problem() -> Option<&'static str> {
     {
         Some(NO_KEYRING)
     }
-}
-
-/// Whether the profile's agy has ever been given a config folder (a sign-in or a chat made it).
-/// Until then the profile has no account, and nothing needs to run to know that.
-pub(crate) fn has_config_folder(home: &Path) -> bool {
-    std::fs::symlink_metadata(config_home(home).join(AGY_CONFIG)).is_ok_and(|meta| meta.is_dir())
 }
 
 /// What `agy acp` prints when it does not know `--gemini-dir` (an agy older than the profile
@@ -458,36 +432,5 @@ pub(crate) fn prepare(home: &Path) -> std::io::Result<()> {
             not_a_link(&entry.path())?;
         }
         Ok(())
-    }
-}
-
-/// CDXC:Security 2026-11-30 WHY:
-/// Deletes the profile's account scope file, which agy keeps in the profile's config folder. On a real agy this does not sign the profile out (the 2026-11-30 note on the module: the sign-in is one keyring entry for the whole computer, and agy writes the file again); it is what the row's Sign out does without touching the user's own agy. agy's own sign-out is never used for this (the first build ran it over ACP): it deletes the keyring entry of that Google account, which the user's own agy shares when both are signed in with the same account, so Sign out on the profile's row would have signed Antigravity out everywhere on this computer (the security review of PR #888). Nothing outside the profile is touched and no agy is started. The keyring entry stays: it is the account's, not the profile's. A chat already running keeps its sign-in until it restarts.
-pub(crate) fn sign_out(home: &Path) -> Result<(), String> {
-    if !supported_here() {
-        return Err("Antigravity's private profile works only on Linux.".to_string());
-    }
-    let agy_config = config_home(home).join(AGY_CONFIG);
-    // Never through a link: the file deleted is the profile's own.
-    for dir in [home.join(ROOT), config_home(home), agy_config.clone()] {
-        match std::fs::symlink_metadata(&dir) {
-            Ok(meta) if meta.is_dir() => {}
-            Ok(_) => {
-                return Err(format!(
-                    "Antigravity's private profile can't be signed out: {} is not a folder of its own.",
-                    dir.display()
-                ));
-            }
-            // No folder yet: the profile was never signed in.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-    match std::fs::remove_file(agy_config.join(SCOPE_FILE)) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!(
-            "Ghostex couldn't sign the private profile out: {error}"
-        )),
     }
 }

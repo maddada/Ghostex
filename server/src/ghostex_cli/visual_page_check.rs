@@ -152,6 +152,10 @@ pub(crate) fn check_page_command(
     };
     let source = super::named_files::read_to_string(&path)
         .map_err(|error| CliError::Other(format!("Could not read {}: {error}", path.display())))?;
+    // First, since every other finding would be about both copies.
+    if let Some(refusal) = crate::visual_pages::doubled_page_refusal(&source) {
+        return Err(CliError::Other(refusal));
+    }
     let base_dir = path.parent().unwrap_or(Path::new("/"));
     let named_screens = if screens {
         let names = example_screens(&source);

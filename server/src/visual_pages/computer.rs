@@ -64,7 +64,14 @@ pub(crate) fn allowed<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
         }
         Method::POST => matches!(
             suffix,
-            "/draft" | "/scroll" | "/image" | "/answers" | "/card" | "/notice" | "/request-changes"
+            "/draft"
+                | "/scroll"
+                | "/image"
+                | "/answers"
+                | "/card"
+                | "/notice"
+                | "/request-changes"
+                | "/video-check"
         ),
         _ => false,
     };
@@ -291,4 +298,17 @@ fn video_range(value: &str) -> Option<(u64, u64)> {
         end.parse::<u64>().ok()?.min(most)
     };
     (start <= end).then_some((start, end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_linked_page_may_ask_about_its_video() {
+        let id = "d57e5e5ba02426f66b36947949f2e399";
+        let path = format!("/visual/{id}/video-check");
+        assert_eq!(allowed(&Method::POST, &path), Some(id));
+        assert_eq!(allowed(&Method::GET, &path), None);
+    }
 }
