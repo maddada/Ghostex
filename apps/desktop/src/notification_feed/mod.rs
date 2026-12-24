@@ -848,6 +848,17 @@ impl GhostexGpuiApp {
         self.toggle_gpui_titlebar_notifications_popup_at(None, window, cx);
     }
 
+    /// Opens the Notifications dropdown, or leaves it open.
+    pub(crate) fn show_gpui_notifications_popup(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Notifications) {
+            self.toggle_gpui_titlebar_notifications_popup(window, cx);
+        }
+    }
+
     /// Toggles the Notifications dropdown hanging from `anchor` (a clicked bell's own bounds, the
     /// sidebar menu's button), or from the last bell painted in the main window without one.
     ///

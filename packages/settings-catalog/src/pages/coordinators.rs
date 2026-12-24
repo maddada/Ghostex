@@ -41,7 +41,6 @@ fn low_usage() -> Section {
         vec![
             row("coordinatorLowUsage", "When an agent runs low", "Switch agent, Ask me or Wait for reset: what new threads do once every account of the agent they use has little room left."),
             row("coordinatorLowUsageAgent", "Switch to", "With Switch agent: the agent new threads move to, on its model and effort for each kind of work."),
-            row("coordinatorWeeklyCap", "Keep every account under", "No cap, or a share of the weekly limit no new thread starts above (85% of weekly and the like). Also ghostex coordinator setup weekly-cap."),
         ],
     )
 }

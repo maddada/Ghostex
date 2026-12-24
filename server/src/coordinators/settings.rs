@@ -1,12 +1,12 @@
 //! Settings > Coordinators: the one setup every coordinator shares (which agent, model and effort
-//! take large, focused and simple work, what happens when usage runs low, the weekly cap and the
+//! take large, focused and simple work, what happens when usage runs low and the
 //! computers threads may run on), the lineup the page offers, and the list of coordinators with
 //! whether each follows the newest rules. gxserver keeps the setup where the setup interview kept
 //! the user's default (setup.rs, synced as `coordinator/setup/defaults`), so every client, `start-thread`
 //! and `setup show` read one copy.
 //!
 //! CDXC:Coordinators 2026-12-04 DECISION:
-//! The user answered the coordinator playbook page: Q401 "A Coordinators page in Settings, under Agents and accounts"; Q402 its rows are Thread models (agent, model and effort for large, focused and simple work), When usage runs low (switch agent, ask me or wait, plus the weekly cap), which computers threads may run on, the playbook, effort level, board and Quiet View rows moved from the Chat page, and the list of coordinators showing whether each follows the newest rules; Q403 "One setup for every coordinator; one differs only when you tell it to ('Use Codex for this project' stays a note on that coordinator)"; Q404 a new coordinator does no setup steps: one line naming the models it uses and where to change them, then the user's request; Q405 How coordinators work stays a link on the page, never pushed into Needs you, and the feature ideas step is gone. Supersedes the 2026-11-26 decision in setup.rs that kept the answers in each coordinator's memory and changed them only by redoing the interview ("No Settings page").
+//! The user answered the coordinator playbook page: Q401 "A Coordinators page in Settings, under Agents and accounts"; Q402 its rows are Thread models (agent, model and effort for large, focused and simple work), When usage runs low (switch agent, ask me or wait), which computers threads may run on, the playbook, effort level, board and Quiet View rows moved from the Chat page, and the list of coordinators showing whether each follows the newest rules; Q403 "One setup for every coordinator; one differs only when you tell it to ('Use Codex for this project' stays a note on that coordinator)"; Q404 a new coordinator does no setup steps: one line naming the models it uses and where to change them, then the user's request; Q405 How coordinators work stays a link on the page, never pushed into Needs you, and the feature ideas step is gone. Supersedes the 2026-11-26 decision in setup.rs that kept the answers in each coordinator's memory and changed them only by redoing the interview ("No Settings page"). (The weekly cap was removed on 2026-12-24 at the user's request: server/src/ghostex_cli/coordinator/thread_account.rs.)
 //! SEE-ALSO: server/src/coordinators/setup_lineup.rs (the lineup and picks), server/src/ghostex_cli/coordinator/threads.rs (`start-thread --work`), apps/desktop/src/app/window/settings_modal/tabs/coordinators.rs (the page), packages/settings-catalog/src/pages/coordinators.rs (its search rows).
 
 use rusqlite::{Connection, OptionalExtension};
@@ -222,11 +222,9 @@ pub(super) fn lineup_view(agents: &[Agent], thread_rules: bool) -> Vec<Value> {
 /// The setup as the page and `start-thread` read it.
 pub(crate) fn setup_view(setup: &Setup, stored: Option<&Value>) -> Value {
     let mut view = setup.to_json();
-    view["weeklyCap"] = stored
-        .and_then(|stored| stored.get("weeklyCap"))
-        .filter(|cap| cap.is_number())
-        .cloned()
-        .unwrap_or(Value::Null);
+    // Phone apps before 14.2 still show the weekly cap's row, which was removed on 2026-12-24
+    // (ghostex_cli/coordinator/thread_account.rs): they read "No cap" and a pick changes nothing.
+    view["weeklyCap"] = Value::Null;
     view["saved"] = json!(stored.is_some());
     view["firstReplyLine"] = json!(first_reply_line(setup));
     view
@@ -377,14 +375,9 @@ fn read_view(
     }))
 }
 
-/// Saves `setup` as the shared setup, keeping what the page does not change (the weekly cap, the
+/// Saves `setup` as the shared setup, keeping what the page does not change (the
 /// accounts the old interview named).
-fn save(
-    db: &Connection,
-    setup: &mut Setup,
-    stored: Option<&Value>,
-    weekly_cap: Option<Value>,
-) -> Result<(), DomainStateError> {
+fn save(db: &Connection, setup: &mut Setup) -> Result<(), DomainStateError> {
     if setup.low != "own" {
         setup.rule = rule_for(
             &setup.low,
@@ -393,21 +386,11 @@ fn save(
             &setup.other_work,
         );
     }
-    let mut value = setup.to_json();
-    let cap = weekly_cap.unwrap_or_else(|| {
-        stored
-            .and_then(|stored| stored.get("weeklyCap"))
-            .cloned()
-            .unwrap_or(Value::Null)
-    });
-    if cap.is_number() {
-        value["weeklyCap"] = cap;
-    }
-    set_setup_default(db, Some(&value))
+    set_setup_default(db, Some(&setup.to_json()))
 }
 
 /// One change from the page: `{ work: { kind, agent?, model?, effort? } }`, `{ lowUsage }`,
-/// `{ otherAgent }`, `{ weeklyCap }` (a number, or null for none),
+/// `{ otherAgent }`,
 /// `{ computer: { serverId or name, rule } }` (an older page sends `{ name, allowed }`),
 /// `{ awayAfterMinutes }` or `{ keepFree: { memoryGb, storageGb } }`.
 pub(super) fn apply_change(
@@ -416,8 +399,7 @@ pub(super) fn apply_change(
     params: &Map<String, Value>,
 ) -> Result<(), DomainStateError> {
     let agents = agents_here(repository)?;
-    let (mut setup, stored) = shared_setup_as_saved(db, &agents)?;
-    let mut weekly_cap = None;
+    let (mut setup, _) = shared_setup_as_saved(db, &agents)?;
     if let Some(work) = params.get("work") {
         let kind = work["kind"].as_str().unwrap_or_default();
         let kind = if kind == "focused" { "hard" } else { kind };
@@ -462,21 +444,10 @@ pub(super) fn apply_change(
         })?;
         setup.other = Some(agent.clone());
         setup.other_work = matched_work(agent);
-    }
-    if let Some(cap) = params.get("weeklyCap") {
-        match cap {
-            Value::Null => weekly_cap = Some(Value::Null),
-            Value::Number(number)
-                if number.as_f64().is_some_and(|cap| cap > 0.0 && cap <= 100.0) =>
-            {
-                weekly_cap = Some(cap.clone())
-            }
-            _ => {
-                return Err(DomainStateError::bad_request(
-                    "weeklyCap is a percentage from 1 to 100, or null.",
-                ))
-            }
-        }
+    } else if params.get("otherAgent").is_some_and(Value::is_null) {
+        // An undo back to when no other agent was picked.
+        setup.other = None;
+        setup.other_work = Vec::new();
     }
     if let Some(computer) = params.get("computer") {
         // `rule` from this version's page and CLI; `allowed` from an older page's switch.
@@ -540,7 +511,7 @@ pub(super) fn apply_change(
             }
         }
     }
-    save(db, &mut setup, stored.as_ref(), weekly_cap)
+    save(db, &mut setup)
 }
 
 /// `/api/readCoordinatorSettings` `{}` answers `{ setup, agents, lowUsageChoices, computers,
@@ -663,7 +634,7 @@ pub fn take_first_reply_line(
 
 /// Moves every coordinator's old setup into the shared one, once. gxserver runs it at start,
 /// before it answers any request (server/foreground.rs), so every reader of the setup (Settings,
-/// `start-thread --work`, the weekly cap, older clients, settings sync) sees it migrated.
+/// `start-thread --work`, older clients, settings sync) sees it migrated.
 ///
 /// CDXC:Coordinators 2026-12-04 WHY:
 /// The setup interview saved each coordinator's answers twice: as the user's default and as that coordinator's "Setup:" memory notes. The shared setup is that default. So: when no default was saved, the newest coordinator's notes become it, a standard low-usage choice (switch, wait, ask) staying that choice; a coordinator whose picks match it loses its notes (it follows Settings now); one whose picks differ keeps the difference as one ordinary memory note, so no choice the user made for it is lost and it keeps working as before (the user removes that note to follow the shared setup). Picks are compared by agent, model and effort ids, never by their labels, which change with the agent's list. Accounts the interview said threads never use are kept in that note too, since only the user's "Only when I pick it" in Settings > Accounts enforces them. "Setup offered:" notes go. A free-text or "split" low-usage rule the page has no choice for moves word for word into the playbook overrides, which reach every coordinator the same way. Coordinators that already worked (old setup notes, threads, or a playbook read) never get the first reply line. It runs at gxserver start, before the startup gate opens, so no reader ever sees the old notes without the shared setup; the write transaction keeps a second gxserver starting at the same moment from running it twice.
@@ -695,10 +666,10 @@ fn migrate_in_transaction(db: &Connection, agents: &[Agent]) -> Result<(), Domai
     if setup_default(db)?.is_none() {
         if let Some((_, notes, _)) = with_notes.iter().max_by(|a, b| a.2.cmp(&b.2)) {
             let mut setup = setup_from_notes(notes, agents, &base_setup(agents));
-            save(db, &mut setup, None, None)?;
+            save(db, &mut setup)?;
         }
     }
-    let (mut shared, stored) = shared_setup_as_saved(db, agents)?;
+    let (mut shared, _) = shared_setup_as_saved(db, agents)?;
     // A low-usage rule the page has no choice for becomes an override, word for word.
     let mut moved_rule = None;
     if matches!(shared.low.as_str(), "own" | "share") && !shared.rule.trim().is_empty() {
@@ -723,7 +694,7 @@ fn migrate_in_transaction(db: &Connection, agents: &[Agent]) -> Result<(), Domai
             "ask"
         }
         .to_string();
-        save(db, &mut shared, stored.as_ref(), None)?;
+        save(db, &mut shared)?;
     }
     let mut hello = read_json(db, HELLO_KEY)?.unwrap_or_else(|| json!({}));
     for coordinator in coordinators {
