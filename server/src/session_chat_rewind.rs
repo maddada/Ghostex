@@ -38,7 +38,7 @@ mod native;
 mod step;
 
 pub(crate) use native::{go_back_to, rewind_in_flight};
-pub(crate) use step::{stopped_at, StoppedPart};
+pub(crate) use step::{stopped_at, went_on_since, StoppedPart};
 
 #[cfg(test)]
 #[path = "session_chat_rewind_tests.rs"]
