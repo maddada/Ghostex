@@ -352,6 +352,7 @@ impl List<'_> {
     /// Where the chat is when nobody puts it anywhere: with what started it, or else its project.
     fn home_group_of(&self, row: &SessionRow) -> Option<String> {
         let parent = row.coordinator_parent.as_ref();
+        let parent = parent.filter(|_| !row.is_only_linked());
         let parent = parent.and_then(|parent| {
             let (group, _) = self.model.group_of_row(&parent.to_sidebar_session_id())?;
             Some(owner_project_group_id(group).unwrap_or_else(|| group.to_string()))

@@ -421,7 +421,7 @@ fn place_chats(
         .collect();
     let home = |index: usize| -> Spot {
         let mut at = index;
-        while let Some(parent) = parents[at] {
+        while let Some(parent) = parents[at].filter(|_| !chats[at].linked) {
             if let Some(spot) = by_hand[parent] {
                 return spot;
             }
