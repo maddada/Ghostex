@@ -22,6 +22,7 @@ use super::view::{BeadsRequest, BeadsView};
 use crate::app::helpers::titlebar_svg_icon;
 use crate::app::native_kanban::palette::KanbanPalette;
 use crate::app::native_kanban::widgets::{KanbanButtonKind, kanban_button, text_area, text_field};
+use crate::app::window::native_modal_kit::MarkdownBox;
 
 pub(crate) struct Details {
     pub(crate) id: String,
@@ -950,25 +951,27 @@ impl BeadsView {
                 .child(section_label("Blocks", p))
                 .child(relation_rows(blocks, cx));
         }
-        body = body.child(section_label("Description", p)).child(
-            div()
-                .text_size(px(13.0))
-                .text_color(if description.is_empty() {
-                    p.faint
-                } else {
-                    p.foreground
-                })
-                .child(if loading && description.is_empty() {
-                    "Loading…".to_string()
-                } else if description.is_empty() {
-                    "No description.".to_string()
-                } else {
-                    crate::app::screenshot_mode::masked_string(description)
-                }),
-        );
+        body = body
+            .child(section_label("Description", p))
+            .child(if description.is_empty() {
+                div()
+                    .text_size(px(13.0))
+                    .text_color(p.faint)
+                    .child(if loading {
+                        "Loading…"
+                    } else {
+                        "No description."
+                    })
+                    .into_any_element()
+            } else {
+                MarkdownBox::new(format!("beads-description-{id}"), description, p)
+                    .typed()
+                    .scrolls_within(320.0)
+                    .into_any_element()
+            });
         body = body
             .child(section_label(format!("Comments {}", comments.len()), p))
-            .children(comments.iter().map(|comment| {
+            .children(comments.iter().enumerate().map(|(index, comment)| {
                 let author = shown_text(Some(comment), "author");
                 let when = parse_bd_time_ms(&shown_text(Some(comment), "created_at"))
                     .map(|time| relative_ago(time, &clock))
@@ -999,12 +1002,15 @@ impl BeadsView {
                                     .child(div().font_weight(FontWeight::MEDIUM).child(author))
                                     .child(div().text_color(p.muted).child(format!("· {when}"))),
                             )
-                            .child(div().text_size(px(13.0)).child(
-                                crate::app::screenshot_mode::masked_string(shown_text(
-                                    Some(comment),
-                                    "text",
-                                )),
-                            )),
+                            .child(
+                                MarkdownBox::new(
+                                    format!("beads-comment-{id}-{index}"),
+                                    shown_text(Some(comment), "text"),
+                                    p,
+                                )
+                                .typed()
+                                .scrolls_within(240.0),
+                            ),
                     )
             }))
             .child(

@@ -20,10 +20,17 @@ pub(crate) fn build_session_history_title_source(prompts: &[String]) -> Option<S
     let mut recent: Vec<String> = prompts
         .iter()
         .rev()
+        // Ghostex's own instructions never name a chat (gx-chat-core `internal_wake.rs`).
+        .map(|prompt| {
+            ghostex_gx_chat_core::transcript::internal_wake::shown_words(
+                crate::coordinators::strip_agent_message_header(prompt),
+            )
+        })
+        .filter(|prompt| !prompt.trim().is_empty())
         .take(GXSERVER_SESSION_HISTORY_TITLE_SOURCE_MESSAGE_COUNT)
         .map(|prompt| {
             js_string_slice_prefix(
-                crate::coordinators::strip_agent_message_header(prompt),
+                &prompt,
                 GXSERVER_SESSION_HISTORY_TITLE_SOURCE_MESSAGE_MAX_LENGTH,
             )
             .trim()
@@ -107,6 +114,7 @@ pub(crate) const BACKGROUND_MODEL_AUTO_NAME_SESSIONS_KEY: &str = "backgroundMode
 pub(crate) const BACKGROUND_MODEL_NAME_BOARD_ITEMS_KEY: &str = "backgroundModelNameBoardItems";
 pub(crate) const BACKGROUND_MODEL_GBOT_MEMORY_KEY: &str = "backgroundModelGbotMemory";
 pub(crate) const BACKGROUND_MODEL_COMMIT_MESSAGES_KEY: &str = "backgroundModelCommitMessages";
+pub(crate) const BACKGROUND_MODEL_FLOW_LANES_KEY: &str = "backgroundModelFlowLanes";
 
 /// Built-in Background model agents in fallback preference order.
 pub(crate) const BACKGROUND_MODEL_FALLBACK_ORDER: [&str; 5] =

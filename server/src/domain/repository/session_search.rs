@@ -31,7 +31,8 @@ impl DomainRepository<'_> {
                                     'forkFirstPromptAutoTitlePending', 'forkedFromSessionId',
                                     'previousAgentSessionIds', 'sessionPersistenceProvider',
                                     'sessionPersistenceName',
-                                    'coordinatorThread', 'remoteCoordinatorThreadOf'))
+                                    'coordinatorThread', 'remoteCoordinatorThreadOf', 'remoteSubworkerOf',
+                                    'flowChat'))
                        END AS runtimeSettingsJson,
                        CASE WHEN NOT json_valid(completionRulesJson) THEN completionRulesJson
                             WHEN json_type(completionRulesJson) = 'object' THEN '{}'

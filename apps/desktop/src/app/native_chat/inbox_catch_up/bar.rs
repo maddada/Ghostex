@@ -37,14 +37,18 @@ impl NativeChatView {
                         cx,
                     ));
                     left.extend(self.catch_up_snooze_button(&key, &card["snooze"], fills, p, cx));
-                    // A to-do style status: its link and Details, then Reply and Read (its Seen).
+                    // A to-do style status: its link and Details, then Reply and Seen.
                     right.extend(foot_lead);
                     right.extend(foot_buttons);
                     right.extend(self.catch_up_reply_button(&card, fills, p, cx));
                     right.push(key_button(
                         "inbox-catch-up-read",
                         &text(&card, "readLabel"),
-                        "Mark it read and go on",
+                        if card["review"].is_object() {
+                            "Approve it and go on"
+                        } else {
+                            "Mark it seen and go on"
+                        },
                         &bound_key("catchUpRead"),
                         false,
                         card["read"].clone(),

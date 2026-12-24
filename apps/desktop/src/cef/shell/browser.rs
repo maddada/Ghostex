@@ -21,6 +21,21 @@ pub(crate) fn next_page_appearance_devtools_message_id() -> c_int {
 thread_local! {
     /// Set while `create_without_activating_window` runs.
     static CREATING_WITHOUT_ACTIVATION: Cell<bool> = const { Cell::new(false) };
+    /// Set while `create_with_cpu_frames` runs.
+    static CREATING_WITH_CPU_FRAMES: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `create` with every windowless page it makes on CPU frames: for a page whose GPU frames
+/// never showed (app/element/blank_page.rs). CEF fixes the kind of frames when a page is made.
+pub fn create_with_cpu_frames<R>(create: impl FnOnce() -> R) -> R {
+    let was = CREATING_WITH_CPU_FRAMES.with(|flag| flag.replace(true));
+    let result = create();
+    CREATING_WITH_CPU_FRAMES.with(|flag| flag.set(was));
+    result
+}
+
+pub(super) fn creating_with_cpu_frames() -> bool {
+    CREATING_WITH_CPU_FRAMES.with(Cell::get)
 }
 
 /// Runs `create` with every browser it creates made without activating the window it is put in.
@@ -66,7 +81,7 @@ pub struct CefBrowser {
     /// DevTools, docked beside the page while open (`docked_devtools.rs`).
     docked_dev_tools: StdRc<DockedDevTools>,
     /// The page renders windowless and GPUI draws its frames (Windowless web views on,
-    /// cef/windowless_pages.rs); otherwise it is a windowed child view.
+    /// cef/windowless_pages.rs, or it is an island's); otherwise it is a windowed child view.
     windowless: bool,
     /// The window's content origin on screen (`set_screen_origin`), for a windowless page.
     screen_origin: Cell<(i32, i32)>,
@@ -77,6 +92,7 @@ pub struct CefBrowser {
     pinch_zoom: bool,
     /// Find for a page without a page metadata handler (`set_find_callbacks`).
     find_sink: BrowserFindSink,
+    page_sound: Option<StdRc<page_sound::PageSound>>,
 }
 
 /// The Files embed page (`manage.html?embed=1&path=…`) showing an Excalidraw drawing.
@@ -91,6 +107,7 @@ fn files_embed_shows_drawing(url: &str) -> bool {
 }
 
 impl CefBrowser {
+    /// `windowless` is what `cef::windowless_pages()` says, but for a page in an island.
     pub fn new(
         parent_native_view: *mut c_void,
         url: &str,
@@ -109,6 +126,7 @@ impl CefBrowser {
         page_load_end_handler: Option<PageLoadEndHandler>,
         mobile_user_agent: Option<BrowserMobileUserAgent>,
         initial_frame: Option<(Bounds<Pixels>, f32)>,
+        windowless: bool,
     ) -> Result<Self, String> {
         let _profile = crate::profiling::span(crate::profiling::Metric::CefCreate);
         /*
@@ -191,7 +209,6 @@ impl CefBrowser {
                 }
             },
         );
-        let windowless = crate::cef::windowless_pages();
         // A windowless page starts at its real size: the element draws no frame until one matches
         // its size (app/element/page_frame.rs).
         let (view_width, view_height, view_scale) =
@@ -202,9 +219,9 @@ impl CefBrowser {
                     scale_factor.max(0.5),
                 )
             });
-        let view = OffscreenView::new(view_width, view_height, view_scale);
+        let view = OffscreenView::new(view_width, view_height, view_scale, windowless);
         let window_info = if windowless {
-            windowless_window_info(platform::parent_window_handle(parent_native_view))
+            windowless_window_info(platform::parent_window_handle(parent_native_view), &view)
         } else {
             #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
             let mut window_info = platform::child_window_info(parent_native_view, &initial_bounds);
@@ -290,6 +307,16 @@ impl CefBrowser {
             .as_ref()
             .map(|_| GhostexGpuiDownloadHandler::new());
         let app_initiated_close = StdRc::new(Cell::new(false));
+        let page_sound = page_metadata_handler
+            .clone()
+            .map(page_sound::PageSound::new);
+        let mut extra_info = page_sound
+            .as_ref()
+            .and_then(|_| cef::dictionary_value_create());
+        if let Some(extra_info) = &mut extra_info {
+            let key = crate::cef::page_sound_bridge::PAGE_SOUND_EXTRA_INFO_KEY;
+            extra_info.set_bool(Some(&CefString::from(key)), 1);
+        }
         // A windowless page always has one, for its cursor.
         let display_handler = (windowless || page_metadata_handler.is_some()).then(|| {
             GhostexGpuiDisplayHandler::new(
@@ -359,6 +386,7 @@ impl CefBrowser {
                 trusted_clipboard_origin.clone(),
                 page_load_end_handler,
                 app_initiated_close.clone(),
+                page_sound.clone(),
             ))
         } else {
             /*
@@ -406,6 +434,7 @@ impl CefBrowser {
             jsdialog_handler,
             app_initiated_close.clone(),
             windowless.then(|| view.render_handler()),
+            page_sound.clone(),
         ));
         let mut request_context = cef_request_context_for_profile(profile)
             .map_err(|error| format!("failed to create GPUI CEF request context: {error}"))?;
@@ -423,7 +452,7 @@ impl CefBrowser {
             client.as_mut(),
             Some(&creation_url),
             Some(&browser_settings),
-            None,
+            extra_info.as_mut(),
             Some(&mut request_context),
         )
         .ok_or_else(|| {
@@ -476,7 +505,8 @@ impl CefBrowser {
             }
         }
 
-        let docked_dev_tools = DockedDevTools::new(browser.identifier(), parent_native_view);
+        let docked_dev_tools =
+            DockedDevTools::new(browser.identifier(), parent_native_view, windowless);
         let created = Self {
             browser: RefCell::new(browser),
             _client: client,
@@ -501,6 +531,7 @@ impl CefBrowser {
             view,
             pinch_zoom: !pinch_zoom_disabled,
             find_sink,
+            page_sound,
         };
         if let Some((bounds, scale_factor)) = initial_frame {
             created.set_bounds(bounds, scale_factor);
@@ -508,7 +539,7 @@ impl CefBrowser {
         Ok(created)
     }
 
-    /// The page renders windowless and GPUI draws it (Windowless web views on).
+    /// The page renders windowless and GPUI draws it.
     pub fn is_windowless(&self) -> bool {
         self.windowless
     }
@@ -670,6 +701,19 @@ impl CefBrowser {
     /// drags.
     pub fn offscreen_view(&self) -> &Arc<OffscreenView> {
         &self.view
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.browser.borrow().is_loading() != 0
+    }
+
+    /// Asks a windowless page to draw all of itself again.
+    pub fn draw_again(&self) {
+        let browser = self.browser.borrow();
+        if let Some(host) = browser.host() {
+            host.invalidate(cef::PaintElementType::VIEW);
+            self.view.frame_rate().note_load_activity(&browser);
+        }
     }
 
     /// The page's CEF browser, for the element's input.
@@ -855,6 +899,11 @@ impl CefBrowser {
             if visible {
                 host.invalidate(cef::PaintElementType::VIEW);
                 self.view.frame_rate().note_load_activity(&browser);
+                // One given the keyboard while it was still hidden (an island that slides back in)
+                // did not take it.
+                if windowless_page_has_focus(self.identifier()) {
+                    host.set_focus(1);
+                }
             }
             self.last_visible.set(Some(visible));
             note_page_view_on_screen(self.identifier(), visible);
@@ -1086,6 +1135,13 @@ impl CefBrowser {
         }
         self.focus();
         self.browser.borrow().go_forward();
+    }
+
+    /// The page plays on without a sound.
+    pub fn set_muted(&self, muted: bool) {
+        if let Some(sound) = &self.page_sound {
+            sound.set_muted(&self.browser.borrow(), muted);
+        }
     }
 
     pub fn reload(&self) {

@@ -50,13 +50,9 @@ pub(crate) struct Config {
     pub reminders: Option<bool>,
     pub reply_length_check: Option<bool>,
     pub block_subagents: Option<bool>,
-    /// Experimental: start a fresh backend conversation with a compact handover packet when this
-    /// Coordinator v2 hits its compaction threshold (Q1117, defaults off).
-    /// Stored in the sibling outer metadata key `freshChatRollover` (never inside `row["config"]`
-    /// on disk) so older `gxserver` builds with `deny_unknown_fields` on `Config` keep parsing
-    /// saved coordinator controls cleanly on downgrade.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fresh_chat_rollover: Option<bool>,
+    /// Fresh-chat rollover, removed on 2026-12-24 (rollover.rs): read so an app that still sends it is not refused (`deny_unknown_fields`), never kept or used.
+    #[serde(rename = "freshChatRollover", skip_serializing)]
+    _fresh_chat_rollover: serde::de::IgnoredAny,
 }
 impl Config {
     pub(super) fn customize(&self, c: &mut ResolvedCustomization) {
@@ -94,9 +90,6 @@ impl Config {
         if let Some(v) = self.block_subagents {
             c.block_subagents = v;
             c.has_explicit_block_subagents = true
-        }
-        if let Some(v) = self.fresh_chat_rollover {
-            c.fresh_chat_rollover = v;
         }
     }
     fn validate(&self) -> Result<()> {
@@ -176,15 +169,19 @@ impl Draft {
         Ok(d)
     }
 }
+/// Puts coordinator `k`'s own controls over the customization of its project.
+pub(crate) fn apply_controls(
+    db: &Connection,
+    k: &SessionKey,
+    custom: &mut ResolvedCustomization,
+) -> Result<()> {
+    config(db, k)?.customize(custom);
+    Ok(())
+}
 pub(crate) fn config(db: &Connection, k: &SessionKey) -> Result<Config> {
     let row = read_metadata(db, &storage(k))?;
-    let mut cfg: Config =
-        serde_json::from_value(row.get("config").cloned().unwrap_or(json!({})))
-            .map_err(|_| bad("Could not read coordinator controls. Reopen the control panel."))?;
-    if cfg.fresh_chat_rollover.is_none() {
-        cfg.fresh_chat_rollover = row.get("freshChatRollover").and_then(Value::as_bool);
-    }
-    Ok(cfg)
+    serde_json::from_value(row.get("config").cloned().unwrap_or(json!({})))
+        .map_err(|_| bad("Could not read coordinator controls. Reopen the control panel."))
 }
 fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
     if k.1.is_empty() {
@@ -232,16 +229,11 @@ fn write_config(
     config: &Config,
     first_request: &str,
 ) -> Result<()> {
-    let mut stored_config = config.clone();
-    let fresh_chat_rollover = stored_config.fresh_chat_rollover.take();
-    let mut payload = json!({
-        "config": stored_config,
+    let payload = json!({
+        "config": config,
         "firstRequest": first_request,
         "nonce": uuid::Uuid::new_v4().to_string(),
     });
-    if let Some(enabled) = fresh_chat_rollover {
-        payload["freshChatRollover"] = json!(enabled);
-    }
     write_metadata(db, &storage(k), &payload)
 }
 pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
@@ -310,21 +302,6 @@ pub(crate) fn checks(
     checks
 }
 
-/// Whether experimental Fresh-Chat Rollover is enabled for this coordinator (per-coordinator
-/// control panel toggle overrides the project/global setting; defaults to `false`, Q1117).
-pub(crate) fn fresh_chat_rollover_enabled(
-    paths: &crate::paths::GxserverPaths,
-    db: &Connection,
-    repo: &DomainRepository<'_>,
-    k: &SessionKey,
-) -> bool {
-    if let Ok(c) = config(db, k) {
-        if let Some(v) = c.fresh_chat_rollover {
-            return v;
-        }
-    }
-    super::customize::resolve_customization(db, repo, paths, Some(&k.0)).fresh_chat_rollover
-}
 pub(crate) fn handle(
     state: &AppState,
     db: &Connection,
@@ -366,7 +343,9 @@ pub(crate) fn handle(
     if op == "stamp" {
         let row = read_metadata(db, &storage(&k))?;
         let pending = read_metadata(db, &format!("{}/pending", storage(&k)))?;
-        return Ok(json!({"stamp": direct::stamp(&read(db, &k)?, &row, &pending, db, &k)?}));
+        let defaults = super::playbook::panel_defaults(db, repo, &state.paths, &k)?;
+        let stamp = direct::stamp(&read(db, &k)?, &row, &pending, &defaults, db, &k)?;
+        return Ok(json!({ "stamp": stamp }));
     }
     let agents = super::settings::agents_here(repo)?;
     let (setup, stored) = super::settings::shared_setup_as_saved(db, &agents)?;
@@ -455,9 +434,12 @@ pub(crate) fn handle(
                 let applied = apply(db, &k, &current.config, &defaults, params, own)?;
                 if applied.changed {
                     write_config(db, &k, &applied.config, &current.first_request)?;
+                    if op == "set" && !own {
+                        crate::agent_controls::note_panel_switch(state, db, &k, &applied.answer);
+                    }
                 }
                 let mut answer = applied.answer.clone();
-                match direct::settle_pending(&pending, &current, &applied, &defaults, &rev) {
+                match direct::settle_pending(&pending, &current, &applied, &rev) {
                     direct::Pending::Clear => {
                         write_metadata(db, &pending_key, &json!({}))?;
                         answer["clearedProposal"] = json!(true);
@@ -543,9 +525,6 @@ pub(crate) fn handle(
                 let mut c =
                     Draft::parse(params.get("draft").ok_or_else(|| bad("Missing draft."))?)?.config;
                 c.profile = name.into();
-                // Keep shared profiles go-back safe: experimental per-coordinator toggles stay on
-                // the coordinator rather than inside saved profile blobs.
-                c.fresh_chat_rollover = None;
                 profiles[name] = json!(c);
                 write_metadata(db, PROFILES, &profiles)?;
                 return Ok(json!({"profiles":profiles}));
@@ -639,7 +618,7 @@ pub(crate) fn handle(
             "changes": direct::changes_view(db, &k, &current.config)?,
         });
         if !k.1.is_empty() {
-            response["stamp"] = json!(direct::stamp(&current, &row, &pending, db, &k)?);
+            response["stamp"] = json!(direct::stamp(&current, &row, &pending, &defaults, db, &k)?);
         }
         if own {
             response["profiles"] = profiles;

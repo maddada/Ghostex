@@ -309,9 +309,15 @@ fn is_compaction_output(line: &str) -> bool {
 /// but a hook another tool registered answers `{}` (or any object), and matching the JSON demoted the
 /// whole row to a raw "Local command output" marker whenever a second hook was installed. Only "ran
 /// and succeeded" matters here; a failed receipt still falls through and stays readable.
-fn is_post_compact_success(line: &str) -> bool {
+///
+/// CDXC:SessionChat 2026-12-24 WHY:
+/// A PreCompact hook leaves the same receipt before the PostCompact ones, and one that printed nothing ends at "completed successfully" with no colon. Native Claude chats run one of Ghostex's own (server/src/acp/claude_session_start_hook.rs), so every compaction of theirs read as an ordinary command: a coordinator was told that an idle thread it had finished with "finished its turn, but its final message could not be read" (G5hii, G9cfn, G7flu).
+fn is_compact_hook_success(line: &str) -> bool {
     let lower = ascii_lower(line);
-    let Some(rest) = lower.strip_prefix("postcompact") else {
+    let Some(rest) = COMPACT_HOOKS
+        .iter()
+        .find_map(|hook| lower.strip_prefix(hook))
+    else {
         return false;
     };
     let space = leading_space_len(rest);
@@ -321,32 +327,42 @@ fn is_post_compact_success(line: &str) -> bool {
     let Some(rest) = rest[space..].strip_prefix('[') else {
         return false;
     };
-    // `\[.*\]\s+completed successfully:`: any bracket can close the list, so a `]` inside the
+    // `\[.*\]\s+completed successfully(:|$)`: any bracket can close the list, so a `]` inside the
     // hook's command does not hide the one the status follows.
     rest.match_indices(']').any(|(close, _)| {
         let tail = &rest[close + 1..];
         let space = leading_space_len(tail);
-        space > 0 && tail[space..].starts_with("completed successfully:")
+        space > 0
+            && tail[space..]
+                .strip_prefix("completed successfully")
+                .is_some_and(|after| after.is_empty() || after.starts_with(':'))
     })
 }
 
-/// Where each PostCompact receipt starts in one line of `/compact`'s output: a `PostCompact`
-/// word, at the start or after a space, followed by spaces and the `[` of its command list.
-fn post_compact_receipt_starts(line: &str) -> Vec<usize> {
+/// The hooks that leave a receipt under `/compact`, as the receipt names them, in lower case.
+const COMPACT_HOOKS: [&str; 2] = ["precompact", "postcompact"];
+
+/// Where each hook's receipt starts in one line of `/compact`'s output: a `PreCompact` or
+/// `PostCompact` word, at the start or after a space, followed by spaces and the `[` of its
+/// command list.
+fn compact_receipt_starts(line: &str) -> Vec<usize> {
     let lower = ascii_lower(line);
-    lower
-        .match_indices("postcompact")
-        .map(|(at, _)| at)
-        .filter(|&at| {
+    let mut starts: Vec<usize> = COMPACT_HOOKS
+        .iter()
+        .flat_map(|hook| lower.match_indices(hook))
+        .filter(|&(at, hook)| {
             let after_space = lower[..at]
                 .chars()
                 .next_back()
                 .is_none_or(crate::transcript::jsstr::is_js_space);
-            let rest = &lower[at + "postcompact".len()..];
+            let rest = &lower[at + hook.len()..];
             let space = leading_space_len(rest);
             after_space && space > 0 && rest[space..].starts_with('[')
         })
-        .collect()
+        .map(|(at, _)| at)
+        .collect();
+    starts.sort_unstable();
+    starts
 }
 
 /*
@@ -398,7 +414,7 @@ fn is_compaction_command_output(text: &str) -> bool {
     let lines: Vec<&str> = split_newlines(&body)
         .into_iter()
         .flat_map(|line| {
-            let starts = post_compact_receipt_starts(line);
+            let starts = compact_receipt_starts(line);
             let bounds: Vec<usize> = std::iter::once(0)
                 .chain(starts)
                 .chain(std::iter::once(line.len()))
@@ -417,7 +433,7 @@ fn is_compaction_command_output(text: &str) -> bool {
     is_compaction_output(completion)
         && hook_results
             .iter()
-            .all(|line| is_post_compact_success(line))
+            .all(|line| is_compact_hook_success(line))
 }
 
 /// What `/model`'s local-command output said.
@@ -941,7 +957,7 @@ fn idle_compaction_note(label: &str, detail: Option<String>) -> Value {
         "statuses": [
             first,
             {
-                "label": "Compacted while idle, before the prompt cache expired. Turn off in Settings > Agents > Claude Code.",
+                "label": "Compacted while you were away, to save usage. Turn this off in Settings > Agents > Claude Code.",
                 "tone": "neutral",
             },
         ],
@@ -996,7 +1012,8 @@ fn setting_status_label(message: &ChatMessage, text: &str) -> Option<String> {
 pub fn is_setting_status(message: &ChatMessage) -> bool {
     message.role == ChatRole::System
         && message.source == ChatSource::Transcript
-        && setting_status_label(message, js_trim(&joined_text(&message.blocks))).is_some()
+        && (crate::transcript::model_change::model_change_label(message).is_some()
+            || setting_status_label(message, js_trim(&joined_text(&message.blocks))).is_some())
 }
 
 /// A row after a turn's reply that belongs between turns rather than in the turn's work: a
@@ -1009,20 +1026,29 @@ pub fn is_turn_seam(message: &ChatMessage) -> bool {
         || crate::transcript::autopilot_runs::is_autopilot_run_row(message)
         || crate::transcript::secret_lines::is_secret_line(message)
         || crate::transcript::published_pages::is_published_page_row(message)
-        || is_imported_continuation_row(message)
+        || is_part_divider_row(message)
         || crate::transcript::worktree_ready::is_worktree_ready_row(message)
 }
 
-/// The id gxserver gives the line between an imported chat's history and what was said in
-/// Ghostex (server/src/session_chat_fork_stitch.rs `imported_lineage`).
-const IMPORTED_CONTINUATION_ID_PREFIX: &str = "fork-boundary:imported-";
+/// The ids gxserver gives the lines between two parts of one chat: an imported chat's history and
+/// what was said in Ghostex (server/src/session_chat_fork_stitch.rs `imported_lineage`), and the
+/// agents, projects and computers a chat went through (server/src/joined_chat/dividers.rs).
+const PART_DIVIDER_ID_PREFIXES: [&str; 3] = [
+    "fork-boundary:imported-",
+    "fork-boundary:switched:",
+    "fork-boundary:moved:",
+];
 
 /// CDXC:ChatImport 2026-12-05: the quiet line marking where an imported chat continues
 /// in Ghostex sits right after the imported chat's last reply, so as a plain system row it folded
 /// into that turn's "Worked for" and no one saw it. It stands between the turns instead, on the
-/// computer and the phone (whose chat core ships in its update).
-fn is_imported_continuation_row(message: &ChatMessage) -> bool {
-    message.role == ChatRole::System && message.id.starts_with(IMPORTED_CONTINUATION_ID_PREFIX)
+/// computer and the phone (whose chat core ships in its update). The line of a chat that changed
+/// its agent, project or computer (2026-12-23) stands between the turns for the same reason.
+fn is_part_divider_row(message: &ChatMessage) -> bool {
+    message.role == ChatRole::System
+        && PART_DIVIDER_ID_PREFIXES
+            .iter()
+            .any(|prefix| message.id.starts_with(prefix))
 }
 
 /// Whether a row of `role` can be a marker, a status or a hidden row at all
@@ -1042,6 +1068,12 @@ pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn>
         return Some(SuppressedTurn::Status {
             label: text,
             tone: Some(tone),
+        });
+    }
+    if let Some(label) = crate::transcript::model_change::model_change_label(message) {
+        return Some(SuppressedTurn::Status {
+            label,
+            tone: Some("neutral"),
         });
     }
     if message.role == ChatRole::System && message.source == ChatSource::Client {
@@ -1342,6 +1374,9 @@ pub fn suppressed_turn_presentation(message: &ChatMessage) -> Value {
             "text": label,
             "tone": tone,
         });
+    }
+    if let Some(row) = crate::transcript::model_change::presentation(message) {
+        return row;
     }
     if kind == "collapsed" && label == INTERRUPTED_LABEL {
         return interrupted_marker();

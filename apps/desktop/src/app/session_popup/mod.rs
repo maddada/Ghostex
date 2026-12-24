@@ -33,6 +33,9 @@
 //! (`session_popup_shows`), so its chat keeps streaming and its terminal viewer stays attached
 //! even after its pane shows another session.
 //!
+//! CDXC:SessionPopup 2026-12-24 WHY:
+//! Ghostex Flow has the same popups (the user's words are in app/islands/popouts.rs). A popup draws the view of whichever window is on show: Classic's of the session's tab, or the one the session had as an island, which leaves the strip meanwhile. `session_popup_shell_session` picks it. In Classic a session that was popped out in Flow and has no tab there goes on with the strip's view. It supersedes the first Flow builds, which offered no Popout and closed Classic's popups.
+//!
 //! SEE-ALSO: apps/desktop/src/app/native_kanban/window.rs, render/terminal_body_slot.rs (the
 //! placeholder), terminal_sync/gpui_engine_terminal_viewers.rs and session_chat_surfaces.rs (the
 //! on-screen checks), ghostex_capture/platform.rs (`set_window_stays_on_top`).
@@ -76,7 +79,7 @@ pub(crate) struct SessionPopupId(u64);
 pub(crate) struct SessionPopups {
     windows: Vec<SessionPopupWindow>,
     next_id: u64,
-    /// The launch's reopen ran (`reopen_saved_session_popups`).
+    /// The saved popups were opened again (`reopen_saved_session_popups`), or there were none.
     reopened: bool,
     /// The popup last brought forward, which a newly popped-out session joins.
     last_active: Option<SessionPopupId>,
@@ -315,11 +318,19 @@ fn window_options_bounds(
 
 impl GhostexGpuiApp {
     /// The shell id `key` has in this window right now: `None` while its project is not the one
-    /// the window shows (its views are parked) or before its tab exists.
+    /// the window shows (its views are parked) or before its tab exists. In Flow, and for one with
+    /// no tab that was popped out there, it is the strip's (app/islands/popouts.rs).
     pub(crate) fn session_popup_shell_session(
         &self,
         key: &SessionKey,
     ) -> Option<TerminalSessionId> {
+        let tab = self
+            .session_popup_tab_shell_session(key)
+            .filter(|_| !self.islands_on());
+        tab.or_else(|| self.popped_out_shell_session(key))
+    }
+
+    fn session_popup_tab_shell_session(&self, key: &SessionKey) -> Option<TerminalSessionId> {
         match key.machine.remote_id() {
             None => self
                 .local_workspace_session_mappings
@@ -354,7 +365,9 @@ impl GhostexGpuiApp {
     /// Whether the Agents session `session_id` is drawn in a popup: its pane shows the
     /// placeholder, and the chat and terminal reconciles count it as on screen.
     pub(crate) fn session_popup_shows(&self, session_id: TerminalSessionId) -> bool {
-        self.session_popup_for_shell(session_id).is_some()
+        // In Flow a popup has nothing to do with Classic's tab of the same session.
+        (!self.islands_on() || self.is_island_shell_session(session_id))
+            && self.session_popup_for_shell(session_id).is_some()
     }
 
     /// The popped-out sessions this window shows, by shell id, for the chat reconcile.
@@ -410,6 +423,11 @@ impl GhostexGpuiApp {
         let Some(key) = SessionKey::parse_sidebar_session_id(row_id.trim()) else {
             return;
         };
+        if self.islands_on() {
+            self.open_session_popup(key.clone(), cx);
+            self.focus_session_in_popup(key, cx);
+            return;
+        }
         if self.session_popups.containing(&key).is_none() {
             self.gx_store_focus_session_row(
                 row_id,
@@ -418,6 +436,37 @@ impl GhostexGpuiApp {
             );
         }
         self.open_session_popup(key, cx);
+    }
+
+    /// Option-click on a row in Flow: the session goes to a popup and the view stays in its lane.
+    /// `false` in Classic, where the row opens first.
+    pub(crate) fn open_session_popup_beside_lanes(
+        &mut self,
+        row_id: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.islands_on() {
+            self.open_session_popup_for_row(row_id, cx);
+        }
+        self.islands_on()
+    }
+
+    /// What opening `key` does beside showing it (it wakes, and counts as seen), once it is in its
+    /// popup. For Flow, where nothing opened it before: that would take the view to its lane.
+    pub(crate) fn focus_session_in_popup(&mut self, key: SessionKey, cx: &mut Context<Self>) {
+        let app = cx.entity();
+        // The window opens deferred as well, and before this.
+        cx.defer(move |cx| {
+            app.update(cx, |app, cx| {
+                if app.session_popups.containing(&key).is_some() {
+                    app.gx_store_focus_session_row(
+                        &key.to_sidebar_session_id(),
+                        crate::app::gx_store::RowFocusOptions::default(),
+                        cx,
+                    );
+                }
+            });
+        });
     }
 
     /// A focus of `row_id` (a row click, a notification, Quick Access) brings its popup forward
@@ -450,19 +499,26 @@ impl GhostexGpuiApp {
                 .session(session_id)
                 .is_some_and(|session| session.agent_icon == Some("browser"))
         {
-            self.dispatch_gpui_app_modal_toast(
-                "info",
-                "Browser tabs stay in the main window",
-                "Only chats and terminals can open in a popup for now.",
-                cx,
-            );
+            self.say_pages_stay_in_the_window(cx);
+            return;
+        }
+        if self.islands_on() && self.island_opens_in_classic(&key, cx) {
             return;
         }
         if let Some(id) = self.session_popups.join_target() {
             self.session_popup_join(id, key, cx);
             return;
         }
-        self.open_session_popup_window(vec![key], None, false, false, cx);
+        self.open_session_popup_window(vec![key], None, false, false, true, cx);
+    }
+
+    pub(crate) fn say_pages_stay_in_the_window(&mut self, cx: &mut Context<Self>) {
+        self.dispatch_gpui_app_modal_toast(
+            "info",
+            "Browser tabs stay in the main window",
+            "Only chats and terminals can open in a popup for now.",
+            cx,
+        );
     }
 
     /// Opens `key` in a popup of its own at `frame`, floating in front of the app's modals (the
@@ -478,7 +534,7 @@ impl GhostexGpuiApp {
             self.session_popup_activate(id, cx);
             return;
         }
-        self.open_session_popup_window(vec![key], Some(frame), true, true, cx);
+        self.open_session_popup_window(vec![key], Some(frame), true, true, true, cx);
     }
 
     /// `key` becomes the last tab of popup `id`, selected, and that popup comes forward.
@@ -543,13 +599,14 @@ impl GhostexGpuiApp {
     /// Opens a popup window with `keys` as its tabs, the first selected. `frame` places it (in
     /// GPUI's global space, a tab dragged out); otherwise it opens where its first session's popup
     /// was last, or centred on this Ghostex window. Unless `own_window`, sessions that find a
-    /// popup opened meanwhile join it instead.
+    /// popup opened meanwhile join it instead. Without `focus` the keyboard stays where it is.
     pub(crate) fn open_session_popup_window(
         &mut self,
         keys: Vec<SessionKey>,
         frame: Option<Bounds<Pixels>>,
         own_window: bool,
         floating: bool,
+        focus: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(lead) = keys.first().map(SessionKey::to_sidebar_session_id) else {
@@ -607,7 +664,7 @@ impl GhostexGpuiApp {
             window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
             app_id: crate::gpui_platform_window_app_id(),
             icon: crate::gpui_platform_window_icon(),
-            focus: crate::app::window_activation::may_take_keyboard(cx),
+            focus: focus && crate::app::window_activation::may_take_keyboard(cx),
             show: true,
             // A floating popup (the Docs window's Ask) opens in front of the app's modals instead
             // of tiled behind them. On Linux it has no parent, so it carries the DIALOG type every
@@ -744,8 +801,11 @@ impl GhostexGpuiApp {
     /// After a popup changed what it shows: the chat and terminal reconciles see what is on
     /// screen now, and the panes and popups redraw.
     pub(crate) fn session_popup_settle(&mut self, cx: &mut Context<Self>) {
+        self.islands_follow_popups(cx);
         for session_id in self.session_popup_shell_sessions() {
-            if !self.agents_chat_mode_sessions.contains(&session_id) {
+            if !self.agents_chat_mode_sessions.contains(&session_id)
+                && !self.is_island_shell_session(session_id)
+            {
                 self.ensure_agents_gpui_engine_terminal_view(session_id, cx);
             }
         }
@@ -798,15 +858,30 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        let popup = self.session_popups.windows.remove(index);
-        let handle = popup.window;
-        crate::app::gx_store::client_presence::clear_window_viewed_sessions(handle.window_id(), cx);
-        crate::app::helpers::set_own_glass_window(handle.window_id(), false);
-        cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, _| window.remove_window());
-        });
+        remove_popup_window(self.session_popups.windows.remove(index).window, cx);
         self.session_popup_save_open_list();
         self.session_popup_settle(cx);
+    }
+
+    /// A draft in a popup was sent to another project or computer: its tab is the session it became.
+    pub(crate) fn session_popup_goes_on_as(
+        &mut self,
+        draft: &SessionKey,
+        session: SessionKey,
+        cx: &mut Context<Self>,
+    ) {
+        let popups = self.session_popups.windows.iter_mut();
+        for popup in popups.filter(|popup| popup.contains(draft)) {
+            if popup.lead == draft.to_sidebar_session_id() {
+                popup.lead = session.to_sidebar_session_id();
+            }
+            for key in popup.keys.values_mut().filter(|key| *key == draft) {
+                *key = session.clone();
+            }
+            popup.revision += 1;
+        }
+        self.session_popup_save_open_list();
+        cx.notify();
     }
 
     /// Takes `row_id`'s session out of its popup quietly (its tab's close button, Cmd+W): it is
@@ -1015,9 +1090,9 @@ impl GhostexGpuiApp {
         saved::set_open(self.workspace_window_slot, open);
     }
 
-    /// Launch: the popups this window had open when the app quit open again, each where it was
-    /// with the same tabs. They show their sessions once the window has restored them.
-    pub(crate) fn reopen_saved_session_popups(&mut self, cx: &mut Context<Self>) {
+    /// Launch: the popups this window had open open again, each where it was with the same tabs.
+    /// They show their sessions once the window has restored them.
+    pub(crate) fn reopen_saved_session_popups(&mut self, focus: bool, cx: &mut Context<Self>) {
         if self.session_popups.reopened {
             return;
         }
@@ -1029,10 +1104,18 @@ impl GhostexGpuiApp {
                 .collect::<Vec<_>>();
             if !keys.is_empty() {
                 // Each saved popup opens as its own window, not as tabs of the first.
-                self.open_session_popup_window(keys, None, true, false, cx);
+                self.open_session_popup_window(keys, None, true, false, focus, cx);
             }
         }
     }
+}
+
+fn remove_popup_window(popup: AnyWindowHandle, cx: &mut Context<GhostexGpuiApp>) {
+    crate::app::gx_store::client_presence::clear_window_viewed_sessions(popup.window_id(), cx);
+    crate::app::helpers::set_own_glass_window(popup.window_id(), false);
+    cx.defer(move |cx| {
+        let _ = popup.update(cx, |_, window, _| window.remove_window());
+    });
 }
 
 /// `bounds` moved (not resized) so it sits inside `area` where it fits.

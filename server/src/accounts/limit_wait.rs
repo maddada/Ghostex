@@ -74,7 +74,7 @@ fn write_pool_episodes(db: &Connection, episodes: &BTreeMap<String, PoolEpisode>
     );
 }
 
-fn provider_title_name(provider: Provider) -> &'static str {
+pub(super) fn provider_title_name(provider: Provider) -> &'static str {
     match provider {
         Provider::Claude => "Claude",
         Provider::Codex => "Codex",
@@ -236,8 +236,7 @@ fn describe_counting(
             .map(|t| t.with_timezone(&Utc))
     };
     let full = |d: &'_ DiscoveredAccount| -> Vec<UsageWindow> {
-        d.usage
-            .iter()
+        d.limits()
             .filter(|w| counts(w) && w.used_percent >= 100.)
             .cloned()
             .collect()
@@ -365,8 +364,7 @@ fn describe_counting(
             let room = read.is_some_and(|d| {
                 super::recovery::reading_time(d).is_some()
                     && !d.usage.is_empty()
-                    && d.usage
-                        .iter()
+                    && d.limits()
                         .filter(|w| counts(w))
                         .all(|w| w.used_percent < 100.)
             });
@@ -418,21 +416,10 @@ fn window_name(window: &UsageWindow) -> String {
 /// Enters or refreshes the wait on `recovery` (saved by the caller). Emits ONE per-pool bell row
 /// and push notification per exhaustion episode (Q4472), never one per chat and never repeated on
 /// later passes or restarts.
-#[allow(dead_code)]
-pub(super) fn enter(
-    state: &AppState,
-    repo: &DomainRepository<'_>,
-    session: &Value,
-    recovery: &mut Value,
-    wait: Value,
-    provider: Provider,
-) {
-    enter_in_pool(state, repo, session, recovery, wait, provider, None);
-}
-
-/// Like [`enter`], keyed by the session's workspace account pool when `allowed_ids` is non-empty
-/// so an exhausted workspace pool gets its own single bell row and push notification without
-/// colliding with other workspaces or being cleared when another workspace's accounts have room.
+///
+/// Keyed by the accounts the session may move to (`pool`), so a workspace or a Space that ran out
+/// gets its own single bell row and push notification without colliding with the others or being
+/// cleared when another's accounts have room.
 pub(super) fn enter_in_pool(
     state: &AppState,
     repo: &DomainRepository<'_>,
@@ -440,16 +427,18 @@ pub(super) fn enter_in_pool(
     recovery: &mut Value,
     mut wait: Value,
     provider: Provider,
-    allowed_ids: Option<&[String]>,
+    pool: Option<&super::workspace_pool::Pool>,
 ) {
     let (Some(pid), Some(sid)) = (session["projectId"].as_str(), session["sessionId"].as_str())
     else {
         return;
     };
-    let pool_key = super::workspace_pool::pool_key(provider, allowed_ids);
-    let scoped_ids = allowed_ids
-        .filter(|ids| !ids.is_empty())
-        .map(|ids| ids.to_vec());
+    let pool_key = super::workspace_pool::pool_key(provider, pool);
+    let scoped_ids = pool.map(|ids| ids.to_vec());
+    let accounts_name = match pool.and_then(|pool| pool.space.as_ref()) {
+        Some(space) => format!("{}: {}", space.name, provider_title_name(provider)),
+        None => provider_title_name(provider).to_string(),
+    };
     let mut episodes = read_pool_episodes(repo.db);
     let session_ack = recovery
         .pointer("/accountWait/acknowledgedAt")
@@ -508,15 +497,23 @@ pub(super) fn enter_in_pool(
                 .map(str::to_string)
                 .unwrap_or_else(|| Utc::now().to_rfc3339());
             let pool_session_id = pool_notification_session_id(&pool_key);
+            let (title, subtitle, body) =
+                super::space_hold::bell(&wait, provider).unwrap_or_else(|| {
+                    (
+                        format!("{accounts_name} accounts at limit"),
+                        pool_subtitle(&wait),
+                        pool_body(&wait),
+                    )
+                });
             let notification_id = insert_notification_feed_row(
                 repo.db,
                 NewNotificationFeedRow {
                     project_id: ACCOUNT_NOTIFICATION_PROJECT_ID.to_string(),
                     session_id: pool_session_id.clone(),
                     kind: NOTIFICATION_FEED_KIND_FAILED,
-                    title: format!("{} accounts at limit", provider_title_name(provider)),
-                    subtitle: pool_subtitle(&wait),
-                    body: pool_body(&wait),
+                    title: title.clone(),
+                    subtitle,
+                    body,
                     agent_name: Some(provider.id().to_string()),
                     attention_event_id: None,
                 },
@@ -525,12 +522,7 @@ pub(super) fn enter_in_pool(
             .and_then(|item| item["id"].as_str().map(str::to_string));
             if let Some(id) = notification_id.as_deref() {
                 broadcast_notification_feed_changed(state);
-                crate::push::announce_pool_blocked(
-                    state,
-                    provider_title_name(provider),
-                    &pool_session_id,
-                    id,
-                );
+                crate::push::announce_pool_blocked(state, &title, &pool_session_id, id);
             }
             let created = PoolEpisode {
                 resets_at: wait["resetsAt"].as_str().map(str::to_string),
@@ -651,7 +643,7 @@ pub(super) fn settle_pools(
                             repo.db, &project, &session, provider,
                         );
                         active_pools
-                            .insert(super::workspace_pool::pool_key(provider, pool.as_deref()));
+                            .insert(super::workspace_pool::pool_key(provider, pool.as_ref()));
                     }
                 }
             }
@@ -748,7 +740,7 @@ pub(crate) fn acknowledge(
                 repo.get_project(pid).ok().flatten().and_then(|project| {
                     let p = launch::provider(&project, &session)?;
                     let pool = super::workspace_pool::session_pool(repo.db, &project, &session, p);
-                    Some(super::workspace_pool::pool_key(p, pool.as_deref()))
+                    Some(super::workspace_pool::pool_key(p, pool.as_ref()))
                 })
             });
         let same_pool = session_pool_key.as_deref() == Some(clicked_pool_key.as_str());
@@ -871,6 +863,16 @@ pub(super) fn restore(session: &Value) {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(key(pid, sid), wait.clone());
+    }
+}
+
+/// Takes the wait of `session` off its card, before its recovery is replaced.
+pub(super) fn drop_wait(session: &Value) {
+    if let (Some(pid), Some(sid)) = (session["projectId"].as_str(), session["sessionId"].as_str()) {
+        waits()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&key(pid, sid));
     }
 }
 

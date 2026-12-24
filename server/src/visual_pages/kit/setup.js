@@ -3,6 +3,8 @@ function setup(root){
   var seen=root.hasAttribute("data-gx-seen");
   /* Cards sent on their own (kit/send_one.js); null on a page without them. */
   var one=null;
+  /* Holds the reader's place while the page changes (kit/steady.js). */
+  var place=steadyPage();
   var used={},questions=[],options=[],exported=false,archiveState=null,sendState=null,archiveLabel=null,sendLabel=null;
   function hasReply(){return !!(seen&&notes&&notes.value.trim());}
   /* A draft restores only the questions it names (`partial`): one carried from an earlier version of the page (draft_carry.rs) holds just the reader's own answers, and the rest keep their Recommended picks. A saved draft names every question. */
@@ -40,7 +42,7 @@ function setup(root){
   function answerOf(q){var out={};q.collect(out);return JSON.stringify(out);}
   function opened(){var kept=ghostex.__draft&&ghostex.__draft("touched");listed=Array.isArray(kept);questions.forEach(function(q){q.last=answerOf(q);q.mine=q.last!==q.suggested||listed&&kept.indexOf(q.key)>=0;});if(typeof tallied==="function")tallied();}
   function touched(){var more=!listed;questions.forEach(function(q){var now=answerOf(q);if(now===q.last)return;q.last=now;if(!q.mine)q.mine=more=true;});if(more&&window.ghostex&&ghostex.__saveDraft){listed=true;ghostex.__saveDraft("touched",questions.filter(function(q){return q.mine;}).map(function(q){return q.key;}));}}
-  function changed(){touched();hideSkipConfirm();if(row&&!button.disabled&&bar.classList.contains("gx-said"))say("");syncOptions();syncSeenButton();syncAnswerButton();if(typeof tallied==="function")tallied();if(one)one.sync();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());}
+  function changed(){touched();hideSkipConfirm();if(row&&!button.disabled&&bar.classList.contains("gx-said"))say("");syncOptions();syncSeenButton();syncAnswerButton();if(typeof tallied==="function")tallied();if(one)one.sync();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());if(typeof tellHost==="function")tellHost();}
   addRowChoices(root);
   var made=addCardChoices(root),orphans=[];
   questions=Array.prototype.map.call(root.querySelectorAll("gx-question"),function(qe,index){return question(qe,index,used,changed);});
@@ -59,7 +61,7 @@ function setup(root){
   var cards=tidyCards(questions,explicit.concat(auto.options,rowTies));
   options=explicit.concat(auto.options,allRows,lists,cards);
   var empty=questions.filter(function(q){return q.isChoice&&!q.choices.length;}).map(function(q){return{question:q.key,tag:q.tag,title:q.title};});
-  window.__ghostexKit={tied:explicit.length,auto:auto.report.auto,untied:auto.report.untied,rows:rowTies.length,repeated:repeated,made:made,empty:empty,orphans:orphans,loose:looseCards(root)};syncOptions();
+  window.__ghostexKit={tied:explicit.length,auto:auto.report.auto,untied:auto.report.untied,rows:rowTies.length,repeated:repeated,made:made,empty:empty,orphans:orphans,loose:looseCards(root),steady:function(work){place.keep(work,{anywhere:true});}};syncOptions();
   function refoldAll(){allRows.forEach(function(o){o.refold();});lists.forEach(function(L){L.sync();});}
   if(allRows.length){
     refoldAll();addEventListener("load",refoldAll);if(document.fonts&&document.fonts.ready)document.fonts.ready.then(refoldAll);
@@ -117,10 +119,41 @@ function setup(root){
     changeSend.disabled=closed||!changeInput.value.trim();
   }
   function hideChangeDrawer(){if(changeDrawer)changeDrawer.hidden=true;}
-  function openChangeBox(){
+  /* CDXC:LivePages 2026-12-24 DECISION: User: "in the ask for changes box for live pages please allow me to use all the tags and paste images/files like we can in the actual chat box". An app that offers `__ghostexHostChangeBox` shows its own chat box under the page instead of this drawer (apps/desktop/src/app/page_change_box.rs, the phone's PageSheet), so the tags, pictures and files are the chat's own and the page never sees them. The page only says the box was asked for and brings the reader's answers so far, again on each change while it may be open, since Send closes the page without asking it anything. A browser tab and a shared page keep this drawer. */
+  var hostOpen=false,hostOff=false,hostTimer=0;
+  /* The web app shows the page in a frame, so the two talk by messages; it says in the address that it has a box (apps/gpui-web/www/src/catch-up-page.js). */
+  if(window.parent!==window&&/[?&]gx-change-box=1(&|$)/.test(location.search)&&!window.__ghostexHostChangeBox){
+    window.__ghostexHostChangeBox=function(message){window.parent.postMessage({type:"ghostexPageChangeBox",message:message},ghostex.__frameOrigin());return true;};
+    addEventListener("message",function(e){if(e.source===window.parent&&e.data&&e.data.type==="ghostexChangeBox")window.__ghostexKit.changeBox(String(e.data.state));});
+  }
+  function hostBox(type,more){
+    var host=window.__ghostexHostChangeBox,taken=true;
+    if(typeof host!=="function"||hostOff||exported||!window.ghostex||ghostex.shared)return false;
+    withPictures(function(pictures){
+      var collected=collect();
+      try{taken=host(JSON.stringify(Object.assign({type:type,path:location.pathname,title:document.title,answers:{draft:ghostex.__draftWith(collected),pickedSoFar:pickedSoFar(collected),images:pictures.length?pictures:undefined}},more||{})))===true;}catch(e){taken=false;}
+    });
+    return taken;
+  }
+  /* The app drops these while its box is closed. */
+  function tellHost(){if(typeof window.__ghostexHostChangeBox!=="function"||hostOff||hostTimer||button.disabled)return;hostTimer=setTimeout(function(){hostTimer=0;hostBox("askChangesAnswers");},120);}
+  document.addEventListener("input",tellHost);document.addEventListener("change",tellHost);
+  function pickedSoFar(collected){
+    var picked={};
+    questions.forEach(function(q){
+      var v=collected[q.key];
+      /* A picture still being saved into an empty box has not marked its question answered yet. */
+      if(!q.el.classList.contains("gx-has-answer")&&!(typeof v==="string"&&/\[Image #\d+\]\(/.test(v)&&savingImages.some(function(b){return q.el.contains(b.area);})))return;
+      if(v==null||v===SKIPPED||(Array.isArray(v)&&!v.length))return;
+      picked[q.tag||q.key]=v;
+    });
+    return picked;
+  }
+  function openChangeBox(pressed){
     if(button.disabled||exported||(window.ghostex&&(ghostex.shared||ghostex.answered||ghostex.withdrawn))||window.__gxReadOnly)return false;
     hideSkipConfirm();
     changeHint.classList.remove("gx-error");
+    if(hostBox("askChanges",{toggle:!!pressed})){hideChangeDrawer();return false;}
     syncChangeDrawer();
     if(window.ghostex&&ghostex.__refresh)ghostex.__refresh();
     changeDrawer.hidden=false;
@@ -128,46 +161,66 @@ function setup(root){
     changeInput.focus({preventScroll:true});
     return true;
   }
-  window.__ghostexKit.openChangeBox=openChangeBox;
+  window.__ghostexKit.openChangeBox=function(){return openChangeBox(false);};
+  /* An Android web view may add the app's hook only after this page has set itself up, when a page with unsent words has already opened its own drawer: the hook says it is here, and the app's box takes over. */
+  addEventListener("ghostexHostChangeBox",function(){if(!changeDrawer.hidden)openChangeBox(false);});
+  /* What the app says of its box (`ChangeBoxState` in apps/desktop/src/app/page_change_box.rs). */
+  window.__ghostexKit.changeBox=function(state){
+    hostOpen=state==="open";
+    if(state==="asked"){showAsked();if(window.ghostex&&ghostex.__flush)ghostex.__flush();}
+    else if(state==="cancelled"){if(window.ghostex&&ghostex.dropUnsentChange)ghostex.dropUnsentChange();}
+    else if(state==="unavailable"){hostOff=true;openChangeBox(false);}
+    else if(state==="notSent"){if(asked)showUnsent("","");}
+  };
   document.addEventListener("gx-page-meta",function(){if(!changeDrawer.hidden)syncChangeDrawer();});
   changeInput.addEventListener("input",function(){changeHint.classList.remove("gx-error");syncChangeDrawer();});
   askChanges.addEventListener("click",function(){
     if(!changeDrawer.hidden){hideChangeDrawer();return;}
-    openChangeBox();
+    openChangeBox(true);
   });
-  changeCancel.addEventListener("click",function(){hideChangeDrawer();if(!seen&&askChanges.offsetParent)askChanges.focus();});
+  changeCancel.addEventListener("click",function(){hideChangeDrawer();if(window.ghostex&&ghostex.dropUnsentChange)ghostex.dropUnsentChange();if(!seen&&askChanges.offsetParent)askChanges.focus();});
+  /* CDXC:LivePages 2026-12-24 DECISION: User: "when I ask for a change on a live page and then click Send, I wanted to optimistically update and just close the live page instantly ... it has to literally instantly close as soon as I click Send to Agent or I do Command-Enter on the "Ask for a change" box". The press is all the reader waits for: the app that shows the page takes the request and closes it (PAGE_API's requestChanges), and where nothing closes the page (a browser tab) it says "Changes requested" at once. A request that can't be sent opens the box again with the words and the reason. */
+  var asked=false,handedNote="";
+  function showAsked(){asked=true;hideChangeDrawer();button.disabled=askChanges.disabled=skipAll.disabled=true;say("Changes requested","Changes requested");}
+  function showUnsent(note,why){
+    asked=false;changeInput.disabled=changeCancel.disabled=button.disabled=askChanges.disabled=skipAll.disabled=false;syncSeenButton();syncAnswerButton();say("");
+    if(note&&!changeInput.value.trim())changeInput.value=note;
+    if(openChangeBox()){changeHint.classList.add("gx-error");changeHint.textContent="Not sent: "+why;}
+  }
   function submitChangeRequest(){
     var text=changeInput.value.trim();
-    if(!text||changeSend.disabled||!window.ghostex||!ghostex.requestChanges)return;
-    var collected=collect(),picked={};
-    questions.forEach(function(q){
-      if(!q.el.classList.contains("gx-has-answer"))return;
-      var v=collected[q.key];
-      if(v==null||v===SKIPPED||(Array.isArray(v)&&!v.length))return;
-      picked[q.tag||q.key]=v;
-    });
+    if(!text||changeSend.disabled||!window.ghostex||!ghostex.requestChanges||!pressed())return;
     changeSend.disabled=changeCancel.disabled=changeInput.disabled=true;
-    changeHint.classList.remove("gx-error");
-    changeHint.textContent="Sending to agent\u2026";
-    ghostex.requestChanges(text,collected,picked).then(function(res){
-      hideChangeDrawer();
-      changeInput.value="";
-      changeInput.disabled=changeCancel.disabled=false;
-      button.disabled=askChanges.disabled=skipAll.disabled=true;
-      var who=res&&res.targetState==="waiting_computer"&&res.computerName?"Waiting for "+res.computerName:res&&res.targetTitle?"Updating \u00b7 waiting for "+res.targetTitle:"Changes requested";
-      say(who,"Changes requested");
-    },function(err){
-      changeInput.disabled=changeCancel.disabled=false;
-      syncChangeDrawer();
-      changeHint.classList.add("gx-error");
-      changeHint.textContent=err&&err.message||"Could not send your change request.";
+    showAsked();
+    withPictures(function(pictures){
+      var collected=collect(),picked=pickedSoFar(collected);
+      stillPressed();
+      var sent=ghostex.requestChanges(text,collected,picked,pictures,function(why){say(why,"Not sent yet",why,true);});
+      sent.then(function(res){handedNote=res&&res.handedOff?text:"";changeInput.value="";changeInput.disabled=changeCancel.disabled=false;say("Changes requested","Changes requested");},function(err){showUnsent(text,err&&err.message||"Ghostex did not take it.");});
     });
   }
   changeSend.addEventListener("click",submitChangeRequest);
-  changeInput.addEventListener("keydown",function(e){
-    if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&!e.isComposing){e.preventDefault();submitChangeRequest();}
+  /* Stopped here, or the page's own Cmd/Ctrl+Enter would act on it as well. That one also sends the change while this box is open, wherever the focus is, and never the answers. */
+  changeDrawer.addEventListener("keydown",function(e){
+    if(changeDrawer.hidden)return;
+    if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&!e.isComposing){e.preventDefault();e.stopPropagation();submitChangeRequest();}
     else if(e.key==="Escape"){e.preventDefault();e.stopPropagation();hideChangeDrawer();}
   });
+  /* Words that never reached the agent (change_send.rs), found when the page opens or while it is open. */
+  function syncUnsent(){
+    var words=window.ghostex&&ghostex.changeUnsent;
+    if(window.ghostex&&ghostex.changeRequest)handedNote="";
+    if(words&&words.note&&words.at!==unsentShown&&!ghostex.changeRequest){unsentShown=words.at;showUnsent(words.note,words.reason||"Ghostex could not send it.");}
+    else if(asked&&!changeInput.disabled&&window.ghostex&&!ghostex.changePending&&!ghostex.changeRequest){
+      /* An app that keeps the page open took the request and never got it through. */
+      if(handedNote){var note=handedNote;handedNote="";showUnsent(note,"Ghostex could not send it.");return;}
+      asked=false;button.disabled=askChanges.disabled=skipAll.disabled=false;syncSeenButton();syncAnswerButton();say("");}
+  }
+  var unsentShown=0;
+  document.addEventListener("gx-page-meta",syncUnsent);
+  /* Only the reader's own press sends (`pressed`, theme.rs), never a script's click on these buttons. `stillPressed` carries a press over the wait it started, and is the app's own press for its keys and its drawn bar. */
+  function pressed(){return !window.ghostex||!ghostex.__pressed||ghostex.__pressed();}
+  function stillPressed(){if(window.ghostex&&ghostex.__press)ghostex.__press();}
   var skipAll=el("button","gx-skip-all");skipAll.type="button";skipAll.setAttribute("data-gx-item","skip");skipAll.append(el("span",null,"Skip all"));
   var skipConfirm=el("div","gx-skip-confirm"),skipMsg=el("span","gx-skip-confirm-msg"),skipActions=el("span","gx-skip-confirm-actions"),skipKeep=el("button","gx-skip-keep","Keep my picks"),skipGo=el("button","gx-skip-go","Skip all");
   skipConfirm.hidden=true;skipConfirm.setAttribute("role","alertdialog");skipConfirm.setAttribute("aria-live","polite");
@@ -183,11 +236,14 @@ function setup(root){
     return"";
   }
   function doSkipAll(){
-    if(button.disabled)return;
+    if(button.disabled||!pressed())return;
     hideSkipConfirm();
     var out={};questions.forEach(function(q){out[q.key]=SKIPPED;});
     /* Never clear picks, notes or typed text on the page; the draft keeps them until the user really sends. */
-    send(out);
+    var wait=one&&one.going();if(!wait){send(out);return;}
+    /* A card still on its way that then fails was meant to be sent, not skipped. */
+    button.disabled=true;say("Sending\u2026");
+    wait.then(function(went){button.disabled=false;if(!went)say("Nothing skipped yet",null,"A card you sent did not go through, so nothing was skipped. Send it again, or press Skip all once more.",true);else{stillPressed();send(out);}});
   }
   var canShowAskChanges=!seen&&!(window.ghostex&&(ghostex.exported||ghostex.shared))&&!window.__gxReadOnly;
   button.type="button";if(seen){var archiveText=root.getAttribute("submit")||"Seen";button.classList.add("gx-send-seen");button.setAttribute("data-gx-mode","archive");button.setAttribute("aria-label",archiveText);archiveState=el("span","gx-btn-state gx-btn-archive");archiveState.insertAdjacentHTML("afterbegin",'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>');archiveLabel=el("span",null,archiveText);archiveState.append(archiveLabel);sendState=el("span","gx-btn-state gx-btn-send");sendLabel=el("span",null,"Send to agent");sendState.append(sendLabel);sendState.setAttribute("aria-hidden","true");button.append(archiveState,sendState);status.append(info);bar.append(status,button);}else{button.append(label);bar.append(sendCount,status,info);if(canShowAskChanges)bar.append(askChanges);bar.append(skipAll,button);}if(notesCard)root.append(notesCard);
@@ -208,7 +264,8 @@ function setup(root){
     if(e.key==="Escape"&&!skipConfirm.hidden){e.preventDefault();e.stopPropagation();hideSkipConfirm();skipAll.focus();}
   },true);
   var dictStop=null;
-  function lock(){if(dictStop)dictStop();hideSkipConfirm();hideChangeDrawer();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;askChanges.remove();changeDrawer.remove();skipAll.remove();skipConfirm.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Seen";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Seen");}else{barText(label,seen?"Seen":"Answered");}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");if(seen)say(replied?"Sent to the agent and marked seen.":"Marked seen.");else say(one&&one.left()!=null?"All "+questions.length+" sent":"The agent has your answers","");if(row)row.close();if(one)one.close();}
+  function lock(){place.keep(lockAll,{anywhere:true});}
+  function lockAll(){if(dictStop)dictStop();hideSkipConfirm();hideChangeDrawer();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;askChanges.remove();changeDrawer.remove();skipAll.remove();skipConfirm.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Seen";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Seen");}else{barText(label,seen?"Seen":"Answered");}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");if(seen)say(replied?"Sent to the agent and marked seen.":"Marked seen.");else say(one&&one.left()!=null?"All "+questions.length+" sent":"The agent has your answers","");if(row)row.close();if(one)one.close();}
   function reviewOnly(){
     hideChangeDrawer();
     questions.forEach(function(q){q.lock(true);});
@@ -320,7 +377,8 @@ function setup(root){
       if(hide)node.setAttribute("data-gx-preview-hidden","1");
       else node.removeAttribute("data-gx-preview-hidden");
     }
-    function enterPreview(entry){
+    function enterPreview(entry){place.keep(function(){showPreview(entry);},{anywhere:true,still:true});}
+    function showPreview(entry){
       if(dictStop)dictStop();
       if(!previewState){
         previewState={
@@ -372,7 +430,8 @@ function setup(root){
       allPills();
       renderBar();
     }
-    function exitPreview(){
+    function exitPreview(){place.keep(endPreview,{anywhere:true,still:true});}
+    function endPreview(){
       if(!previewState)return;
       var snap=previewState;
       previewState=null;
@@ -406,12 +465,15 @@ function setup(root){
   }
   if(!window.ghostex){button.disabled=true;askChanges.remove();changeDrawer.remove();skipAll.remove();skipConfirm.remove();if(row)row.close();say("Can't send here",null,"This Ghostex can't send answers from a page; type them in the chat.");return;}
   one=sendOne(questions,{
-    busy:function(){return pendingImages?"Wait for the pasted image to finish saving.":"";},
+    busy:function(){return pendingImages?"Wait for the image to finish saving.":"";},
     redraw:function(){syncOptions();allPills();syncAnswerButton();if(typeof tallied==="function")tallied();},
     save:function(){ghostex.__saveDraft("kit",collect());},
-    keep:function(){return !ghostex.__flush||ghostex.__flush();},
+    saved:function(){return ghostex.__saved();},
+    say:function(text){say("A card was not sent","Not sent",text,true);},
+    place:place,
     done:function(answers){ghostex.__allSent(answers);lock();}
   });
+  if(!one)questions.forEach(function(q){place.add({node:q.el,line:null,look:"open"});});
   if(ghostex.answered){restore(ghostex.answers||{});lock();showDelivery();setupOutsideAnswers();return;}
   if(ghostex.withdrawn){reviewOnly();say("You withdrew this page. No answer is needed.","Withdrawn");setupOutsideAnswers();return;}
   document.addEventListener("gx-answers-restored",function(){restore(ghostex.answers||{});lock();showDelivery();});
@@ -434,7 +496,55 @@ function setup(root){
   function keepThumb(path,file){shrink(file).then(function(d){if(!d||keptSize+d.length>24000||button.disabled)return;kept[path]=small[path]=d;keptSize+=d.length;if(ghostex.__saveDraft)ghostex.__saveDraft("thumbs",kept);});}
   function nextImage(){var top=0;boxes().forEach(function(t){t.value.replace(/\[Image #(\d+)\]\(/g,function(_,n){top=Math.max(top,+n);});});return top+1;}
   function hint(area,text,error){var h=area.__gxHint;if(!h){h=el("div","gx-paste");(area.__gxPills||area.__gxBox||area).after(h);area.__gxHint=h;}h.textContent=text||"";h.classList.toggle("gx-error",!!error);h.hidden=!text;}
-  function upload(file){if(exported)return Promise.reject(new Error("Pictures can't be added to an exported page. Describe them in words instead."));return fetch(base+"/image",{method:"POST",body:new Blob([file])}).then(function(r){return r.json().catch(function(){return{};}).then(function(j){if(r.ok&&j.ok&&j.path)return j.path;throw new Error(j.error||"The pasted image could not be saved.");});});}
+  /* Every picture is copied into the page at once: on Android its bytes stay in the other app or the photo picker, which may be gone or have changed them by the time an earlier picture is saved, and the web view refuses a changed file. */
+  function hold(file){var held=new Response(file).arrayBuffer().then(function(bytes){return new Blob([bytes],{type:file.type});},function(){throw new Error("The image could not be read. Try adding it again.");});held.catch(function(){});return held;}
+  /* A phone's link to the computer may still be coming back when the reader returns from its photo picker, or from the app the picture was copied in, so a request that never got through goes again for a while; an answer from the computer, refusal or not, is final. */
+  function upload(file){
+    if(exported)return Promise.reject(new Error("Pictures can't be added to an exported page. Describe them in words instead."));
+    /* The phone tries its link again after about 15 seconds at worst. */
+    var waits=[300,700,1500,2500,2500,2500,2500,2500,2500,2500,2500,2500];
+    function post(){return fetch(base+"/image",{method:"POST",body:new Blob([file])}).catch(function(){
+      if(!waits.length)throw new Error("The image was not added because your computer can't be reached. Try again.");
+      return new Promise(function(go){setTimeout(go,waits.shift());}).then(post);});}
+    return post().then(function(r){return r.json().catch(function(){return{};}).then(function(j){if(r.ok&&j.ok&&j.path)return j.path;throw new Error(j.error||"The image could not be saved.");});});
+  }
+  /* Writes a picture's reference into its box for each of `paths`: where the caret was when they were added (`batch.start` to `batch.end`), or at the end when the text changed since. Returns where the caret goes. */
+  function placeImages(batch,paths){
+    var area=batch.area,v=area.value,s=v===batch.original?batch.start:v.length,en=v===batch.original?batch.end:s;
+    paths.forEach(function(p){var ref="[Image #"+nextImage()+"]("+p+")",lead=s>0&&!/\s/.test(v.charAt(s-1))?" ":"",ins=lead+ref+" ";v=v.slice(0,s)+ins+v.slice(en);s=en=s+ins.length;area.value=v;});
+    return s;
+  }
+  /* The batches of pictures still being saved, each picture with its bytes as text. A change request sent meanwhile takes those along, since the page may be gone before they are saved: its boxes name each as `gx-image:<token>`, and gxserver saves it and writes its path there (change_pictures.rs). */
+  var savingImages=[];
+  syncUnsent();tellHost();
+  function carried(held){
+    var picture={token:"",data:"",path:""};
+    try{picture.token=Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(12)),function(n){return(n+256).toString(16).slice(1);}).join("");}catch(x){}
+    picture.ready=held.then(function(blob){return new Promise(function(done){var r=new FileReader();r.onload=function(){var s=String(r.result||"");picture.data=s.slice(s.indexOf(",")+1);done();};r.onerror=function(){done();};r.readAsDataURL(blob);});},function(){}).then(function(){picture.read=true;});
+    return picture;
+  }
+  /* Runs `use` with the pictures still being saved, while the boxes name them; at once unless one was added this very moment. */
+  function withPictures(use){
+    var reading=[];savingImages.forEach(function(b){b.pictures.forEach(function(p){if(!p.read&&!p.path)reading.push(p.ready);});});
+    if(reading.length){Promise.all(reading).then(function(){withPictures(use);});return;}
+    var areas=boxes(),was=areas.map(function(a){return a.value;}),pictures=[];
+    try{
+      savingImages.forEach(function(b){placeImages(b,b.pictures.filter(function(p){return p.path||p.data;}).map(function(p){if(p.path)return p.path;pictures.push({token:p.token,data:p.data});return"gx-image:"+p.token;}));});
+      use(pictures);
+    }finally{areas.forEach(function(a,i){a.value=was[i];});}
+  }
+  /* Saves `files` one after another and writes each into the box as `[Image #N](path)`: over `at` (`{start,end}`, where the caret was when they were pasted or picked), at its end without one. */
+  function addImages(area,files,at){
+    var original=area.value,ed=area.__gxBox,start=at?at.start:original.length,paths=[],holds=files.map(hold);
+    var batch={area:area,original:original,start:start,end:at?at.end:start,pictures:exported?[]:holds.map(carried)};
+    savingImages.push(batch);pendingImages++;tellHost();hint(area,files.length>1?"Saving the images…":"Saving the image…");
+    return holds.reduce(function(chain,held,i){return chain.then(function(){return held;}).then(function(f){return upload(f).then(function(p){paths.push(p);if(batch.pictures[i])batch.pictures[i].path=p;knownImage(p,f);if(area.__gxThumbs)keepThumb(p,f);});});},Promise.resolve()).then(function(){hint(area,"");},function(error){hint(area,error&&error.message||"The image could not be saved.",true);}).then(function(){
+      pendingImages--;savingImages.splice(savingImages.indexOf(batch),1);if(!paths.length)return;
+      var s=placeImages(batch,paths);
+      edited(area);
+      if(ed&&document.activeElement===ed)setCaret(ed,s);
+    });
+  }
   root.addEventListener("input",function(e){if(e.target&&e.target.matches&&e.target.matches("textarea.gx-note,textarea.gx-text"))pills(e.target);},true);
   root.addEventListener("paste",function(e){
     var t=e.target,ed=t&&t.closest&&t.closest(".gx-box"),area=ed?ed.__gxArea:t&&t.matches&&t.matches("textarea.gx-note,textarea.gx-text")?t:null;
@@ -442,17 +552,28 @@ function setup(root){
     var files=[];Array.prototype.forEach.call(e.clipboardData&&e.clipboardData.items||[],function(i){if(i.kind==="file"&&/^image\//.test(i.type)){var f=i.getAsFile();if(f)files.push(f);}});
     if(!files.length)return;
     e.preventDefault();
-    var at=ed&&caretIn(ed),original=area.value,start=at?at.start:ed?original.length:area.selectionStart,end=at?at.end:ed?original.length:area.selectionEnd,paths=[];
-    pendingImages++;hint(area,files.length>1?"Saving the pasted images…":"Saving the pasted image…");
-    files.reduce(function(chain,f){return chain.then(function(){return upload(f).then(function(p){paths.push(p);knownImage(p,f);if(area.__gxThumbs)keepThumb(p,f);});});},Promise.resolve()).then(function(){hint(area,"");},function(error){hint(area,error&&error.message||"The pasted image could not be saved.",true);}).then(function(){
-      pendingImages--;if(!paths.length)return;
-      /* Typing went on while it saved: the selection taken at the paste no longer fits, so the references go at the end. */
-      var v=area.value,s=v===original?start:v.length,en=v===original?end:s;
-      paths.forEach(function(p){var ref="[Image #"+nextImage()+"]("+p+")",lead=s>0&&!/\s/.test(v.charAt(s-1))?" ":"",ins=lead+ref+" ";v=v.slice(0,s)+ins+v.slice(en);s=en=s+ins.length;area.value=v;});
-      edited(area);
-      if(area.__gxBox&&document.activeElement===area.__gxBox)setCaret(area.__gxBox,s);else if(document.activeElement===area)area.setSelectionRange(s,s);
-    });
+    addImages(area,files,ed&&caretIn(ed));
   },true);
+  /* The box and its buttons (Attach, the microphone), which sit over its top right corner. */
+  function fieldOf(area){var field=area.parentNode;if(!field.classList.contains("gx-field")){field=el("div","gx-field");area.before(field);field.append(area,area.__gxBox);}return field;}
+  /* Attach: see the Clipboard 2026-12-24 DECISION on KIT_SCRIPT. An exported page has nowhere to save a picture. */
+  if(!exported)boxes().forEach(function(area){
+    var ed=area.__gxBox;if(!ed||area.__gxAttach)return;
+    var field=fieldOf(area),clip=el("button","gx-attach");clip.type="button";clip.innerHTML=CLIP_ICON;clip.setAttribute("aria-label","Attach images");clip.setAttribute("data-gx-tip","Attach images");area.__gxAttach=clip;field.append(clip);
+    /* The press leaves the keyboard and the caret in the box, which shows where the picture will land. */
+    clip.addEventListener("mousedown",function(e){e.preventDefault();});
+    clip.addEventListener("click",function(){
+      if(area.readOnly||button.disabled)return;
+      var before=area.value,at=caretIn(ed),pick=el("input");pick.type="file";pick.accept="image/png,image/jpeg,image/gif,image/webp,image/bmp";pick.multiple=true;pick.hidden=true;
+      /* The picker takes the focus on a phone, so the box keeps its button and gets the caret back. In the document, or Safari may drop the picker's answer. */
+      field.classList.add("gx-attaching");document.body.append(pick);
+      function finish(){pick.remove();field.classList.remove("gx-attaching");if(!area.readOnly&&!button.disabled&&document.activeElement!==ed){ed.focus();setCaret(ed,at&&area.value===before?at.end:area.value.length);}}
+      pick.addEventListener("cancel",finish);
+      pick.addEventListener("change",function(e){e.stopPropagation();var files=Array.prototype.slice.call(pick.files||[]);finish();if(files.length&&!area.readOnly&&!button.disabled)addImages(area,files,area.value===before?at:null);});
+      pick.click();
+    });
+    boxState(area);
+  });
   /* Dictate: see the CDXC:Dictate 2026-11-16 DECISION in apps/desktop/src/app/window/visual_page_modal/page_dictation.rs. Where the page's host can dictate (`__ghostexHostDictate`: the floating page window) each box gets a microphone; the host records and transcribes, and the words go in at the caret (or over the selection) the box had when the recording started while its text is unchanged, at its end otherwise. */
   var dictateHost=typeof window.__ghostexHostDictate==="function"?window.__ghostexHostDictate:null;
   if(dictateHost){
@@ -469,7 +590,7 @@ function setup(root){
     var dictHint=function(a,text,error){hint(a,text,error);a.__gxDictHint=!!text&&!error;};
     boxes().forEach(function(area){
       var ed=area.__gxBox;if(!ed||area.__gxMic)return;
-      var field=el("div","gx-field"),m=el("button","gx-mic");area.before(field);field.append(area,ed,m);m.type="button";area.__gxMic=m;
+      var field=fieldOf(area),m=el("button","gx-mic");field.classList.add("gx-dictates");field.append(m);m.type="button";area.__gxMic=m;
       /* The press leaves the keyboard and the caret in the box, which shows where the words will land. */
       m.addEventListener("mousedown",function(e){e.preventDefault();});
       m.addEventListener("click",function(){
@@ -505,7 +626,7 @@ function setup(root){
   document.addEventListener("gx-draft",function(){if(button.disabled||previewState)return;var s=ghostex.__draft("kit"),t=ghostex.__draft("thumbs");boxes().forEach(function(b){b.value="";});if(s&&typeof s==="object")restore(s,true);else{restore({});prefill();}opened();if(t&&typeof t==="object")Object.keys(t).forEach(function(k){keepSmall(k,t[k]);});syncOptions();allPills();syncSeenButton();syncAnswerButton();if(one)one.start();});
   function send(out,sent){
     if(ghostex.answered||button.disabled)return;
-    if(pendingImages){say("Saving image",null,"Wait for the pasted image to finish saving.",true);return;}
+    if(pendingImages){say("Saving image",null,"Wait for the image to finish saving.",true);return;}
     if(exported){say("");ghostex.submit(out).then(function(){say("Answers exported","Exported","Answers exported. Send them back to whoever shared this page.");});return;}
     var sendingReply=hasReply();
     button.disabled=true;say(seen&&!sendingReply?"Archiving\u2026":"Sending\u2026");
@@ -515,16 +636,16 @@ function setup(root){
   /* CDXC:SessionChat 2026-12-13 DECISION: "i dont like needing to hit send twice when i keep the default answers selected ... I wanna hit the send just once pls." One press of Send (or Cmd/Ctrl+Enter) sends, Recommended picks included: the press is the user's own action. Supersedes the 2026-12-12 confirmation tooltip that asked for a second press. Untouched picks still never send on their own (retire.rs, draft_carry.rs). */
   /* A declaration, not a function expression: the pick-rows bar above wires it before this line runs, and a handler name it can't find throws and stops setup with Send left unwired. */
   function pressSend(){
-    if(button.disabled)return;
+    if(button.disabled||!pressed())return;
     /* Someone else's answers on show are never the reader's change; `submit` says why nothing goes. */
     var first=one&&!pendingImages&&!previewState&&one.changes();if(!first){send(collect());return;}
     button.disabled=true;say("Sending\u2026");
-    first().then(function(){button.disabled=false;send(collect());},function(error){button.disabled=false;say("Not sent yet",null,error.message,true);});
+    first().then(function(){button.disabled=false;stillPressed();send(collect());},function(error){button.disabled=false;say("Not sent yet",null,error.message,true);});
   }
   button.addEventListener("click",pressSend);
   document.addEventListener("keydown",function(e){
     if(e.key!=="Enter"||e.isComposing||button.disabled)return;
-    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey){e.preventDefault();if(!e.repeat)pressSend();}
+    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey){e.preventDefault();if(e.repeat)return;if(changeDrawer&&!changeDrawer.hidden)submitChangeRequest();else if(hostOpen)openChangeBox(false);else pressSend();}
   });
   /* The app's question keys (issue #1069, CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs): the page's window catches them before the page and calls `step` with next, back, up, down, pick or note. Next walks the questions, then "Anything else?", then Send; Back walks back; Up and Down move between the focused question's answers; Pick picks (or ticks, on a pick-any question) the answer in focus, types in a text question, and on Send sends; Note puts the keyboard in the focused question's note box (or "Anything else?"). The focused question and answer wear an outline that moves, never a fill. `stepKeys` gets the keys' labels for the Send button's tooltip. */
   var stepAt=-1,stepAnswer=-1,stepOn=null;
@@ -551,7 +672,7 @@ function setup(root){
     if(kind==="next"||kind==="back"){var to=Math.max(0,Math.min(slots.length-1,stepAt+(kind==="next"?1:-1)));if(to!==stepAt){stepAt=to;stepEnter();}if(a&&a!==document.body&&a.blur)a.blur();}
     else if(kind==="up"||kind==="down"){if(cs.length)stepAnswer=Math.max(0,Math.min(cs.length-1,stepAnswer+(kind==="down"?1:-1)));}
     else if(kind==="pick"){
-      if(slot.send){button.click();return true;}
+      if(slot.send){stillPressed();button.click();return true;}
       var c=cs[stepAnswer];
       if(c){if(!c.button.disabled&&(slot.q.multiple||!c.on()))c.button.click();}else stepBox(slot);
     }

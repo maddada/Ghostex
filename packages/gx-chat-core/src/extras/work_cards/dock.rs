@@ -376,7 +376,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         ));
     }
     // CDXC:Coordinators 2026-12-09 DECISION: User (Q1034 "Make Dismiss undoable"): a form or
-    // question page the reader dismissed waits in Recent like a Not needed to-do, with Mark as
+    // question page the reader dismissed waits in Recent like a dismissed to-do, with Mark as
     // unread (`markInboxUnread {pageId}`, questions/later.rs `mark_unread`), which brings it back
     // to the Inbox and tells the agent it is open again when it was already told of the Dismiss.
     let removed = crate::questions::later::removed_ids(state);
@@ -409,7 +409,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 "kind": "answered",
                 "askKind": if page { "page" } else { "form" },
                 "title": if asker.title.is_empty() { "Questions" } else { asker.title.as_str() },
-                "outcome": "Dismissed",
+                // One gxserver moved here because its question is over says why.
+                "outcome": crate::questions::open_questions::over_because(state, &asker.id)
+                    .unwrap_or_else(|| "Dismissed".to_string()),
                 "age": crate::transcript::message_time::age_label(now_ms, at),
                 "at": at,
                 "open": open_resource(state, asker),
@@ -640,12 +642,15 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         .collect();
     // Rows with no Snooze of their own that Catch up put off (`row_snooze`).
     let mut rows = crate::extras::row_snooze::split(state, rows, &mut snoozed_rows, now_ms);
-    let statuses: Vec<Value> = crate::extras::row_snooze::split(
+    let mut statuses: Vec<Value> = crate::extras::row_snooze::split(
         state,
         statuses.into_iter().map(|(_, row)| row).collect(),
         &mut snoozed_rows,
         now_ms,
     );
+    for row in &mut statuses {
+        row["snooze"] = crate::extras::row_snooze::choices(row);
+    }
     // Autopilot's line on the approval it is looking at (`autopilot_card::line`).
     if let Some(line) = crate::extras::autopilot_card::line(state, context) {
         for row in rows.iter_mut().filter(|row| row["kind"] == "approval") {
@@ -661,7 +666,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     super::inbox_pings::mark_read(state, &mut rows);
     // Soonest back first.
     snoozed_rows.sort_by_key(|(back, _)| *back);
-    let snoozed_rows: Vec<Value> = snoozed_rows.into_iter().map(|(_, row)| row).collect();
+    let mut snoozed_rows: Vec<Value> = snoozed_rows.into_iter().map(|(_, row)| row).collect();
     // User-withdrawn Live pages ("Withdraw page"): show in Recent as "Withdrawn · <title>" with
     // an inline Undo button during the 10-second Undo window.
     let mut withdrawn_recent_seen = std::collections::BTreeSet::new();
@@ -748,8 +753,16 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         .chain(answered_entries.iter().cloned())
         .collect();
     recent_entries.sort_by(|left, right| right.0.cmp(&left.0));
-    let recent_rows: Vec<Value> =
+    let mut recent_rows: Vec<Value> =
         super::recent_answers::trim(recent_entries.into_iter().map(|(_, row)| row).collect());
+    for rows in [
+        &mut rows,
+        &mut statuses,
+        &mut snoozed_rows,
+        &mut recent_rows,
+    ] {
+        crate::extras::inbox_menu::add(rows);
+    }
     let done_rows: Vec<Value> = done_entries.into_iter().map(|(_, row)| row).collect();
     // The last Clear Inbox or Withdraw page action while it can be undone: each renderer shows
     // one small toast per `id` at the bottom of the window, for the time left, with Undo.
@@ -787,8 +800,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     };
     // The Live pages the user asked for that are not shown yet (`being_built`).
     let being_built = super::being_built::dock_value(state, context);
-    // What Catch up goes through after the pings: everything under Finished, pages and to-do
-    // style statuses alike (`inbox_catch_up::caught_up_statuses`).
+    // What Catch up goes through after the pings: everything under Review, then Finished, pages and
+    // to-do style statuses alike (`inbox_catch_up::caught_up_statuses`).
     let catch_up_statuses = super::inbox_catch_up::caught_up_statuses(&statuses);
     if rows.is_empty()
         && statuses.is_empty()
@@ -811,7 +824,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         && !rows.iter().any(|row| text(row, "kind") == "approval");
     // Clear Inbox, in the Inbox header's ⋯ menu: every row that asks nothing in the main list
     // (pages that only wait to be seen and plain to-dos with only Done)
-    // marked Seen and Not needed at once, with the same Undo toast. Rows with questions stay. The
+    // marked Seen and dismissed at once, with the same Undo toast. Rows with questions stay. The
     // Recent drawer clears itself (answered rows after `recent_answers::RECENT_KEPT_MS`, finished work after the
     // next turn) and has no archive of its own.
     //
@@ -838,15 +851,18 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             }
         }
     }
-    // Clear Inbox clears the statuses too: the pages and the to-do style ones.
+    // Clear Inbox clears the statuses too: the pages and the to-do style ones, but nothing that is
+    // for review, which only its own button clears (CDXC:Coordinators 2026-12-24, inbox_review.rs).
     clear_page_ids.extend(
         statuses
             .iter()
+            .filter(|row| !super::inbox_review::is_review(row))
             .map(|row| text(row, "pageId").to_string())
             .filter(|id| !id.is_empty()),
     );
     let clear_status_ids: Vec<String> = statuses
         .iter()
+        .filter(|row| !super::inbox_review::is_review(row))
         .map(|row| text(row, "statusId").to_string())
         .filter(|id| !id.is_empty())
         .collect();
@@ -921,6 +937,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "catchUp": super::inbox_catch_up::value(state, context, &rows, &catch_up_statuses),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
+        // How many are for review, which the bar says while the Inbox is closed (`inbox_review`).
+        "reviewBar": super::inbox_review::bar(&statuses),
         // The open Inbox's line where the pings were once nothing is left to answer or read
         // (`inbox_fold::caught_up`); `null` while something is. A renderer from before it draws
         // nothing for it.
@@ -950,7 +968,7 @@ fn clear_inbox_hint(pages: usize, todos: usize, pings: usize) -> String {
     let parts: Vec<String> = [
         (pings > 0).then(|| format!("{} read", count(pings, "ping", "pings"))),
         (pages > 0).then(|| format!("{} seen", count(pages, "status", "statuses"))),
-        (todos > 0).then(|| format!("{} not needed", count(todos, "to-do", "to-dos"))),
+        (todos > 0).then(|| format!("{} dismissed", count(todos, "to-do", "to-dos"))),
     ]
     .into_iter()
     .flatten()

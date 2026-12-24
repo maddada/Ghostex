@@ -103,20 +103,19 @@ pub(crate) struct FloatingRevealPanel {
 #[cfg(not(target_os = "macos"))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FloatingRevealSlide {
-    pub(crate) progress: f32,
-    pub(crate) target: f32,
-    pub(crate) from: f32,
-    pub(crate) started: Instant,
+    pub(crate) spring: ghostex_islands_core::spring::Spring,
+    pub(crate) stepped: Instant,
 }
 
 #[cfg(not(target_os = "macos"))]
 impl Default for FloatingRevealSlide {
     fn default() -> Self {
         Self {
-            progress: 0.0,
-            target: 1.0,
-            from: 0.0,
-            started: Instant::now(),
+            spring: ghostex_islands_core::spring::Spring::unit(
+                0.0,
+                crate::app::panel_motion::panel_spring(),
+            ),
+            stepped: Instant::now(),
         }
     }
 }
@@ -175,7 +174,10 @@ impl GhostexGpuiApp {
     pub(crate) fn floating_reveal_left_inset(&self) -> f32 {
         // The rail stays at the window's left edge, so a panel floats beside it (app/sidebar_rail/).
         let rail = self.sidebar_rail_width();
-        if self.sidebar_layout_collapsed() && rail > 0.0 {
+        if self.sidebar_column_shown() && !self.floating_reveal_content().sidebar {
+            // Only the sidebar takes the column's place.
+            rail + self.sidebar_closed_extent()
+        } else if self.sidebar_layout_collapsed() && rail > 0.0 {
             // Beside the rail the work area card starts at the rail's edge with no gutter
             // (`work_area_frame_left_gutter`), and so does the panel, level with the card.
             rail
@@ -188,13 +190,24 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The width the panel opens from: the narrow column's, whose place the sidebar takes.
+    pub(crate) fn floating_reveal_closed_width(&self) -> f32 {
+        if self.sidebar_column_shown() && self.floating_reveal_content().sidebar {
+            self.sidebar_closed_extent()
+        } else {
+            0.0
+        }
+    }
+
     /// The strip is the collapsed sidebar's place in the body row. Docked, the sidebar's own left
     /// 10px is the trigger instead (`handle_floating_reveal_sidebar_edge_move`).
     ///
     /// With the rail on, the strip starts right of the rail (`floating_reveal_edge_x`), so it never
     /// covers the rail's buttons (app/sidebar_rail/).
+    ///
+    /// The column has the pointer itself, and is there to be pressed (native_sidebar/narrow_column.rs).
     pub(crate) fn floating_reveal_edge_strip_visible(&self) -> bool {
-        self.sidebar_layout_collapsed()
+        self.sidebar_layout_collapsed() && !self.sidebar_closes_to_column()
     }
 
     /// Where the strip starts: the window's left edge, or right of the rail when it shows.
@@ -267,7 +280,7 @@ impl GhostexGpuiApp {
     pub(crate) fn floating_reveal_available(&self) -> FloatingRevealContent {
         FloatingRevealContent {
             sidebar: self.sidebar_collapsed || self.sidebar_hidden_for_narrow_window,
-            agents_column: self.view_panel_maximized(),
+            agents_column: self.view_panel_maximized() && !self.islands_on(),
         }
     }
 

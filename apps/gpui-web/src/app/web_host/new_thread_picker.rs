@@ -23,7 +23,7 @@ fn pick_primary_agent_id(hud_agents: &[Value], primary: Option<&str>) -> Option<
 
 impl GhostexGpuiApp {
     /// One-click New session: immediately creates a Native draft in the open session's project
-    /// (or Main Hub when none is open), with no picker.
+    /// (with none open: the one project the sidebar is filtered to, else Main Hub), with no picker.
     pub(crate) fn start_new_agent_session(&mut self, cx: &mut Context<Self>) {
         let target_group_id = self.gx_store_new_session_default_group_id();
         self.start_new_agent_session_target(target_group_id, cx);

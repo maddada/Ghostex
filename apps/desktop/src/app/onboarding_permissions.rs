@@ -44,21 +44,11 @@ mod mac {
         fn GhostexGpuiGetNotificationAuthorizationStatus() -> i32;
     }
 
-    /// CDXC:Onboarding 2026-12-10 WHY: macOS has no call that says whether an app has Full Disk
-    /// Access; reading the system's privacy database (`TCC.db`) succeeds only with it, which is how
-    /// apps that ask for it check.
     pub(super) fn full_disk_access() -> MacPermissionState {
-        let Some(home) = std::env::var_os("HOME") else {
-            return MacPermissionState::Unknown;
-        };
-        let database =
-            std::path::Path::new(&home).join("Library/Application Support/com.apple.TCC/TCC.db");
-        match std::fs::File::open(database) {
-            Ok(_) => MacPermissionState::Granted,
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                MacPermissionState::NotGranted
-            }
-            Err(_) => MacPermissionState::Unknown,
+        match crate::app::mac_permissions::may_open_every_folder() {
+            Some(true) => MacPermissionState::Granted,
+            Some(false) => MacPermissionState::NotGranted,
+            None => MacPermissionState::Unknown,
         }
     }
 

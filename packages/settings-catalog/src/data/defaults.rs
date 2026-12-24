@@ -75,6 +75,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("backgroundModelNameBoardItems", J::Bool(true)),
     ("backgroundModelGbotMemory", J::Bool(true)),
     ("backgroundModelCommitMessages", J::Bool(true)),
+    ("backgroundModelFlowLanes", J::Bool(true)),
     // CDXC:Navigation 2026-07-02-13:05:
     // In-app link routing is the default so cmd-clicked web links land in the
     // project Browser view unless the user opts back into the system browser in
@@ -272,7 +273,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("voiceAgentHidden", J::Bool(false)),
     // CDXC:Chief 2026-11-24 DECISION: User: "disable turning off main hub please make it always on thingy ppl can just keep it collapsed". Main Hub is always on and cannot be turned off; `mainHubHidden` is retired and ignored (supersedes the 2026-11-08 and 2026-11-21 Main Hub switch decisions).
     // CDXC:Chief 2026-11-08 DECISION: User (Q1910): New Chat asks first, with a Don't ask again box that turns this off.
-    // CDXC:Chief 2026-11-08 DECISION: User: the home row "should remain top of the space that it's a part of ... not show on top of all spaces like we have now (make this a setting, default off, 'Show on all spaces')".
+    // CDXC:Chief 2026-12-24 DECISION: User (Q56, Q57): Ghostex AI stands at Home, the first Space, which replaces "should remain top of the space that it's a part of" of 2026-11-08; showing it on top of all Spaces stays a setting, off by default.
     ("chiefShowOnAllSpaces", J::Bool(false)),
     // CDXC:Chief 2026-11-08 DECISION: User (Q1915): agents Ghostex starts in the home folder are kept out of secret folders (server/src/agents/home_secret_folders.rs). Paths start with ~/ or are absolute; a missing one costs nothing.
     (
@@ -602,6 +603,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarSpacesEnabled", J::Bool(true)),
     ("sidebarSpaceSwitchBehavior", J::Str("restore")),
     ("sidebarView", J::Str("project")),
+    // CDXC:Sidebar 2026-12-24 DECISION in apps/desktop sidebar_rail/closed.rs: hidden by default.
+    ("sidebarWhenClosed", J::Str("hidden")),
     // CDXC:Sidebar 2026-11-20 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_ITEMS`, the keys; `RAIL_DEFAULT_PINS`, which this matches: no Notifications, whose bell is in the sidebar's top bar with the rail on; Settings, the gear at the rail's very bottom since 2026-11-25; Usage, at the rail's foot over the Account usage switch since 2026-12-03); the rail's pinned icons, top to bottom. No Settings row: the rail's ⋯ menu and dragging are how it is set.
     (
         "sidebarRailPins",
@@ -765,10 +768,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Freefall 2026-12-15 SEE-ALSO: Freefall's settings (pages/freefall.rs; gxserver reads them in server/src/freefall/brain.rs). Off by default, on a Mac, Linux and Windows; it starts in Live (the user's Q1656) and acts in Background, so it never moves the real pointer until Allow Drive is on. The keys are not settings.
     ("freefallEnabled", J::Bool(false)),
     ("freefallStartIn", J::Str("live")),
-    ("freefallLiveModel", J::Str("gemini-live:gemini-4-live")),
+    ("freefallLiveModel", J::Str("gemini-live:gemini-live-1")),
     (
         "freefallModel",
-        J::Str("openrouter:google/gemini-3.1-flash-lite"),
+        J::Str("openrouter:anthropic/claude-haiku-5.5"),
     ),
     ("freefallCustomModel", J::Str("")),
     ("freefallDecider", J::Str("openai:gpt-6-luna")),
@@ -796,6 +799,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("dictateHotkeyMode", J::Str("auto")),
     ("dictateMicrophone", J::Str("")),
     ("dictateInsertSpacing", J::Bool(true)),
+    ("heyGhostexEnabled", J::Bool(false)),
     // Read aloud's Voice (empty is the system voice) and Speed, on Settings > Chat. Auto-read has no
     // saved value: CDXC:VoiceMode 2026-10-21 DECISION in packages/gx-chat-core/src/read_aloud/events.rs.
     ("readAloudVoice", J::Str("")),
@@ -803,6 +807,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-10-16 DECISION: User: "please add a setting to enable the behavior ... but keep it disabled by default" and "make it an advanced setting". Picking an answer sends a one-question card only while this is on.
     ("chatSendOnPick", J::Bool(false)),
     ("chatAnswersWaitForIdle", J::Bool(false)),
+    // CDXC:SessionChat 2026-12-24 DECISION: User: "looks great make it 5s by default", replacing the 3 seconds of 2026-12-23; on by default as before (packages/gx-chat-core/src/composer/unsend.rs).
+    ("chatUnsend", J::Bool(true)),
+    ("chatUnsendSeconds", J::Num(5.0)),
     ("chatQueueWhileWorking", J::Bool(false)),
     ("chatCopyOnSelect", J::Bool(false)),
     ("chatTypeToReply", J::Bool(true)),
@@ -838,6 +845,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Coordinators 2026-12-07 SEE-ALSO: "Use Coordinator v2" is off by default for everyone; the user decision is on `new_coordinator_generation` in server/src/coordinators/versions.rs.
     ("coordinatorUseV2", J::Bool(false)),
     ("coordinatorContinueWorkersAfterRestart", J::Bool(false)),
+    // CDXC:Coordinators 2026-12-24 SEE-ALSO: finished workers close by themselves unless this is turned off; the user decision is in server/src/coordinators/finished_workers.rs.
+    ("closeFinishedWorkers", J::Bool(true)),
     // CDXC:Coordinators 2026-12-10 SEE-ALSO: per-project Reply-length check and Coordinator reminders switches (GitHub #1534), `{ "<projectId>": { replyLengthCheck, replyMaxLines, replyMaxChars, reminders } }`; empty is the recommended setup (server/src/coordinators/project_checks.rs holds the decision).
     ("coordinatorChecksByProject", J::Obj(&[])),
     ("chatQuietViewChats", J::Bool(true)),
@@ -850,8 +859,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("agentGhostexNote", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-20 SEE-ALSO: Lean Codex workers, off by default (server/src/agents/codex_lean.rs).
     ("leanCodexWorkers", J::Bool(false)),
-    // CDXC:AgentProviders 2026-11-29 SEE-ALSO: Antigravity's private profile for Native chats, off until the user turns it on (server/src/acp/antigravity_profile.rs).
-    ("antigravityPrivateProfile", J::Bool(false)),
+    ("codexShowGhostexChats", J::Bool(true)),
     ("readAgentLiveStatus", J::Bool(true)),
     // CDXC:AgentGuide 2026-11-02 DECISION: User (#263): "if user asks for browser we ask which the user prefers (internal ghostex browser, or external browser)", and (Q1069) the answer is kept in this setting, which the note and `ghostex agent-guide` then state so agents stop asking. Ask until the user picks.
     ("agentPreviewBrowser", J::Str("ask")),
@@ -1000,6 +1008,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("terminalCursorStyleBlink", J::Bool(true)),
     // macOS Metal terminal effect; ordinary rendering remains the default.
     ("terminalShadersEnabled", J::Bool(false)),
+    // Ghostex Flow and its two rail buttons (macOS).
+    ("islandsEnabled", J::Bool(false)),
     // CDXC:PlatformSupport 2026-09-14 DECISION: User: make PowerShell the default Windows environment.
     ("windowsTerminalBackend", J::Str("powershell")),
     ("windowsWslDistribution", J::Str("")),
@@ -1050,11 +1060,17 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:PromptEditor 2026-06-30-00:08:
     // Settings must expose only Monaco and the user's machine default editor. Removed gte and custom selections migrate to inherit so Ctrl+G stops injecting a Ghostex-owned editor command when users choose the machine default path.
     ("promptEditorBackend", J::Str("monaco")),
+    // The keys held to swipe or scroll around (swipe_keys.rs).
+    (crate::swipe_keys::FLOW_KEY, J::Str("alt")),
+    (crate::swipe_keys::FLOW_SIDEWAYS_KEY, J::Str("alt+shift")),
+    (crate::swipe_keys::SPACES_KEY, J::Str("cmd+ctrl+shift")),
     (
         "hotkeys",
         J::Obj(&[
             ("scrollChatToBottom", J::Str("ctrl+shift+down")),
             ("focusChatComposer", J::Str("")),
+            ("unsendMessage", J::Str("cmd+z")),
+            ("sendWaitingNow", J::Str("cmd+enter")),
             ("replyAddToPrompt", J::Str("alt+enter")),
             ("replySend", J::Str("enter")),
             ("copyLastChatCodeBlock", J::Str("cmd+shift+;")),
@@ -1311,6 +1327,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("remoteScreenLockOnEnd", J::Bool(false)),
     ("remoteScreenNotificationTarget", J::Str("windowOnly")),
     ("remoteScreenAgentAccess", J::Bool(false)),
+    ("remoteScreenReverseMouseScroll", J::Bool(false)),
+    ("remoteScreenReverseTrackpadScroll", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),
     ("commandsPanelSide", J::Str("bottom")),
     ("commandsPanelAutoMinimize", J::Bool(true)),

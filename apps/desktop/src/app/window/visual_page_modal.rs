@@ -41,6 +41,7 @@ pub(crate) use page::{
 pub(crate) use page_submit::PAGE_SUBMIT_SCRIPT;
 
 use super::native_modal_kit::*;
+use crate::app::helpers::menu_letters::menu_letter_reader;
 use crate::app::helpers::web_runtime::{
     WebRuntimeState, web_runtime_download_failure, web_runtime_download_failure_line,
     web_runtime_download_failure_title, web_runtime_loading, web_runtime_loading_message,
@@ -280,6 +281,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     _open: crate::app::visual_page_quit::OpenPageWindow,
     /// Find in the page, Cmd+F (app/page_find_bar.rs).
     find: crate::app::page_find_bar::PageFind,
+    /// The page's "Ask for changes" box, under it (app/page_change_box.rs).
+    change_box: crate::app::page_change_box::ChangeBoxSlot,
 }
 
 /// Fades the page window out and closes it: the page's own close request, and its Send or Archive
@@ -398,6 +401,7 @@ impl GpuiVisualPageModalWindow {
             owner_chat,
             questions_left: false,
             can_ask_for_changes: false,
+            change_box: Default::default(),
             can_withdraw: false,
             page_answered: None,
             question_counts: None,
@@ -1009,7 +1013,7 @@ impl GpuiVisualPageModalWindow {
             cx.stop_propagation();
             // Escape closes the ⋯ menu or the page's right-click menu first, then the window.
             if self.more_menu.is_some() {
-                self.close_more_menu(cx);
+                self.dismiss_more_menu(cx);
                 return;
             }
             if self.dismiss_page_context_menu(cx) {
@@ -1403,6 +1407,16 @@ impl Render for GpuiVisualPageModalWindow {
             .overflow_hidden()
             .bg(gpui::rgb(page_top))
             .on_key_down(cx.listener(Self::on_key_down))
+            // The ⋯ menu's own windows never take the keyboard: its letters are read here.
+            .when(self.more_menu.is_some(), |root| {
+                let page = cx.weak_entity();
+                root.child(menu_letter_reader(
+                    "visual-page-menu-letters",
+                    move |letter, _, cx| {
+                        let _ = page.update(cx, |this, cx| this.pick_more_letter(letter, cx));
+                    },
+                ))
+            })
             // The Settings hotkey and the question keys while the window's own band has the
             // keyboard (the page's keys arrive as `SettingsRequested` and
             // `QuestionStepRequested` instead).
@@ -1496,6 +1510,7 @@ impl Render for GpuiVisualPageModalWindow {
             // Find in the page, a row of the window's own between its band and the page.
             .children(find_bar)
             .child(body)
+            .children(self.change_box.shown())
     }
 }
 

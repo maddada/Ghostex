@@ -562,6 +562,7 @@ pub(crate) fn handle_needs_you_request_with_window(
             let session = session_of(repository, &owner.0, &owner.1)?;
             let mut record = NeedsYouRecord::of(&session);
             let kind = text(params, "kind");
+            let review = super::review::what_to_check(params.get("review"))?;
             let checkpoint = params.get("checkpoint").and_then(Value::as_bool) == Some(true);
             let mut title = text(params, "title");
             // CDXC:Coordinators 2026-12-12 DECISION (Q1105-Q1107 `server-completion-gate`,
@@ -627,7 +628,11 @@ pub(crate) fn handle_needs_you_request_with_window(
             let details = text(params, "details");
             let link_raw = text(params, "link");
             let action = parse_status_action_link(&link_raw);
-            if !availability.is_empty() || !details.is_empty() || action.is_some() {
+            if !availability.is_empty()
+                || !details.is_empty()
+                || action.is_some()
+                || review.is_some()
+            {
                 if let Some(stored) = record.statuses.iter_mut().find(|s| s.id == note.id) {
                     if !availability.is_empty() {
                         stored.availability = availability.clone();
@@ -639,8 +644,13 @@ pub(crate) fn handle_needs_you_request_with_window(
                     }
                     if let Some(act) = action {
                         stored.action = Some(act.clone());
+                        stored.pull_requests = super::review::pull_requests_of([act.url.as_str()]);
                         note.action = Some(act);
                     }
+                    stored.review = review.unwrap_or_default();
+                    super::review::settle_why(stored);
+                    note.review_why = stored.review_why.clone();
+                    note.pull_requests = stored.pull_requests.clone();
                 }
             }
             store::write(db, &owner.0, &owner.1, &record)?;
@@ -665,6 +675,8 @@ pub(crate) fn handle_needs_you_request_with_window(
                 "id": note.id,
                 "title": note.title,
                 "kind": note.kind,
+                "review": !note.review_why.is_empty(),
+                "awaitsPullRequest": super::review::awaits_pull_request(&note),
                 "status": true,
                 "coordinator": thread.is_some(),
             }))
@@ -869,6 +881,12 @@ pub(crate) fn handle_needs_you_request_with_window(
                 );
                 return Ok(json!({ "tag": tag, "settled": true, "item": item }));
             }
+            // Ghostex asked it, not this session, and clearing it would hide it from the user.
+            if crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag) {
+                return Err(bad(format!(
+                    "Ghostex asked {tag} itself, so only the user answers it or puts it away."
+                )));
+            }
             {
                 let _lock = store::write_lock();
                 let session = session_of(repository, &project_id, &session_id)?;
@@ -1058,6 +1076,56 @@ pub(crate) fn add_ghostex_question_item(
     file_question_item(state, db, repository, project_id, session_id, new)
 }
 
+/// A question Ghostex asks for itself and acts on the answer of (accounts/reset_asks/).
+pub(crate) struct GhostexQuestion {
+    pub(crate) title: String,
+    pub(crate) detail: String,
+    pub(crate) answers: Vec<String>,
+    pub(crate) recommended: String,
+    /// What each answer does, behind the "i" on its button.
+    pub(crate) answer_details: std::collections::BTreeMap<String, String>,
+    /// The answers that go on in the chat.
+    pub(crate) opens_chat: Vec<String>,
+}
+
+/// Files `question` and returns its tag. Its caller alerts the user, so the chat's next turn end
+/// does not do it again.
+pub(crate) fn add_ghostex_question(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    question: GhostexQuestion,
+) -> Result<String, DomainStateError> {
+    crate::session_chat_open_questions::read_up_to_date(
+        state, db, repository, project_id, session_id,
+    );
+    let _lock = store::write_lock();
+    let session = session_of(repository, project_id, session_id)?;
+    let mut record = NeedsYouRecord::of(&session);
+    let floor = tag_floor(db, project_id, session_id);
+    let new = NewItem {
+        title: question.title,
+        detail: question.detail,
+        command: String::new(),
+        answers: question.answers,
+        recommended: question.recommended,
+        answer_details: super::answer_details::answer_detail_params(&question.answer_details),
+        free_text: false,
+        holds: false,
+        screen_target: None,
+    };
+    let item = store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
+    if let Some(open) = record.open.iter_mut().find(|open| open.tag == item.tag) {
+        open.opens_chat = question.opens_chat;
+        open.notified = true;
+    }
+    store::write(db, project_id, session_id, &record)?;
+    changed(state, db, repository, project_id, session_id, &record);
+    Ok(item.tag)
+}
+
 fn file_question_item(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -1143,11 +1211,17 @@ pub(crate) struct StatusNoteExtras {
     /// a different reply (its caller dedupes by reply), and answers that open with the same
     /// sentence get the same title.
     pub(crate) allow_same_title: bool,
+    /// What the agent asked the user to check (`--review`, review.rs).
+    pub(crate) review: String,
+    /// Every link of the finished work, whose open pull requests keep it under Review.
+    pub(crate) links: Vec<String>,
 }
 
 /// Posts a silent to-do style status note (`S<n>`) directly into `session`'s Inbox Statuses
 /// section (used by Coordinators v2 for completed work items and `Suggestion:` extractions).
-/// Deduplicates against existing unseen/recent statuses with the same normalized title.
+/// Deduplicates against existing unseen/recent statuses with the same normalized title; a card
+/// about a work item (`item`) only against that item's own cards, so two pieces of work with the
+/// same headline ("Review finished") both reach the user (GitHub #2130).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_auto_status_note(
     state: &AppState,
@@ -1222,19 +1296,36 @@ pub(crate) fn add_auto_status_note_with_extras(
     let session = session_of(repository, project_id, session_id).ok()?;
     let mut record = NeedsYouRecord::of(&session);
     let wanted = clipped_title.to_ascii_lowercase();
-    if !extras.allow_same_title
-        && record
-            .statuses
-            .iter()
-            .any(|existing| existing.title.trim().to_ascii_lowercase() == wanted)
-    {
-        return None;
+    if !extras.allow_same_title {
+        let item = item.trim();
+        let same_title =
+            |existing: &store::StatusNote| existing.title.trim().to_ascii_lowercase() == wanted;
+        let same_work = |existing: &store::StatusNote| {
+            same_title(existing) && existing.item.eq_ignore_ascii_case(item)
+        };
+        let known = if item.is_empty() {
+            record.statuses.iter().any(same_title)
+        } else {
+            record
+                .statuses
+                .iter()
+                .any(|existing| same_work(existing) && existing.detail == clean_detail)
+        };
+        if known {
+            return None;
+        }
+        // The item finished again before the user read its last card: the new words replace it.
+        if !item.is_empty() && !extras.pre_seen {
+            record
+                .statuses
+                .retain(|existing| !(existing.seen_at.is_empty() && same_work(existing)));
+        }
     }
     let now = crate::coordinators::now_iso();
     let note = if extras.pre_seen {
         record.add_seen_status_with_kind(&clipped_title, &clean_detail, thread, &now, kind)
     } else {
-        record.add_status_with_kind(&clipped_title, &clean_detail, thread, &now, kind)
+        record.add_card(&clipped_title, &clean_detail, thread, &now, kind)
     }
     .ok()?;
     if let Some(added) = record
@@ -1248,6 +1339,10 @@ pub(crate) fn add_auto_status_note_with_extras(
         added.action = extras
             .action
             .filter(|a| !a.label.trim().is_empty() && !a.url.trim().is_empty());
+        added.review = extras.review;
+        added.pull_requests =
+            super::review::pull_requests_of(extras.links.iter().map(String::as_str));
+        super::review::settle_why(added);
     }
     store::write(db, project_id, session_id, &record).ok()?;
     changed(state, db, repository, project_id, session_id, &record);
@@ -1424,6 +1519,11 @@ pub(crate) fn route_board_answer(
     params: &Map<String, Value>,
     owner_caller: bool,
 ) -> Result<Option<Value>, DomainStateError> {
+    if endpoint_path == "/api/coordinatorBoard"
+        && text(params, "item") == super::review::REVIEW_ITEM
+    {
+        return super::review::handle(state, db, repository, params, owner_caller).map(Some);
+    }
     if endpoint_path == "/api/coordinatorBoard" && store::is_status_reference(&text(params, "item"))
     {
         return status_seen(state, db, repository, params).map(Some);
@@ -1438,6 +1538,14 @@ pub(crate) fn route_board_answer(
     let _lock = store::write_lock();
     let session = session_of(repository, &project_id, &session_id)?;
     let mut record = NeedsYouRecord::of(&session);
+    if !owner_caller
+        && matches!(op.as_str(), "snooze" | "unsnooze")
+        && crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag)
+    {
+        return Err(bad(
+            "Only the user can snooze this question about their limit resets.",
+        ));
+    }
     match op.as_str() {
         "snooze" => {
             let length = match SnoozeFor::from_params(params) {
@@ -1473,7 +1581,7 @@ pub(crate) fn route_board_answer(
         }
         "restore" => {
             // Clear Inbox's Undo and Recent's Mark as unread: the to-do is open again. The agent
-            // was going to be told of a Not needed with its next message; an undone one is never
+            // was going to be told of a Dismiss with its next message; an undone one is never
             // told.
             let settled_card = record
                 .settled_of(&tag)
@@ -1485,6 +1593,13 @@ pub(crate) fn route_board_answer(
             {
                 return Err(bad(
                     "Only the user can restore a standing-rule confirmation card.",
+                ));
+            }
+            if !owner_caller
+                && crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag)
+            {
+                return Err(bad(
+                    "Only the user can take back their answer about their limit resets.",
                 ));
             }
             let untold = dismissed_name(&record, &tag);
@@ -1512,6 +1627,7 @@ pub(crate) fn route_board_answer(
                     &session_id,
                     &tag,
                 );
+                crate::accounts::reset_asks::note_restored(db, &project_id, &session_id, &tag);
             }
             return Ok(Some(json!({ "item": tag, "restored": true })));
         }
@@ -1530,6 +1646,14 @@ pub(crate) fn route_board_answer(
     {
         return Err(bad(
             "Only the user can confirm a pending standing rule. Tell them the confirmation card is waiting in chat and Inbox.",
+        ));
+    }
+    // A question about expiring limit resets spends or drops one on its answer, so only the user
+    // answers it or puts it away (accounts/reset_asks/).
+    if !owner_caller && crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag)
+    {
+        return Err(bad(
+            "Only the user can answer this question about their limit resets. Tell them it is waiting in the Inbox.",
         ));
     }
     let open_title = record
@@ -1567,6 +1691,29 @@ pub(crate) fn route_board_answer(
     }
     drop(_lock);
     crate::accounts::usage_warning::note_todo_settled(state, db, &project_id, &session_id, &tag);
+    if let Some(answered) = crate::accounts::reset_asks::note_answered(
+        state,
+        db,
+        &project_id,
+        &session_id,
+        &tag,
+        &words,
+        owner_caller,
+    ) {
+        let mut reply = json!({ "item": tag, "answered": words, "settled": true });
+        if answered.handled {
+            // Ghostex did what it says, so the clients send Ghostex AI no message about it, and one
+            // from a phone app that still does (11.2.1) is dropped.
+            reply["forwardedToThread"] = json!(true);
+            crate::coordinators::record_forwarded_ask_echo(
+                &(project_id.clone(), session_id.clone()),
+                "",
+                &tag,
+                &words,
+            );
+        }
+        return Ok(Some(reply));
+    }
     if let Some((rule_id, activated)) = crate::coordinators::standing_rules::handle_confirm_answer(
         db,
         &coord_key,
@@ -1647,7 +1794,8 @@ fn status_seen(
         changed(state, db, repository, &project_id, &session_id, &record);
         if restore {
             crate::session_chat_dismissed::forget(db, &project_id, &session_id, &[name]);
-        } else {
+        } else if params.get("approved") != Some(&json!(true)) {
+            // An approved one is told by its own message (review.rs).
             crate::session_chat_dismissed::record(db, &project_id, &session_id, &name);
         }
     }
@@ -1721,6 +1869,10 @@ pub(crate) fn settle_chat_answers(
     };
     for (tag, words) in &settled_tags {
         crate::accounts::usage_warning::note_todo_settled(state, db, project_id, session_id, tag);
+        // Words in a message never spend a reset, whatever they say.
+        let _ = crate::accounts::reset_asks::note_answered(
+            state, db, project_id, session_id, tag, words, false,
+        );
         let _ = crate::coordinators::standing_rules::handle_confirm_answer(
             db,
             &(project_id.to_string(), session_id.to_string()),
@@ -1756,6 +1908,10 @@ pub(crate) fn withdraw_todos_with(
             .open
             .iter()
             .filter(|item| {
+                // Ghostex asked it, not this session: only the user takes it off their list.
+                !crate::accounts::reset_asks::is_question(db, project_id, session_id, &item.tag)
+            })
+            .filter(|item| {
                 let asked_ms = chrono::DateTime::parse_from_rfc3339(item.asked_at.trim())
                     .ok()
                     .map(|dt| dt.timestamp_millis());
@@ -1785,7 +1941,7 @@ pub(crate) fn withdraw_todos_with(
     Ok(withdrawn)
 }
 
-/// How the agent is told of a to-do marked Not needed ("Q61 \"Sign in\" (marked read)").
+/// How the agent is told of a to-do the user dismissed ("Q61 \"Sign in\" (marked read)").
 fn dismissed_name(record: &NeedsYouRecord, tag: &str) -> String {
     let title: String = record
         .settled_of(tag)

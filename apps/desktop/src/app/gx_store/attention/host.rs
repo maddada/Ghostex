@@ -231,6 +231,7 @@ impl GhostexGpuiApp {
             };
             visible.insert(key);
         }
+        visible.extend(self.island_keys_read(cx));
         crate::app::gx_store::client_presence::update_window_viewed_sessions(
             window_id, true, visible, cx,
         );

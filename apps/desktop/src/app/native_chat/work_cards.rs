@@ -145,226 +145,117 @@ pub(super) fn dock_group_label(label: &str, p: &ChatAppearance) -> gpui::Div {
         .child(label.to_string())
 }
 
-/// A page row's ⋯ menu (`dock_row_look`): Show in chat, Mark answered, Dismiss (or Mark as read) and Snooze with its lengths, as the
-/// app's dropdown rows (`{label, command}`, a submenu's under `children`).
-fn page_row_menu(row: &Value) -> Vec<Value> {
-    let mut rows = Vec::new();
-    // A snoozed row's Unsnooze (gx-chat-core `dock_with`'s `snoozed`): back under Needs you now.
-    if row["unsnooze"].is_object() {
-        rows.push(json!({
-            "label": "Unsnooze",
-            "iconPath": "titlebar/alarm-off.svg",
-            "tooltip": "Bring this back to the list now instead of waiting for the snooze to end.",
-            "command": row["unsnooze"],
-        }));
-    }
-    if row["showInChat"].is_object() {
-        rows.push(json!({
-            "label": "Show in chat",
-            "iconPath": "titlebar/message-share.svg",
-            "tooltip": "Scroll the chat to the reply where the agent asked this.",
-            "command": row["showInChat"],
-        }));
-    }
-    // A Recent row's Mark as unread: back where it came from, unread (gx-chat-core
-    // extras/recent_answers.rs, where the user's decision lives).
-    if row["markUnread"].is_object() {
-        rows.push(json!({
-            "label": "Mark as unread",
-            "iconPath": "titlebar/circle-dot.svg",
-            "tooltip": "Put this back in the list where it came from, unread again, on every device.",
-            "command": row["markUnread"],
-        }));
-    }
-    // Mark answered, beside Dismiss: one answered in the chat box closes by hand
-    // (gx-chat-core `questions::later::mark_answered`).
-    if row["markAnswered"].is_object() {
-        rows.push(json!({
-            "label": "Mark answered",
-            "iconPath": "titlebar/circle-check.svg",
-            "tooltip": "Close this question because you already answered it in the chat in your own words. The agent gets a short message saying so.",
-            "command": row["markAnswered"],
-        }));
-    }
-    // Dismiss, or on a row that asks no question gx-chat-core's `dismissLabel`: Seen on a page
-    // that only waits to be seen, Not needed on a to-do. None sends the agent anything now, and
-    // neither shows a toast: Recent's Mark as unread brings them back. This menu (and the phone's swipe) is the only place they
-    // live: the row has no button of its own for them (gx-chat-core work_cards/questions.rs, Q4917). A
-    // status row is the exception: its Seen is its own check (inbox_statuses.rs, Q706).
-    if row["dismiss"].is_object() {
-        let label = row["dismissLabel"].as_str().unwrap_or("Dismiss");
-        let icon = if super::work_actions::is_clear_label(label) {
-            "titlebar/check.svg"
-        } else {
-            "titlebar/x.svg"
-        };
-        rows.push(json!({
-            "label": label,
-            "iconPath": icon,
-            "tooltip": dismiss_tooltip(label, &row["dismiss"]),
-            "command": row["dismiss"],
-        }));
-    }
-    let snooze = super::option_menu::snooze_rows(&row["snooze"], None);
-    if !snooze.is_empty() {
-        rows.push(json!({
-            "label": "Snooze",
-            "iconPath": "modals/settings/moon.svg",
-            "tooltip": "Hide this from the list and the counts until the time you pick, then it comes back by itself, even after a restart. Indefinite keeps it in Snoozed until you bring it back.",
-            "hotkeyAction": "inboxSnooze",
-            "children": snooze,
-        }));
-    }
-    if row["askForChanges"].is_object() {
-        rows.push(json!({
-            "label": "Ask for changes\u{2026}",
-            "iconPath": "titlebar/edit.svg",
-            "command": {
-                "type": "replyToSelection",
-                "question": row["askForChanges"],
+/// What each action of a row's menu (gx-chat-core `extras/inbox_menu.rs`) looks like and runs here:
+/// its icon, the words of its hover card, and the menu row's command. `None` when the row has
+/// nothing for it.
+fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
+    // Reply and Ask for changes both open the floating reply box (reply_popover.rs).
+    let write = |question: &Value| json!({ "type": "replyToSelection", "question": question });
+    let copy = |words: &str| json!({ "type": "copyText", "text": words });
+    let (icon, tooltip, command) = match action {
+        "approve" => (
+            "titlebar/check.svg",
+            "Tell the agent to go ahead with this, such as merging it. You have a few seconds to undo.",
+            row["review"]["approve"]["command"].clone(),
+        ),
+        "reply" => (
+            "titlebar/arrow-back-up.svg",
+            "Write to the agent about this in your own words.",
+            write(&row["reply"]),
+        ),
+        "askForChanges" => (
+            "titlebar/edit.svg",
+            "Tell the agent what to change on this page. It makes a new version for you.",
+            write(&row["askForChanges"]),
+        ),
+        "markAnswered" => (
+            "titlebar/circle-check.svg",
+            "Close this question because you already answered it in the chat in your own words. The agent gets a short message saying so.",
+            row["markAnswered"].clone(),
+        ),
+        "unsnooze" => (
+            "titlebar/alarm-off.svg",
+            "Bring this back to the list now instead of waiting for the snooze to end.",
+            row["unsnooze"].clone(),
+        ),
+        "snooze" => {
+            return Some(json!({
+                "label": label,
+                "iconPath": "modals/settings/moon.svg",
+                "tooltip": "Hide this from the list and the counts until the time you pick, then it comes back by itself, even after a restart. Indefinite keeps it in Snoozed until you bring it back.",
+                "children": super::option_menu::snooze_rows(&row["snooze"], None),
+            }));
+        }
+        "seen" | "dismiss" => (
+            if super::work_actions::is_clear_label(label) {
+                "titlebar/check.svg"
+            } else {
+                "titlebar/x.svg"
             },
-        }));
-    }
-    if row["withdraw"].is_object() {
-        rows.push(json!({
-            "label": "Withdraw page",
-            "iconPath": "titlebar/file-minus.svg",
-            "command": row["withdraw"],
-        }));
-    }
-    rows
+            dismiss_tooltip(label, row, &row[action]),
+            row[action].clone(),
+        ),
+        "copyCommand" => (
+            "titlebar/copy.svg",
+            "Copy the command this to-do asks you to run, ready to paste in a terminal.",
+            copy(command_to_copy(row).trim()),
+        ),
+        "showInChat" => (
+            "titlebar/message-share.svg",
+            "Scroll the chat to the reply where the agent asked this.",
+            row["showInChat"].clone(),
+        ),
+        // Back where it came from, unread (gx-chat-core extras/recent_answers.rs, where the user's
+        // decision lives).
+        "markUnread" => (
+            "titlebar/circle-dot.svg",
+            "Put this back in the list where it came from, unread again, on every device.",
+            row["markUnread"].clone(),
+        ),
+        // The row's question, page or work item as a link named by its words, which keeps the
+        // chat's session, for pasting into another chat (gx-chat-core `item_references.rs`).
+        "copyReference" => (
+            "titlebar/hash.svg",
+            "Copy a link to this item, named by its title, to paste into any chat, including another agent's.",
+            copy(
+                &Some(text(row, "reference"))
+                    .filter(|reference| !reference.is_empty())
+                    .unwrap_or_else(|| text(row, "mention")),
+            ),
+        ),
+        _ => return None,
+    };
+    Some(json!({
+        "label": label,
+        "iconPath": icon,
+        "tooltip": tooltip,
+        "command": command,
+    }))
 }
 
-/// The hover text of a row's Dismiss, Seen or Not needed (`page_row_menu`), by what its command
-/// really does: none of them messages the agent now (server/src/session_chat_dismissed.rs tells
-/// it with its next message), and Recent's Mark as unread brings each back. An approval's notice
-/// only closes the card.
-fn dismiss_tooltip(label: &str, command: &Value) -> &'static str {
+/// The hover text of a row's Dismiss or Seen, by what its command really does: neither messages the
+/// agent now (server/src/session_chat_dismissed.rs tells it with its next message), and Recent's
+/// Mark as unread brings each back. An approval's notice only closes the card.
+fn dismiss_tooltip(label: &str, row: &Value, command: &Value) -> &'static str {
     if command["type"] == "dismissNotice" {
         return "Close this notice. Nothing is sent to the agent.";
     }
     match label {
         "Seen" => {
-            "Mark this page as read and take it off the list. The agent hears of it with the next message it gets. Find it under Recent to mark it unread again."
+            "Mark this as seen and take it off the list. The agent hears of it with the next message it gets. Find it under Recent to mark it unread again."
         }
         "All seen" => {
             "Mark every page in this group as read and take them off the list. The agent hears of it with the next message it gets."
         }
-        "Not needed" => {
+        _ if row["review"].is_object() => {
+            "Take this off the list without checking it. Nothing is approved. Find it under Recent to bring it back."
+        }
+        _ if command["type"] == "markAllInboxRead" => {
             "Take this to-do off the list without doing it. The agent hears of it with the next message it gets. Find it under Recent to bring it back."
         }
         _ => {
-            "Close this question without answering it. The agent isn't messaged now; it hears of it with the next message it gets. Find it under Recent to bring it back."
+            "Close this without answering it. The agent isn't messaged now; it hears of it with the next message it gets. Find it under Recent to bring it back."
         }
-    }
-}
-
-/// What a dock row's Copy as Markdown copies, "" for a row that has none: a work item ask's or a
-/// one-click question's title as a heading, its detail, and its answers line ("Answers: A, B
-/// (recommended: A)"); a form's title and each question it still asks (`questionForms`, its
-/// waiting tags from `reply.tag`), each with its detail and answers; a page's title (a link to
-/// it when its mention carries one) and the tags it still asks. The phone's `rowMarkdown`
-/// (apps/mobile/app/src/chat/native/cards/workItemParts.tsx) copies the same.
-///
-/// CDXC:Coordinators 2026-11-13 DECISION:
-/// User: a work item ask in the dock needs "Copy as Markdown" in its ⋯ and right-click menu,
-/// copying its title and full detail as Markdown plus its answers; form and page rows copy their
-/// title and each open question.
-fn row_markdown(row: &Value, forms: &Value) -> String {
-    let answers = |choices: &[Value]| {
-        let labels: Vec<&str> = choices
-            .iter()
-            .filter_map(|choice| choice["label"].as_str())
-            .filter(|label| !label.is_empty())
-            .collect();
-        if labels.is_empty() {
-            return String::new();
-        }
-        let recommended: Vec<&str> = choices
-            .iter()
-            .filter(|choice| choice["recommended"] == true)
-            .filter_map(|choice| choice["label"].as_str())
-            .collect();
-        let mut line = format!("Answers: {}", labels.join(", "));
-        if !recommended.is_empty() {
-            line.push_str(&format!(" (recommended: {})", recommended.join(", ")));
-        }
-        line
-    };
-    let join = |parts: Vec<String>| {
-        parts
-            .into_iter()
-            .map(|part| part.trim().to_string())
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    };
-    let str_of = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_string();
-    let title = str_of(row, "title");
-    let title = title.trim();
-    let buttons = row["buttons"].as_array().cloned().unwrap_or_default();
-    match str_of(row, "kind").as_str() {
-        "ask" | "question" => join(vec![
-            format!("## {title}"),
-            text(row, "body").to_string(),
-            answers(&buttons),
-        ]),
-        "form" if row["page"] == true => {
-            // Its `titleLink` is `[Name](url) (Q12 to Q14)` (gx-chat-core `questions_mention`), or
-            // the name in quotes when the page has no address: the heading is the link, else the
-            // title.
-            let tags = str_of(&row["reply"], "tag");
-            let mention = str_of(row, "titleLink");
-            let link = match mention.rfind(" (") {
-                Some(at) if !tags.is_empty() && mention.ends_with(')') => &mention[..at],
-                _ => mention.as_str(),
-            }
-            .trim_end();
-            let heading = if link.starts_with('[') && link.ends_with(')') {
-                link
-            } else {
-                title
-            };
-            join(vec![
-                format!("## {heading}"),
-                if tags.is_empty() {
-                    String::new()
-                } else {
-                    format!("Open questions: {tags}")
-                },
-            ])
-        }
-        "form" => {
-            let form = &forms[str_of(&row["reply"], "questions").as_str()];
-            let tags = str_of(&row["reply"], "tag");
-            let waiting: Vec<&str> = tags.split_whitespace().collect();
-            let mut parts = vec![format!("## {title}")];
-            for question in form["questions"].as_array().into_iter().flatten() {
-                let tag = str_of(question, "tag");
-                if !waiting.is_empty() && !waiting.contains(&tag.as_str()) {
-                    continue;
-                }
-                let name = str_of(question, "title");
-                let name = name.trim();
-                let heading = if tag.is_empty() {
-                    name.to_string()
-                } else {
-                    format!("{tag} {name}")
-                };
-                let choices = question["choices"].as_array().cloned().unwrap_or_default();
-                parts.push(join(vec![
-                    format!("### {heading}"),
-                    text(question, "detail").to_string(),
-                    answers(&choices),
-                ]));
-            }
-            join(parts)
-        }
-        // A to-do style status: its title and Markdown details.
-        "status" if row["note"] == true => {
-            join(vec![format!("## {title}"), text(row, "body").to_string()])
-        }
-        _ => String::new(),
     }
 }
 
@@ -1166,7 +1057,7 @@ impl NativeChatView {
                 ));
             }
             // Clear Inbox lives in the header's ⋯ menu (`work_dock_header_menu`), and its Undo, like
-            // a row's Seen or Not needed, is a toast (`sync_inbox_undo_toast`).
+            // a row's Seen or Dismiss, is a toast (`sync_inbox_undo_toast`).
             if pings_shown && hidden > 0 {
                 pings_body = pings_body.child(
                     div()
@@ -1536,7 +1427,7 @@ impl NativeChatView {
                 // Its ⋯ over the age on hover and its right-click menu: Mark as unread and the
                 // row's other actions (`row_menu`), as an open row's.
                 let hover = gpui::SharedString::from(format!("dock-recent-hover:{key}:{idx}"));
-                let has_menu = !self.row_menu(row, cx).is_empty();
+                let has_menu = !Self::row_menu(row).is_empty();
                 let right_row = row.clone();
                 let age_slot = (has_menu && !age.is_empty())
                     .then(|| self.row_age_menu(&format!("recent:{key}"), &age, &hover, row, p, cx));
@@ -1552,7 +1443,7 @@ impl NativeChatView {
                                 cx.listener(
                                     move |this, event: &gpui::MouseDownEvent, window, cx| {
                                         cx.stop_propagation();
-                                        let rows = this.row_menu(&right_row, cx);
+                                        let rows = Self::row_menu(&right_row);
                                         this.show_dock_row_menu(rows, event.position, window, cx);
                                     },
                                 ),
@@ -1756,10 +1647,31 @@ impl NativeChatView {
         // and number here pls i dont think we need it". The bar no longer counts the unread
         // statuses; they still show in their own section of the open Inbox (inbox_statuses.rs).
         // Supersedes Q648's gray statuses number beside the pings.
+        //
+        // CDXC:Coordinators 2026-12-24 DECISION:
+        // User (Q2483), of the closed bar: "show count". While the Inbox is folded the bar says
+        // how many items wait in Review ("3 to review", gx-chat-core `inbox_review::bar`), after
+        // the pings. The words drop with the other counts' words, the number stays. What is
+        // finished is still not counted here.
+        let counts: Vec<(&'static str, u64)> = {
+            let mut counts = counts;
+            let review = self.snapshot["workDock"]["reviewBar"]["count"]
+                .as_u64()
+                .filter(|count| *count > 0 && !open);
+            if let Some(count) = review {
+                let at = counts
+                    .iter()
+                    .position(|(group, _)| *group != "needs")
+                    .unwrap_or(counts.len());
+                counts.insert(at, ("review", count));
+            }
+            counts
+        };
         let name_of = |group: &str, count: u64| match group {
             "needs" if count == 1 => ASKS_GROUP_SINGULAR,
             "needs" => ASKS_GROUP_PLURAL,
             "blocked" => "blocked",
+            "review" => "to review",
             _ => "in progress",
         };
         let has_menu = self.snapshot["workDock"]["clearInbox"].is_object();
@@ -1854,22 +1766,28 @@ impl NativeChatView {
         let marks: Vec<AnyElement> = counts
             .into_iter()
             .map(|(group, count)| {
-                let (icon, color) = super::coordinator_board::group_look(group);
-                let color = color.map_or(p.muted, |color| gpui::rgb(color).into());
+                let (icon, color) = if group == "review" {
+                    ("titlebar/eye.svg", super::inbox_statuses::review_ink(p))
+                } else {
+                    let (icon, color) = super::coordinator_board::group_look(group);
+                    (icon, color.map_or(p.muted, |color| gpui::rgb(color).into()))
+                };
                 let group_title = match group {
                     "needs" => ASKS_GROUP_NAME,
                     "blocked" => "Blocked",
+                    "review" => "Review",
                     _ => "In progress",
                 };
-                // Blocked shows its rows in the Inbox itself (inbox_blocked.rs); the other counts
-                // open the Work panel at their group.
-                let tip = if group == "blocked" {
+                // Blocked and Review show their rows in the Inbox itself (inbox_blocked.rs); the
+                // other counts open the Work panel at their group.
+                let in_inbox = matches!(group, "blocked" | "review");
+                let tip = if in_inbox {
                     format!("Show {group_title} in {INBOX_NAME}")
                 } else {
                     format!("Open {group_title} in Work")
                 };
                 let aria = tip.clone();
-                let opens = board.is_object() || group == "blocked";
+                let opens = board.is_object() || in_inbox;
                 let is_hovered = self.board.dock_count_hovered == Some(group);
                 let count_label = if named {
                     format!("{count} {}", name_of(group, count))
@@ -1917,6 +1835,10 @@ impl NativeChatView {
                                 cx.stop_propagation();
                                 if group == "blocked" {
                                     this.open_inbox_at_blocked(window, cx);
+                                    return;
+                                }
+                                if group == "review" {
+                                    this.open_inbox_at_review(cx);
                                     return;
                                 }
                                 this.invoke(
@@ -2149,7 +2071,7 @@ impl NativeChatView {
 
     /// Raises the app's toast with Undo (window/toast.rs `GpuiAppToastAction::ChatUndo`) once for
     /// each new press of Mark everything as read or a section's Mark all as read (gx-chat-core
-    /// `workDock.undoToast`; one row's Seen or Not needed has none since 2026-12-08), for
+    /// `workDock.undoToast`; one row's Seen or Dismiss has none since 2026-12-08), for
     /// as long as the core keeps the undo. The host finds this view by its session and makes the
     /// toast's Undo run the core's command here, so it restores exactly what that press hid and
     /// takes back the note for the agent.
@@ -2303,7 +2225,7 @@ impl NativeChatView {
         let key = text(row, "key");
         let wrap = look.wrap;
         // A Ghostex page's row never opens to a second line: a click opens the page, and its other
-        // actions are the ⋯ menu that takes the age's place under the pointer (`page_row_menu`).
+        // actions are the ⋯ menu that takes the age's place under the pointer (`row_menu`).
         //
         // CDXC:Coordinators 2026-11-11 DECISION:
         // User: "for pages that need me, lets show 3 dots on hover (appears in place of the time
@@ -2813,7 +2735,7 @@ impl NativeChatView {
                     gpui::MouseButton::Right,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        let rows = this.row_menu(&right_row, cx);
+                        let rows = Self::row_menu(&right_row);
                         this.show_dock_row_menu(rows, event.position, window, cx);
                     }),
                 )
@@ -3771,76 +3693,21 @@ impl NativeChatView {
             .child(line)
     }
 
-    /// A row's ⋯ (and right-click) menu: Show in chat, Dismiss and Snooze (`page_row_menu`), Copy
-    /// as Markdown for an ask, a question, a form or a page (`row_markdown`), then Mention in chat
-    /// box, which puts the item's, form's or page's reference in the chat box where the caret is
-    /// now.
-    pub(super) fn row_menu(&self, row: &Value, cx: &Context<Self>) -> Vec<Value> {
-        let mut rows = page_row_menu(row);
-        // A Needs you to-do's command, the chip's copy in the menu too (its real text in
-        // Broadcast mode).
-        let command = command_to_copy(row);
-        if !command.trim().is_empty() {
-            rows.insert(
-                0,
-                json!({
-                    "label": "Copy command",
-                    "iconPath": "titlebar/copy.svg",
-                    "tooltip": "Copy the command this to-do asks you to run, ready to paste in a terminal.",
-                    "command": { "type": "copyText", "text": command.trim() },
-                }),
-            );
-        }
-        // The card's real words (Broadcast mode masks only what is drawn).
-        let markdown = row_markdown(
-            &crate::app::screenshot_mode::with_real_twins(row),
-            &crate::app::screenshot_mode::with_real_twins(&self.snapshot["questionForms"]),
-        );
-        if !markdown.is_empty() {
-            rows.push(json!({
-                "label": "Copy as Markdown",
-                "iconPath": "titlebar/markdown.svg",
-                "tooltip": "Copy this item's title, full text and answer choices as Markdown, to paste into a doc, an issue or another chat.",
-                "command": { "type": "copyText", "text": markdown },
-            }));
-        }
-        // Copy reference and Reference in chat (gx-chat-core `item_references.rs`): the row's
-        // question, page or work item as a link named by its words; Copy reference's keeps the
-        // chat's session in a question's link, for pasting into another chat.
-        let mention = text(row, "mention");
-        let reference = Some(text(row, "reference"))
-            .filter(|reference| !reference.is_empty())
-            .unwrap_or_else(|| mention.clone());
-        if !reference.is_empty() {
-            rows.push(json!({
-                "label": "Copy reference",
-                "iconPath": "titlebar/hash.svg",
-                "tooltip": "Copy a link to this item, named by its title, to paste into any chat, including another agent's.",
-                "command": { "type": "copyText", "text": reference },
-            }));
-        }
-        if !mention.is_empty() {
-            let selection = self
-                .input
-                .as_ref()
-                .map(|input| input.read(cx).selected_range())
-                .unwrap_or(self.draft.len()..self.draft.len());
-            let start = super::byte_offset_to_utf16_clamped(&self.draft, selection.start);
-            let end = super::byte_offset_to_utf16_clamped(&self.draft, selection.end);
-            rows.push(json!({
-                "label": "Reference in chat",
-                "iconPath": "titlebar/quote.svg",
-                "tooltip": "Put a link to this item in this chat's message box where your cursor is, so your next message can talk about it. Nothing is sent yet.",
-                "command": {
-                    "type": "insertBoardReference",
-                    "reference": mention,
-                    "text": self.draft,
-                    "start": start,
-                    "end": end,
-                },
-            }));
-        }
-        rows
+    /// A row's ⋯ and right-click menu, in every section of the Inbox and on the opened card: the
+    /// rows and headings gx-chat-core put on it (`extras/inbox_menu.rs`, which holds the user's
+    /// decision), as the app's dropdown rows (`{label, command}`, a submenu's under `children`).
+    pub(super) fn row_menu(row: &Value) -> Vec<Value> {
+        row["menu"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                if entry["heading"] == true {
+                    return Some(entry.clone());
+                }
+                menu_action(&text(entry, "action"), &text(entry, "label"), row)
+            })
+            .collect()
     }
 
     /// An opened row's item pills (gx-chat-core `item_pills`): a dot in the item's state colour
@@ -4253,7 +4120,7 @@ impl NativeChatView {
     /// hovered the ⋯ that opens its menu (`row_menu`), as a board card's age and ⋯
     /// (coordinator_board.rs `age_slot`). The ⋯ stays while its menu is open. The slot keeps one
     /// width and height either way, so nothing moves when they swap.
-    fn row_age_menu(
+    pub(super) fn row_age_menu(
         &self,
         key: &str,
         age: &str,
@@ -4321,7 +4188,7 @@ impl NativeChatView {
                     .on_click(
                         cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                             cx.stop_propagation();
-                            let rows = this.row_menu(&row, cx);
+                            let rows = Self::row_menu(&row);
                             this.show_dock_row_menu(rows, event.position(), window, cx);
                             this.board.dock_menu_row = this
                                 .option_menu

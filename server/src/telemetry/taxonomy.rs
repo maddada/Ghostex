@@ -423,6 +423,20 @@ pub const ONBOARDING_STEPS: &[&str] = &[
     "started",
 ];
 
+/// The setup screen that was showing when setup ended, sent with `completed` and `skipped` only.
+/// SEE-ALSO: `Screen::telemetry_name` in apps/desktop/src/app/window/onboarding/mod.rs.
+pub const ONBOARDING_SCREENS: &[&str] = &[
+    "agent_setup",
+    "agent_sign_in",
+    "done",
+    "import_chats",
+    "integrations",
+    "look",
+    "phone",
+    "pick_agents",
+    "welcome",
+];
+
 /// Closed set of anonymous reliability failure categories. Never carries raw
 /// paths, prompts, error messages, or stack traces.
 pub const RELIABILITY_ERROR_CATEGORIES: &[&str] = &[
@@ -457,6 +471,7 @@ none, and the event then carries no `reason`.
 */
 pub const MOBILE_CONNECT_FAILURE_REASONS: &[&str] = &[
     "auth_failed",
+    "dropped",
     "relay_failed",
     "ssh_failed",
     "timeout",
@@ -827,6 +842,7 @@ fn event_property_spec(event: &str, key: &str) -> Option<PropertySpec> {
             Some(PropertySpec::Enum(SIDEBAR_LAYOUT_SOURCES))
         }
         (EVENT_ONBOARDING_STEP, "step") => Some(PropertySpec::Enum(ONBOARDING_STEPS)),
+        (EVENT_ONBOARDING_STEP, "screen") => Some(PropertySpec::Enum(ONBOARDING_SCREENS)),
         (EVENT_ONBOARDING_STEP, "platform") => Some(PropertySpec::Enum(PLATFORMS)),
         (EVENT_RELIABILITY_ERROR, "category") => {
             Some(PropertySpec::Enum(RELIABILITY_ERROR_CATEGORIES))

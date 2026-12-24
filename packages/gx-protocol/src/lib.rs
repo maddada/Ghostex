@@ -43,14 +43,19 @@ pub mod extension_panel;
 pub mod freefall;
 /// Git hosting provider identity, remote detection, URL validation and host-specific wording.
 pub mod git_provider;
+/// Remote screen's status and its `remoteScreenStateChanged` frame; used module-qualified.
+pub mod mac_permissions;
+/// What gxserver says to an answer for an agent's approval that is already over; used module-qualified.
+pub mod over_approval;
 /// Pairing v2 (GitHub #495): device keys, Pending and the three match words; used module-qualified.
 pub mod pairing;
 pub mod peek;
 pub mod plain_ask;
 pub mod plural;
 pub mod presentation;
-/// Remote screen's status and its `remoteScreenStateChanged` frame; used module-qualified.
 pub mod remote_screen;
+/// What a viewer is told when a screen could not be shown; used module-qualified.
+pub mod remote_screen_words;
 pub mod rpc;
 pub mod session_chat_agents;
 pub mod session_ref;

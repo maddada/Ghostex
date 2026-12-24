@@ -7,6 +7,7 @@
 //!
 //! CDXC:Freefall 2026-12-15 DECISION: User (Q1656 note): "allow switching to the non-live mode anytime from the dialog (should be a smal dropdown or setting button that shows dropdown there". The mode is a small "Live ▾" / "Ask ▾" button in the header that opens the app's shared dropdown, which also holds the input mode and Settings.
 
+use ghostex_gx_protocol::freefall::FreefallCuaDriver;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, Hsla, InteractiveElement as _,
@@ -22,6 +23,7 @@ use crate::app::context_menu::GpuiContextMenu;
 use crate::app::helpers::*;
 use crate::app::render::workarea_header::workarea_header_bottom_y;
 use crate::app::window::resources_style::resource_glass_washes;
+use crate::app::window::settings_modal::tabs::freefall::CuaDriverNotice;
 
 const PANEL_WIDTH: f32 = 340.0;
 const PANEL_MAX_BODY: f32 = 300.0;
@@ -87,6 +89,7 @@ struct View {
     partial: Option<FreefallRow>,
     missing_permissions: Vec<&'static str>,
     confirm: Option<super::FreefallConfirm>,
+    cua_driver: Option<FreefallCuaDriver>,
 }
 
 pub(crate) struct FreefallPanel {
@@ -118,6 +121,25 @@ pub(crate) fn panel_overlay(panel: Entity<FreefallPanel>) -> AnyElement {
     )
     .with_priority(20)
     .into_any_element()
+}
+
+/// The names macOS gives the lists Freefall is missing from, as this Mac's macOS spells them.
+fn missing_words(missing: &[&'static str]) -> String {
+    let names = ghostex_gx_protocol::remote_screen::macos_privacy_names(
+        crate::app::helpers::gpui_macos_major(),
+    );
+    let names: Vec<_> = missing
+        .iter()
+        .map(|name| match *name {
+            "Screen Recording" => names.screen_recording,
+            "Accessibility" => names.accessibility,
+            other => other,
+        })
+        .collect();
+    match names.as_slice() {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        _ => names.concat(),
+    }
 }
 
 impl FreefallPanel {
@@ -182,6 +204,7 @@ impl FreefallPanel {
             partial: state.partial.clone(),
             missing_permissions: state.missing_permissions.clone(),
             confirm: state.confirm.clone(),
+            cua_driver: CuaDriverNotice::get(cx).cloned(),
         })
     }
 
@@ -459,21 +482,37 @@ impl FreefallPanel {
                     .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.text)
-                    .child("Install Freefall?")
+                    .child(ghostex_i18n::tr("Install Freefall?"))
                     .into_any_element(),
                 Self::paragraph(
                     format!(
-                        "Ghostex downloads Freefall {version}, a version we checked, from GitHub and sets it up in its own folder. {}",
-                        if cfg!(target_os = "linux") {
-                            "It takes a few minutes and needs Python 3.11 or uv, and PipeWire."
+                        "{} {}",
+                        ghostex_i18n::tr_args(
+                            "Ghostex downloads Freefall {version}, a version we checked, from GitHub and sets it up in its own folder.",
+                            &[("version", version.as_str())],
+                        ),
+                        // What the install looks for (server/src/freefall/install.rs
+                        // `check_platform_tools`, `git_program`, `python_missing_message`).
+                        if cfg!(windows) {
+                            ghostex_i18n::tr(
+                                "It takes a few minutes and needs git, and Python 3.11 or uv.",
+                            )
+                        } else if cfg!(target_os = "linux") {
+                            ghostex_i18n::tr(
+                                "It takes a few minutes and needs git, PipeWire, and Python 3.11 or uv.",
+                            )
                         } else {
-                            "It takes a few minutes and needs Apple's Command Line Tools and Python 3.11 or uv."
+                            ghostex_i18n::tr(
+                                "It takes a few minutes and needs Apple's Command Line Tools, and Python 3.11 or uv.",
+                            )
                         }
                     ),
                     colors.muted,
                 ),
                 Self::paragraph(
-                    "Freefall is made by Walid Boulanouar and contributors, MIT license.",
+                    ghostex_i18n::tr(
+                        "Freefall is made by Walid Boulanouar and contributors, MIT license.",
+                    ),
                     colors.muted,
                 ),
                 h_flex()
@@ -481,14 +520,14 @@ impl FreefallPanel {
                     .justify_end()
                     .child(Self::button(
                         "freefall-not-now",
-                        "Not now",
+                        ghostex_i18n::tr("Not now"),
                         false,
                         colors,
                         Self::on_app(app.clone(), |app, cx| app.turn_freefall_off(cx)),
                     ))
                     .child(Self::button(
                         "freefall-install",
-                        "Install",
+                        ghostex_i18n::tr("Install"),
                         true,
                         colors,
                         Self::on_app(app.clone(), |app, cx| app.install_freefall(cx)),
@@ -537,7 +576,12 @@ impl FreefallPanel {
             FreefallPhase::On => {
                 let mut items = Vec::new();
                 if !view.missing_permissions.is_empty() {
-                    let message = if cfg!(windows) {
+                    let message = if cfg!(target_os = "macos") {
+                        format!(
+                            "macOS blocks Freefall until you allow {}.",
+                            missing_words(&view.missing_permissions)
+                        )
+                    } else if cfg!(windows) {
                         // Windows reports no grants; only a missing microphone shows here.
                         "Freefall can't find a microphone. Connect one, or allow desktop apps to use it in Settings > Privacy & security > Microphone, then turn Freefall on again.".to_string()
                     } else {
@@ -547,6 +591,22 @@ impl FreefallPanel {
                         )
                     };
                     items.push(Self::paragraph(message, colors.bad));
+                    if cfg!(target_os = "macos") {
+                        items.push(
+                            h_flex()
+                                .justify_end()
+                                .child(Self::button(
+                                    "freefall-allow",
+                                    "Allow",
+                                    true,
+                                    colors,
+                                    Self::on_app(app.clone(), |app, cx| {
+                                        app.allow_freefall_on_mac(cx)
+                                    }),
+                                ))
+                                .into_any_element(),
+                        );
+                    }
                 }
                 if view.rows.is_empty() && view.partial.is_none() {
                     items.push(Self::paragraph(
@@ -579,6 +639,65 @@ impl FreefallPanel {
             .track_scroll(&self.scroll)
             .child(v_flex().p(px(12.0)).gap(px(8.0)).children(content))
             .into_any_element()
+    }
+
+    /// This computer's Cua driver is behind: one quiet card under the header, with the update's
+    /// progress and result in its place. A step waiting for an answer comes first, so the card
+    /// stays away while one shows.
+    fn cua_driver_card(&self, view: &View, colors: &Colors) -> Option<AnyElement> {
+        if view.phase != FreefallPhase::On || view.confirm.is_some() {
+            return None;
+        }
+        let notice = view.cua_driver.as_ref()?;
+        let dismiss = notice.dismiss_label().map(|label| {
+            Self::button(
+                "freefall-cua-driver-dismiss",
+                label,
+                false,
+                colors,
+                Self::on_app(self.app.clone(), |app, cx| app.dismiss_cua_driver(cx)),
+            )
+        });
+        let update = notice.update_label().map(|label| {
+            Self::button(
+                "freefall-cua-driver-update",
+                label,
+                true,
+                colors,
+                Self::on_app(self.app.clone(), |app, cx| app.update_cua_driver(cx)),
+            )
+        });
+        let buttons = dismiss.is_some() || update.is_some();
+        Some(
+            v_flex()
+                .id("freefall-cua-driver")
+                .role(gpui::Role::Group)
+                .aria_label(SharedString::new_static(notice.title()))
+                .flex_shrink_0()
+                .p(px(12.0))
+                .gap(px(4.0))
+                .border_b_1()
+                .border_color(colors.border)
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.text)
+                        .child(notice.title()),
+                )
+                .child(Self::paragraph(notice.body(), colors.muted))
+                .when(buttons, |this| {
+                    this.child(
+                        h_flex()
+                            .pt(px(4.0))
+                            .gap(px(8.0))
+                            .justify_end()
+                            .children(dismiss)
+                            .children(update),
+                    )
+                })
+                .into_any_element(),
+        )
     }
 
     /// A step Freefall asks about first (Linux and Windows; a Mac asks in Freefall's own overlay).
@@ -803,6 +922,7 @@ impl Render for FreefallPanel {
             })
             .flatten();
         let header = self.header(&view, &colors);
+        let cua_driver = self.cua_driver_card(&view, &colors);
         let body = self.body(&view, &colors, cx);
         let footer = self.footer(&view, &colors);
         // The panel never runs past the window's bottom: the transcript shrinks
@@ -829,6 +949,7 @@ impl Render for FreefallPanel {
             })
             .children(backdrop)
             .child(header)
+            .children(cua_driver)
             .child(body)
             .children(footer)
             .into_any_element()

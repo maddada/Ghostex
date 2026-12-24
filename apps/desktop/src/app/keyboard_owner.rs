@@ -221,6 +221,9 @@ impl GhostexGpuiApp {
     /// The single resolver: which surface occupies the shell-focused target right now.
     /// Chat mode wins over the parked terminal of the same session, a mounting terminal is reported as waiting rather than absent, and sleeping placeholders own nothing so the root keeps wake-on-type.
     pub(crate) fn shell_keyboard_owner(&self) -> ShellKeyboardOwner {
+        if self.islands_on() {
+            return self.islands_keyboard_owner();
+        }
         match self.shell_focus {
             ShellFocusTarget::AgentsPane(pane_id) => {
                 if !self.agents_workspace_visible() {
@@ -308,6 +311,23 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Whether nothing is there to type into where the shell focus is, so the keyboard stays with the
+    /// root and its hotkeys.
+    pub(crate) fn root_keeps_the_keys(&self, owner: &ShellKeyboardOwner) -> bool {
+        match owner {
+            ShellKeyboardOwner::Nothing | ShellKeyboardOwner::GpuiViewPanelSurface => true,
+            ShellKeyboardOwner::WorkareaPage(mode) => {
+                !self.project_editor_shell.is_mode_awake(*mode)
+            }
+            ShellKeyboardOwner::BrowserPage(pane) => {
+                self.active_loaded_browser_tab_for_pane(*pane).is_none()
+            }
+            // Its chat is drawn in a popup, a window of its own.
+            ShellKeyboardOwner::ChatComposer(session_id) => self.session_popup_shows(*session_id),
+            _ => false,
+        }
+    }
+
     fn agents_session_keyboard_owner(
         &self,
         session_id: TerminalSessionId,
@@ -348,6 +368,7 @@ impl GhostexGpuiApp {
     /// Whether a GPUI text field of the main window's own chrome holds the keyboard.
     fn main_window_text_field_owns_focus(&self, window: &Window, cx: &gpui::App) -> bool {
         self.native_sidebar_input_owns_focus(window, cx)
+            || self.islands_field_focused(window, cx)
             || self.terminal_search_input_owns_keyboard_focus(window, cx)
             || self.browser_find_input_owns_keyboard_focus(window, cx)
             || self
@@ -436,10 +457,19 @@ impl GhostexGpuiApp {
                 session_id,
             } => {
                 self.pending_keyboard_handoff = None;
+                // A press on an island's search field focuses the field and the island; the field
+                // keeps the keyboard.
+                if self.island_search_field_focused(target, window, cx) {
+                    return;
+                }
                 self.focus_gpui_engine_terminal_view(target, &view, window, cx);
                 if let Some(session_id) = session_id {
                     self.deliver_pending_session_terminal_composer_insert(session_id, cx);
                 }
+            }
+            // Another island may still have the keyboard, in sight.
+            ShellKeyboardOwner::TerminalMounting if self.islands_on() => {
+                self.park_keyboard_on_root_for_loading_chat(window, cx);
             }
             ShellKeyboardOwner::TerminalMounting => {
                 self.hold_unfocused_keyboard_on_root(window, cx);
@@ -484,6 +514,15 @@ impl GhostexGpuiApp {
                     return;
                 }
                 self.pending_keyboard_handoff = None;
+                // A press on a text field of an island focuses the field and the island; the field
+                // keeps the keyboard.
+                if self.islands_on()
+                    && self
+                        .native_chat_view_for_shell_session(session_id)
+                        .is_some_and(|view| view.read(cx).chat_text_field_focused(window, cx))
+                {
+                    return;
+                }
                 self.focus_session_chat_composer(session_id, window, cx);
             }
             ShellKeyboardOwner::BrowserPage(pane_id) => {
@@ -495,6 +534,15 @@ impl GhostexGpuiApp {
                 }
                 self.pending_keyboard_handoff = None;
                 self.focus_browser_pane_surface(pane_id, window, cx);
+            }
+            ShellKeyboardOwner::IslandPage(surface) => {
+                self.pending_keyboard_handoff = None;
+                if self.islands_field_focused(window, cx) {
+                    return;
+                }
+                let focus_handle = surface.read(cx).focus_handle.clone();
+                focus_handle.focus(window, cx);
+                surface.update(cx, |surface, _| surface.focus());
             }
             ShellKeyboardOwner::WorkareaPage(mode) => {
                 if !self.project_editor_shell.is_mode_awake(mode) {
@@ -527,10 +575,18 @@ impl GhostexGpuiApp {
                 // terminal surface sync releases a Ghostty first responder in the same pass,
                 // because shell focus no longer names an Agents pane.
                 self.reclaim_gpui_root_for_chrome_input_focus();
+                if let Some(inbox) = self.islands_inbox_focus(cx) {
+                    window.focus(&inbox, cx);
+                }
             }
             ShellKeyboardOwner::Nothing => {
                 self.pending_keyboard_handoff = None;
-                self.hold_unfocused_keyboard_on_root(window, cx);
+                if self.islands_on() {
+                    // The chat that had it is still there, but not focused any more.
+                    self.park_keyboard_on_root_for_loading_chat(window, cx);
+                } else {
+                    self.hold_unfocused_keyboard_on_root(window, cx);
+                }
             }
         }
     }
@@ -747,7 +803,7 @@ impl GhostexGpuiApp {
         self.deliver_held_session_chat_composer_text(session_id, cx);
     }
 
-    /// Physical half of a browser handoff: the pane's page surface takes GPUI and native focus; a pane without a page blurs GPUI chrome so the address bar does not keep the caret.
+    /// Physical half of a browser handoff: the pane's page surface takes GPUI and native focus; for a pane without a page the root does, so the address bar does not keep the caret and hotkeys work.
     pub(crate) fn focus_browser_pane_surface(
         &mut self,
         pane_id: BrowserPaneId,
@@ -759,7 +815,7 @@ impl GhostexGpuiApp {
             focus_handle.focus(window, cx);
             surface.update(cx, |surface, _| surface.focus());
         } else {
-            window.blur(cx);
+            window.focus(&self.root_action_focus_handle, cx);
         }
     }
 
@@ -770,6 +826,9 @@ impl GhostexGpuiApp {
     ) -> bool {
         match target {
             GpuiEngineTerminalEventTarget::Agents(session_id) => {
+                if self.is_island_shell_session(session_id) {
+                    return self.focused_island_terminal() == Some(session_id);
+                }
                 if self.agents_chat_mode_sessions.contains(&session_id) {
                     return false;
                 }

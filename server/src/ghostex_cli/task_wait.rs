@@ -27,7 +27,7 @@ that stays alive for the whole task. Do not detach it."#;
 
 pub(super) fn run(args: &[String]) -> CliResult<()> {
     let error = |s: &str| CliError::Other(s.to_owned());
-    if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help") {
+    if args.is_empty() || super::args::asks_for_help(args) {
         println!("{HELP}");
         return Ok(());
     }

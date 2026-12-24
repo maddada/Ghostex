@@ -291,18 +291,24 @@ impl NativeChatView {
     /// User: instead of "Waiting for agent…" above a prompt or a "Queued" label, show an icon left of the bubble at its bottom (an earlier placement under the bubble in the time and Copy row drifted away from short prompts and was rejected as ugly). A spinner means "Waiting for agent"; a play button means "Queued, click to interrupt and send", and a click sends one Escape so the agent takes the queued message right away.
     ///
     /// CDXC:SessionChat 2026-10-22 DECISION:
-    /// User: "add button to cancel sending and bring it back to chat". A queued message the agent can give back (`queueTakeBackIds`, Claude Code and Grok Build: packages/gx-chat-core/src/composer/queue_take_back.rs) gets Back to composer left of its play button, the same take-back as the hover row's button and the composer's Up key; it spins while gxserver pulls the message out of the agent's queue.
+    /// User: "add button to cancel sending and bring it back to chat". A queued message the agent can give back (`queueTakeBackIds`, Claude Code and Grok Build: packages/gx-chat-core/src/composer/queue_take_back.rs) gets Unsend (Back to composer until 2026-12-23) left of its play button, the same take-back as the hover row's button and the composer's Up key; it spins while gxserver pulls the message out of the agent's queue.
     ///
-    /// Answers the indicator and how many 24px slots it is wide, so the caller hangs it off the
-    /// bubble's left edge at the right distance.
+    /// Answers the indicator and its width at scale 1 (24px a button, 2px between two), so the
+    /// caller hangs it off the bubble's edge at the right distance.
     pub(super) fn delivery_indicator(
         &self,
         message: &Value,
         p: &ChatAppearance,
         cx: &Context<Self>,
-    ) -> Option<(AnyElement, usize)> {
+    ) -> Option<(AnyElement, f32)> {
         let id = text(message, "id");
         let s = p.scale;
+        // A message still waiting out its Unsend has not gone anywhere yet (unsend.rs).
+        if let Some(unsend) =
+            self.unsend_indicator(message, || Some(self.uploading_spinner(&id, p)), p, cx)
+        {
+            return Some(unsend);
+        }
         let delivery = &message["startupDelivery"];
         // An unconfirmed send is no longer waiting on anything: its line says so, with no spinner.
         let waiting = delivery.is_object()
@@ -310,7 +316,7 @@ impl NativeChatView {
             && delivery["state"] != "unconfirmed";
         let queued = message["queued"] == true && delivery.is_null();
         // CDXC:Clipboard 2026-11-09 DECISION: a message sent while its picture is still being
-        // saved gets the same spinner, and the same Back to composer arrow as a message the agent
+        // saved gets the same spinner, and the same Unsend arrow as a message the agent
         // has not taken yet, once the wait has lasted a moment (the chat core's
         // `attachingMessages`, packages/gx-chat-core/src/composer/attaching.rs). A quick save
         // shows neither.
@@ -352,30 +358,13 @@ impl NativeChatView {
                             .text_color(p.muted),
                     )
                     .into_any_element(),
-                1,
+                24.0,
             ));
         }
         if waiting || attaching {
-            let glyph = svg()
-                .path("titlebar/loader2.svg")
-                .size(px(12.0 * s))
-                .text_color(p.muted);
-            let glyph = if crate::app::helpers::gpui_macos_reduce_motion_enabled() {
-                glyph.into_any_element()
-            } else {
-                glyph
-                    .with_throttled_animation(
-                        gpui::SharedString::from(format!("delivery-spinner:{id}")),
-                        std::time::Duration::from_millis(900),
-                        |svg, delta| {
-                            svg.with_transformation(gpui::Transformation::rotate(gpui::radians(
-                                delta * std::f32::consts::TAU,
-                            )))
-                        },
-                    )
-                    .into_any_element()
-            };
-            let spinner = slot.role(gpui::Role::Status).child(glyph);
+            let spinner = slot
+                .role(gpui::Role::Status)
+                .child(Self::spinner_glyph(&id, p));
             if attaching && !self.in_subagent {
                 return Some((
                     div()
@@ -385,10 +374,10 @@ impl NativeChatView {
                         .child(self.take_back_indicator(message, p, cx))
                         .child(spinner)
                         .into_any_element(),
-                    2,
+                    50.0,
                 ));
             }
-            return Some((spinner.into_any_element(), 1));
+            return Some((spinner.into_any_element(), 24.0));
         }
         let take_back = (!self.in_subagent
             && self.snapshot["queueTakeBackIds"]
@@ -412,7 +401,7 @@ impl NativeChatView {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.invoke(json!({"type":"sendKey","key":"escape"}), cx)
             }));
-        let slots = 1 + usize::from(take_back.is_some());
+        let width = if take_back.is_some() { 50.0 } else { 24.0 };
         Some((
             div()
                 .flex()
@@ -421,11 +410,51 @@ impl NativeChatView {
                 .children(take_back)
                 .child(play)
                 .into_any_element(),
-            slots,
+            width,
         ))
     }
 
-    /// Back to composer beside a queued message's play button, or its spinner while the take-back
+    /// The turning circle of a message on its way.
+    fn spinner_glyph(id: &str, p: &ChatAppearance) -> AnyElement {
+        let glyph = svg()
+            .path("titlebar/loader2.svg")
+            .size(px(12.0 * p.scale))
+            .text_color(p.muted);
+        if crate::app::helpers::gpui_macos_reduce_motion_enabled() {
+            return glyph.into_any_element();
+        }
+        glyph
+            .with_throttled_animation(
+                gpui::SharedString::from(format!("delivery-spinner:{id}")),
+                std::time::Duration::from_millis(900),
+                |svg, delta| {
+                    svg.with_transformation(gpui::Transformation::rotate(gpui::radians(
+                        delta * std::f32::consts::TAU,
+                    )))
+                },
+            )
+            .into_any_element()
+    }
+
+    /// The spinner of a message whose picture still uploads, in one 24px slot.
+    fn uploading_spinner(&self, id: &str, p: &ChatAppearance) -> AnyElement {
+        div()
+            .id(gpui::SharedString::from(format!("unsend-uploading:{id}")))
+            .role(gpui::Role::Status)
+            .aria_label(IMAGE_UPLOADING_WORDS)
+            .size(px(24.0 * p.scale))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .tooltip(|window, cx| {
+                crate::app::screenshot_mode::tooltip(IMAGE_UPLOADING_WORDS).build(window, cx)
+            })
+            .child(Self::spinner_glyph(id, p))
+            .into_any_element()
+    }
+
+    /// Unsend beside a queued message's play button, or its spinner while the take-back
     /// runs.
     fn take_back_indicator(
         &self,
@@ -439,7 +468,7 @@ impl NativeChatView {
         let label: gpui::SharedString = if busy {
             "Taking the message back…".into()
         } else {
-            "Back to composer".into()
+            ghostex_i18n::tr("Unsend").into()
         };
         let tooltip = label.clone();
         let slot = div()

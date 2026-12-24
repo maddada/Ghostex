@@ -1,6 +1,8 @@
 //! The Rust store (`ghostex-gx-core`) running in the browser. `host.rs` is this build's host: it owns the core, pumps the daemon's frames into it and installs the list. The symlinked files are the desktop's own executor files (`sidebar_snapshot.rs`, `sidebar_actions.rs`, `sidebar_modals.rs`, `terminal_lifecycle/`), which call gxserver only through `gx_rpc`; `sidebar_list.rs` and `diagnostics.rs` give them the desktop's names for the page's list and its (absent) record lines. The desktop files that drive its pane workspace are left out on purpose.
 // The desktop's executor files are compiled here for the paths a page takes; their remote-machine, board and pane paths stay unused.
 #![allow(dead_code, unused_imports)]
+mod chat_move;
+pub(crate) mod chat_places;
 mod client_document;
 pub(crate) mod client_presence;
 mod cloud_boxes;
@@ -34,6 +36,7 @@ mod primary_launcher;
 mod project_docs;
 mod quick_access_data;
 mod quick_access_files;
+mod row_work;
 mod rpc;
 mod rpc_types;
 mod runtime_facts;
@@ -102,7 +105,7 @@ pub(crate) use cloud_boxes::{
     resolve_remote_visual_page_url,
 };
 pub(crate) use host::GxStoreHost;
-pub(crate) use inbox::InboxItemRef;
+pub(crate) use inbox::{InboxItemRef, PageAsk};
 #[allow(unused_imports)]
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, write_agent_choices,

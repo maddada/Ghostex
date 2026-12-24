@@ -10,6 +10,12 @@ pub(crate) struct NativeSidebarState {
     /// The Unified sidebar, installed only while Settings › Sidebar selects it
     /// (gx_store/unified_sidebar.rs); the classic snapshot below is still built and kept.
     pub(crate) unified: Option<Arc<super::unified::model::UnifiedSidebarSnapshot>>,
+    /// The lanes of Ghostex Flow while the window shows it (gx_store/lane_list.rs), listed in the
+    /// projects' place (listed.rs).
+    pub(crate) lanes: Option<Arc<NativeSidebarSnapshot>>,
+    /// What stands around that list (gx_store/flow_sidebar.rs, native_sidebar/flow/).
+    #[cfg(not(ghostex_web))]
+    pub(crate) flow: super::flow::FlowListState,
     /// A dragged project header is over this group, and below its middle when `true`.
     pub(crate) unified_drop_target: Option<(String, bool)>,
     /// Redraws the Unified sidebar once a second while a card shows a running timer.
@@ -47,12 +53,18 @@ pub(crate) struct NativeSidebarState {
     /// rename opens once the group is in the snapshot, and its header is scrolled into view once
     /// it has been drawn (render.rs, `begin_pending_group_rename`).
     pub(crate) pending_group_rename: Option<(String, web_time::Instant)>,
+    /// A project's group and the name its rename could not save, which its next Rename opens with.
+    pub(crate) refused_project_name: Option<(String, String)>,
     pub(crate) pending_group_reveal: Option<String>,
+    /// The next draw of the docked list leaves its fill out (narrow_column.rs).
+    pub(crate) bare: bool,
     pub(crate) handled_reveal: Option<u64>,
     pub(crate) scroll_animation: Option<super::scroll::SidebarScrollAnimation>,
     pub(crate) reveal_flash: Option<(String, web_time::Instant)>,
     pub(crate) dragging: Option<(&'static str, String)>,
     pub(crate) drop_command: Option<serde_json::Value>,
+    /// The Space's tile a dragged chat is held over (space_hold.rs).
+    pub(crate) space_hold: Option<super::space_hold::SpaceHold>,
     /// The last drop target resolved and what it resolved to (the command with its landing, or
     /// nothing), so a drag that keeps moving over one row plans that drop once (drag.rs).
     pub(crate) drop_memo: Option<(serde_json::Value, Option<serde_json::Value>)>,
@@ -136,6 +148,8 @@ pub(crate) struct NativeSidebarState {
     /// Counts the rail button's hovers, so a grace timer started when one ended does nothing once
     /// the pointer is back.
     pub(crate) usage_rail_hover_generation: u64,
+    /// Where the rows with a hint are, so that one goes with its row (hint_rows.rs).
+    pub(super) hint_rows: super::hint_rows::HintRows,
     /// Every painted session card's bounds. A tooltip captures its span the moment hover starts, so the card it belongs to must already be known then.
     pub(crate) session_card_bounds: std::collections::HashMap<String, gpui::Bounds<gpui::Pixels>>,
     /// Armed Delayed Send / Close After Done labels by sidebar session id, for every session rather than only the rows the snapshot shows (session_chat_armed_actions.rs).
@@ -161,48 +175,12 @@ impl GhostexGpuiApp {
         snapshot: Arc<NativeSidebarSnapshot>,
         cx: &mut gpui::Context<Self>,
     ) {
-        // CDXC:Sidebar 2026-10-30 WHY:
-        // User: "when unified sidebar is enabled then i often see the sidebar scroll by itself when i activate another session". The Unified list shares this scroll box, but it is one list for every Space and machine, so it has no per-Space position to restore: opening a session in another Space switched the Project sidebar's hidden Space, which put that Space's saved offset on the Unified list. While the Unified sidebar is drawn the scope swap is skipped and the list stays where the user left it.
-        //
-        // CDXC:Spaces 2026-11-05 WHY:
-        // While Spaces scopes the Unified list (gx-core `unified_space_scope`), that list is one per Space again, and its Space is the one in this scope, so a switch saves and restores its offset as the Project sidebar's does, under keys of its own so the two sidebars' offsets never mix. Without Spaces the swap stays skipped, as above.
-        let unified_scoped = self
-            .native_sidebar
-            .unified
-            .as_ref()
-            .map(|unified| unified.space.is_some());
-        let offset_key = |scope: &str| match unified_scoped {
-            Some(true) => format!("unified|{scope}"),
-            _ => scope.to_string(),
-        };
-        if unified_scoped != Some(false)
-            && let Some(previous) = &self.native_sidebar.snapshot
-            && previous.scroll_scope != snapshot.scroll_scope
-        {
-            self.native_sidebar.scroll_offsets.insert(
-                offset_key(&previous.scroll_scope),
-                self.native_sidebar.scroll.offset(),
-            );
-            self.native_sidebar.pending_scroll_offset = Some(
-                self.native_sidebar
-                    .scroll_offsets
-                    .get(&offset_key(&snapshot.scroll_scope))
-                    .copied()
-                    .unwrap_or_default(),
-            );
-            self.native_sidebar.scroll_animation = None;
-            self.native_sidebar.group_bounds.clear();
-            self.native_sidebar.session_card_bounds.clear();
-        }
         if let Some(request) = &snapshot.reveal_request
             && self.native_sidebar.handled_reveal != Some(request.request_id)
         {
             self.native_sidebar.pending_reveal = Some(request.clone());
             self.native_sidebar.handled_reveal = Some(request.request_id);
         }
-        self.native_sidebar
-            .disclosures
-            .sync(&snapshot, self.gpui_reduce_motion_enabled);
         if let Some(menu) = self.native_sidebar.menu.as_mut() {
             menu.refresh(&snapshot);
         }
@@ -216,7 +194,7 @@ impl GhostexGpuiApp {
         });
         self.gx_store_note_sidebar_snapshot_browser_focus(browser_focus);
         let work_view_was_available = self.work_view_available();
-        self.native_sidebar.snapshot = Some(snapshot);
+        self.list_native_projects(snapshot);
         self.finish_project_view_restore(cx);
         self.leave_work_view_if_unavailable(work_view_was_available, cx);
         self.work_view_sync_current_session(cx);

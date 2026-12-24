@@ -59,7 +59,7 @@ use crate::server::AppState;
 use presence::{now_ms, Input, Look, Use};
 use rules::ComputerRules;
 
-pub(crate) use peers::list_computer_states;
+pub(crate) use peers::{answers, list_computer_states};
 pub(crate) use presence::{drives_this_computer, note_agent_tool, note_native_tool};
 pub(crate) use slow::STARTED_FROM_COMPUTER_KEY;
 pub(crate) use start::{
@@ -229,6 +229,7 @@ fn own_reading(state: &AppState) -> Value {
     reading["state"] = json!(own.using.word());
     reading["since"] = json!(own.since);
     reading["running"] = json!(running_sessions(state));
+    reading["wakeAddresses"] = json!(crate::agent_controls::wake::own_addresses());
     reading["ageMs"] = json!((now_ms() - own.read_at).max(0));
     reading
 }

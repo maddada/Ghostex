@@ -30,6 +30,28 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &["shift+escape"],
         action: J::Obj(&[("id", J::Str("focusChatComposer")), ("kind", J::Str("focusedChatAction"))]),
     },
+    // CDXC:SessionChat 2026-12-23 SEE-ALSO: Q2386 "Esc and Ctrl+Z" in packages/gx-chat-core/src/composer/unsend.rs. Esc always unsends and is not listed; this is the other key. The chat box answers it itself, only while it is empty and a message waits, so it stays Undo everywhere else.
+    HotkeyDefinition {
+        id: "unsendMessage",
+        title: "Unsend",
+        description: "Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too.",
+        default_key: "cmd+z",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("unsendMessage")), ("kind", J::Str("chatAction"))]),
+    },
+    // CDXC:SessionChat 2026-12-24 SEE-ALSO: the user's words on this key are in packages/gx-chat-core/src/composer/unsend.rs. The chat box answers it itself, like Unsend above.
+    HotkeyDefinition {
+        id: "sendWaitingNow",
+        title: "Send now, skip the wait",
+        description: "Send the messages that still wait for Unsend right away, while you are in the chat box and it is empty.",
+        default_key: "cmd+enter",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("sendWaitingNow")), ("kind", J::Str("chatAction"))]),
+    },
     // CDXC:SessionChat 2026-12-13 DECISION: Issue #1606. Add to prompt and Send reply are independent shortcuts only in the focused inline Reply box. Keep the existing keys by default.
     HotkeyDefinition {
         id: "replyAddToPrompt",
@@ -158,8 +180,8 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     },
     HotkeyDefinition {
         id: "catchUpRead",
-        title: "Catch up: Read",
-        description: "While Catch up is open, mark the current item read and go on.",
+        title: "Catch up: Seen",
+        description: "While Catch up is open, mark the current item seen and go on.",
         default_key: "right",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -1093,17 +1115,16 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         action: J::Obj(&[("id", J::Str("stashedPrompts")), ("kind", J::Str("terminalToolbarAction")), ("terminalToolbarAction", J::Str("stashedPrompts"))]),
     },
     // CDXC:TranscriptExport 2026-08-20:
-    // Handoff / Export writes the focused agent session's conversation to a
-    // markdown file on the machine that owns the transcript, then offers to
-    // seed a new conversation from it.
+    // Export writes the focused agent session's conversation to a markdown
+    // file on the machine that owns the transcript.
     //
     // CDXC:Hotkeys 2026-10-27 DECISION:
     // User, asked about Export Transcript sharing Ctrl+Alt+E with Expand View Panel on Windows and Linux: "remove "export transcript" default hotkey". It has no default key on any platform, in either section of Settings > Hotkeys, and stays a row the user can record. Its old defaults are retired so a saved copy of them (`hotkeys` stores the whole table) resolves to unassigned: Cmd+Option+E (`cmd+alt+e`, Ctrl+Alt+E on Windows and Linux, also spelled `ctrl+alt+e` there) and the short-lived Terminal focused `cmd+alt+x`.
     // SEE-ALSO: apps/desktop/src/app/hotkeys.rs (`gpui_migrated_hotkey_for_action`), apps/desktop/src/terminal_element.rs (`terminal_overlay_hotkey_label`).
     HotkeyDefinition {
         id: "exportTranscript",
-        title: "Handoff / Export",
-        description: "Export the focused agent session's transcript and hand it off to another agent.",
+        title: "Export",
+        description: "Save the focused agent session's conversation as a Markdown file.",
         default_key: "",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -2020,7 +2041,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "zoomInFocusedView",
         title: "Zoom In",
-        description: "Make everything UI Scale sizes bigger (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself.",
+        description: "Make everything Scale sizes bigger (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself.",
         default_key: "cmd+=",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -2030,7 +2051,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "zoomOutFocusedView",
         title: "Zoom Out",
-        description: "Make everything UI Scale sizes smaller (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself.",
+        description: "Make everything Scale sizes smaller (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself.",
         default_key: "cmd+-",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -2040,7 +2061,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "resetFocusedViewZoom",
         title: "Reset Zoom",
-        description: "Set UI Scale back to 100%, or with Scale areas separately on, return the focused area to its normal size. A browser page, Live page or picture resets by itself.",
+        description: "Set Scale back to 100%, or with Scale areas separately on, return the focused area to its normal size. A browser page, Live page or picture resets by itself.",
         default_key: "cmd+0",
         windows_linux_default_key: None,
         alternate_default_keys: &[],

@@ -32,13 +32,15 @@ pub use build::{
     UnifiedFilterOptions, UnifiedMachineInput, UnifiedRow, UnifiedSettings, UnifiedShelf,
     UnifiedSidebarView, UnifiedStatus, UnifiedTreeLine,
 };
+pub(crate) use build::{space_of_group, unified_row_status};
 pub use choices::{
-    add_listed_worktrees, default_machine, filter_project_choices, move_project_choice_machine,
-    new_thread_start_heading, new_thread_start_rows, project_picker_row_of, project_picker_rows,
-    project_query_match, session_activity_ms, unified_new_session_target, unified_project_choices,
-    widen_filter_for_new_session, ActiveProject, NewThreadStartRow, ProjectChoiceInput,
-    ProjectPickerRow, UnifiedChoiceMachine, UnifiedChoiceMachineInput, UnifiedChoiceWorktree,
-    UnifiedNewSessionTarget, UnifiedProjectChoice, NEW_THREAD_START_ROWS_MAX,
+    add_listed_worktrees, default_machine, filter_project_choices, filtered_new_session_target,
+    move_project_choice_machine, new_thread_start_heading, new_thread_start_rows,
+    project_picker_row_of, project_picker_rows, project_query_match, session_activity_ms,
+    unified_new_session_target, unified_project_choices, widen_filter_for_new_session,
+    ActiveProject, NewThreadStartRow, ProjectChoiceInput, ProjectPickerRow, UnifiedChoiceMachine,
+    UnifiedChoiceMachineInput, UnifiedChoiceWorktree, UnifiedNewSessionTarget,
+    UnifiedProjectChoice, NEW_THREAD_START_ROWS_MAX,
 };
 pub use grouping::{group_unified_sidebar, move_unified_project, ordered_repo_keys, UnifiedGroup};
 pub use lanes::{unified_lane_inputs, unified_lane_menu_inputs};
@@ -53,6 +55,7 @@ pub use reveal::{
     unified_shelf_open, UnifiedFound, UnifiedRevealSpot,
 };
 pub use saved::{UnifiedSavedState, RECENT_REPOS_MAX, UNIFIED_SAVED_STATE_KEY};
+pub(crate) use spaces::{picked_space_scope, space_row_spaces};
 pub use spaces::{unified_machine_spaces, unified_space_scope, UnifiedSpaceScope};
 pub use status_groups::{
     group_unified_by_tags, session_status_group, tree_status_group, unified_grouping_settings,

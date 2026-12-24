@@ -62,6 +62,9 @@ pub(crate) struct PreparedWorktreeCheckout {
     /// False when an existing worktree was adopted: rollback must never remove a
     /// checkout this request did not create.
     pub(crate) created: bool,
+    /// Whether this request made `branch` too, so a rollback may delete it. A branch that was there
+    /// before may hold commits nobody pushed.
+    pub(crate) created_branch: bool,
     pub(crate) path: String,
 }
 
@@ -91,13 +94,21 @@ pub(crate) async fn handle_worktree_session_http(
     };
     let result = match endpoint_path.as_str() {
         "/api/createWorktreeSession" => {
+            // Read before the request is narrowed to the session's own params.
+            let makes_subworker = crate::agents::subworker_links::create_makes_subworker(&params);
             match crate::acp::approval::guard_create_session_params(
                 &params,
                 caller.is_user_device(),
                 false,
             ) {
                 Ok(params) => match place_worktree_session_create(state, params) {
-                    Ok(params) => create_worktree_session(state, &params).await,
+                    Ok(params) => {
+                        let created = create_worktree_session(state, &params).await;
+                        if let Some(created) = created.as_ref().ok().filter(|_| makes_subworker) {
+                            note_created_subworker(state, caller, created);
+                        }
+                        created
+                    }
                     Err(error) => Err(error.into()),
                 },
                 Err(error) => Err(error.into()),
@@ -116,6 +127,42 @@ pub(crate) async fn handle_worktree_session_http(
             rpc_success(request_id, result),
         ),
         Err(error) => project_worktree_operation_error_response(endpoint_path, request_id, error),
+    }
+}
+
+/// Folds a session an agent opened under that agent's session (agents/subworker_links/).
+fn note_created_subworker(state: &AppState, caller: &crate::security::Principal, created: &Value) {
+    let (Some(project_id), Some(session_id)) =
+        (created["projectId"].as_str(), created["sessionId"].as_str())
+    else {
+        return;
+    };
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    note_subworker(state, &db, &repository, caller, project_id, session_id);
+}
+
+/// Records the subworker `caller` opened, when it opens subworkers, and republishes both rows.
+pub(crate) fn note_subworker(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    caller: &crate::security::Principal,
+    project_id: &str,
+    session_id: &str,
+) {
+    use crate::agents::subworker_links::{add_subworker_link, opener_for};
+    let Some(opener) = opener_for(db, repository, caller) else {
+        return;
+    };
+    let subworker = (project_id.to_string(), session_id.to_string());
+    if add_subworker_link(db, "", &subworker, &opener, "").unwrap_or(false) {
+        for (project_id, session_id) in [&subworker, &opener] {
+            let _ =
+                schedule_presentation_session_delta(state, db, repository, project_id, session_id);
+        }
     }
 }
 
@@ -342,6 +389,11 @@ pub(crate) fn normalize_worktree_session_create_request(
     }
     for (param, key) in [
         ("accountId", "accountId"),
+        // The lane a chat of Ghostex Flow is made in (flow_lanes/space.rs).
+        (
+            crate::flow_lanes::MADE_IN_KEY,
+            crate::flow_lanes::MADE_IN_KEY,
+        ),
         (
             "teleportCloudSession",
             crate::claude_cloud::TELEPORT_RUNTIME_KEY,
@@ -351,6 +403,15 @@ pub(crate) fn normalize_worktree_session_create_request(
         (
             crate::coordinators::REMOTE_COORDINATOR_THREAD_OF_PARAM,
             crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY,
+        ),
+        // The opener on another computer of a subworker (agents/subworker_links/remote.rs).
+        (
+            crate::agents::subworker_links::REMOTE_SUBWORKER_PARAMS[0],
+            crate::agents::subworker_links::REMOTE_SUBWORKER_PARAMS[0],
+        ),
+        (
+            crate::agents::subworker_links::REMOTE_SUBWORKER_PARAMS[1],
+            crate::agents::subworker_links::REMOTE_SUBWORKER_PARAMS[1],
         ),
         // Which computer's agent started it (free_computers/slow.rs), written by the gate that
         // let the create in.
@@ -441,6 +502,7 @@ pub(crate) async fn prepare_worktree_session_checkout(
         return Ok(PreparedWorktreeCheckout {
             branch,
             created: false,
+            created_branch: false,
             path: requested,
         });
     }
@@ -532,6 +594,7 @@ pub(crate) async fn prepare_worktree_session_checkout(
             &PreparedWorktreeCheckout {
                 branch: branch.clone(),
                 created: true,
+                created_branch: true,
                 path: path.clone(),
             },
         )
@@ -547,6 +610,7 @@ pub(crate) async fn prepare_worktree_session_checkout(
     let prepared = PreparedWorktreeCheckout {
         branch,
         created: true,
+        created_branch: true,
         path,
     };
 
@@ -706,7 +770,7 @@ pub(crate) async fn rollback_worktree_session_checkout(
     let _ =
         run_project_worktree_action(&context.projects, "prune", &context.parent_path, Map::new())
             .await;
-    if worktree_sessions::is_managed_worktree_branch(&prepared.branch) {
+    if prepared.created_branch && worktree_sessions::is_managed_worktree_branch(&prepared.branch) {
         let mut branch_params = Map::new();
         branch_params.insert("branch".to_string(), Value::String(prepared.branch.clone()));
         let _ = run_project_git_action(
@@ -886,6 +950,12 @@ pub(crate) fn create_and_start_worktree_session(
     let mut create_params = if let Some(agent_id) = request.agent_id.as_deref() {
         create_params.insert("agentId".to_string(), Value::String(agent_id.to_string()));
         create_params.insert("requireLaunchCommand".to_string(), Value::Bool(true));
+        if let Some(coordinator) = &request.coordinator_thread_of {
+            create_params.insert(
+                crate::coordinators::COORDINATOR_THREAD_OF_PARAM.to_string(),
+                json!(coordinator),
+            );
+        }
         for (key, value) in &request.agent_session_params {
             create_params.insert(key.clone(), value.clone());
         }

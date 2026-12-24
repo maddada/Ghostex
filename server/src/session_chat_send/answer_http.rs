@@ -56,6 +56,7 @@ async fn verify_answer_targets_shown_prompt(
     params: &serde_json::Map<String, Value>,
 ) -> Result<Option<crate::session_chat_notice::SessionChatTerminalNotice>, DomainStateError> {
     let changed = prompt_changed;
+    let over = || over_approvals::approval_over(&target.project_id, &target.session_id, params);
     if let Some(shown) = params
         .get("noticeDetectedAt")
         .and_then(Value::as_str)
@@ -72,6 +73,7 @@ async fn verify_answer_targets_shown_prompt(
                 true,
             )
             .await;
+        let screen_read = detected.captured;
         let current = crate::session_chat_notice::resolve_session_chat_terminal_notice(
             &target.project_id,
             &target.session_id,
@@ -79,6 +81,18 @@ async fn verify_answer_targets_shown_prompt(
         );
         return match current {
             Some(notice) if notice.detected_at == shown => Ok(Some(notice)),
+            // Nothing else is asked: an approval that was answered says how it ended.
+            None if screen_read
+                && (params.get("kind").and_then(Value::as_str) == Some("approval")
+                    || over_approvals::how_it_ended(
+                        &target.project_id,
+                        &target.session_id,
+                        params,
+                    )
+                    .is_some()) =>
+            {
+                Err(over())
+            }
             _ => Err(changed()),
         };
     }
@@ -92,16 +106,21 @@ async fn verify_answer_targets_shown_prompt(
         // copy (acp/waiting_request.rs).
         let stored = if crate::acp::session_is_acp(&target.session) {
             let (project_id, session_id) = (target.project_id.clone(), target.session_id.clone());
-            tokio::task::spawn_blocking(move || {
-                crate::acp::waiting_request::host_front_prompt(&project_id, &session_id)
+            let front = tokio::task::spawn_blocking(move || {
+                crate::acp::waiting_request::host_front_request(&project_id, &session_id)
             })
             .await
-            .ok()
-            .flatten()
+            .unwrap_or(crate::acp::waiting_request::HostRequest::NoAnswer);
+            match front {
+                crate::acp::waiting_request::HostRequest::Waiting(prompt) => Some(prompt),
+                crate::acp::waiting_request::HostRequest::Nothing => return Err(over()),
+                crate::acp::waiting_request::HostRequest::NoAnswer => None,
+            }
         } else {
-            crate::agents::session_chat_prompt_setting(&target.session)
-                .as_deref()
-                .and_then(crate::session_chat::parse_stored_session_chat_prompt)
+            match crate::agents::session_chat_prompt_setting(&target.session) {
+                Some(stored) => crate::session_chat::parse_stored_session_chat_prompt(&stored),
+                None => return Err(over()),
+            }
         };
         let same = match stored {
             Some(crate::session_chat::SessionChatInteractivePrompt::Approval {
@@ -124,6 +143,50 @@ async fn verify_answer_targets_shown_prompt(
         }
     }
     Ok(None)
+}
+
+/// Refuses an answer to a Native chat's approval once its stored card is right again, so the card
+/// the user pressed is gone (or shows what is asked now) by the time they read why.
+async fn refuse_native_approval(
+    state: &AppState,
+    target: &SessionChatSendTarget,
+    endpoint_path: String,
+    request_id: String,
+    error: DomainStateError,
+) -> RoutedResponse {
+    crate::acp::card_check::check(state, &target.project_id, &target.session_id).await;
+    domain_error_response(endpoint_path, request_id, error)
+}
+
+fn permission_prompt_seen_at(
+    notice: Option<&crate::session_chat_notice::SessionChatTerminalNotice>,
+) -> Option<String> {
+    notice
+        .filter(|notice| notice.kind == "permissionPrompt")
+        .map(|notice| notice.detected_at.clone())
+}
+
+/// Remembers how a terminal approval was answered: on its prompt's rows, or on the hook's card.
+fn note_terminal_approval(
+    target: &SessionChatSendTarget,
+    params: &serde_json::Map<String, Value>,
+    permission_notice: Option<String>,
+    allowed: bool,
+) {
+    if permission_notice.is_none() && params.get("kind").and_then(Value::as_str) != Some("approval")
+    {
+        return;
+    }
+    let prompt = crate::agents::session_chat_prompt_setting(&target.session)
+        .as_deref()
+        .and_then(crate::session_chat::parse_stored_session_chat_prompt);
+    over_approvals::note_answered_approval(
+        &target.project_id,
+        &target.session_id,
+        prompt.as_ref(),
+        permission_notice,
+        allowed,
+    );
 }
 
 /*
@@ -257,7 +320,9 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
     // host stamped on the call (coordinators/relay.rs `relayed_thread`), naming the card it was
     // clicked on when it names none (`name_clicked_approval`).
     // Switch to <agent> on a limit card (coordinators/relay.rs `switch_agent_offer`) is Stop on the
-    // thread, here or on its computer, and then a note to the coordinator below.
+    // thread, here or on its computer, and then the same thread goes on with that agent below
+    // (joined_chat/switch.rs). One on another computer, or whose new agent did not start, is
+    // carried on in a new thread by the coordinator instead.
     let switch_agent = relayed
         .as_ref()
         .and_then(|_| body.pointer("/params"))
@@ -382,18 +447,37 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             .ok()
             .flatten()
             .unwrap_or_else(|| (String::new(), true));
-            let message = if is_coordinator {
-                crate::coordinators::switch_agent_message(&thread_ref, &title, agent_id)
-            } else {
-                crate::coordinators::switch_agent_lead_message(&thread_ref, &title, agent_id)
-            };
-            let send_id = format!("switch-agent-{}-{}", relayed.thread.1, relayed.key);
-            if let Err(error) =
-                crate::server::send_to_coordinator(state, &relayed.coordinator, &message, &send_id)
-                    .await
-            {
-                eprintln!("could not ask the coordinator to switch the thread's agent: {error}");
-            }
+            let state = std::sync::Arc::new(state.clone());
+            let (relayed_thread, coordinator) =
+                (relayed.thread.clone(), relayed.coordinator.clone());
+            let (here, key) = (relayed.server_id.is_none(), relayed.key.clone());
+            let agent_id = agent_id.to_string();
+            // The new agent takes a moment to come up; the click is answered before that.
+            tokio::spawn(async move {
+                let switched = here
+                    && crate::joined_chat::switch::carry_on_with(
+                        &state,
+                        &relayed_thread,
+                        &agent_id,
+                    )
+                    .await;
+                let message = if switched {
+                    crate::coordinators::switched_agent_message(&thread_ref, &title, &agent_id)
+                } else if is_coordinator {
+                    crate::coordinators::switch_agent_message(&thread_ref, &title, &agent_id)
+                } else {
+                    crate::coordinators::switch_agent_lead_message(&thread_ref, &title, &agent_id)
+                };
+                let send_id = format!("switch-agent-{}-{key}", relayed_thread.1);
+                if let Err(error) =
+                    crate::server::send_to_coordinator(&state, &coordinator, &message, &send_id)
+                        .await
+                {
+                    eprintln!(
+                        "could not tell the coordinator about the thread's other agent: {error}"
+                    );
+                }
+            });
         }
     }
     if let Some(relayed) = relayed {
@@ -825,7 +909,13 @@ async fn answer_session_chat_prompt(
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|name| (remove || restore) && !name.is_empty())
-            .map(str::to_string);
+            .map(str::to_string)
+            // The page's own window knows no Q tags: it says only that the user dismissed it.
+            .or_else(|| {
+                (remove && params.get("dismissed") == Some(&Value::Bool(true)))
+                    .then(|| crate::visual_pages::dismissal_name(state, &question_id))
+                    .flatten()
+            });
         // A Dismiss taken back from Recent's Mark as unread: the agent hears the question is open
         // again when it was already told of the Dismiss (session_chat_dismissed.rs `reopen`).
         let reopened = restore
@@ -854,8 +944,16 @@ async fn answer_session_chat_prompt(
                     &question_id,
                 )?;
                 if let Some(name) = dismissed {
-                    let db = crate::storage::open_gxserver_database(&worker_state.paths)?;
-                    crate::session_chat_dismissed::record(&db, &project_id, &session_id, &name);
+                    {
+                        let db = crate::storage::open_gxserver_database(&worker_state.paths)?;
+                        crate::session_chat_dismissed::record(&db, &project_id, &session_id, &name);
+                    }
+                    crate::visual_pages::dismiss_elsewhere(
+                        &worker_state,
+                        &(project_id, session_id),
+                        &question_id,
+                        &name,
+                    )?;
                 }
                 Ok(())
             } else if restore {
@@ -866,6 +964,14 @@ async fn answer_session_chat_prompt(
                     &question_id,
                 )?;
                 if let Some(name) = dismissed {
+                    if reopened {
+                        crate::visual_pages::reopen_elsewhere(
+                            &worker_state,
+                            &(project_id.clone(), session_id.clone()),
+                            &question_id,
+                            &name,
+                        )?;
+                    }
                     let db = crate::storage::open_gxserver_database(&worker_state.paths)?;
                     if reopened {
                         crate::session_chat_dismissed::reopen(&db, &project_id, &session_id, &name);
@@ -1334,6 +1440,8 @@ async fn answer_session_chat_prompt(
     }
     // Set when the terminal row answered is the No of a tool permission prompt.
     let mut denied_permission_row = false;
+    // When the permission prompt the answer was checked against was seen in the terminal.
+    let mut permission_notice = None;
     let steps = match kind {
         "approval" => {
             // An ACP-mode session answers pending `session/request_permission` requests directly
@@ -1367,7 +1475,14 @@ async fn answer_session_chat_prompt(
                 if let Err(error) =
                     verify_answer_targets_shown_prompt(state, &target, &params).await
                 {
-                    return domain_error_response(endpoint_path, request_id, error);
+                    return refuse_native_approval(
+                        state,
+                        &target,
+                        endpoint_path,
+                        request_id,
+                        error,
+                    )
+                    .await;
                 }
                 let named = params
                     .get("toolUseId")
@@ -1397,6 +1512,7 @@ async fn answer_session_chat_prompt(
                         message: message.to_string(),
                     })
                 };
+                let mut answered = None;
                 let tool_use_id = match front {
                     crate::acp::waiting_request::HostRequest::Waiting(
                         prompt @ crate::session_chat::SessionChatInteractivePrompt::Approval {
@@ -1406,21 +1522,47 @@ async fn answer_session_chat_prompt(
                         if let Some(error) = refused(Some(&prompt)) {
                             return domain_error_response(endpoint_path, request_id, error);
                         }
-                        match (prompt.tool_use_id().map(str::to_string), named) {
+                        let front_id = prompt.tool_use_id().map(str::to_string);
+                        answered = Some(prompt);
+                        match (front_id, named) {
                             (Some(front), Some(named)) if front != named => {
-                                return domain_error_response(
+                                return refuse_native_approval(
+                                    state,
+                                    &target,
                                     endpoint_path,
                                     request_id,
                                     prompt_changed(),
-                                );
+                                )
+                                .await;
                             }
                             (Some(front), _) => Some(front),
                             (None, named) => named,
                         }
                     }
-                    crate::acp::waiting_request::HostRequest::Waiting(_)
-                    | crate::acp::waiting_request::HostRequest::Nothing => {
-                        return domain_error_response(endpoint_path, request_id, prompt_changed());
+                    crate::acp::waiting_request::HostRequest::Waiting(_) => {
+                        return refuse_native_approval(
+                            state,
+                            &target,
+                            endpoint_path,
+                            request_id,
+                            prompt_changed(),
+                        )
+                        .await;
+                    }
+                    crate::acp::waiting_request::HostRequest::Nothing => {
+                        let over = over_approvals::approval_over(
+                            &target.project_id,
+                            &target.session_id,
+                            &params,
+                        );
+                        return refuse_native_approval(
+                            state,
+                            &target,
+                            endpoint_path,
+                            request_id,
+                            over,
+                        )
+                        .await;
                     }
                     crate::acp::waiting_request::HostRequest::NoAnswer => {
                         if let Some(error) = refused(None) {
@@ -1439,6 +1581,20 @@ async fn answer_session_chat_prompt(
                 .await
                 {
                     Ok(_) => {
+                        if let Some(prompt) = &answered {
+                            over_approvals::note_answered_approval(
+                                &target.project_id,
+                                &target.session_id,
+                                Some(prompt),
+                                None,
+                                !declines,
+                            );
+                        }
+                        crate::acp::card_check::check_after_answer(
+                            state,
+                            &target.project_id,
+                            &target.session_id,
+                        );
                         let agent =
                             crate::session_chat_follower::session_chat_display_agent_for_session(
                                 &target.session,
@@ -1521,6 +1677,7 @@ async fn answer_session_chat_prompt(
                 Ok(verified) => verified,
                 Err(error) => return domain_error_response(endpoint_path, request_id, error),
             };
+            permission_notice = permission_prompt_seen_at(verified.as_ref());
             let omp = session_chat_agent_for_session(&target.session)
                 .map(|agent| {
                     crate::session_chat_follower::omp_agent_for_pi_transcript(
@@ -2214,6 +2371,7 @@ async fn answer_session_chat_prompt(
                 Ok(verified) => verified,
                 Err(error) => return domain_error_response(endpoint_path, request_id, error),
             };
+            permission_notice = permission_prompt_seen_at(verified.as_ref());
             let agent = session_chat_agent_for_session(&target.session).map(|agent| {
                 crate::session_chat_follower::omp_agent_for_pi_transcript(&target.session, agent)
             });
@@ -2401,6 +2559,9 @@ async fn answer_session_chat_prompt(
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .is_empty();
+    if kind == "approval" || kind == "terminalChoice" {
+        note_terminal_approval(&target, &params, permission_notice, !denied_approval);
+    }
     if denied_approval {
         if let Some(answered) = crate::agents::session_chat_prompt_setting(&target.session)
             .as_deref()

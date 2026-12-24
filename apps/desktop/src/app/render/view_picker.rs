@@ -77,7 +77,7 @@ fn view_picker_description(mode: TitlebarMode) -> (gpui::SharedString, Option<gp
         TitlebarMode::Browser => "Open a local app or any website.",
         TitlebarMode::Kanban => "See what's ready, who's on what and what's blocked.",
         TitlebarMode::Automate => "Run repeatable project routines.",
-        TitlebarMode::Terminal => "Shell commands beside your agents..",
+        TitlebarMode::Terminal => "Shell commands beside your agents.",
         TitlebarMode::Manage => "Notes, plans and reference files.",
         TitlebarMode::Changes => "Review the diff, comment for the agent and commit.",
         TitlebarMode::BotFeed => "Every Hermes cron run, one channel per job.",
@@ -110,6 +110,25 @@ impl GhostexGpuiApp {
     /// every view this project can open — built-ins, then your views and extensions — with single-letter shortcuts while it has focus and a link to the Settings
     /// scope editor at the bottom. Only views the project's own scope hides are missing from it.
     pub(crate) fn render_view_picker(&mut self, cx: &mut gpui::Context<Self>) -> AnyElement {
+        self.render_view_picker_inner(None, None, cx)
+    }
+
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn render_island_view_picker(
+        &mut self,
+        content: ghostex_islands_core::ContentId,
+        scroll: &gpui::ScrollHandle,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        self.render_view_picker_inner(Some(content.0), Some(scroll), cx)
+    }
+
+    fn render_view_picker_inner(
+        &mut self,
+        island_content: Option<u64>,
+        scroll: Option<&gpui::ScrollHandle>,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
         let modes = self.view_picker_entries();
         // CDXC:Workarea 2026-09-22 WHY:
         // The list is sorted by the user's view order, and a built-in that order has never seen
@@ -127,6 +146,11 @@ impl GhostexGpuiApp {
                 groups.push((group, items));
             }
         }
+        let subtitle = if island_content.is_some() {
+            "Pick a view to open in this pane."
+        } else {
+            "Views belong to this project, so they stay put when you switch sessions."
+        };
         let mut body = v_flex()
             .w_full()
             .flex_shrink_0()
@@ -145,9 +169,7 @@ impl GhostexGpuiApp {
                     .mb(px(14.0))
                     .text_size(px(12.5))
                     .text_color(titlebar_inactive_text_color())
-                    .child(
-                        "Views belong to this project, so they stay put when you switch sessions.",
-                    ),
+                    .child(subtitle),
             );
         for (group, items) in groups {
             if let Some(label) = group.label() {
@@ -168,7 +190,7 @@ impl GhostexGpuiApp {
                     .items_stretch()
                     .gap(px(VIEW_PICKER_CARD_GAP));
                 for item in pair {
-                    row = row.child(self.render_view_picker_card(*item, cx));
+                    row = row.child(self.render_view_picker_card(*item, island_content, cx));
                 }
                 if pair.len() == 1 {
                     // The odd card keeps its column instead of stretching across both. The spacer
@@ -186,20 +208,28 @@ impl GhostexGpuiApp {
                 body = body.child(row);
             }
         }
+        let cards_id = match island_content {
+            Some(id) => format!("ghostex-gpui-island-view-picker-cards-{id}"),
+            None => "ghostex-gpui-view-picker-cards".to_string(),
+        };
+        let picker_id = match island_content {
+            Some(id) => format!("ghostex-gpui-island-view-picker-{id}"),
+            None => "ghostex-gpui-view-picker".to_string(),
+        };
         // The cards scroll in their own region so the manage link stays pinned to the panel's
         // bottom edge instead of trailing the last card.
         let cards = v_flex()
-            .id("ghostex-gpui-view-picker-cards")
+            .id(cards_id)
             .w_full()
             .flex_1()
             .min_h_0()
             .items_center()
             .justify_center()
             .overflow_y_scroll()
-            .track_scroll(&self.view_picker_scroll)
+            .track_scroll(scroll.unwrap_or(&self.view_picker_scroll))
             .child(body);
         v_flex()
-            .id("ghostex-gpui-view-picker")
+            .id(picker_id)
             .size_full()
             .min_w_0()
             .min_h_0()
@@ -208,12 +238,14 @@ impl GhostexGpuiApp {
             .bg(glass_clear(project_editor_shell_background_color()))
             .font_family(crate::ui_fonts::UI_FONT)
             .text_color(titlebar_text_color())
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
-                    this.focus_view_picker(cx);
-                }),
-            )
+            .when(island_content.is_none(), |this| {
+                this.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
+                        this.focus_view_picker(cx);
+                    }),
+                )
+            })
             .child(cards)
             .child(self.render_view_picker_manage_link(cx))
             .into_any_element()
@@ -235,6 +267,7 @@ impl GhostexGpuiApp {
     fn render_view_picker_card(
         &self,
         item: TitlebarModeSwitcherItem,
+        island_content: Option<u64>,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
         let mode = item.mode;
@@ -275,11 +308,15 @@ impl GhostexGpuiApp {
             _ => description,
         };
         let dim = if available { 1.0 } else { 0.5 };
-        div()
-            .id(format!(
-                "ghostex-gpui-view-picker-card-{}",
+        let card_id = match island_content {
+            Some(id) => format!(
+                "ghostex-gpui-island-view-picker-card-{id}-{}",
                 mode.element_slug()
-            ))
+            ),
+            None => format!("ghostex-gpui-view-picker-card-{}", mode.element_slug()),
+        };
+        div()
+            .id(card_id)
             .relative()
             .flex()
             .flex_col()
@@ -303,7 +340,20 @@ impl GhostexGpuiApp {
                     cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();
-                        this.open_view_tab(mode, window, cx);
+                        match island_content {
+                            #[cfg(not(ghostex_web))]
+                            Some(id) => this.island_view_pick_mode(
+                                ghostex_islands_core::ContentId(id),
+                                mode,
+                                window,
+                                cx,
+                            ),
+                            #[cfg(ghostex_web)]
+                            Some(_) => {}
+                            None => {
+                                this.open_view_tab(mode, window, cx);
+                            }
+                        }
                     }),
                 )
             })

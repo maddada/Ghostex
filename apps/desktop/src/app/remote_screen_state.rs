@@ -101,6 +101,19 @@ pub(crate) fn remote_screen_locked(key: &str) -> bool {
     status_of(key).is_some_and(|status| status.locked)
 }
 
+/// Why that computer's stream that started at `started_at_ms` ended by itself, if it did: the
+/// remote screen window then says so in place of the last picture.
+pub(crate) fn remote_screen_stop_problem(
+    key: &str,
+    started_at_ms: u64,
+) -> Option<ghostex_gx_protocol::remote_screen::RemoteScreenProblem> {
+    let status = status_of(key)?;
+    if status.running || status.stop_problem_at_ms? < started_at_ms {
+        return None;
+    }
+    status.stop_problem
+}
+
 /// What works only in part on that computer's stream that started at `started_at_ms`, as its
 /// gxserver says now (the Accessibility problem goes once it is allowed, CDXC:RemoteScreen
 /// 2026-12-18 in server/src/remote_screen/watch.rs); `None` when the status is about another
@@ -131,6 +144,26 @@ pub(crate) fn remote_screen_permission_hint(machine_id: &str, name: &str) -> Opt
         return None;
     }
     status.permissions?.hint(name)
+}
+
+/// Remote screen is on for this computer.
+pub(crate) fn remote_screen_on_here() -> bool {
+    status_of("").is_some_and(|status| status.enabled)
+}
+
+/// Closes this Mac's own Remote screen guide, whose card Settings > macOS Permissions shows its
+/// steps in (mac_permissions/walk.rs).
+pub(crate) fn stop_remote_screen_guide() {
+    #[cfg(target_os = "macos")]
+    guide::stop();
+}
+
+/// Its last card, once both lists are done: the check of Remote Desktop, which macOS can't answer.
+pub(crate) fn show_remote_desktop_check(cx: &mut gpui::Context<GhostexGpuiApp>) {
+    #[cfg(target_os = "macos")]
+    guide::open(cx);
+    #[cfg(not(target_os = "macos"))]
+    let _ = cx;
 }
 
 impl GhostexGpuiApp {

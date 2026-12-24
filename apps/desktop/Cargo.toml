@@ -63,6 +63,7 @@ flate2 = "1"
 futures = "0.3"
 ghostex-paths = { path = "../../packages/paths" }
 ghostex-spaceo-heal = { path = "../../packages/spaceo-heal" }
+ghostex-hey-ghostex = { path = "../../packages/hey-ghostex" }
 ghostex-gx-protocol = { path = "../../packages/gx-protocol" }
 # The owner and approver keys in the OS key store, and the presence prompt (GitHub #495, app/owner_security/).
 ghostex-owner-keys = { path = "../../packages/owner-keys" }
@@ -77,6 +78,8 @@ markdown = "1"
 ghostex-gx-chat-client = { path = "../../packages/gx-chat-client" }
 ghostex-gx-client = { path = "../../packages/gx-client" }
 ghostex-gx-core = { path = "../../packages/gx-core" }
+# Where islands are and how they move (app/islands/).
+ghostex-islands-core = { path = "../../packages/islands-core" }
 ghostex-settings-catalog = { path = "../../packages/settings-catalog" }
 ghostex-i18n = { path = "../../packages/i18n" }
 ghostex-agent-sync = { path = "../../packages/agent-sync" }
@@ -216,6 +219,10 @@ x11rb = { version = "0.14", features = ["xinput", "shape", "randr", "screensaver
 # The compositor's idle notice (app/gx_store/computer_presence.rs); both already in the graph through gpui_platform.
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+# The screen's pixels on Wayland (app/ghostex_capture/grab_wayland.rs); both already in the graph
+# through GPUI.
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "screenshot"] }
 oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 # CDXC:Notifications 2026-11-28 WHY: emits the com.canonical.Unity.LauncherEntry Update D-Bus
 # signal for the Linux app icon unread badge (app_icon_badge.rs); zbus 5 is already in the graph

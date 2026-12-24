@@ -212,6 +212,7 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
             };
             let before_modes =
                 crate::telemetry::resolve_install_session_modes(watch.published.as_ref());
+            let had_flow = crate::flow_lanes::flow_on_in(watch.published.as_ref());
             let outcome = watch.read_done_with_epoch(identity, offs, read, epoch);
             if outcome.settings_changed {
                 crate::ghostex_apps::settings_read(watch.published.as_ref());
@@ -248,6 +249,12 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
                 // Remote screen's switches: the shared-screen bar and the Open screen entries
                 // follow them, and turning it off stops sharing (remote_screen/watch.rs).
                 crate::remote_screen::note_settings_changed(&state);
+                if had_flow && !crate::flow_lanes::flow_on_in(watch.published.as_ref()) {
+                    let state = state.clone();
+                    tokio::task::spawn_blocking(move || {
+                        crate::flow_agent::sleep_with_flow_off(&state)
+                    });
+                }
                 notify_shared_settings_changed();
             } else if outcome.remote_screen_epoch_changed {
                 // Quick off/on between two ticks left the JSON identical, but `.offs` advanced:

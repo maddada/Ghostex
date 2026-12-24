@@ -38,7 +38,7 @@ impl GhostexGpuiApp {
             .map(|chat| chat.key.clone())
     }
 
-    /// A chat view by the shell id it carries: an Agents tab's, or a side chat tab's.
+    /// A chat view by the shell id it carries: an Agents tab's, a side chat tab's, or an island's.
     pub(crate) fn native_chat_view_for_shell_session(
         &self,
         session_id: TerminalSessionId,
@@ -52,6 +52,7 @@ impl GhostexGpuiApp {
                     .find(|chat| chat.shell_session_id == session_id)
                     .map(|chat| chat.view.clone())
             })
+            .or_else(|| self.island_chat_view_for_shell_session(session_id))
     }
 
     /// The shell id of the side chat the panel shows, which owns the keys while the panel has focus.
@@ -131,6 +132,8 @@ impl GhostexGpuiApp {
             remote,
             initial_snapshot: None,
             initial_presentation: self.initial_session_chat_presentation(Some(&key)),
+            in_flow: false,
+            page_box: None,
         };
         let view = cx.new(|cx| NativeChatView::new(config, cx));
         let view_id = view.entity_id();
@@ -157,7 +160,7 @@ impl GhostexGpuiApp {
                             cx.notify();
                         }
                     }
-                    NativeChatEvent::DraftState(_) => {}
+                    NativeChatEvent::DraftState(_) | NativeChatEvent::PageBox(_) => {}
                     // The header names a pane's chat, never the side panel's.
                     NativeChatEvent::WherePillProject => {}
                     NativeChatEvent::SessionDetailsRing | NativeChatEvent::WorkButton => {

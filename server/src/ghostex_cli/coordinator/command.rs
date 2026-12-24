@@ -1191,6 +1191,11 @@ fn answer(parsed: &ParsedArgs) -> CliResult<()> {
     if parsed.flags.truthy("checkpoint") {
         params.insert("checkpoint".into(), json!(true));
     }
+    if let Some(what) = flag_text(&parsed.flags, "review") {
+        let what = crate::session_needs_you::review_what_to_check(Some(&json!(what)))
+            .map_err(|error| CliError::Other(error.to_string()))?;
+        params.insert("review".into(), json!(what));
+    }
     let picture_warning = ["title", "detail", "details"]
         .iter()
         .filter_map(|key| params.get(*key).and_then(Value::as_str))
@@ -1211,8 +1216,13 @@ fn answer(parsed: &ParsedArgs) -> CliResult<()> {
         );
     } else {
         println!(
-            "{} posted to Inbox > Finished: \"{}\".",
+            "{} posted to Inbox > {}: \"{}\".",
             agents::text(&reply, "id"),
+            if reply["review"] == true || reply["awaitsPullRequest"] == true {
+                "Review"
+            } else {
+                "Finished"
+            },
             agents::text(&reply, "title"),
         );
     }
@@ -1255,7 +1265,7 @@ fn suggest(parsed: &ParsedArgs) -> CliResult<()> {
         print_json(&answer);
     } else {
         println!(
-            "{} added under Statuses: \"{}\". Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches you as a message.",
+            "{} added under Suggestions in the Inbox: \"{}\". Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches you as a message.",
             agents::text(&answer, "id"),
             agents::text(&answer, "title"),
         );

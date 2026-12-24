@@ -172,25 +172,6 @@ impl GhostexGpuiApp {
             "repairSpaceo" => {
                 self.repair_gpui_spaceo(cx);
             }
-            "requestToolPermissionStatus" => {
-                self.refresh_gpui_tool_permission_status(cx);
-            }
-            "grantToolPermission" => {
-                let text = |key: &str| {
-                    command
-                        .get(key)
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_string()
-                };
-                self.grant_gpui_tool_permission(&text("tool"), &text("permission"), cx);
-            }
-            "restartSpaceo" => {
-                self.restart_gpui_spaceo(cx);
-            }
-            "restartCuaDriver" => {
-                self.restart_gpui_cua_driver(cx);
-            }
             // Settings > Updates' Update on the Linux AppImage: its own download-and-swap dialog.
             "openLinuxAppImageUpdate" => {
                 #[cfg(target_os = "linux")]

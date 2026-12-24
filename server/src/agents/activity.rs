@@ -1308,7 +1308,8 @@ pub(crate) fn is_first_prompt_claim_generic_title(
 pub(crate) fn normalize_first_prompt_title_claim_prompt(prompt: Option<&str>) -> Option<String> {
     let stripped_header = crate::coordinators::strip_agent_message_header(prompt?);
     let unwrapped = ghostex_gx_chat_core::transcript::page_change::plain_text(
-        &ghostex_gx_chat_core::session::appended_notes::without_notes(&stripped_header),
+        // Ghostex's own instructions never name a chat (gx-chat-core `internal_wake.rs`).
+        &ghostex_gx_chat_core::transcript::internal_wake::shown_words(stripped_header),
     );
     let normalized = unwrapped.split_whitespace().collect::<Vec<_>>().join(" ");
     let normalized = normalized.trim();
@@ -1478,6 +1479,8 @@ pub(crate) fn persistable_agent_activity_snapshot(value: Option<&Value>) -> Valu
         "sessionChatPrompt",
         "suppressedUntil",
         "userInterrupted",
+        // The agent waits for the user (session_status/user_wait.rs).
+        "waitsOnUser",
         "workingSource",
         "workingStartedAt",
         // The working stint is only background work after the turn ended (session_status).
@@ -1728,10 +1731,14 @@ pub(crate) fn normalize_agent_hook_activity(
     ) {
         return Some("idle".to_string());
     }
+    // Rovo Dev's permission request waits on the user (CDXC:Notifications 2026-12-21 in
+    // agent_hooks/event_mapping.rs).
+    if lower == "on_tool_permission" {
+        return Some("attention".to_string());
+    }
     if matches!(
         lower.as_str(),
-        "on_tool_permission"
-            | "post_approval_response"
+        "post_approval_response"
             | "pretooluse"
             | "posttooluse"
             | "pre_tool_call"
@@ -1804,7 +1811,6 @@ pub(crate) fn normalize_agent_hook_activity(
             "beforeSubmitPrompt",
             "on_session_reset",
             "on_session_start",
-            "on_tool_permission",
             "post_approval_response",
             "postToolUse",
             "pre_llm_call",

@@ -1,0 +1,615 @@
+//! Fingers on the trackpad, the wheel, pinches and the pointer.
+//!
+//! Two fingers sideways slide the strip, which always comes to rest on a stop. While a chat has the
+//! focus, up and down belongs to the island under the pointer (its chat scrolls), except over the
+//! ground, an island's bar, a gap or a slice at the edge, where it changes lanes. With nothing
+//! focused, or with the keys for it held, it changes lanes from anywhere. A web page that can
+//! scroll sideways under the pointer gets a swipe before the strip does, which has it from the
+//! page's edge. A gesture keeps the direction it started with, and whoever it began with.
+//!
+//! CDXC:Islands 2026-12-23 DECISION:
+//! The user: "if no chat or browser tab is focused then i want 2 finger swipe up/down inside the app to go between the different lanes" and "pinching to zoom out gesture should take us to the overview look".
+
+use super::*;
+use crate::action::Action;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Two fingers touched the trackpad (`NSEventPhaseMayBegin` or `Began`).
+    Began,
+    Changed,
+    Ended,
+    /// The system's coasting after the fingers left.
+    Momentum,
+    /// A mouse wheel: no phases.
+    Wheel,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Scroll {
+    pub pos: Point,
+    pub dx: f32,
+    pub dy: f32,
+    pub phase: Phase,
+    pub shift: bool,
+    /// The keys for it are held, so it is the lanes' wherever the pointer is.
+    pub always: bool,
+    pub sideways: Sideways,
+}
+
+/// Who a swipe to the side over an island's content is for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sideways {
+    #[default]
+    Strip,
+    Content,
+    /// The content has not said yet. The strip stands still, and catches up when it gets the swipe.
+    Asked,
+}
+
+/// Who gets a scroll event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// The strip used it: do not let content see it.
+    Taken,
+    Content,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    /// Between two columns, by their index in the lane.
+    Columns { left: usize, right: usize },
+    /// Between two islands of a stack.
+    Stack { col: usize, above: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Island {
+        tile: TileId,
+        /// In its bar.
+        bar: bool,
+        whole: bool,
+    },
+    Gap(Edge),
+    /// The overview's empty space beside a lane's islands.
+    Row(LaneId),
+    /// A lane's name band in the overview.
+    Label(LaneId),
+    /// The overview's button for one more lane.
+    NewLane,
+    /// The ground.
+    Nothing,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Track {
+    #[default]
+    None,
+    /// Which way is not clear yet.
+    Deciding,
+    Strip {
+        lane: LaneId,
+        from: f32,
+        raw: f32,
+    },
+    Lanes {
+        from: f32,
+        raw: f32,
+    },
+    /// Steps in the overview.
+    Steps {
+        x: f32,
+        y: f32,
+    },
+    Content,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Swipe {
+    track: Track,
+    sum: Point,
+    /// How far the fingers were when it was clear that they go to the side, while the content has
+    /// not said whose that is.
+    asked_at: Option<f32>,
+    /// Recent (time, position) of what the fingers move, for the speed at release.
+    trail: Vec<(f64, f32)>,
+    /// Coasting after a gesture the lanes used is ignored.
+    eat_momentum: bool,
+    wheel_at: f64,
+}
+
+impl Swipe {
+    pub(crate) fn on_strip(&self) -> bool {
+        matches!(self.track, Track::Strip { .. })
+    }
+
+    pub(crate) fn strip_of(&self, id: LaneId) -> bool {
+        matches!(self.track, Track::Strip { lane, .. } if lane == id)
+    }
+
+    pub(crate) fn on_lanes(&self) -> bool {
+        matches!(self.track, Track::Lanes { .. })
+    }
+
+    fn sample(&mut self, now: f64, v: f32) {
+        self.trail.push((now, v));
+        self.trail.retain(|t| now - t.0 < 0.09);
+    }
+
+    fn speed(&self, now: f64) -> f32 {
+        let (Some(a), Some(b)) = (self.trail.first(), self.trail.last()) else {
+            return 0.0;
+        };
+        // Fingers that rested before lifting throw nothing.
+        if now - b.0 > 0.06 || b.0 - a.0 < 0.004 {
+            return 0.0;
+        }
+        (b.1 - a.1) / (b.0 - a.0) as f32
+    }
+}
+
+/// Past an end the strip follows less and less.
+fn rubber(over: f32, size: f32) -> f32 {
+    let c = 0.5;
+    over.signum() * (1.0 - 1.0 / (over.abs() * c / size + 1.0)) * size
+}
+
+fn rubber_in(v: f32, min: f32, max: f32, size: f32) -> f32 {
+    if v < min {
+        min + rubber(v - min, size)
+    } else if v > max {
+        max + rubber(v - max, size)
+    } else {
+        v
+    }
+}
+
+/// How far a gap can be taken over the edge of the islands beside it: their border and the point
+/// next to it, so that what looks like the gap's edge is the gap's.
+const GAP_REACH: f32 = 2.0;
+/// How far a throw of this speed carries, in seconds of travel.
+const COAST: f32 = 0.16;
+/// Fingers move this far before their direction counts.
+const DECIDED: f32 = 3.0;
+/// A mouse wheel's notches move one island or lane each, this many seconds apart at least.
+const NOTCH: f64 = 0.16;
+/// Fingers travel less than a whole view to change the lane.
+const LANE_GAIN: f32 = 2.2;
+/// Fingers travel this far for one island or one lane in the overview.
+const STEP: f32 = 70.0;
+
+impl Scene {
+    pub fn hit(&self, p: Point) -> Hit {
+        let frame = self.frame();
+        if self.in_overview() && frame.new_lane.is_some_and(|r| r.contains(p)) {
+            return Hit::NewLane;
+        }
+        // Before the islands: it reaches a little over their edges.
+        if !self.in_overview()
+            && let Some((edge, _)) = self.gap_rects().into_iter().find(|(_, r)| r.contains(p))
+        {
+            return Hit::Gap(edge);
+        }
+        for i in frame.islands.iter().rev().filter(|i| !i.closing) {
+            if i.visible.contains(p) {
+                return Hit::Island {
+                    tile: i.tile,
+                    bar: p.y - i.rect.y < HEADER_H * i.scale,
+                    whole: i.whole,
+                };
+            }
+        }
+        if !self.in_overview() {
+            return Hit::Nothing;
+        }
+        let Some(lane) = self.lane_at(p) else {
+            return Hit::Nothing;
+        };
+        let label = |r: &RowFrame| r.lane == lane && r.label.is_some_and(|l| l.contains(p));
+        if frame.rows.iter().any(label) {
+            Hit::Label(lane)
+        } else {
+            Hit::Row(lane)
+        }
+    }
+
+    /// The lane of the user's whose row of the overview this is in, with its name's band.
+    pub(crate) fn lane_at(&self, p: Point) -> Option<LaneId> {
+        let rows = self.frame().rows;
+        let made = |r: &&RowFrame| !r.ungrouped;
+        let row = rows.iter().filter(made).find(|r| {
+            let top = r.label.map_or(r.rect.y, |l| l.y);
+            p.y >= top && p.y < r.rect.bottom() + OVERVIEW_ROW * 0.5
+        })?;
+        Some(row.lane)
+    }
+
+    /// The gaps that can be dragged, where they are on the stage now and as far as `hit` takes a
+    /// press for theirs. None can be while zoomed out.
+    pub fn gaps(&self) -> Vec<(Edge, Rect)> {
+        if self.overview.value != 0.0 || self.in_overview() {
+            return Vec::new();
+        }
+        self.gap_rects()
+    }
+
+    fn gap_rects(&self) -> Vec<(Edge, Rect)> {
+        let mut out = Vec::new();
+        let Some(lane) = self.lanes.current() else {
+            return out;
+        };
+        let Some(layout) = self.layout_of(lane.id) else {
+            return out;
+        };
+        let map = self.lane_map(lane.id);
+        for pair in layout.columns.windows(2) {
+            let ((left, x, w), (right, to, _)) = (pair[0], pair[1]);
+            let from = x + w - GAP_REACH;
+            let gap = Rect::new(from, 0.0, to + GAP_REACH - from, self.view.h);
+            out.push((Edge::Columns { left, right }, map.rect(gap)));
+        }
+        for &(col, x, w) in &layout.columns {
+            let tiles = &lane.columns[col].tiles;
+            for (above, tile) in tiles.iter().enumerate().take(tiles.len().saturating_sub(1)) {
+                if let Some(r) = layout.rect(tile.id) {
+                    let gap = Rect::new(x, r.bottom() - GAP_REACH, w, GAP + 2.0 * GAP_REACH);
+                    out.push((Edge::Stack { col, above }, map.rect(gap)));
+                }
+            }
+        }
+        out
+    }
+
+    /// Mouse down on an island. Returns whether the content may have the click too: a slice of an
+    /// off screen island only slides into view, and one in the overview only zooms in.
+    pub fn press_island(&mut self, tile: TileId) -> bool {
+        let Some(whole) = self
+            .frame()
+            .islands
+            .iter()
+            .find(|i| i.tile == tile)
+            .map(|i| i.whole)
+        else {
+            return false;
+        };
+        let over = self.in_overview();
+        if self.focused().map(|t| t.id) != Some(tile) {
+            self.act(Action::FocusTile(tile));
+        } else if !whole {
+            self.relayout(true);
+        }
+        whole && !over
+    }
+
+    /// Mouse down on a lane beside its islands in the overview: back into it.
+    pub fn press_row(&mut self, lane: LaneId) {
+        self.act(Action::LaneById(lane));
+        self.leave_overview();
+        self.relayout(true);
+    }
+
+    /// Whether fingers are on the lanes or have not said yet which way they go.
+    pub fn swiping(&self) -> bool {
+        !matches!(self.swipe.track, Track::None | Track::Content)
+    }
+
+    /// Whether scrolling up and down here belongs to the content.
+    fn scrolls_vertically(&self, p: Point) -> bool {
+        // With one lane there is no other to go to, so the chat under the pointer always scrolls.
+        if self.focused().is_none() && self.lanes.list().len() > 1 {
+            return false;
+        }
+        self.on_content(p)
+    }
+
+    /// Over what an island shows, past its bar.
+    fn on_content(&self, p: Point) -> bool {
+        matches!(
+            self.hit(p),
+            Hit::Island {
+                bar: false,
+                whole: true,
+                ..
+            }
+        )
+    }
+
+    pub fn scroll(&mut self, s: Scroll) -> Route {
+        match s.phase {
+            Phase::Wheel => return self.wheel(s),
+            Phase::Momentum => {
+                return if self.swipe.eat_momentum {
+                    Route::Taken
+                } else {
+                    Route::Content
+                };
+            }
+            Phase::Began => {
+                self.finish_pinch();
+                self.finish_swipe();
+                self.swipe = Swipe {
+                    track: Track::Deciding,
+                    wheel_at: self.swipe.wheel_at,
+                    ..Default::default()
+                };
+            }
+            Phase::Changed | Phase::Ended => {}
+        }
+        if self.swipe.track == Track::None {
+            // The fingers are gone, or came down somewhere else: this is coasting, whatever it is
+            // called, and never takes hold of the strip.
+            return if self.swipe.eat_momentum {
+                Route::Taken
+            } else {
+                Route::Content
+            };
+        }
+        let mut s = s;
+        if self.swipe.track == Track::Deciding {
+            self.swipe.sum.x += s.dx;
+            self.swipe.sum.y += s.dy;
+            let sum = self.swipe.sum;
+            if sum.x.hypot(sum.y) < DECIDED && self.swipe.asked_at.is_none() {
+                if s.phase == Phase::Ended {
+                    self.swipe.track = Track::None;
+                }
+                return Route::Content;
+            }
+            let sideways = self.swipe.asked_at.is_some() || sum.x.abs() > sum.y.abs() * 1.1;
+            let whose = match s.sideways {
+                _ if !sideways || self.in_overview() || !self.on_content(s.pos) => Sideways::Strip,
+                // The fingers are gone before it said anything.
+                Sideways::Asked if s.phase == Phase::Ended => Sideways::Strip,
+                whose => whose,
+            };
+            if whose == Sideways::Asked {
+                self.swipe.asked_at.get_or_insert(sum.x - s.dx);
+                return Route::Content;
+            }
+            if let Some(from) = self.swipe.asked_at.take() {
+                s.dx = sum.x - from;
+            }
+            self.swipe.trail.clear();
+            self.swipe.track = if whose == Sideways::Content {
+                Track::Content
+            } else {
+                self.track_for(s, sideways)
+            };
+            self.swipe.eat_momentum = self.swipe.track != Track::Content;
+        }
+        let route = if self.swipe.track == Track::Content {
+            Route::Content
+        } else {
+            self.follow(s);
+            Route::Taken
+        };
+        if s.phase == Phase::Ended {
+            self.finish_swipe();
+        }
+        route
+    }
+
+    fn track_for(&self, s: Scroll, sideways: bool) -> Track {
+        if self.in_overview() {
+            return Track::Steps { x: 0.0, y: 0.0 };
+        }
+        let Some(lane) = self.lanes.current().map(|l| l.id) else {
+            return Track::Content;
+        };
+        if sideways {
+            let from = self.strips.get(&lane).map_or(0.0, |s| s.cam.value);
+            return Track::Strip {
+                lane,
+                from,
+                raw: from,
+            };
+        }
+        if s.always || !self.scrolls_vertically(s.pos) {
+            let from = self.lane_pos.value;
+            return Track::Lanes { from, raw: from };
+        }
+        Track::Content
+    }
+
+    fn follow(&mut self, s: Scroll) {
+        match &mut self.swipe.track {
+            Track::Strip { lane, raw, .. } => {
+                *raw -= s.dx;
+                let (lane, raw) = (*lane, *raw);
+                if let Some(strip) = self.strips.get_mut(&lane) {
+                    let max = strip.layout.max_cam;
+                    strip.cam.value = rubber_in(raw, 0.0, max, self.view.w * 0.55);
+                    strip.cam.velocity = 0.0;
+                }
+                self.swipe.sample(self.now, raw);
+            }
+            Track::Lanes { from, raw } => {
+                *raw -= s.dy * LANE_GAIN / self.view.h;
+                *raw = raw.clamp(*from - 1.2, *from + 1.2);
+                let raw = *raw;
+                let last = self.lanes.list().len() as f32 - 1.0;
+                self.lane_pos.value = rubber_in(raw, 0.0, last, 0.35);
+                self.lane_pos.velocity = 0.0;
+                self.swipe.sample(self.now, raw);
+            }
+            Track::Steps { x, y } => {
+                *x -= s.dx;
+                *y -= s.dy;
+                let (sx, sy) = (*x, *y);
+                if sx.abs() > STEP {
+                    *x = 0.0;
+                    self.act(if sx > 0.0 {
+                        Action::FocusRight
+                    } else {
+                        Action::FocusLeft
+                    });
+                } else if sy.abs() > STEP {
+                    *y = 0.0;
+                    self.step_row(if sy > 0.0 { 1 } else { -1 });
+                }
+            }
+            Track::None | Track::Deciding | Track::Content => {}
+        }
+    }
+
+    /// The fingers left: rest on the stop the movement was heading for.
+    pub(crate) fn finish_swipe(&mut self) {
+        let track = std::mem::take(&mut self.swipe.track);
+        let speed = self.swipe.speed(self.now);
+        match track {
+            Track::Strip { lane, from, raw } => self.land_strip(lane, from, raw, speed),
+            Track::Lanes { from, raw } => {
+                // From where it was going: a swipe that catches the lanes on their way counts from
+                // there.
+                let start = from.round();
+                let to = (raw + speed * COAST).clamp(start - 1.0, start + 1.0);
+                let to = if (to - from).abs() > 0.28 {
+                    from + (to - from).signum()
+                } else {
+                    from
+                };
+                self.lane_pos.velocity = speed.clamp(-6.0, 6.0);
+                let last = self.lanes.list().len() as f32 - 1.0;
+                self.swipe_to_lane(to.round().clamp(0.0, last) as i32);
+            }
+            Track::None | Track::Deciding | Track::Steps { .. } | Track::Content => {}
+        }
+    }
+
+    /// Lanes changed with nothing focused stay that way, so the next swipe goes on to the next lane
+    /// instead of scrolling the chat that happens to be under the pointer.
+    fn swipe_to_lane(&mut self, to: i32) {
+        let nothing = self.focused().is_none();
+        if self.go_lane(to) && nothing {
+            self.blur();
+        }
+    }
+
+    /// Rests where the next island is in view, as the keys and a click on it do.
+    ///
+    /// CDXC:Islands 2026-12-24 DECISION:
+    /// The user, going through three islands that each nearly fill the window: "i need 1 unneeded swipe here in these steps when i go from most right to most left". One of the swipes only moved the island that had the focus from one side of the view to the other. So every swipe brings another island into focus: the next one that is not whole in view yet, or, with nothing left to slide to, the next one that is. A hard throw goes no further than that, and fingers that go further themselves do.
+    fn land_strip(&mut self, id: LaneId, from: f32, raw: f32, speed: f32) {
+        let Some(layout) = self.layout_of(id) else {
+            return;
+        };
+        let (Some(lane), Some(strip)) = (self.lanes.get(id), self.strips.get(&id)) else {
+            return;
+        };
+        let moved = raw - from;
+        let on = moved + speed * COAST > 0.0;
+        let meant = moved.abs() > 70.0 || (speed.abs() > 350.0 && (speed > 0.0) == on);
+        let (rest, focus) = (strip.cam.target, lane.focus.col);
+        let mut ahead: Vec<(usize, f32)> = layout
+            .columns
+            .iter()
+            .filter(|c| if on { c.0 > focus } else { c.0 < focus })
+            .map(|c| (c.0, layout.cam_for(c.0, rest)))
+            .collect();
+        if !on {
+            ahead.reverse();
+        }
+        let slides = ahead.iter().position(|c| (c.1 - rest).abs() > 1.0);
+        let off = |i: &usize| (ahead[*i].1 - raw).abs();
+        let under = (0..ahead.len()).min_by(|a, b| off(a).total_cmp(&off(b)));
+        let to = under.map(|under| ahead[under.max(slides.unwrap_or(0))].0);
+        // With the focus nowhere it does not walk, only the strip slides.
+        let to = to.filter(|_| meant && (slides.is_some() || !self.unfocused));
+        if let Some(strip) = self.strips.get_mut(&id) {
+            strip.cam.velocity = speed.clamp(-6000.0, 6000.0);
+        }
+        if let Some(to) = to
+            && let Some(lane) = self.lanes.get_mut(id)
+        {
+            lane.focus.col = to;
+            lane.clamp_focus();
+        }
+        self.relayout(true);
+    }
+
+    /// A mouse wheel moves one island or one lane per notch.
+    fn wheel(&mut self, s: Scroll) -> Route {
+        let (dx, dy) = if s.shift && s.dx == 0.0 {
+            (s.dy, 0.0)
+        } else {
+            (s.dx, s.dy)
+        };
+        if dx == 0.0 && dy == 0.0 {
+            return Route::Content;
+        }
+        let sideways = dx.abs() > dy.abs();
+        if !sideways && !self.in_overview() && !s.always && self.scrolls_vertically(s.pos) {
+            return Route::Content;
+        }
+        if self.now - self.swipe.wheel_at < NOTCH {
+            return Route::Taken;
+        }
+        self.swipe.wheel_at = self.now;
+        self.step(sideways, if sideways { dx } else { dy } < 0.0);
+        Route::Taken
+    }
+
+    /// One island along the lane, or one lane on: what a notch of a mouse wheel is worth.
+    pub fn step(&mut self, sideways: bool, on: bool) {
+        if sideways {
+            self.act(if on {
+                Action::FocusRight
+            } else {
+                Action::FocusLeft
+            });
+            return;
+        }
+        let dir = if on { 1 } else { -1 };
+        if self.in_overview() {
+            self.step_row(dir);
+        } else {
+            self.swipe_to_lane(self.lanes.at() as i32 + dir);
+        }
+    }
+
+    /// A pinch: fingers together zooms out to every lane, apart goes into the island or the lane
+    /// under them. `delta` is `NSEvent.magnification`.
+    pub fn pinch(&mut self, pos: Point, delta: f32, phase: Phase) {
+        match phase {
+            Phase::Began => {
+                self.finish_swipe();
+                self.swipe.trail.clear();
+                self.pinching = true;
+            }
+            Phase::Changed | Phase::Momentum | Phase::Wheel => {
+                self.pinching = true;
+                if delta > 0.0 && self.in_overview() && self.overview.value > 0.95 {
+                    match self.hit(pos) {
+                        Hit::Island { tile, .. } => self.focus_tile(tile),
+                        Hit::Row(lane) | Hit::Label(lane) => self.act(Action::LaneById(lane)),
+                        _ => false,
+                    };
+                }
+                let v = self.overview.value - delta * 1.7;
+                self.overview.value = rubber_in(v, 0.0, 1.0, 0.12);
+                self.overview.velocity = 0.0;
+                self.swipe.sample(self.now, self.overview.value);
+            }
+            Phase::Ended => self.finish_pinch(),
+        }
+    }
+
+    /// The fingers left: rest at the end the pinch was heading for.
+    pub fn finish_pinch(&mut self) {
+        if !std::mem::take(&mut self.pinching) {
+            return;
+        }
+        let speed = self.swipe.speed(self.now);
+        self.swipe.trail.clear();
+        let to = self.overview.value + speed * COAST;
+        let out = if self.in_overview() {
+            to > 0.72
+        } else {
+            to > 0.28
+        };
+        self.overview.velocity = speed.clamp(-8.0, 8.0);
+        self.overview.to(out as u8 as f32);
+        self.relayout(true);
+    }
+}

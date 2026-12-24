@@ -269,7 +269,7 @@ fn rows(
         s,
         "sidebarSessionLinks",
         "Session links in the sidebar",
-        "How a session card shows the pull requests, issues and Linear tickets it is linked to. Always: a line of them under every card that has any. Selected session: that line only under the session you have open. Badge: a small count on the card, coloured by the most pressing one, grey once all are merged or closed. Open work only: a line of the ones still open, none once they are all merged or closed. Hovering a card with links shows them all in a card beside the sidebar, except with Off, which shows nothing.",
+        "How a session card shows the pull requests, issues and Linear tickets it is linked to. Always: a line of them under every card that has any. Selected session: that line only under the session you have open. Badge: the number of one link on the card, with + and how many more there are, coloured by the most pressing one, grey once all are merged or closed. Open work only: a line of the ones still open, none once they are all merged or closed. Hovering a card with links shows them all in a card beside the sidebar, except with Off, which shows nothing.",
         g.options("SIDEBAR_SESSION_LINKS_OPTIONS"),
         None,
         false,
@@ -602,6 +602,28 @@ fn layout_rows(
         ) {
             rows.push(("projectSessionOrder", row));
         }
+    }
+    #[cfg(not(ghostex_web))]
+    if g.visible(s, "sidebarWhenClosed") {
+        let picked = g.values.string("sidebarWhenClosed");
+        rows.push((
+            "sidebarWhenClosed",
+            segmented_field(
+                &g.p,
+                "sidebarWhenClosed",
+                RowSpec::new("When the sidebar is closed")
+                    .description("Hide the sidebar fully (the default), or keep a narrow column of your lanes or projects beside the icons.")
+                    .modified(g.values.is_modified("sidebarWhenClosed")),
+                Some(reset_key::<GeneralTab>("sidebarWhenClosed")),
+                &g.options("SIDEBAR_WHEN_CLOSED_OPTIONS"),
+                Some(picked.as_str()),
+                None,
+                |page: &mut GeneralTab, next, _window, cx| {
+                    save(page, "sidebarWhenClosed", json!(next), cx)
+                },
+                cx,
+            ),
+        ));
     }
     // After the Sidebar switch's own rows (Unified's and Project's), so their ↳ sits under it. One list for every
     // computer unless this is on (CDXC:RemoteMachines 2026-11-05 in gx-core

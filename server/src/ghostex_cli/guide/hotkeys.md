@@ -10,6 +10,8 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | --- | --- | --- | --- | --- | --- | --- |
 | Scroll Chat to Bottom | `ctrl+shift+down` | `cmd+shift+down` | none |  | Scroll chat to the bottom, including while typing in the composer. | `scrollChatToBottom` |
 | Focus Chat Box | unassigned |  | none |  | Move the keyboard to the chat box of the chat session you are in. | `focusChatComposer` |
+| Unsend | `cmd+z` |  | none |  | Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too. | `unsendMessage` |
+| Send now, skip the wait | `cmd+enter` |  | none |  | Send the messages that still wait for Unsend right away, while you are in the chat box and it is empty. | `sendWaitingNow` |
 | Add to prompt | `alt+enter` |  | none |  | While inline Reply has focus, add the quote and your reply to the chat box for editing. | `replyAddToPrompt` |
 | Send reply | `enter` |  | none |  | While inline Reply has focus, send the chat box contents with the quote and your reply. | `replySend` |
 | Focus Session Inbox | `cmd+shift+i` |  | none |  | Move the keyboard to the Session Inbox above the chat box, expanding it if folded. | `focusSessionInbox` |
@@ -22,7 +24,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Inbox: Mark Seen | `right` |  | none |  | While the Session Inbox has keyboard focus, mark the highlighted item seen. | `inboxMarkRead` |
 | Open Catch up | `ctrl+alt+u` | `cmd+alt+shift+u` | none |  | Go through everything waiting in the focused chat's Session Inbox, one at a time. | `openCatchUp` |
 | Catch up: Later | `left` |  | none |  | While Catch up is open, keep the current item in your Inbox for later and go on. | `catchUpLater` |
-| Catch up: Read | `right` |  | none |  | While Catch up is open, mark the current item read and go on. | `catchUpRead` |
+| Catch up: Seen | `right` |  | none |  | While Catch up is open, mark the current item seen and go on. | `catchUpRead` |
 | Catch up: Open Link | `o` |  | none |  | While Catch up is open, open the current item's link (an issue, a pull request or a page). | `catchUpOpenLink` |
 | Catch up: Reply | `r` |  | none |  | While Catch up is open, reply to the current item. | `catchUpReply` |
 | Catch up: Details | `d` |  | none |  | While Catch up is open, show or hide the current item's details. | `catchUpDetails` |
@@ -105,7 +107,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Session: Note | `cmd+alt+n` |  | `cmd+alt+n` |  | Open the note attached to the focused agent conversation. | `sessionNote` |
 | Stash Prompt | `alt+s` |  | `alt+s` |  | Stash the current prompt in the focused agent terminal. | `stashPrompt` |
 | Saved Prompts | `cmd+alt+s` | `cmd+shift+s` | `cmd+alt+s` | `cmd+shift+s` | Open saved prompts for the focused agent session. | `stashedPrompts` |
-| Handoff / Export | unassigned |  | unassigned |  | Export the focused agent session's transcript and hand it off to another agent. | `exportTranscript` |
+| Export | unassigned |  | unassigned |  | Save the focused agent session's conversation as a Markdown file. | `exportTranscript` |
 | Toggle Agent Actions | `cmd+alt+a` |  | `cmd+alt+a` |  | Show or hide the focused terminal's Agent Actions buttons. | `toggleAgentActions` |
 | Toggle Chat View | `alt+g` |  | `alt+g` |  | Toggle between the terminal and chat view for the focused agent session. | `toggleChatView` |
 | Search Chats | `cmd+shift+f` |  | `cmd+shift+f` | `cmd+alt+h` | Open Sessions search, which finds chats by their title or by what was said in them. | `openFindPrompts` |
@@ -188,9 +190,9 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Find | `cmd+f` |  | `cmd+f` | `cmd+shift+f` | Find text in the focused terminal, browser page, chat or file. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal. | `findInFocusedView` |
 | Find Next | `cmd+g` |  | none |  | Go to the next match of Find in a browser page. | `findNextInBrowser` |
 | Find Previous | `cmd+shift+g` |  | none |  | Go to the previous match of Find in a browser page. | `findPreviousInBrowser` |
-| Zoom In | `cmd+=` |  | `cmd+=` |  | Make everything UI Scale sizes bigger (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself. | `zoomInFocusedView` |
-| Zoom Out | `cmd+-` |  | `cmd+-` |  | Make everything UI Scale sizes smaller (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself. | `zoomOutFocusedView` |
-| Reset Zoom | `cmd+0` |  | `cmd+0` |  | Set UI Scale back to 100%, or with Scale areas separately on, return the focused area to its normal size. A browser page, Live page or picture resets by itself. | `resetFocusedViewZoom` |
+| Zoom In | `cmd+=` |  | `cmd+=` |  | Make everything Scale sizes bigger (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself. | `zoomInFocusedView` |
+| Zoom Out | `cmd+-` |  | `cmd+-` |  | Make everything Scale sizes smaller (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself. | `zoomOutFocusedView` |
+| Reset Zoom | `cmd+0` |  | `cmd+0` |  | Set Scale back to 100%, or with Scale areas separately on, return the focused area to its normal size. A browser page, Live page or picture resets by itself. | `resetFocusedViewZoom` |
 | Close Tab | `cmd+w` |  | `cmd+w` | `cmd+shift+w` | Close the focused terminal tab, browser tab or view tab. | `closeFocusedSurface` |
 | New Window | `cmd+shift+n` |  | `cmd+shift+n` |  | Open another Ghostex window. | `openNewWindow` |
 | Focus Mode | `cmd+ctrl+f` |  | `cmd+ctrl+f` |  | Show only the focused pane of the Agents view, or bring the other panes back. | `toggleAgentsFocusMode` |

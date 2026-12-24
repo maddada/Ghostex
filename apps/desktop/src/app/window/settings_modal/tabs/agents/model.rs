@@ -227,7 +227,7 @@ pub(super) fn permission_mode_options(
                 label: "Use app default".to_string(),
                 value: "inherit".to_string(),
             },
-            Some("Follows Settings > Agents > Agent approvals.".to_string()),
+            Some("Follows Settings > Agent Permissions.".to_string()),
         ),
         (
             SettingOption {
@@ -607,7 +607,7 @@ impl HookStatus {
 
 /// Whether `family`'s Session mode is Native: its `agentSessionMode` entry, else the legacy
 /// `agentAcpMode`, else Terminal-based (gxserver's `agent_acp_setting`, which launch reads).
-pub(super) fn session_mode_native(modes: &Value, legacy: &Value, family: &str) -> bool {
+pub(crate) fn session_mode_native(modes: &Value, legacy: &Value, family: &str) -> bool {
     match modes.get(family).and_then(Value::as_str) {
         Some(mode) if mode.eq_ignore_ascii_case("non-cli") => true,
         Some(_) => false,

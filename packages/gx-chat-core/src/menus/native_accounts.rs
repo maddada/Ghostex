@@ -296,8 +296,9 @@ fn panel_recovery(
             detail: Some(words.detail),
             next,
             fixes: words
-                .fixes
+                .others
                 .iter()
+                .chain(&words.fixes)
                 .map(|fix| PanelRecoveryFix {
                     label: fix.label.clone(),
                     command: fix.command(),

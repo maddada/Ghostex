@@ -19,9 +19,17 @@ impl GhostexGpuiApp {
             self.open_custom_link_page_externally();
             return;
         }
-        let Some(tab) = self.browser_tabs.active_tab_for_pane(pane_id) else {
+        let Some(tab) = self.browser_tabs.active_tab_for_pane(pane_id).cloned() else {
             return;
         };
+        self.open_browser_page_externally(&tab, cx);
+    }
+
+    pub(crate) fn open_browser_page_externally(
+        &mut self,
+        tab: &BrowserTab,
+        cx: &mut gpui::Context<Self>,
+    ) {
         match self.browser_tab_system_browser_url(&tab.url, tab.remote_machine_id.as_deref()) {
             Ok(url) => {
                 let _ = gpui_open_external_http_url(&url);
@@ -95,6 +103,20 @@ impl GhostexGpuiApp {
             .is_some_and(|tab| tab.state == BrowserTabState::Loaded)
         {
             menu = menu.menu("Pop Out", Box::new(PopOutBrowserTab { tab_id: tab_id.0 }));
+        }
+        if let Some(tab) = self
+            .browser_tabs
+            .tab(tab_id)
+            .filter(|tab| tab.muted || self.browser_surfaces.contains_key(&tab.id))
+        {
+            menu = menu.menu(
+                if tab.muted {
+                    TabSound::Muted.action()
+                } else {
+                    TabSound::Playing.action()
+                },
+                Box::new(ToggleBrowserTabMuted { tab_id: tab_id.0 }),
+            );
         }
         if self.browser_surfaces.contains_key(&tab_id) {
             menu = menu.menu(

@@ -163,19 +163,21 @@ impl GhostexGpuiApp {
         if session.has_composer_draft {
             // CDXC:Sessions 2026-09-21 DECISION:
             // User: the composer-draft dot is #B9D8FA in both themes (was white on dark, near-black on light).
-            decorations.push(
-                div()
-                    .absolute()
-                    .left(px(15.0 * scale))
-                    .top(px(8.5 * scale))
-                    .size(px(6.0 * scale))
-                    .rounded_full()
-                    .bg(rgb(0xb9d8fa))
-                    .into_any_element(),
-            );
+            decorations.push(composer_draft_dot(scale).into_any_element());
         }
         decorations
     }
+}
+
+/// The dot at the top of a row's icon that says something is typed in it and not sent.
+pub(super) fn composer_draft_dot(scale: f32) -> gpui::Div {
+    div()
+        .absolute()
+        .left(px(15.0 * scale))
+        .top(px(8.5 * scale))
+        .size(px(6.0 * scale))
+        .rounded_full()
+        .bg(rgb(0xb9d8fa))
 }
 
 // In the row's flex layout so the title gives up exactly the badge's width.

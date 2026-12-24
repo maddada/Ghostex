@@ -494,15 +494,21 @@ pub(super) fn parse_reminder_due(
     in_text: Option<&str>,
     now: DateTime<Local>,
 ) -> Result<DateTime<Utc>, DomainStateError> {
+    let after = |delay: &str| {
+        now.checked_add_signed(parse_reminder_delay(delay)?)
+            .ok_or_else(|| {
+                DomainStateError::bad_request(format!("\"{delay}\" is too far in the future."))
+            })
+    };
     let due = match (at.map(str::trim), in_text.map(str::trim)) {
         (Some(_), Some(_)) => {
             return Err(DomainStateError::bad_request(
                 "Give either --at or --in, not both.",
             ))
         }
-        (None, Some(text)) => now + parse_reminder_delay(text)?,
+        (None, Some(text)) => after(text)?,
         (Some(text), None) => match text.strip_prefix("in ") {
-            Some(delay) => now + parse_reminder_delay(delay)?,
+            Some(delay) => after(delay)?,
             None => parse_reminder_time(text, now)?,
         },
         (None, None) => {
@@ -549,14 +555,16 @@ fn parse_reminder_delay(text: &str) -> Result<Duration, DomainStateError> {
         rest = rest[unit_end..].trim_start_matches([' ', ',']);
         rest = rest.strip_prefix("and ").unwrap_or(rest);
         let step = match unit.as_str() {
-            "s" | "sec" | "secs" | "second" | "seconds" => Duration::seconds(amount),
-            "m" | "min" | "mins" | "minute" | "minutes" => Duration::minutes(amount),
-            "h" | "hr" | "hrs" | "hour" | "hours" => Duration::hours(amount),
-            "d" | "day" | "days" => Duration::days(amount),
-            "w" | "week" | "weeks" => Duration::weeks(amount),
+            "s" | "sec" | "secs" | "second" | "seconds" => Duration::try_seconds(amount),
+            "m" | "min" | "mins" | "minute" | "minutes" => Duration::try_minutes(amount),
+            "h" | "hr" | "hrs" | "hour" | "hours" => Duration::try_hours(amount),
+            "d" | "day" | "days" => Duration::try_days(amount),
+            "w" | "week" | "weeks" => Duration::try_weeks(amount),
             _ => return Err(invalid()),
         };
-        total += step;
+        total = step
+            .and_then(|step| total.checked_add(&step))
+            .ok_or_else(invalid)?;
     }
     if total < Duration::minutes(1) {
         return Err(DomainStateError::bad_request(

@@ -396,6 +396,11 @@ pub fn read_presentation_snapshot(
     crate::close_after_done::insert_close_after_done_presentation_payload(&mut snapshot, db);
     crate::coordinators::insert_coordinator_presentation_payload(&mut snapshot, db, &repository);
     crate::agents::lead_links::insert_lead_presentation_payload(&mut snapshot, db);
+    crate::agents::subworker_links::insert_subworker_presentation_payload(
+        &mut snapshot,
+        db,
+        &repository,
+    );
     crate::chief::insert_chief_presentation_payload(&mut snapshot, db);
     // After the coordinator fields: the verdict reads the session's role from them.
     insert_attention_alerts_presentation_payload(&mut snapshot, &background_sessions);
@@ -506,6 +511,11 @@ pub fn read_sessions_only_presentation_snapshot(
     crate::close_after_done::insert_close_after_done_presentation_payload(&mut snapshot, db);
     crate::coordinators::insert_coordinator_presentation_payload(&mut snapshot, db, &repository);
     crate::agents::lead_links::insert_lead_presentation_payload(&mut snapshot, db);
+    crate::agents::subworker_links::insert_subworker_presentation_payload(
+        &mut snapshot,
+        db,
+        &repository,
+    );
     crate::chief::insert_chief_presentation_payload(&mut snapshot, db);
     insert_attention_alerts_presentation_payload(&mut snapshot, &background_sessions);
     insert_session_chat_queue_presentation_payload(&mut snapshot, db);
@@ -581,8 +591,9 @@ pub fn list_previous_sessions_with_chat_matches(
     let mut previous_params = params.clone();
     previous_params.insert("includeActive".to_string(), Value::Bool(false));
     previous_params.insert("includePrevious".to_string(), Value::Bool(true));
-    // Coordinator threads are left out of Previous Sessions and its search, chat matches included
-    // (CDXC:Coordinators 2026-12-05 DECISION in coordinators/user_lists.rs). A query that is the
+    // Coordinator threads and the chats with Flow are left out of Previous Sessions and its search,
+    // chat matches included (CDXC:Coordinators 2026-12-05 DECISION in coordinators/user_lists.rs,
+    // `is_flow_chat` in flow_agent/chat.rs). A query that is the
     // session's own id still finds it: that is how every lookup by id asks (the restore of a
     // thread, a coordinator's `reopen`, a session link), on this version and older clients alike.
     let id_query = params
@@ -594,7 +605,7 @@ pub fn list_previous_sessions_with_chat_matches(
     let threads = crate::coordinators::ThreadSessions::read(db);
     let is_hidden_thread = |session: &Value| {
         string_field(session, "sessionId").as_deref() != Some(id_query.as_str())
-            && threads.contains(session)
+            && (threads.contains(session) || crate::flow_agent::is_flow_chat(session))
     };
     let hidden_keys = sessions
         .iter()
@@ -751,6 +762,11 @@ pub(crate) fn session_delta_with_families(
         &session,
     );
     crate::agents::lead_links::insert_lead_session_projection(&mut presentation_session, db);
+    crate::agents::subworker_links::insert_subworker_session_projections(
+        std::slice::from_mut(&mut presentation_session),
+        db,
+        repository,
+    );
     crate::chief::insert_chief_session_projection(&mut presentation_session, db);
     let is_background = crate::worker_alerts::is_background_session_in_project(
         crate::autopilot::is_supervisor_project(&project),

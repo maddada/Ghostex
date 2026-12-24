@@ -1,0 +1,120 @@
+//! The Inbox (app/native_inbox/) in the strip's place, as it takes the work area in Classic: the
+//! sidebar with the lanes stays, and the strip is behind it as it was left. It goes when something is
+//! opened in the strip, on Escape and on its row in the sidebar. Classic's own (claude_web/takeover.rs
+//! `TakeoverPage::Inbox`) knows nothing of it, so each window shows the one opened there.
+
+use ghostex_islands_core::metrics::RADIUS;
+use gpui::{
+    AnyElement, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, Styled as _, Window, div, px,
+};
+
+use super::chats::shell_id;
+use crate::GhostexGpuiApp;
+use crate::app::element::{GroundCards, work_area_ground_card};
+use crate::app::helpers::{
+    WORK_AREA_FRAME_MARGIN, work_area_frame_border_color, workspace_column_background,
+};
+use crate::app::model::TerminalSessionId;
+use crate::app::native_inbox::InboxPage;
+
+impl GhostexGpuiApp {
+    /// The Inbox of this window's strip, while it is up and the window shows the strip.
+    pub(crate) fn islands_inbox(&self) -> Option<&Entity<InboxPage>> {
+        self.islands.inbox.as_ref().filter(|_| self.islands_on())
+    }
+
+    pub(crate) fn islands_show_inbox(&mut self, cx: &mut Context<Self>) {
+        if self.islands_inbox().is_none() {
+            let app = cx.weak_entity();
+            self.islands.inbox = Some(cx.new(|cx| InboxPage::new(app, cx)));
+            self.islands_reconcile(cx);
+        }
+        self.islands_hand_over_keyboard();
+        cx.notify();
+    }
+
+    /// Back to the strip. Returns whether the Inbox was up.
+    pub(crate) fn islands_leave_inbox(&mut self, cx: &mut Context<Self>) -> bool {
+        let up = self.islands_inbox().is_some();
+        if up {
+            self.islands.inbox = None;
+            self.islands_reconcile(cx);
+            // Also when no island has the focus.
+            self.islands_hand_over_keyboard();
+        }
+        up
+    }
+
+    /// What has the keyboard while the Inbox is up.
+    pub(crate) fn islands_inbox_focus(&self, cx: &gpui::App) -> Option<FocusHandle> {
+        self.islands_inbox().map(|page| page.read(cx).focus.clone())
+    }
+
+    /// `left` is where the strip rests from the sidebar's edge.
+    pub(super) fn render_islands_inbox(
+        &mut self,
+        left: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.islands_inbox()?;
+        let ground = self.islands.inbox_ground.clone();
+        ground.borrow_mut().clear();
+        let page = self.render_inbox_page(window, cx);
+        let place = || {
+            div()
+                .absolute()
+                .top_0()
+                .left(px(left))
+                .right(px(WORK_AREA_FRAME_MARGIN))
+                .bottom(px(WORK_AREA_FRAME_MARGIN))
+        };
+        let card = place()
+            .id("islands-inbox")
+            .rounded(px(RADIUS))
+            .overflow_hidden()
+            .bg(workspace_column_background())
+            .border_1()
+            .border_color(work_area_frame_border_color())
+            .child(page);
+        let both = div()
+            .absolute()
+            .size_full()
+            .child(place().child(work_area_ground_card(ground, px(RADIUS))))
+            .child(card);
+        Some(both.into_any_element())
+    }
+
+    /// What lies on the ground in Flow, for its tint to leave out: the Inbox or the islands.
+    pub(crate) fn islands_ground_cards(&self, cx: &gpui::App) -> GroundCards {
+        match (self.islands_inbox(), &self.islands.stage) {
+            (None, Some(stage)) => stage.read(cx).ground_cards.clone(),
+            _ => self.islands.inbox_ground.clone(),
+        }
+    }
+
+    /// The chats on screen in the strip, by the ids their views carry.
+    pub(crate) fn island_chats_on_screen(&self) -> impl Iterator<Item = TerminalSessionId> + '_ {
+        let chats = self.islands.chats.iter().filter(|_| self.islands_on());
+        chats
+            .filter(|(_, chat)| chat.shown())
+            .map(|(id, _)| shell_id(*id))
+    }
+
+    /// Brings the island of a session out of its terminal into its chat. Returns whether it did.
+    pub(crate) fn island_to_chat(&mut self, sidebar_id: &str, cx: &mut Context<Self>) -> bool {
+        let island = self.islands.contents.ids().into_iter().find(|id| {
+            let session = self.islands.contents.key(*id);
+            session.is_some_and(|session| session.to_sidebar_session_id() == sidebar_id)
+        });
+        let Some(shell) = island.map(shell_id) else {
+            return false;
+        };
+        if self.island_shows_chat(shell, cx) || self.island_chat_agent(shell).is_none() {
+            return false;
+        }
+        self.islands_switch_view(shell, cx);
+        true
+    }
+}

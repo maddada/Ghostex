@@ -49,9 +49,13 @@ impl BrowserTabModel {
             runtime_favicon_url: None,
             runtime_favicon_image: None,
             runtime_favicon_fetch: None,
+            runtime_is_leaving: false,
             runtime_is_loading: false,
             runtime_can_go_back: false,
             runtime_can_go_forward: false,
+            runtime_sounding: false,
+            muted: false,
+            runtime_crash: None,
             url: default_url.clone(),
             state: BrowserTabState::Loaded,
             navigation_history: BrowserNavigationHistory::loaded(&default_url),
@@ -241,6 +245,7 @@ impl BrowserTabModel {
         tab.runtime_favicon_image =
             browser_favicon_cache_lookup(&url, tab.remote_machine_id.as_deref());
         tab.runtime_favicon_fetch = None;
+        tab.runtime_is_leaving = tab.state == BrowserTabState::Loaded;
         tab.runtime_is_loading = true;
         tab.runtime_can_go_back = false;
         tab.runtime_can_go_forward = false;
@@ -292,6 +297,7 @@ impl BrowserTabModel {
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else {
             return false;
         };
+        tab.runtime_is_leaving = false;
         let url = url.trim().to_string();
         let title = browser_tab_title_for_url(&url);
         let history_changed = tab.navigation_history.record_address_change(&url);
@@ -315,12 +321,15 @@ impl BrowserTabModel {
         changed
     }
 
+    /// The tab when what a page says of itself is about the page it shows.
+    fn reporting_tab(&mut self, tab_id: BrowserTabId) -> Option<&mut BrowserTab> {
+        self.tabs.iter_mut().find(|tab| {
+            tab.id == tab_id && tab.state == BrowserTabState::Loaded && !tab.runtime_is_leaving
+        })
+    }
+
     pub(crate) fn record_page_title_change(&mut self, tab_id: BrowserTabId, title: String) -> bool {
-        let Some(tab) = self
-            .tabs
-            .iter_mut()
-            .find(|tab| tab.id == tab_id && tab.state == BrowserTabState::Loaded)
-        else {
+        let Some(tab) = self.reporting_tab(tab_id) else {
             return false;
         };
         let title = title.trim();
@@ -341,11 +350,7 @@ impl BrowserTabModel {
         tab_id: BrowserTabId,
         favicon_url: Option<String>,
     ) -> bool {
-        let Some(tab) = self
-            .tabs
-            .iter_mut()
-            .find(|tab| tab.id == tab_id && tab.state == BrowserTabState::Loaded)
-        else {
+        let Some(tab) = self.reporting_tab(tab_id) else {
             return false;
         };
         let (favicon_url, favicon_image, favicon_fetch) =
@@ -396,11 +401,56 @@ impl BrowserTabModel {
         };
         let changed = tab.runtime_is_loading != is_loading
             || tab.runtime_can_go_back != can_go_back
-            || tab.runtime_can_go_forward != can_go_forward;
+            || tab.runtime_can_go_forward != can_go_forward
+            || (is_loading && tab.runtime_crash.is_some());
+        if is_loading {
+            tab.runtime_crash = None;
+        }
+        tab.runtime_is_leaving &= is_loading;
         tab.runtime_is_loading = is_loading;
         tab.runtime_can_go_back = can_go_back;
         tab.runtime_can_go_forward = can_go_forward;
         changed
+    }
+
+    pub(crate) fn record_page_crash(&mut self, tab_id: BrowserTabId, out_of_memory: bool) -> bool {
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == tab_id && tab.state == BrowserTabState::Loaded)
+        else {
+            return false;
+        };
+        tab.runtime_is_loading = false;
+        tab.runtime_sounding = false;
+        tab.runtime_crash = Some(if out_of_memory {
+            PageCrash::OutOfMemory
+        } else {
+            PageCrash::Stopped
+        });
+        true
+    }
+
+    /// Its page was made anew. Answers whether the tab is muted.
+    pub(crate) fn note_new_page(&mut self, tab_id: BrowserTabId) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return false;
+        };
+        tab.runtime_crash = None;
+        tab.runtime_sounding = false;
+        tab.muted
+    }
+
+    pub(crate) fn record_page_sound(&mut self, tab_id: BrowserTabId, sounding: bool) -> bool {
+        let tab = self.tabs.iter_mut().find(|tab| tab.id == tab_id);
+        tab.is_some_and(|tab| std::mem::replace(&mut tab.runtime_sounding, sounding) != sounding)
+    }
+
+    /// Mutes the tab, or lets it be heard again. Answers which.
+    pub(crate) fn toggle_tab_muted(&mut self, tab_id: BrowserTabId) -> Option<bool> {
+        let tab = self.tabs.iter_mut().find(|tab| tab.id == tab_id)?;
+        tab.muted = !tab.muted;
+        Some(tab.muted)
     }
 
     /// CDXC:Browser 2026-09-24 WHY:
@@ -462,9 +512,13 @@ impl BrowserTabModel {
             runtime_favicon_url: None,
             runtime_favicon_image: None,
             runtime_favicon_fetch: None,
+            runtime_is_leaving: false,
             runtime_is_loading: false,
             runtime_can_go_back: false,
             runtime_can_go_forward: false,
+            runtime_sounding: false,
+            muted: false,
+            runtime_crash: None,
             url: requested_url.clone(),
             state: BrowserTabState::Loaded,
             navigation_history: BrowserNavigationHistory::loaded(&requested_url),

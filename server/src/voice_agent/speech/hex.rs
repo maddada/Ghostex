@@ -15,7 +15,8 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -332,6 +333,41 @@ pub(crate) fn transport_failure(error: &ureq::Error, timeout: Duration) -> Failu
     .detail(error.to_string())
 }
 
+/// Whether one of Ghostex's own sounds is in Hex (see [`Client::transcribe`]).
+static TAKEN: Mutex<bool> = Mutex::new(false);
+static FREE: Condvar = Condvar::new();
+/// Between two tries while Hex is busy with a sound of its own.
+const BUSY_PAUSE: Duration = Duration::from_millis(100);
+
+struct Turn;
+
+impl Turn {
+    fn wait(until: Instant) -> Option<Self> {
+        let taken = TAKEN
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let left = until.saturating_duration_since(Instant::now());
+        let (mut taken, _) = FREE
+            .wait_timeout_while(taken, left, |taken| *taken)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // No `Turn` may exist unless it was taken: dropping one locks `TAKEN` again.
+        if *taken {
+            return None;
+        }
+        *taken = true;
+        Some(Turn)
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *TAKEN
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = false;
+        FREE.notify_one();
+    }
+}
+
 /// A client for one running Hex.
 pub(crate) struct Client {
     base: String,
@@ -456,6 +492,8 @@ impl Client {
     }
 
     /// `POST /transcriptions` with a WAV body: the raw transcript.
+    ///
+    /// CDXC:HeyGhostex 2026-12-24 WHY: Hex takes one sound at a time and refuses another at once (429). Hey Ghostex has its words written while they are spoken and asks about each circle meanwhile, so a check refused that way lost a circle's place. Ghostex's own requests therefore wait for each other, and for Hex's own dictation, within the time they have.
     pub(crate) fn transcribe(
         &self,
         model: &HexModel,
@@ -466,6 +504,30 @@ impl Client {
         if wav.len() as u64 > MAX_UPLOAD_BYTES {
             return Err(status_failure(413, "", &model.name));
         }
+        let until = Instant::now() + timeout;
+        let busy = || status_failure(429, "", &model.name);
+        let _turn = Turn::wait(until).ok_or_else(busy)?;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left <= BUSY_PAUSE {
+                return Err(busy());
+            }
+            match self.transcribe_now(model, language, wav, left, timeout)? {
+                Some(text) => return Ok(text),
+                None => std::thread::sleep(BUSY_PAUSE),
+            }
+        }
+    }
+
+    /// `None` while Hex is busy with another sound. `left` is what is left of `timeout`.
+    fn transcribe_now(
+        &self,
+        model: &HexModel,
+        language: Option<&str>,
+        wav: &[u8],
+        left: Duration,
+        timeout: Duration,
+    ) -> Result<Option<String>, Failure> {
         let response = crate::http_agent::answering_agent()
             .post(format!(
                 "{}{}",
@@ -476,13 +538,16 @@ impl Client {
             .header("content-type", "audio/wav")
             .config()
             .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_global(Some(timeout))
+            .timeout_global(Some(left))
             .build()
             .send(wav);
         match response {
             Ok(mut response) => {
                 let status = response.status().as_u16();
                 let body = response.body_mut().read_to_string().unwrap_or_default();
+                if status == 429 {
+                    return Ok(None);
+                }
                 if status != 200 {
                     return Err(status_failure(status, &body, &model.name));
                 }
@@ -493,6 +558,7 @@ impl Client {
                             .as_str()
                             .map(|text| text.trim().to_string())
                     })
+                    .map(Some)
                     .ok_or_else(|| {
                         Failure::transient(
                             "hexFailed",
@@ -615,14 +681,14 @@ pub(crate) fn chosen_model<'a>(
         },
         None => ready_models(models).into_iter().next().ok_or((
             "hexNoModels",
-            "Hex has no model ready. Open Hex and download a model there.".to_string(),
+            "Hex has no speech model yet. It needs one to dictate.".to_string(),
         )),
     }
 }
 
 /// Why Hex can't transcribe now, `(code, sentence)`, or `None` when it can.
 pub(crate) fn problem(state: &State, saved: Option<&str>) -> Option<(&'static str, String)> {
-    match state {
+    let problem = match state {
         State::Unsupported(reason) => Some(("hexUnsupported", reason.clone())),
         State::NotInstalled { older: Some(version) } => Some((
             "hexNotInstalled",
@@ -636,8 +702,20 @@ pub(crate) fn problem(state: &State, saved: Option<&str>) -> Option<(&'static st
             "hexNotRunning",
             "Hex isn't running on this computer. Open Hex.".to_string(),
         )),
-        State::Problem { code, message } => Some((code, message.clone())),
+        State::Problem { code, message } => Some((*code, message.clone())),
         State::Ready { models, .. } => chosen_model(models, saved).err(),
+    };
+    // While Ghostex sets Hex up, what is still missing is on its way. The code stays, so clients
+    // that don't know the setup keep their cards.
+    match (problem, crate::managed_tools::hex_setup::percent()) {
+        (
+            Some((code @ ("hexNotInstalled" | "hexNoModels" | "hexNotRunning"), _)),
+            Some(percent),
+        ) => Some((
+            code,
+            format!("Dictation is being set up ({percent}%). It works as soon as that's done."),
+        )),
+        (problem, _) => problem,
     }
 }
 
@@ -675,6 +753,8 @@ pub(crate) fn view(state: &State, saved: Option<&str>) -> Value {
             }))
             .collect::<Vec<_>>(),
         "model": chosen,
+        // How far Ghostex is with setting Hex up here, 0 to 99.
+        "setupPercent": crate::managed_tools::hex_setup::percent(),
         "ready": problem.is_none(),
         "problem": problem.map(|(code, message)| json!({"code": code, "message": message})),
         "downloadUrl": install::DOWNLOAD_PAGE,
@@ -806,4 +886,38 @@ pub(crate) fn transcribe_with(
         .map_err(|message| Failure::final_("hexModelNotReady", message))?;
     let wav = wav_bytes(audio)?;
     client.transcribe(model, language.as_deref(), &wav, timeout)
+}
+
+/// Has a running Hex bring its model back from a rest (`POST /models/{id}/prepare`), which takes a
+/// moment the next words then don't have to wait for. A Hex that isn't running stays closed.
+pub(crate) fn wake(home: &Path, saved_model: Option<&str>, timeout: Duration) -> Option<()> {
+    let client = Client::new(&running_discovery(home).ok()?);
+    let models = client.models().ok()?;
+    let model = chosen_model(&models, saved_model).ok()?;
+    let path = format!("/models/{}/prepare?language=en", model.id);
+    let (status, _) = client.post(&path, &[], &[], timeout)?;
+    (status == 200).then_some(())
+}
+
+/// Transcribes a WAV held in memory with the model that is ready, opening Hex first when it isn't
+/// running. `language` counts only where the model takes it. Blocking.
+pub(crate) fn transcribe_sound(
+    home: &Path,
+    saved_model: Option<&str>,
+    wav: &[u8],
+    language: Option<&str>,
+    timeout: Duration,
+) -> Result<String, Failure> {
+    let running = running_discovery(home)
+        .ok()
+        .map(|found| Client::new(&found));
+    let client = match running.filter(|client| client.health().is_ok()) {
+        Some(client) => client,
+        None => open_and_wait(home, saved_model)?,
+    };
+    let models = client.models()?;
+    let model = chosen_model(&models, saved_model)
+        .map_err(|(code, message)| Failure::final_(code, message))?;
+    let language = model.language_for(language).unwrap_or_default();
+    client.transcribe(model, language.as_deref(), wav, timeout)
 }

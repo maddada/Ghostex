@@ -43,11 +43,13 @@
 use std::sync::Arc;
 
 use ghostex_gx_protocol::StartupDelivery;
+use serde::{Deserialize, Serialize};
 
 use crate::composer::send::SendPhase;
 use crate::composer::submission::SubmissionMode;
 use crate::effect::Effect;
 use crate::session::constants::unreachable_retry_delay_ms;
+use crate::session::persistence::KeptSend;
 use crate::state::{
     ChatContext, ChatState, PendingSend, SendRetry, Submission, UnsentSend, TAKEN_SEND_IDS,
 };
@@ -338,6 +340,79 @@ fn push_failed_unsent_row(
     state.core.request_publish();
 }
 
+/// A row that was not sent, as this device's record keeps it (`composer/unsend.rs`).
+///
+/// CDXC:SessionChat 2026-12-24 WHY: a message that failed for good left the chat box, and gxserver keeps a failed row only for the refusals it makes a card of. For the others (gxserver restarted in the middle of the send, a question waiting for an answer, a closed session, a message too long) the row lived in this core alone, so quitting the app, or leaving a chat on the phone, took the message and its Retry with it and nothing said so. The row is now on the record until Retry, Edit or Remove.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct KeptUnsent {
+    row: KeptSend,
+    /// What a Retry sends, when it is not the typed words themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    mode: SubmissionMode,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    image_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    send_request_id: Option<String>,
+    #[serde(default)]
+    interrupt: bool,
+    /// The row's own words for why.
+    error: String,
+}
+
+impl KeptUnsent {
+    pub(crate) fn of(unsent: &UnsentSend) -> Self {
+        Self {
+            row: KeptSend::of(&unsent.echo),
+            text: (unsent.text != unsent.typed).then(|| unsent.text.clone()),
+            mode: unsent.mode,
+            image_paths: unsent.image_paths.clone(),
+            send_request_id: unsent.send_request_id.clone(),
+            interrupt: unsent.interrupt,
+            error: unsent
+                .echo
+                .startup_delivery
+                .as_ref()
+                .and_then(|delivery| delivery.error_message.clone())
+                .unwrap_or_else(|| "Not sent.".to_string()),
+        }
+    }
+}
+
+/// Puts a row an earlier run of this chat kept back where it stood, with its Retry, Edit and
+/// Remove. `typed` is what the reader wrote.
+pub(crate) fn restore_unsent(state: &mut ChatState, kept: KeptUnsent, typed: String) {
+    let mut echo = kept.row.echo();
+    if state
+        .composer
+        .unsent
+        .iter()
+        .any(|unsent| unsent.echo.id == echo.id)
+    {
+        return;
+    }
+    echo.startup_delivery = Some(StartupDelivery {
+        prompt_id: format!("{UNSENT_PROMPT_PREFIX}{}", echo.id),
+        state: "failed".to_string(),
+        error_message: Some(kept.error),
+        wait_reason: None,
+    });
+    // The chat's own copy of the echo, read back beside this record, is this same message.
+    state.pending.sends.retain(|send| send.id != echo.id);
+    state.composer.unsent.push(UnsentSend {
+        echo,
+        text: kept.text.unwrap_or_else(|| typed.clone()),
+        typed,
+        mode: kept.mode,
+        image_paths: kept.image_paths,
+        send_request_id: kept.send_request_id,
+        interrupt: kept.interrupt,
+    });
+    state.messages.new_composition_identity();
+    state.core.request_publish();
+}
+
 /// Whether `prompt_id` names a row that was not sent (`UNSENT_PROMPT_PREFIX`).
 pub fn is_unsent(prompt_id: &str) -> bool {
     prompt_id.starts_with(UNSENT_PROMPT_PREFIX)
@@ -402,6 +477,7 @@ pub fn retry_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &st
         retry: None,
         slow: false,
         resend: true,
+        unsend: None,
     };
     let effects = crate::composer::send::start_or_wait(state, context, submission);
     state.core.publish_after(&effects);

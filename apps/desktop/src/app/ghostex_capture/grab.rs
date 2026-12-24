@@ -1,8 +1,8 @@
 //! Reading pixels off the screen: a screen's area, or the front window of the app the user was in.
 //!
-//! macOS goes through ScreenCaptureKit (the native shim), Windows through GDI and X11 through
-//! `GetImage` on the root window. Images come back full resolution, so a Retina or 150% screen
-//! yields more pixels than its size in points.
+//! macOS goes through ScreenCaptureKit (the native shim), Windows through GDI, X11 through
+//! `GetImage` on the root window and Wayland through `grab_wayland.rs`. Images come back full
+//! resolution, so a Retina or 150% screen yields more pixels than its size in points.
 
 use gpui::{Bounds, Pixels};
 use image::RgbaImage;
@@ -304,6 +304,14 @@ mod x11 {
 
     pub(super) fn grab_area(frame: Bounds<Pixels>, scale: f32) -> Option<RgbaImage> {
         let device = |value: Pixels| (f32::from(value) * scale).round();
+        if crate::linux_inherited_wayland_display().is_some() {
+            return super::super::grab_wayland::grab_device(
+                device(frame.origin.x) as i32,
+                device(frame.origin.y) as i32,
+                device(frame.size.width) as u32,
+                device(frame.size.height) as u32,
+            );
+        }
         grab_device(
             device(frame.origin.x) as i16,
             device(frame.origin.y) as i16,

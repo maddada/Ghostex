@@ -15,7 +15,7 @@ use super::*;
 /// (toCliSession shape). The bool mirrors the Node CLI's only option,
 /// `writeCache` (refresh the session-alias cache in Ghostex state storage).
 pub fn fetch_session_list(flags: &Flags, write_cache: bool) -> CliResult<Vec<Value>> {
-    let result = fetch_session_list_result(flags, write_cache)?;
+    let result = fetch_session_list_result(flags, ListParts::Sessions, write_cache)?;
     Ok(result
         .get("sessions")
         .and_then(Value::as_array)
@@ -24,8 +24,12 @@ pub fn fetch_session_list(flags: &Flags, write_cache: bool) -> CliResult<Vec<Val
 }
 
 /// Full fetchSessionList result object (`{ ...listSessions result, sessions }`).
-pub(super) fn fetch_session_list_result(flags: &Flags, write_cache: bool) -> CliResult<Value> {
-    let result = fetch_gxserver_session_list(flags)?;
+pub(super) fn fetch_session_list_result(
+    flags: &Flags,
+    parts: ListParts,
+    write_cache: bool,
+) -> CliResult<Value> {
+    let result = fetch_gxserver_session_list(flags, parts)?;
     /*
      * CDXC:Mobile 2026-06-11-23:52:
      * `ghostex sessions --json` is the React Native Android reconnect/status
@@ -103,6 +107,7 @@ pub(super) fn mobile_session_list_with_preview(
         .and_then(Value::as_array)
         .map(|list| {
             list.iter()
+                .filter(|session| session.get("isFlowChat") != Some(&Value::Bool(true)))
                 .filter(|session| match &active_project_ids {
                     None => true,
                     Some(ids) => session
@@ -1026,6 +1031,8 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     insert_js(&mut map, "leadSessionId", &[s("leadSessionId")]);
     insert_js(&mut map, "isLead", &[s("isLead")]);
     insert_js(&mut map, "leadLinkCount", &[s("leadLinkCount")]);
+    // The same trap for subworkers (server/src/agents/subworker_links).
+    insert_js(&mut map, "isSubworker", &[s("isSubworker")]);
     // CDXC:Sidebar 2026-11-09 SEE-ALSO: the same second-whitelist trap: the coordinator's threads
     // on other computers, which the phone's Unified list nests under it (cli_session.rs), each named
     // by the `globalRef` its own computer gives it, so that computer's summary carries it too.

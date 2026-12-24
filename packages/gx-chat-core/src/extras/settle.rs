@@ -197,7 +197,10 @@ fn settle_with_ids(
             } else if crate::extras::secret_requests::settle(state, *request_id, answer.clone()) {
             } else if crate::extras::composer_cards::settle_rpc(state, *request_id, answer.clone())
             {
-            } else if crate::extras::relayed_approvals::settle(state, *request_id, answer.clone()) {
+            } else if let Some(more) =
+                crate::extras::relayed_approvals::settle(state, *request_id, answer.clone())
+            {
+                effects.extend(more);
             } else if let Some(more) =
                 settle_terminal_tail_rpc(state, *request_id, answer, context.now_ms)
             {
@@ -219,7 +222,7 @@ fn settle_with_ids(
                 state.core.request_publish();
             }
             // A red Terminal View verdict looks at the screen again by itself.
-            if !state.session.non_cli_mode
+            if !state.session.is_native()
                 && terminal_tail::recheck_due(&mut state.extras.terminal_tail, context.now_ms)
             {
                 let request_id = next_request_id();
@@ -322,7 +325,7 @@ fn settle_with_ids(
     if state.core.operation_error_code.as_deref() != Some("composerNotReady") {
         terminal_tail::retire(&mut state.extras.terminal_tail);
     }
-    if state.session.non_cli_mode {
+    if state.session.is_native() {
         state.extras.terminal_tail.tail = None;
         state.extras.terminal_tail.tail_measured_during = None;
         state.extras.terminal_tail.recheck_at_ms = None;
@@ -505,8 +508,8 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
         .extras
         .panels
         .pending_page_updates
-        .keys()
-        .filter(|lower| {
+        .iter()
+        .filter(|(lower, _)| {
             !state
                 .extras
                 .panels
@@ -520,13 +523,14 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
                     )
                 })
         })
-        .filter(|lower| {
+        .filter(|(lower, update)| {
             index_view.updating_page(lower).is_some()
-                || index_view
-                    .page_by_id_ignore_ascii_case(lower)
-                    .is_some_and(|e| e.status != "waiting")
+                || (!update.in_flight
+                    && index_view
+                        .page_by_id_ignore_ascii_case(lower)
+                        .is_some_and(|e| e.status != "waiting"))
         })
-        .cloned()
+        .map(|(lower, _)| lower.clone())
         .collect();
     for lower in confirmed_updates {
         state.extras.panels.pending_page_updates.remove(&lower);
@@ -716,7 +720,7 @@ fn settle_terminal_tail_rpc(
     if tail.hover_request == Some(request_id) {
         tail.hover_request = None;
         let rechecked = std::mem::take(&mut tail.rechecking);
-        if state.session.non_cli_mode {
+        if state.session.is_native() {
             tail.tail = None;
             tail.tail_measured_during = None;
             tail.recheck_at_ms = None;

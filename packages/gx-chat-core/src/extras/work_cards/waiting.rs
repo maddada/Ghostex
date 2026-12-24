@@ -637,11 +637,13 @@ pub(in crate::extras) fn first_live_page_url(text: &str) -> Option<String> {
                 .is_none_or(|b| !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'-'));
             if (16..=64).contains(&id_len) && right_ok {
                 let prefix = &raw_line[..at];
+                // The character before a link can be a wide space (U+3000, U+00A0), so its own length.
                 let url_start = prefix
-                    .rfind(|c: char| {
+                    .char_indices()
+                    .rfind(|(_, c)| {
                         c.is_whitespace() || matches!(c, '(' | '[' | '<' | '"' | '\'' | '`')
                     })
-                    .map_or(0, |idx| idx + 1);
+                    .map_or(0, |(idx, c)| idx + c.len_utf8());
                 let tail_end = raw_line[id_end..]
                     .find(|c: char| {
                         c.is_whitespace() || matches!(c, ')' | ']' | '>' | '"' | '\'' | '`')

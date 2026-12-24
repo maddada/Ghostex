@@ -140,17 +140,20 @@ pub(crate) fn gpui_shell_hotkey_key_bindings_from_settings(cx: &gpui::App) -> Ve
 }
 
 /// Unbind markers for the bindings `snapshot` made, added before a save rebinds them.
+///
+/// CDXC:Hotkeys 2026-12-24 WHY:
+/// Each marker carries its binding's own key context. GPUI ranks a binding without a context as deep as the focused element, above everything the root names, so markers without one kept switching off the Browser's History and Reload and the Annotate key (bound in the root's context) after every settings save, until the app was opened again.
 pub(crate) fn gpui_shell_hotkey_unbinds_from_settings(
     snapshot: &shared_settings::SharedSidebarSettingsSnapshot,
     cx: &gpui::App,
 ) -> Vec<KeyBinding> {
     shell_hotkey_bindings(snapshot)
         .into_iter()
-        .filter_map(|(keystroke, action, _)| {
+        .filter_map(|(keystroke, action, context)| {
             key_binding(
                 &keystroke,
                 Box::new(gpui::Unbind(action().name().into())),
-                None,
+                context,
                 cx,
             )
         })

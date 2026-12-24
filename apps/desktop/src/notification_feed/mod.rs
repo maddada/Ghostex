@@ -262,7 +262,7 @@ pub(crate) struct GpuiNotificationFeedItem {
     /// The icon the sidebar draws for the row's computer, after the row's title; `None` with only
     /// this computer. The app fills it as it hands the feed to the panel
     /// (`notification_feed_for_panel`), since the marks live in its store.
-    pub(crate) computer_icon: Option<&'static str>,
+    pub(crate) computer_icon: Option<crate::app::window::native_modal_kit::ComputerGlyph>,
     pub(crate) id: String,
     pub(crate) project_id: String,
     pub(crate) session_id: String,
@@ -754,6 +754,9 @@ impl GhostexGpuiApp {
         for (machine, id, kind) in seen_rows {
             self.gx_store_mark_notification_item_seen(&machine, id, kind);
         }
+        // Before the equality return: a computer whose first feed is empty changes nothing here, but
+        // it has been read, so its next question is a new one.
+        self.deliver_coordinator_ask_banners(&state, cx);
         if self.notification_feed_state == state {
             if notifications_open && !unseen_machines.is_empty() {
                 self.gx_store_mark_machines_notifications_seen(unseen_machines, cx);
@@ -764,7 +767,6 @@ impl GhostexGpuiApp {
         self.apply_app_icon_badge();
         self.deliver_reset_expiry_banners(&state, cx);
         self.deliver_computer_load_banners(&state, cx);
-        self.deliver_coordinator_ask_banners(&state, cx);
         let in_window = self.in_window_popup_view();
         if notifications_open && (in_window.is_some() || self.titlebar_popup_window.is_some()) {
             let state = self.notification_feed_for_panel(state);
@@ -844,6 +846,17 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         self.toggle_gpui_titlebar_notifications_popup_at(None, window, cx);
+    }
+
+    /// Opens the Notifications dropdown, or leaves it open.
+    pub(crate) fn show_gpui_notifications_popup(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Notifications) {
+            self.toggle_gpui_titlebar_notifications_popup(window, cx);
+        }
     }
 
     /// Toggles the Notifications dropdown hanging from `anchor` (a clicked bell's own bounds, the

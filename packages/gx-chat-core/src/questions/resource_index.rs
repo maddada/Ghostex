@@ -125,6 +125,10 @@ pub struct ResourceEntry {
     /// this optional field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub requested: bool,
+    /// The page shows pictures or a video, so the Inbox's Review says "Pictures" on it
+    /// (`extras::inbox_review`). Older gxservers and clients leave it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_pictures: bool,
     /// When the reader answered, marked seen, dismissed, or opened this resource (epoch ms), so
     /// Inbox `Recent` orders and retains rows by when the user handled them instead of when the
     /// agent originally posted them (`CDXC:Coordinators 2026-12-09`, W172). Older clients ignore
@@ -147,6 +151,11 @@ pub struct ResourceEntry {
     /// Active "Ask for changes…" state while the agent revises this page. Optional.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updating: Option<PageUpdatingInfo>,
+    /// Why this page's question is over ("Merged", "13.9.0 is out"), when gxserver moved it to
+    /// Recent by itself (server/src/session_chat_finished_pages.rs). Older clients ignore it and
+    /// say Dismissed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over_because: Option<String>,
 }
 
 impl ResourceEntry {
@@ -371,11 +380,13 @@ impl IndexView {
             let mut awaits_seen = false;
             let mut untagged_questions = false;
             let mut requested = false;
+            let mut has_pictures = false;
             let mut settled_at_ms: Option<i64> = None;
             let mut replaced_by: Option<ReplacedPageRef> = None;
             let mut withdrawn_by_user = false;
             let mut withdraw_undo_until_ms: Option<i64> = None;
             let mut updating: Option<PageUpdatingInfo> = None;
+            let mut over_because: Option<String> = None;
             let mut parse_ok = true;
 
             for (k, v) in obj {
@@ -475,6 +486,7 @@ impl IndexView {
                         Some(b) => requested = b,
                         None => parse_ok = false,
                     },
+                    "hasPictures" => has_pictures = v.as_bool() == Some(true),
                     "settledAtMs" => match v {
                         Value::Null => {}
                         _ => match v.as_i64() {
@@ -486,6 +498,7 @@ impl IndexView {
                         Value::Null => {}
                         _ => replaced_by = parse_replaced_page_ref(v),
                     },
+                    "overBecause" => over_because = v.as_str().map(str::to_string),
                     "withdrawnByUser" => {
                         if let Some(b) = v.as_bool() {
                             withdrawn_by_user = b;
@@ -571,11 +584,13 @@ impl IndexView {
                 awaits_seen,
                 untagged_questions,
                 requested,
+                has_pictures,
                 settled_at_ms,
                 replaced_by,
                 withdrawn_by_user,
                 withdraw_undo_until_ms,
                 updating,
+                over_because,
             };
             let idx = records.len();
             if entry.kind == "page" {
@@ -1000,7 +1015,7 @@ pub fn add_linked_pages(askers: &mut Vec<Asker>, view: &IndexView) {
         // nothing reached the Inbox without the mark (a thread's page forwarded from a computer on
         // an older Ghostex, whose answer has no `awaitsSeen`, or a page published without it), so
         // it waited among the pings as "1 question" while gxserver left it out of the pink dot and
-        // notified nothing. A cover's section keeps the mark alone: its index entry lists no tags.
+        // notified nothing. A cover's section keeps the mark alone: one from an older gxserver lists no tags.
         let seen_only = entry.awaits_seen || (cover == "published" && entry.seen_only());
         askers.push(Asker {
             id: entry.id.clone(),

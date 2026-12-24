@@ -822,82 +822,44 @@ impl CodexActivityReporter {
         };
         let (tx, rx) = mpsc::channel::<()>();
         thread::spawn(move || {
-            while rx.recv().is_ok() {
-                while rx.try_recv().is_ok() {}
-                let (act, sid, path, perm, interrupted, stop_error) = {
-                    let s = state.lock().unwrap_or_else(|p| p.into_inner());
-                    let front = s
-                        .pending_requests
-                        .front()
-                        .map(|p| p.to_activity_permission());
-                    let act = if front.is_some() {
-                        "attention"
-                    } else if s.working {
-                        "working"
-                    } else {
-                        "idle"
+            super::activity_report::deliver_reports(
+                &rx,
+                &super::activity_report::RETRY_DELAYS,
+                super::activity_report::newest,
+                |()| {
+                    let (act, sid, path, perm, interrupted, stop_error) = {
+                        let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        let front = s
+                            .pending_requests
+                            .front()
+                            .map(|p| p.to_activity_permission());
+                        let act = if front.is_some() {
+                            "attention"
+                        } else if s.working {
+                            "working"
+                        } else {
+                            "idle"
+                        };
+                        (
+                            act,
+                            s.thread_id.clone(),
+                            s.thread_path.clone(),
+                            front,
+                            s.last_turn_interrupted,
+                            s.last_turn_stop_error.clone(),
+                        )
                     };
-                    (
+                    ep.report_activity_with_error(
+                        "codex",
                         act,
-                        s.thread_id.clone(),
-                        s.thread_path.clone(),
-                        front,
-                        s.last_turn_interrupted,
-                        s.last_turn_stop_error.clone(),
+                        sid.as_deref(),
+                        path.as_deref(),
+                        perm.as_ref(),
+                        interrupted,
+                        stop_error.as_deref(),
                     )
-                };
-                let mut ok = ep.report_activity_with_error(
-                    "codex",
-                    act,
-                    sid.as_deref(),
-                    path.as_deref(),
-                    perm.as_ref(),
-                    interrupted,
-                    stop_error.as_deref(),
-                );
-                for delay_ms in [500u64, 1_000, 2_000] {
-                    if ok {
-                        break;
-                    }
-                    match rx.recv_timeout(Duration::from_millis(delay_ms)) {
-                        Ok(()) => break,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            let (act, sid, path, perm, interrupted, stop_error) = {
-                                let s = state.lock().unwrap_or_else(|p| p.into_inner());
-                                let front = s
-                                    .pending_requests
-                                    .front()
-                                    .map(|p| p.to_activity_permission());
-                                let act = if front.is_some() {
-                                    "attention"
-                                } else if s.working {
-                                    "working"
-                                } else {
-                                    "idle"
-                                };
-                                (
-                                    act,
-                                    s.thread_id.clone(),
-                                    s.thread_path.clone(),
-                                    front,
-                                    s.last_turn_interrupted,
-                                    s.last_turn_stop_error.clone(),
-                                )
-                            };
-                            ok = ep.report_activity_with_error(
-                                "codex",
-                                act,
-                                sid.as_deref(),
-                                path.as_deref(),
-                                perm.as_ref(),
-                                interrupted,
-                                stop_error.as_deref(),
-                            );
-                        }
-                    }
-                }
-            }
+                },
+            );
         });
         Self { tx: Some(tx) }
     }
@@ -3831,7 +3793,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         .resume_session_id
         .as_deref()
         .map(str::trim)
-        .filter(|id| !id.is_empty() && !parsed.fork_session);
+        .filter(|id| !id.is_empty() && !parsed.fork_session && !parsed.open_now);
     let process_gen = Arc::new(AtomicU64::new(u64::from(deferred.is_none())));
 
     let mut proc_opt = if let Some(id) = deferred {
@@ -3924,7 +3886,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "switch_to_cli",
         "rewind",
         "turn_options",
-        "dismiss_notice"
+        "dismiss_notice",
+        "open"
     ]);
     let channel_agent = format!("acp:{}", spec.family);
     let mut reconnecting = false;
@@ -4620,6 +4583,29 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         ),
                         Err(err) => ep.ack(id, false, Value::Null, Some(&err)),
                     }
+                }
+                // A restored host opens its conversation with the first message. A chat that comes
+                // back to Codex asks for it at once, so a Codex that is signed out or can't start is
+                // known before the chat leaves the agent it has (joined_chat/switch.rs).
+                "open" => {
+                    if proc_opt.is_none() {
+                        if let Err(err) = restart_codex_until_settled(
+                            &mut proc_opt,
+                            &spawn_cfg,
+                            &state,
+                            &activity,
+                            &child_pid,
+                            &active_transport,
+                            &process_gen,
+                        ) {
+                            open_failed(&err);
+                            if first_open {
+                                break 'host;
+                            }
+                            continue;
+                        }
+                    }
+                    ep.ack(id, true, json!({ "opened": true }), None);
                 }
                 "rewind" => {
                     let message_id = params

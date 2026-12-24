@@ -8,7 +8,7 @@ use crate::{
     security::{Principal, SecurityState},
 };
 use anyhow::{bail, ensure, Context, Result};
-use ghostex_pair_route::{Connections, End, Handler, Identity, Pair, Permit, RevokeKind};
+use ghostex_pair_route::{Connections, End, Handler, Identity, NoAnswer, Pair, Permit, RevokeKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -370,6 +370,21 @@ fn file(paths: &GxserverPaths) -> PathBuf {
 
 pub(super) fn tailnet(ip: IpAddr) -> bool {
     matches!(ip,IpAddr::V4(v) if v.octets()[0]==100 && (64..128).contains(&v.octets()[1]))
+        || (cfg!(test) && ip.is_loopback())
+}
+
+/// The address this computer listens on for its pairs.
+#[cfg(not(test))]
+fn this_tailnet_ip() -> Option<IpAddr> {
+    crate::remote_access::read_tailscale_status()
+        .ip
+        .and_then(|s| s.parse::<IpAddr>().ok())
+}
+/// The tests open real connections between pairs, and a computer without Tailscale (a contributor's,
+/// GitHub's) has no tailnet address to open them on.
+#[cfg(test)]
+fn this_tailnet_ip() -> Option<IpAddr> {
+    Some(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
 }
 
 fn validate_distinct_hosts(pair: &Pair, allow_same_ip: bool) -> Result<()> {
@@ -520,9 +535,7 @@ fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
             (data, listener)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let ip = crate::remote_access::read_tailscale_status()
-                .ip
-                .and_then(|s| s.parse::<IpAddr>().ok())
+            let ip = this_tailnet_ip()
                 .filter(|ip| tailnet(*ip))
                 .context("Connect your computers to Tailscale first.")?;
             let listener = TcpListener::bind((ip, 0))
@@ -1435,6 +1448,8 @@ pub(super) fn list() -> Vec<registry::ConnectedComputer> {
         .collect()
 }
 
+/// What a link takes. SEE-ALSO: `newest_release_without` in older_link.rs, for a computer that is too
+/// old for one of these.
 pub(super) fn allowed(path: &str) -> bool {
     relay::relay_forwards(path)
         && matches!(
@@ -1459,6 +1474,7 @@ pub(super) fn allowed(path: &str) -> bool {
                 | "/api/readSidebarHud"
                 | "/api/listAgentTypes"
                 | crate::free_computers::READ_ENDPOINT
+                | crate::accounts::reset_asks::READ_ENDPOINT
         )
 }
 
@@ -1467,6 +1483,9 @@ struct Call {
     id: Id,
     path: String,
     body: Vec<u8>,
+    /// The caller reads a reply whose body travels as bytes (link_wire.rs).
+    #[serde(default)]
+    bytes: bool,
 }
 
 pub(super) fn send(server: &str, path: &str, body: &[u8]) -> Result<Reply> {
@@ -1542,17 +1561,37 @@ pub(super) fn exchange_call(
         id: pair.id,
         path: path.to_owned(),
         body: body.to_vec(),
+        bytes: true,
     })?;
     let pair = for_tests_block_direct(pair, me)?;
     let (route, reply) = match ghostex_pair_route::exchange(&pair, me, &request, backup) {
         Ok(result) => result,
         Err(e) if e.is::<ghostex_pair_route::AccessOff>() => return access_off_reply(access_off),
-        Err(e) => return Err(e.context(no_answer)),
+        Err(e) => {
+            let why = no_answer_message(&e, no_answer);
+            return Err(e.context(why));
+        }
     };
     #[cfg(test)]
     println!("TRANSPORT {route:?}");
     let _ = route;
-    Ok(serde_json::from_slice(&reply)?)
+    super::link_wire::read(&reply)
+}
+
+/// What to say when no answer came: only a computer that was never reached may be off.
+fn no_answer_message(error: &anyhow::Error, not_reached: &'static str) -> &'static str {
+    match error.downcast_ref::<NoAnswer>() {
+        Some(NoAnswer::Busy) => {
+            "That computer is on, but it is slow: its Ghostex is too busy to take this right now. Try again in a moment."
+        }
+        Some(NoAnswer::Slow) => {
+            "That computer is on, but it is slow: it had not finished this after a minute. It may still be working on it, so check there before you try again."
+        }
+        Some(NoAnswer::CutOff) => {
+            "That computer is on, but the connection closed before its answer arrived. Its Ghostex may be restarting. It may still have done this, so check there before you try again."
+        }
+        None => not_reached,
+    }
 }
 
 /// The pair as given, unless a test has cut the direct way (`block_test_direct`).
@@ -1751,10 +1790,11 @@ impl Handler for Incoming {
                     &state.data.known_machines,
                 )
         };
-        ensure!(
-            &call.id == id && allowed(&call.path) && permitted,
-            "Request refused."
-        );
+        ensure!(&call.id == id && permitted, "Request refused.");
+        if !allowed(&call.path) {
+            let reply = super::older_link::not_taken(&call.path)?;
+            return super::link_wire::write(&reply, call.bytes, &super::this_computer_name());
+        }
         let port = super::peer_listener::peer_listener_port().context("No peer listener")?;
         let token = format!("gxpeer_pair_{}", hex::encode(rand::random::<[u8; 32]>()));
         tickets().lock().unwrap().insert(
@@ -1782,7 +1822,7 @@ impl Handler for Incoming {
         );
         tickets().lock().unwrap().remove(&token);
         let reply = super::link_reply::for_the_other_computer(&call.path, result?)?;
-        Ok(serde_json::to_vec(&reply)?)
+        super::link_wire::write(&reply, call.bytes, &super::this_computer_name())
     }
 }
 
@@ -1853,6 +1893,8 @@ mod tests {
 
     #[test]
     fn p2_only_possible_peer_rows_veto_access_and_name_the_blocker() {
+        // The check reads the process's registered computers, which other tests fill.
+        let _serial = crate::connected_computers::tests::serial();
         let dir = tempfile::tempdir().unwrap();
         let paths = crate::paths::get_gxserver_paths(Some(dir.path().to_owned()));
         let file = crate::shared_settings_file::shared_settings_path(&paths);
@@ -2066,6 +2108,16 @@ mod tests {
             hub: "100.70.0.3:55003".parse().unwrap(),
         };
         assert!(validate_distinct_hosts(&distinct, false).is_ok());
+    }
+    #[test]
+    fn a_slow_computer_is_called_slow_and_only_an_unreached_one_may_be_off() {
+        let off = "Check that it is on.";
+        for reached in [NoAnswer::Busy, NoAnswer::Slow, NoAnswer::CutOff] {
+            let message = no_answer_message(&anyhow::anyhow!("io").context(reached), off);
+            assert!(message.starts_with("That computer is on, but"));
+            assert_eq!(message.contains("it is slow"), reached != NoAnswer::CutOff);
+        }
+        assert_eq!(no_answer_message(&anyhow::anyhow!("io"), off), off);
     }
     #[test]
     fn switched_off_pair_stays_off_after_restart() {

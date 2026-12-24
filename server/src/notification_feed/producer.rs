@@ -85,7 +85,10 @@ pub(crate) fn observe_agent_activity_result(
     if !entered_attention && !left_attention && !explicitly_acknowledged {
         return;
     }
-    let Some(session) = result.get("session") else {
+    let Some(session) = result
+        .get("session")
+        .filter(|session| !crate::flow_agent::is_flow_chat(session))
+    else {
         return;
     };
     let Some(session_id) = session
@@ -186,10 +189,19 @@ fn record_attention_row(
     let body = match kind {
         NOTIFICATION_FEED_KIND_BELL => "Terminal bell".to_string(),
         NOTIFICATION_FEED_KIND_FINISHED => last_assistant_message_text(session)
-            .map(|text| bounded_notification_body(&text))
+            .map(|text| {
+                bounded_notification_body(
+                    &ghostex_gx_chat_core::transcript::reference_words::reference_words(&text),
+                )
+            })
             .unwrap_or_else(|| "Finished a turn".to_string()),
         _ => approval_body(activity)
-            .or_else(|| last_assistant_message_text(session))
+            .or_else(|| {
+                last_assistant_message_text(session).map(|text| {
+                    ghostex_gx_chat_core::transcript::reference_words::reference_words(&text)
+                        .into_owned()
+                })
+            })
             .map(|text| bounded_notification_body(&text))
             .unwrap_or_else(|| "Waiting for your input".to_string()),
     };

@@ -157,10 +157,12 @@ pub(crate) fn compact_before_sending_above(settings: Option<&Value>) -> String {
 
 /// `/api/readClaudeCompaction`: the values as Settings shows them, for the phone's Settings >
 /// Chat, which changes them on a computer through `updateSettingsPatch` like any settings write
-/// (apps/mobile/app/src/screens/settings/ClaudeCompactionRows.tsx). It also carries
+/// (apps/mobile/app/src/screens/settings/AgentCompactionRows.tsx). It also carries
 /// `antigravityIdleCompaction`, `opencodeIdleCompaction` and `grokIdleCompaction`, each
 /// agent's own Compact chats above, and Claude Code's Suggested prompts (`promptSuggestions`).
-pub(crate) fn read_endpoint_value() -> Value {
+/// `paysByToken`, `terminalChatOpen` and `hookFreeTerminalChatOpen` say which rows Settings shows
+/// (claude_rows_shown.rs); a client that predates them shows them all.
+pub(crate) fn read_endpoint_value(paths: &crate::paths::GxserverPaths, server_id: &str) -> Value {
     let compaction = ClaudeCompaction::read();
     let mut value = json!({
         "idleCompaction": compaction.idle_compaction,
@@ -171,6 +173,9 @@ pub(crate) fn read_endpoint_value() -> Value {
         // Suggested prompts (claude_prompt_suggestions.rs): the phone's switch and its pill's
         // Disable suggested prompts. A phone that predates it ignores the field.
         "promptSuggestions": super::claude_prompt_suggestions::enabled(),
+        "paysByToken": super::claude_rows_shown::pays_by_token(paths),
+        "terminalChatOpen": super::claude_rows_shown::terminal_chat_open(paths, server_id, &["claude"]),
+        "hookFreeTerminalChatOpen": super::claude_rows_shown::terminal_chat_open(paths, server_id, crate::agent_hooks::hook_free::HOOK_FREE_AGENTS),
     });
     // The Compact idle chats switches of the agents Ghostex compacts itself, under their settings
     // keys (idle_compaction.rs). A phone that predates them ignores the extra fields.

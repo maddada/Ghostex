@@ -141,6 +141,15 @@ newest release tag. A runtime that was rolled back (`ota-publish.mjs
 rollback-to-embedded`) is still live: an OTA-only release replaces the rollback
 and says so.
 
+**Move the phone update card.** After a full release with a new phone runtime,
+once that release's apps are live in the App Store and as the Android download,
+set `IPHONE_UPDATES_SINCE` and `ANDROID_UPDATES_SINCE` in
+`apps/desktop/src/app/native_sidebar/phone_card.rs` to that release (only the
+platform whose runtime changed), and the version in the "From a phone" part of
+`server/src/ghostex_cli/guide/features.md`. It ships with the next computer
+release: the "Update Ghostex on your phone" card then reaches everyone whose
+app gets no more over-the-air updates.
+
 The workflow's `dry_run` input (Actions UI only) exports, checks and signs but
 uploads nothing. Publishing goes through
 `.github/workflows/release-mobile-ota-publish.yml`, which the full release's
@@ -572,6 +581,10 @@ while any other exit `0` means only that a job changed state.
   and `*.nupkg` assets on the GitHub release (`windows-update-feed.mjs`).
 - **Android**: `ghostex-android.apk` on the GitHub release, built from the
   `apps/mobile/app` submodule at the dispatched commit.
+- **Phone runtimes**: when the release ships a new iPhone or Android runtime
+  (`ota-runtime-version.js`, below), replace the row in the table at the
+  top of `ai/phone-apps.md`. Every phone change is checked against that table
+  before it lands.
 - **Google Play: only when the Android native side changed** (user decision
   2026-12-17: "we shouldn't release all apk versions to play store, only when
   we have a change on the native side that needs new release on play store

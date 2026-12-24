@@ -50,6 +50,9 @@ impl GhostexGpuiApp {
             return true;
         }
 
+        if mode != TitlebarMode::Agents {
+            self.leave_islands_for_todays_window(cx);
+        }
         let previous_mode = self.active_mode;
         /*
         CDXC:Telemetry 2026-08-26:

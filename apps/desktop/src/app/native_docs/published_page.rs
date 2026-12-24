@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::state::{DocsDocument, DocsDocumentLoad, DocsFileKind};
 use crate::app::helpers::*;
+use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
 use crate::*;
 
 /// Where page documents live; never read from or written to disk.
@@ -39,6 +40,30 @@ pub(crate) struct DocsPendingPage {
     pub(crate) title: String,
     /// The chat whose card opened it.
     pub(crate) origin: Option<TerminalSessionId>,
+}
+
+impl PageChangeHost for GhostexGpuiApp {
+    fn change_box(&mut self) -> &mut ChangeBoxSlot {
+        &mut self.native_docs.change_box
+    }
+
+    fn tell_page(&mut self, state: ChangeBoxState, cx: &mut Context<Self>) {
+        if let Some(surface) = self
+            .native_docs
+            .page_surface
+            .as_ref()
+            .and_then(gpui::WeakEntity::upgrade)
+        {
+            surface.update(cx, |surface, _| {
+                surface.execute_app_owned_script(&state.script())
+            });
+        }
+    }
+
+    fn close_asked_page(&mut self, cx: &mut Context<Self>) {
+        let url = self.native_docs.change_box.page_url().to_string();
+        self.native_docs_close_asked_page(&url, cx);
+    }
 }
 
 impl GhostexGpuiApp {
@@ -287,14 +312,79 @@ impl GhostexGpuiApp {
                 )
             })
             .unwrap_or_default();
+        let change_sent: Rc<dyn Fn(&mut App)> = {
+            let app = cx.weak_entity();
+            let url = page_url.clone();
+            Rc::new(move |cx| {
+                let _ = app.update(cx, |this, cx| this.native_docs_close_asked_page(&url, cx));
+            })
+        };
+        let ask_changes: Rc<dyn Fn(&serde_json::Value, &mut gpui::App)> = {
+            let app = cx.weak_entity();
+            let url = page_url.clone();
+            Rc::new(move |message, cx| {
+                let _ = app.update(cx, |this, cx| {
+                    this.native_docs_take_change_box_message(&url, message, cx)
+                });
+            })
+        };
         self.native_docs.page_dictation = crate::app::page_dictation::PageDictation::attach(
             &surface,
             shown,
             page_url,
             page_machine_id,
+            change_sent,
+            ask_changes,
             cx,
         );
         Ok(surface)
+    }
+
+    /// The open page's "Ask for changes" (app/page_change_box.rs).
+    fn native_docs_take_change_box_message(
+        &mut self,
+        url: &str,
+        message: &serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self
+            .native_docs_active_page()
+            .filter(|page| page.url == url)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(id) = crate::app::window::visual_page_modal::page_id(&page.url) else {
+            return;
+        };
+        let machine_id = page
+            .remote_project
+            .as_ref()
+            .map(|remote| remote.remote_machine_id.clone());
+        let title = message["title"].as_str().map(str::trim).unwrap_or_default();
+        let page = ChangePage {
+            id,
+            url: page.url.clone(),
+            remote: machine_id
+                .as_deref()
+                .and_then(|machine_id| self.gpui_remote_gxserver_request_target(machine_id)),
+            machine_id,
+            title: if title.is_empty() { "Page" } else { title }.to_string(),
+        };
+        crate::app::page_change_box::take_page_message(self, page, message, cx);
+    }
+
+    /// Closes the page at `url`, which the reader just asked to be changed.
+    fn native_docs_close_asked_page(&mut self, url: &str, cx: &mut Context<Self>) {
+        let open = self
+            .native_docs
+            .documents
+            .iter()
+            .find(|document| document.page.as_ref().is_some_and(|page| page.url == url))
+            .map(|document| document.path.to_string());
+        if let Some(path) = open {
+            self.native_docs_close(&path, cx);
+        }
     }
 
     /// Opens the open page in the reader's browser (the header's Open in browser).

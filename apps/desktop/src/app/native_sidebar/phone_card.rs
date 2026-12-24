@@ -2,8 +2,9 @@
 //! a time, in this order.
 //!
 //! 1. **Update Ghostex on your phone**: a phone that connected runs an app too old for current
-//!    over-the-air updates (iPhone or Android before 12.5.0). Get the update opens the App Store
-//!    (iPhone) or the Android download; Dismiss keeps quiet about that version.
+//!    over-the-air updates (`updates_reach_since`), whichever of the user's phones it is. Get the
+//!    update opens the App Store (iPhone) or the Android download; Dismiss keeps quiet about that
+//!    version.
 //! 2. **Follow this on your phone**: an agent needed the user while they were in another app, and
 //!    no phone is paired. Connect a Phone opens the Connect a Phone window; Not now hides it. After
 //!    two answers it never comes back on this computer.
@@ -18,6 +19,11 @@
 //! wording rule. The star card (github_star.rs) shares the spot: the update and away cards come
 //! before it, the slim entry after it, so only one card shows.
 //!
+//! CDXC:RemotePairing 2026-12-24 DECISION:
+//! User (Q2573, "Every phone that can't get fixes"): the update card follows the oldest app that
+//! still gets fixes, and an old phone is not hidden by a newer one. Supersedes the fixed 12.5.0 of
+//! 2026-12-06, which stayed behind when later releases changed what an update can reach.
+//!
 //! The answers are per computer: one small file in Ghostex's state folder. The web build reads
 //! nothing of this computer and never shows them.
 //! SEE-ALSO: server/src/remote_access/phone_apps.rs (`phoneApps` in `/api/pairedDevices`), apps/desktop/src/app/os_integration/first_run_onboarding.rs (`open_queued_connect_device_after_reply`, which notes an attention while away), packages/gx-core/src/sidebar_menu/navigation.rs (the ☰ Connect a Phone row).
@@ -31,11 +37,22 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-/// Phone apps before this version run an over-the-air runtime main no longer publishes to.
-const CURRENT_RUNTIME_SINCE: (u64, u64, u64) = (12, 5, 0);
+/// The first iPhone and Android app that current over-the-air updates reach: the release whose apps
+/// have the runtime main publishes to. The release after one with a new phone runtime moves it (the
+/// release skill, "Move the phone update card").
+const IPHONE_UPDATES_SINCE: (u64, u64, u64) = (14, 1, 0);
+const ANDROID_UPDATES_SINCE: (u64, u64, u64) = (14, 1, 0);
+
+fn updates_reach_since(os: &str) -> (u64, u64, u64) {
+    if os == "ios" {
+        IPHONE_UPDATES_SINCE
+    } else {
+        ANDROID_UPDATES_SINCE
+    }
+}
 /// How many times the "Follow this on your phone" card may be answered on one computer.
 const AWAY_CARD_LIMIT: u32 = 2;
 /// How long the card trusts its last `/api/pairedDevices` answer.
@@ -48,7 +65,9 @@ struct PhoneCardAnswers {
     connect_hidden: bool,
     /// How many times the away card was answered (Connect a Phone or Not now).
     away_shown: u32,
-    /// Per phone OS, the app version whose update card was dismissed.
+    /// Per phone OS, the app versions whose update card was dismissed.
+    update_dismissed_versions: BTreeMap<String, BTreeSet<String>>,
+    /// What Ghostex up to 14.1.0 saved: only the last version dismissed per phone OS.
     update_dismissed: BTreeMap<String, String>,
 }
 
@@ -170,8 +189,12 @@ fn pick_card(paired: &Value, answers: &PhoneCardAnswers, away_pending: bool) -> 
         .find_map(|app| {
             let os = app["os"].as_str()?;
             let version = app["appVersion"].as_str()?;
-            let old = parse_version(version)? < CURRENT_RUNTIME_SINCE;
-            let dismissed = answers.update_dismissed.get(os).map(String::as_str) == Some(version);
+            let old = parse_version(version)? < updates_reach_since(os);
+            let dismissed = answers.update_dismissed.get(os).map(String::as_str) == Some(version)
+                || answers
+                    .update_dismissed_versions
+                    .get(os)
+                    .is_some_and(|versions| versions.contains(version));
             (old && !dismissed).then(|| PhoneCard::Update {
                 os: os.to_string(),
                 version: version.to_string(),
@@ -348,13 +371,18 @@ impl GhostexGpuiApp {
             .text_size(px(12.0 * scale))
             .child(
                 h_flex()
+                    .items_start()
                     .gap(px(7.0 * scale))
-                    .child(titlebar_svg_icon(icon, 13.0 * scale, appearance.foreground))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .pt(px(3.0 * scale))
+                            .child(titlebar_svg_icon(icon, 13.0 * scale, appearance.foreground)),
+                    )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
                             .text_size(px(12.5 * scale))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(appearance.foreground)
@@ -468,7 +496,11 @@ impl GhostexGpuiApp {
 fn dismiss_update(os: &str, version: &str) {
     let (os, version) = (os.to_string(), version.to_string());
     change_answers(move |answers| {
-        answers.update_dismissed.insert(os, version);
+        answers
+            .update_dismissed_versions
+            .entry(os)
+            .or_default()
+            .insert(version);
     });
 }
 

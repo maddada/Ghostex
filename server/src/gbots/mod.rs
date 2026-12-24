@@ -84,11 +84,12 @@ mod user_start;
 /// User (Q4262 "B", on the skills-vs-CLI page): Ghostex's own skills are retired for CLI help, keeping one tiny `ghostex` skill that points at the CLI. The GBot playbook was the `ghostex-gbots` skill's body; it now lives here, built into the CLI with the verbs it names, so a GBot always reads the playbook of the Ghostex it runs on. Local Claude gets the same playbook in CLAUDE.md (folder.rs).
 pub(crate) const GBOT_PLAYBOOK_MD: &str = include_str!("playbook.md");
 
-pub(crate) use api::{is_api_chat_session, serve_bot_api, BOT_API_ROUTE_PREFIX};
+pub(crate) use api::{is_api_chat, is_api_chat_session, serve_bot_api, BOT_API_ROUTE_PREFIX};
 pub(crate) use apps_access::{project_reads_apps_only, read_only_refusal};
 pub(crate) use assign::{
     report_heading as assignment_report_heading, settle_report as settle_assignment_report,
 };
+pub(crate) use brief::refresh_instruction_files;
 pub(crate) use call::{
     call_chat as gbot_call_chat, call_refusal as gbot_call_refusal, log_call as log_gbot_call,
     CallBot, CallRefusal,
@@ -108,7 +109,7 @@ pub(crate) use folder::write_atomic as write_private_file;
 pub(crate) use markers::keep_gbot_marks;
 pub(crate) use memory::{
     coordinator_remember as gbot_coordinator_remember, observe_activity as observe_gbot_activity,
-    observe_reflection as observe_gbot_reflection,
+    observe_reflection as observe_gbot_reflection, redact as redact_secrets,
 };
 pub(crate) use presentation::{
     insert_gbots_project_presentation, insert_gbots_session_presentation,
@@ -118,15 +119,15 @@ pub(crate) use project::{
     add_create_project_path, gbots_bot_id as gbots_project_bot_id, refuse_bot_project_create,
     BOT_PROJECT_KEY,
 };
-pub(crate) use record::{find_bot, read_bot};
+pub(crate) use record::{find_bot, read_bot, Bot};
 pub(crate) use retire::retire_previous_gbots;
 pub(crate) use routine_runs::{
     routine_folder, routine_gate, routine_run_settled, start_routine_run, RoutineGate,
     SettledRoutineRun,
 };
 pub(crate) use session::{
-    bot_agent_family, bot_agent_rows_from_projects, chat_of, rewrite_queued_gbots_first_lines,
-    CHAT_KEY,
+    apply_approval, bot_agent_family, bot_agent_rows_from_projects, chat_of, check_agent,
+    check_agent_asks, edits_flags, rewrite_queued_gbots_first_lines, role_for_new_agent, CHAT_KEY,
 };
 pub(crate) use skill::install_for_visiting_chat as install_gbots_skill_for_visiting_chat;
 pub(crate) use skill::{is_gbots_skill_openai_yaml, is_unedited_gbots_skill_md};

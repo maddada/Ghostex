@@ -2640,6 +2640,7 @@ name = "ghostex-gpui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ashpd",
  "backtrace",
  "base64 0.23.1",
  "cc",
@@ -2659,7 +2660,9 @@ dependencies = [
  "ghostex-gx-client",
  "ghostex-gx-core",
  "ghostex-gx-protocol",
+ "ghostex-hey-ghostex",
  "ghostex-i18n",
+ "ghostex-islands-core",
  "ghostex-owner-keys",
  "ghostex-pair-route",
  "ghostex-paths",
@@ -2730,6 +2733,7 @@ dependencies = [
  "velopack",
  "wayland-client",
  "wayland-protocols",
+ "wayland-protocols-wlr",
  "web-time",
  "windows 0.62.2",
  "windows-sys 0.61.2",
@@ -2788,6 +2792,8 @@ dependencies = [
  "ghostex-settings-catalog",
  "serde",
  "serde_json",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
@@ -2807,11 +2813,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghostex-hey-ghostex"
+version = "0.1.0"
+
+[[package]]
 name = "ghostex-i18n"
 version = "0.1.0"
 dependencies = [
  "serde_json",
 ]
+
+[[package]]
+name = "ghostex-islands-core"
+version = "0.1.0"
 
 [[package]]
 name = "ghostex-owner-keys"

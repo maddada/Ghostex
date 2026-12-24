@@ -1,7 +1,7 @@
 //! The hotkey catalog's shape and the views of it Settings, Quick Access and the Help files read.
 
 use crate::hotkey_definitions::HOTKEY_DEFINITIONS;
-use crate::hotkey_label::hotkey_label;
+use crate::hotkey_label::hotkey_words;
 use crate::json::{Json, ToJson, J};
 use crate::Platform;
 
@@ -42,13 +42,10 @@ impl HotkeyDefinition {
         }
     }
 
-    /// The macOS default formatted for `platform`'s labels (`defaultKeyLabel`); empty when unassigned.
-    pub fn default_key_label(&self, platform: Platform) -> String {
-        if self.default_key.is_empty() {
-            String::new()
-        } else {
-            hotkey_label(self.default_key, platform)
-        }
+    /// The default on `platform` in words, as Settings > Hotkeys writes it beside its icons
+    /// ("Ctrl Shift I"), for the page's search; empty when unassigned.
+    pub fn default_key_words(&self, platform: Platform) -> String {
+        hotkey_words(self.platform_default_key(platform), platform).replace('+', " ")
     }
 }
 
@@ -86,6 +83,8 @@ pub const VIEW_SCOPED_HOTKEY_IDS: &[&str] = &[
     "catchUpAnswer2",
     "catchUpAnswer3",
     "catchUpAnswer4",
+    "unsendMessage",
+    "sendWaitingNow",
     "replyAddToPrompt",
     "replySend",
     // Active only while a switch-request toast is on screen, so Cmd+Shift+J still focuses the

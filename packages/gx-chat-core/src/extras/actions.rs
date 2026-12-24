@@ -221,6 +221,74 @@ pub fn handle_with_ids(
                 }]
             }
         }
+        // "Ask for changes" sent from the open page (the window, the Inbox's reader, the web app, the
+        // phone): the app that took it says so, and the page is being updated everywhere at once.
+        ActionKind::PageChangePending => {
+            let id = text(action, "pageId").trim().to_ascii_lowercase();
+            if id.is_empty() {
+                return Vec::new();
+            }
+            let title = text(action, "title").trim();
+            let update = crate::state::PendingPageUpdate {
+                id: id.clone(),
+                title: if title.is_empty() { "Live page" } else { title }.to_string(),
+                note: text(action, "note").trim().to_string(),
+                target_title: String::new(),
+                target_state: "sent".to_string(),
+                computer_name: None,
+                requested_at_ms: action
+                    .param("atMs")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_else(|| context.now_millis()),
+                from_page: true,
+                in_flight: true,
+            };
+            state.extras.panels.pending_page_updates.insert(id, update);
+            state.core.request_publish();
+            state.core.request_render();
+            Vec::new()
+        }
+        // gxserver has it, and says itself that the page is being updated.
+        ActionKind::PageChangeSettled => {
+            let id = text(action, "pageId").trim().to_ascii_lowercase();
+            let known = state
+                .session
+                .resource_index
+                .view()
+                .page_by_id_ignore_ascii_case(&id)
+                .is_some();
+            let updates = &mut state.extras.panels.pending_page_updates;
+            match updates.get_mut(&id).filter(|update| update.from_page) {
+                Some(update) if known => update.in_flight = false,
+                Some(_) => {
+                    updates.remove(&id);
+                }
+                None => {}
+            }
+            state.core.request_publish();
+            Vec::new()
+        }
+        // It could not be sent (or its row was dismissed): the page waits on the user again.
+        ActionKind::PageChangeFailed => {
+            let id = text(action, "pageId").trim().to_ascii_lowercase();
+            let updates = &mut state.extras.panels.pending_page_updates;
+            if updates.get(&id).is_some_and(|update| update.from_page) {
+                updates.remove(&id);
+            }
+            state.core.request_publish();
+            state.core.request_render();
+            let error = text(action, "error").trim();
+            if error.is_empty() {
+                return Vec::new();
+            }
+            vec![Effect::Toast {
+                level: "error".to_string(),
+                message: crate::session::error_card::failure_toast_message(
+                    "Change request not sent",
+                    error,
+                ),
+            }]
+        }
         ActionKind::WithdrawPage => {
             let id = text(action, "id")
                 .trim()
@@ -350,6 +418,8 @@ pub fn handle_with_ids(
                     target_state: "sent".to_string(),
                     computer_name: None,
                     requested_at_ms: now,
+                    from_page: false,
+                    in_flight: false,
                 },
             );
             state.extras.panels.board_change_requests.insert(
@@ -451,6 +521,9 @@ pub fn handle_with_ids(
         ActionKind::InboxStatuses => {
             crate::extras::inbox_statuses::handle(state, &action.params, &mut next_request_id)
         }
+        ActionKind::InboxReview => {
+            crate::extras::inbox_review::handle(state, &action.params, next_request_id())
+        }
         // The Inbox's Pings header: fold it, Snooze all, Mark all read (inbox_pings.rs).
         ActionKind::InboxPings => {
             crate::extras::inbox_pings::handle(state, context, &action.params, &mut next_request_id)
@@ -499,16 +572,16 @@ pub fn handle_with_ids(
             state.core.request_publish();
             Vec::new()
         }
-        // Seen on a page, Not needed on a to-do, and Clear Inbox for all of them at once: each
+        // Seen on a page, Dismiss on a to-do, and Clear Inbox for all of them at once: each
         // leaves the Inbox as its own Dismiss would (the agent hears of it with its next message).
         // Only the bulk presses (Clear Inbox, the Statuses' Mark all read: `undo: true`) are kept
-        // for an Undo toast (`MarkAllReadUndo`, work_cards/dock.rs `undoToast`); one row's Seen or Not
-        // needed shows none and comes back from Recent's Mark as unread (`MarkInboxUnread`).
+        // for an Undo toast (`MarkAllReadUndo`, work_cards/dock.rs `undoToast`); one row's Seen or
+        // Dismiss shows none and comes back from Recent's Mark as unread (`MarkInboxUnread`).
         //
         // CDXC:Coordinators 2026-12-08 DECISION:
         // User, of the "Marked 1 status seen · Undo" toast: "no need for this one. i want to be
         // able to mark as unread from "recent" for everything there to bring them back to their
-        // original area tho". A single row's Seen or Not needed shows no toast. Supersedes the
+        // original area tho". A single row's Seen or Dismiss shows no toast. Supersedes the
         // 2026-11-25 Q4918 toast on every press; Q4931's Undo on Clear Inbox stays.
         ActionKind::MarkAllInboxRead => {
             let list = |key: &str| -> Vec<String> {
@@ -537,7 +610,13 @@ pub fn handle_with_ids(
                 return Vec::new();
             }
             let refs: Vec<&str> = page_ids.iter().map(String::as_str).collect();
-            let (mut effects, pages) = crate::questions::later::mark_seen(state, &refs);
+            // Review's Approve and Approve all (extras/inbox_review.rs).
+            let approve = flag(action, "approve");
+            let (mut effects, pages) = if approve {
+                crate::questions::later::mark_approved(state, &refs)
+            } else {
+                crate::questions::later::mark_seen(state, &refs)
+            };
             let mut cleared_tags = Vec::new();
             for tag in &todo_tags {
                 let mut params = serde_json::Map::new();
@@ -554,12 +633,13 @@ pub fn handle_with_ids(
             }
             let mut seen_statuses = Vec::new();
             for id in &status_ids {
-                if let Some(effect) = crate::extras::inbox_statuses::mark_note_seen(
-                    state,
-                    id,
-                    true,
-                    next_request_id(),
-                ) {
+                let request_id = next_request_id();
+                let sent = if approve {
+                    crate::extras::inbox_statuses::mark_note_approved(state, id, request_id)
+                } else {
+                    crate::extras::inbox_statuses::mark_note_seen(state, id, true, request_id)
+                };
+                if let Some(effect) = sent {
                     effects.push(effect);
                     seen_statuses.push(id.clone());
                 }
@@ -570,6 +650,23 @@ pub fn handle_with_ids(
                 crate::extras::inbox_pings::mark_keys_read(state, ping_keys, next_request_id())
             };
             effects.extend(ping_effects);
+            let approved: Vec<String> = pages
+                .iter()
+                .map(|(id, _)| id.clone())
+                .chain(seen_statuses.iter().cloned())
+                .collect();
+            let approval = if approve && !approved.is_empty() {
+                let (effect, approval) = crate::extras::inbox_review::approve(
+                    state,
+                    context,
+                    &approved,
+                    next_request_id(),
+                );
+                effects.push(effect);
+                approval
+            } else {
+                String::new()
+            };
             if (pages.is_empty()
                 && cleared_tags.is_empty()
                 && seen_statuses.is_empty()
@@ -578,17 +675,22 @@ pub fn handle_with_ids(
             {
                 return effects;
             }
-            let label = undo_label(
-                pages.len() + seen_statuses.len(),
-                cleared_tags.len(),
-                read_pings.len(),
-            );
+            let label = if approve {
+                approved_label(approved.len())
+            } else {
+                undo_label(
+                    pages.len() + seen_statuses.len(),
+                    cleared_tags.len(),
+                    read_pings.len(),
+                )
+            };
             state.extras.panels.last_mark_all_read = Some(crate::state::MarkAllReadUndo {
                 id: next_request_id(),
                 pages,
                 todo_tags: cleared_tags,
                 status_ids: seen_statuses,
                 ping_keys: read_pings,
+                approval,
                 label,
                 expires_at_ms: context.now_millis() + UNDO_TOAST_MS,
             });
@@ -643,6 +745,11 @@ pub fn handle_with_ids(
                 return Vec::new();
             };
             let mut effects = Vec::new();
+            effects.extend(crate::extras::inbox_review::undo_approve(
+                state,
+                &undo.approval,
+                next_request_id(),
+            ));
             effects.extend(crate::extras::inbox_pings::mark_keys_unread(
                 state,
                 &undo.ping_keys,
@@ -752,6 +859,22 @@ pub fn handle_with_ids(
         {
             crate::extras::chat_extensions::card_action(state, action, context)
         }
+        ActionKind::ComposerCard
+            if action
+                .param("card")
+                .and_then(Value::as_str)
+                .is_some_and(crate::extras::chat_move::is_card) =>
+        {
+            crate::extras::chat_move::card_action(state, text(action, "card"), text(action, "do"))
+        }
+        ActionKind::ComposerCard
+            if action
+                .param("card")
+                .and_then(Value::as_str)
+                .is_some_and(crate::menus::chat_switch::is_card) =>
+        {
+            crate::menus::chat_switch::card_action(state, text(action, "card"), text(action, "do"))
+        }
         ActionKind::ComposerCard => {
             crate::extras::composer_cards::act(state, action, next_request_id())
                 .into_iter()
@@ -779,7 +902,7 @@ pub fn handle_with_ids(
         }
 
         ActionKind::TerminalTailHover => {
-            if state.session.non_cli_mode {
+            if state.session.is_native() {
                 return Vec::new();
             }
             let request_id = next_request_id();
@@ -971,7 +1094,7 @@ fn label(action: &UserAction, name: &str) -> Option<String> {
     (!crate::extras::agent_tasks::js_trim(value).is_empty()).then(|| value.to_string())
 }
 
-/// How long a Seen, Not needed or Clear Inbox press can be undone: the renderers show its toast
+/// How long a Seen, Dismiss or Clear Inbox press can be undone: the renderers show its toast
 /// for the time that is left (work_cards/dock.rs `undoToast`).
 pub(crate) const UNDO_TOAST_MS: i64 = 8_000;
 /// How long a user-initiated "Withdraw page" can be undone before the agent is told.
@@ -979,8 +1102,21 @@ pub(crate) const WITHDRAW_UNDO_TOAST_MS: i64 = 10_000;
 
 /// What the Undo toast says for a press that cleared `pages` statuses (pages that ask nothing and
 /// to-do style statuses), `todos` to-dos and marked `pings` pings read: "Marked 1 status seen",
-/// "Marked 3 pings read", "Marked 2 statuses seen and 1 to-do not needed".
+/// "Marked 3 pings read", "Marked 2 statuses seen and 1 to-do dismissed".
+/// "Approved 3", or plain "Approved" for one.
+pub(crate) fn approved_label(count: usize) -> String {
+    if count == 1 {
+        "Approved".to_string()
+    } else {
+        format!("Approved {count}")
+    }
+}
+
 fn undo_label(pages: usize, todos: usize, pings: usize) -> String {
+    // Finished's Mark seen, the usual press: "Marked 5 seen".
+    if todos == 0 && pings == 0 && pages > 0 {
+        return format!("Marked {pages} seen");
+    }
     let count = |n: usize, one: &str, many: &str| {
         if n == 1 {
             format!("1 {one}")
@@ -989,7 +1125,7 @@ fn undo_label(pages: usize, todos: usize, pings: usize) -> String {
         }
     };
     let pages = (pages > 0).then(|| format!("{} seen", count(pages, "status", "statuses")));
-    let todos = (todos > 0).then(|| format!("{} not needed", count(todos, "to-do", "to-dos")));
+    let todos = (todos > 0).then(|| format!("{} dismissed", count(todos, "to-do", "to-dos")));
     let pings = (pings > 0).then(|| format!("{} read", count(pings, "ping", "pings")));
     let parts: Vec<String> = [pings, pages, todos].into_iter().flatten().collect();
     match parts.as_slice() {

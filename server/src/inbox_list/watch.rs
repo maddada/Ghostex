@@ -12,7 +12,8 @@ use crate::server::AppState;
 
 /// How soon after a change the sessions are looked over again, at least.
 const SOONEST: Duration = Duration::from_secs(2);
-/// A look costs at most this share of the time (one part in it).
+/// A look costs at most this share of the time (one part in it), until it is so slow that the list
+/// would go stale ([`pause_after`]).
 const SHARE: u32 = 25;
 /// How long a change nothing announced stays unseen (a board, a page seen elsewhere).
 const LATEST: Duration = Duration::from_secs(12);
@@ -95,11 +96,33 @@ async fn watch(state: AppState) {
         let started = Instant::now();
         let _ = look(&state).await;
         looked = Instant::now();
-        pause = SOONEST.max(started.elapsed() * SHARE);
+        pause = pause_after(started.elapsed());
     }
+}
+
+/// CDXC:Inbox 2026-12-24 WHY: the share alone had no upper end. Right after a start the first look
+/// reads every chat again while everything else starts too, and a look of twelve seconds left the
+/// list as it was for five minutes, whatever changed. A slow look now waits `LATEST` at most.
+fn pause_after(look: Duration) -> Duration {
+    (look * SHARE).clamp(SOONEST, LATEST)
 }
 
 fn idle(state: &AppState) -> bool {
     let read = WANTED.lock().ok().and_then(|wanted| *wanted);
     state.event_hub.viewer_count() == 0 && read.is_none_or(|at| at.elapsed() > IDLE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_look_never_leaves_the_list_stale() {
+        assert_eq!(pause_after(Duration::from_millis(10)), SOONEST);
+        assert_eq!(
+            pause_after(Duration::from_millis(200)),
+            Duration::from_secs(5)
+        );
+        assert_eq!(pause_after(Duration::from_secs(12)), LATEST);
+    }
 }

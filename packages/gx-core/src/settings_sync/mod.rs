@@ -36,6 +36,7 @@ pub use settings_keys::{
     category_setting_keys, category_setting_values, describe_setting_key, setting_of_sync_key,
     setting_sync_key, APPEARANCE_LEFT_OUT, SIDEBAR_ORGANIZATION_KEYS,
 };
+pub(crate) use spaces::order_edits;
 pub use spaces::{
     apply_spaces_entries, checkouts_kept_out, derive_spaces_edits, describe_spaces_key,
     entry_taking_out, group_deleted_edit, merge_spaces_by_name, places_kept_over_null,

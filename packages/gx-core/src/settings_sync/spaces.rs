@@ -365,7 +365,7 @@ fn project_places(local: LocalSpaces<'_>) -> BTreeMap<String, Value> {
 
 /// New positions for the ids of a list whose stored positions don't follow its order (or that
 /// have none yet), leaving every id that is already in order alone.
-fn order_edits(ids: &[String], pos: impl Fn(&str) -> Option<f64>) -> Vec<(String, f64)> {
+pub(crate) fn order_edits(ids: &[String], pos: impl Fn(&str) -> Option<f64>) -> Vec<(String, f64)> {
     let mut edits = Vec::new();
     let mut previous = f64::NEG_INFINITY;
     for (index, id) in ids.iter().enumerate() {

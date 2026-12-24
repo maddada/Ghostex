@@ -127,6 +127,7 @@ fn watch_idle(state: &mut ChatState, now_ms: f64) {
 pub fn settle(state: &mut ChatState, now_ms: f64) {
     watch_idle(state, now_ms);
     crate::extras::branch_picker::settle(state);
+    crate::menus::chat_switch::settle(state);
     let cards = &mut state.extras.panels.composer_cards;
     let pending = cards.calls.values().any(|card| card == BRANCH_CHANGED_CARD);
     if !pending
@@ -313,6 +314,8 @@ pub fn project(state: &ChatState, context: &ChatContext) -> Value {
         .into_iter()
         .flatten()
         .chain(account_cards)
+        .chain(crate::menus::chat_switch::cards(state))
+        .chain(crate::extras::chat_move::cards(state))
         .chain(
             [
                 crate::extras::branch_picker::card(state),

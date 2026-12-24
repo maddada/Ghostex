@@ -1,4 +1,4 @@
-//! Undo on Catch up's answers: an answer, Allow, Reply, Snooze or Not needed given in the run waits
+//! Undo on Catch up's answers: an answer, Allow, Reply, Snooze or Dismiss given in the run waits
 //! [`UNDO_MS`] before it goes out, and Undo drops it.
 //!
 //! CDXC:Coordinators 2026-12-23 DECISION:
@@ -223,6 +223,7 @@ pub(super) fn hold(
         took: Took::Held,
         ids: vec![item.to_string()],
         label: format!("{} \u{b7} {title}", said(action, how)),
+        approval: String::new(),
     });
     run.held = Some(Held {
         item: item.to_string(),

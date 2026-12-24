@@ -1,6 +1,28 @@
 use crate::json::opt;
 use crate::rows::{row, section, Page, Section};
 
+/// The pages Settings > Devices lists, in order: the section each one shows (and is searched by),
+/// and its name. The section's id is also the page's id in the desktop, except Overview's, which
+/// keeps the old page's id `remote`.
+/// SEE-ALSO: apps/desktop/src/app/window/settings_modal/model.rs (`SettingsTabId::devices_section`).
+pub const DEVICES_PAGES: [(&str, &str); 7] = [
+    ("yourComputers", "Overview"),
+    ("easyConnect", "Pairing & access"),
+    ("remoteMachines", "Saved computers"),
+    ("currentMachine", "This computer"),
+    ("tailscale", "Tailscale"),
+    ("remoteScreen", "Remote screen"),
+    ("remoteAdvanced", "Advanced"),
+];
+
+/// The name of the Devices page that shows `section`.
+pub fn devices_page_title(section: &str) -> Option<&'static str> {
+    DEVICES_PAGES
+        .iter()
+        .find(|(id, _)| *id == section)
+        .map(|(_, title)| *title)
+}
+
 pub(crate) fn page() -> Page {
     Page {
         id: "remote",
@@ -38,6 +60,7 @@ pub(crate) fn current_machine() -> Section {
             row("computerName", "Name", "The computer's name, set by the system; Ghostex, your phone and other computers show it, and it titles this row."),
             row("computerShortName", "Short name", "The name this computer's Ghostex AI and Autopilot rows show; kept on the computer, so your phone and other computers show it too. Empty, it is the computer's name without \"(2)\" or the owner's name."),
             row("computerIcon", "Icon", "The computer's icon beside its name in the sidebar and the chat; kept on the computer, so your phone and other computers show it too."),
+            row("computerLetters", "Letters", "Up to two characters on a computer's icon, everywhere the icon shows, such as 14 and 16 for two Macs; kept on the computer, so your phone and other computers show them too. Empty, there are none."),
             row("sshAccess", "SSH access", "Lets your phone and other computers sign in to this machine; Easy Connect and Tailscale need it. Ghostex can turn it on with one admin prompt."),
         ],
     )
@@ -87,7 +110,7 @@ pub(crate) fn remote_machines() -> Section {
 }
 
 /// CDXC:RemoteScreen 2026-12-06 DECISION: the Remote screen settings are a section of Settings >
-/// Devices (Q664), off by default; its other rows show only while Remote screen is on.
+/// Devices (Q664), off by default; its other rows show only while Remote screen is on, but the two scrolling rows are about viewing another computer and always show.
 pub(crate) fn remote_screen() -> Section {
     section(
         "remoteScreen",
@@ -113,6 +136,8 @@ pub(crate) fn remote_screen() -> Section {
             ]),
             row("remoteScreenLockOnEnd", "Lock this computer when sharing ends", "Locks the screen when the last viewer leaves."),
             row("remoteScreenApprovedDevices", "Always allowed devices", "The devices you answered Always allow. Remove one and it asks again next time."),
+            row("remoteScreenReverseMouseScroll", "Reverse mouse scrolling", "Flips the mouse wheel while you view another computer's screen from this one."),
+            row("remoteScreenReverseTrackpadScroll", "Reverse trackpad scrolling", "Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad."),
         ],
     )
 }
@@ -131,7 +156,7 @@ pub(crate) fn remote_advanced() -> Section {
             row(
                 "allowedClientKeys",
                 "Allowed client keys",
-                "Client keys allowed to connect; empty allows any device that scanned the code.",
+                "Client keys allowed to connect. A device you pair is added by itself; empty lets no device in.",
             ),
             row(
                 "pairingAddress",

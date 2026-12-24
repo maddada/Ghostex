@@ -217,6 +217,7 @@ impl GhostexGpuiApp {
         self.native_chat_views
             .values()
             .chain(self.side_panel_chat_views())
+            .chain(self.island_chat_views())
             .map(|view| &view.read(cx).config)
             .find(|config| PageOwnerChat::of_chat(config).as_ref() == Some(owner))
             .map(|config| config.shell_session_id)
@@ -228,6 +229,7 @@ impl GhostexGpuiApp {
             .native_chat_views
             .values()
             .chain(self.side_panel_chat_views())
+            .chain(self.island_chat_views())
         {
             view.update(cx, |_, cx| cx.notify());
         }

@@ -194,11 +194,10 @@ impl GhostexGpuiApp {
         let tooltip: SharedString = if copied {
             "Copied!".into()
         } else if dirty {
-            if cfg!(target_os = "macos") {
-                "Unsaved changes. Press ⌘S to save. Click to copy the full path"
-            } else {
-                "Unsaved changes. Press Ctrl+S to save. Click to copy the full path"
-            }
+            format!(
+                "Unsaved changes. Press {} to save. Click to copy the full path",
+                crate::hotkey_label::terminal_overlay_hotkey_chord_label("cmd+s")
+            )
             .into()
         } else if published_page {
             "Copy page address".into()

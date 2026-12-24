@@ -203,6 +203,33 @@ int32_t GhostexGpuiCaptureFrontmostPid(void) {
   return app ? app.processIdentifier : 0;
 }
 
+/// The app the user is in and its front window's title, as "App — Title". macOS gives titles only
+/// to an app that may record the screen; without that it is the app's name alone.
+bool GhostexGpuiFrontWindowDescription(char *text, size_t capacity) {
+  @autoreleasepool {
+    NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
+    if (!app || !text || capacity == 0) {
+      return false;
+    }
+    NSString *description = app.localizedName ?: @"";
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+        kCGNullWindowID));
+    for (NSDictionary *info in windows) {
+      NSNumber *owner = info[(__bridge NSString *)kCGWindowOwnerPID];
+      NSNumber *layer = info[(__bridge NSString *)kCGWindowLayer];
+      NSString *title = info[(__bridge NSString *)kCGWindowName];
+      if (owner.intValue == app.processIdentifier && layer.integerValue == 0 &&
+          title.length > 0) {
+        description = [NSString stringWithFormat:@"%@ \u2014 %@", description, title];
+        break;
+      }
+    }
+    strlcpy(text, description.UTF8String ?: "", capacity);
+    return true;
+  }
+}
+
 bool GhostexGpuiCaptureScreenAccess(bool request) {
   if (@available(macOS 10.15, *)) {
     if (CGPreflightScreenCaptureAccess()) {
@@ -455,6 +482,19 @@ bool GhostexGpuiScreensHaveSeparateSpaces(void) {
 /// Whether the primary mouse button is held down anywhere, so a window drag is still going.
 bool GhostexGpuiPrimaryMouseButtonDown(void) {
   return (NSEvent.pressedMouseButtons & 1) != 0;
+}
+
+/// Where the pointer is, from the top left of the main display, and whether its primary button is
+/// held. Asks Quartz and not AppKit, so any thread may call it.
+bool GhostexGpuiPenPointer(double *x, double *y, bool *pressed) {
+  CGEventRef event = CGEventCreate(NULL);
+  if (event == NULL) return false;
+  CGPoint location = CGEventGetLocation(event);
+  CFRelease(event);
+  *x = location.x;
+  *y = location.y;
+  *pressed = CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft);
+  return true;
 }
 
 /// Marks a window Ghostex put aside (`GhostexGpuiDetachChildWindow`), so the end of a drag that

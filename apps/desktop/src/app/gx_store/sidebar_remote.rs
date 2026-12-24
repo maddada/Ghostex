@@ -1,9 +1,9 @@
 //! A remote row's session actions, performed by the store instead of by the old runtime.
 //!
 //! A remote row's sleep, wake, close, fork, pin, park, tag, favorite, snooze, unsnooze and Full
-//! Reload are calls down that machine's tunnel, and nothing else happens: the old runtime patched
-//! nothing, moved no focus and hid no row for them, and the machine's own presentation stream is
-//! what redraws the row. The decision (which calls, in which order, which of them are waited for,
+//! Reload are calls down that machine's tunnel. A pin, park, star, tag, snooze or wake shows on the
+//! press, and a failed call takes it back (`sidebar_actions/press.rs`); the machine's own
+//! presentation stream redraws the row for the rest. The decision (which calls, in which order, which of them are waited for,
 //! and what a failed one shows) is gx-core's (`sidebar_actions/remote.rs`). This file only runs the
 //! legs, one at a time, through the SAME function the old runtime's bridge message reaches
 //! (`remote_conn/sidebar_rpc.rs`), so the allowlist, the shaping, the tunnel's token and the
@@ -24,9 +24,10 @@
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::{
-    Event, Intent, RemoteActionKind, RemoteCallMode, RemoteSessionPlan, RemoteStep,
-    close_keeps_claude_cloud_row, is_pending_session_id, owns_remote_session_message,
-    plan_remote_session_action, session_is_restorable_on_close, terminal_lifecycle_fallback_focus,
+    Event, Intent, RemoteActionKind, RemoteCallMode, RemoteSessionPlan, RemoteStep, RowWork,
+    close_keeps_claude_cloud_row, forked_session, is_pending_session_id,
+    owns_remote_session_message, plan_remote_session_action, session_is_restorable_on_close,
+    terminal_lifecycle_fallback_focus,
 };
 use serde_json::{Value, json};
 
@@ -182,7 +183,7 @@ impl GhostexGpuiApp {
                 self.gx_store_publish_workspace_focus(cx);
             }
             if let Some(replacement) = replacement {
-                self.gx_store_open_remote_tab(&replacement, cx);
+                self.gx_store_focus_remote_replacement(&replacement, cx);
             }
             hidden
         } else {
@@ -201,6 +202,15 @@ impl GhostexGpuiApp {
             RemoteActionKind::Unsnooze => counters.unsnoozes += 1,
             RemoteActionKind::Reload => counters.reloads += 1,
         }
+        let press = self.gx_store_show_session_press(message, cx);
+        let sleeping = plan.kind == RemoteActionKind::Sleep;
+        if sleeping {
+            self.gx_store_say_row_work(&plan.session, Some(RowWork::GoingToSleep), cx);
+        }
+        let mut copy = match plan.kind {
+            RemoteActionKind::Fork => self.gx_store_show_copy_being_made(&plan.session, cx),
+            _ => None,
+        };
         Some(cx.spawn(async move |this, cx| {
             let started = Instant::now();
             let mut index = 0;
@@ -240,7 +250,20 @@ impl GhostexGpuiApp {
                     any_leg_failed = true;
                 }
                 if this
-                    .update(cx, |this, _| {
+                    .update(cx, |this, cx| {
+                        // The press showed what the first call does; a sleep after it has its own rules.
+                        if let (0, false, Some(press)) = (index, ok, &press) {
+                            this.gx_store_take_back_session_press(press, cx);
+                        }
+                        if sleeping {
+                            this.gx_store_say_row_work(&plan.session, None, cx);
+                        }
+                        if let Some(copy) = copy.take() {
+                            let answer = result.as_ref().ok();
+                            let made =
+                                answer.and_then(|answer| forked_session(&plan.session, answer));
+                            this.gx_store_chat_was_made(Some(copy), made.as_ref(), cx);
+                        }
                         let counters = &mut this.gx_store.sidebar_remote.counters;
                         match ok {
                             true => counters.legs_ok += 1,

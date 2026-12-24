@@ -281,12 +281,15 @@ fn log_file_link_not_opened(
 /// other file (it opens as it is), or `{error}` when the page could not be made.
 fn open_page_file(state: &AppState, file: &str) -> Value {
     match crate::visual_pages::page_for_file(&state.paths.root_dir, std::path::Path::new(file)) {
-        Ok(Some(page)) => json!({
-            "id": page.id,
-            "path": format!("{}{}", crate::visual_pages::VISUAL_PAGE_ROUTE_PREFIX, page.id),
-            "title": page.title,
-            "answerable": page.answerable,
-        }),
+        Ok(Some(page)) => {
+            crate::visual_pages::number_stored_page(state, &page.id);
+            json!({
+                "id": page.id,
+                "path": format!("{}{}", crate::visual_pages::VISUAL_PAGE_ROUTE_PREFIX, page.id),
+                "title": page.title,
+                "answerable": page.answerable,
+            })
+        }
         Ok(None) => Value::Null,
         Err(error) => json!({ "error": error }),
     }

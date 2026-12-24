@@ -16,6 +16,8 @@ use gpui_component::tooltip::ManagedTooltipPlacement;
 use gpui_component::v_flex;
 
 use crate::GhostexGpuiApp;
+use crate::app::browser_page_crash::crash_card;
+use crate::app::browser_tab_sound::tab_sound;
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
@@ -295,6 +297,10 @@ impl GhostexGpuiApp {
                     page(tab_id).is_some(),
                     selected == Some(tab_id),
                 )
+                .children(
+                    tab_sound(tab, page(tab_id).is_some())
+                        .map(|sound| self.render_project_tab_speaker(project, tab_id, sound, cx)),
+                )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |app, _, window, cx| {
@@ -354,14 +360,23 @@ impl GhostexGpuiApp {
         );
         // Broadcast mode covers the selected page until its tab is allowed (app/broadcast_cover.rs).
         let covered = selected
-            .filter(|tab_id| crate::app::broadcast_cover::browser_tab_covered_in(model, *tab_id));
+            .and_then(|tab_id| model?.tab(tab_id))
+            .and_then(crate::app::broadcast_cover::browser_tab_cover);
         let surface = selected.filter(|_| covered.is_none()).and_then(page);
+        let crash = selected
+            .and_then(|tab_id| model?.tab(tab_id))
+            .and_then(|tab| tab.runtime_crash);
         let asleep = selected.is_some() && surface.is_none() && covered.is_none();
-        let body = if let Some(tab_id) = covered {
+        let body = if let Some(key) = covered {
             popped_out_body_frame("browser-tab-window-body")
-                .child(self.render_broadcast_cover(
-                    crate::app::broadcast_cover::CoverKey::BrowserTab(tab_id),
-                    cx,
+                .child(self.render_broadcast_cover(key, cx))
+                .into_any_element()
+        } else if let Some((surface, crash)) = surface.clone().zip(crash) {
+            popped_out_body_frame("browser-tab-window-body")
+                .child(crash_card(
+                    "browser-tab-window-crash".to_string(),
+                    crash,
+                    surface,
                 ))
                 .into_any_element()
         } else if asleep && on_screen {

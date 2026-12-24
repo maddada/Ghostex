@@ -66,6 +66,8 @@ pub struct QuestionsState {
     pub draft_write_content_key: Option<String>,
     /// That write was a single-select pick, so landing it moves the card on.
     pub advance_after_write: bool,
+    /// The card's age and the last answer, for a second click meant for neither.
+    pub press_guard: crate::questions::press_guard::PressGuard,
 
     // ---- notices ----------------------------------------------------------
     /// `kind:detectedAt` of the notice currently on screen.

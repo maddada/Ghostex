@@ -1043,6 +1043,10 @@ pub fn settle_change(
     let mut effects = Vec::new();
     let prefix = match pending {
         crate::state::PendingBoardChange::Generic => "Board not changed",
+        crate::state::PendingBoardChange::Approve => "The agent was not told",
+        crate::state::PendingBoardChange::UndoApprove => "Approval not undone",
+        // Only the row's dimming, which holds here anyway.
+        crate::state::PendingBoardChange::ReviewOpened => return Some(Vec::new()),
         crate::state::PendingBoardChange::MarkNoteSeen {
             key,
             id_lower,
@@ -2829,6 +2833,7 @@ pub fn wait_out_answer(
         (key, label, String::new(), reply, true)
     } else {
         let (key, label, text, reply) = panels.board_answer_requests.remove(&request_id)?;
+        panels.board_answer_resent.remove(&request_id);
         (key, label, text, reply, false)
     };
     let params = panels
@@ -2869,6 +2874,7 @@ pub fn resend_waiting_answers(
                 panels
                     .board_answer_requests
                     .insert(request_id, (key, label, text, reply));
+                panels.board_answer_resent.insert(request_id);
                 crate::wire::ChatRpcMethod::CoordinatorBoard
             };
             crate::effect::Effect::SendRpc {
@@ -2904,6 +2910,18 @@ fn answer_send_id(session: &str, key: &str, label: &str, salt: &str) -> String {
     format!("board-answer-{short}-{hash:016x}")
 }
 
+/// Whether gxserver's "already answered" refusal quotes `label`, the answer this chat gave.
+///
+/// CDXC:Coordinators 2026-12-24 WHY: gxserver recorded an answer and its response was lost (gxserver restarting, a phone's link dropping). The app sent the record again by itself, was told "already answered", and stopped there: the card looked answered on every device and the coordinator was never told. The message goes now. If another device gave the same answer it carries the same send id, so gxserver delivers it once.
+/// SEE-ALSO: the refusals in server/src/coordinators/work.rs (`answer`, `reply`) and server/src/session_needs_you/api.rs.
+fn holds_answer(refusal: &str, label: &str) -> bool {
+    // work.rs keeps this much of a Reply.
+    let given: String = label.trim().chars().take(2_000).collect();
+    !given.is_empty()
+        && (refusal.contains(&format!("already answered: {given}."))
+            || refusal.contains(&format!("already answered ({given})")))
+}
+
 /// A Reply that did not go: the card unlocks, and the Reply box opens again with the words and
 /// why (desktop `workReplyFailed`), so nothing typed is lost.
 fn reply_failed(key: &str, label: &str, message: &str) -> crate::effect::Effect {
@@ -2932,6 +2950,14 @@ pub fn settle_answer(
         .panels
         .board_answer_requests
         .remove(&request_id)?;
+    // A repeat refused because the card holds this very answer: the first try was recorded and
+    // only its response was lost.
+    let resent = state.extras.panels.board_answer_resent.remove(&request_id);
+    let recorded = json!({});
+    let answer = match answer {
+        Err(message) if resent && holds_answer(&message, &label) => Ok(&recorded),
+        other => other,
+    };
     Some(match answer {
         // A Dismiss has no message; an answer already routed directly to an open worker thread
         // does not wake the coordinator either (Coordinators v2).

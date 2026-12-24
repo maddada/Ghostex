@@ -16,6 +16,7 @@ pub mod accounts_presentation;
 pub mod actions;
 pub mod busy_switch;
 pub mod catalog;
+pub mod chat_switch;
 pub mod chrome_switch;
 pub mod cloud_box;
 pub mod context;
@@ -46,6 +47,7 @@ pub mod run_location;
 pub mod time;
 
 pub mod settle;
+pub mod switch_press;
 
 pub use crate::menus::actions::handle;
 pub use crate::menus::document::{document, document_with};

@@ -10,7 +10,6 @@
 //!
 //! Like the React tab panel, the page forgets its view state (open rows, the form, CLI answers,
 //! a dragged order) when another page is shown; hook status belongs to the modal and stays.
-mod antigravity_profile;
 mod chips;
 mod claude_context;
 mod cli;
@@ -25,7 +24,7 @@ mod idle_compaction;
 mod inline_input;
 pub(crate) mod logos;
 mod memory;
-pub(super) mod model;
+pub(crate) mod model;
 mod panel;
 mod pi_messages;
 mod remote_hooks;
@@ -144,8 +143,6 @@ pub(crate) struct AgentsTab {
     hooks_menu_trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Inline inputs whose text was saved and has not come back from gxserver yet.
     inline_committed: HashMap<SharedString, String>,
-    /// Antigravity's private profile: its account row (antigravity_profile.rs).
-    antigravity_profile: antigravity_profile::ProfileAccount,
     /// Claude's and Codex's memory on the picked computer (memory.rs).
     memory: memory::MemoryState,
     /// Which Agent Sync agent each row is and whether it sees the Ghostex skill (skills.rs).
@@ -256,7 +253,6 @@ impl AgentsTab {
             more_agents_open: false,
             hooks_menu_open: false,
             hooks_menu_trigger: Rc::new(Cell::new(None)),
-            antigravity_profile: Default::default(),
             memory: Default::default(),
             skills: Default::default(),
             confirming_uninstall_hooks: false,
@@ -561,6 +557,13 @@ impl Render for AgentsTab {
         self.search_opens_idle_compaction
             .extend(memory::search_opens(&search));
         let agent_list_search = search.section("agentList");
+        if agent_list_search.is_searching
+            && agent_list_search
+                .visible_keys
+                .contains(panel::CODEX_SHOW_GHOSTEX_CHATS)
+        {
+            self.search_opens_idle_compaction.push("codex");
+        }
         self.search_opens_session_mode = agent_list_search.is_searching
             && (agent_list_search.visible_keys.contains("agentSessionMode")
                 || agent_list_search

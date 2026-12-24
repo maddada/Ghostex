@@ -6,6 +6,7 @@ mod accounts_hub_setup;
 pub mod acp_agents;
 pub mod actions;
 mod agent_cli;
+mod agent_controls;
 mod agent_guide;
 mod agent_hooks;
 pub mod agent_sync;
@@ -47,6 +48,7 @@ pub mod extension_panel;
 pub mod extensions;
 mod extensions_builtin;
 mod feedback;
+mod flow_limits;
 pub(crate) mod free_computers;
 mod gbots_api_cli;
 mod gbots_cli;
@@ -70,6 +72,7 @@ mod hidden_input;
 mod hookless_activity;
 mod image_peek;
 mod import_chats;
+mod lanes;
 pub mod launchers;
 mod lead;
 mod mcp_stdio;
@@ -279,6 +282,7 @@ const HELP_GATE_EXCLUDED: &[&str] = &[
     "grokbot",
     "cloud",
     "coordinator",
+    "lanes",
     "lead",
     "leads",
     "orchestrator",
@@ -347,6 +351,32 @@ pub(crate) fn only_prints_help(command: &str) -> bool {
     ];
     PRINT_THEIR_OWN.contains(&command)
         || is_known_command(command) && !HELP_GATE_EXCLUDED.contains(&command)
+}
+
+/// The command whose help `-h`/`--help` further along asks for, when that command reads the flag
+/// only right after its name (`server restart --help`).
+///
+/// CDXC:Cli 2026-12-24 DECISION: User: "with --help or -h, nothing may act". `ghostex server restart --help` restarted the live server and `ghostex app-update restart --help` the app, because a group left out of the help gate looked for the flag only in its first word. A group added to `HELP_GATE_EXCLUDED` either looks for it in all its words itself or is listed here.
+fn help_further_along(command: &str, args: &[String]) -> Option<Vec<String>> {
+    let (verb, rest) = args.split_first()?;
+    if verb == "--" || verb.starts_with('-') && command != "notify" {
+        return None;
+    }
+    if !args::asks_for_help(rest) {
+        return None;
+    }
+    let own = match command {
+        "agent-guide" | "app-update" | "board" | "box" | "notify" | "shown-command" | "tailcat" => {
+            None
+        }
+        // gxserver prints these two's own help.
+        "server" if !matches!(verb.as_str(), "agent-skills" | "computer-code") => None,
+        "extensions" if matches!(verb.as_str(), "panel" | "message") => Some(verb.clone()),
+        "extensions" if !matches!(verb.as_str(), "builtin" | "built-in") => None,
+        "visual" if verb == "export" => None,
+        _ => return None,
+    };
+    Some(own.into_iter().chain(["--help".to_string()]).collect())
 }
 
 fn dispatch(argv: &[String]) -> CliResult<i32> {
@@ -422,6 +452,12 @@ fn dispatch(argv: &[String]) -> CliResult<i32> {
         println!("{}", usage::command_usage(command_name));
         return Ok(0);
     }
+    let mut args = args;
+    args::spell_out_help(&mut args);
+    if let Some(help) = help_further_along(command_name, &args) {
+        run_command(command_name, &help)?;
+        return Ok(exit_code());
+    }
     run_command(command_name, &args)
         .map_err(|error| computers::point_to_session_on_another_computer(&args, error))?;
     Ok(exit_code())
@@ -461,6 +497,7 @@ fn is_known_command(name: &str) -> bool {
         "grokbot",
         "cloud",
         "coordinator",
+        "lanes",
         "lead",
         "leads",
         "orchestrator",
@@ -590,6 +627,7 @@ fn is_known_command(name: &str) -> bool {
         "toggle-agent-prompt-favorite",
         "resolve-agent-prompt-launch",
         "read-session-chat",
+        "switch-chat-agent",
         "switch-draft-agent",
         "move-session-to-project",
         "send-session-chat-key",
@@ -639,6 +677,12 @@ fn is_known_command(name: &str) -> bool {
         "projects",
         "tools",
         "computer-code",
+        "changes",
+        "features",
+        "notifications",
+        "open-page",
+        "phones",
+        "spaces",
         "computers",
         "chief",
         "autopilot",
@@ -728,8 +772,15 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
             agentbox_cli::run(args)
         }
         "agents" => agents::run(args),
+        "lanes" => lanes::run(args),
         "lead" | "leads" => lead::run(args),
         "computer-code" => computer_code::run(args),
+        "changes" => agent_controls::changes(args),
+        "features" => agent_controls::features(args),
+        "notifications" => agent_controls::notifications(args),
+        "open-page" => agent_controls::open_page(args),
+        "phones" => agent_controls::phones(args),
+        "spaces" => agent_controls::spaces(args),
         "computers" => computers::run(args),
         "project" => project_status::run(args),
         "projects" => projects::run(args),
@@ -1146,6 +1197,12 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
             fail_on_not_ok,
             args,
         ),
+        "switch-chat-agent" => run_bridge_action(
+            "switchChatAgent",
+            Parser::SessionChatDraftAgent,
+            fail_on_not_ok,
+            args,
+        ),
         "switch-draft-agent" => run_bridge_action(
             "switchDraftAgent",
             Parser::SessionChatDraftAgent,
@@ -1426,7 +1483,38 @@ fn server_command(args: &[String]) -> CliResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_known_command;
+    use super::{help_further_along, is_known_command};
+
+    fn help(line: &str) -> Option<String> {
+        let words: Vec<String> = line.split(' ').map(str::to_string).collect();
+        help_further_along(&words[0], &words[1..]).map(|args| args.join(" "))
+    }
+
+    #[test]
+    fn help_after_a_subcommand_never_reaches_the_subcommand() {
+        for line in [
+            "server restart --help",
+            "server stop-all --json -h",
+            "app-update restart --help",
+            "tailcat disable --help",
+            "extensions uninstall an.extension -h",
+            "board start-work B-1 --help",
+            "box boot -h",
+            "notify --title Done --help",
+        ] {
+            assert_eq!(help(line).as_deref(), Some("--help"), "{line}");
+        }
+        assert_eq!(
+            help("extensions panel set x --help").as_deref(),
+            Some("panel --help")
+        );
+        // These read the flag themselves, and words after `--` are not flags.
+        assert_eq!(help("server agent-skills install --help"), None);
+        assert_eq!(help("extensions builtin on --help"), None);
+        assert_eq!(help("server restart --json"), None);
+        assert_eq!(help("notify Done -- --help"), None);
+        assert_eq!(help("notify -- --help"), None);
+    }
 
     #[test]
     fn the_numeric_alias_is_removed() {

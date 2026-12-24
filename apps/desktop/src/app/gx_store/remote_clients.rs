@@ -157,6 +157,8 @@ pub(crate) struct RemoteClients {
     /// The computers whose icon has been asked for since their client started (this computer's
     /// once a run).
     pub(super) icons_asked: std::collections::BTreeSet<String>,
+    /// When every computer's icon was last asked for (computer_icons.rs).
+    pub(super) icons_read_at: Option<std::time::Instant>,
     /// Machines whose last-seen copy has been asked for in this run, whatever the answer was. A
     /// second ask would open the database again per reconcile for a machine that has no stored
     /// copy, which is most of them, and the answer cannot change: only the machine connecting
@@ -539,7 +541,7 @@ impl GhostexGpuiApp {
             crate::app::gx_chat::session_directory::set_computer_icons(
                 marks
                     .iter()
-                    .map(|(machine, mark)| (machine.clone(), mark.asset))
+                    .map(|(machine, mark)| (machine.clone(), (mark.icon, mark.name.clone())))
                     .collect(),
             );
             self.gx_store.remote.marks = marks;

@@ -5,7 +5,9 @@ use gpui::{
 
 use crate::GhostexGpuiApp;
 use crate::app::consts::GPUI_TITLEBAR_GIT_ACTION_REFRESH_SELECTOR;
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_letter_reader, menu_row_key};
 use crate::app::helpers::*;
+use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters};
 
 const MENU_WIDTH: f32 = 240.0;
 const ROW_HEIGHT: f32 = 30.0;
@@ -54,6 +56,7 @@ impl GhostexGpuiApp {
         &self,
         id: SharedString,
         label: String,
+        letter: Option<MenuLetter>,
         selector: Option<&'static str>,
         disabled: bool,
         cx: &mut Context<Self>,
@@ -69,7 +72,11 @@ impl GhostexGpuiApp {
             .rounded(px(6.0))
             .text_size(px(12.5))
             .text_color(if disabled { text.opacity(0.45) } else { text })
-            .child(label);
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .children(
+                menu_row_key(letter.filter(|_| !disabled), None)
+                    .map(|key| menu_key_cell(key, text, 1.0)),
+            );
         match selector.filter(|_| !disabled) {
             Some(selector) => row
                 .cursor_pointer()
@@ -81,6 +88,38 @@ impl GhostexGpuiApp {
                 }))
                 .into_any_element(),
             None => row.into_any_element(),
+        }
+    }
+
+    /// The letters of the open menu's actions (gx-core menu_letters.rs).
+    fn web_git_menu_letters(&self) -> Vec<Option<MenuLetter>> {
+        let rows = self
+            .titlebar_git_menu_state
+            .iter()
+            .flat_map(|state| &state.rows);
+        let labels: Vec<_> = rows
+            .map(|row| Some(MenuLabel::english(&row.label)))
+            .collect();
+        menu_letters(&labels)
+    }
+
+    /// An action's letter pressed while the menu is open: what a click on its row does.
+    fn web_pick_git_menu_letter(&mut self, letter: char, cx: &mut Context<Self>) {
+        let picked = self
+            .web_git_menu_letters()
+            .iter()
+            .position(|row| row.is_some_and(|row| row.letter == letter));
+        let selector = self
+            .titlebar_git_menu_state
+            .as_ref()
+            .filter(|state| self.web_host.git_menu_open && state.is_repo)
+            .and_then(|state| state.rows.get(picked?))
+            .filter(|row| !row.disabled)
+            .map(|row| row.action.selector());
+        if let Some(selector) = selector {
+            self.web_host.git_menu_open = false;
+            self.gx_store_git_titlebar_action(selector, cx);
+            cx.notify();
         }
     }
 
@@ -117,6 +156,7 @@ impl GhostexGpuiApp {
                             .clone()
                             .unwrap_or_else(|| "(detached HEAD)".to_string()),
                         None,
+                        None,
                         true,
                         cx,
                     ),
@@ -124,6 +164,7 @@ impl GhostexGpuiApp {
                 rows.push(self.web_git_menu_row(
                     "web-git-changes".into(),
                     format!("+{} -{}", state.additions, state.deletions),
+                    None,
                     None,
                     true,
                     cx,
@@ -133,6 +174,7 @@ impl GhostexGpuiApp {
                 rows.push(self.web_git_menu_row(
                     "web-git-commits".into(),
                     format!("{} ahead, {} behind", state.ahead_count, state.behind_count),
+                    None,
                     Some("syncRemote"),
                     sync_disabled,
                     cx,
@@ -146,10 +188,12 @@ impl GhostexGpuiApp {
                         .into_any_element(),
                 );
                 rows.push(Self::web_git_menu_heading("Actions"));
-                for (index, row) in state.rows.iter().enumerate() {
+                let letters = self.web_git_menu_letters();
+                for (index, (row, letter)) in state.rows.iter().zip(letters).enumerate() {
                     rows.push(self.web_git_menu_row(
                         SharedString::from(format!("web-git-action-{index}")),
                         row.label.clone(),
+                        letter,
                         Some(row.action.selector()),
                         row.disabled,
                         cx,
@@ -160,12 +204,14 @@ impl GhostexGpuiApp {
                 "web-git-not-repo".into(),
                 "Not a Git repository".to_string(),
                 None,
+                None,
                 true,
                 cx,
             )),
             _ => rows.push(self.web_git_menu_row(
                 "web-git-loading".into(),
                 "Loading Git state...".to_string(),
+                None,
                 None,
                 true,
                 cx,
@@ -200,6 +246,14 @@ impl GhostexGpuiApp {
                         if !on_trigger {
                             app.web_host.git_menu_open = false;
                             cx.notify();
+                        }
+                    }))
+                    .child(menu_letter_reader("web-git-menu-letters", {
+                        let app = cx.weak_entity();
+                        move |letter, _, cx| {
+                            let _ = app.update(cx, |app, cx| {
+                                app.web_pick_git_menu_letter(letter, cx);
+                            });
                         }
                     }))
                     .children(rows),

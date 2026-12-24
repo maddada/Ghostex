@@ -62,7 +62,7 @@ pub(super) fn session_of(project: &InboxProject, row: &Value) -> SessionKey {
 }
 
 impl InboxPage {
-    pub(super) fn new(app: WeakEntity<GhostexGpuiApp>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(app: WeakEntity<GhostexGpuiApp>, cx: &mut Context<Self>) -> Self {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(AGES).await;
@@ -110,7 +110,10 @@ impl InboxPage {
             )
         });
         match icon.as_deref().and_then(sidebar_image) {
-            Some(image) => img(image).size(px(16.0)).flex_shrink_0().into_any_element(),
+            Some(image) => img(image)
+                .size(super::parts::at(16.0))
+                .flex_shrink_0()
+                .into_any_element(),
             None => letter_tile(&project.name, p).into_any_element(),
         }
     }
@@ -124,6 +127,7 @@ impl InboxPage {
                 project
                     .pings
                     .iter()
+                    .chain(&project.review)
                     .chain(project.finished.iter().filter(move |_| finished))
                     .map(move |row| {
                         format!(

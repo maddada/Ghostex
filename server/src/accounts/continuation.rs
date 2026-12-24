@@ -12,6 +12,22 @@ pub(crate) enum SwitchSource {
     Automatic,
     /// `ghostex agents switch-account --force`: chosen by hand, interrupts a running turn and continues it with "." like an automatic switch (accounts/cli.rs).
     Forced,
+    /// The limit card's "Use Personal once" in a Space (space_pool.rs): chosen by hand for now. A chat the limit stopped goes on at once; one that wasn't running has nothing to go on with.
+    Once {
+        goes_on: bool,
+    },
+    /// Ghostex's own pick for the message being sent, which is the continuation (disabled.rs).
+    WithMessage,
+}
+
+impl SwitchSource {
+    /// Whether the switch sends nothing by itself.
+    pub(super) fn stays_quiet(self) -> bool {
+        matches!(
+            self,
+            Self::Manual | Self::WithMessage | Self::Once { goes_on: false }
+        )
+    }
 }
 
 /// Refused before anything reached the agent: Ghostex's own message has to wait, or is not wanted
@@ -113,6 +129,7 @@ pub(crate) fn not_ready_error() -> DomainStateError {
 /// The one exception is `ghostex agents switch-account --force` (user, 2026-10-14: "also add --force but force needs to send \".\" after the switch"), which continues like an automatic switch.
 /// Automatic switches send one literal "." once the agent input is ready. Drafts keep their input unsent, and configured same-account error recovery keeps its own continuation flow.
 /// Stop or a manual send cancels the claim.
+/// Since 2026-12-24 a line under that "." tells the agent that Ghostex sent it, which is how the chat knows not to show it (session_chat_queue_runtime/ghostex_mark.rs); a "." alone can't be told from the user's.
 ///
 /// CDXC:AgentProviders 2026-12-23 DECISION:
 /// User (Q2379 `once-more`): an uncertain "." is sent once more, only if the chat is idle and has no new answer; after that the card shows. This replaces "an uncertain delivery is never replayed" of 2026-09-11, which left the chat silent for good. What is owed is kept in carry_on.rs; a send the agent took, or may have taken, ends here and the 30-second pass there decides the rest.
@@ -134,9 +151,7 @@ pub(crate) fn start(
         .get_session(&project, &id)?
         .ok_or_else(|| DomainStateError::not_found("Session not found."))?;
     // Nothing to continue in a session with no conversation yet (agents/no_conversation.rs).
-    if source == SwitchSource::Manual
-        || crate::agents::session_has_no_conversation(repo.db, &session)
-    {
+    if source.stays_quiet() || crate::agents::session_has_no_conversation(repo.db, &session) {
         let mut runtime = session["runtimeSettings"]
             .as_object()
             .cloned()

@@ -15,7 +15,7 @@ use crate::session_chat::{
     SessionChatBlock, SessionChatMessage, SessionChatRole, SessionChatTranscriptAgent,
 };
 use crate::session_chat_fork_stitch::{
-    decode_stitched_cursor, encode_stitched_cursor, read_session_chat_tail_page_stitched,
+    decode_stitched_cursor, read_session_chat_tail_page_stitched, row_cursors,
     FORK_BOUNDARY_MESSAGE_ID_PREFIX,
 };
 use crate::session_chat_tail::SessionChatTailPage;
@@ -42,6 +42,7 @@ pub(crate) fn hide_version_updates(messages: &mut Vec<SessionChatMessage>) {
         });
         !removed || !message.blocks.is_empty()
     });
+    crate::joined_chat::lead_in::hide(messages);
 }
 
 /// CDXC:SessionChat 2026-09-15 DECISION:
@@ -105,8 +106,6 @@ pub(crate) fn read_history(
             output.reverse();
             return Ok(page_value(output, false, cursor));
         };
-        // Stitched pages can cross files. Each boundary separates an older hop
-        // from the next newer one; keep the existing opaque cursor encoding.
         let commands = crate::session_chat_local_command::select_session_chat_local_commands(
             archived.clone(),
             &messages,
@@ -117,17 +116,7 @@ pub(crate) fn read_history(
             messages, &commands,
         );
         hide_version_updates(&mut messages);
-        let (mut hop, _) = decode_stitched_cursor(before_offset);
-        let mut cursors = Vec::with_capacity(messages.len());
-        for message in &messages {
-            if message.id.starts_with("fork-boundary:") {
-                hop = hop.saturating_sub(1);
-            }
-            cursors.push(encode_stitched_cursor(
-                hop,
-                message.byte_offset.unwrap_or(0),
-            ));
-        }
+        let cursors = row_cursors(&messages, decode_stitched_cursor(cursor).0);
         let has_earlier_same_turn_user: Vec<bool> = messages
             .iter()
             .enumerate()
@@ -222,17 +211,8 @@ pub(crate) fn collapse_snapshot_messages(
     }) else {
         return messages.iter().map(|message| json!(message)).collect();
     };
-    let (mut hop, _) = decode_stitched_cursor(before_offset);
-    let mut cursors = Vec::with_capacity(messages.len());
-    for message in messages {
-        if message.id.starts_with(FORK_BOUNDARY_MESSAGE_ID_PREFIX) {
-            hop = hop.saturating_sub(1);
-        }
-        cursors.push(encode_stitched_cursor(
-            hop,
-            message.byte_offset.unwrap_or(0),
-        ));
-    }
+    // The tail window ends at the chat's end.
+    let cursors = row_cursors(messages, 0);
     let mut segments: Vec<(usize, usize)> = Vec::new();
     let mut start = 0;
     for (index, message) in messages.iter().enumerate().take(detail_start) {

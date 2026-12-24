@@ -88,6 +88,9 @@ action_kinds! {
     PageSubmitPending => "pageSubmitPending",
     PageSubmitSettled => "pageSubmitSettled",
     PageSubmitFailed => "pageSubmitFailed",
+    PageChangePending => "pageChangePending",
+    PageChangeSettled => "pageChangeSettled",
+    PageChangeFailed => "pageChangeFailed",
     WithdrawPage => "withdrawPage",
     UndoWithdrawPage => "undoWithdrawPage",
     RequestPageChanges => "requestPageChanges",
@@ -96,6 +99,7 @@ action_kinds! {
     UnsnoozeWorkAsk => "unsnoozeWorkAsk",
     BeingBuilt => "beingBuilt",
     InboxStatuses => "inboxStatuses",
+    InboxReview => "inboxReview",
     InboxPings => "inboxPings",
     InboxCatchUp => "inboxCatchUp",
     RunNeedsYouCommand => "runNeedsYouCommand",
@@ -174,6 +178,7 @@ action_kinds! {
     ApplyReturned => "applyReturned",
     RestoreSubmission => "restoreSubmission",
     EditUnsent => "editUnsent",
+    ToggleDeliveryDetails => "toggleDeliveryDetails",
 
     // Attachments.
     AttachmentsStarted => "attachmentsStarted",
@@ -210,6 +215,8 @@ action_kinds! {
     PauseQueue => "pauseQueue",
     RemoveQueue => "removeQueue",
     TakeBackQueued => "takeBackQueued",
+    Unsend => "unsend",
+    SendWaitingNow => "sendWaitingNow",
     // A new coordinator's first message card (composer/first_message.rs).
     FirstMessageStart => "firstMessageStart",
     FirstMessageEdit => "firstMessageEdit",
@@ -254,6 +261,7 @@ action_kinds! {
     PageOpened => "pageOpened",
     QuestionsReply => "questionsReply",
     QuestionListFilter => "questionListFilter",
+    QuestionListSearch => "questionListSearch",
     OpenResource => "openResource",
     CloseResource => "closeResource",
     GoToResource => "goToResource",

@@ -5,6 +5,8 @@
 //! to-do's floating card (dock_ask_modal.rs) with Seen in place of Done; under the pointer a row's
 //! time gives way to its Seen check; "N more" shows the rest in place; Mark all read (under the
 //! header's ⋯) clears them all with the Inbox's Undo toast. No right-click menu. The GPUI web build compiles this file too.
+//! Review (gx-chat-core `extras::inbox_review`) is the first of these sections: its rows say why
+//! they are there in a pill and carry one button, Open and then Approve (`dock_review_row`).
 //!
 //! CDXC:Coordinators 2026-12-06 SEE-ALSO: the user's decision lives in
 //! packages/gx-chat-core/src/extras/inbox_statuses.rs; the phone draws the same section
@@ -43,12 +45,29 @@ struct StatusesKind {
     element: &'static str,
     more: &'static str,
     mark: &'static str,
-    /// The count's colour: Finished's green (`status_look`), else the header's gray.
-    green_count: bool,
+    /// The count's and its rows' marks' colour.
+    ink: StatusesInk,
+}
+
+/// Review's blue, Finished's green, else gray.
+#[derive(Clone, Copy, PartialEq)]
+enum StatusesInk {
+    Review,
+    Finished,
+    Quiet,
 }
 
 fn statuses_kind(id: &str) -> StatusesKind {
     match id {
+        "review" => StatusesKind {
+            id: Some("review"),
+            motion: "work-dock:statuses:review",
+            section: "statuses:review",
+            element: "work-dock-statuses-review",
+            more: "work-dock-statuses-review-more",
+            mark: "work-dock-statuses-review-approve-all",
+            ink: StatusesInk::Review,
+        },
         "suggestions" => StatusesKind {
             id: Some("suggestions"),
             motion: "work-dock:statuses:suggestions",
@@ -56,7 +75,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             element: "work-dock-statuses-suggestions",
             more: "work-dock-statuses-suggestions-more",
             mark: "work-dock-statuses-suggestions-mark-read",
-            green_count: false,
+            ink: StatusesInk::Quiet,
         },
         "finished" => StatusesKind {
             id: Some("finished"),
@@ -65,7 +84,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             element: "work-dock-statuses-finished",
             more: "work-dock-statuses-finished-more",
             mark: "work-dock-statuses-finished-mark-read",
-            green_count: true,
+            ink: StatusesInk::Finished,
         },
         _ => StatusesKind {
             id: None,
@@ -74,7 +93,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             element: "work-dock-statuses",
             more: "work-dock-statuses-more",
             mark: "work-dock-statuses-mark-read",
-            green_count: false,
+            ink: StatusesInk::Quiet,
         },
     }
 }
@@ -91,6 +110,9 @@ pub(super) fn status_row_mark(
     in_finished: bool,
     p: &ChatAppearance,
 ) -> (&'static str, gpui::Hsla) {
+    if row["review"].is_object() {
+        return (review_icon(&row["review"]), review_ink(p));
+    }
     let icon = if row["note"] == true {
         if text(row, "noteKind") == "suggestion" {
             SUGGESTION_ICON
@@ -107,6 +129,27 @@ pub(super) fn status_row_mark(
         p.card_muted
     };
     (icon, color)
+}
+
+/// Review's blue, on its count, its rows' marks and the closed bar's eye. The phone's is the same
+/// pair (InboxStatuses.tsx `reviewColor`).
+pub(super) fn review_ink(p: &ChatAppearance) -> gpui::Hsla {
+    review_blue(p.light).into()
+}
+
+/// The same blue for the all-projects Inbox (native_inbox/rows.rs), which has no chat colours.
+pub(crate) fn review_blue(light: bool) -> gpui::Rgba {
+    gpui::rgb(if light { 0x2563eb } else { 0x60a5fa })
+}
+
+/// Why a row waits in Review, as its mark; `review` is gx-chat-core's `inbox_review::mark`.
+pub(crate) fn review_icon(review: &Value) -> &'static str {
+    match review["icon"].as_str() {
+        Some("git-pull-request") => "titlebar/git-pull-request.svg",
+        Some("photo") => "titlebar/photo.svg",
+        Some("file-text") => "titlebar/file-text.svg",
+        _ => "titlebar/eye.svg",
+    }
 }
 
 /// Whether a status row sits under Finished (gx-chat-core `inbox_statuses::kind_of`).
@@ -232,10 +275,12 @@ impl NativeChatView {
                     .child(dock_group_label(&text(value, "label"), p))
                     .child(crate::app::element::count_badge(
                         value["count"].as_u64().unwrap_or(0).to_string(),
-                        if kind.green_count {
-                            super::work_cards::status_look("finished", p).1
-                        } else {
-                            p.foreground
+                        match kind.ink {
+                            StatusesInk::Review => review_ink(p),
+                            StatusesInk::Finished => {
+                                super::work_cards::status_look("finished", p).1
+                            }
+                            StatusesInk::Quiet => p.foreground,
                         },
                         s,
                     )),
@@ -246,10 +291,15 @@ impl NativeChatView {
             .child(super::work_cards::dock_header_end(
                 if mark_all.is_object() {
                     let button = super::inbox_pings::dock_header_mark_read_button(
-                        kind.mark, mark_all, p, cx,
+                        kind.mark,
+                        &text(&value["markAllRead"], "label"),
+                        mark_all,
+                        p,
+                        cx,
                     );
                     // CDXC:Coordinators 2026-12-14 DECISION: User: Finished's Mark all as read shows only while the pointer is over the Finished header; the chevron stays. The phone, with no hover, keeps it shown.
-                    if kind.id == Some("finished") {
+                    // CDXC:Coordinators 2026-12-24 DECISION: User, of the button that approves all of Review: "It's just two checks". Review's Approve all is the same button in the same place, and also waits for the pointer.
+                    if kind.ink != StatusesInk::Quiet {
                         vec![div()
                             .opacity(0.0)
                             .group_hover(kind.element, |style| style.opacity(1.0))
@@ -288,7 +338,11 @@ impl NativeChatView {
                 .take(shown)
                 .enumerate()
             {
-                body = body.child(self.dock_status_row(row, index, kind.green_count, p, cx));
+                body = body.child(if row["review"].is_object() {
+                    self.dock_review_row(row, index, p, cx)
+                } else {
+                    self.dock_status_row(row, index, kind.ink == StatusesInk::Finished, p, cx)
+                });
             }
             if value["more"].is_object() {
                 let more = value["more"]["command"].clone();
@@ -343,31 +397,33 @@ impl NativeChatView {
         let seen_label = Some(text(row, "seenLabel"))
             .filter(|label| !label.is_empty())
             .unwrap_or_else(|| "Seen".to_string());
-        let context_seen_label = seen_label.clone();
         let thread = text(row, "thread");
         let sent = text(row, "age");
         let sent_title = text(row, "sentTitle");
         // One line; a cut title shows its whole text on hover (CDXC:Coordinators 2026-12-09 in
         // work_cards.rs `dock_text_cut`).
+        //
+        // CDXC:Coordinators 2026-12-24 DECISION:
+        // User, of a Finished row whose long title sat alone under its icon and age: "wtf is this wrapping here please fix this so it's like all the others in the inbox it's very bad". Every status and Review row keeps to one line at any width: the thread's name (Review's pill) gives way first, then the title is cut; the age and buttons stay at the right. Supersedes the 2026-12-21 row that put a title too long for its line on a second one, and Review's in a narrow chat.
         let title = text(row, "title");
-        let thread_room = if thread.is_empty() {
-            0.0
-        } else {
-            DOCK_GAP + dock_text_width(&thread, 14.0, p, cx).min(180.0)
-        };
         let end_room = DOCK_GAP + dock_trail_button().max(dock_text_width(&sent, 14.0, p, cx));
-        let title_room =
-            dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - thread_room - end_room;
-        let stacked = dock_text_cut(&title, 14.0, gpui::FontWeight::NORMAL, title_room, p, cx);
-        let title_cut = stacked
-            && dock_text_cut(
-                &title,
-                14.0,
-                gpui::FontWeight::NORMAL,
-                dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X,
-                p,
-                cx,
-            );
+        let whole = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room;
+        let thread_room = thread_room(
+            whole,
+            dock_text_width(&title, 14.0, p, cx),
+            dock_text_width(&thread, 14.0, p, cx),
+        );
+        let title_room = match thread_room {
+            Some(room) => whole - DOCK_GAP - room,
+            None => whole,
+        };
+        // The whole title on hover when it is cut, and the thread's name when it has no room.
+        let title_tip = if thread_room.is_none() && !thread.is_empty() {
+            Some(format!("{title} \u{b7} {thread}"))
+        } else {
+            dock_text_cut(&title, 14.0, gpui::FontWeight::NORMAL, title_room, p, cx)
+                .then(|| title.clone())
+        };
         let hover = gpui::SharedString::from(format!("dock-status-hover:{key}"));
         // The time, and over it the Seen check that takes its place under the pointer, the way a
         // pinged row's ⋯ takes its age's (work_cards.rs `row_age_menu`).
@@ -442,58 +498,26 @@ impl NativeChatView {
         };
         let label = div()
             .id(gpui::SharedString::from(format!("dock-status-title:{key}")))
-            .when(stacked, |line| line.w_full())
-            .when(!stacked, |line| line.flex_1())
+            .flex_1()
             .min_w_0()
             .truncate()
             .text_color(p.foreground)
-            .child(title.clone())
-            .when(title_cut, |line| {
+            .child(title)
+            .when_some(title_tip, |line, tip| {
                 line.tooltip(move |window, cx| {
-                    crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                 })
             });
-        let meta = div().flex().items_center().gap(px(DOCK_GAP * s)).min_w_0();
-        let tail = |meta: gpui::Div| {
-            meta.when(!thread.is_empty(), |line| {
-                line.child(
-                    div()
-                        .flex_shrink_1()
-                        .max_w(px(180.0 * s))
-                        .min_w_0()
-                        .truncate()
-                        .text_color(p.muted)
-                        .child(thread),
-                )
-            })
-            .child(end)
-        };
-        let mut context_rows = Vec::new();
-        if row["askForChanges"].is_object() {
-            context_rows.push(serde_json::json!({
-                "label": "Ask for changes\u{2026}",
-                "iconPath": "titlebar/edit.svg",
-                "command": {
-                    "type": "replyToSelection",
-                    "question": row["askForChanges"],
-                },
-            }));
-        }
-        if row["withdraw"].is_object() {
-            context_rows.push(serde_json::json!({
-                "label": "Withdraw page",
-                "iconPath": "titlebar/file-minus.svg",
-                "command": row["withdraw"],
-            }));
-        }
-        if !context_rows.is_empty() && row["seen"].is_object() {
-            context_rows.push(serde_json::json!({
-                "label": context_seen_label,
-                "iconPath": "titlebar/check.svg",
-                "command": row["seen"],
-            }));
-        }
-        let line = div()
+        let thread = thread_room.map(|room| {
+            div()
+                .flex_shrink_0()
+                .max_w(px(room * s))
+                .truncate()
+                .text_color(p.muted)
+                .child(thread)
+        });
+        let context_rows = Self::row_menu(row);
+        div()
             .id(gpui::SharedString::from(format!(
                 "dock-status:{key}:{index}"
             )))
@@ -518,22 +542,301 @@ impl NativeChatView {
                         this.show_dock_row_menu(context_rows.clone(), event.position, window, cx);
                     }),
                 )
-            });
-        if stacked {
-            line.flex_col()
-                .gap(px(3.0 * s))
-                .child(tail(meta.w_full().child(mark)))
-                .child(label)
+            })
+            .child(mark)
+            .child(label)
+            .children(thread)
+            .child(end)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if note {
+                    this.open_dock_ask_modal(&modal_key, window, cx);
+                } else {
+                    this.open_work_target(open.clone(), window, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// Opens a Review row the way its button or a press on it does, and tells the core it was
+    /// opened: it stays in Review, dimmed, until its button (Approve by then) is pressed.
+    fn open_review_row(
+        &mut self,
+        row: &Value,
+        command: Value,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if command.is_object() {
+            self.open_work_target(command, window, cx);
         } else {
-            line.child(mark).child(label).child(tail(meta))
+            self.open_dock_ask_modal(&text(row, "key"), window, cx);
         }
-        .on_click(cx.listener(move |this, _, window, cx| {
-            if note {
-                this.open_dock_ask_modal(&modal_key, window, cx);
+        if row["review"]["onOpen"].is_object() {
+            self.invoke(row["review"]["onOpen"].clone(), cx);
+        }
+    }
+
+    /// One item to review: its blue mark, its title, why it is here, its one button (Open, then
+    /// Approve once opened) and when it came. A press on the row opens it; its ⋯ on hover and a
+    /// right-click have its actions (`row_menu`).
+    fn dock_review_row(
+        &self,
+        row: &Value,
+        index: usize,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const PILL_PAD: f32 = 8.0;
+        const BUTTON_PAD: f32 = 26.0;
+        const LEAST_TITLE: f32 = 120.0;
+        let s = p.scale;
+        let key = text(row, "key");
+        let review = &row["review"];
+        let title = text(row, "title");
+        let pill = text(review, "pill");
+        let button = text(&review["button"], "label");
+        let sent = text(row, "age");
+        let opened = review["opened"] == true;
+        let medium = gpui::FontWeight::NORMAL;
+        let end_room = dock_text_width(&button, 14.0, p, cx)
+            + BUTTON_PAD
+            + dock_text_width(&sent, 14.0, p, cx).max(dock_trail_button())
+            + 2.0 * DOCK_GAP;
+        let whole = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room;
+        let pill_room = dock_text_width(&pill, 12.0, p, cx) + 2.0 * PILL_PAD + DOCK_GAP;
+        // In a narrow chat the pill gives its room to the title; the item's card says the rest.
+        let pill_shown = whole - pill_room >= LEAST_TITLE;
+        let title_room = if pill_shown { whole - pill_room } else { whole };
+        let title_cut = dock_text_cut(&title, 14.0, medium, title_room, p, cx);
+        let label = div()
+            .id(gpui::SharedString::from(format!("dock-review-title:{key}")))
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_color(if opened { p.muted } else { p.foreground })
+            .child(title.clone())
+            .when(title_cut, |line| {
+                let title = title.clone();
+                line.tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
+                })
+            });
+        let (icon, color) = status_row_mark(row, false, p);
+        let mark = svg()
+            .path(icon)
+            .flex_shrink_0()
+            .size(px(13.0 * s))
+            .text_color(color)
+            .when(opened, |mark| mark.opacity(0.55));
+        let why = pill_shown.then(|| {
+            div()
+                .flex_shrink_0()
+                .px(px(PILL_PAD * s))
+                .rounded_full()
+                .bg(p.foreground.opacity(0.07))
+                .text_size(px(12.0 * s))
+                .line_height(px(19.0 * s))
+                .text_color(p.card_muted)
+                .child(pill)
+        });
+        let act = {
+            let row = row.clone();
+            self.tone_button(
+                gpui::SharedString::from(format!("dock-review-button:{key}")),
+                &button,
+                None,
+                super::tone_card::ToneButton::Secondary,
+                None,
+                false,
+                p,
+            )
+            .aria_label(format!("{button}: {title}"))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                let review = &row["review"];
+                let command = review["button"]["command"].clone();
+                if review["opens"] == true {
+                    this.open_review_row(&row, command, window, cx);
+                } else {
+                    this.invoke(command, cx);
+                }
+            }))
+        };
+        // When it came, and over it on hover the ⋯ with the row's actions, as on a ping.
+        let hover = gpui::SharedString::from(format!("dock-review-hover:{key}"));
+        let stamp = self.row_age_menu(&format!("review:{key}"), &sent, &hover, row, p, cx);
+        let menu = Self::row_menu(row);
+        let line = div()
+            .id(gpui::SharedString::from(format!(
+                "dock-review:{key}:{index}"
+            )))
+            .group(hover)
+            .role(gpui::Role::Button)
+            .aria_label(title)
+            .w_full()
+            .min_w_0()
+            .flex()
+            .px(px(DOCK_ROW_PAD_X * s))
+            .py(px(3.0 * s))
+            .rounded(px(8.0 * s))
+            .chat_cursor_pointer()
+            .hover(|style| style.bg(p.foreground.opacity(0.04)))
+            .when(!menu.is_empty(), |el| {
+                el.on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.show_dock_row_menu(menu.clone(), event.position, window, cx);
+                    }),
+                )
+            });
+        let line = line
+            .items_center()
+            .gap(px(DOCK_GAP * s))
+            .child(mark)
+            .child(label)
+            .children(why)
+            .child(act)
+            .child(stamp);
+        let row = row.clone();
+        line.on_click(cx.listener(move |this, _, window, cx| {
+            // A page opens as a page; the rest shows its card, which says what to check.
+            let command = if row["note"] == true {
+                Value::Null
             } else {
-                this.open_work_target(open.clone(), window, cx);
-            }
+                row["open"].clone()
+            };
+            this.open_review_row(&row, command, window, cx);
         }))
         .into_any_element()
+    }
+}
+
+/// The most a status row's thread name takes, and the least it is worth showing in (unscaled).
+const THREAD_MOST: f32 = 180.0;
+const THREAD_LEAST: f32 = 48.0;
+
+/// The width a status row's thread name gets beside its title, both on a line `whole` wide (all
+/// unscaled): what the title leaves, or `None` when that is too little to read (or there is no
+/// name). So the name is cut, then goes, before the title loses a letter.
+fn thread_room(whole: f32, title: f32, thread: f32) -> Option<f32> {
+    let full = thread.min(THREAD_MOST);
+    // A point spare, so rounding never cuts a title that fits.
+    let left = whole - DOCK_GAP - title - 1.0;
+    if thread <= 0.0 {
+        None
+    } else if left >= full {
+        Some(full)
+    } else {
+        (left >= THREAD_LEAST).then_some(left)
+    }
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+
+    #[test]
+    fn the_thread_name_gives_way_before_the_title() {
+        // Room for both, then a cut name, then none; a title past the whole line takes it all.
+        assert_eq!(thread_room(500.0, 200.0, 90.0), Some(90.0));
+        assert_eq!(thread_room(500.0, 200.0, 400.0), Some(THREAD_MOST));
+        assert_eq!(thread_room(300.0, 200.0, 400.0), Some(89.0));
+        assert_eq!(thread_room(250.0, 200.0, 400.0), None);
+        assert_eq!(thread_room(500.0, 2000.0, 90.0), None);
+        assert_eq!(thread_room(500.0, 200.0, 0.0), None);
+    }
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod row_tests {
+    use super::*;
+    use crate::app::native_chat::state::NativeChatConfig;
+    use gpui::{AppContext as _, Entity, Render, TestAppContext, Window};
+    use serde_json::json;
+
+    /// Draws one row as the Inbox does, `width` wide.
+    struct Probe {
+        chat: Entity<NativeChatView>,
+        row: Value,
+        width: f32,
+    }
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let (row, width) = (self.row.clone(), self.width);
+            let line = self.chat.update(cx, |chat, cx| {
+                chat.board.dock_width.set(width);
+                let p = ChatAppearance::current(&Value::Null);
+                if row["review"].is_object() {
+                    chat.dock_review_row(&row, 0, &p, cx)
+                } else {
+                    chat.dock_status_row(&row, 0, true, &p, cx)
+                }
+            });
+            div()
+                .w(px(width))
+                .child(div().debug_selector(|| "row".into()).child(line))
+        }
+    }
+
+    fn row_height(
+        title: &str,
+        thread: &str,
+        review: bool,
+        width: f32,
+        cx: &mut TestAppContext,
+    ) -> f32 {
+        let mut row = json!({ "key": "status:1", "title": title, "thread": thread, "age": "7h",
+            "note": true, "seen": { "type": "seen" } });
+        if review {
+            row["review"] = json!({ "pill": "Pull request", "button": { "label": "Approve" } });
+        }
+        let (_, cx) = cx.add_window_view(|_, cx| Probe {
+            chat: cx.new(|cx| {
+                NativeChatView::new(
+                    NativeChatConfig {
+                        machine_id: "local".into(),
+                        project_id: String::new(),
+                        // No session: nothing is started for it.
+                        session_id: String::new(),
+                        sidebar_session_id: String::new(),
+                        shell_session_id: crate::TerminalSessionId(0),
+                        client_id: "row-test".into(),
+                        remote: None,
+                        app: None,
+                        parent_native_view: std::ptr::null_mut(),
+                        initial_snapshot: None,
+                        initial_presentation: None,
+                        in_flow: false,
+                        page_box: None,
+                    },
+                    cx,
+                )
+            }),
+            row,
+            width,
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        f32::from(cx.debug_bounds("row").expect("the row").size.height)
+    }
+
+    #[gpui::test]
+    fn a_very_long_title_keeps_its_row_on_one_line(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let long =
+            "Rebuild every computer in the shop on the latest version of the till ".repeat(6);
+        for review in [false, true] {
+            let short = row_height("Ready", "", review, 736.0, cx);
+            for width in [320.0, 480.0, 736.0, 1200.0] {
+                for thread in ["", "Till: update every computer in the shop"] {
+                    assert_eq!(
+                        row_height(&long, thread, review, width, cx),
+                        short,
+                        "review {review}, {width} wide, thread {thread:?}"
+                    );
+                }
+            }
+        }
     }
 }

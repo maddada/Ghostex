@@ -133,7 +133,7 @@ impl CefBrowser {
         params.set_dictionary(Some(&CefString::from("clip")), Some(&mut clip));
         let (picture, registration) =
             self.ask_dev_tools("Page.captureScreenshot", params, AnswerKind::ScreenshotData)?;
-        if self.is_windowless() && external_begin_frame() {
+        if self.offscreen_view().frame_rate().external_begin_frame() {
             if let Some(host) = self.browser.borrow().host() {
                 host.send_external_begin_frame();
             }
@@ -157,7 +157,7 @@ impl CefBrowser {
         params.set_int(Some(&CefString::from("quality")), 85);
         let (picture, registration) =
             self.ask_dev_tools("Page.captureScreenshot", params, AnswerKind::ScreenshotData)?;
-        if self.is_windowless() && external_begin_frame() {
+        if self.offscreen_view().frame_rate().external_begin_frame() {
             if let Some(host) = self.browser.borrow().host() {
                 host.send_external_begin_frame();
             }

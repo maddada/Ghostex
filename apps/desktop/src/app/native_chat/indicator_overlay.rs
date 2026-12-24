@@ -9,8 +9,8 @@
 use super::state::NativeChatView;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Element, Entity, EntityId,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, Render,
-    Styled as _, WeakEntity, Window, div, point, px, size,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, Point,
+    Render, Styled as _, WeakEntity, Window, div, point, px, size,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -34,6 +34,14 @@ pub(super) const SEND_TIP: &str = "send-tip";
 thread_local! {
     /// Each chat view's overlay, for the pane that draws the chat.
     static OVERLAYS: RefCell<HashMap<EntityId, Weak<IndicatorOverlay>>> = RefCell::new(HashMap::new());
+    /// `IndicatorOverlay::moved` of the overlay being laid out.
+    static MOVED: Cell<Point<Pixels>> = const { Cell::new(Point { x: px(0.0), y: px(0.0) }) };
+}
+
+/// Where on screen something is that the chat painted at `bounds`: a picture of the chat may be
+/// shown elsewhere than the chat was when it was taken (`hosted_picture`).
+pub(super) fn on_screen(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    bounds + MOVED.get()
 }
 
 /// One chat's lifted indicators.
@@ -44,6 +52,8 @@ pub(crate) struct IndicatorOverlay {
     hosted: Cell<bool>,
     /// The window draws views again from last frame (Faster rendering): nothing is lifted.
     retained: Cell<bool>,
+    /// How far from its chat's own place this frame draws it.
+    moved: Cell<Point<Pixels>>,
     layers: RefCell<BTreeMap<&'static str, Layer>>,
     /// Dedicated leaf view that renders [`OverlayLayers`] so 30 FPS indicator ticks notify only
     /// this view rather than `GhostexGpuiApp` (which would otherwise bust `NativeSidebarHost`'s
@@ -111,9 +121,20 @@ impl IndicatorOverlay {
 /// The chat view `chat_view`'s element `chat` as its pane draws it, with the chat's lifted
 /// indicators drawn over it, inside the pane's clip.
 pub(crate) fn hosted_chat(chat_view: EntityId, chat: AnyElement) -> AnyElement {
+    hosted_picture(chat_view, Point::default(), chat)
+}
+
+/// `hosted_chat` for a picture of the chat, shown `moved` from where the chat was when it was
+/// taken: the indicators go along with it and stay in motion.
+pub(crate) fn hosted_picture(
+    chat_view: EntityId,
+    moved: Point<Pixels>,
+    chat: AnyElement,
+) -> AnyElement {
     let overlay = OVERLAYS.with_borrow(|overlays| overlays.get(&chat_view).and_then(Weak::upgrade));
     if let Some(overlay) = &overlay {
         overlay.hosted.set(true);
+        overlay.moved.set(moved);
     }
     let overlay_el = overlay.map(|overlay| {
         if let Some(host) = overlay.host() {
@@ -132,7 +153,7 @@ pub(crate) fn hosted_chat(chat_view: EntityId, chat: AnyElement) -> AnyElement {
         .child(chat)
         .children(overlay_el)
         // Toasts sit above a chat only while it is drawn (window/toast/placement.rs).
-        .child(crate::app::window::toast::drawn_chat_marker(chat_view))
+        .child(crate::app::window::toast::drawn_marker(chat_view, moved))
         .into_any_element()
 }
 
@@ -179,6 +200,7 @@ impl Element for OverlayLayers {
     ) {
         let layers: Vec<Layer> = self.overlay.layers.borrow().values().cloned().collect();
         self.drawn.clear();
+        MOVED.set(self.overlay.moved.take());
         for layer in layers {
             let mut element = layer();
             element.prepaint_as_root(
@@ -189,6 +211,7 @@ impl Element for OverlayLayers {
             );
             self.drawn.push(element);
         }
+        MOVED.take();
         self.overlay.hosted.set(false);
     }
 
@@ -318,12 +341,13 @@ impl Element for LiftedAt {
         let Some(child) = self.child.take() else {
             return;
         };
-        let clip = mask.intersect(&window.content_mask().bounds);
+        let slot = on_screen(slot);
+        let clip = on_screen(mask).intersect(&window.content_mask().bounds);
         if clip.size.width <= Pixels::ZERO || clip.size.height <= Pixels::ZERO {
             return;
         }
         // Inside a rounded box, the box itself clips the child at its corners, as it did in place.
-        let (origin, extent, mut element) = match self.place.rounded_box.get() {
+        let (origin, extent, mut element) = match self.place.rounded_box.get().map(on_screen) {
             Some(rounded) => (
                 rounded.origin,
                 rounded.size,

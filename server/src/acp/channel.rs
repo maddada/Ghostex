@@ -321,7 +321,7 @@ pub(crate) async fn send_while(
     if live(&target.project_id, &target.session_id, "send").is_none() {
         return Err(DomainStateError {
             code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
-            message: "The Native agent is still starting up. Your message is queued and will send as soon as it is ready.".to_string(),
+            message: "Sends when the agent has started.".to_string(),
         });
     }
     // Whatever goes out now is newer than the message a sign-in would send again.
@@ -1030,6 +1030,7 @@ pub(crate) fn reconcile_live_host_activity(
             .get("pendingPermission")
             .is_some_and(|value| !value.is_null());
         if host_working || pending_count > 0 || has_pending_prompt {
+            super::card_check::check(&state, &project_id, &session_id).await;
             return;
         }
         let family = snap

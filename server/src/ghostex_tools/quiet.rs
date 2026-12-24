@@ -55,6 +55,23 @@ const COMMANDS: &[Entry] = &[
     (&["app", "guide"], &[], 0, &[]),
     (&["lead", "guide"], &[], 0, &[]),
     (&["coordinator", "guide"], JSON, 1, &[]),
+    (&["lanes", "guide"], &[], 0, &[]),
+    // Reading Ghostex Flow's lanes.
+    (
+        &["lanes"],
+        &[("json", false), ("all", false), ("space", true)],
+        0,
+        &[],
+    ),
+    (
+        &["lanes", "list"],
+        &[("json", false), ("all", false), ("space", true)],
+        0,
+        &[],
+    ),
+    (&["lanes", "show"], JSON, 1, &[]),
+    (&["lanes", "history"], JSON, 0, &[]),
+    (&["lanes", "suggestions"], JSON, 0, &[]),
     // Reading sessions, projects and settings.
     (&["agents", "whoami"], JSON, 0, &[]),
     (&["agents", "types"], JSON, 0, &[]),
@@ -91,6 +108,24 @@ const COMMANDS: &[Entry] = &[
     // other coordinator, and the user sees each change with Undo (coordinators/control_direct.rs).
     (&["coordinator", "panel", "set"], JSON, 2, &[]),
     (&["coordinator", "panel", "undo"], JSON, 1, &[]),
+    // What agents may do in Ghostex for the user (agent_controls/): each change is on the user's
+    // list with Undo, and what needs their Approve asks for it in gxserver.
+    (
+        &["changes"],
+        &[("json", false), ("since", true)],
+        2,
+        &["list", "undo"],
+    ),
+    (&["features"], JSON, 0, &[]),
+    (&["phones"], JSON, 0, &[]),
+    (&["spaces"], JSON, 0, &[]),
+    (
+        &["open-page"],
+        &[("json", false), ("session", true)],
+        1,
+        &[],
+    ),
+    (&["coordinator", "setup", "show"], JSON, 0, &[]),
     (
         &["image", "peek"],
         &[
@@ -281,9 +316,9 @@ pub(super) fn quiet_for(args: &[String]) -> Option<Quiet> {
         .max_by_key(|quiet| quiet.command.len())
 }
 
-/// Commands that talk to or start another agent. Their card's Always allow covers the command in
-/// this project, with only these flags and only on this computer; every other command's covers
-/// exactly what the card shows.
+/// Commands that talk to or start another agent, or change the lanes. Their card's Always allow
+/// covers the command in this project, with only these flags and only on this computer; every other
+/// command's covers exactly what the card shows.
 pub(super) struct Reaches {
     pub(super) command: &'static [&'static str],
     /// The card's question: "Allow this agent to <asks>?"
@@ -358,5 +393,38 @@ pub(super) const REACHES: &[Reaches] = &[
             ("json", false),
         ],
         words: 0,
+    },
+    // Deleting a lane always asks: with no word allowed after it, it is never covered. It comes
+    // before the lanes' other changes, which would cover it.
+    Reaches {
+        command: &["lanes", "delete"],
+        asks: "delete a lane",
+        covers: "",
+        flags: &[],
+        words: 0,
+    },
+    // One Always allow for them all, so the chat with Flow asks once and not for every lane. Each
+    // is in the lanes' history with its Undo.
+    Reaches {
+        command: &["lanes"],
+        asks: "change your lanes in Ghostex Flow",
+        covers: "every change to your lanes except deleting one",
+        flags: &[
+            ("project", true),
+            ("chat", true),
+            ("space", true),
+            ("own-name", false),
+            ("into", true),
+            ("above", true),
+            ("below", true),
+            ("top", false),
+            ("bottom", false),
+            ("to-project", false),
+            ("auto", false),
+            ("yes", true),
+            ("no", true),
+            ("json", false),
+        ],
+        words: 100,
     },
 ];

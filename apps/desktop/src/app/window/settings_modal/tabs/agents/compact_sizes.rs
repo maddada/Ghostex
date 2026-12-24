@@ -7,7 +7,8 @@
 //! clicked opens a modal inside the settings explainning the different optinos and how auto works
 //! for claude/codex etc other agents". The i always shows, unlike the row's own hover i. Of a table
 //! of each agent's own size beside the size Automatic asks at: "i think this table is sort of
-//! useless?" (Q2302), so Automatic is a line per agent.
+//! useless?" (Q2302), so Automatic is a line per agent. On 2026-12-24 the user took out how the
+//! 367K is worked out ("its 400K automatic size minus the 33K it keeps free") and kept the rest.
 //! SEE-ALSO: the phone's sheet with the same words,
 //! apps/mobile/app/src/screens/settings/CompactSizesSheet.tsx.
 use super::super::super::super::native_modal_kit::*;
@@ -73,7 +74,7 @@ impl AgentsTab {
                 .gap(px(10.0))
                 .child(text(
                     p,
-                    "Every agent compacts a chat by itself when it gets too full. Automatic asks close to that size.",
+                    "Every agent compacts a chat by itself at its recommended compaction target. Automatic asks close to that size.",
                 ))
                 .child(option(
                     p,
@@ -108,7 +109,7 @@ impl AgentsTab {
                 .gap(px(10.0))
                 .child(text(
                     p,
-                    "It is Claude Code's own number, not one Ghostex picked. Claude's automatic size is 400K in a 1M chat, and it keeps 33K of that free. Claude has usually compacted by then, so you will seldom be asked.",
+                    "It is Claude Code's own number, not one Ghostex picked. Claude has usually compacted by then, so you will seldom be asked.",
                 ))
                 .child(text(
                     p,

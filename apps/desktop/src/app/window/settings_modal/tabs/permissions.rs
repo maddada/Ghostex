@@ -338,7 +338,7 @@ impl PermissionsTab {
             .clone()
             .unwrap_or_else(|| "that computer".into());
         self.error = Some(format!(
-            "To raise the level on {name}, open Settings > Permissions there, or on a phone paired with it, and confirm with Touch ID, Windows Hello or Face ID. You can lower it from here."
+            "To raise the level on {name}, open Settings > Agent Permissions there, or on a phone paired with it, and confirm with Touch ID, Windows Hello or Face ID. You can lower it from here."
         ));
         cx.notify();
         true
@@ -1465,7 +1465,7 @@ impl Render for PermissionsTab {
             let name = self.machine_name.clone().unwrap_or_default();
             blocks.push(PageBlock::plain(static_note(
                 &p,
-                format!("Project overrides, Allowed folders, approvals and the security log name {name}'s own projects and folders, so they are changed in Settings on {name}."),
+                format!("Project overrides, Allowed folders, approvals and the Activity log name {name}'s own projects and folders, so they are changed in Settings on {name}."),
                 false,
             )));
         }

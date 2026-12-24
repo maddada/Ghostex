@@ -67,7 +67,7 @@ pub fn dispatch(state: &mut ChatState, event: &Event, context: &ChatContext) -> 
 
 /// One settle per family, in assembly order.
 type Settle = fn(&mut ChatState, &Event, &ChatContext) -> Vec<Effect>;
-const SETTLE: [Settle; 8] = [
+const SETTLE: [Settle; 9] = [
     crate::session::settle,
     crate::transcript::settle,
     crate::questions::settle,
@@ -75,6 +75,8 @@ const SETTLE: [Settle; 8] = [
     crate::menus::settle,
     // A send parked behind the gate resumes once the option dispatch (family e) has let go of it.
     crate::composer::send::release_held,
+    // A message whose Unsend ran out leaves, behind whatever the hook above let go.
+    crate::composer::unsend::settle,
     // The controller's own `restoreReturned` effect is declared right after
     // `computeNativeChatOptions` in `startController`, so it runs after the option store's write.
     crate::composer::settle::restore_returned_effect,
@@ -84,6 +86,12 @@ const SETTLE: [Settle; 8] = [
 /// The event's own owner, before any family settles.
 fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Effect> {
     match event {
+        // A second click never answers the card that slid in under it.
+        Event::Action(action)
+            if crate::questions::press_guard::ignores(state, action, context) =>
+        {
+            Vec::new()
+        }
         Event::Action(action) => actions::dispatch(state, action, context),
         Event::Start(_)
         | Event::Frame(_)

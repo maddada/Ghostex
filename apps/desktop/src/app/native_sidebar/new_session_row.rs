@@ -9,6 +9,9 @@
 //! The button keeps the usage cards' neutral fills (`usage_card_fills`, native_sidebar/usage.rs)
 //! and shows its shortcut on hover or keyboard focus so resting width never shifts.
 //! SEE-ALSO: native_sidebar/render.rs and selectors.rs (where the row goes), native_sidebar/unified/header.rs, apps/gpui-web/src/app/web_host/new_thread_picker.rs (the web build's `start_new_agent_session`).
+//!
+//! CDXC:Sidebar 2026-12-24 DECISION:
+//! User, asked what New session should do while the sidebar shows one project: "only when no chat is open". The 2026-11-24 rule above stays while a chat is open; with none open and the sidebar filtered to one project, it starts in that project instead of Main Hub. The rule is gx-core's `filtered_new_session_target` (unified_sidebar/choices.rs), for the desktop, the web build and the phone.
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -33,6 +36,9 @@ const LABEL_WITH_KEY_MIN_WIDTH: f32 = 150.0;
 
 /// The words on the button.
 const LABEL: &str = "New session";
+/// The same button in Ghostex Flow, where the list holds chats.
+#[cfg(not(ghostex_web))]
+const FLOW_LABEL: &str = "New chat";
 /// The button's focus stop and its hover group, which shows the shortcut.
 const START_STOP: &str = "new-session:start";
 const START_GROUP: &str = "native-sidebar-new-session-start";
@@ -79,7 +85,13 @@ impl GhostexGpuiApp {
             width => width,
         };
         let insets = self.native_sidebar_side_insets(scale);
-        let label = ghostex_i18n::tr(LABEL);
+        let label = LABEL;
+        #[cfg(not(ghostex_web))]
+        let label = match self.islands_on() {
+            true => FLOW_LABEL,
+            false => label,
+        };
+        let label = ghostex_i18n::tr(label);
         let width = button_width(sidebar_width, insets, scale);
         let configured_key = start_shortcut();
         let shortcut = configured_key

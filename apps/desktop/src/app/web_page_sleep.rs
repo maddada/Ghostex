@@ -71,7 +71,11 @@ impl SpaceKeptWebPages {
 
 /// Whether a page has been off screen for `limit` and does not ask to stay awake. A page with no
 /// fresh answer is asked now and looked at again on the next pass.
-fn web_page_is_due(surface: &Entity<CefSurface>, limit: Duration, cx: &gpui::App) -> bool {
+pub(crate) fn web_page_is_due(
+    surface: &Entity<CefSurface>,
+    limit: Duration,
+    cx: &gpui::App,
+) -> bool {
     let surface = surface.read(cx);
     if surface.hidden_for().is_none_or(|hidden| hidden < limit) {
         return false;
@@ -88,8 +92,13 @@ fn web_page_is_due(surface: &Entity<CefSurface>, limit: Duration, cx: &gpui::App
 
 impl GhostexGpuiApp {
     /// A running Claude cloud session's claude.ai page (see the 2026-10-23 sentence below).
-    fn keeps_claude_cloud_page_awake(&self, url: &str) -> bool {
+    pub(crate) fn keeps_claude_cloud_page_awake(&self, url: &str) -> bool {
         ghostex_gx_core::is_running_claude_cloud_page(&self.gx_store.core, url)
+    }
+
+    /// A crashed page is hidden behind its card, which may be on screen and needs it for Reload.
+    fn keeps_browser_tab_awake(&self, tab: &BrowserTab) -> bool {
+        tab.runtime_crash.is_some() || self.keeps_claude_cloud_page_awake(&tab.url)
     }
 
     /// CDXC:SessionSleep 2026-09-30 DECISION:
@@ -149,7 +158,7 @@ impl GhostexGpuiApp {
                     !self
                         .browser_tabs
                         .tab(**tab_id)
-                        .is_some_and(|tab| self.keeps_claude_cloud_page_awake(&tab.url))
+                        .is_some_and(|tab| self.keeps_browser_tab_awake(tab))
                 })
                 .filter(|(_, surface)| web_page_is_due(surface, limit, cx))
                 .map(|(tab_id, _)| *tab_id)
@@ -171,7 +180,7 @@ impl GhostexGpuiApp {
                                     .parked_browser_tabs_by_project
                                     .get(project_id)
                                     .and_then(|tabs| tabs.tab(**tab_id))
-                                    .is_some_and(|tab| self.keeps_claude_cloud_page_awake(&tab.url))
+                                    .is_some_and(|tab| self.keeps_browser_tab_awake(tab))
                                 && web_page_is_due(surface, limit, cx)
                         })
                         .map(|(tab_id, _)| (project_id.clone(), *tab_id))
@@ -181,6 +190,7 @@ impl GhostexGpuiApp {
                 self.sleep_parked_browser_tab(&project_id, tab_id, cx);
                 slept = true;
             }
+            slept |= self.sleep_hidden_island_pages(limit, cx);
         }
 
         if let Some(limit) = view_limit {

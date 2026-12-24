@@ -161,7 +161,7 @@ pub(crate) async fn serve(
     .await
     .flatten();
     let Some(page) = page else {
-        return status(StatusCode::NOT_FOUND);
+        return gone();
     };
     // No token reaches this route, so no client; counted once an hour (capture.rs).
     crate::telemetry::feature_used("live_page", "opened", None);
@@ -273,6 +273,35 @@ pub(super) fn in_head(html: String, script: &str) -> String {
     let mut out = html;
     out.insert_str(at, script);
     out
+}
+
+/// What a page's address answers once the page is gone, in words the reader's page window, browser
+/// or phone shows, instead of an empty 404.
+fn gone() -> RoutedResponse {
+    const GONE_PAGE: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+        <title>This page is gone</title><style>:root{color-scheme:light dark}\
+        body{display:grid;place-content:center;min-height:90vh;margin:0;padding:0 24px;\
+        font:16px/1.5 system-ui,sans-serif;text-align:center}h1{font-size:20px;margin:0 0 8px}\
+        p{margin:0;opacity:.7}</style></head><body><h1>This page is gone</h1>\
+        <p>It was deleted, so there is nothing left to answer here.</p></body></html>";
+    let mut response = (StatusCode::NOT_FOUND, GONE_PAGE).into_response();
+    for (name, value) in [
+        (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+        (
+            header::CONTENT_SECURITY_POLICY,
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+        ),
+        (header::CACHE_CONTROL, "no-store"),
+    ] {
+        response
+            .headers_mut()
+            .insert(name, HeaderValue::from_static(value));
+    }
+    RoutedResponse {
+        endpoint_path: None,
+        response,
+    }
 }
 
 fn status(code: StatusCode) -> RoutedResponse {
@@ -536,7 +565,10 @@ fn push_state_script(
             let failures: serde_json::Map<String, serde_json::Value> = jobs
                 .iter()
                 // A card sent on its own shows its own state (`sentCards`).
-                .filter(|(key, _)| !super::cards::is_card_job(key))
+                // A change request that failed is back in the page's change box (`changeUnsent`).
+                .filter(|(key, _)| {
+                    !super::cards::is_card_job(key) && !super::change_send::is_change_job(key)
+                })
                 .filter_map(|(key, job)| {
                     job["failure"]
                         .as_str()
@@ -558,6 +590,9 @@ fn push_state_script(
         }
         if let Some(cr) = record.get("changeRequest") {
             state["changeRequest"] = cr.clone();
+        }
+        if let Some(words) = super::change_send::unsent_words(record) {
+            state["changeUnsent"] = words;
         }
         if let Some(w) = record
             .get("withdrawn")

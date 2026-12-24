@@ -349,17 +349,24 @@ impl GhostexGpuiApp {
     pub(crate) fn compensate_unmaterialized_created_workspace_terminal(
         &mut self,
         key: &GpuiLocalWorkspaceSessionKey,
+        cx: &mut gpui::Context<Self>,
     ) {
         /*
         This runs inside the serialized GPUI completion update. Re-check the
         canonical mapping immediately before exact close/remove compensation so
         a session already materialized by presentation reconciliation is never
-        deleted. The synchronous local cleanup is reserved for the rare case
-        where the originally captured pane was deleted while creation ran.
+        deleted. The cleanup is reserved for the rare case where the originally
+        captured pane was deleted while creation ran, and runs in the background:
+        it asks gxserver, which can take tens of seconds to answer.
         */
         if self.local_workspace_session_mappings.contains_key(key) {
             return;
         }
-        let _ = gpui_close_command_terminal_gxserver_session(key);
+        let key = key.clone();
+        cx.background_executor()
+            .spawn(async move {
+                let _ = gpui_close_command_terminal_gxserver_session(&key);
+            })
+            .detach();
     }
 }

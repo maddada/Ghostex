@@ -15,6 +15,10 @@ use super::alert_kinds::{
     alert_kinds_bytes, alert_kinds_of, apply_alert_kinds, read_alert_kinds, SplitAlertChoices,
     ALERT_KINDS_FILE_NAME, ALERT_KINDS_TEMP_FILE_NAME,
 };
+use super::channels::{
+    push_channels_bytes, read_push_channels, PushChannels, CHANNELS_FILE_NAME,
+    CHANNELS_TEMP_FILE_NAME,
+};
 use super::limiter::PhoneBudget;
 use super::registration::{is_expo_push_token, is_printable_id, DEVICE_ID_MAX, MACHINE_ID_MAX};
 use super::sounds::{
@@ -168,8 +172,9 @@ pub(crate) struct PendingReceipt {
 
 /// Everything the private file holds: the registrations, each phone's send budget, and the
 /// receipts still to read; and, from their own files, the sound each phone chose for its pushes
-/// (`push-sounds.json`, see push/sounds.rs) and the registrations' separate Approvals, Questions
-/// and Waiting choices (`push-alert-kinds.json`, see push/alert_kinds.rs).
+/// (`push-sounds.json`, see push/sounds.rs), the channels an Android phone made for them
+/// (`push-channels.json`, see push/channels.rs) and the registrations' separate Approvals,
+/// Questions and Waiting choices (`push-alert-kinds.json`, see push/alert_kinds.rs).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PushStoreData {
     pub(crate) registrations: Vec<PushRegistration>,
@@ -177,6 +182,8 @@ pub(crate) struct PushStoreData {
     pub(crate) receipts: Vec<PendingReceipt>,
     /// By computer id; only phones that sent `sounds`.
     pub(crate) sounds: BTreeMap<String, PushSounds>,
+    /// By computer id; only phones that sent `channels` (Android).
+    pub(crate) channels: BTreeMap<String, PushChannels>,
 }
 
 impl PushStoreData {
@@ -317,6 +324,8 @@ pub(crate) struct PushRegistrationStore {
     temp_file: PathBuf,
     sounds_file: PathBuf,
     sounds_temp_file: PathBuf,
+    channels_file: PathBuf,
+    channels_temp_file: PathBuf,
     alert_kinds_file: PathBuf,
     alert_kinds_temp_file: PathBuf,
     _guard: MutexGuard<'static, ()>,
@@ -332,6 +341,8 @@ impl PushRegistrationStore {
             temp_file: paths.auth_dir.join(STORE_TEMP_FILE_NAME),
             sounds_file: paths.auth_dir.join(SOUNDS_FILE_NAME),
             sounds_temp_file: paths.auth_dir.join(SOUNDS_TEMP_FILE_NAME),
+            channels_file: paths.auth_dir.join(CHANNELS_FILE_NAME),
+            channels_temp_file: paths.auth_dir.join(CHANNELS_TEMP_FILE_NAME),
             alert_kinds_file: paths.auth_dir.join(ALERT_KINDS_FILE_NAME),
             alert_kinds_temp_file: paths.auth_dir.join(ALERT_KINDS_TEMP_FILE_NAME),
             _guard: guard,
@@ -344,6 +355,7 @@ impl PushRegistrationStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return Ok(PushStoreData {
                     sounds: read_push_sounds(&self.sounds_file),
+                    channels: read_push_channels(&self.channels_file),
                     ..PushStoreData::default()
                 })
             }
@@ -370,12 +382,13 @@ impl PushRegistrationStore {
             budgets: store.budgets,
             receipts: store.receipts,
             sounds: read_push_sounds(&self.sounds_file),
+            channels: read_push_channels(&self.channels_file),
         })
     }
 
     /// Serializes `push-registrations.json` and `push-alert-kinds.json` before it touches either
-    /// file (`push-sounds.json`, written first, is compared with the file on disk before it is
-    /// encoded), then replaces `push-registrations.json` before `push-alert-kinds.json`.
+    /// file (`push-sounds.json` and `push-channels.json`, written first, are compared with the files
+    /// on disk before they are encoded), then replaces `push-registrations.json` before `push-alert-kinds.json`.
     /// A write that fails before `push-registrations.json` is renamed into place keeps the earlier
     /// registrations with their separate choices (`WriteFailed`). Once it is renamed, the separate
     /// choices are written even when flushing the folder failed, so they keep matching the new
@@ -389,6 +402,7 @@ impl PushRegistrationStore {
         let alert_kinds_bytes =
             alert_kinds_bytes(&alert_kinds).map_err(PushStoreError::WriteFailed)?;
         self.write_sounds(data)
+            .and_then(|()| self.write_channels(data))
             .map_err(PushStoreError::WriteFailed)?;
         let flushed = match self.replace_file(&self.file, &self.temp_file, &bytes) {
             Ok(()) => Ok(()),
@@ -404,8 +418,8 @@ impl PushRegistrationStore {
     }
 
     /// Replaces only `push-registrations.json`, for the sender's budget and receipt changes, which
-    /// keep every registration as it is: it neither reads nor writes `push-sounds.json` or
-    /// `push-alert-kinds.json`, so separate choices that cannot be saved never stop a push or a
+    /// keep every registration as it is: it neither reads nor writes `push-sounds.json`,
+    /// `push-channels.json` or `push-alert-kinds.json`, so separate choices that cannot be saved never stop a push or a
     /// receipt. Fails as `write` does (`WriteFailed` before the rename, `PartlySaved` after it).
     pub(crate) fn write_main_only(&self, data: &PushStoreData) -> Result<(), PushStoreError> {
         let bytes = registrations_bytes(data)?;
@@ -453,6 +467,28 @@ impl PushRegistrationStore {
             },
             Some(bytes) => self
                 .replace_file(&self.sounds_file, &self.sounds_temp_file, &bytes)
+                .map_err(ReplaceError::into_error),
+        }
+    }
+
+    /// Writes the channels of the registered phones to their own file, as `write_sounds` does.
+    fn write_channels(&self, data: &PushStoreData) -> io::Result<()> {
+        let channels: BTreeMap<String, PushChannels> = data
+            .channels
+            .iter()
+            .filter(|(machine_id, _)| data.registration(machine_id).is_some())
+            .map(|(machine_id, channels)| (machine_id.clone(), channels.clone()))
+            .collect();
+        if channels == read_push_channels(&self.channels_file) {
+            return Ok(());
+        }
+        match push_channels_bytes(&channels)? {
+            None => match fs::remove_file(&self.channels_file) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            },
+            Some(bytes) => self
+                .replace_file(&self.channels_file, &self.channels_temp_file, &bytes)
                 .map_err(ReplaceError::into_error),
         }
     }

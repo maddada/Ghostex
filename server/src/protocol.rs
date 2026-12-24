@@ -502,6 +502,13 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         / session / agent ids the daemon itself published.
         */
         | "/api/switchDraftAgent"
+        // Same reasoning: a chat with a conversation gets another of the computer's own agents
+        // (joined_chat/switch.rs); it takes ids and a model.
+        | "/api/switchChatAgent"
+        | "/api/packChatMove"
+        | "/api/unpackChatMove"
+        | "/api/finishChatMove"
+        | "/api/cancelChatMove"
         | "/api/moveDraftSession"
         // CDXC:AgentBox 2026-10-01 WHY: same reasoning as switchDraftAgent above; where a draft
         // runs is decided by the daemon that owns the row and runs its CLI.
@@ -578,6 +585,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         */
         | "/api/readSidebarSpaces"
         | "/api/updateSidebarSpaces"
+        // Ghostex Flow's lanes: the same kind of document, refused while Flow is off.
+        | "/api/readFlowLanes"
+        | "/api/updateFlowLanes"
         /*
         CDXC:Sessions 2026-09-11 WHY:
         The custom tag catalog belongs to the daemon whose sessions carry the
@@ -667,6 +677,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // A thread's card and wait, for its coordinator on another computer (coordinators/
         // remote_relay.rs): ids, bounded card text and the saved accounts' names.
         | "/api/readRemoteThreadWait"
+        // The subworkers here of a connected computer's sessions (agents/subworker_links/remote.rs).
+        | "/api/subworkerSessions"
+        // Finished workers here of a connected computer's coordinators (server/finished_worker_runtime.rs).
+        | "/api/finishedWorkers"
         // Repoints `remoteCoordinatorThreadOf` on the thread's computer when a coordinator here
         // moves an existing remote thread to another coordinator here (coordinators/remote_relay.rs).
         | "/api/repointRemoteCoordinatorThread"
@@ -1072,9 +1086,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         */
         "/api/createGithubIssue" | "/api/dismissWorkNotice" => remote_allowed(path),
         // CDXC:RemoteMachines 2026-11-12 WHY: a computer's icon is a picture name the user picked for it (computer_icon.rs); every client that reaches this computer reads it, and the desktop app and phone of its owner set it from wherever they are, so both answer on either listener.
-        "/api/computerIcon" | "/api/setComputerIcon" | "/api/setComputerShortName" => {
-            remote_allowed(path)
-        }
+        "/api/computerIcon"
+        | "/api/setComputerIcon"
+        | "/api/setComputerShortName"
+        | "/api/setComputerLetters" => remote_allowed(path),
         "/api/readWorkTracker" | "/api/setWorkTracker" => full_local(path),
         "/api/updateTeamFlow" => full_local(path),
         /*
@@ -1152,6 +1167,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // computers, and every computer's with the user's rules for this one's clients and the
         // phone (free_computers/). They change nothing.
         "/api/readComputerState" | "/api/listComputerStates" => remote_allowed(path),
+        // The questions this computer asked about expiring limit resets, for the user's other
+        // computers (accounts/reset_asks/peers.rs). It changes nothing.
+        "/api/readResetAsks" => remote_allowed(path),
         // The Ghostex app on this computer says how long it had no input (free_computers/).
         "/api/reportComputerInput" => full_local(path),
         // Hides the warning until what is low clears (or snoozes memory alerts), from any of the user's devices.
@@ -1179,6 +1197,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // A recorded or typed turn for a call the client opened (`voice_agent/clip.rs`): any client that may call.
         "/api/voiceAgentClip" | "/api/voiceAgentText" => remote_allowed(path),
         "/api/setVoiceAgentKey" => full_local(path),
+        // Hey Ghostex's check of the name and its pick of the coordinator, for the app on this
+        // computer, whose microphone listens (voice_agent/hey_ghostex.rs).
+        "/api/heyGhostexCheck" | "/api/heyGhostexPick" => full_local(path),
         // Media Gen (server/src/media/): image, image-edit, and video generation across OpenRouter,
         // Google AI Studio, fal.ai, and official Antigravity/Codex subscription workers. Keys and
         // gallery live on the main computer (`/api/mediaRemote` for peer gxserver-to-gxserver calls).
@@ -1215,6 +1236,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // A session's to-dos for the user (session_needs_you/): kept by the `ghostex needs-you`
         // an agent runs on this computer. The user's Done arrives as `/api/coordinatorBoard`.
         "/api/sessionNeedsYou" => full_local(path),
+        // What agents changed in Ghostex, with undo, and the things they may change (agent_controls/).
+        crate::agent_controls::AGENT_CONTROLS_ENDPOINT => full_local(path),
         "/api/agentReminders" => full_local(path),
         // `ghostex automation-fire` (automations/events.rs): a script, CI step or agent on this
         // computer fires an automation's event trigger.
@@ -1249,6 +1272,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // that computer's relay: like machineExtensions, remote_screen/switch.rs checks the caller
         // (CDXC:RemoteScreen 2026-12-14 there).
         crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT => remote_allowed(path),
+        // Settings > macOS Permissions with this Mac picked on another computer, and the phone's
+        // read-only list; mac_permissions.rs checks who may do more than read.
+        ghostex_gx_protocol::mac_permissions::MAC_PERMISSIONS_ENDPOINT => remote_allowed(path),
         // CDXC:AgentProviders 2026-12-03 WHY: Settings > Agents' Memory group with this computer
         // picked on another computer's app reads and writes Claude's and Codex's own settings files
         // here; like machineExtensions above, every request reaches the router as a local one, so
@@ -1547,6 +1573,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         crate::feedback::FEEDBACK_AGENT_OPTIONS_ENDPOINT => full_local(path),
         // CDXC:Chief 2026-11-08 WHY: another computer's Chief finds this computer's Chief through `status` (`ghostex chief send --computer`), and the desktop reaches a connected computer's Chief through its tunnel. Creating or moving Chief stays with this computer's own app, phone and terminal: the handler refuses peers and sessions (chief/endpoint.rs `may_change_chief`).
         crate::chief::CHIEF_ENDPOINT => remote_allowed(path),
+        // CDXC:Islands 2026-12-23 WHY: Ghostex Flow asks the gxserver it runs on, which knows every connected computer's chats; a connected computer has a Flow of its own and gets the lanes through sync.
+        crate::flow_agent::FLOW_AGENT_ENDPOINT => full_local(path),
         // CDXC:GBots 2026-11-09 WHY: a GBot's chat on a connected computer reads its brief and keeps its memory on the GBot's home computer; that computer's gxserver sends the call (never its relay, relay.rs), and the handler answers only a peer, for a session it started there as that GBot's chat (gbots/computer/home.rs).
         crate::gbots::GBOTS_REMOTE_ENDPOINT => remote_allowed(path),
         /*
