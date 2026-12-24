@@ -269,15 +269,23 @@ fn model_menu_pick_action(
             }
             // Ghostex AI on a computer whose Ghostex is from before 2026-12-24: its picker changes
             // its agent as Change Agent on its row does there, with a new chat (GitHub #1807).
-            if !crate::extras::coordinator_threads::is_chief(
+            let is_chief = crate::extras::coordinator_threads::is_chief(
                 state.session.coordinator_threads.as_deref(),
-            ) {
+            );
+            if !is_chief && !crate::menus::chat_switch::hands_off(state) {
                 // Its agent stays, and its picker lists no other agent's models.
                 return Vec::new();
             }
-            state.pickers.model_menu_view = Default::default();
+            if is_chief {
+                state.pickers.model_menu_view = Default::default();
+            }
             vec![Effect::HostAction {
-                action: "changeChiefAgent".to_string(),
+                action: if is_chief {
+                    "changeChiefAgent"
+                } else {
+                    "handoffToModel"
+                }
+                .to_string(),
                 params: Box::new(json!({
                     "provider": provider.as_str(),
                     "model": model,

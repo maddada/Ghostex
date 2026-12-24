@@ -258,7 +258,9 @@ fn model_menu_context(state: &ChatState, options: &NativeChatOptions) -> Option<
         disabled: !options.can_pick_model,
         session_key: options.session_key.clone(),
         draft,
+        hands_off: crate::menus::chat_switch::hands_off(state),
         keeps_agent: agent_tabs.is_empty()
+            && !crate::menus::chat_switch::hands_off(state)
             && !crate::extras::coordinator_threads::is_chief(
                 state.session.coordinator_threads.as_deref(),
             ),

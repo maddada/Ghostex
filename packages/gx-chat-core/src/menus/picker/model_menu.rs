@@ -298,6 +298,10 @@ pub struct ModelMenuTab {
     pub icon: Option<String>,
     pub name: String,
     pub active: bool,
+    /// Another agent's tab in a chat whose computer can't switch it in place: its models open the
+    /// Handoff sheet. Set by [`crate::menus::picker::projection::model_menu_projection`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub handoff: bool,
 }
 
 /// `modelMenuFavoriteKey`.
@@ -428,6 +432,7 @@ pub fn model_menu_tabs_in(
             icon: Some(first.icon.clone()),
             name: first.agent_name.clone(),
             active: tab == ModelMenuTabId::Provider(provider),
+            handoff: false,
         });
     }
     tabs
@@ -440,6 +445,7 @@ pub fn model_menu_favorites_tab(active: bool) -> ModelMenuTab {
         icon: None,
         name: "Favorites".to_string(),
         active,
+        handoff: false,
     }
 }
 

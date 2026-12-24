@@ -16,7 +16,7 @@ use crate::menus::picker::model_menu::{
     model_menu_empty_text, model_menu_entries, model_menu_legacy_count, model_menu_pick_value,
     model_menu_rows_with_side_list, model_menu_search_enabled, ModelMenuCatalogs, ModelMenuCurrent,
     ModelMenuEffort, ModelMenuEntries, ModelMenuRow, ModelMenuTabId, ModelMenuView,
-    MODEL_MENU_SEARCH_PLACEHOLDER,
+    MODEL_MENU_FAVORITES_TAB, MODEL_MENU_SEARCH_PLACEHOLDER,
 };
 use crate::menus::picker::model_picker::{
     model_picker_scope_reason, model_picker_supports_session_scope, ModelPickerProvider,
@@ -61,6 +61,8 @@ pub struct ModelMenuContext {
     /// A started chat that can't change its agent (`menus/chat_switch.rs`): only the models of its
     /// own agent are listed.
     pub keeps_agent: bool,
+    /// Another agent's model opens the Handoff sheet (`menus/chat_switch.rs` `hands_off`).
+    pub hands_off: bool,
     /// The agents the chat can start or go on with, one tab each (`picker::agent_tabs`); empty in
     /// a chat that keeps its agent.
     pub agent_tabs: Vec<ModelMenuAgentTab>,
@@ -522,7 +524,16 @@ pub fn model_menu_projection(
             &tab.clone().unwrap_or_else(|| requested.clone()),
             open_agent,
             &order,
-        ),
+        )
+            .into_iter()
+            .map(|mut entry| {
+                entry.handoff = context.hands_off
+                    && entry.id != MODEL_MENU_FAVORITES_TAB
+                    && context.provider.map(|provider| provider.as_str())
+                        != Some(entry.id.as_str());
+                entry
+            })
+            .collect::<Vec<_>>(),
         "rows": rows_json,
         // The tab's Legacy models list: a toggle below the current models, whose rows follow
         // them in `rows` while it is open.

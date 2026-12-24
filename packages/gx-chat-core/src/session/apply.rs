@@ -565,6 +565,7 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
         None if result.chat_agents.is_none() => state.session.chat_stays = false,
         None => {}
     }
+    state.session.agents_read = true;
     state.session.switchable_agents = result
         .switchable_agents
         .clone()
