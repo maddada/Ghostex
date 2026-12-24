@@ -513,7 +513,12 @@ fn send_while_recording(
             LIVE_PIECE_TIMEOUT,
             Duration::ZERO,
         );
-        let Ok(answer) = answer else { return sent };
+        let answer = match answer {
+            Ok(answer) => answer,
+            // Hey Ghostex waits for "over" in the words, so a busy computer must not end them.
+            Err(_) if live_words => continue,
+            Err(_) => return sent,
+        };
         let Some(received) = answer["received"].as_u64() else {
             return sent;
         };

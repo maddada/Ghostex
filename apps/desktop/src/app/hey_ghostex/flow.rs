@@ -249,7 +249,7 @@ impl GhostexGpuiApp {
             began: now,
             changed: now,
             loud: now,
-            paused_after: None,
+            spoke_up: None,
             circles: Vec::new(),
             placed: Default::default(),
             front,

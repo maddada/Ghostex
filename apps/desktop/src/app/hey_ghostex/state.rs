@@ -20,6 +20,8 @@ use crate::app::voice_agent::recorder::ActiveRecording;
 
 /// How long after a word was spoken it may take until it is written.
 const WRITING: Duration = Duration::from_millis(1500);
+const A_PAUSE: Duration = Duration::from_millis(1000);
+const ONE_WORD: Duration = Duration::from_millis(1200);
 
 #[derive(Default)]
 pub(crate) struct HeyGhostex {
@@ -69,8 +71,8 @@ pub(super) struct Talk {
     pub(super) changed: Instant,
     /// When the microphone last heard something that isn't silence.
     pub(super) loud: Instant,
-    /// How many words there were when the voice went on after a pause.
-    pub(super) paused_after: Option<usize>,
+    /// When the voice went on after the last pause.
+    pub(super) spoke_up: Option<Instant>,
     pub(super) circles: Vec<Circle>,
     /// Up to where in the recording the words went last, and how many there were.
     pub(super) placed: (Duration, usize),
@@ -96,16 +98,19 @@ pub(super) struct Talk {
 }
 
 impl Talk {
-    /// Hex writes no full stop before a "cancel" said after a pause, so the pause tells.
+    /// Hex writes no full stop before a "cancel" said after a pause, so the sound tells: a voice
+    /// this short after a pause said one word.
     pub(super) fn ending(&self) -> Ending<'_> {
-        let alone = self.paused_after == Some(words::count(&self.words).saturating_sub(1));
+        let alone = self
+            .spoke_up
+            .is_some_and(|since| self.loud - since <= ONE_WORD);
         words::ending_with(&self.words, alone)
     }
 
-    /// A voice was heard: remembers the words before it when there was a pause.
+    /// A voice was heard.
     pub(super) fn voice(&mut self, now: Instant) {
-        if now - self.loud >= WRITING {
-            self.paused_after = Some(words::count(&self.words));
+        if now - self.loud >= A_PAUSE {
+            self.spoke_up = Some(now);
         }
         self.loud = now;
     }
