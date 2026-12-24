@@ -703,17 +703,26 @@ impl NativeChatView {
                 0.0
             })
             * s);
+        // CDXC:Coordinators 2026-12-24 WHY: The page stands on whole points and is a whole number
+        // of them tall: Chromium drew it up to two points short of a box with a fraction, and the
+        // browser's first background colour showed there as a dark line after a switch to light.
+        let top = room.origin.y + settled.origin.y + px(1.0);
+        let head = (top + head).round() - top;
         let slot = size(
-            (settled.size.width - px(2.0 + 2.0 * PAGE_SIDE * s)).max(px(0.0)),
-            (settled.size.height - px(2.0 + PAGE_FOOT * s) - head).max(px(0.0)),
+            (settled.size.width - px(2.0 + 2.0 * PAGE_SIDE * s))
+                .max(px(0.0))
+                .floor(),
+            (settled.size.height - px(2.0 + PAGE_FOOT * s) - head)
+                .max(px(0.0))
+                .floor(),
         );
         // Where the page ends up, in the window: its background is cut from the picture there.
         let settled_left = room.origin.x - slide * share + if whole { px(0.0) } else { slide };
         self.board.catch_up_look.slot = slot;
         let still_size = self.board.catch_up_look.still_size;
         let page_at = point(
-            settled_left + settled.origin.x + px(1.0 + PAGE_SIDE * s),
-            room.origin.y + settled.origin.y + px(1.0) + head,
+            settled_left + settled.origin.x + (settled.size.width - slot.width) / 2.0,
+            top + head,
         );
         self.place_catch_up_backdrop(page_at, p.light, cx);
         // The page comes in over the card's own title while the card starts to grow.
