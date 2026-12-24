@@ -39,7 +39,11 @@ fn details(message: &ChatMessage) -> Option<&Value> {
 
 fn model_name(details: &Value, key: &str) -> Option<String> {
     let name = shown_model_name(details[key].as_str()?);
-    (!name.is_empty()).then_some(name)
+    // Claude names the model it was asked for the way it was asked: "opus[1m]" for "Opus".
+    let name = name.split('[').next().unwrap_or_default().trim();
+    let mut letters = name.chars();
+    let first = letters.next()?;
+    Some(format!("{}{}", first.to_uppercase(), letters.as_str()))
 }
 
 /// The row's title, or `None` for any other row.
