@@ -1,7 +1,9 @@
 //! The ⋯ menus and the ⓘ note of the Devices page: one small button, its popover drawn inside the
 //! Settings window.
 use super::*;
-use crate::app::window::settings_modal::{fields::settings_menu_panel, palette::SettingsPalette};
+use crate::app::window::settings_modal::{
+    fields::settings_menu_panel, palette::SettingsPalette, tabs::remote::YOUR_COMPUTERS,
+};
 use gpui::{Anchor, anchored, deferred, point};
 use std::rc::Rc;
 
@@ -308,7 +310,17 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// The menu beside Add computer.
+    /// Shows the Overview for a row of the page menu whose result is there, and answers whether it
+    /// was already open, so the row can turn what it shows off again.
+    fn bring_overview(&mut self, cx: &mut Context<Self>) -> bool {
+        let there = self.on_devices_overview();
+        if !there {
+            self.show_controls(YOUR_COMPUTERS, cx);
+        }
+        there
+    }
+
+    /// The menu beside Add computer, on every Devices page.
     pub(super) fn page_menu(
         &self,
         c: &Checks,
@@ -316,53 +328,60 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let several = computers(c).len() >= 2;
+        let there = self.on_devices_overview();
         let mut rows = vec![];
         if several {
             rows.push(item("Connect two computers…", |app, _, cx| {
-                app.toggle_connect_picker(cx)
+                if app.bring_overview(cx) || !app.native_sidebar.checks.picker_open {
+                    app.toggle_connect_picker(cx)
+                }
             }));
         }
         // While something fails the button beside this menu does it.
         if !trouble && !c.busy && c.running.is_none() {
             rows.push(item("Check now", |app, _, cx| {
+                app.bring_overview(cx);
                 app.request_device_checks(true, cx)
             }));
         }
         if several {
             rows.push(
                 item("What the arrows mean", |app, _, cx| {
+                    let there = app.bring_overview(cx);
                     let c = &mut app.native_sidebar.checks;
-                    c.legend = !c.legend;
+                    c.legend = !(there && c.legend);
                     cx.notify();
                 })
-                .checked(c.legend),
+                .checked(there && c.legend),
             );
         }
         if trouble {
             rows.push(
                 item("Connection details", |app, _, cx| {
+                    let there = app.bring_overview(cx);
                     let c = &mut app.native_sidebar.checks;
-                    c.details = !c.details;
+                    c.details = !(there && c.details);
                     if c.details {
                         scroll_down(&c.scroll);
                     }
                     cx.notify();
                 })
-                .checked(c.details),
+                .checked(there && c.details),
             );
         }
         #[cfg(not(ghostex_web))]
         if c.pairs.any() || c.pairs.open {
             rows.push(
                 item("Approved pairs", |app, _, cx| {
+                    let there = app.bring_overview(cx);
                     let c = &mut app.native_sidebar.checks;
-                    c.pairs.open = !c.pairs.open;
+                    c.pairs.open = !(there && c.pairs.open);
                     if c.pairs.open {
                         scroll_down(&c.scroll);
                     }
                     cx.notify();
                 })
-                .checked(c.pairs.open),
+                .checked(there && c.pairs.open),
             );
         }
         self.dots_menu("page", "More for Devices", rows, cx)

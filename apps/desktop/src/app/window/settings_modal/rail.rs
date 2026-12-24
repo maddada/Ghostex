@@ -1,5 +1,5 @@
 //! `SettingsSidebarNavigation`: the two-column Settings sidebar (CDXC:Settings 2026-12-02 and
-//! 2026-12-05 at `RailTier` in model.rs): a narrow icon rail on the left for the seven groups and
+//! 2026-12-05 at `RailTier` in model.rs): a narrow icon rail on the left for the groups and
 //! the three pages that stand on it alone (Updates and Experience on top, About at the bottom),
 //! beside a sub-page list of the selected group's pages with full labels (none for a page that
 //! stands alone), plus expandable Hotkeys sections (titles
@@ -172,6 +172,11 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
             SettingsTabId::SizeZoom => general.subsection_visible("sizeZoom"),
             SettingsTabId::WindowLayout => general.subsection_visible("windowLayout"),
             SettingsTabId::Hotkeys => !sections.is_empty(),
+            tab if tab.is_devices_page() => super::tabs::remote::search_page_sections(store)
+                .is_none_or(|found| {
+                    tab.devices_section()
+                        .is_some_and(|own| found.contains(&own))
+                }),
             other => match other.general_group() {
                 Some(group) => general.group_visible(group),
                 None => store.tab_search(other).has_matches(),
@@ -380,7 +385,7 @@ fn render_page(
     shell: &GpuiSettingsModalWindow,
     p: &SettingsPalette,
     page: RailPage,
-    active_tab: SettingsTabId,
+    active: bool,
     cx: &mut Context<GpuiSettingsModalWindow>,
 ) -> AnyElement {
     let wash = ui_hover_wash(p.foreground);
@@ -395,7 +400,6 @@ fn render_page(
     let has_sections = !page.sections.is_empty();
     let page_fold_key = format!("page:{}", tab.id());
     let (page_fraction, page_present) = shell.rail.fold(&page_fold_key, has_sections && expanded);
-    let active = active_tab == tab;
     let row = rail_page(
         p,
         tab.id(),
@@ -607,7 +611,8 @@ fn render_page(
 }
 
 /// One button in the narrow left icon rail: neutral icon + short label for a `RailTier`, with
-/// `count` (the Updates count) muted in its top-right corner.
+/// `count` (the Updates count) muted in its top-right corner. `tight` draws it lower, for a window
+/// too short for the whole rail.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn rail_group(
     p: &SettingsPalette,
@@ -617,6 +622,7 @@ pub(crate) fn rail_group(
     icon: &'static str,
     selected: bool,
     count: Option<u64>,
+    tight: bool,
     press: BoundPress,
 ) -> AnyElement {
     let accent = p.raised_hover;
@@ -635,10 +641,14 @@ pub(crate) fn rail_group(
         .relative()
         .w_full()
         .flex_shrink_0()
-        .min_h(px(50.0))
+        .min_h(px(if tight {
+            TIGHT_ICON_BUTTON
+        } else {
+            ICON_BUTTON
+        }))
         .px(px(1.0))
-        .py(px(6.0))
-        .gap(px(4.0))
+        .py(px(if tight { 3.0 } else { 6.0 }))
+        .gap(px(if tight { 2.0 } else { 4.0 }))
         .items_center()
         .justify_center()
         .rounded(px(MODAL_RADIUS_CONTROL))
@@ -681,6 +691,7 @@ pub(crate) fn render_rail(
     p: &SettingsPalette,
     pages: Vec<RailPage>,
     active_tab: SettingsTabId,
+    window: &gpui::Window,
     cx: &mut Context<GpuiSettingsModalWindow>,
 ) -> AnyElement {
     let mut grouped: Vec<(RailTier, Vec<RailPage>)> = RailTier::ALL
@@ -705,6 +716,11 @@ pub(crate) fn render_rail(
         .and_then(|payload| payload["count"].as_u64())
         .filter(|count| *count > 0);
 
+    // CDXC:Settings 2026-12-24 WHY: with Devices the rail's twelve buttons are taller than the
+    // smallest Settings window, which pushed About out of sight; there they sit closer together.
+    let tight = f32::from(window.viewport_size().height) < icon_rail_height(grouped.len());
+    // Devices' results from several of its pages belong to none of them.
+    let devices_results = shell.store.read(cx).devices_results();
     let active_tier = active_tab.tier();
     let selected_tier = if grouped.iter().any(|(tier, _)| *tier == active_tier) {
         Some(active_tier)
@@ -743,6 +759,7 @@ pub(crate) fn render_rail(
                 (*tier == RailTier::Updates)
                     .then_some(updates_count)
                     .flatten(),
+                tight,
                 bind_press(cx, move |shell, window, cx| {
                     if !active_in_bucket {
                         shell.select_page_from_group(target_tab, start_at_top, window, cx);
@@ -768,7 +785,8 @@ pub(crate) fn render_rail(
         sub_items.push(rail_heading(p, tier.title()));
         if let Some((_, bucket)) = grouped.into_iter().find(|(t, _)| *t == tier) {
             for page in bucket {
-                sub_items.push(render_page(shell, p, page, active_tab, cx));
+                let selected = page.tab == active_tab && !devices_results;
+                sub_items.push(render_page(shell, p, page, selected, cx));
             }
         }
     }
@@ -873,6 +891,14 @@ const ICON_RAIL_PADDING_X: f32 = RAIL_PANEL_INSET;
 const ICON_RAIL_PADDING_Y: f32 = RAIL_PANEL_INSET;
 const SUB_RAIL_PADDING_X: f32 = RAIL_PANEL_INSET;
 const SUB_RAIL_PADDING_Y: f32 = RAIL_PANEL_INSET;
+/// The icon rail's button height, and its height in a window too short for the whole rail.
+const ICON_BUTTON: f32 = 50.0;
+const TIGHT_ICON_BUTTON: f32 = 40.0;
+/// The window height that fits `buttons` icon-rail buttons: each with the gap under it, the spacer
+/// over About, the panel's insets and border, and the window's top band and bottom padding.
+fn icon_rail_height(buttons: usize) -> f32 {
+    buttons as f32 * (ICON_BUTTON + 4.0) + 4.0 + 2.0 * (ICON_RAIL_PADDING_Y + 1.0) + 36.0
+}
 /// Horizontal padding inside each sub-page row.
 const SUB_RAIL_ROW_PADDING_X: f32 = 5.0;
 
@@ -925,7 +951,7 @@ pub(crate) fn render_no_matches(
                         h_flex()
                             .id(SharedString::from(format!("no-matches-{}", tab.id())))
                             .role(gpui::Role::Button)
-                            .aria_label(tab.title())
+                            .aria_label(tab.result_title())
                             .h(px(32.0))
                             .pl(px(10.0))
                             .pr(px(12.0))
@@ -941,7 +967,7 @@ pub(crate) fn render_no_matches(
                             .active(move |this| this.bg(hsla(fills.pressed)))
                             .on_click(move |_: &ClickEvent, window, cx| on_select(tab, window, cx))
                             .child(settings_icon(tab.icon(), 16.0, p.foreground))
-                            .child(ghostex_i18n::tr(tab.title()))
+                            .child(tab.result_title())
                     })),
             )
         })

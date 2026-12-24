@@ -214,7 +214,11 @@ pub(crate) fn extra_tab_search(
             section.title.as_str()
         };
         let mut result = section_search(query, title, &rows);
-        if tab_title_matches {
+        // A Devices section is found by the name of the page that shows it, too.
+        let page_name_matches = tab == "remote"
+            && ghostex_settings_catalog::devices_page_title(&section.id)
+                .is_some_and(|title| title_matches(query, title));
+        if tab_title_matches || page_name_matches {
             result.section_matches = true;
         }
         sections.insert(section.id.clone(), result);

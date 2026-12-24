@@ -1563,6 +1563,7 @@ impl ControlPanel {
                 icon,
                 selected,
                 None,
+                false,
                 bind_press(cx, move |panel, _, cx| {
                     panel.navigate(panel.last_page[i], cx)
                 }),

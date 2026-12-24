@@ -486,7 +486,12 @@ pub fn catalog() -> Catalog {
                 tab: (page.id, page.title),
                 group: None,
                 section: section.id.to_string(),
-                section_title: section.title.to_string(),
+                // Each Devices section is a page in the Devices list, so a path names the page.
+                section_title: (page.id == "remote")
+                    .then(|| crate::devices_page_title(section.id))
+                    .flatten()
+                    .unwrap_or(section.title)
+                    .to_string(),
             };
             for row in &section.settings {
                 push(catalog_entry(row, &location), &mut entries);
