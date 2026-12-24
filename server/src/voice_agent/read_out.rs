@@ -463,7 +463,7 @@ const NAMED_TOOLS: &[&str] = &[
     "Task",
     "Monitor",
     "Task output",
-    // Codex's permissions request (acp/driver_codex.rs) and Cursor's delete
+    // Codex's permissions request (acp/driver_codex/) and Cursor's delete
     // (acp/driver_cursor/permissions.rs).
     "Permissions",
     "Delete",
