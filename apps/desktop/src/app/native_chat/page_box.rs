@@ -46,7 +46,11 @@ impl NativeChatView {
     }
 
     /// The host actions of the core that are a page box's own; whether `request` was one.
-    pub(super) fn take_page_box_request(&mut self, request: &Value, cx: &mut Context<Self>) -> bool {
+    pub(super) fn take_page_box_request(
+        &mut self,
+        request: &Value,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if request["method"] != ghostex_gx_chat_core::composer::page_box::HANDED_OVER {
             return false;
         }

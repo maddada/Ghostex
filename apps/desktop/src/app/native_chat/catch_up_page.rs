@@ -65,7 +65,9 @@ impl PageChangeHost for NativeChatView {
 
     fn tell_page(&mut self, state: ChangeBoxState, cx: &mut Context<Self>) {
         if let Some(surface) = &self.board.catch_up_page.surface {
-            surface.update(cx, |surface, _| surface.execute_app_owned_script(&state.script()));
+            surface.update(cx, |surface, _| {
+                surface.execute_app_owned_script(&state.script())
+            });
         }
     }
 

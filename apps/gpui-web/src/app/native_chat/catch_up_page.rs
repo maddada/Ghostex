@@ -351,25 +351,30 @@ impl NativeChatView {
                 .size_full()
                 .flex()
                 .flex_col()
-                .child(div().flex_1().min_h_0().w_full().child(
-                    gpui::canvas(
-                        |_, _, _| {},
-                        move |bounds, _, _, _| {
-                            let request = js_sys::Object::new();
-                            let set = |key: &str, value: JsValue| {
-                                let _ =
-                                    js_sys::Reflect::set(&request, &JsValue::from_str(key), &value);
-                            };
-                            set("url", JsValue::from_str(&load));
-                            set("x", JsValue::from_f64(f32::from(bounds.origin.x) as f64));
-                            set("y", JsValue::from_f64(f32::from(bounds.origin.y) as f64));
-                            set("w", JsValue::from_f64(f32::from(bounds.size.width) as f64));
-                            set("h", JsValue::from_f64(f32::from(bounds.size.height) as f64));
-                            call_page(request.into());
-                        },
-                    )
-                    .size_full(),
-                ))
+                .child(
+                    div().flex_1().min_h_0().w_full().child(
+                        gpui::canvas(
+                            |_, _, _| {},
+                            move |bounds, _, _, _| {
+                                let request = js_sys::Object::new();
+                                let set = |key: &str, value: JsValue| {
+                                    let _ = js_sys::Reflect::set(
+                                        &request,
+                                        &JsValue::from_str(key),
+                                        &value,
+                                    );
+                                };
+                                set("url", JsValue::from_str(&load));
+                                set("x", JsValue::from_f64(f32::from(bounds.origin.x) as f64));
+                                set("y", JsValue::from_f64(f32::from(bounds.origin.y) as f64));
+                                set("w", JsValue::from_f64(f32::from(bounds.size.width) as f64));
+                                set("h", JsValue::from_f64(f32::from(bounds.size.height) as f64));
+                                call_page(request.into());
+                            },
+                        )
+                        .size_full(),
+                    ),
+                )
                 .children(self.board.catch_up_page.change_box.shown())
                 .into_any_element(),
         )

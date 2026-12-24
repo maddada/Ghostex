@@ -214,12 +214,7 @@ impl NativeChatView {
         }
         // That box under Catch up's Live page is a view of its own inside this one, and its keys
         // pass here first.
-        if self
-            .board
-            .catch_up_page
-            .change_box
-            .has_keyboard(window, cx)
-        {
+        if self.board.catch_up_page.change_box.has_keyboard(window, cx) {
             return;
         }
         // The question keys (Control+Option+Enter, the arrows) reach their app hotkeys, never the

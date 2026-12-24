@@ -699,7 +699,10 @@ fn settle(id: &str, outcome: PendingActionOutcome, cx: &mut App) -> Option<Durat
 }
 
 /// The remote computer's current tunnel to its gxserver, asked of any window that knows it.
-pub(crate) fn remote_target(machine_id: &str, cx: &mut App) -> Option<GpuiRemoteGxserverRequestTarget> {
+pub(crate) fn remote_target(
+    machine_id: &str,
+    cx: &mut App,
+) -> Option<GpuiRemoteGxserverRequestTarget> {
     let apps = cx
         .try_global::<PendingActions>()
         .map(|queue| queue.apps.clone())

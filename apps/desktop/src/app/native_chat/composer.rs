@@ -320,7 +320,11 @@ impl NativeChatView {
 
     /// The pictures still on their way go where the caret is, as a paste that lands writes them
     /// (packages/gx-chat-core/src/composer/attaching.rs); `submission` takes them along.
-    pub(super) fn claim_uploads_for_send(&mut self, submission: &mut Value, cx: &mut Context<Self>) {
+    pub(super) fn claim_uploads_for_send(
+        &mut self,
+        submission: &mut Value,
+        cx: &mut Context<Self>,
+    ) {
         if !self.attachments_on_their_way() {
             return;
         }
@@ -1090,8 +1094,8 @@ impl NativeChatView {
                 .mr(px(-2.0 * s))
                 .child(self.expand_button(p, cx))
         });
-        let options =
-            (!self.collab_guest() && !self.is_page_box()).then(|| self.render_option_pills(&model, &effort, p, cx));
+        let options = (!self.collab_guest() && !self.is_page_box())
+            .then(|| self.render_option_pills(&model, &effort, p, cx));
         let toolbar = self.render_toolbar(p, cx);
         // Quiet lines about the box itself (box_notes.rs), under its text.
         let notes = self

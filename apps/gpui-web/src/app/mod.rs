@@ -36,13 +36,13 @@ pub(crate) mod native_storage;
 pub(crate) mod notice_modal_host;
 /// A stand-in: the page has no owner key (`owner_security.rs`).
 pub(crate) mod owner_security;
+/// The chat box under a Live page (the desktop's file).
+pub(crate) mod page_change_box;
 /// The window panels' tween alone (the page has none of the desktop's panels), which the chat's
 /// docked Session details column slides on.
 #[allow(dead_code)]
 #[path = "../../../desktop/src/app/panel_motion/tween.rs"]
 pub(crate) mod panel_motion;
-/// The chat box under a Live page (the desktop's file).
-pub(crate) mod page_change_box;
 pub(crate) mod project_file_trust;
 /// The rail at the window's left edge (the desktop's files; `web_host/sidebar_rail.rs` is its host).
 pub(crate) mod sidebar_rail;

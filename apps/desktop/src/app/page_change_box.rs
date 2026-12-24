@@ -16,8 +16,8 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -480,9 +480,9 @@ impl PageChangeBox {
             Some("files") => Some(false),
             _ => None,
         };
-        let picked = cx.prompt_for_paths(
-            crate::GhostexGpuiApp::attachment_path_prompt_options(true, folders),
-        );
+        let picked = cx.prompt_for_paths(crate::GhostexGpuiApp::attachment_path_prompt_options(
+            true, folders,
+        ));
         let view = self.view.downgrade();
         cx.spawn(async move |_, cx| {
             let Ok(Ok(Some(paths))) = picked.await else {
@@ -678,7 +678,9 @@ fn wait_in_outbox(sent: Entity<PageChangeBox>, cx: &mut App) {
 }
 
 fn leave_outbox(sent: Entity<PageChangeBox>, cx: &mut App) {
-    cx.default_global::<Outbox>().0.retain(|entry| entry != &sent);
+    cx.default_global::<Outbox>()
+        .0
+        .retain(|entry| entry != &sent);
 }
 
 #[cfg(not(ghostex_web))]
@@ -708,7 +710,8 @@ impl PageChangeBox {
             self.page.machine_id.clone(),
             cx,
         );
-        leave_outbox(cx.entity(), cx);
+        // The box's draft is marked as sent after the text was handed over.
+        self.leave_later(cx);
     }
 
     /// Posts the request itself, trying again for a while; its words go back to the box when

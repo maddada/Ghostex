@@ -54,7 +54,9 @@ impl PageChangeHost for GhostexGpuiApp {
             .as_ref()
             .and_then(gpui::WeakEntity::upgrade)
         {
-            surface.update(cx, |surface, _| surface.execute_app_owned_script(&state.script()));
+            surface.update(cx, |surface, _| {
+                surface.execute_app_owned_script(&state.script())
+            });
         }
     }
 
