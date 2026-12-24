@@ -48,18 +48,6 @@ pub(crate) fn thread_depth(session: &NativeSidebarSession) -> f32 {
         .unwrap_or(0) as f32
 }
 
-/// How many levels the list itself draws a row in from its edge, before its place among threads:
-/// one for a chat inside a lane of Ghostex Flow (native_sidebar/flow/), none elsewhere.
-pub(crate) const LIST_LEVEL: &str = "listLevel";
-
-pub(crate) fn list_level(session: &NativeSidebarSession) -> f32 {
-    session
-        .details
-        .get(LIST_LEVEL)
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as f32
-}
-
 fn tree_line_color() -> gpui::Rgba {
     chrome_color(0x4a4a4a, 0xc8c8c8)
 }
@@ -114,7 +102,6 @@ pub(crate) fn thread_tree_lines(
     // Past the depth limit a row is drawn at its parent's level, so a line passing it at that
     // level is its own line, drawn on through the row.
     let own_level = 1_u64 << depth as u32;
-    let indent = list_level(session) * THREAD_INDENT;
     let own = (depth >= 1.0).then(|| {
         let last = session.details.get("threadLast").and_then(Value::as_bool) == Some(true);
         let through = !last || passing & own_level != 0;
@@ -126,7 +113,7 @@ pub(crate) fn thread_tree_lines(
         div()
             .absolute()
             .top(px(-rise))
-            .left(px((indent + tree_line_x(depth)) * scale))
+            .left(px(tree_line_x(depth) * scale))
             .w(px((THREAD_INDENT - 5.0) * scale))
             .h(if through {
                 px(rise + height + super::session_list::SESSION_SPACING * scale)
@@ -153,25 +140,16 @@ pub(crate) fn thread_tree_lines(
             )
             .into_any_element()
     });
-    own.into_iter().chain(passing_lines(
-        passing & !own_level,
-        indent,
-        card_height,
-        scale,
-    ))
+    own.into_iter()
+        .chain(passing_lines(passing & !own_level, card_height, scale))
 }
 
 /// The pieces of the passing tree lines (gx-core `RowNesting::passing_lines`, one bit per level)
-/// beside a row `height` tall and `indent` in, unscaled and without the gap under it.
+/// beside a row `height` tall, unscaled and without the gap under it.
 ///
 /// CDXC:Coordinators 2026-10-25 WHY:
 /// The list builds only the rows on screen (CDXC:Sidebar 2026-09-17 in session_list.rs), and the row a line starts from is often scrolled off while rows it passes are on screen, so each row draws its own piece of every line that passes it. A piece runs from the gap above the row to the bottom of the gap under it: neighbouring pieces overlap by one gap, so they meet whatever pixels the sidebar zoom rounds them to.
-fn passing_lines(
-    mut lines: u64,
-    indent: f32,
-    height: f32,
-    scale: f32,
-) -> impl Iterator<Item = AnyElement> {
+fn passing_lines(mut lines: u64, height: f32, scale: f32) -> impl Iterator<Item = AnyElement> {
     let spacing = super::session_list::SESSION_SPACING;
     std::iter::from_fn(move || {
         if lines == 0 {
@@ -183,7 +161,7 @@ fn passing_lines(
             div()
                 .absolute()
                 .top(px(-spacing * scale))
-                .left(px((indent + tree_line_x(level as f32)) * scale))
+                .left(px(tree_line_x(level as f32) * scale))
                 .w(px(1.0 * scale))
                 .h(px((height + 2.0 * spacing) * scale))
                 .bg(tree_line_color())
@@ -511,7 +489,7 @@ pub(crate) fn worktree_branch_line(
 }
 
 /// The "N older threads" row's height, unscaled and without the gap under it.
-pub(super) const OLDER_THREADS_ROW_HEIGHT: f32 = 24.0;
+const OLDER_THREADS_ROW_HEIGHT: f32 = 24.0;
 
 /// An expanded coordinator whose older threads wait behind its "N older threads" row.
 #[derive(Clone, Debug)]
@@ -532,16 +510,21 @@ pub(crate) struct OlderThreadsRow {
     pub(crate) subworkers: bool,
 }
 
-/// What the row says that lists a coordinator's older threads, or tucks them away again.
-pub(super) fn older_threads_label(shown: bool, count: u64, finished: bool) -> String {
-    // CDXC:WorkMode 2026-11-20 SEE-ALSO: gx-core `is_finished_thread` (the user's decision, Q4286): the row names finished threads when they are all it holds.
-    match (shown, count, finished) {
-        (true, _, true) => "Hide finished threads".to_string(),
-        (true, _, false) => "Hide older threads".to_string(),
-        (false, 1, true) => "1 finished thread".to_string(),
-        (false, count, true) => format!("{count} finished threads"),
-        (false, 1, false) => "1 older thread".to_string(),
-        (false, count, false) => format!("{count} older threads"),
+impl OlderThreadsRow {
+    /// Those of the coordinator a lane's header stands for (gx-core `sidebar_view/lanes.rs`), whose
+    /// threads are drawn a level up.
+    pub(super) fn of_lane_lead(lead: &ghostex_gx_core::SessionView) -> Option<Self> {
+        let nesting = &lead.nesting;
+        (nesting.older_threads > 0 && !nesting.collapsed).then(|| Self {
+            coordinator: lead.row.sidebar_session_id.clone(),
+            unified_key: None,
+            depth: -1.0,
+            count: u64::from(nesting.older_threads),
+            shown: nesting.older_threads_shown,
+            passing_lines: 0,
+            finished: u64::from(nesting.finished_threads),
+            subworkers: nesting.older_are_subworkers,
+        })
     }
 }
 
@@ -629,66 +612,38 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        let scale = appearance.scale;
+        // CDXC:WorkMode 2026-11-20 SEE-ALSO: gx-core `is_finished_thread` (the user's decision, Q4286): the row names finished threads when they are all it holds.
+        let finished = row.finished == row.count;
         // Plain texts, so each has its translation; a subworker waits here only once finished.
-        let label = match (row.subworkers, row.shown, row.count) {
-            (true, true, _) => "Hide finished subworkers".to_string(),
-            (true, false, 1) => "1 finished subworker".to_string(),
-            (true, false, count) => format!("{count} finished subworkers"),
-            _ => older_threads_label(row.shown, row.count, row.finished == row.count),
+        let label = match (row.subworkers, row.shown, row.count, finished) {
+            (true, true, _, _) => "Hide finished subworkers".to_string(),
+            (true, false, 1, _) => "1 finished subworker".to_string(),
+            (true, false, count, _) => format!("{count} finished subworkers"),
+            (false, true, _, true) => "Hide finished threads".to_string(),
+            (false, true, _, false) => "Hide older threads".to_string(),
+            (false, false, 1, true) => "1 finished thread".to_string(),
+            (false, false, count, true) => format!("{count} finished threads"),
+            (false, false, 1, false) => "1 older thread".to_string(),
+            (false, false, count, false) => format!("{count} older threads"),
         };
         let coordinator = row.coordinator.clone();
         let unified_key = row.unified_key.clone();
-        self.render_older_rows_row(
-            row.coordinator,
-            label.clone(),
-            label,
-            row.depth + 1.0,
-            row.passing_lines,
-            0.0,
-            move |app, cx| match &unified_key {
-                Some(key) => app.gx_store_toggle_unified_coordinator(key, true, cx),
-                None => app.dispatch_native_sidebar_ui(
-                    json!({"type": "toggleCoordinatorOlder", "sessionId": coordinator}),
-                    cx,
-                ),
-            },
-            appearance,
-            cx,
-        )
-    }
-
-    /// The quiet row that stands for the older ones of a list, `level` levels in; `list_level` of
-    /// them are the list's own ([`list_level`]).
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn render_older_rows_row(
-        &self,
-        id: String,
-        name: String,
-        label: impl IntoElement,
-        level: f32,
-        lines: u64,
-        list_level: f32,
-        toggle: impl Fn(&mut Self, &mut gpui::Context<Self>) + 'static,
-        appearance: &SidebarAppearance,
-        cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let scale = appearance.scale;
-        div()
+        let older = div()
             .id(gpui::SharedString::from(format!(
-                "native-sidebar-older-threads-{id}"
+                "native-sidebar-older-threads-{}",
+                row.coordinator
             )))
             .role(gpui::Role::Button)
-            .aria_label(name)
+            .aria_label(label.clone())
             .mx(px(super::session_list::SESSION_INSET_X * scale))
             .mb(px(super::session_list::SESSION_SPACING * scale))
             .h(px(OLDER_THREADS_ROW_HEIGHT * scale))
             // Lines up with the thread titles: a thread row's inset, its 15px icon and the 6px gap
             // after it (`render_native_sidebar_session`).
-            .pl(px((5.0
-                + (level + list_level) * THREAD_INDENT
-                + 15.0
-                + 6.0)
-                * scale))
+            .pl(px(
+                (5.0 + (row.depth + 1.0) * THREAD_INDENT + 15.0 + 6.0) * scale
+            ))
             .flex()
             .items_center()
             .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
@@ -697,26 +652,32 @@ impl GhostexGpuiApp {
             .cursor_pointer()
             .hover(|style| style.bg(appearance.session_hover))
             .children(passing_lines(
-                lines,
-                list_level * THREAD_INDENT,
+                row.passing_lines,
                 OLDER_THREADS_ROW_HEIGHT,
                 scale,
             ))
             .child(label)
             .on_click(cx.listener(move |app, _, _, cx| {
                 cx.stop_propagation();
-                toggle(app, cx);
+                match &unified_key {
+                    Some(key) => app.gx_store_toggle_unified_coordinator(key, true, cx),
+                    None => app.dispatch_native_sidebar_ui(
+                        json!({"type": "toggleCoordinatorOlder", "sessionId": coordinator}),
+                        cx,
+                    ),
+                }
             }))
             .map(|older| {
                 self.sidebar_focus_stop(
                     older,
-                    format!("older-threads:{id}"),
+                    format!("older-threads:{}", row.coordinator),
                     super::focus_order::SidebarStopPlace::List,
                     appearance,
                     cx,
                 )
             })
-            .into_any_element()
+            .into_any_element();
+        older
     }
 }
 

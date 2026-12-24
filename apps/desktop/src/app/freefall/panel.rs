@@ -482,21 +482,37 @@ impl FreefallPanel {
                     .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.text)
-                    .child("Install Freefall?")
+                    .child(ghostex_i18n::tr("Install Freefall?"))
                     .into_any_element(),
                 Self::paragraph(
                     format!(
-                        "Ghostex downloads Freefall {version}, a version we checked, from GitHub and sets it up in its own folder. {}",
-                        if cfg!(target_os = "linux") {
-                            "It takes a few minutes and needs Python 3.11 or uv, and PipeWire."
+                        "{} {}",
+                        ghostex_i18n::tr_args(
+                            "Ghostex downloads Freefall {version}, a version we checked, from GitHub and sets it up in its own folder.",
+                            &[("version", version.as_str())],
+                        ),
+                        // What the install looks for (server/src/freefall/install.rs
+                        // `check_platform_tools`, `git_program`, `python_missing_message`).
+                        if cfg!(windows) {
+                            ghostex_i18n::tr(
+                                "It takes a few minutes and needs git, and Python 3.11 or uv.",
+                            )
+                        } else if cfg!(target_os = "linux") {
+                            ghostex_i18n::tr(
+                                "It takes a few minutes and needs git, PipeWire, and Python 3.11 or uv.",
+                            )
                         } else {
-                            "It takes a few minutes and needs Apple's Command Line Tools and Python 3.11 or uv."
+                            ghostex_i18n::tr(
+                                "It takes a few minutes and needs Apple's Command Line Tools, and Python 3.11 or uv.",
+                            )
                         }
                     ),
                     colors.muted,
                 ),
                 Self::paragraph(
-                    "Freefall is made by Walid Boulanouar and contributors, MIT license.",
+                    ghostex_i18n::tr(
+                        "Freefall is made by Walid Boulanouar and contributors, MIT license.",
+                    ),
                     colors.muted,
                 ),
                 h_flex()
@@ -504,14 +520,14 @@ impl FreefallPanel {
                     .justify_end()
                     .child(Self::button(
                         "freefall-not-now",
-                        "Not now",
+                        ghostex_i18n::tr("Not now"),
                         false,
                         colors,
                         Self::on_app(app.clone(), |app, cx| app.turn_freefall_off(cx)),
                     ))
                     .child(Self::button(
                         "freefall-install",
-                        "Install",
+                        ghostex_i18n::tr("Install"),
                         true,
                         colors,
                         Self::on_app(app.clone(), |app, cx| app.install_freefall(cx)),

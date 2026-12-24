@@ -1,5 +1,7 @@
-//! Whether Ghostex Flow is on here (`islandsEnabled`, Settings > Extensions). While it is off the
-//! lanes are neither read, edited nor synced, and what was saved stays as it was.
+//! Whether Ghostex Flow is on here (`islandsEnabled`, Settings > Extensions). The lanes are read,
+//! edited and synced either way, because Ghostex Classic draws where the user put a chat too (gx-core
+//! `sidebar_view/placed_chats.rs`). The agent that keeps them organized, and the accounts and apps a
+//! Space's chats get, wait for Flow to be on.
 
 use ghostex_settings_catalog::built_in_extensions::{self, ISLANDS};
 use serde_json::Value;

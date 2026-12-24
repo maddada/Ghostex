@@ -165,8 +165,11 @@ impl FlowDocument {
 /// Whether the saved `from` is `space`: by id, else by name when no Space here has that id.
 fn same_space(from: &FlowSpaceRef, space: &FlowSpaceRef, spaces: &[FlowSpaceRef]) -> bool {
     let name = from.name.trim();
+    // A Space the user called Home is another one.
+    let own_name = !from.is_home() && !space.is_home();
     from.id == space.id
-        || !name.is_empty()
+        || own_name
+            && !name.is_empty()
             && name.eq_ignore_ascii_case(space.name.trim())
             && !spaces.iter().any(|known| known.id == from.id)
 }
