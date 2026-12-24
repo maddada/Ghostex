@@ -352,7 +352,7 @@ impl NativeChatView {
     /// A paste whose clipboard is still being read: the desktop's `Paste` action stamped it
     /// (`note_paste_started`), the page's paste event in the web build (paste_watch.rs). A read
     /// that never answers stops counting after a while.
-    fn paste_reading(&self) -> bool {
+    pub(super) fn paste_reading(&self) -> bool {
         [
             self.paste_started,
             super::paste_watch::image_paste_on_its_way(),

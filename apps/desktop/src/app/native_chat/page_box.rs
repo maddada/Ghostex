@@ -9,7 +9,7 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, EntityInputHandler as _, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Styled as _, Window, div, px,
+    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use serde_json::{Value, json};
 
