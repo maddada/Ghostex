@@ -6,7 +6,10 @@
 // it; tooling/i18n/build-language-files.mjs builds the downloaded files), so the list is every
 // plain string literal in the code that draws a translated surface: Settings, the native modals,
 // the sidebar's menus, the work area header, the menu bar and the Settings catalog. Literals with
-// `{` (format templates), log and error lines, and lower-case identifiers are left out.
+// `{` (format templates), log and error lines, and lower-case identifiers are left out. A literal
+// passed straight to `tr` or `tr_args` is on the list wherever it is in the app, `{name}` places too.
+// packages/i18n/keep-english.json holds the listed words that read the same in every language
+// (product, theme, font and voice names, keys, sample ids), so `--missing` doesn't count them.
 //
 // Usage: bun tooling/i18n/extract-strings.mjs            writes packages/i18n/source-strings.json
 //        bun tooling/i18n/extract-strings.mjs --missing  says, per language, how many have a translation
@@ -30,6 +33,8 @@ const SOURCES = [
   'packages/gx-protocol/src/snooze.rs',
   'packages/settings-catalog/src',
 ];
+/** Where a literal passed straight to `tr` or `tr_args` counts, whatever surface draws it. */
+const CALL_SOURCES = ['apps/desktop/src', 'packages/gx-core/src', 'packages/settings-catalog/src'];
 /** Folders under the sources that hold no drawn words (the Help's Markdown generator). */
 const SKIP = ['packages/settings-catalog/src/help'];
 /** Drawn words that look like an identifier: the unit after a number box. */
@@ -50,6 +55,7 @@ const NATIVE_NAMES = new Set([
 ]);
 const NOT_UI_LINE =
   /\b(log::|tracing::|eprintln!|println!|anyhow!|bail!|panic!|unreachable!|assert|\.context\(|\.expect\(|telemetry)|#\[/;
+const TR_CALL = /\btr(?:_args)?\(\s*"((?:[^"\\]|\\.)*)"/g;
 const LITERAL = /(?<![A-Za-z0-9_#])"((?:[^"\\\n]|\\.)*)"/g;
 
 function looksLikeUi(text) {
@@ -62,6 +68,7 @@ function looksLikeUi(text) {
   if (text.includes('/') && !text.includes(' ')) return false;
   if (/^[A-Z][a-z]+[A-Z][A-Za-z]*$/.test(text)) return false;
   if (/^[A-Za-z0-9_.:-]+$/.test(text) && /[_.:]/.test(text)) return false;
+  if (/^[0-9a-f]{32,}$/.test(text) || text.endsWith(', monospace')) return false;
   if (NATIVE_NAMES.has(text)) return false;
   return true;
 }
@@ -81,19 +88,41 @@ function* rustFiles(path) {
   }
 }
 
+/** The app-owned part of a file, with literals broken over lines by a trailing `\` joined again. */
+function drawnText(file) {
+  const text = readFileSync(join(root, file), 'utf8');
+  const tests = text.indexOf('#[cfg(test)]');
+  return (tests >= 0 ? text.slice(0, tests) : text).replace(/\\\n\s*/g, '');
+}
+
+/** What a Rust literal's escapes stand for: the key is the text the app looks up. */
+function unescapeRust(literal) {
+  return literal
+    .replace(/\\u\{([0-9a-fA-F]+)\}/g, (_, code) => String.fromCodePoint(parseInt(code, 16)))
+    .replace(/\\n/g, '\n')
+    .replace(/\\(["'\\])/g, '$1');
+}
+
 function extract() {
   const found = new Set(LOWER_CASE_WORDS);
   for (const source of SOURCES) {
     for (const file of rustFiles(source)) {
-      let text = readFileSync(join(root, file), 'utf8');
-      const tests = text.indexOf('#[cfg(test)]');
-      if (tests >= 0) text = text.slice(0, tests);
-      for (const line of text.split('\n')) {
+      for (const line of drawnText(file).split('\n')) {
         const trimmed = line.trim();
         if (trimmed.startsWith('//') || trimmed.startsWith('*') || NOT_UI_LINE.test(line)) continue;
         for (const match of line.matchAll(LITERAL)) {
-          if (looksLikeUi(match[1])) found.add(match[1]);
+          const words = unescapeRust(match[1]);
+          if (looksLikeUi(words)) found.add(words);
         }
+      }
+    }
+  }
+  for (const source of CALL_SOURCES) {
+    for (const file of rustFiles(source)) {
+      const text = drawnText(file).replace(/^\s*\/\/.*$/gm, '');
+      for (const match of text.matchAll(TR_CALL)) {
+        const words = unescapeRust(match[1]);
+        if (/[A-Za-z]{2}/.test(words) && !/^[\w.-]+\.md$/.test(words)) found.add(words);
       }
     }
   }
@@ -103,10 +132,11 @@ function extract() {
 const out = join(root, 'packages/i18n/source-strings.json');
 if (process.argv.includes('--missing')) {
   const strings = JSON.parse(readFileSync(out, 'utf8'));
+  const keep = new Set(JSON.parse(readFileSync(join(root, 'packages/i18n/keep-english.json'), 'utf8')));
   const dir = join(root, 'packages/i18n/locales');
   for (const name of readdirSync(dir).sort()) {
     const table = JSON.parse(readFileSync(join(dir, name), 'utf8'));
-    const done = strings.filter((s) => table[s]).length;
+    const done = strings.filter((s) => table[s] || keep.has(s)).length;
     console.log(`${name}: ${done}/${strings.length} translated`);
   }
 } else {
