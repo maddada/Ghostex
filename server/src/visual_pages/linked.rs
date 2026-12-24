@@ -47,8 +47,10 @@ use crate::server::{AppState, RoutedResponse};
 use super::{
     file_page::{
         cover_of, page_for_cover_link, page_for_linked_file, page_show_published, LinkedSession,
+        NumberQuestions,
     },
     prepare::anchor_hrefs,
+    question_numbers,
     serve::{PAGE_SCRIPT_QUERY, READ_ONLY_QUERY, THEME_MENU_QUERY, VISUAL_PAGE_ROUTE_PREFIX},
     store::{is_page_id, page_source_path, read_page},
 };
@@ -86,7 +88,15 @@ pub(crate) async fn follow(
         })
         .collect();
     let linked = tokio::task::spawn_blocking(move || {
-        let (linked, made_for) = linked_page(&gxserver_state_dir, &id, &href)?;
+        let (linked, made_for) = linked_page(
+            &gxserver_state_dir,
+            &id,
+            &href,
+            &|session, page, html, file| {
+                question_numbers::numbered(&state, Some(session), page, html, file)
+            },
+        )?;
+        question_numbers::number_stored_page(&state, &linked);
         if let Some(made_for) = made_for {
             crate::session_chat_open_questions::note_linked_page(
                 &state,
@@ -128,6 +138,7 @@ fn linked_page(
     gxserver_state_dir: &Path,
     id: &str,
     href: &str,
+    number: &NumberQuestions,
 ) -> Option<(String, Option<LinkedSession>)> {
     let relative = relative_html_path(href)?;
     let page = read_page(gxserver_state_dir, id)?;
@@ -157,7 +168,7 @@ fn linked_page(
     if !file.starts_with(&bound) {
         return page_show_published(gxserver_state_dir, &file).map(|page| (page.id, None));
     }
-    match page_for_cover_link(gxserver_state_dir, &file, id) {
+    match page_for_cover_link(gxserver_state_dir, &file, id, number) {
         Ok(Some(page)) => return Some((page.id, page.made_for)),
         Ok(None) => {}
         Err(_) => return None,
