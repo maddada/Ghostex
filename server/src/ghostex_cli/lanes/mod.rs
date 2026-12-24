@@ -24,11 +24,17 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         print!("{}", crate::flow_agent::FLOW_PLAYBOOK);
         return Ok(());
     }
-    require_built_in_extension(ISLANDS)?;
     let (verb, rest) = match args.split_first() {
         Some((verb, rest)) if !verb.starts_with('-') => (verb.as_str(), rest),
         _ => ("list", args),
     };
+    // Where a chat stands counts in Ghostex Classic too; the rest is Flow's.
+    let in_classic = [
+        "list", "show", "history", "undo", "own", "add", "remove", "move",
+    ];
+    if !in_classic.contains(&verb) {
+        require_built_in_extension(ISLANDS)?;
+    }
     let parsed = parse_args(rest);
     match verb {
         "list" => print::list(&parsed, None),
@@ -41,6 +47,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "split" => change::split(&parsed),
         "move" => change::move_lane(&parsed),
         "add" => change::add(&parsed),
+        "own" => change::own(&parsed),
         "remove" => change::remove(&parsed),
         "hide" => change::hide(&parsed, true),
         "unhide" => change::hide(&parsed, false),
@@ -56,15 +63,17 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
 
 const HELP: &str = "Ghostex Flow's lanes (beta)
 
-Every project is a lane of its own until you put it in another. A lane holds the chats of its
-projects and any chat that you, Flow or another agent put in it; a chat without a project is under
-Ungrouped. The lanes are the same on all your computers while Sidebar organization is on in
-Settings > Sync, and nothing here changes the projects, groups or Spaces of Ghostex Classic.
+Every project is a lane of its own until you put it in another, and the projects of a Group are one
+lane. A lane holds the chats of its projects and any chat that you, Flow or another agent put in it.
+A chat can have a lane of its own too, which its threads go to with it. Ghostex AI and the chats
+without a project are at Home, the first Space. The lanes are the same on all your computers while
+Sidebar organization is on in Settings > Sync, and nothing here changes your projects, Groups or
+Spaces. Ghostex Classic shows a chat where you put it: with another project, or on a line of its own.
 
 Usage:
   ghostex lanes [--space <name>] [--all] [--hidden] [--json]
-                                    Each Space's lanes with their chats, then the ungrouped chats,
-                                    and who put a chat where it is
+                                    What is at Home, then each Space's lanes with their chats, and
+                                    who put a chat where it is
   ghostex lanes show <lane> [--json]
   ghostex lanes new [<name>] [--space <name>] [--project <project>...] [--chat <chat>...]
   ghostex lanes rename <lane> <name>         (--own-name gives it its project's name again)
@@ -75,8 +84,11 @@ Usage:
   ghostex lanes move <lane> --above <lane> | --below <lane> | --top | --bottom
   ghostex lanes move <lane> --space <name>   (none takes it out of its Space)
   ghostex lanes add <lane> <project or chat>...
-  ghostex lanes remove <project or chat>...  A project gets its own lane, a chat goes to Ungrouped
+  ghostex lanes remove <project or chat>...  A project gets its own lane, a chat goes to No project
                                     (--to-project puts chats back in their project's lane)
+  ghostex lanes own <chat> [--above <lane> | --below <lane>] [--space <name>]
+                                    Give a chat, usually a coordinator, a lane of its own with its
+                                    threads. It keeps working in its own project
   ghostex lanes coordinator <lane> <chat>    (--auto lets the lane pick it)
   ghostex lanes hide <lane>...      Take lanes off the list with their chats; nothing is closed, and
                                     Ghostex Classic keeps showing their projects

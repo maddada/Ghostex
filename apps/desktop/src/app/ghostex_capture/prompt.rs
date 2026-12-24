@@ -1151,7 +1151,11 @@ impl Render for PromptView {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(0x0b1a24))
                     .cursor_pointer()
-                    .child(if sending { "Sending…" } else { "Send ↵" })
+                    .child(if sending {
+                        "Sending…".to_string()
+                    } else {
+                        format!("Send {}", crate::hotkey_label::key_cap_label("Enter"))
+                    })
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.with_app(cx, |app, cx| app.send_ghostex_capture_prompt(cx))
                     })),

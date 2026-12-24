@@ -23,6 +23,7 @@ pub(super) fn plan(project: &str) -> GroupPlan {
         machine_names: Vec::new(),
         action_target: None,
         folded_worktrees: Vec::new(),
+        lane: None,
     }
 }
 
@@ -69,6 +70,7 @@ pub(super) fn build(
             machine_names: Vec::new(),
             action_target: None,
             folded_worktrees: Vec::new(),
+            lane: None,
         }),
         store_rows: rows,
         tag_filtered_out,
@@ -101,6 +103,7 @@ fn view_of(
     let summaries = BTreeMap::new();
     let any = || true;
     assemble(AssembleInput {
+        placed: &Default::default(),
         plans: &plans,
         builds: &builds,
         meta: &meta,

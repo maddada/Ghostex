@@ -646,6 +646,13 @@ impl UnifiedSidebarHost {
         held(false).or_else(|| held(true))
     }
 
+    /// A project's group on the computer that lists it, without its rows.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn group(&self, group_id: &str) -> Option<&Arc<NativeSidebarGroup>> {
+        let mut lanes = self.lanes.values();
+        lanes.find_map(|lane| lane.cached_groups.get(group_id))
+    }
+
     /// Lets the lists go; the next update builds them again.
     #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(super) fn forget_lanes(&mut self) {
@@ -1430,10 +1437,6 @@ impl GhostexGpuiApp {
         older: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        #[cfg(not(ghostex_web))]
-        if self.gx_store_toggle_flow_threads(key, older, cx) {
-            return;
-        }
         let host = &mut self.gx_store.unified_sidebar;
         if older {
             host.saved.toggle_older_threads(key);
