@@ -265,7 +265,10 @@ impl ChatHostHandle {
         // `key` field and cannot build it, because the machine id is the host's half of the
         // identity; the view's config does not carry it either, so it is added on the way past.
         if let Some(config) = config.as_object_mut() {
-            config.insert("retainedKey".into(), Value::String(key.clone()));
+            config.insert(
+                "retainedKey".into(),
+                Value::String(identity.conversation_key()),
+            );
         }
         let id = NEXT_SINK.fetch_add(1, Ordering::Relaxed);
         let (outputs, receiver) = mpsc::channel();

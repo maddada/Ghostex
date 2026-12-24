@@ -2690,6 +2690,8 @@ Agents Hub for that computer and project).
 Choose ••• > **Attach a file or folder** in the chat box to attach images, files, or folders. On Linux, choose
 **Images or files…** or **Folders…** before selecting items in the system picker;
 the terminal's attachment action offers the same choices.
+In the web app you can attach, paste or drag in images and files up to 32 MB each; folders
+need the desktop app.
 Click a picture in the chat (a thumbnail, or a picture in a reply) to open it
 full size. The viewer goes through every picture in the chat, in order: on the
 computer press the Left and Right arrow keys, or move the pointer near the left
@@ -3579,7 +3581,11 @@ In a narrow window, what does not fit moves into the ⋯ menu.
 You can also pick **Ask for changes…** (to send a note with your picks so far so the
 agent publishes a replacement in its place; the page closes as soon as you send it and
 the note goes out in the background, and if it can't be sent the page is back in your
-Inbox with what you wrote in the box) or **Withdraw page** (to take the page
+Inbox with what you wrote in the box; the box under the page is the chat box of the
+chat the note goes to, so `@` files, `$` skills, `*` Boosts, `+` agents, pasted or attached
+pictures and files and dictation work as they do there, while `/` lists skills only;
+Enter starts a new line and Cmd+Enter, or Ctrl+Enter on Windows and Linux, sends; a page
+opened in a browser tab or from a shared link has a simple text box instead) or **Withdraw page** (to take the page
 back immediately with a 10-second Undo before telling the agent) from the Inbox row's
 ⋯ menu or the Live page's ⋯ menu. In the
 floating window, clicking outside it, its Hide button beside the close button,

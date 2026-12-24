@@ -150,6 +150,9 @@ pub struct SuggestionSources {
     /// The chat is Native (structured host), whose `/` list is its own (`slash_commands_for_session`).
     pub non_cli: bool,
     pub can_attach_secret: bool,
+    /// A Live page's "Ask for changes" box, which offers skills under `/` and no commands
+    /// (`page_box.rs`).
+    pub page_box: bool,
     pub session_agent_id: Option<String>,
     /// The draft session's agent rows, for the `$` heading.
     pub available_agents: Vec<AvailableAgent>,
@@ -200,6 +203,7 @@ impl Default for SuggestionSources {
             agent: None,
             non_cli: false,
             can_attach_secret: false,
+            page_box: false,
             session_agent_id: None,
             available_agents: Vec::new(),
             skills: None,
@@ -314,7 +318,11 @@ pub fn composer_suggestions(
     dismissed: SuggestionDismissals,
     can_request_skills: bool,
 ) -> SuggestionMatches {
-    let commands = slash_commands_for_session(sources.agent.as_deref(), sources.non_cli);
+    let commands = if sources.page_box {
+        &[]
+    } else {
+        slash_commands_for_session(sources.agent.as_deref(), sources.non_cli)
+    };
     let slash_query = slash_query(draft).map(str::to_string);
     let skills = sources.skills.clone().unwrap_or_default();
     let (mut slash_matches, slash_skills) = match &slash_query {
