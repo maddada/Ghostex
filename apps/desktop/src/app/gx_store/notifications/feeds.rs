@@ -109,6 +109,19 @@ pub(crate) struct NotificationFeedsHost {
 }
 
 impl NotificationFeedsHost {
+    /// The computers whose rows the last merge listed: this one and every online one, once read.
+    fn shown_machines(&self) -> Vec<MachineId> {
+        let online = |machine: &MachineId| {
+            machine.is_local()
+                || self
+                    .remote_machines
+                    .iter()
+                    .any(|(remote, online)| *online && remote == machine)
+        };
+        let read = self.feeds.keys().filter(|machine| online(machine));
+        read.cloned().collect()
+    }
+
     pub(crate) fn epoch(&self, machine: &MachineId) -> u64 {
         self.epochs.get(machine).copied().unwrap_or(0)
     }
@@ -504,6 +517,11 @@ impl GhostexGpuiApp {
                 }),
         );
         machines
+    }
+
+    /// The computers whose rows the bell has now (`NotificationFeedsHost::shown_machines`).
+    pub(crate) fn gx_store_notification_shown_machines(&self) -> Vec<MachineId> {
+        self.gx_store.notifications.shown_machines()
     }
 
     /// Reads one computer's feed and merges it into the bell. A computer that cannot be reached

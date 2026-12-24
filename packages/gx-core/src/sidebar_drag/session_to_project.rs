@@ -1,13 +1,12 @@
-//! A session row dragged onto another project: a session cannot change project (it is known
-//! everywhere by `projectId:sessionId`), so that drop hands it over to a new session there.
+//! A session row dragged onto another project: the same chat goes to that project.
 //!
-//! CDXC:Sidebar 2026-10-31 DECISION:
-//! User: Sam on Discord starts chats outside a project and makes the project later, and "I can handover when you drag... after a message to confirm". User (Q865): dragging stays a Project sidebar feature; the Unified sidebar reaches the same thing through Handoff / Export in a card's menu. This check runs BEFORE `plan_session_move`, whose refusals (`pinnedAcrossGroups`, `targetOfAnotherProject`) would otherwise answer first and a pinned row could never hand over. A drop inside the row's own project is not this file's and keeps every rule it had.
-//! Only a session that has a conversation hands over: a draft has none, a terminal has no agent, and a coordinator and its threads belong to their tree. A row on another computer is not picked up in this sidebar at all (`can_drag` in native_sidebar/sessions.rs), and a project on another computer is not on screen here, so both stay out; Handoff / Export covers them.
+//! CDXC:Sidebar 2026-12-23 DECISION:
+//! User: "please i want switching between agents or handing over to be in the same chat". A chat dropped on another project moves there at once as the same chat (`/api/moveSessionToProject`), and only a working agent is asked about first. Supersedes the drop that started a second chat after a message, with its Continue with and "Close source session" choices (2026-10-31, Q862 to Q866). Kept from then (Q865): dragging stays a Project sidebar feature. This check runs BEFORE `plan_session_move`, whose refusals (`pinnedAcrossGroups`, `targetOfAnotherProject`) would otherwise answer first and a pinned row could never move. A drop inside the row's own project is not this file's and keeps every rule it had.
+//! Only a session that has a conversation moves: a draft has none, a terminal has no agent, and a coordinator and its threads belong to their tree. A row on another computer is not picked up in this sidebar at all (`can_drag` in native_sidebar/sessions.rs), and a project on another computer is not on screen here, so both stay out; the chat's where pill covers them.
 //!
 //! SEE-ALSO: packages/gx-core/src/sidebar_drag/session_drop.rs (the caller),
-//! packages/gx-core/src/session_handoff.rs (the steps and the draft),
-//! apps/desktop/src/app/native_sidebar/drag.rs (the highlight and the confirm).
+//! apps/desktop/src/app/native_sidebar/drag.rs (the highlight),
+//! apps/desktop/src/app/native_sidebar/move_to_project.rs (the move and its question).
 
 use serde_json::Value;
 
@@ -19,16 +18,15 @@ use crate::sidebar_view::SidebarInputs;
 use super::inventory::group_by_id;
 
 /// Set on a `moveSession` from the empty space under the last block, which only ever means "the
-/// last of my own project's groups": a release there never starts a handoff.
+/// last of my own project's groups": a release there never moves it to another project.
 pub const SESSION_DROP_ZONE_LIST_END: &str = "listEnd";
 
-/// A drop that would hand a session over.
+/// A drop that takes a chat to another project.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SessionHandoffDrop {
+pub struct SessionToProject {
     pub session: SessionKey,
     pub target: ProjectKey,
-    pub target_title: String,
-    /// The user-made group of the target project the new session joins.
+    /// The user-made group of the target project the chat joins.
     pub subgroup: Option<String>,
     /// The header that lights up: the project's, or that group's.
     pub highlight_group_id: String,
@@ -36,21 +34,21 @@ pub struct SessionHandoffDrop {
 
 /// What the check says about a drop.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SessionHandoffCheck {
+pub enum SessionToProjectCheck {
     /// Not a drop across projects: the ordinary move rules answer it.
     NotAcross,
-    /// Across projects, but this row cannot hand over, so nothing lights up and nothing happens.
+    /// Across projects, but this row cannot go, so nothing lights up and nothing happens.
     Refused(&'static str),
-    Handoff(SessionHandoffDrop),
+    Move(SessionToProject),
 }
 
 /// Answers a `moveSession` drop before any move rule does.
-pub fn check_session_handoff(
+pub fn check_session_to_project(
     core: &Core,
     inputs: &SidebarInputs,
     command: &Value,
-) -> SessionHandoffCheck {
-    use SessionHandoffCheck::{Handoff, NotAcross, Refused};
+) -> SessionToProjectCheck {
+    use SessionToProjectCheck::{Move, NotAcross, Refused};
     let text = |key: &str| command.get(key).and_then(Value::as_str);
     if text("type") != Some("moveSession") || text("zone") == Some(SESSION_DROP_ZONE_LIST_END) {
         return NotAcross;
@@ -114,15 +112,13 @@ pub fn check_session_handoff(
         return Refused("targetNotListed");
     };
     if project.bot_profile.is_some() || target.project_id == QUICK_AUTOMATIONS_PROJECT_ID {
-        return Refused("targetTakesNoHandoff");
+        return Refused("targetTakesNoChats");
     }
-    let target_title = project.title.clone();
-    Handoff(SessionHandoffDrop {
+    Move(SessionToProject {
         subgroup: parse_workspace_subgroup_id(group_id).map(|(_, subgroup)| subgroup),
         highlight_group_id: group_id.to_string(),
         session,
         target,
-        target_title,
     })
 }
 
@@ -242,19 +238,18 @@ mod tests {
         })
     }
 
-    fn check(core: &Core, command: &Value) -> SessionHandoffCheck {
-        check_session_handoff(core, &SidebarInputs::default(), command)
+    fn check(core: &Core, command: &Value) -> SessionToProjectCheck {
+        check_session_to_project(core, &SidebarInputs::default(), command)
     }
 
     #[test]
-    fn a_session_dropped_on_another_project_hands_over_even_to_an_empty_one() {
+    fn a_session_dropped_on_another_project_moves_there_even_to_an_empty_one() {
         let core = seeded();
-        let SessionHandoffCheck::Handoff(drop) = check(&core, &drop_on("plain", &group("acme")))
+        let SessionToProjectCheck::Move(drop) = check(&core, &drop_on("plain", &group("acme")))
         else {
-            panic!("a handoff");
+            panic!("a move");
         };
         assert_eq!(drop.target, ProjectKey::local("acme".to_string()));
-        assert_eq!(drop.target_title, "Title acme");
         assert_eq!(drop.highlight_group_id, group("acme"));
         assert_eq!(drop.subgroup, None);
     }
@@ -272,24 +267,24 @@ mod tests {
             let plan = plan_session_move(&core, &inputs, &command).expect("answered");
             assert_eq!(plan.refusal, Some(reason));
             assert!(plan.messages.is_empty());
-            // The drop itself is a handoff, with no move message and no drop line.
+            // The drop itself takes the chat there, with no order message and no drop line.
             let drop = plan_session_drop(&core, &inputs, &SidebarViewModel::new(), &command, 0)
-                .expect("a handoff, not a refusal");
-            assert!(drop.handoff.is_some(), "{session}");
+                .expect("a move, not a refusal");
+            assert!(drop.to_project.is_some(), "{session}");
             assert!(drop.messages.is_empty());
             assert_eq!(drop.landing, None);
         }
     }
 
     #[test]
-    fn a_new_session_joins_the_session_group_it_was_dropped_on() {
+    fn a_moved_chat_joins_the_session_group_it_was_dropped_on() {
         let core = seeded();
         let subgroup = format!(
             "gpui-wsg:{}:g1",
             ProjectKey::local("acme".to_string()).to_workspace_project_id()
         );
-        let SessionHandoffCheck::Handoff(drop) = check(&core, &drop_on("plain", &subgroup)) else {
-            panic!("a handoff");
+        let SessionToProjectCheck::Move(drop) = check(&core, &drop_on("plain", &subgroup)) else {
+            panic!("a move");
         };
         assert_eq!(drop.target, ProjectKey::local("acme".to_string()));
         assert_eq!(drop.subgroup.as_deref(), Some("g1"));
@@ -307,7 +302,10 @@ mod tests {
             ("thread", "thread"),
         ] {
             let command = drop_on(session, &group("acme"));
-            assert_eq!(check(&core, &command), SessionHandoffCheck::Refused(reason));
+            assert_eq!(
+                check(&core, &command),
+                SessionToProjectCheck::Refused(reason)
+            );
             // Refused means nothing lights up and a release does nothing.
             assert_eq!(
                 plan_session_drop(&core, &inputs, &SidebarViewModel::new(), &command, 0),
@@ -328,16 +326,16 @@ mod tests {
         });
         assert_eq!(
             check(&core, &command),
-            SessionHandoffCheck::Refused("notASession")
+            SessionToProjectCheck::Refused("notASession")
         );
     }
 
     #[test]
-    fn a_bot_project_takes_no_handoff() {
+    fn a_bot_project_takes_no_chats() {
         let core = seeded();
         assert_eq!(
             check(&core, &drop_on("plain", &group("bot"))),
-            SessionHandoffCheck::Refused("targetTakesNoHandoff")
+            SessionToProjectCheck::Refused("targetTakesNoChats")
         );
     }
 
@@ -346,7 +344,7 @@ mod tests {
         let core = seeded();
         assert_eq!(
             check(&core, &drop_on("plain", &group("scratch"))),
-            SessionHandoffCheck::NotAcross
+            SessionToProjectCheck::NotAcross
         );
         let section = json!({
             "type": "moveSessionToSection",
@@ -355,16 +353,16 @@ mod tests {
             "from": "sessions",
             "section": "pinned",
         });
-        assert_eq!(check(&core, &section), SessionHandoffCheck::NotAcross);
+        assert_eq!(check(&core, &section), SessionToProjectCheck::NotAcross);
     }
 
     #[test]
-    fn the_empty_space_under_the_list_never_starts_a_handoff() {
+    fn the_empty_space_under_the_list_never_changes_the_project() {
         let core = seeded();
         let inputs = SidebarInputs::default();
         let mut command = drop_on("plain", &group("acme"));
         command["zone"] = json!(SESSION_DROP_ZONE_LIST_END);
-        assert_eq!(check(&core, &command), SessionHandoffCheck::NotAcross);
+        assert_eq!(check(&core, &command), SessionToProjectCheck::NotAcross);
         assert_eq!(
             plan_session_drop(&core, &inputs, &SidebarViewModel::new(), &command, 0),
             None
@@ -376,7 +374,7 @@ mod tests {
         let core = seeded();
         let inputs = SidebarInputs::default();
         let mut command = drop_on("plain", &group("scratch"));
-        command["handoffOnly"] = json!(true);
+        command["overHeading"] = json!(true);
         assert_eq!(
             plan_session_drop(&core, &inputs, &SidebarViewModel::new(), &command, 0),
             None

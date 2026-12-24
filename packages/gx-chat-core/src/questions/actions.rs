@@ -129,6 +129,13 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 .unwrap_or_default();
             crate::questions::open_questions::pick_filter(state, filter);
         }
+        ActionKind::QuestionListSearch => {
+            let text = action
+                .param("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            crate::questions::open_questions::search(state, text);
+        }
         ActionKind::OpenResource => {
             let id = action
                 .param("id")
