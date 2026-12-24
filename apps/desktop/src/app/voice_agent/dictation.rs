@@ -209,6 +209,8 @@ pub(crate) enum DictateEvent {
     Text(String),
     /// Something the reader should hear about where no row shows it (the terminal bar's toast).
     Failure { title: String, message: String },
+    /// macOS refuses Ghostex the microphone: the surfaces with no card of their own offer Allow.
+    MicrophoneNotAllowed,
 }
 
 /// One Dictate control's state. The chat box and the terminal bar each own one.
@@ -405,13 +407,23 @@ impl Dictate {
                     cx.notify();
                 }
                 Err(Start::Microphone(error)) => {
+                    let refused = error.refused_by_macos();
+                    let code = if refused {
+                        "micNotAllowed"
+                    } else {
+                        "micUnavailable"
+                    };
                     // The phase first, so the chat box knows its card shows this.
                     this.phase = DictatePhase::Notice {
-                        failure: DictateFailure::new("micUnavailable", error.message()),
+                        failure: DictateFailure::new(code, error.message()),
                     };
-                    cx.emit(DictateEvent::Failure {
-                        title: "Dictation couldn't start".to_string(),
-                        message: error.message(),
+                    cx.emit(if refused {
+                        DictateEvent::MicrophoneNotAllowed
+                    } else {
+                        DictateEvent::Failure {
+                            title: "Dictation couldn't start".to_string(),
+                            message: error.message(),
+                        }
                     });
                     cx.notify();
                 }

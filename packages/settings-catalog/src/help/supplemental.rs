@@ -68,7 +68,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "config",
         section_title: "Config",
         title: "Agent approvals: Full permissions",
-        subtitle: "The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.",
+        subtitle: "The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Agent Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.",
         options: &[],
         user_only: false,
     },

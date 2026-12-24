@@ -226,7 +226,7 @@ pub(crate) fn from_helper_log(log: &str, mac: MacContext) -> Vec<Problem> {
             NEEDS_ACCESSIBILITY,
             false,
             format!("You can watch {name} but not control it."),
-            format!("On {name}, drag GhostexScreen into {input_row} in the floating guide. Reopen it in Ghostex under Settings > Devices > Remote screen > Set up permissions."),
+            format!("On {name}, drag GhostexScreen into {input_row} in the floating guide. Reopen it in Ghostex there: Settings > macOS Permissions, Allow beside Remote screen."),
         );
     }
     if has("Neither WAYLAND_DISPLAY nor DISPLAY is set") || has("X connect:") {

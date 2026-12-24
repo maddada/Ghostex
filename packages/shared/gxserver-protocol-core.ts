@@ -148,6 +148,11 @@ export type GxserverEndpointPath =
    */
   | '/api/machineExtensions'
   /**
+   * What macOS lets Ghostex do on that Mac (server/src/mac_permissions.rs), for Settings > macOS
+   * Permissions with that Mac picked and the phone's read-only list.
+   */
+  | '/api/macPermissions'
+  /**
    * Sets up or takes over a CLIProxyAPI hub on that computer for `ghostex accounts hub setup`
    * (server/src/accounts/hub/setup/); only the owner's own terminal, or a computer the owner's app
    * connected relaying the owner's own call, may.

@@ -90,7 +90,7 @@ pub(crate) fn permission_note(grants: &Grants) -> Option<String> {
     }
     let unknown = grants.accessibility.is_none() && grants.screen_recording.is_none();
     Some(format!(
-        "{} Only someone at that Mac can allow {}: in Ghostex's Settings > Computer Use there, or System Settings > Privacy & Security.",
+        "{} Only someone at that Mac can allow {}: in Ghostex's Settings > macOS Permissions there.",
         if unknown {
             "Installed, but Ghostex couldn't check its permissions yet."
         } else {

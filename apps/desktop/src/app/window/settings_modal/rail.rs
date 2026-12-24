@@ -185,6 +185,9 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
                     SettingsTabId::BrowserProfiles => {
                         !super::tabs::general::web_runtime::built_in_browser_removed()
                     }
+                    SettingsTabId::MacPermissions => {
+                        super::tabs::mac_permissions::mac_permissions_listed(store)
+                    }
                     _ => true,
                 }
         })

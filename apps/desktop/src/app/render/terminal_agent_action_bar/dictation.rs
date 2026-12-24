@@ -16,6 +16,7 @@
 use crate::app::model::*;
 use crate::app::voice_agent::{Dictate, DictateEvent, DictatePhase};
 use crate::*;
+use ghostex_gx_protocol::mac_permissions::MacPermissionId;
 use gpui::{AppContext as _, Entity, Subscription, Window};
 
 /// Whether this build can dictate: macOS, Windows and Linux, like the chat box's Dictate
@@ -164,6 +165,9 @@ impl GhostexGpuiApp {
                     let toast =
                         crate::app::native_chat::dictation::dictation_toast(title, &message);
                     this.receive_gpui_app_toast_bridge_message(&toast, cx);
+                }
+                DictateEvent::MicrophoneNotAllowed => {
+                    this.offer_mac_permission(MacPermissionId::Microphone, cx);
                 }
             }
             cx.notify();

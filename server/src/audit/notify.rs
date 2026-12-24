@@ -240,7 +240,7 @@ fn alert_broken_chain(state: &AppState) {
         return;
     }
     let body = format!(
-        "{} Every entry is still listed in Settings > Permissions.",
+        "{} Every entry is still listed in Settings > Agent Permissions.",
         problem.message
     );
     if notify_feed_and_phones(

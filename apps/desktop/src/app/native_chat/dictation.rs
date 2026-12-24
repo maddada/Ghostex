@@ -190,6 +190,7 @@ pub(super) enum CardKind {
 pub(super) fn notice_title(code: &str) -> &'static str {
     match code {
         "micUnavailable" => "Can't use the microphone",
+        "micNotAllowed" => "Allow the microphone first",
         "nothingHeard" => "No words heard",
         _ => "Nothing to transcribe",
     }
@@ -386,6 +387,8 @@ impl NativeChatView {
                 }
                 cx.notify();
             }
+            // Its card has the Allow button.
+            DictateEvent::MicrophoneNotAllowed => cx.notify(),
         });
         cx.observe(&dictate, |_, _, cx| cx.notify()).detach();
         self.dictation = Some(DictationControl {
@@ -977,7 +980,7 @@ impl NativeChatView {
             }
         });
         let (icon, tone) = match (kind, failure.code.as_str()) {
-            (CardKind::Unavailable, _) | (CardKind::Notice, "micUnavailable") => {
+            (CardKind::Unavailable, _) | (CardKind::Notice, "micUnavailable" | "micNotAllowed") => {
                 ("titlebar/microphone-off.svg", "warning")
             }
             (CardKind::Notice, _) => ("titlebar/microphone.svg", "terminal"),
@@ -1030,6 +1033,32 @@ impl NativeChatView {
                         _ => cx.emit(NativeChatEvent::Host(open_voice_models())),
                     }))
                     .into_any_element(),
+            );
+        }
+        if failure.code == "micNotAllowed" {
+            footer.push(
+                self.tone_button(
+                    "dictation-allow",
+                    "Allow",
+                    None,
+                    ToneButton::Primary,
+                    None,
+                    false,
+                    p,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(control) = this.dictation.as_ref() {
+                        control
+                            .dictate
+                            .clone()
+                            .update(cx, |dictate, cx| dictate.cancel(cx));
+                    }
+                    cx.emit(NativeChatEvent::Host(json!({
+                        "type": "allowMacPermission",
+                        "id": "microphone",
+                    })));
+                }))
+                .into_any_element(),
             );
         }
         if let Some((label, provider)) = actions.key {

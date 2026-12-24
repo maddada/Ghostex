@@ -50,7 +50,7 @@ impl RunningHelper {
         };
         self.problems.insert(0, Problem {
             code, blocking: false, title,
-            steps: format!("On {name}, drag GhostexScreen into {pane}. Reopen the guide in Ghostex Settings > Devices > Remote screen. This screen resumes automatically."),
+            steps: format!("On {name}, drag GhostexScreen into {pane}. Reopen the guide in Ghostex there: Settings > macOS Permissions, Allow beside Remote screen. This screen resumes automatically."),
             details: String::new()
         });
     }

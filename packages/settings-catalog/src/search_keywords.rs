@@ -30,6 +30,23 @@ const BROADCAST: &[&str] = &[
     "obs",
 ];
 
+/// What people type when macOS stands in the way (Settings > macOS Permissions).
+const MACOS_SCREEN: &[&str] = &[
+    "screen recording",
+    "screen & system audio recording",
+    "screen capture",
+    "privacy & security",
+    "tcc",
+];
+const MACOS_CONTROL: &[&str] = &[
+    "screen recording",
+    "screen & system audio recording",
+    "accessibility",
+    "device control and data access",
+    "privacy & security",
+    "tcc",
+];
+
 /// Settings > Updates > Release notes on GitHub (CDXC:Updates 2026-12-04).
 const RELEASE_NOTES: &[&str] = &["changelog", "release notes", "releases", "what's new"];
 
@@ -43,6 +60,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "codeServerNewWindowsAsTabs"
         | "switchSourceView" => CODE_EDITOR,
         "agentSignIns" => SIGN_INS,
+        "macPermissionScreenshots" => MACOS_SCREEN,
+        "macPermissionRemoteScreen"
+        | "macPermissionComputerUse"
+        | "macPermissionSpaceo"
+        | "macPermissionFreefall" => MACOS_CONTROL,
+        "macPermissionMicrophone" => &["mic", "privacy & security", "tcc"],
+        "macPermissionFolders" => &["full disk access", "files and folders", "tcc"],
+        "macPermissionStartWithMac" => &["login items", "background items", "launch at login"],
         // The Broadcast Mode page (Accounts > Privacy > Broadcast privacy until 2026-12-23).
         "screenshotMode" | "broadcastAutoOn" => BROADCAST,
         "hideAccountEmails" => &[
