@@ -73,6 +73,8 @@ mod switch;
 mod tabs;
 mod terminal_pane;
 mod terminals;
+mod view_pane;
+mod views;
 
 pub(crate) use lone_pages::LonePage;
 pub(crate) use page_history::ISLAND_PAGE_PANE;
