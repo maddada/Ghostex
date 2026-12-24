@@ -7,11 +7,8 @@ use serde_json::{Map, Value};
 
 use crate::app::helpers::*;
 use crate::app::model::*;
+use crate::app::window::settings_modal::store::SETTINGS_WINDOW_MEMORY_KEYS;
 use crate::*;
-
-/// Settings keys only the Settings window reads back: where it reopens, which
-/// window/settings_modal/store.rs saves as the reader scrolls and changes pages.
-const SETTINGS_WINDOW_MEMORY_KEYS: &[&str] = &["settingsModalNavigation"];
 
 /// How soon a level that didn't reach gxserver is sent again; each wait doubles.
 const UNSENT_LEVEL_FIRST_RETRY: Duration = Duration::from_secs(3);

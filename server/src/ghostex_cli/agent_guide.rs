@@ -55,7 +55,8 @@ Guides (read the one for the job)
 
 Anything else
 - To do something later: `ghostex reminder add \"<what to do>\" --in 2h` (or `--at \"<time>\"`); it arrives in your chat then.
-- `ghostex guide` explains Ghostex; `ghostex settings get|set <key> [value]` reads or changes settings; `ghostex --help` lists every command, `ghostex <command> --help` one area.
+- About Ghostex, or changing it for the user: `ghostex docs search <words>`, `ghostex settings list|get|set <key> [value]`; features, models, projects, Spaces: `ghostex help guide`.
+- `ghostex --help` lists every command.
 - Still unsure: `ghostex help ask \"<question>\"` asks a Ghostex Help session.
 ";
 

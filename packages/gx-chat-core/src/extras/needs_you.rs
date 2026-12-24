@@ -115,6 +115,13 @@ pub fn rows_split(
             {
                 button["description"] = json!(description);
             }
+            // An answer that goes on in this chat: the all-projects Inbox opens the chat on it.
+            if item["opensChat"]
+                .as_array()
+                .is_some_and(|labels| labels.iter().any(|known| known.as_str() == Some(label)))
+            {
+                button["opensChat"] = json!(true);
+            }
             button
         };
         let offered: Vec<&str> = item["answers"]

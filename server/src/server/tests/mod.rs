@@ -1,6 +1,7 @@
 //! gxserver HTTP server unit tests, grouped by what they cover. Shared fixtures
 //! (`test_app_state`, git helpers, RPC helpers) live in `helpers.rs`.
 mod account_login_thread;
+mod agent_controls;
 mod attention_stint;
 mod built_in_switch_routes;
 mod chat_linked_files;

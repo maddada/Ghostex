@@ -80,13 +80,7 @@ pub(super) fn this_computer_icon_tile(
     cx: &gpui::App,
 ) -> AnyElement {
     let id = ghostex_gx_core::LOCAL_MACHINE_ID;
-    let asset = tab
-        .computer_icons
-        .picked(id)
-        .and_then(ghostex_gx_core::computer_icons::computer_icon)
-        .map(|icon| icon.asset)
-        .or_else(|| tab.computer_icons.default_asset(id))
-        .unwrap_or(ICON_DEVICE_DESKTOP);
+    let glyph = tab.computer_glyph(id, cx);
     // Another computer the sidebar shows is connected (a saved one that is on, isn't this one
     // again, and answers), and Mark the computer you're on is on: the sidebar's rule
     // (gx_store/remote_clients.rs).
@@ -103,24 +97,21 @@ pub(super) fn this_computer_icon_tile(
                     })
         });
     const SIZE: f32 = 18.0;
+    let width = glyph.width(SIZE, 1.0);
     super::machines::tile_frame(t)
         .child(
             div()
                 .relative()
-                .size(px(SIZE))
+                .size(px(width))
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(settings_icon(
-                    asset,
-                    SIZE,
-                    css_mix(t.muted, 0.70, t.foreground),
-                ))
+                .child(glyph.element(SIZE, 1.0, hsla(css_mix(t.muted, 0.70, t.foreground))))
                 .when(several, |icon| {
                     icon.child(
                         div()
                             .absolute()
-                            .left(px((SIZE - DOT_SIZE) / 2.0))
+                            .left(px((width - DOT_SIZE) / 2.0))
                             .top(px(SIZE + DOT_GAP))
                             .size(px(DOT_SIZE))
                             .rounded_full()
@@ -142,7 +133,7 @@ pub(super) fn this_computer_summary(tab: &RemoteTab, _cx: &gpui::App) -> String 
     parts.join(" · ")
 }
 
-/// The rows behind "This computer": its name, its icon and SSH access, under hairlines.
+/// The rows behind "This computer": its name, its icon with its letters and SSH access, under hairlines.
 pub(super) fn this_computer_rows(
     tab: &mut RemoteTab,
     t: &RemoteTokens,
@@ -170,9 +161,10 @@ pub(super) fn this_computer_rows(
         ),
     );
     let icon_row = icon_row(tab, t, window, cx);
+    let letters_row = letters_row(tab, t, window, cx);
     let short_name_row = short_name_row(tab, t, window, cx);
     let ssh_row = ssh_row(tab, t, window, cx);
-    vec![name_row, short_name_row, icon_row, ssh_row]
+    vec![name_row, short_name_row, icon_row, letters_row, ssh_row]
 }
 
 /// This computer's icon (CDXC:RemoteMachines 2026-11-12 in gx-core computer_icons.rs): kept on
@@ -201,6 +193,36 @@ fn icon_row(
                     window,
                     cx,
                 ))
+                .into_any_element(),
+        ),
+    )
+}
+
+/// The letters on this computer's icon (computer_letters.rs).
+fn letters_row(
+    tab: &mut RemoteTab,
+    t: &RemoteTokens,
+    window: &mut Window,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    let field = super::computer_letters::computer_letters_field(
+        tab,
+        t,
+        ghostex_gx_core::LOCAL_MACHINE_ID,
+        window,
+        cx,
+    );
+    remote_row(
+        row_main(
+            t,
+            "Letters",
+            "Up to two characters on its icon, on every device, such as 14 and 16 for two Macs. Leave it empty for none.",
+        ),
+        Some(
+            div()
+                .w(px(240.0))
+                .flex_shrink_0()
+                .child(field)
                 .into_any_element(),
         ),
     )
