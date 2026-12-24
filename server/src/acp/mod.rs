@@ -22,12 +22,14 @@ use crate::paths::GxserverPaths;
 use crate::session_chat_files::SESSION_CHAT_IMAGE_MAX_BYTES;
 
 pub(crate) mod acp_mirror;
+mod activity_report;
 pub(crate) mod agent_updating;
 pub(crate) mod antigravity_profile;
 pub(crate) mod antigravity_review;
 pub(crate) mod antigravity_rules;
 pub mod approval;
 pub(crate) mod approval_migration;
+pub(crate) mod card_check;
 pub(crate) mod channel;
 mod child_lifetime;
 pub(crate) mod claude_add_dirs;

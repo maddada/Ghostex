@@ -178,6 +178,22 @@ fn answer_settled(state: &mut ChatState, outcome: &RpcOutcome) -> Vec<Effect> {
                 effects.push(clear_card_drafts(state, content_key));
             }
         }
+        RpcOutcome::Err { message, .. }
+            if matches!(request.answer_kind.as_str(), "approval" | "terminalChoice")
+                && ghostex_gx_protocol::over_approval::is_over(message) =>
+        {
+            // The approval was answered elsewhere: its card has nothing left to ask, so it stays
+            // away, and the words say how it ended.
+            if request.restore_dismissed.is_none() {
+                state.questions.dismissed_prompt = request.prompt_key.clone();
+                state.questions.dismissed_tool_use_id = None;
+            }
+            state.core.claim_refusal();
+            effects.push(Effect::Toast {
+                level: "info".to_string(),
+                message: message.clone(),
+            });
+        }
         RpcOutcome::Err {
             message,
             code,
