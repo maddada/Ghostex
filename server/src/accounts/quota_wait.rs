@@ -202,7 +202,9 @@ pub(crate) fn observe(
         // brief redraws, model switches, and post-resume probes while the same banner text is
         // still on screen so we never re-block, shift `resetsAt`, or double-ping Grok Bot.
         let status = existing["status"].as_str().unwrap_or_default();
-        if matches!(status, "blocked" | "waiting" | "dismissed" | "suppressed")
+        // A limit the agent dated itself needs no such guess: another time is another limit.
+        if !n.is_recorded()
+            && matches!(status, "blocked" | "waiting" | "dismissed" | "suppressed")
             && existing["evidence"].as_str().is_some()
             && existing["evidence"].as_str() == n.details.as_deref()
         {
@@ -410,9 +412,10 @@ pub(crate) fn is_suppressed_notice(
     let same_detected = record["detectedAt"]
         .as_str()
         .is_some_and(|d| d == notice.detected_at.as_str());
-    let same_evidence = record["evidence"]
-        .as_str()
-        .is_some_and(|e| notice.details.as_deref() == Some(e));
+    let same_evidence = !notice.is_recorded()
+        && record["evidence"]
+            .as_str()
+            .is_some_and(|e| notice.details.as_deref() == Some(e));
     same_detected || same_evidence
 }
 
