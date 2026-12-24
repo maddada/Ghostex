@@ -2,8 +2,8 @@
 //! `dictate`, `languages`), what is left of the retired local engine (`retired`) and their API
 //! (`http`).
 
-pub(super) mod dictate;
-pub(super) mod hex;
+pub(crate) mod dictate;
+pub(crate) mod hex;
 pub(super) mod hex_live;
 mod http;
 pub(super) mod languages;

@@ -51,7 +51,9 @@ pub(crate) struct DraftArrivalsHost {
 /// Whether `row` in the presentation store still looks like an untouched draft (no text, no pin,
 /// park, favorite, tag, note, queue, stash, question, delayed send, Close After Done, coordinator,
 /// or user/generated rename).
-fn presentation_draft_is_untouched(row: &ghostex_gx_protocol::PresentationSession) -> bool {
+pub(super) fn presentation_draft_is_untouched(
+    row: &ghostex_gx_protocol::PresentationSession,
+) -> bool {
     row.is_draft
         && !row.has_composer_draft
         && !row.is_pinned
@@ -163,7 +165,8 @@ impl GhostexGpuiApp {
                 MachineId::Local => LOCAL_MACHINE_ID,
                 MachineId::Remote(id) => id.as_str(),
             };
-            self.native_chat_views.values().all(|view| {
+            let views = self.native_chat_views.values();
+            views.chain(self.island_chat_views()).all(|view| {
                 let chat = view.read(cx);
                 if chat.config.machine_id == machine_id
                     && chat.config.project_id == session.project_id
@@ -400,6 +403,15 @@ impl GhostexGpuiApp {
     /// Runs after every rebuild of the drawn list, once it is ready.
     pub(crate) fn gx_store_open_arrived_drafts(&mut self, cx: &mut gpui::Context<Self>) {
         if !self.gx_store_sidebar_list_ready() {
+            return;
+        }
+        // Ghostex Flow brings the row of a chat made here on screen itself (flow_new_chats.rs).
+        #[cfg(not(ghostex_web))]
+        if self.islands_on() {
+            let arrivals = &mut self.gx_store.draft_arrivals;
+            arrivals.unified.reset();
+            arrivals.project.reset();
+            arrivals.project_created.reset();
             return;
         }
         let now_ms = web_time::SystemTime::now()

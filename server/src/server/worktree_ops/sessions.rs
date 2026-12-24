@@ -342,6 +342,11 @@ pub(crate) fn normalize_worktree_session_create_request(
     }
     for (param, key) in [
         ("accountId", "accountId"),
+        // The lane a chat of Ghostex Flow is made in (flow_lanes/space.rs).
+        (
+            crate::flow_lanes::MADE_IN_KEY,
+            crate::flow_lanes::MADE_IN_KEY,
+        ),
         (
             "teleportCloudSession",
             crate::claude_cloud::TELEPORT_RUNTIME_KEY,
@@ -886,6 +891,12 @@ pub(crate) fn create_and_start_worktree_session(
     let mut create_params = if let Some(agent_id) = request.agent_id.as_deref() {
         create_params.insert("agentId".to_string(), Value::String(agent_id.to_string()));
         create_params.insert("requireLaunchCommand".to_string(), Value::Bool(true));
+        if let Some(coordinator) = &request.coordinator_thread_of {
+            create_params.insert(
+                crate::coordinators::COORDINATOR_THREAD_OF_PARAM.to_string(),
+                json!(coordinator),
+            );
+        }
         for (key, value) in &request.agent_session_params {
             create_params.insert(key.clone(), value.clone());
         }

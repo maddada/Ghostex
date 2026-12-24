@@ -1,0 +1,389 @@
+//! What opening a session does while the window shows Islands: the strip goes to it where it is open,
+//! or it opens in its lane beside what is open there, as its chat or its terminal. Everything
+//! that opens a session (a sidebar row, a notification, Quick Access, `ghostex focus`, one just
+//! created) ends here instead of in a tab of today's window.
+
+use ghostex_gx_core::{MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages};
+use ghostex_islands_core::{Action, Content, ContentId, ContentKind};
+use gpui::{Context, Entity};
+use serde_json::json;
+
+use super::chats::{content_id, shell_id, workspace_key, workspace_project_id};
+use crate::GhostexGpuiApp;
+use crate::app::gx_store::gx_rpc;
+use crate::app::helpers::{GpuiRemoteAttachSessionReference, gpui_sidebar_agent_icon};
+use crate::app::model::{
+    GpuiPreferredAgentInterface, GpuiSidebarWorkspaceTerminalFocusMessage, TerminalSessionId,
+};
+use crate::app::native_chat::state::{NativeChatView, PendingDraftSend};
+use crate::app::session_chat_surfaces::session_chat_agent_for_icon;
+
+impl GhostexGpuiApp {
+    /// Takes a request to show a local session. `false` when this window shows today's window,
+    /// which then opens it.
+    pub(crate) fn islands_take_workspace_focus(
+        &mut self,
+        message: &GpuiSidebarWorkspaceTerminalFocusMessage,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.islands_on() {
+            return false;
+        }
+        // The strip brings back its own sessions.
+        if message.startup_restore {
+            return true;
+        }
+        let session = SessionKey {
+            machine: MachineId::Local,
+            project_id: message.project_id.clone(),
+            session_id: message.session_id.clone(),
+        };
+        let wants = self.wanted_view(&session, message.preferred_interface);
+        // The one who asked already shows it as running (`gx_store_focus_local_session`).
+        let Some(opened) = self.islands_open(session, wants, message.wake_sleeping, cx) else {
+            return true;
+        };
+        if message.force_remount {
+            self.remount_island_terminal(shell_id(opened.id), cx);
+        }
+        // A terminal wakes its session as it attaches.
+        if message.wake_sleeping && opened.kind == ContentKind::Chat {
+            let params = json!({
+                "projectId": message.project_id,
+                "reason": "gpui-sidebar",
+                "sessionId": message.session_id,
+            });
+            cx.spawn(async move |_, _| {
+                if let Err(error) = gx_rpc(None, "/api/wakeSession", params).await {
+                    log::warn!("waking the chat of a new island failed: {error:?}");
+                }
+            })
+            .detach();
+        }
+        true
+    }
+
+    /// The same for a session of another computer, whose terminal always wakes when it is opened.
+    pub(crate) fn islands_take_remote_session(
+        &mut self,
+        session: &GpuiRemoteAttachSessionReference,
+        preferred: GpuiPreferredAgentInterface,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.islands_on() {
+            return false;
+        }
+        let session = SessionKey::remote(
+            session.remote_machine_id.as_str(),
+            session.project_id.as_str(),
+            session.session_id.as_str(),
+        );
+        let wants = self.wanted_view(&session, preferred);
+        self.islands_open(session, wants, true, cx);
+        true
+    }
+
+    /// The view an open asks for; `None` for the one the session's agent opens in. One that said
+    /// so before it had the session (session_chat_launch.rs) goes before what the request says.
+    fn wanted_view(
+        &mut self,
+        session: &SessionKey,
+        asked: GpuiPreferredAgentInterface,
+    ) -> Option<GpuiPreferredAgentInterface> {
+        let key = workspace_key(session);
+        let chat = self.pending_agents_chat_launch_intents.remove(&key);
+        if self.pending_agents_chat_launch_follow_view.remove(&key) {
+            return None;
+        }
+        Some(if chat {
+            GpuiPreferredAgentInterface::Chat
+        } else {
+            asked
+        })
+    }
+
+    /// Opens a session in the strip and gives it the keyboard. One that is open already stays the
+    /// chat or the terminal it is. Returns how it is there, if it is.
+    fn islands_open(
+        &mut self,
+        session: SessionKey,
+        wants: Option<GpuiPreferredAgentInterface>,
+        wake: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Content> {
+        if self.session_popups.containing(&session).is_some() && self.pops_out_now(&session) {
+            self.islands_follow_popups(cx);
+        }
+        let open = self.islands.contents.id_of(&session);
+        let open = open.and_then(|id| self.island_content(id, cx));
+        if let Some(popped) = open.filter(|content| self.is_popped_out(content.id)) {
+            self.session_popup_bring_forward_for_row(&session.to_sidebar_session_id(), cx);
+            if wake && popped.kind == ContentKind::Terminal {
+                self.wake_island_terminal(shell_id(popped.id), cx);
+            }
+            // The click selected its row; the strip still shows what it had.
+            self.islands_focus_moved(cx);
+            return Some(popped);
+        }
+        let Some(kind) = open
+            .map(|content| content.kind)
+            .or_else(|| self.island_kind(&session, wants))
+        else {
+            self.say_claude_web_opens_in_classic(cx);
+            // The click selected its row; the strip still shows what it had.
+            self.islands_focus_moved(cx);
+            return None;
+        };
+        self.islands.inbox = None;
+        let stage = self.islands_stage(cx);
+        let content = self.island_opened(session.clone(), kind);
+        let (row, order) = self.islands_row_for(&session, Some(content.id), cx);
+        stage.update(cx, |stage, cx| {
+            stage.open_content(content, &row, &order, cx)
+        });
+        if wake && kind == ContentKind::Terminal {
+            self.ensure_island_terminal(content.id, cx);
+            self.wake_island_terminal(shell_id(content.id), cx);
+        }
+        self.islands_reconcile(cx);
+        // The one who asked wants to type there, also when it had the focus all along.
+        if self.islands.focused == Some(content.id) {
+            self.islands_focus_moved(cx);
+        }
+        Some(content)
+    }
+
+    fn say_claude_web_opens_in_classic(&mut self, cx: &mut Context<Self>) {
+        self.islands_send_to_classic("This claude.ai chat opens in Classic.", cx);
+    }
+
+    /// Says so of a session Flow has no view of, which a popup can't show here either.
+    pub(crate) fn island_opens_in_classic(
+        &mut self,
+        session: &SessionKey,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let classic = self.island_kind(session, None).is_none();
+        if classic {
+            self.say_claude_web_opens_in_classic(cx);
+        }
+        classic
+    }
+
+    /// The session's id in the strip, given to it now if it has none.
+    pub(super) fn island_opened(&mut self, session: SessionKey, kind: ContentKind) -> Content {
+        let listed = self.gx_store.core.presentation().session(&session);
+        let listed = listed.is_some();
+        self.islands.contents.opened(session, kind, listed)
+    }
+
+    /// How the strip has it open, or a popup has it from there.
+    pub(super) fn island_content(&self, id: ContentId, cx: &gpui::App) -> Option<Content> {
+        if let Some(popped) = self.islands.popped.get(&id) {
+            let kind = popped.kind;
+            return Some(Content { id, kind });
+        }
+        let stage = self.islands.stage.as_ref()?.read(cx);
+        stage
+            .scene
+            .lanes
+            .contents()
+            .find(|content| content.id == id)
+    }
+
+    pub(crate) fn island_shows_chat(&self, shell: TerminalSessionId, cx: &gpui::App) -> bool {
+        content_id(shell)
+            .and_then(|id| self.island_content(id, cx))
+            .is_some_and(|content| content.kind == ContentKind::Chat)
+    }
+
+    /// Whether a session opens as its chat or as its terminal; `None` when its chat is a claude.ai
+    /// page, which an island can't show. One the lists do not have yet was made a moment ago; it is
+    /// looked at again when they do (`islands_news`).
+    pub(super) fn island_kind(
+        &self,
+        session: &SessionKey,
+        wants: Option<GpuiPreferredAgentInterface>,
+    ) -> Option<ContentKind> {
+        let row = self.gx_store.core.presentation().session(session);
+        let agents = || self.gx_store_row_preferred_interface(session);
+        let wants = wants.or_else(agents).unwrap_or_default();
+        let terminal = match row {
+            None => wants == GpuiPreferredAgentInterface::Terminal,
+            Some(row) if row.claude_cloud.is_some() => return None,
+            Some(row) if row.non_cli_mode || row.is_draft => {
+                session_chat_view_unavailable_showing_cloud_pages(&self.gx_store.core, session)
+            }
+            Some(_) => {
+                wants == GpuiPreferredAgentInterface::Terminal
+                    || self.session_chat_agent(session).is_none()
+            }
+        };
+        Some(if terminal {
+            ContentKind::Terminal
+        } else {
+            ContentKind::Chat
+        })
+    }
+
+    /// The agent whose chat Ghostex can show for this session, if there is one.
+    pub(super) fn session_chat_agent(&self, session: &SessionKey) -> Option<&'static str> {
+        let core = &self.gx_store.core;
+        let row = core.presentation().session(session)?;
+        if session_chat_view_unavailable_showing_cloud_pages(core, session) {
+            return None;
+        }
+        gpui_sidebar_agent_icon(row.agent_icon.as_deref().or(row.agent_id.as_deref()))
+            .and_then(session_chat_agent_for_icon)
+    }
+
+    /// The same island goes on with the session's terminal instead of its chat, or back.
+    pub(crate) fn islands_switch_view(&mut self, shell: TerminalSessionId, cx: &mut Context<Self>) {
+        let content = content_id(shell).and_then(|id| self.island_content(id, cx));
+        let Some(Content { id, kind }) = content else {
+            return;
+        };
+        let Some(session) = self.islands.contents.key(id).cloned() else {
+            return;
+        };
+        let kind = match kind {
+            ContentKind::Terminal if self.session_chat_agent(&session).is_none() => return,
+            ContentKind::Terminal => ContentKind::Chat,
+            _ => {
+                // A linked computer shares its chats only.
+                if let Some(machine) = session.machine.remote_id()
+                    && self.offer_link_access(machine, cx)
+                {
+                    return;
+                }
+                ContentKind::Terminal
+            }
+        };
+        self.islands_show_as(Content { id, kind }, cx);
+    }
+
+    /// Closes an island or a tab. What only has a terminal ends with it, as with a tab of today's
+    /// window and with the same question first, and a page is gone; a session that has a chat goes
+    /// on, whichever view of it was open.
+    pub(super) fn islands_close(
+        &mut self,
+        close: Action,
+        source: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let stage = self.islands_stage(cx);
+        let closing = stage.read(cx).closing(close);
+        let pages = closing
+            .iter()
+            .filter_map(|content| {
+                let page = self.islands.contents.page(content.id)?;
+                Some((content.id, page.clone()))
+            })
+            .collect::<Vec<_>>();
+        let (ended, ends): (Vec<_>, Vec<_>) = closing
+            .into_iter()
+            .filter(|content| content.kind == ContentKind::Terminal)
+            .filter_map(|content| {
+                let session = self.islands.contents.key(content.id)?.clone();
+                Some((content.id, session))
+            })
+            .filter(|(_, session)| self.session_chat_agent(session).is_none())
+            .unzip();
+        if !ends.is_empty()
+            && self.gx_store_ask_before_close(
+                &ends,
+                Box::new(move |app, cx| app.islands_close(close, source, cx)),
+                cx,
+            )
+        {
+            return;
+        }
+        let focused = self.islands.focused;
+        let closed = pages.iter().find(|(id, _)| Some(*id) == focused);
+        let back = closed.and_then(|(id, _)| self.islands.contents.from(*id));
+        self.islands_remember(&ended, cx, |_, cx| {
+            stage.update(cx, |stage, cx| {
+                stage.act(close, cx);
+                if let Some(back) = back {
+                    stage.go_back_to(back, cx);
+                }
+            });
+        });
+        // The keyboard and the sidebar are at the next island before the row goes.
+        self.islands_reconcile(cx);
+        for (_, page) in pages {
+            self.close_island_page_tab(&page, cx);
+        }
+        for session in ends {
+            let project = workspace_project_id(&session);
+            let request = json!({
+                "action": "close",
+                "closeSource": source,
+                "projectId": project,
+                "sessionId": session.session_id,
+                "skipReplacementFallback": true,
+            });
+            self.gx_store_run_tab_lifecycle_request(&request, cx);
+        }
+    }
+
+    /// For what an island has no place for yet.
+    pub(super) fn islands_send_to_classic(&mut self, what: &str, cx: &mut Context<Self>) {
+        self.dispatch_gpui_app_modal_toast("info", "Not in Flow yet", what, cx);
+    }
+
+    pub(super) fn islands_show_as(&mut self, content: Content, cx: &mut Context<Self>) {
+        let Some(stage) = self.islands.stage.clone() else {
+            return;
+        };
+        match self.islands.popped.get_mut(&content.id) {
+            Some(popped) => popped.kind = content.kind,
+            None => stage.update(cx, |stage, cx| {
+                stage.replace_content(content.id, content, cx)
+            }),
+        }
+        self.islands_reconcile(cx);
+        if self.islands.focused == Some(content.id) {
+            self.islands_focus_moved(cx);
+        }
+    }
+
+    /// The island whose live chat is `view`.
+    pub(crate) fn island_of_chat(&self, view: &Entity<NativeChatView>) -> Option<ContentId> {
+        self.islands
+            .chats
+            .iter()
+            .find_map(|(id, chat)| (chat.view() == view).then_some(*id))
+    }
+
+    /// A draft moved to another project or computer as it was sent: the same island goes on as the
+    /// session it became, with the message already on screen (`follow_moved_draft_chat`).
+    pub(crate) fn islands_follow_moved_draft(
+        &mut self,
+        island: ContentId,
+        view: Entity<NativeChatView>,
+        send: PendingDraftSend,
+        session: SessionKey,
+        cx: &mut Context<Self>,
+    ) {
+        let stage = self.islands_stage(cx);
+        let chat = self.island_opened(session.clone(), ContentKind::Chat);
+        let shell_session_id = shell_id(chat.id);
+        let config = self.island_chat_config(&session, shell_session_id, cx);
+        view.update(cx, |view, cx| {
+            let action = send.pending_worktree_action;
+            view.rebind_moved_session(config, action, Some(send.submission), cx);
+        });
+        self.islands.chats.remove(&island);
+        self.host_island_chat(chat.id, &session, view, cx);
+        self.refresh_session_chat_runtime_endpoints(false, cx);
+        if let Some(popped) = self.islands.popped.remove(&island) {
+            if let Some(draft) = self.islands.contents.key(island).cloned() {
+                self.session_popup_goes_on_as(&draft, session, cx);
+            }
+            self.islands.popped.insert(chat.id, popped);
+        }
+        stage.update(cx, |stage, cx| stage.replace_content(island, chat, cx));
+        self.islands_reconcile(cx);
+    }
+}

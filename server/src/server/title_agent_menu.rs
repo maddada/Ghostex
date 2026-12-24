@@ -35,8 +35,9 @@ use super::title_generation::{
     background_job_enabled, clear_background_model_last_error, is_title_generation_agent,
     read_background_model_activity, resolve_background_model_for_state,
     title_generation_shell_command, BACKGROUND_MODEL_AUTO, BACKGROUND_MODEL_AUTO_NAME_SESSIONS_KEY,
-    BACKGROUND_MODEL_COMMIT_MESSAGES_KEY, BACKGROUND_MODEL_GBOT_MEMORY_KEY,
-    BACKGROUND_MODEL_NAME_BOARD_ITEMS_KEY, QUICK_TASKS_OFF, QUICK_TASKS_OFF_MESSAGE,
+    BACKGROUND_MODEL_COMMIT_MESSAGES_KEY, BACKGROUND_MODEL_FLOW_LANES_KEY,
+    BACKGROUND_MODEL_GBOT_MEMORY_KEY, BACKGROUND_MODEL_NAME_BOARD_ITEMS_KEY, QUICK_TASKS_OFF,
+    QUICK_TASKS_OFF_MESSAGE,
 };
 use super::*;
 
@@ -293,6 +294,7 @@ fn status_payload(state: &AppState) -> Value {
             "nameBoardItems": background_job_enabled(&settings, BACKGROUND_MODEL_NAME_BOARD_ITEMS_KEY),
             "gbotMemory": background_job_enabled(&settings, BACKGROUND_MODEL_GBOT_MEMORY_KEY),
             "commitMessages": background_job_enabled(&settings, BACKGROUND_MODEL_COMMIT_MESSAGES_KEY),
+            "flowLanes": background_job_enabled(&settings, BACKGROUND_MODEL_FLOW_LANES_KEY),
         },
     })
 }

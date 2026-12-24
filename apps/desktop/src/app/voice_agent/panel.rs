@@ -36,6 +36,7 @@ use crate::app::window::resources_style::{
 use crate::app::window::settings_modal::catalog::settings_catalog;
 use crate::app::window::*;
 use crate::*;
+use ghostex_gx_protocol::mac_permissions::MacPermissionId;
 
 #[path = "panel_confirm_card.rs"]
 mod confirm_card;
@@ -749,6 +750,7 @@ enum PanelAction {
     Close,
     StartAgain,
     OpenSettings,
+    AllowMicrophone,
     ToggleVoicePicker,
     PickVoice(String),
     /// The speed button at these bounds, in the panel's coordinates.
@@ -873,6 +875,10 @@ impl VoicePanelWindow {
                     {
                         app.show_voice_call_session(&key, cx);
                     }
+                }
+                PanelAction::AllowMicrophone => {
+                    app.close_voice_agent_panel(cx);
+                    app.allow_mac_permission_here(MacPermissionId::Microphone, cx);
                 }
                 PanelAction::OpenSettings => {
                     app.close_voice_agent_panel(cx);
@@ -2001,6 +2007,20 @@ impl VoicePanelWindow {
             VoicePhase::Ending => {}
             VoicePhase::Ended | VoicePhase::Idle => {
                 if snapshot
+                    .problem
+                    .as_ref()
+                    .is_some_and(VoiceProblem::wants_microphone)
+                {
+                    left.push(self.button(
+                        "voice-panel-allow-microphone",
+                        ICON_MIC,
+                        Some("Allow"),
+                        PanelAction::AllowMicrophone,
+                        colors,
+                        false,
+                        cx,
+                    ));
+                } else if snapshot
                     .problem
                     .as_ref()
                     .is_some_and(VoiceProblem::wants_settings)

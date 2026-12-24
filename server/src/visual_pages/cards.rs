@@ -239,7 +239,7 @@ pub(super) fn has_unsent_change(record: &Value) -> bool {
 
 /// Whether an answers key belongs to the question `key`: its pick, its note, or the note under one
 /// of its choices' mockups (kit/setup.js `collect`).
-fn belongs_to(answer: &str, key: &str) -> bool {
+pub(super) fn belongs_to(answer: &str, key: &str) -> bool {
     let note = ghostex_gx_visual::questions::NOTE_SUFFIX;
     answer.strip_prefix(key).is_some_and(|rest| {
         rest.is_empty() || rest == note || (rest.starts_with(" \u{b7} ") && rest.ends_with(note))

@@ -15,6 +15,10 @@ use super::alert_kinds::{
     alert_kinds_bytes, alert_kinds_of, apply_alert_kinds, read_alert_kinds, SplitAlertChoices,
     ALERT_KINDS_FILE_NAME, ALERT_KINDS_TEMP_FILE_NAME,
 };
+use super::channels::{
+    push_channels_bytes, read_push_channels, PushChannels, CHANNELS_FILE_NAME,
+    CHANNELS_TEMP_FILE_NAME,
+};
 use super::limiter::PhoneBudget;
 use super::registration::{
     is_apns_token, is_expo_push_token, is_printable_id, pairing_key_bytes, DEVICE_ID_MAX,
@@ -184,7 +188,8 @@ pub(crate) struct PendingReceipt {
 /// Everything the private file holds: the registrations, each phone's send budget, and the
 /// receipts still to read; and, from their own files, the registrations of the phones on the push
 /// relay (`push-relay-registrations.json`, see push/relay_registrations.rs), the sound each phone
-/// chose for its pushes (`push-sounds.json`, see push/sounds.rs) and the registrations' separate
+/// chose for its pushes (`push-sounds.json`, see push/sounds.rs), the channels an Android phone
+/// made for them (`push-channels.json`, see push/channels.rs) and the registrations' separate
 /// Approvals, Questions and Waiting choices (`push-alert-kinds.json`, see push/alert_kinds.rs).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PushStoreData {
@@ -193,12 +198,15 @@ pub(crate) struct PushStoreData {
     pub(crate) receipts: Vec<PendingReceipt>,
     /// By computer id; only phones that sent `sounds`.
     pub(crate) sounds: BTreeMap<String, PushSounds>,
+    /// By computer id; only phones that sent `channels` (Android).
+    pub(crate) channels: BTreeMap<String, PushChannels>,
     /// Whether `push-relay-registrations.json` could be read, and its keys this gxserver does not
     /// know.
     pub(crate) relay_file: RelayFile,
     /// `push-registrations.json` still holds an entry that gave way to another phone's in the relay
-    /// file (`merge_registrations`), and `push-sounds.json` the sound it left under that phone's
-    /// computer id: neither is in this data, and the next write takes both off the disk.
+    /// file (`merge_registrations`), and `push-sounds.json` and `push-channels.json` what it left
+    /// under that phone's computer id: none of it is in this data, and the next write takes it all
+    /// off the disk.
     pub(crate) gave_way: bool,
 }
 
@@ -359,6 +367,8 @@ pub(crate) struct PushRegistrationStore<'a> {
     temp_file: PathBuf,
     sounds_file: PathBuf,
     sounds_temp_file: PathBuf,
+    channels_file: PathBuf,
+    channels_temp_file: PathBuf,
     alert_kinds_file: PathBuf,
     alert_kinds_temp_file: PathBuf,
     relay_file: PathBuf,
@@ -377,6 +387,8 @@ impl<'a> PushRegistrationStore<'a> {
             temp_file: paths.auth_dir.join(STORE_TEMP_FILE_NAME),
             sounds_file: paths.auth_dir.join(SOUNDS_FILE_NAME),
             sounds_temp_file: paths.auth_dir.join(SOUNDS_TEMP_FILE_NAME),
+            channels_file: paths.auth_dir.join(CHANNELS_FILE_NAME),
+            channels_temp_file: paths.auth_dir.join(CHANNELS_TEMP_FILE_NAME),
             alert_kinds_file: paths.auth_dir.join(ALERT_KINDS_FILE_NAME),
             alert_kinds_temp_file: paths.auth_dir.join(ALERT_KINDS_TEMP_FILE_NAME),
             relay_file: paths.auth_dir.join(RELAY_REGISTRATIONS_FILE_NAME),
@@ -418,24 +430,28 @@ impl<'a> PushRegistrationStore<'a> {
             &mut registrations,
             &read_alert_kinds(&self.alert_kinds_file),
         );
-        // The sound under such an id may be the one of the entry that gave way, so the phone that
-        // keeps the id gets the standard sound until it registers again.
+        // The sound and the channels under such an id may be those of the entry that gave way, so the
+        // phone that keeps the id gets the standard sound until it registers again.
         let mut sounds = read_push_sounds(&self.sounds_file);
         sounds.retain(|machine_id, _| !claimed_ids.contains(machine_id));
+        let mut channels = read_push_channels(&self.channels_file);
+        channels.retain(|machine_id, _| !claimed_ids.contains(machine_id));
         Ok(PushStoreData {
             registrations,
             budgets,
             receipts,
             sounds,
+            channels,
             relay_file,
             gave_way: !claimed_ids.is_empty(),
         })
     }
 
     /// Serializes `push-registrations.json`, `push-relay-registrations.json` and
-    /// `push-alert-kinds.json` before it touches any file (`push-sounds.json`, written first, is
-    /// compared with the file on disk before it is encoded), then replaces the two registration
-    /// files, each only when it changes, before `push-alert-kinds.json`.
+    /// `push-alert-kinds.json` before it touches any file (`push-sounds.json` and
+    /// `push-channels.json`, written first, are compared with the files on disk before they are
+    /// encoded), then replaces the two registration files, each only when it changes, before
+    /// `push-alert-kinds.json`.
     /// A phone that moves from the push relay to Expo is written to `push-registrations.json`
     /// before it leaves `push-relay-registrations.json`, and any other change writes the relay file
     /// first, so a phone that moves is in both files, never in neither, when the second one fails
@@ -469,6 +485,7 @@ impl<'a> PushRegistrationStore<'a> {
         let alert_kinds_bytes =
             alert_kinds_bytes(&alert_kinds).map_err(PushStoreError::WriteFailed)?;
         self.write_sounds(data)
+            .and_then(|()| self.write_channels(data))
             .map_err(PushStoreError::WriteFailed)?;
         let main_first = relay_bytes.is_some() && self.moves_to_expo(data);
         let mut saved = false;
@@ -543,15 +560,16 @@ impl<'a> PushRegistrationStore<'a> {
     }
 
     /// Replaces only `push-registrations.json`, for the sender's budget and receipt changes, which
-    /// keep every registration as it is: it neither reads nor writes `push-sounds.json` or
-    /// `push-alert-kinds.json`, so separate choices that cannot be saved never stop a push or a
+    /// keep every registration as it is: it neither reads nor writes `push-sounds.json`,
+    /// `push-channels.json` or `push-alert-kinds.json`, so separate choices that cannot be saved never stop a push or a
     /// receipt. Fails as `write` does (`WriteFailed` before the rename, `PartlySaved` after it).
     /// Only when it takes an entry out that gave way (`gave_way`) does it write `push-sounds.json`
-    /// first: the sound left there would become the other phone's.
+    /// and `push-channels.json` first: what is left there would become the other phone's.
     pub(crate) fn write_main_only(&self, data: &PushStoreData) -> Result<(), PushStoreError> {
         let bytes = registrations_bytes(data)?;
         if data.gave_way {
             self.write_sounds(data)
+                .and_then(|()| self.write_channels(data))
                 .map_err(PushStoreError::WriteFailed)?;
         }
         self.replace_file(&self.file, &self.temp_file, &bytes)
@@ -598,6 +616,28 @@ impl<'a> PushRegistrationStore<'a> {
             },
             Some(bytes) => self
                 .replace_file(&self.sounds_file, &self.sounds_temp_file, &bytes)
+                .map_err(ReplaceError::into_error),
+        }
+    }
+
+    /// Writes the channels of the registered phones to their own file, as `write_sounds` does.
+    fn write_channels(&self, data: &PushStoreData) -> io::Result<()> {
+        let channels: BTreeMap<String, PushChannels> = data
+            .channels
+            .iter()
+            .filter(|(machine_id, _)| data.registration(machine_id).is_some())
+            .map(|(machine_id, channels)| (machine_id.clone(), channels.clone()))
+            .collect();
+        if channels == read_push_channels(&self.channels_file) {
+            return Ok(());
+        }
+        match push_channels_bytes(&channels)? {
+            None => match fs::remove_file(&self.channels_file) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            },
+            Some(bytes) => self
+                .replace_file(&self.channels_file, &self.channels_temp_file, &bytes)
                 .map_err(ReplaceError::into_error),
         }
     }

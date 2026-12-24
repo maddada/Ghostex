@@ -29,6 +29,8 @@ pub struct DraftAgentSwitch {
     pub effort: Option<String>,
     /// The gxserver call once the flush has answered; `None` while the flush is in flight.
     pub request_id: Option<u64>,
+    /// The person said to stop the working agent first (`chat_switch.rs`).
+    pub stop_working: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -71,6 +73,9 @@ pub struct MenusState {
     pub panel_clock_ms: Option<f64>,
     /// A `switchDraftAgent` in flight: `await composer('flush')`, then the call, then `refresh()`.
     pub draft_agent_switch: Option<DraftAgentSwitch>,
+    /// What stands between a started chat and another agent: the question while its agent works,
+    /// or why the switch did not happen (`menus/chat_switch.rs`).
+    pub chat_switch: crate::menus::chat_switch::ChatSwitchState,
     /// The Coordinator switch of a new chat (`menus/draft_coordinator.rs`).
     pub draft_coordinator: crate::menus::draft_coordinator::DraftCoordinator,
     /// The Run on row of a draft (where it will run: this computer or an agentbox box).
@@ -154,6 +159,7 @@ impl Default for MenusState {
             meter_now_ms: None,
             panel_clock_ms: None,
             draft_agent_switch: None,
+            chat_switch: Default::default(),
             draft_coordinator: Default::default(),
             run_location: Default::default(),
             draft_worktree: Default::default(),

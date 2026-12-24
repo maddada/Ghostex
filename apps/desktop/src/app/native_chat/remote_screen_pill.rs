@@ -29,11 +29,11 @@ const WIDTH: f32 = 2.0 * (BORDER + PAD) + ICON;
 
 impl NativeChatView {
     /// The name of the other computer this session runs on, while its screen can be asked for.
-    fn remote_screen_computer(&self) -> Option<String> {
+    pub(super) fn remote_screen_computer(&self) -> Option<String> {
         if cfg!(ghostex_web) || self.config.machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID {
             return None;
         }
-        let machine = &self.where_pill()?["machine"];
+        let machine = &self.snapshot["wherePill"]["machine"];
         (machine["kind"] == "remote")
             .then(|| machine["name"].as_str().unwrap_or_default().to_string())
     }

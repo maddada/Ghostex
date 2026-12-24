@@ -212,6 +212,7 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "allAutomations" => "modals/settings/bolt.svg",
         "computerLoadWarnings" => "modals/settings/alert-triangle.svg",
         "terminalShaders" => "modals/settings/sparkles.svg",
+        "islands" => "titlebar/layout-columns.svg",
         "toolCallLines" => "titlebar/list-details.svg",
         _ => "modals/settings/world.svg",
     }

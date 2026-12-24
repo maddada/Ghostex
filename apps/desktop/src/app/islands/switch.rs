@@ -1,0 +1,373 @@
+//! Which of the two windows this one shows, and the switch between them.
+
+use std::collections::{BTreeSet, HashMap};
+
+use ghostex_islands_core::ContentId;
+use ghostex_settings_catalog::built_in_extensions::ISLANDS;
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, IntoElement as _,
+    ParentElement as _, Styled as _, Task, Window, div,
+};
+use serde_json::Value;
+
+use super::chats::{IslandChat, shell_id};
+use super::comeback::Closed;
+use super::flow::LaneBook;
+use super::lanes::LaneAsked;
+use super::lone_pages::LonePage;
+use super::page_bar::PageAsked;
+use super::pages::IslandPage;
+use super::popouts::PoppedOut;
+use super::saved::{self, Contents};
+use super::stage::{
+    CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place, PopOutAsked, SlideEnded,
+    StageChanged,
+};
+use super::terminals::IslandTerminal;
+use crate::GhostexGpuiApp;
+use crate::app::helpers::GpuiTerminalRuntimeOscState;
+use crate::app::model::{
+    AgentsTerminalRuntimeSessionId, GpuiViewPaneLayoutKind, PendingKeyboardHandoff,
+    ShellFocusTarget, TitlebarMode,
+};
+use crate::app::native_inbox::InboxPage;
+use crate::app::titlebar::open_targets_and_window_controls::built_in_extension_enabled;
+use crate::cef;
+
+pub(crate) struct Islands {
+    /// Islands is on in Settings, on a computer that has it.
+    available: bool,
+    /// This window shows Islands instead of today's window.
+    on: bool,
+    /// It would, but the app ended twice with a page in it.
+    pub(super) kept_out: bool,
+    /// The strip as it is saved. Its sessions and widths are the stage's once that is open.
+    pub(super) saved: Value,
+    pub(super) stage: Option<Entity<IslandsStage>>,
+    pub(super) contents: Contents,
+    pub(super) lanes: LaneBook,
+    pub(super) chats: HashMap<ContentId, IslandChat>,
+    pub(super) terminals: HashMap<ContentId, IslandTerminal>,
+    pub(super) pages: HashMap<ContentId, IslandPage>,
+    /// The chats and terminals that are in a popup instead of a lane.
+    pub(super) popped: HashMap<ContentId, PoppedOut>,
+    /// Pages agents opened, which run in no island until the user asks to see them.
+    pub(super) unseen: BTreeSet<ContentId>,
+    /// Those the sidebar lists, as it was last told.
+    pub(super) lone_pages: Vec<LonePage>,
+    /// What the programs in the terminals said of themselves (progress, a search), as
+    /// `agents_terminal_osc_states` keeps it for the tabs.
+    pub(super) terminal_osc_states:
+        HashMap<AgentsTerminalRuntimeSessionId, GpuiTerminalRuntimeOscState>,
+    /// Runs when a terminal out of sight may be let go of.
+    pub(super) terminals_due: Option<Task<()>>,
+    /// Where the sessions were that ended, the last one last.
+    pub(super) closed: Vec<Closed>,
+    /// The Inbox while it is in the strip's place.
+    pub(super) inbox: Option<Entity<InboxPage>>,
+    /// The focused session, as the rest of the app was last told.
+    pub(super) focused: Option<ContentId>,
+    /// The last island that had the focus: it is nobody's while the overview has the keyboard.
+    pub(super) last_focused: Option<ContentId>,
+    /// Classic came back and the keyboard is still with what the strip last drew.
+    keyboard_left_behind: bool,
+}
+
+fn islands_available() -> bool {
+    cfg!(target_os = "macos") && built_in_extension_enabled(ISLANDS)
+}
+
+impl Islands {
+    /// From the window's saved layout. A window left in Islands comes back in today's window when
+    /// Islands was turned off since; the strip stays saved.
+    pub(crate) fn restored(saved: Option<&Value>) -> Self {
+        let saved = saved.cloned().unwrap_or_default();
+        let available = islands_available();
+        let was_on = available && saved::was_on(&saved);
+        let kept_out = was_on && cef::flow_pages_gave_up();
+        Self {
+            available,
+            on: was_on && !kept_out,
+            kept_out,
+            saved,
+            stage: None,
+            contents: Contents::default(),
+            lanes: LaneBook::default(),
+            chats: HashMap::new(),
+            terminals: HashMap::new(),
+            pages: HashMap::new(),
+            popped: HashMap::new(),
+            unseen: BTreeSet::new(),
+            lone_pages: Vec::new(),
+            terminal_osc_states: HashMap::new(),
+            terminals_due: None,
+            closed: Vec::new(),
+            inbox: None,
+            focused: None,
+            last_focused: None,
+            keyboard_left_behind: false,
+        }
+    }
+
+    /// Which of the window's two layouts is on screen: in Flow no view is open beside the chats,
+    /// whichever one (`mode`) Classic was left with.
+    pub(crate) fn view_pane_layout_kind(&self, mode: TitlebarMode) -> GpuiViewPaneLayoutKind {
+        match self.on {
+            true => GpuiViewPaneLayoutKind::Agents,
+            false => GpuiViewPaneLayoutKind::for_mode(mode),
+        }
+    }
+}
+
+impl GhostexGpuiApp {
+    pub(crate) fn islands_on(&self) -> bool {
+        self.islands.on
+    }
+
+    /// The rail offers the switch in a workspace window while Islands is on in Settings.
+    pub(crate) fn islands_offered(&self) -> bool {
+        self.islands.available && !self.is_side_panel_instance()
+    }
+
+    /// Islands in the window's saved layout; `null` in a window that never used it.
+    pub(crate) fn islands_saved_json(&self) -> &Value {
+        &self.islands.saved
+    }
+
+    pub(crate) fn set_islands_on(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on == self.islands.on || (on && !self.islands_offered()) {
+            return;
+        }
+        match on {
+            true => self.gx_store_enter_flow_list(cx),
+            false => self.gx_store_leave_flow_list(cx),
+        }
+        self.capture_view_pane_layout();
+        self.islands.on = on;
+        self.islands_sidebar(cx);
+        if on {
+            // The strip has the keyboard now, not the view or page today's window left it with.
+            self.set_shell_focus(ShellFocusTarget::AgentsPane(
+                self.agents_workspace.focused_pane,
+            ));
+            self.islands_stage(cx);
+            self.islands.lanes.back = true;
+            self.session_popup_settle(cx);
+            self.islands_reconcile(cx);
+            if let Some(session) = self.islands_focused_session().cloned() {
+                self.gx_store_space_stays_for(&session);
+            }
+        } else {
+            self.islands_rest(cx);
+            self.islands_reconcile(cx);
+            self.return_to_todays_window(cx);
+            self.session_popup_settle(cx);
+            self.islands.keyboard_left_behind = true;
+        }
+        // Every page, terminal and chat of today's window asks whether it is on screen
+        // (`agents_workspace_visible`, `view_page_on_screen`), and the answer just changed.
+        self.reconcile_agents_pane_surfaces(cx);
+        self.update_active_mode_cef_child_visibility(cx);
+        self.persist_shell_layout_state();
+        // The sidebar lists the lanes in Flow and the projects in Classic.
+        self.gx_store_flow_after_slide(cx);
+        self.gx_store_unified_sidebar_changed(&Default::default(), cx);
+        cx.notify();
+    }
+
+    /// A page that takes the whole window in Classic (Agents Hub, Claude) hides the sidebar there.
+    /// Flow shows it, for the lanes, and it is hidden again on the way back to the page.
+    fn islands_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.apply_view_pane_state(cx);
+        let page = self.claude_takeover.as_ref();
+        let Some(page) = page.filter(|page| !page.view().keeps_sidebar()) else {
+            return;
+        };
+        let shown = self.islands.on && page.sidebar_before();
+        if self.sidebar_collapsed == shown {
+            self.toggle_gpui_sidebar_collapsed(cx);
+        }
+    }
+
+    /// For what only today's window can show (a view, a page, the All Automations overview).
+    pub(crate) fn leave_islands_for_todays_window(&mut self, cx: &mut Context<Self>) {
+        self.set_islands_on(false, cx);
+    }
+
+    /// The settings were read again: Islands may have been turned on or off.
+    pub(crate) fn islands_settings_changed(&mut self, cx: &mut Context<Self>) {
+        let available = islands_available();
+        if self.islands.available == available {
+            return;
+        }
+        self.islands.available = available;
+        if !available {
+            self.set_islands_on(false, cx);
+        }
+        cx.notify();
+    }
+
+    /// Today's window comes back with the session it was left on selected, so what follows the
+    /// selection does not move it to the chat that was focused in the strip.
+    fn return_to_todays_window(&mut self, cx: &mut Context<Self>) {
+        let pane = self.agents_workspace.focused_pane;
+        let session = self
+            .agents_workspace
+            .active_session_in_pane(pane)
+            .and_then(|shell| self.workspace_terminal_session_key(shell));
+        if let Some(session) = session {
+            self.gx_store_space_stays_for(&session);
+            self.gx_store_select_opened_session(&session, cx);
+        } else if let Some(project) = self.agents_workspace_project_id.clone() {
+            self.gx_store_focus_project(&project, cx);
+        }
+        self.gx_store_publish_workspace_focus(cx);
+        self.focus_default_surface_for_active_mode(cx);
+    }
+
+    /// A chat or page the strip no longer draws keeps its focus handle, and with the keyboard there
+    /// no hotkey works (CDXC:FocusRouting 2026-10-10 in keyboard_owner.rs). Classic hands it to
+    /// what it focuses, but that can be a page or chat that sleeps.
+    pub(crate) fn islands_release_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.islands.keyboard_left_behind) {
+            return;
+        }
+        self.park_keyboard_on_root_for_loading_chat(window, cx);
+        if self.pending_keyboard_handoff.is_none() {
+            self.request_keyboard_handoff_for_shell_focus(cx);
+        }
+    }
+
+    /// The strip, opened from the saved layout the first time it is asked for.
+    pub(super) fn islands_stage(&mut self, cx: &mut Context<Self>) -> Entity<IslandsStage> {
+        if let Some(stage) = &self.islands.stage {
+            return stage.clone();
+        }
+        let Islands {
+            saved,
+            contents,
+            lanes,
+            ..
+        } = &mut self.islands;
+        let lanes = saved::lanes_from(saved, contents, lanes);
+        for (session, chat) in std::mem::take(&mut contents.empty) {
+            self.gx_store_flow_empty_chat_again(session, chat);
+        }
+        let stage = cx.new(|_| IslandsStage::new(lanes));
+        cx.subscribe(&stage, |this, _, _: &StageChanged, cx| {
+            this.islands_reconcile(cx);
+        })
+        .detach();
+        cx.subscribe(&stage, |this, _, _: &KeyboardLeft, cx| {
+            this.islands_hand_over_keyboard();
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe(&stage, |this, _, _: &SlideEnded, cx| {
+            this.gx_store_flow_slide_ended(cx);
+        })
+        .detach();
+        cx.subscribe(&stage, |this, _, close: &CloseAsked, cx| {
+            this.islands_close(close.0, "tabCloseButton", cx);
+        })
+        .detach();
+        cx.subscribe(&stage, |this, _, asked: &PageAsked, cx| {
+            this.island_page_asked(asked, cx);
+        })
+        .detach();
+        cx.subscribe(&stage, |this, _, other: &OtherViewAsked, cx| {
+            this.handoff_agents_session_chat_mode(shell_id(other.0), cx);
+        })
+        .detach();
+        cx.subscribe(&stage, |this, _, asked: &PopOutAsked, cx| {
+            this.islands_pop_out(asked.0, cx);
+        })
+        .detach();
+        cx.subscribe(&stage, |this, _, asked: &LaneAsked, cx| {
+            this.islands_lane_asked(asked, cx);
+        })
+        .detach();
+        self.islands.stage = Some(stage.clone());
+        // The lanes may have changed since the window was saved.
+        self.islands_follow_lanes(cx);
+        stage
+    }
+
+    /// The keyboard goes to the focused chat, terminal or page, or to nothing in particular when none is.
+    /// A Space's panel keeps it until it closes, also when its pick starts that page again.
+    pub(crate) fn islands_hand_over_keyboard(&mut self) {
+        if self.native_sidebar.flow.space_panel.is_some() {
+            return;
+        }
+        self.request_keyboard_handoff(PendingKeyboardHandoff {
+            target: self.shell_focus,
+            session_id: None,
+            command_session_id: None,
+        });
+    }
+
+    /// Whether a lane's name, a page's address or what to find in a page is being typed.
+    pub(crate) fn islands_field_focused(&self, window: &Window, cx: &App) -> bool {
+        let stage = self.islands.stage.as_ref().filter(|_| self.islands_on());
+        stage.is_some_and(|stage| {
+            let stage = stage.read(cx);
+            let naming = stage.naming.as_ref();
+            let mut pages = self.islands.pages.values();
+            stage.address_focused(window, cx)
+                || pages.any(|page| page.pane().read(cx).find_focused(window, cx))
+                || naming.is_some_and(|naming| naming.input.focus_handle(cx).is_focused(window))
+        })
+    }
+
+    /// The strip in the work area's place. `left` is where it rests from the sidebar's edge.
+    pub(crate) fn render_islands(
+        &mut self,
+        left: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if let Some(inbox) = self.render_islands_inbox(left, window, cx) {
+            let space = self.render_flow_space_panel_over_islands(window, cx);
+            let place = div().relative().size_full();
+            return place.child(inbox).children(space).into_any_element();
+        }
+        let first = self.islands.stage.is_none();
+        let stage = self.islands_stage(cx);
+        let place = Place {
+            left,
+            margin: crate::app::helpers::WORK_AREA_FRAME_MARGIN,
+        };
+        // What an island says and shows comes from the app, which is notified when it changed.
+        if first || window.view_was_notified(cx.entity_id()) || stage.read(cx).place != place {
+            let news = self.islands_news(cx);
+            let faces = self.island_faces();
+            let chat_comes = self.islands_chat_comes();
+            stage.update(cx, |stage, _| {
+                stage.chat_comes = chat_comes;
+                stage.show(faces, place);
+            });
+            window.render_view_this_frame(stage.entity_id());
+            let news = (first || !news.is_empty()).then_some(news);
+            if news.is_some() || !self.islands.terminals.is_empty() {
+                let app = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let _ = app.update(cx, |app, cx| match news {
+                        Some(news) => app.islands_take_news(news, cx),
+                        None => app.sync_island_terminals(cx),
+                    });
+                });
+            }
+        }
+        let stage = gpui::AnyView::from(stage);
+        // An island's menu is drawn here, from the stage's own area (`show_menu`).
+        let menu = self.render_native_region_menu(window, cx);
+        let space = self.render_flow_space_panel_over_islands(window, cx);
+        div()
+            .relative()
+            .size_full()
+            .child(stage.cached(gpui::StyleRefinement::default().size_full()))
+            .children(menu)
+            .children(space)
+            .into_any_element()
+    }
+}

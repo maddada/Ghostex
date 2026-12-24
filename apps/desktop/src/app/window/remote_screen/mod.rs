@@ -10,6 +10,7 @@ pub(crate) mod native_viewer;
 mod picture;
 mod screen_keys;
 mod screen_link;
+mod scroll_direction;
 pub(crate) mod shared_bar;
 mod sound_control;
 mod top_bar;

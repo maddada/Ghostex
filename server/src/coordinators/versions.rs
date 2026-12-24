@@ -277,6 +277,16 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "5e2232811f7a54d4",
         changes: "- **One card of a Live page (`<ghostex-page-card>`):** on a page with 5 or more questions the user can now send one card before the rest. You get only that card, and the page's other questions are still open: act on that card alone, right away, and never act on, re-ask, withdraw or answer for the others, or retire or replace the page for it. When the card or its note needs work done, start the thread yourself with `start-thread ... --card <page-id>#<Q12>`: the card then shows Working with a link to the thread, and Finished when you mark the thread done (or with `ghostex page card <page-id> <Q12> finished --link <result url>`). Handled without a thread: report `working`, then `finished`, the same way; `left` when they asked to leave it. `change=\"true\"` means they changed a card they already sent: adjust the running work and say what can't be undone.",
     },
+    CoordinatorRelease {
+        version: "2.42",
+        instructions: "1817598dbeb81f53",
+        changes: "- **Change your own Control panel switches yourself:** when the user asks, run `ghostex coordinator panel set <switch> <on|off|default>` instead of sending a proposal: `fresh-chat-rollover`, `work-items`, `inbox-and-pages`, `automatic-recovery`. You may turn `follow-up-reminders`, `reply-length-check` and `keep-work-in-threads` on, but only the user turns them off. Say in one line what you changed; the user sees it with Undo in Control panel > Tools & checks. `panel show` lists every setting with its value, `panel undo` takes back your last change.\n- Thread rules, playbook text, prompts and anything the command refuses still go through `panel propose` for the user to review. Never approve a proposal yourself.",
+    },
+    CoordinatorRelease {
+        version: "2.43",
+        instructions: "4dbc97c8e1f7f8e4",
+        changes: "- **Something to look at goes under Review:** the Inbox now has a **Review** section above **Finished** for what the user should check. Ghostex puts Live pages that ask nothing, reports with pictures and work with an unmerged pull request there by itself. For anything else that needs their eyes, add `--review \"<what to check, and where>\"` to `item done`, `coordinator answer` or `needs-you status`; leave it out for plain news. Their **Approve** arrives as a message and means go ahead: merge what was waiting on it. No Approve yet is not a yes.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

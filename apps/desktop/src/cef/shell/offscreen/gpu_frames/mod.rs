@@ -11,8 +11,9 @@
 //!   and copied on the GPU into a `DirectXDynamicTexture` before the callback returns
 //!   (d3d11.rs).
 //!
-//! Only while Windowless web views is on (cef/windowless_pages.rs); off, nothing here runs and the
-//! chat extension slots take CPU frames.
+//! Only for driven pages (`PageFrameRate`): all of them while Windowless web views is on
+//! (cef/windowless_pages.rs), and those of an island; the chat extension slots take CPU frames while
+//! it is off.
 //!
 //! CDXC:Browser 2026-12-09 WHY:
 //! A CPU frame costs a BGRA copy out of Chromium's GPU process and an upload into GPUI every paint (about 8 MB per 1080p frame, 0.5 GB/s at 60 fps), so pages take Chromium's GPU buffer instead, as opencode-rune does (docs/2026-12-09/chat-extensions/rune-cef-gpui.txt): zero-copy on macOS, one GPU-to-GPU copy on Linux and Windows (CEF takes the dmabuf or shared texture back when the callback returns). CEF calls either `OnPaint` or `OnAcceleratedPaint` for a page's whole life, chosen by `shared_texture_enabled` when it is made, so the choice is made before a page exists. On Linux a 16x16 linear ARGB buffer is allocated with GBM before CEF starts (only then does Chromium get its Vulkan switches), then imported into GPUI's device and read back before the first windowless page is made; an import that fails or reads back all zeros (drivers without dmabuf import, such as some NVIDIA ones, no X server, software Vulkan) keeps every page on CPU frames. A frame that fails later turns GPU frames off for pages made after it and is dropped. `GHOSTEX_CEF_GPU_FRAMES=0` forces CPU frames on every OS.
@@ -69,13 +70,10 @@ pub(crate) fn append_command_line_switches(command_line: &mut cef::CommandLine) 
     let _ = command_line;
 }
 
-/// Whether a windowless page made now should take GPU frames (`shared_texture_enabled`); installs
+/// Whether a driven page made now should take GPU frames (`shared_texture_enabled`); installs
 /// the frame slot's hook the first time it says yes. Call on the main thread when making a page:
 /// Linux probes GPUI's GPU device the first time one exists.
 pub(crate) fn install() -> bool {
-    if !crate::cef::windowless_pages() {
-        return false;
-    }
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let turned_off = turned_off_by_environment();

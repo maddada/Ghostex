@@ -34,6 +34,10 @@ pub async fn run_from_env() -> Result<()> {
 /// Hook processes run on every tool event and Codex caps Interrupt at 3 seconds. They need neither the daemon runtime nor storage migration and build identity discovery before they can report an event or return outside Ghostex.
 /// CDXC:AgentHooks 2026-11-18 WHY: the statusline helpers run on every status line refresh (about 1.2 a second across 40 Claude sessions in GitHub #666), and each one built the multi-thread runtime, migrated storage and read the build identity before storing one payload. They are dispatched here too.
 pub fn run_hook_command(args: &[String]) -> Option<Result<()>> {
+    // Only as the lone argument: a statusline hook's words are the user's own command.
+    if args.len() == 2 && crate::ghostex_cli::args::asks_for_help(args) {
+        return None;
+    }
     match args.first().map(String::as_str) {
         Some("agent-statusline") => {
             Some(run_statusline_hook(args[1..].to_vec()).map_err(anyhow::Error::from))
@@ -84,6 +88,16 @@ pub async fn run(args: Vec<String>) -> Result<()> {
         return result;
     }
     let command = args.first().map(String::as_str);
+    // Before anything acts, storage included (CDXC:Cli 2026-12-24 in ghostex_cli/mod.rs).
+    if crate::ghostex_cli::args::asks_for_help(&args) {
+        match command {
+            Some("agent-skills") => print_agent_skills_help(),
+            Some("computer-code") => crate::ghostex_cli::run_computer_code(&args[1..])
+                .map_err(|error| anyhow!("{error}"))?,
+            _ => print_help(GXSERVER_VERSION),
+        }
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     if command == Some("--recover-after-login") {
         return crate::server::macos_login_recovery::recover().await;
@@ -206,7 +220,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
         Some("--version") | Some("version") => {
             println!("{version}");
         }
-        Some("--help") | Some("help") => {
+        Some("help") => {
             print_help(&version);
         }
         Some(other) => return Err(anyhow!("Unknown gxserver command: {other}")),
@@ -220,7 +234,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
 /// CDXC:VoiceMode 2026-10-20 SEE-ALSO: `voiceAgent` means `/api/voice` (conversation and dictation) and `/api/readVoiceAgent` exist (docs/2026-10-20/voice-mode/voice-agent-client-contract.md).
 /// CDXC:Notifications 2026-10-31 SEE-ALSO: `notificationStream` means `/api/events?stream=notifications` carries only notification feed changes and the daemon's start and stop (`notification_event_matches` in server/src/server/ws.rs); an older daemon would send that socket its whole hub, so the phone opens it only behind this flag and otherwise polls the feed.
 /// CDXC:Notifications 2026-11-01 SEE-ALSO: `pushNotifications` means `/api/registerPushToken` exists and this daemon pushes finished, needs-input and failed notices and agent starts to the registered phones (server/src/push/); the phone shows its push switches only behind this flag, since an older daemon has no such route.
-const ENDPOINT_CAPABILITIES: [&str; 30] = [
+const ENDPOINT_CAPABILITIES: [&str; 32] = [
     "sendRequestLedger",
     "voiceAgent",
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_NOTIFICATION_STREAM,
@@ -280,6 +294,10 @@ const ENDPOINT_CAPABILITIES: [&str; 30] = [
     // with their text sealed (`read_push_target` in push/registration.rs); an older daemon refuses
     // the fields, so the phone sends them only here.
     crate::push::PUSH_RELAY_ALERTS_CAPABILITY,
+    // `/api/registerPushToken` takes the notification channels an Android phone made (`channels`),
+    // and a push names the one it goes to (push/channels.rs); an older daemon refuses the field, so
+    // the phone sends it only here.
+    "pushChannels",
     // `/api/switchSessionCliToAcp` supports mid-reply queueing (`activity == "working"` guard) and
     // cancellation (`cancel: true`); gates the phone's one-time Native announcement sheet and remote
     // Switch to Native offers (CDXC:AgentProviders 2026-11-24).
@@ -297,6 +315,9 @@ const ENDPOINT_CAPABILITIES: [&str; 30] = [
     // `/api/remoteScreenSwitch`: Remote screen turned on or off from another of your computers
     // (CDXC:RemoteScreen 2026-12-14 in remote_screen/switch.rs); older daemons have no such route.
     "remoteScreenSwitch",
+    // `/api/macPermissions`: what macOS lets Ghostex do on this Mac, for Settings > macOS Permissions
+    // on another computer and the phone (server/src/mac_permissions.rs); older daemons have no such route.
+    ghostex_gx_protocol::mac_permissions::MAC_PERMISSIONS_CAPABILITY,
     // `remoteScreenStateChanged` rides `/api/events?stream=notifications` so phones reuse the
     // narrow notification socket instead of opening the unfiltered event hub.
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_REMOTE_SCREEN_STATE_PUSH,
@@ -508,6 +529,8 @@ pub(crate) async fn start_gxserver_background(
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
+            #[cfg(target_os = "linux")]
+            crate::platform::linux_desktop_env::join_desktop(&mut command);
             format!("pid {}", spawn_detached(&mut command)?)
         }
     };
@@ -1442,11 +1465,13 @@ mod tests {
                 Value::from("pushSounds"),
                 Value::from("pushSeparateNeedsYou"),
                 Value::from("pushRelayAlerts"),
+                Value::from("pushChannels"),
                 Value::from("nativeModeSwitch"),
                 Value::from("shareLinks"),
                 Value::from("browserLinks"),
                 Value::from("remoteScreen"),
                 Value::from("remoteScreenSwitch"),
+                Value::from("macPermissions"),
                 Value::from("remoteScreenStatePush"),
                 Value::from("noProjectChatsFolder"),
                 Value::from("questionAnswerBinding"),

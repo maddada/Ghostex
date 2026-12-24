@@ -270,6 +270,8 @@ impl GhostexGpuiApp {
             cancelled_by_user: false,
             expires_at_ms,
         });
+        #[cfg(not(ghostex_web))]
+        self.gx_store_flow_chat_made(None, &key, cx);
         self.gx_store.sidebar_list.note_changes(&output.changes);
         self.gx_store_update_sidebar_list(cx);
         Some(key)
@@ -284,6 +286,8 @@ impl GhostexGpuiApp {
         real: &SessionKey,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        #[cfg(not(ghostex_web))]
+        self.gx_store_flow_chat_made(pending, real, cx);
         let Some(pending) = pending else {
             return false;
         };

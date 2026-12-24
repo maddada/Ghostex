@@ -559,7 +559,12 @@ fn fan_out(shared: &Shared, events: VecDeque<AlertEvent>, start: Option<AgentSta
             data.registrations
                 .iter()
                 .filter(|registration| {
-                    expires_at > now && (relay_cleaned || !awaits_relay_cleanup(registration))
+                    // The start message only wakes an iPhone's background task; Android has none.
+                    // Every phone on the push relay is an iPhone, whatever `channels` it sent.
+                    expires_at > now
+                        && (relay_cleaned || !awaits_relay_cleanup(registration))
+                        && (registration.apns.is_some()
+                            || !data.channels.contains_key(&registration.machine_id))
                 })
                 .map(|registration| SilentJob {
                     session_id: start.session_id.clone(),
@@ -619,14 +624,15 @@ fn take_due_silent(shared: &Shared) -> Option<SilentJob> {
 
 /// The phone's current token when the job still applies to it, after charging its budget.
 enum Admission {
-    /// The phone's token and relay route, its "Show session names" switch, and the sound this one
-    /// plays, if any.
+    /// The phone's token and relay route, its "Show session names" switch, the sound this one
+    /// plays, if any, and the Android channel it goes to.
     Send {
         token: String,
         apns: Option<ApnsRoute>,
         session_names: bool,
         hide_project_names: bool,
         sound: Option<String>,
+        channel: Option<String>,
     },
     Later(i64),
     /// The paired devices cannot be read now, or the alert waited for them and its session's gap
@@ -687,22 +693,35 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
                 .map_or(DEFAULT_SOUND, |sounds| sounds.for_kind(effective_kind))
                 .to_string()
         });
+        let channel = data
+            .channels
+            .get(&job.machine_id)
+            .map(|channels| channels.for_push(effective_kind, plays).to_string());
         Some(Admission::Send {
             token,
             apns,
             session_names,
             hide_project_names,
             sound,
+            channel,
         })
     });
-    let (token, apns, session_names, hide_project_names, sound) = match admission {
+    let (token, apns, session_names, hide_project_names, sound, channel) = match admission {
         Admission::Send {
             token,
             apns,
             session_names,
             hide_project_names,
             sound,
-        } => (token, apns, session_names, hide_project_names, sound),
+            channel,
+        } => (
+            token,
+            apns,
+            session_names,
+            hide_project_names,
+            sound,
+            channel,
+        ),
         Admission::Later(at) => {
             job.not_before = at;
             requeue(shared, |queue| queue.jobs.push(job));
@@ -724,7 +743,7 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
             return;
         }
     };
-    let broadcast = crate::session_chat_notice::screenshot_mode_on_at(&shared.paths);
+    let broadcast =crate::session_chat_notice::screenshot_mode_on_at(&shared.paths);
     let outcome = if let Some(route) = apns {
         let envelope = route
             .pairing_key
@@ -768,6 +787,7 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
             hide_project_names,
             broadcast,
             sound.as_deref(),
+            channel.as_deref(),
             effective_kind,
             ttl_secs,
         ) else {
@@ -852,6 +872,7 @@ fn send_silent(shared: &Shared, mut job: SilentJob, next_receipt_due: &mut Optio
             session_names: false,
             hide_project_names: false,
             sound: None,
+            channel: None,
         })
     });
     let Admission::Send { token, apns, .. } = admission else {
@@ -902,8 +923,8 @@ fn send_silent(shared: &Shared, mut job: SilentJob, next_receipt_due: &mut Optio
 
 /// Checks the phone's registration and its pairing against the job under the store lock and lets
 /// `decide` charge its budget. The lock is released before any request. `decide` changes only the
-/// budgets, so only `push-registrations.json` is replaced, after `push-sounds.json` when an entry
-/// that gave way goes (`write_main_only`).
+/// budgets, so only `push-registrations.json` is replaced, after `push-sounds.json` and
+/// `push-channels.json` when an entry that gave way goes (`write_main_only`).
 fn charge_budget(
     shared: &Shared,
     machine_id: &str,
@@ -1097,10 +1118,10 @@ fn settle_receipts(
 
 /// Reads, changes and (when `change` says so) writes the store; false when it could not. A change
 /// that keeps every registration (a receipt stored, settled or expired) replaces only
-/// `push-registrations.json`, after `push-sounds.json` when an entry that gave way goes
-/// (`write_main_only`), so separate choices that cannot be saved never hold up receipts; one that
-/// removes a registration (a dead token) writes everything, which also clears the removed phone's
-/// sound and separate choices.
+/// `push-registrations.json`, after `push-sounds.json` and `push-channels.json` when an entry that
+/// gave way goes (`write_main_only`), so separate choices that cannot be saved never hold up
+/// receipts; one that removes a registration (a dead token) writes everything, which also clears
+/// the removed phone's sound, channels and separate choices.
 fn update_store(shared: &Shared, change: impl FnOnce(&mut PushStoreData) -> bool) -> bool {
     let store = PushRegistrationStore::open(&shared.paths);
     let Ok(mut data) = store.read() else {

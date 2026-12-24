@@ -3,6 +3,7 @@
 //!
 //! CDXC:RemoteMachines 2026-09-15 DECISION:
 //! User: the React app modals are being rebuilt in native GPUI one at a time, and each native modal must be EXACTLY 1 to 1 with its React twin: the same layout, copy, colors, radii, spacing, states, keyboard behaviour and bridge messages in both appearances. The install detail paragraph keeps its inline monospace chips for the install path and the exposed binaries, wrapping like the React text.
+//! CDXC:RemoteMachines 2026-12-24 DECISION: User, of this window's words: "it's called Ghostex server", and to keep that they say what it is needed for. So a person reads "Ghostex server" here, never gxserver, except in the folder and file names. Supersedes the React twin's wording.
 //! SEE-ALSO: packages/core-ui/remote-gxserver-install-modal.tsx (deleted 2026-10-01) (the React twin) and the `.remote-gxserver-install-modal-body code` rule in packages/core-ui/styles/modals.css (deleted 2026-11-06), apps/desktop/src/app/remote_gxserver_install_modal_lifecycle.rs (open, close, reconnect), apps/desktop/src/app/remote_conn/project_browse_and_add.rs (the opener that builds the `open` message).
 use super::native_modal_kit::*;
 use gpui::{
@@ -17,9 +18,9 @@ pub(crate) const REMOTE_GXSERVER_INSTALL_MODAL_WIDTH: f32 = 560.0;
 /// First-frame height only (`APP_MODAL_HOST_REMOTE_GXSERVER_INSTALL_WINDOW_HEIGHT`); the window is resized to the measured layout on the first prepaint.
 pub(crate) const REMOTE_GXSERVER_INSTALL_MODAL_INITIAL_HEIGHT: f32 = 380.0;
 
-const TITLE: &str = "Install remote gxserver";
+const TITLE: &str = "Install Ghostex server";
 const CANCEL: &str = "Cancel";
-const INSTALL_GXSERVER: &str = "Install gxserver";
+const INSTALL_GXSERVER: &str = "Install Ghostex server";
 
 /// One run of the card paragraph: plain text (split on spaces so it wraps
 /// like browser text) or an inline `<code>` chip.
@@ -31,7 +32,7 @@ enum InlineRun {
 /// The `CardDescription` of the React modal, run by run.
 const DETAIL_RUNS: [InlineRun; 15] = [
     InlineRun::Text(
-        "If you continue, Ghostex will copy its compatible bundled remote package over SSH, start gxserver, then connect through an SSH tunnel. On macOS, Linux, or WSL, the package is installed into ",
+        "If you continue, Ghostex will copy its compatible bundled remote package over SSH, start the Ghostex server, then connect through an SSH tunnel. On macOS, Linux, or WSL, the package is installed into ",
     ),
     InlineRun::Code("${XDG_DATA_HOME:-~/.local/share}/ghostex/gxserver"),
     InlineRun::Text(", exposing "),
@@ -258,7 +259,7 @@ impl Render for GpuiRemoteGxserverInstallModalWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let description = format!(
-            "Ghostex can connect to {}, but gxserver is not installed there. Ghostex needs gxserver on that machine to browse folders, add projects, clone repositories, and manage sessions remotely.",
+            "Ghostex can connect to {}, but the Ghostex server is not installed there. Ghostex needs it on that computer to browse folders, add projects, clone repositories, and manage sessions remotely.",
             self.machine_name
         );
         let content = vec![

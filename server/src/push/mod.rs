@@ -3,6 +3,7 @@
 //! relay to a phone that registered an APNs device token.
 
 pub(crate) mod alert_kinds;
+pub(crate) mod channels;
 pub(crate) mod events;
 pub(crate) mod expo;
 pub(crate) mod limiter;

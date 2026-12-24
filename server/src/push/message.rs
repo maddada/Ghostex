@@ -321,6 +321,7 @@ pub(crate) fn alert_message(
     hide_project_names: bool,
     broadcast: bool,
     sound: Option<&str>,
+    channel: Option<&str>,
     kind: AlertKind,
     ttl_secs: i64,
 ) -> Option<String> {
@@ -345,6 +346,10 @@ pub(crate) fn alert_message(
     // sound is the file the phone chose for the kind (push/sounds.rs), else `default`.
     if let Some(sound) = sound {
         message.insert("sound".into(), json!(sound));
+    }
+    // Android plays what the channel says (push/channels.rs), not `sound`.
+    if let Some(channel) = channel {
+        message.insert("channelId".into(), json!(channel));
     }
     // The notices of one session of one computer stack together on iOS (`aps.thread-id`), and
     // replace each other on Android (`tag`), instead of a row each.

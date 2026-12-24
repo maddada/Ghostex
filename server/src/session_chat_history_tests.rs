@@ -1,4 +1,5 @@
 use super::*;
+use crate::session_chat_fork_stitch::encode_stitched_cursor;
 
 fn row(id: &str, role: &str, offset: u64, custom_type: Option<&str>) -> SessionChatMessage {
     let mut value = json!({

@@ -88,7 +88,7 @@ pub(crate) fn steers_into_running_turn(state: &ChatState) -> bool {
 /// in a terminal queue that Play can release with Escape.
 pub(super) fn native_antigravity_follow_up(state: &ChatState, send: &PendingSend) -> bool {
     send.sent_while_working
-        && state.session.non_cli_mode
+        && state.session.is_native()
         && send.queued_prompt_id.is_none()
         && send.startup_delivery.is_none()
         && !send.awaiting_attachments
@@ -139,7 +139,6 @@ pub fn drop_send(state: &mut ChatState, pending_id: &str) {
 /// stands, and once `done` (its last picture is in and it is about to leave), an echo like any
 /// other, whose occurrence is counted now, as if Enter had been pressed with the pictures in.
 pub fn update_attaching_send(state: &mut ChatState, pending_id: &str, text: &str, done: bool) {
-    let working = is_working(state) && !steers_into_running_turn(state);
     let Some(at) = state
         .pending
         .sends
@@ -149,6 +148,8 @@ pub fn update_attaching_send(state: &mut ChatState, pending_id: &str, text: &str
         return;
     };
     let mut entry = state.pending.sends.remove(at);
+    // Asked without this bubble, which would make an idle agent look busy.
+    let working = is_working(state) && !steers_into_running_turn(state);
     entry.text = text.to_string();
     entry.awaiting_attachments = !done;
     entry.matching_occurrence = None;
@@ -158,6 +159,23 @@ pub fn update_attaching_send(state: &mut ChatState, pending_id: &str, text: &str
         entry = assign_occurrence(&state.pending.sends, entry);
     }
     state.pending.sends.insert(at, entry);
+    state.messages.new_composition_identity();
+}
+
+/// The bubble of a message waiting out its Unsend (`crate::composer::unsend`): it has not left, so
+/// it is no transcript row's echo and no message of the agent's queue.
+pub fn hold_send(state: &mut ChatState, pending_id: &str) {
+    if let Some(entry) = state
+        .pending
+        .sends
+        .iter_mut()
+        .find(|entry| entry.id == pending_id)
+    {
+        entry.awaiting_attachments = true;
+        entry.sent_while_working = false;
+        entry.matching_occurrence = None;
+        entry.matching_after_timestamp = None;
+    }
     state.messages.new_composition_identity();
 }
 

@@ -5,6 +5,7 @@
 //! never be older than the row it belongs to.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use crate::core::Core;
 use crate::keys::{parse_workspace_subgroup_id, MachineId, SessionKey};
@@ -89,6 +90,9 @@ pub struct SidebarMenus<'a> {
     /// This computer has a Cloud Box, so the Sort & Filter menu offers the Cloud Box filter.
     has_cloud_boxes: bool,
     now_ms: u64,
+    /// The rows under a row where another list draws it (Ghostex Flow's); `None` for the row's place
+    /// in `view`.
+    below: Option<Vec<Arc<SessionRow>>>,
 }
 
 impl<'a> SidebarMenus<'a> {
@@ -223,6 +227,7 @@ impl<'a> SidebarMenus<'a> {
             },
             has_cloud_boxes: !core.cloud_boxes().is_empty(),
             now_ms,
+            below: None,
         }
     }
 
@@ -311,6 +316,12 @@ impl<'a> SidebarMenus<'a> {
         menu_group
     }
 
+    /// For a row that another list draws, with these under it.
+    pub fn with_rows_below(mut self, below: Option<Vec<Arc<SessionRow>>>) -> Self {
+        self.below = below;
+        self
+    }
+
     /// The group facts a row's own menus read. Another machine's session in an entry the
     /// one-list sidebar merged (`SessionRow::machine_name`) is that machine's, so its menus offer
     /// what a remote row offers, and no session group of this entry to make or join.
@@ -371,8 +382,13 @@ impl<'a> SidebarMenus<'a> {
                 return Some(menu);
             }
         }
-        let below = self.rows_below(group, &session.row);
-        let below: Vec<&SessionRow> = below.iter().map(|session| &*session.row).collect();
+        let below: Vec<&SessionRow> = match &self.below {
+            Some(below) => below.iter().map(|row| &**row).collect(),
+            None => {
+                let below = self.rows_below(group, &session.row);
+                below.into_iter().map(|session| &*session.row).collect()
+            }
+        };
         let menu_group = self.row_menu_group(group, &session.row);
         let group_moves = self.group_moves(group, &session.row);
         let mut menu = session::session_menu(&self.session_input(

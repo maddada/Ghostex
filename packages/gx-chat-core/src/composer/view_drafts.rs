@@ -1,0 +1,142 @@
+//! The chat box of every view one chat is open in (two windows, or the standard window and
+//! Islands), kept the same: what is typed, sent or put back in one is what the others hold.
+//!
+//! CDXC:Drafts 2026-12-23 WHY:
+//! The views of a chat share one core, but each keeps the text and the draft identity of its own
+//! box, read once when it opened. Text typed in one never reached the other, and typing there then
+//! went on from the older text under the same draft, whose revisions gxserver refuses to hold with
+//! two texts. The host tells this what each view's calls and requests leave in its box, and hands a
+//! view that is behind the draft it is `owed`, hidden views too: an upload that lands in a hidden
+//! view is written into the text that view holds.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+
+use crate::effect::{HostRequest, RequestKind};
+
+/// `HostRequest::method` of an owed draft: the view takes it without taking the keyboard, which
+/// the `handoff` of the same kind does.
+pub const FROM_ANOTHER_VIEW: &str = "view";
+
+/// A chat box's text and its `{draftId, revision}`; no version for a box a send just emptied, which
+/// starts a draft of its own.
+#[derive(Clone, Debug, PartialEq)]
+struct Held {
+    text: Arc<str>,
+    version: Value,
+}
+
+/// What the views of one chat hold, by the host's id for each.
+#[derive(Clone, Debug, Default)]
+pub struct ViewDrafts {
+    current: Option<Held>,
+    views: BTreeMap<u64, Held>,
+}
+
+impl ViewDrafts {
+    /// `view` called the chat with `action`.
+    pub fn called(&mut self, view: u64, action: &Value) {
+        let version = &action["draftVersion"];
+        match action["type"].as_str() {
+            Some("editDraft") => {
+                let text = action["text"].as_str().unwrap_or_default();
+                self.set(view, text, version.clone());
+            }
+            // The box is empty from Enter on. The same message named again, while the view waits
+            // to see it taken, finds the next draft there.
+            Some("send" | "queue" | "compact") if action["sendRequestId"].is_string() => {
+                let same_draft = self.current.as_ref().is_none_or(|current| {
+                    current.version["draftId"] == version["draftId"] || current.version.is_null()
+                });
+                if same_draft {
+                    self.set(view, "", Value::Null);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The chat asks `view` for `request`, some of which change its box.
+    pub fn asked(&mut self, view: u64, request: &HostRequest) {
+        let params = &request.params;
+        let param = |name: &str| params.get(name).cloned().unwrap_or(Value::Null);
+        match request.kind {
+            RequestKind::ComposerInit => {
+                let entry = param("entry");
+                let empty = entry["parked"] == true || entry["submitted"] == true;
+                let held = Held {
+                    text: entry["text"]
+                        .as_str()
+                        .filter(|_| !empty)
+                        .unwrap_or_default()
+                        .into(),
+                    version: entry["version"].clone(),
+                };
+                self.current.get_or_insert_with(|| held.clone());
+                self.views.insert(view, held);
+            }
+            RequestKind::DraftReceived => {
+                let previous = param("previous");
+                let untouched = self
+                    .views
+                    .get(&view)
+                    .is_some_and(|held| previous.as_str() == Some(&*held.text));
+                if untouched {
+                    let text = param("content");
+                    self.set(view, text.as_str().unwrap_or_default(), param("version"));
+                }
+            }
+            RequestKind::DraftSubmitted if request.method == "handoff" => {
+                let version = param("version");
+                let untouched = self
+                    .views
+                    .get(&view)
+                    .is_some_and(|held| held.version == version);
+                if untouched {
+                    self.set(view, "", param("nextVersion"));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The draft `view` has not got, which it holds from now on.
+    pub fn owed(&mut self, view: u64) -> Option<HostRequest> {
+        let current = self.current.as_ref()?;
+        let held = self.views.get_mut(&view)?;
+        if held == current {
+            return None;
+        }
+        let previous = std::mem::replace(held, current.clone());
+        let params = json!({
+            "content": &*current.text,
+            "version": current.version,
+            "previous": &*previous.text,
+        });
+        Some(HostRequest {
+            id: None,
+            kind: RequestKind::DraftReceived,
+            method: FROM_ANOTHER_VIEW.to_string(),
+            params: match params {
+                Value::Object(params) => params,
+                _ => Default::default(),
+            },
+        })
+    }
+
+    /// `view` closed.
+    pub fn forget(&mut self, view: u64) {
+        self.views.remove(&view);
+    }
+
+    fn set(&mut self, view: u64, text: &str, version: Value) {
+        let held = Held {
+            text: text.into(),
+            version,
+        };
+        self.current = Some(held.clone());
+        self.views.insert(view, held);
+    }
+}

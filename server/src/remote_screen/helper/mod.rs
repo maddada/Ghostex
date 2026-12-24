@@ -45,7 +45,7 @@ pub(crate) use start::ensure_for_agent;
 pub(super) use start::start_viewer;
 pub(crate) use state::{
     active_target, current, last_stop, open_session_epoch, prune_stale_epoch, revoke_count,
-    stop_all,
+    stop_all, stop_problem,
 };
 #[cfg(test)]
 pub(crate) use state::{install_test_device_lease, stop};

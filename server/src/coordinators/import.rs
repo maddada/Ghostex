@@ -458,6 +458,24 @@ pub(crate) fn run_coordinator_import(
                         .as_deref()
                         .is_some_and(|parent| parent.eq_ignore_ascii_case(&page.id))
                     {
+                        // Its questions carry tags too, moved like the page's own above.
+                        let mut remap: HashMap<String, String> = HashMap::new();
+                        for tag in crate::visual_pages::stored_page_tags(root_dir, linked_id) {
+                            if let Some(number) = TransferTagState::parse_q_number(tag.trim()) {
+                                let upper = format!("Q{number}");
+                                let assigned = tag_state.assign(&upper);
+                                if assigned != upper {
+                                    remap.insert(upper, assigned);
+                                }
+                            }
+                        }
+                        if let Err(err) = crate::visual_pages::rewrite_stored_page_tags(
+                            root_dir, linked_id, &remap,
+                        ) {
+                            warnings.push(format!(
+                                "Could not rewrite colliding tags on page {linked_id}: {err}"
+                            ));
+                        }
                         let _ = crate::visual_pages::repoint_page_session(
                             root_dir,
                             linked_id,

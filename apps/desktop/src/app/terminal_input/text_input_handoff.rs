@@ -126,8 +126,7 @@ impl GhostexGpuiApp {
     ) -> Option<Entity<terminal_element::TerminalView>> {
         match target {
             GpuiEngineTerminalEventTarget::Agents(session_id) => self
-                .agents_gpui_engine_terminals
-                .get(&session_id)
+                .agents_terminal_record(session_id)
                 .map(|record| record.view.clone()),
             GpuiEngineTerminalEventTarget::Command(session_id) => self
                 .command_gpui_engine_terminals
@@ -261,16 +260,36 @@ impl GhostexGpuiApp {
         });
     }
 
+    /// Which kind of terminal the shell focus names. Islands is in place of every pane and view, whatever was focused in them, and holds Agents terminals.
+    pub(crate) fn focused_terminal_kind(&self) -> Option<FocusedTerminalTextTarget> {
+        if self.islands_on() {
+            return Some(FocusedTerminalTextTarget::Agents);
+        }
+        focused_terminal_text_target(self.active_mode, self.shell_focus)
+    }
+
+    /// The Agents terminal in front: the focused pane's, or in Islands the focused island's, which is in no pane.
+    pub(crate) fn focused_agents_terminal_slot(&self) -> Option<AgentsTerminalBodyMountSlotId> {
+        if self.islands_on() {
+            return Some(AgentsTerminalBodyMountSlotId {
+                pane_id: self.agents_workspace.focused_pane,
+                session_id: self.focused_island_terminal()?,
+            });
+        }
+        focused_agents_terminal_surface_mount_slot(
+            self.active_mode,
+            self.shell_focus,
+            &self.agents_workspace,
+        )
+    }
+
     pub(crate) fn focused_terminal_text_mount_target(
         &self,
     ) -> Option<FocusedTerminalTextMountTarget> {
-        match focused_terminal_text_target(self.active_mode, self.shell_focus)? {
-            FocusedTerminalTextTarget::Agents => focused_agents_terminal_surface_mount_slot(
-                self.active_mode,
-                self.shell_focus,
-                &self.agents_workspace,
-            )
-            .map(FocusedTerminalTextMountTarget::Agents),
+        match self.focused_terminal_kind()? {
+            FocusedTerminalTextTarget::Agents => self
+                .focused_agents_terminal_slot()
+                .map(FocusedTerminalTextMountTarget::Agents),
             FocusedTerminalTextTarget::Command => {
                 focused_command_terminal_surface_mount_slot(self.shell_focus, &self.command_pane)
                     .map(FocusedTerminalTextMountTarget::Command)

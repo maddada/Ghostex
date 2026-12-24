@@ -498,6 +498,11 @@ impl SettingsStore {
         cx.notify();
     }
 
+    /// A page opened a row or got new rows of its own, so its sections have new heights.
+    pub(crate) fn content_resized(&mut self, cx: &mut Context<Self>) {
+        self.notify_content(cx);
+    }
+
     // ---- settings values -------------------------------------------------------------------
 
     /// A cheap snapshot of the draft for a page's render (the store cannot stay borrowed while
@@ -894,28 +899,6 @@ impl SettingsStore {
         else {
             return;
         };
-        // A `partial` payload (the permission rows' quick re-check) updates only its own fields
-        // of the last full answer, and waits for a full one when there is none yet.
-        if payload.get("partial").and_then(Value::as_bool) == Some(true) {
-            let Some(existing) = self
-                .host_payloads
-                .get_mut(&kind)
-                .and_then(Value::as_object_mut)
-            else {
-                return;
-            };
-            if let Some(fields) = payload.as_object() {
-                for (key, value) in fields {
-                    if key != "partial" {
-                        existing.insert(key.clone(), value.clone());
-                    }
-                }
-            }
-            // Its own event kind, so a page waiting for the full answer keeps waiting.
-            cx.emit(SettingsStoreEvent::HostPayload(format!("{kind}:partial")));
-            self.notify_content(cx);
-            return;
-        }
         if kind == "settingsSyncChanged" {
             // Deferred: `refresh_followed_settings` reads this store, which is mid-update here
             // (GitHub #1405, "cannot read SettingsStore while it is already being updated").
@@ -925,7 +908,10 @@ impl SettingsStore {
         self.apply_host_answer(&kind, &payload, cx);
         self.host_payloads.insert(kind.clone(), payload);
         // An uninstall or install of the built-in browser hides or shows its rows at once.
-        if kind == "pluginSettingsStatus" || kind == "extensionComponents" {
+        if kind == "pluginSettingsStatus"
+            || kind == "extensionComponents"
+            || kind == CLAUDE_ROWS_PAYLOAD
+        {
             self.refresh_search();
         }
         cx.emit(SettingsStoreEvent::HostPayload(kind));
@@ -1113,6 +1099,7 @@ impl SettingsStore {
             hidden_keys.extend(super::tabs::general::web_runtime::BUILT_IN_BROWSER_SETTING_KEYS);
         }
         hidden_keys.extend(self.hidden_keep_awake_keys());
+        hidden_keys.extend(self.hidden_claude_rows());
         // The mesh card is drawn by the desktop app only (device_checks.rs).
         if cfg!(ghostex_web) {
             hidden_keys.extend(["computerMesh", "computerMeshAgentAccess"]);
@@ -1216,6 +1203,30 @@ impl SettingsStore {
         }
         if self.bool("keepAwakeScreenUnlocked") {
             keys.push("keepAwakeAllowDisplaySleep");
+        }
+        keys
+    }
+
+    /// The Claude rows this computer has no use for (CDXC:Settings 2026-12-24 DECISION in
+    /// server/src/agents/claude_rows_shown.rs): Use a 1-hour prompt cache on a subscription, and
+    /// Read live status while nothing runs Claude Terminal-based. gxserver's answer decides
+    /// ([`refresh_claude_rows`]); one that predates it hides neither. A changed row stays.
+    fn hidden_claude_rows(&self) -> Vec<&'static str> {
+        let Some(answer) = self.host_payload(CLAUDE_ROWS_PAYLOAD) else {
+            return Vec::new();
+        };
+        let no = |field: &str| answer.get(field).and_then(Value::as_bool) == Some(false);
+        let claude_is_native = super::tabs::agents::model::session_mode_native(
+            &self.value("agentSessionMode"),
+            &self.value("agentAcpMode"),
+            "claude",
+        );
+        let mut keys = Vec::new();
+        if no("paysByToken") && !self.is_modified("claudeOneHourPromptCache") {
+            keys.push("claudeOneHourPromptCache");
+        }
+        if claude_is_native && no("terminalChatOpen") && !self.is_modified("readAgentLiveStatus") {
+            keys.push("readAgentLiveStatus");
         }
         keys
     }
@@ -2010,6 +2021,31 @@ pub(crate) fn refresh_collab_component(store: &Entity<SettingsStore>, cx: &mut A
     );
 }
 
+/// The host payload kind [`refresh_claude_rows`] keeps its answer under.
+const CLAUDE_ROWS_PAYLOAD: &str = "claudeRows";
+
+/// Asks this computer's gxserver which Claude rows matter here (`hidden_claude_rows`).
+fn refresh_claude_rows(store: &Entity<SettingsStore>, cx: &mut App) {
+    if !store.read(cx).request().gxserver_rpc_available {
+        return;
+    }
+    let weak = store.downgrade();
+    store_gxserver_rpc(
+        store,
+        "/api/readClaudeCompaction",
+        serde_json::json!({}),
+        Duration::from_secs(10),
+        move |result, cx| {
+            let Ok(mut answer) = result else {
+                return;
+            };
+            answer["type"] = Value::String(CLAUDE_ROWS_PAYLOAD.to_string());
+            let _ = weak.update(cx, |store, cx| store.receive_host_payload(answer, cx));
+        },
+        cx,
+    );
+}
+
 /// Creates the store entity.
 pub(crate) fn new_settings_store(
     host: SettingsModalHost,
@@ -2030,6 +2066,7 @@ pub(crate) fn new_settings_store(
     );
     // The rail lists Settings > Shared Chats only while Collab is installed.
     refresh_collab_component(&store, cx);
+    refresh_claude_rows(&store, cx);
     // The rows' "From <primary>" line (fields/primary_line.rs).
     super::fields::primary_line::refresh_followed_settings(&store, cx);
     store

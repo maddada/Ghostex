@@ -6,6 +6,7 @@ mod built_in_switch_routes;
 mod chat_linked_files;
 mod computer_mesh;
 mod connected_computers_routes;
+mod coordinator_panel_switches;
 mod draft_worktree_routes;
 mod easy_connect_addresses_routes;
 mod event_streams;
@@ -16,6 +17,7 @@ mod headless_settings_routes;
 pub(crate) mod helpers;
 mod limit_carry_on;
 mod limit_hold;
+mod live_page_linked_rows;
 mod live_page_pings;
 mod notification_failures;
 #[cfg(unix)]

@@ -7,6 +7,7 @@ mod answers;
 mod assets;
 mod autofix;
 mod broadcast_mask;
+mod broadcast_unmask;
 mod builtin;
 mod cards;
 pub(crate) mod computer;
@@ -30,6 +31,7 @@ mod notice;
 mod pick_markdown;
 mod prepare;
 mod publish;
+mod question_numbers;
 mod questions;
 mod retire;
 mod scroll;
@@ -63,6 +65,7 @@ pub(crate) use delivery::{
     is_retried_answer_send, plain_reason as plain_send_reason, resume as resume_answer_deliveries,
     retry as retry_answer_delivery, shared_status as shared_answer_status,
 };
+pub(crate) use draft_carry::has_unsent_edits;
 pub(crate) use drafts::{is_draft_route, read as read_draft, save as save_draft};
 pub(crate) use exported::{
     download as download_exported_page, handle_export_http as handle_export_visual_page_http,
@@ -96,9 +99,10 @@ pub(crate) use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use publish::{
     handle_publish_visual_page_http, publish_page, publish_system_page, published_page_metadata,
     published_page_summary, read_published_page_summary, rewrite_stored_page_tags,
-    visual_block_for_published_page, PublishedPageSummaryRead,
+    visual_block_for_published_page, PublishedPageSummary, PublishedPageSummaryRead,
     PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES, PUBLISH_VISUAL_PAGE_ENDPOINT,
 };
+pub(crate) use question_numbers::{number_opened_page, number_stored_page};
 pub(crate) use questions::{
     page_answered, page_overview, page_question_counts, page_questions, page_title,
     stored_page_tags, written_questions,
@@ -118,10 +122,10 @@ pub(crate) use source::{
 };
 pub(crate) use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::{
-    note_page_purpose, page_answered_at_ms, page_exists as page_is_stored, page_from_thread,
-    page_purpose, page_records_generation, page_session_ref, page_source_path, prune_old_pages,
-    read_import_page_record, repoint_page_session, source_key_of, ImportPageRecord,
-    VISUAL_PAGE_MAX_BYTES,
+    is_page_gone, note_page_purpose, page_answered_at_ms, page_exists as page_is_stored,
+    page_from_thread, page_purpose, page_records_generation, page_session_ref, page_source_path,
+    prune_old_pages, read_import_page_record, repoint_page_session, same_page_content,
+    source_key_of, ImportPageRecord, VISUAL_PAGE_MAX_BYTES,
 };
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,

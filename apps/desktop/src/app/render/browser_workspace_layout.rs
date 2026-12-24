@@ -3,12 +3,10 @@
 // modules; pure move, no logic changes. Cluster: browser workspace top-level render entry, pane split/leaf recursion, find bar, and media-permission bar/button.
 
 use gpui::AnyElement;
-use gpui::FontWeight;
 use gpui::InteractiveElement as _;
 use gpui::IntoElement;
 use gpui::MouseButton;
 use gpui::MouseDownEvent;
-use gpui::MouseUpEvent;
 use gpui::ParentElement as _;
 use gpui::Styled as _;
 use gpui::Window;
@@ -21,6 +19,7 @@ use gpui_component::v_flex;
 
 use crate::app::consts::*;
 use crate::app::helpers::*;
+use crate::app::media_permission_bar::media_permission_bar;
 use crate::app::model::*;
 use crate::app::render::resize_rail::*;
 use crate::app::render::view_instance_tabs::with_view_instance_tab_row;
@@ -262,117 +261,10 @@ impl GhostexGpuiApp {
         */
         let tab_id = leaf.tab_group.active_tab_id()?;
         let prompt = self.browser_media_permission_prompt_for_tab(tab_id)?;
-        let element_id_suffix = format!("{}-{}", leaf.pane_id.0, tab_id.0);
-        let icon = if prompt.pending.microphone {
-            BROWSER_ICON_MICROPHONE
-        } else {
-            BROWSER_ICON_CAMERA
+        let id = format!("{}-{}", leaf.pane_id.0, tab_id.0);
+        let answer = move |this: &mut Self, allow, cx: &mut gpui::Context<Self>| {
+            this.resolve_browser_media_permission_prompt(tab_id, allow, cx);
         };
-        let message = format!(
-            "{} wants to use {}",
-            gpui_browser_media_permission_display_origin(&prompt.origin),
-            gpui_browser_media_permission_kinds_label(prompt.pending),
-        );
-
-        Some(
-            h_flex()
-                .id(format!(
-                    "ghostex-gpui-browser-media-permission-bar-{element_id_suffix}"
-                ))
-                .flex_shrink_0()
-                .w_full()
-                .h(px(BROWSER_MEDIA_PERMISSION_BAR_HEIGHT))
-                .items_center()
-                .gap(px(8.0))
-                .px(px(BROWSER_TOOLBAR_HORIZONTAL_PADDING))
-                .bg(browser_toolbar_background())
-                .border_b_1()
-                .border_color(chrome_color(0x252525, 0xd4d4d4))
-                .child(titlebar_svg_icon(
-                    icon,
-                    15.0,
-                    browser_toolbar_button_icon_color(),
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(12.5))
-                        .text_color(chrome_ink().opacity(0.88))
-                        .child(crate::app::screenshot_mode::masked_string(message)),
-                )
-                .child(self.render_browser_media_permission_button(
-                    format!("ghostex-gpui-browser-media-permission-block-{element_id_suffix}"),
-                    "Block",
-                    false,
-                    move |this, _window, cx| {
-                        this.resolve_browser_media_permission_prompt(tab_id, false, cx);
-                    },
-                    cx,
-                ))
-                .child(self.render_browser_media_permission_button(
-                    format!("ghostex-gpui-browser-media-permission-allow-{element_id_suffix}"),
-                    "Allow",
-                    true,
-                    move |this, _window, cx| {
-                        this.resolve_browser_media_permission_prompt(tab_id, true, cx);
-                    },
-                    cx,
-                ))
-                .into_any_element(),
-        )
-    }
-
-    pub(crate) fn render_browser_media_permission_button(
-        &self,
-        id: String,
-        label: &'static str,
-        primary: bool,
-        on_click: impl Fn(&mut Self, &mut Window, &mut gpui::Context<Self>) + 'static,
-        cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let (background, hover_background, border, text) = if primary {
-            (0.16, 0.22, 0.28, 0.95)
-        } else {
-            (0.06, 0.11, 0.16, 0.8)
-        };
-
-        div()
-            .id(id)
-            .flex()
-            .flex_shrink_0()
-            .h(px(24.0))
-            .items_center()
-            .justify_center()
-            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
-            .border_1()
-            .border_color(chrome_ink().opacity(border))
-            .bg(chrome_ink().opacity(background))
-            .px(px(12.0))
-            .text_size(px(12.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(chrome_ink().opacity(text))
-            .cursor_pointer()
-            .hover(|this| this.bg(chrome_ink().opacity(hover_background)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_this, _event: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(move |this, _event: &MouseUpEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    on_click(this, window, cx);
-                }),
-            )
-            .child(label)
-            .into_any_element()
+        Some(media_permission_bar(&id, prompt, answer, cx))
     }
 }

@@ -167,24 +167,35 @@ pub(super) fn state_value(
             .transpose()?
             .flatten()
         {
-            let workspace_accounts = if crate::workspaces::is_config_folder_project(&project) {
-                Vec::new()
-            } else {
-                crate::workspaces::project_claude_account_ids(repository.db, &project)?
-            };
-            if !workspace_accounts.is_empty() {
+            // The lane a new chat of Ghostex Flow would be made in, when the client names it.
+            let mut runtime = Map::new();
+            if let Some(lane) = params.get(crate::flow_lanes::MADE_IN_KEY) {
+                runtime.insert(crate::flow_lanes::MADE_IN_KEY.into(), lane.clone());
+            }
+            for provider in [Provider::Claude, Provider::Codex] {
+                let Some(pool) = super::workspace_pool::new_session_pool(
+                    repository.db,
+                    &project,
+                    &runtime,
+                    params,
+                    provider,
+                )?
+                else {
+                    continue;
+                };
                 // The pool itself, so `coordinator start-thread` picks a thread's account only
                 // from it (ghostex_cli/coordinator/thread_account.rs).
-                value["workspaceAccounts"] = json!({ "claude": workspace_accounts });
-                let model = super::default_account::launch_model(Provider::Claude, None);
-                if let Some(account) = super::default_account::quick_launch_account_from_pool(
-                    registry,
-                    snapshot,
-                    Provider::Claude,
-                    &model,
-                    &workspace_accounts,
-                ) {
-                    value["defaultAccounts"]["claude"] = json!(account.id);
+                value["workspaceAccounts"][provider.id()] = json!(*pool);
+                let model = super::default_account::launch_model(provider, None);
+                let account = super::default_account::quick_launch_account_from_pool(
+                    registry, snapshot, provider, &model, &pool,
+                )
+                .map(|account| account.id.clone());
+                if account.is_some() || pool.space.is_some() {
+                    value["defaultAccounts"][provider.id()] = json!(account);
+                }
+                if let Some(space) = &pool.space {
+                    value["accountsSpace"][provider.id()] = json!(space.name);
                 }
             }
         }

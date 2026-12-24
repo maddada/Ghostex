@@ -10,6 +10,8 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | --- | --- | --- | --- | --- | --- | --- |
 | Scroll Chat to Bottom | `ctrl+shift+down` | `cmd+shift+down` | none |  | Scroll chat to the bottom, including while typing in the composer. | `scrollChatToBottom` |
 | Focus Chat Box | unassigned |  | none |  | Move the keyboard to the chat box of the chat session you are in. | `focusChatComposer` |
+| Unsend | `cmd+z` |  | none |  | Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too. | `unsendMessage` |
+| Send now, skip the wait | `cmd+enter` |  | none |  | Send the messages that still wait for Unsend right away, while you are in the chat box and it is empty. | `sendWaitingNow` |
 | Add to prompt | `alt+enter` |  | none |  | While inline Reply has focus, add the quote and your reply to the chat box for editing. | `replyAddToPrompt` |
 | Send reply | `enter` |  | none |  | While inline Reply has focus, send the chat box contents with the quote and your reply. | `replySend` |
 | Focus Session Inbox | `cmd+shift+i` |  | none |  | Move the keyboard to the Session Inbox above the chat box, expanding it if folded. | `focusSessionInbox` |
@@ -105,7 +107,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Session: Note | `cmd+alt+n` |  | `cmd+alt+n` |  | Open the note attached to the focused agent conversation. | `sessionNote` |
 | Stash Prompt | `alt+s` |  | `alt+s` |  | Stash the current prompt in the focused agent terminal. | `stashPrompt` |
 | Saved Prompts | `cmd+alt+s` | `cmd+shift+s` | `cmd+alt+s` | `cmd+shift+s` | Open saved prompts for the focused agent session. | `stashedPrompts` |
-| Handoff / Export | unassigned |  | unassigned |  | Export the focused agent session's transcript and hand it off to another agent. | `exportTranscript` |
+| Export | unassigned |  | unassigned |  | Save the focused agent session's conversation as a Markdown file. | `exportTranscript` |
 | Toggle Agent Actions | `cmd+alt+a` |  | `cmd+alt+a` |  | Show or hide the focused terminal's Agent Actions buttons. | `toggleAgentActions` |
 | Toggle Chat View | `alt+g` |  | `alt+g` |  | Toggle between the terminal and chat view for the focused agent session. | `toggleChatView` |
 | Search Chats | `cmd+shift+f` |  | `cmd+shift+f` | `cmd+alt+h` | Open Sessions search, which finds chats by their title or by what was said in them. | `openFindPrompts` |

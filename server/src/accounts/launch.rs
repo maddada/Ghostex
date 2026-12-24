@@ -395,23 +395,26 @@ fn share_history_support(executable: &Path) -> Option<ShareHistory> {
     let modified = std::fs::metadata(executable)
         .and_then(|metadata| metadata.modified())
         .ok()?;
-    let mut cache = SHARE_HISTORY_HELP
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    if let Some((at, support)) = cache.get(executable) {
+    let readings = || {
+        SHARE_HISTORY_HELP
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    };
+    if let Some((at, support)) = readings().get(executable) {
         if *at == modified {
             return Some(*support);
         }
     }
-    let output = crate::platform::process::background_command(executable)
-        .args(["run", "--help"])
-        .env("COLUMNS", "200")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|output| output.status.success())?;
-    let support = share_history_in_help(&String::from_utf8_lossy(&output.stdout), cfg!(windows));
-    cache.insert(executable.to_path_buf(), (modified, support));
+    // Outside the lock and with a time limit: a cswap that never answers (a shim that finds itself
+    // again) otherwise held every Claude account's start for good.
+    let mut command = crate::platform::process::background_command(executable);
+    command.args(["run", "--help"]).env("COLUMNS", "200");
+    let output =
+        crate::managed_tools::run::output_within(command, crate::managed_tools::run::PROBE_TIMEOUT)
+            .ok()
+            .filter(|output| output.status.success())?;
+    let support = share_history_in_help(&output.stdout, cfg!(windows));
+    readings().insert(executable.to_path_buf(), (modified, support));
     Some(support)
 }
 
@@ -457,7 +460,7 @@ pub(crate) fn apply_new_session(
     db: &Connection,
     agent_id: &str,
     icon: Option<&str>,
-    workspace_claude_account_ids: &[String],
+    pool: Option<&super::workspace_pool::Pool>,
     runtime: &mut Map<String, Value>,
 ) -> Result<Option<String>, DomainStateError> {
     let Some(provider) = agent_provider(agent_id, icon) else {
@@ -486,25 +489,23 @@ pub(crate) fn apply_new_session(
     // applies when a session starts in one of the workspace's projects, unless the user picked an
     // account for that session. A picked account (`accountId`) wins, then the workspace's account
     // pool (ranked by the provider's rule when several are chosen), then the provider's rule.
-    let workspace_account =
-        if provider == Provider::Claude && !workspace_claude_account_ids.is_empty() {
-            super::default_account::quick_launch_account_from_pool(
-                &registry,
-                &snapshot,
-                provider,
-                &model,
-                workspace_claude_account_ids,
-            )
-            .map(|account| account.id.clone())
-        } else {
-            None
-        };
+    let pool_account = pool.and_then(|pool| {
+        super::default_account::quick_launch_account_from_pool(
+            &registry, &snapshot, provider, &model, pool,
+        )
+        .map(|account| account.id.clone())
+    });
     let id = runtime
         .get("accountId")
         .and_then(Value::as_str)
         .map(str::to_string)
-        .or(workspace_account)
+        .or(pool_account)
         .or_else(|| {
+            // A Space's chats never start on another account by themselves: this one asks when it
+            // starts (space_hold.rs).
+            if pool.is_some_and(|pool| pool.space.is_some()) {
+                return None;
+            }
             // The model the session starts on decides which usage windows apply (#664).
             super::default_account::quick_launch_account(&registry, &snapshot, provider, &model)
                 .map(|a| a.id.clone())
@@ -573,17 +574,27 @@ pub(crate) fn one_shot_hub(
     if own_account {
         return None;
     }
-    job_hub(&registry, provider, session)
+    let space = session.and_then(|s| super::space_pool::of_session(&db, s, provider));
+    job_hub(&registry, provider, session, space.as_ref())
 }
 
 /// The hub a job for `session` runs on when the session has no account of its own: the session's
-/// own hub, else the hub New sessions start on.
-fn job_hub(registry: &Registry, provider: Provider, session: Option<&Value>) -> Option<String> {
+/// own hub, else the hub New sessions start on, which a chat of a Space with accounts doesn't use.
+fn job_hub(
+    registry: &Registry,
+    provider: Provider,
+    session: Option<&Value>,
+    space: Option<&super::workspace_pool::Pool>,
+) -> Option<String> {
     session
         .and_then(|session| session.pointer("/runtimeSettings/cliproxyHubId"))
         .and_then(Value::as_str)
         .map(str::to_string)
-        .or_else(|| super::hub::launch::default_hub(registry, provider))
+        .or_else(|| {
+            space
+                .is_none()
+                .then(|| super::hub::launch::default_hub(registry, provider))?
+        })
 }
 
 fn one_shot_account_command(
@@ -613,13 +624,14 @@ fn one_shot_account_command(
                 .find(|row| super::endpoint::account_id(row) == account.id)
                 .is_none_or(|row| row.status == "ready")
     };
-    let session_account = session_account
-        .and_then(|id| registry.accounts.iter().find(|account| account.id == id))
-        .filter(|account| usable(account));
+    let own_account =
+        session_account.and_then(|id| registry.accounts.iter().find(|account| account.id == id));
+    let session_account = own_account.filter(|account| usable(account));
+    let space = session.and_then(|s| super::space_pool::of_session(&db, s, provider));
     // A session On a CLIProxyAPI hub, or with no account of its own while New sessions start on
     // a hub, runs its jobs on that hub too, in the hub's profile folder (hub/launch.rs `apply`).
     if session_account.is_none() {
-        if let Some(hub) = job_hub(&registry, provider, session) {
+        if let Some(hub) = job_hub(&registry, provider, session, space.as_ref()) {
             if let Ok(command) = super::hub::launch::apply(
                 &state.paths,
                 provider,
@@ -633,6 +645,13 @@ fn one_shot_account_command(
     }
     let account = session_account.or_else(|| {
         let model = super::default_account::launch_model(provider, Some(command));
+        if let Some(space) = &space {
+            // With none of the Space's accounts usable the job fails on the chat's own.
+            return super::default_account::quick_launch_account_from_pool(
+                &registry, &snapshot, provider, &model, space,
+            )
+            .or(own_account);
+        }
         super::default_account::quick_launch_account(&registry, &snapshot, provider, &model)
             .filter(|account| usable(account))
     })?;

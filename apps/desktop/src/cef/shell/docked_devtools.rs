@@ -54,11 +54,12 @@ thread_local! {
 }
 
 impl DockedDevTools {
-    pub(crate) fn new(page_id: i32, parent: *mut c_void) -> StdRc<Self> {
+    /// `windowless` as its page is.
+    pub(crate) fn new(page_id: i32, parent: *mut c_void, windowless: bool) -> StdRc<Self> {
         let docked = StdRc::new(Self {
             page_id,
             browser: RefCell::new(None),
-            windowless: crate::cef::windowless_pages(),
+            windowless,
             view: RefCell::new(None),
             waker: RefCell::new(None),
             #[cfg(target_os = "macos")]
@@ -249,13 +250,13 @@ impl DockedDevTools {
                         scale_factor,
                     )
                 });
-        let view = OffscreenView::new(width, height, scale);
+        let view = OffscreenView::new(width, height, scale, true);
         if let Some(waker) = docked.waker.borrow().clone() {
             view.frames().set_waker(waker);
         }
         *docked.view.borrow_mut() = Some(view.clone());
         let window_info =
-            windowless_window_info(platform::parent_window_handle(docked.parent.get()));
+            windowless_window_info(platform::parent_window_handle(docked.parent.get()), &view);
         let mut client = Some(GhostexGpuiCefClient::new(
             Some(GhostexDockedDevToolsLifeSpanHandler::new(StdRc::downgrade(
                 docked,

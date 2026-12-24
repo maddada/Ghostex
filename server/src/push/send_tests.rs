@@ -888,6 +888,7 @@ fn alert_message_includes_additive_screen_target_and_redacts_app_name_in_broadca
             false,
             false,
             Some("default"),
+            None,
             AlertKind::Approval,
             3600,
         )
@@ -910,6 +911,7 @@ fn alert_message_includes_additive_screen_target_and_redacts_app_name_in_broadca
             false,
             true,
             Some("default"),
+            None,
             AlertKind::Approval,
             3600,
         )

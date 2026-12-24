@@ -10,7 +10,7 @@ use std::{
 use super::{
     binaries, desktop_control,
     flight::Flights,
-    hex, homebrew, jobs, node, paths, powershell, system_tools,
+    hex, hex_setup, homebrew, jobs, node, paths, powershell, system_tools,
     tools::{self, Status, ToolId},
     uv,
 };
@@ -69,6 +69,9 @@ pub(crate) async fn dispatch(
                 .ok_or_else(|| error("Choose install, update, reinstall or uninstall."))?
                 .to_string();
             start(tool, &operation, &home).await
+        }
+        "setup" | "setupState" | "setupCancel" | "setupForget" if tool == ToolId::Hex => {
+            hex_setup_action(gx_paths, action, params).await
         }
         _ => Err(error("Unknown tool action.")),
     }
@@ -246,6 +249,38 @@ pub(crate) fn state(tool: ToolId, home: &Path, fresh: bool) -> Value {
     value
 }
 
+/// `setup`, `setupState`, `setupCancel` and `setupForget` of Hex (hex_setup/): each answers where
+/// the setup is.
+async fn hex_setup_action(
+    gx_paths: &GxserverPaths,
+    action: &str,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let paths = gx_paths.clone();
+    let action = action.to_string();
+    let add_parts = params.get("addParts").and_then(Value::as_bool) == Some(true);
+    let sizes = params.get("includeRemovable").and_then(Value::as_bool) == Some(true);
+    tokio::task::spawn_blocking(move || {
+        let language = crate::voice_agent::speech::dictate::current_settings(&paths).language;
+        let language = (language != "auto").then_some(language);
+        match action.as_str() {
+            "setup" => hex_setup::start(&paths, language.clone(), add_parts),
+            "setupCancel" => hex_setup::cancel(),
+            "setupForget" => hex_setup::forget(&paths.home_dir)?,
+            _ => {}
+        }
+        let mut view = hex_setup::view(&paths.home_dir, language.as_deref());
+        // Counting the files takes a moment, so only the page that offers Remove Hex asks.
+        if sizes {
+            view["removableBytes"] = json!(hex_setup::removable_bytes(&paths.home_dir));
+        }
+        Ok(view)
+    })
+    .await
+    .map_err(error)?
+    .map_err(|message: String| error(message))
+}
+
 async fn start(tool: ToolId, operation: &str, home: &Path) -> Result<Value, DomainStateError> {
     let current = read(tool, home, false).await?;
     let allowed = current["actions"]
@@ -311,10 +346,8 @@ fn run_operation(tool: ToolId, operation: &str, home: &Path, log: &Log) -> Resul
         (ToolId::SystemTools, false) => return Err("Ghostex does not remove system tools.".into()),
         (ToolId::PowerShell, true) => powershell::install(log)?,
         (ToolId::PowerShell, false) => return Err("Ghostex does not remove PowerShell 7.".into()),
-        (ToolId::Hex, true) => hex::install(home, log)?,
-        (ToolId::Hex, false) => {
-            return Err("Ghostex does not remove Hex. Remove it the way you installed it.".into())
-        }
+        (ToolId::Hex, true) => hex_setup::install_from_list(home, log)?,
+        (ToolId::Hex, false) => hex_setup::remove(home, log)?,
         (ToolId::Trycua | ToolId::Spaceo, _) => {
             desktop_control::run_operation(tool, operation, home, log)?
         }
