@@ -249,7 +249,7 @@ async fn list_changes(
         .get("limit")
         .and_then(Value::as_u64)
         .map_or(LIST_LIMIT, |limit| (limit as usize).clamp(1, 200));
-    let rows = changes::list(&open_db(state)?, since, limit)?;
+    let rows = changes::list(&*open_db(state)?, since, limit)?;
     let mut shown = Vec::with_capacity(rows.len());
     // Newest first: only the newest change of a thing can still be undone, so an older one of the
     // same thing is not read again.
@@ -276,7 +276,7 @@ async fn undo(
     request_id: &str,
 ) -> Result<Answer> {
     let change = match params.get("id").and_then(Value::as_i64) {
-        Some(id) => changes::get(&open_db(state)?, id)?.ok_or_else(|| {
+        Some(id) => changes::get(&*open_db(state)?, id)?.ok_or_else(|| {
             bad(format!(
                 "There is no change {id}. `ghostex changes` lists them."
             ))
@@ -332,7 +332,7 @@ async fn undo(
         written?;
     }
     let by = author(state, caller).map_or_else(|| "you".to_string(), |author| author.title);
-    changes::mark_undone(&open_db(state)?, change.id, &by)?;
+    changes::mark_undone(&*open_db(state)?, change.id, &by)?;
     Ok(Answer::Value(json!({ "undone": change.view(false) })))
 }
 
@@ -503,7 +503,7 @@ async fn change(
         .filter(|after| *after != before)
         .unwrap_or_else(|| plan.value.clone());
     let number = note(
-        &open_db(state)?,
+        &*open_db(state)?,
         author(state, caller).as_ref(),
         &plan.done,
         "",
@@ -519,7 +519,7 @@ async fn change(
 /// Notes something done that has nothing to put back.
 fn told(state: &AppState, caller: &Principal, title: &str, detail: &str) -> Result<Option<i64>> {
     Ok(note(
-        &open_db(state)?,
+        &*open_db(state)?,
         author(state, caller).as_ref(),
         title,
         detail,

@@ -55,8 +55,8 @@ Guides (read the one for the job)
 
 Anything else
 - To do something later: `ghostex reminder add \"<what to do>\" --in 2h` (or `--at \"<time>\"`); it arrives in your chat then.
-- The user asks about Ghostex or wants it changed: never guess. `ghostex docs search <words>` then `docs read <page>` (or `ghostex guide features`) says what exists, `ghostex settings list|get|set` finds and changes a setting. Beyond settings: `ghostex features` (features, extensions), `agents default`, `projects close`, `spaces`, `notifications clear`, `open-page`, `computers wake|reconnect|rename|icon`, `phones`; `ghostex changes` lists what agents changed, with undo.
-- `ghostex --help` lists every command, `ghostex <command> --help` one area.
+- About Ghostex, or changing it for the user: `ghostex docs search <words>`, `ghostex settings list|get|set <key> [value]`; features, models, projects, Spaces: `ghostex help guide`.
+- `ghostex --help` lists every command.
 - Still unsure: `ghostex help ask \"<question>\"` asks a Ghostex Help session.
 ";
 
