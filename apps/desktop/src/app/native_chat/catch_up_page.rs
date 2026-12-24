@@ -22,11 +22,29 @@ use serde_json::{Value, json};
 use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
 use crate::app::element::CefSurface;
-use crate::app::helpers::GpuiRemoteProjectReference;
+use crate::app::helpers::{GpuiRemoteProjectReference, PageBackdrop};
 use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
 use crate::app::visual_page_modal_lifecycle::{
     ResolvedVisualPageUrl, resolve_visual_page_url_with_target, visual_page_reader_url,
 };
+use crate::app::window::visual_page_modal::{
+    in_window_look_script, in_window_picture_script, page_zoom_factor,
+};
+
+/// Answers once the page asked for is laid out with its fonts and pictures (or a second passed):
+/// "other" from the page the browser showed before it.
+const PAGE_LAID_OUT_SCRIPT: &str = r#"(async () => {
+  if (location.href.split('#')[0] !== __URL__) return 'other';
+  const late = new Promise((done) => setTimeout(done, 1000));
+  const loaded = (async () => {
+    if (document.readyState !== 'complete') await new Promise((done) => addEventListener('load', done, { once: true }));
+    if (document.fonts) await document.fonts.ready;
+    await Promise.all(Array.from(document.images, (img) => (img.complete ? null : img.decode().catch(() => null))));
+    await new Promise((done) => setTimeout(done, 60));
+  })();
+  await Promise.race([loaded, late]);
+  return 'ready';
+})()"#;
 
 /// The page Catch up shows now, once its browser is made. Reused across cards in a Catch up run
 /// (`load_url`) so stepping between Live pages does not tear down and recreate Chromium each time;
@@ -56,6 +74,15 @@ pub(super) struct CatchUpPage {
     broadcast_loaded: bool,
     /// The page's "Ask for changes" box, under it (app/page_change_box.rs).
     pub(super) change_box: ChangeBoxSlot,
+    /// Where the page ends up in the window, which its background is cut for (look.rs).
+    place: Option<(gpui::Point<gpui::Pixels>, bool)>,
+    /// The picture and the look the browser was given: the current page's, and the one kept for
+    /// the pages it loads later.
+    given_picture: Option<std::sync::Arc<Vec<u8>>>,
+    given_look: Option<(PageBackdrop, bool)>,
+    kept_look: Option<(PageBackdrop, bool)>,
+    /// The page's picture being taken for its card (`picture_new_page`).
+    picturing: Option<Task<()>>,
 }
 
 impl PageChangeHost for NativeChatView {
@@ -193,6 +220,9 @@ impl NativeChatView {
                     );
                 });
             }
+            if flipped || url_changed {
+                self.keep_catch_up_backdrop(cx);
+            }
             if url_changed {
                 let base_changed =
                     self.board.catch_up_page.load_url.split('#').next() != load.split('#').next();
@@ -212,6 +242,9 @@ impl NativeChatView {
                 if !surface.read(cx).is_visible() {
                     surface.update(cx, |surface, _| surface.set_visible(true));
                 }
+            }
+            if self.board.catch_up_look.wants_picture() {
+                self.picture_new_page(cx);
             }
             let find_bar = self.board.catch_up_page.find.render(
                 "inbox-catch-up-page-find",
@@ -420,6 +453,11 @@ impl NativeChatView {
                             surface.set_visible(true);
                         });
                         this.board.catch_up_page.surface = Some(surface);
+                        this.give_catch_up_backdrop(cx);
+                        this.keep_catch_up_backdrop(cx);
+                        if this.board.catch_up_look.wants_picture() {
+                            this.picture_new_page(cx);
+                        }
                     }
                     Err(error) => {
                         crate::support_logs::append_always(
@@ -435,6 +473,136 @@ impl NativeChatView {
         })
         .detach();
         None
+    }
+
+    /// Notes where the page ends up in the window, and gives it its part of the background.
+    pub(super) fn place_catch_up_backdrop(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+        light: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.board.catch_up_page.place = Some((at, light));
+        self.give_catch_up_backdrop(cx);
+    }
+
+    /// Hands the page the picture behind Catch up and its place in it, when either changed.
+    fn give_catch_up_backdrop(&mut self, cx: &mut Context<Self>) -> Option<(PageBackdrop, bool)> {
+        let (at, light) = self.board.catch_up_page.place?;
+        let surface = self.board.catch_up_page.surface.clone()?;
+        let zoom = page_zoom_factor(surface.read(cx).zoom_level());
+        let look = (self.catch_up_backdrop(at, light, zoom), light);
+        let glass = self.board.catch_up_look.glass();
+        let picture = glass
+            .map(|glass| glass.jpeg.clone())
+            .unwrap_or_else(Default::default);
+        let new_picture = self
+            .board
+            .catch_up_page
+            .given_picture
+            .as_ref()
+            .is_none_or(|given| {
+                !std::sync::Arc::ptr_eq(given, &picture) && given.as_ref() != picture.as_ref()
+            });
+        // A script added to the browser runs in its page now and in every one it loads later.
+        if new_picture {
+            surface
+                .read(cx)
+                .add_page_script(&in_window_picture_script(glass));
+            self.board.catch_up_page.given_picture = Some(picture);
+        }
+        if self.board.catch_up_page.given_look != Some(look) {
+            self.board.catch_up_page.given_look = Some(look);
+            surface.update(cx, |surface, _| {
+                surface.execute_app_owned_script(&in_window_look_script(look.0, look.1))
+            });
+        }
+        Some(look)
+    }
+
+    /// Keeps the background's place for the pages the browser loads later. Not for each step of a
+    /// window being resized: every script it is given stays.
+    pub(super) fn keep_catch_up_backdrop(&mut self, cx: &mut Context<Self>) {
+        let Some(look) = self.give_catch_up_backdrop(cx) else {
+            return;
+        };
+        if self.board.catch_up_page.kept_look == Some(look) {
+            return;
+        }
+        if let Some(surface) = &self.board.catch_up_page.surface {
+            surface
+                .read(cx)
+                .add_page_script(&in_window_look_script(look.0, look.1));
+            self.board.catch_up_page.kept_look = Some(look);
+        }
+    }
+
+    /// Takes the picture its card grows over, once the page just asked for is laid out.
+    fn picture_new_page(&mut self, cx: &mut Context<Self>) {
+        let Some(surface) = self.board.catch_up_page.surface.clone() else {
+            return;
+        };
+        // The browser may still show the page before this one: only the one asked for answers.
+        let wanted = self
+            .board
+            .catch_up_page
+            .load_url
+            .split('#')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let script = PAGE_LAID_OUT_SCRIPT.replace("__URL__", &json!(wanted).to_string());
+        self.board.catch_up_page.picturing = Some(cx.spawn(async move |this, cx| {
+            for _ in 0..60 {
+                let asked =
+                    surface.read_with(cx, |surface, _| surface.evaluate_page_script(&script));
+                if let Some(mut asked) = asked
+                    && let Ok(Some(answer)) = (&mut asked.settled).await
+                    && answer == "ready"
+                {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(40))
+                    .await;
+            }
+            let Ok(picture) = this.update(cx, |this, cx| this.picture_catch_up_page(cx)) else {
+                return;
+            };
+            let picture = match picture {
+                Some(picture) => picture.await,
+                None => None,
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.board.catch_up_look.page_is_ready(picture);
+                this.notify_composer(cx);
+            });
+        }));
+    }
+
+    /// The page as it stands now.
+    pub(super) fn picture_catch_up_page(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<Option<std::sync::Arc<gpui::RenderImage>>>> {
+        let shot = self
+            .board
+            .catch_up_page
+            .surface
+            .as_ref()?
+            .read(cx)
+            .browser()
+            .capture_viewport()?;
+        Some(cx.spawn(async move |_, cx| {
+            // Moved in whole: dropping the rest of it would stop listening for its answer.
+            let mut shot = shot;
+            let answer = (&mut shot.picture).await;
+            drop(shot);
+            let data = answer.ok().flatten()?;
+            cx.background_executor()
+                .spawn(async move { crate::app::element::decode_page_picture(&data).ok() })
+                .await
+        }))
     }
 
     /// The page's "Ask for changes" (app/page_change_box.rs), from the page on screen only.

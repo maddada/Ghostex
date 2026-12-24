@@ -112,17 +112,14 @@ impl NativeChatView {
             .items_center()
             .gap(px(10.0 * s))
             .flex_shrink_0()
-            // Catch up's list beside the card already marks the row.
-            .when(!look.in_catch_up, |mark| {
-                mark.child(
-                    div()
-                        .h(px(title_line * s))
-                        .flex()
-                        .items_center()
-                        .flex_shrink_0()
-                        .child(svg().path(icon).size(px(14.0 * s)).text_color(color)),
-                )
-            })
+            .child(
+                div()
+                    .h(px(title_line * s))
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .child(svg().path(icon).size(px(14.0 * s)).text_color(color)),
+            )
             .when(!availability.is_empty(), |line| {
                 line.child(Self::status_availability_badge(&availability, p))
             });
@@ -136,9 +133,8 @@ impl NativeChatView {
             })
             .when(!look.in_catch_up, |head| head.px(px(PANEL_PAD_X * s)))
             .pb(px(10.0 * s))
-            .when(!look.in_catch_up || !availability.is_empty(), |head| {
-                head.child(mark)
-            })
+            // Catch up's card has the mark and the chip on its own first line.
+            .when(!look.in_catch_up, |head| head.child(mark))
             .child(
                 div()
                     .id("dock-ask-title")
@@ -154,7 +150,7 @@ impl NativeChatView {
                         &Value::Null,
                         p,
                         super::rich_markdown::TextLook {
-                            color: body,
+                            color: if look.in_catch_up { p.foreground } else { body },
                             semibold: false,
                             size: title_size,
                             line_height: title_line,
@@ -459,15 +455,21 @@ impl NativeChatView {
         }
         if !text(&row, "detailsBody").is_empty() {
             let open = details_open;
-            let details = self
-                .tone_square_icon_button_with_key(
-                    gpui::SharedString::from(format!("status-details-toggle:{key}")),
-                    if open { "Hide details" } else { "Details" },
+            let id = gpui::SharedString::from(format!("status-details-toggle:{key}"));
+            let label = if open { "Hide details" } else { "Details" };
+            let details = if look.in_catch_up {
+                super::inbox_catch_up::details_button(id, label, p)
+            } else {
+                self.tone_square_icon_button_with_key(
+                    id,
+                    label,
                     super::work_actions::DETAILS_ICON,
                     false,
-                    look.in_catch_up.then_some("catchUpDetails"),
+                    None,
                     p,
                 )
+            };
+            let details = details
                 .aria_expanded(open)
                 .on_click({
                     let key = key.clone();

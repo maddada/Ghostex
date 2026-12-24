@@ -662,6 +662,8 @@ pub(crate) struct CoordinatorBoardView {
     pub(super) catch_up_snooze: Option<String>,
     /// The Live page Catch up's centered card shows (catch_up_page.rs, one copy per host).
     pub(super) catch_up_page: super::catch_up_page::CatchUpPage,
+    /// Its background, and how its cards come, grow and leave (inbox_catch_up/look.rs).
+    pub(super) catch_up_look: super::inbox_catch_up::CatchUpLook,
     /// Catch up's Keep open pin is on: a click on the dimmed window around its card leaves it
     /// open (inbox_catch_up.rs `catch_up_controls`). Kept across runs while the chat lives.
     pub(super) catch_up_keep_open: bool,

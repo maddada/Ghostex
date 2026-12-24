@@ -8,8 +8,10 @@
 //! SEE-ALSO: app/helpers/window_art.rs (`window_art_floating_frost`, `frost_artwork`), app/window/frosted_host.rs (`frosted_hosting_active`), .dependencies/gpui-component/crates/component/src/tooltip.rs (`set_tooltip_backdrop`).
 
 use gpui::{
-    AnyElement, Corners, Hsla, IntoElement as _, ObjectFit, Pixels, Rgba, Styled as _, Window,
+    AnyElement, Bounds, Corners, Hsla, IntoElement as _, ObjectFit, ParentElement as _, Pixels,
+    Point, RenderImage, Rgba, Size, Styled as _, Window, point, size,
 };
+use std::sync::Arc;
 
 /// How much of the piece's own colour covers the frosted artwork: enough that text on it reads as
 /// clearly as on the sidebar's tooltip, while the artwork's colours still show through.
@@ -111,6 +113,147 @@ pub(crate) fn live_page_glass_backdrop(radii: Corners<Pixels>, light: bool) -> O
     let column = super::workspace_column_background();
     let tint = live_page_art_tint(Rgba::from(column.opacity(1.0)), column.a, frost.dim, light);
     Some(frost_under(radii, frost.image, vec![Hsla::from(tint)]))
+}
+
+/// The Live page background for a place inside a window that shows Live pages itself (Catch up): the
+/// softened picture behind the app's glass, where it lies in the window, and the tint over it. The
+/// place paints it with [`LivePageGlass::under`] and hands the very same picture to its page
+/// ([`PageBackdrop`]), so window, card and page read as one surface with no seam.
+#[derive(Clone)]
+pub(crate) struct LivePageGlass {
+    pub(crate) image: Arc<RenderImage>,
+    /// The same picture, as the page takes it.
+    pub(crate) jpeg: Arc<Vec<u8>>,
+    pub(crate) rect: Bounds<Pixels>,
+    pub(crate) tint: Rgba,
+}
+
+impl LivePageGlass {
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.image, &other.image) && self.rect == other.rect && self.tint == other.tint
+    }
+
+    /// The backdrop as the first child of a `relative` piece, lined up with the window wherever the
+    /// piece is, under the tint and `wash` (a card's own lighter layer). `shown` fades them as one:
+    /// an opacity on the piece would thin the tint by itself and let the bare artwork shine through.
+    pub(crate) fn under(&self, radii: Corners<Pixels>, wash: Hsla, shown: f32) -> AnyElement {
+        let glass = self.clone();
+        let mut layer = layer_over(wash, self.tint);
+        // Only a div hands its opacity on to what is painted in it.
+        let shine = if shown >= 1.0 {
+            1.0
+        } else {
+            shown * (1.0 - layer.a) / (1.0 - layer.a * shown)
+        };
+        layer.a *= shown;
+        let picture = gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let _ =
+                    window.paint_image(bounds, glass.rect, radii, glass.image.clone(), 0, false);
+            },
+        )
+        .size_full();
+        let layer = gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                window.paint_quad(gpui::fill(bounds, layer).corner_radii(radii));
+            },
+        )
+        .size_full();
+        gpui::div()
+            .absolute()
+            .inset_0()
+            .child(
+                gpui::div()
+                    .absolute()
+                    .inset_0()
+                    .opacity(shine)
+                    .child(picture),
+            )
+            .child(gpui::div().absolute().inset_0().child(layer))
+            .into_any_element()
+    }
+}
+
+/// `top` over `bottom` as one layer.
+pub(crate) fn layer_over(top: Hsla, bottom: Rgba) -> Rgba {
+    let top = Rgba::from(top);
+    let a = top.a + bottom.a * (1.0 - top.a);
+    if a <= f32::EPSILON {
+        return Rgba { a: 0.0, ..bottom };
+    }
+    let mix = |t: f32, b: f32| (t * top.a + b * bottom.a * (1.0 - top.a)) / a;
+    Rgba {
+        r: mix(top.r, bottom.r),
+        g: mix(top.g, bottom.g),
+        b: mix(top.b, bottom.b),
+        a,
+    }
+}
+
+/// What a page shown at `area` of a window paints behind itself: its part of the window's picture
+/// under one tint, or one flat colour while the theme has no picture. In the page's own pixels.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum PageBackdrop {
+    Picture {
+        size: Size<Pixels>,
+        at: Point<Pixels>,
+        tint: Rgba,
+    },
+    Flat(Rgba),
+}
+
+impl PageBackdrop {
+    /// `wash` is the layer of the card the page fills, over the picture or over `flat`.
+    pub(crate) fn new(
+        glass: Option<&LivePageGlass>,
+        flat: Hsla,
+        wash: Hsla,
+        area: Point<Pixels>,
+        zoom: f32,
+    ) -> Self {
+        match glass {
+            Some(glass) => Self::Picture {
+                size: size(glass.rect.size.width / zoom, glass.rect.size.height / zoom),
+                at: point(
+                    (glass.rect.origin.x - area.x) / zoom,
+                    (glass.rect.origin.y - area.y) / zoom,
+                ),
+                tint: layer_over(wash, glass.tint),
+            },
+            None => Self::Flat(layer_over(wash, Rgba::from(flat))),
+        }
+    }
+}
+
+/// A picture for [`LivePageGlass`] from its pixels as GPUI holds them (BGRA), softened so nothing
+/// finer than `blur` pixels of the `width` wide copy shows, with its JPEG.
+#[cfg(ghostex_web)]
+pub(crate) fn soft_page_picture(
+    picture: &RenderImage,
+    width: u32,
+    blur: f32,
+) -> Option<(Arc<RenderImage>, Arc<Vec<u8>>)> {
+    let natural = picture.size(0);
+    let (full_width, full_height) = (natural.width.0 as u32, natural.height.0 as u32);
+    let bgra = image::RgbaImage::from_raw(full_width, full_height, picture.as_bytes(0)?.to_vec())?;
+    let height = (full_height * width / full_width.max(1)).max(1);
+    let small =
+        image::imageops::resize(&bgra, width, height, image::imageops::FilterType::Triangle);
+    let soft = image::imageops::fast_blur(&small, blur);
+    let mut rgb = image::RgbImage::new(width, height);
+    for (from, to) in soft.pixels().zip(rgb.pixels_mut()) {
+        to.0 = [from.0[2], from.0[1], from.0[0]];
+    }
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 88)
+        .encode_image(&rgb)
+        .ok()?;
+    Some((
+        Arc::new(RenderImage::new(vec![image::Frame::new(soft)])),
+        Arc::new(jpeg),
+    ))
 }
 
 /// Gives every tooltip bubble drawn inside its window the floating backdrop: over an art theme the
