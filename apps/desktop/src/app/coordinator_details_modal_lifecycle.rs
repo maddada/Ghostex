@@ -150,7 +150,7 @@ impl GhostexGpuiApp {
                 match action {
                     PanelAction::Close=>{},
                     PanelAction::Launch(v)=>view.coordinator_control=Some(v),
-                    PanelAction::Ask(request)=>view.append_prompt(&format!("Read ghostex coordinator panel show --json and propose this change for my review with ghostex coordinator panel propose. {request}"),cx),
+                    PanelAction::Ask(request)=>view.append_prompt(&format!("Read ghostex coordinator panel show --json and make this change. Turn a switch on or off yourself with ghostex coordinator panel set; propose anything else for my review with ghostex coordinator panel propose. {request}"),cx),
                 }
                 cx.notify()
             });

@@ -300,6 +300,8 @@ impl GhostexGpuiApp {
                 claude_takeover: shell_layout_state.claude_takeover,
                 agents_hub_takeover: None,
                 usage_takeover: None,
+                inbox_takeover: None,
+                inbox_tour: None,
                 storage_takeover: None,
                 media_gen_takeover: None,
                 sidebar_rail: Default::default(),

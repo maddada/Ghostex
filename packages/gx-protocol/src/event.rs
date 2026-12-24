@@ -270,6 +270,8 @@ pub enum ServerEvent {
     GlobalSidebarCommandsChanged(GlobalSidebarCommandsChangedFrame),
     /// No payload and no revision: refetch `/api/readNotificationFeed`.
     NotificationFeedChanged(EventHeader),
+    /// The Inbox of every project on that computer changed: read `/api/readInbox` again.
+    InboxChanged(EventHeader),
     AccountMetersChanged(EventHeader),
     ConnectorsChanged(ConnectorsChangedFrame),
     SettingsSyncNote(SettingsSyncNoteFrame),
@@ -356,6 +358,7 @@ impl ServerEvent {
             Self::GlobalSidebarCommandsChanged(_) => "globalSidebarCommandsChanged",
             Self::AccountMetersChanged(_) => "accountMetersChanged",
             Self::NotificationFeedChanged(_) => "notificationFeedChanged",
+            Self::InboxChanged(_) => "inboxChanged",
             Self::ConnectorsChanged(_) => "connectorsChanged",
             Self::SettingsSyncNote(_) => "settingsSyncNote",
             Self::ApprovalRequestsChanged(_) => "approvalRequestsChanged",
@@ -382,7 +385,8 @@ impl ServerEvent {
             | Self::ServerStarted(header)
             | Self::ServerStopping(header)
             | Self::AccountMetersChanged(header)
-            | Self::NotificationFeedChanged(header) => header,
+            | Self::NotificationFeedChanged(header)
+            | Self::InboxChanged(header) => header,
             Self::ApiRequestHandled(frame) => &frame.header,
             Self::PresentationSnapshot(frame) => &frame.header,
             Self::PresentationSnapshotCurrent(frame) => &frame.header,
@@ -460,6 +464,7 @@ impl ServerEvent {
             "globalSidebarCommandsChanged" => source.read().map(Self::GlobalSidebarCommandsChanged),
             "accountMetersChanged" => source.read().map(Self::AccountMetersChanged),
             "notificationFeedChanged" => source.read().map(Self::NotificationFeedChanged),
+            "inboxChanged" => source.read().map(Self::InboxChanged),
             "connectorsChanged" => source.read().map(Self::ConnectorsChanged),
             "settingsSyncNote" => source.read().map(Self::SettingsSyncNote),
             "approvalRequestsChanged" => source.read().map(Self::ApprovalRequestsChanged),

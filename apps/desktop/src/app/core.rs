@@ -393,6 +393,9 @@ pub struct GhostexGpuiApp {
     /// (app/window/usage_window/ `usage_takeover_view`).
     pub(crate) usage_takeover: Option<Entity<crate::app::window::usage_window::UsageWindowRoot>>,
     /// The Storage page while its takeover is on (app/native_storage/ `storage_takeover_view`).
+    pub(crate) inbox_takeover: Option<Entity<crate::app::native_inbox::InboxPage>>,
+    /// The Catch up going through every project (native_inbox/tour.rs).
+    pub(crate) inbox_tour: Option<crate::app::native_inbox::InboxTour>,
     pub(crate) storage_takeover: Option<Entity<crate::app::native_storage::StoragePage>>,
     /// The Media Gen page while its takeover is on (app/native_media_gen/ `media_gen_takeover_view`).
     pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
@@ -605,9 +608,11 @@ pub struct GhostexGpuiApp {
     pub(crate) agents_chat_reconcile_scheduled: bool,
     pub(crate) native_chat_views:
         HashMap<TerminalSessionId, Entity<super::native_chat::state::NativeChatView>>,
-    /// Session whose first open ask details panel should open once its chat view is visible after
-    /// clicking a notification (`session_chat_surfaces.rs`).
-    pub(crate) pending_notification_ask_session: Option<(String, web_time::Instant)>,
+    /// Session whose ask details panel (the named ask's, else the first open one's) should open once
+    /// its chat view is visible after clicking a notification or an Inbox row
+    /// (`session_chat_surfaces.rs`).
+    pub(crate) pending_notification_ask_session:
+        Option<(String, Option<String>, web_time::Instant)>,
     /// Session and query whose chat Find bar should open once its chat view is visible after
     /// picking a chat-text search result (`session_chat_surfaces.rs`).
     pub(crate) pending_chat_search: Option<(String, String, web_time::Instant)>,
