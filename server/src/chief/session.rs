@@ -82,6 +82,12 @@ pub(super) fn session_open(repository: &DomainRepository<'_>, record: &ChiefReco
         .is_some_and(|session| crate::presentation::session_attributes::is_active(&session))
 }
 
+/// Ghostex AI's current chat; `None` before its first open and once that chat is closed.
+pub(crate) fn open_record(state: &AppState, db: &Connection) -> Option<ChiefRecord> {
+    let repository = DomainRepository::new(db, &state.metadata.server_id);
+    super::record::read_record(db).filter(|record| session_open(&repository, record))
+}
+
 /// The first open: the record when Chief already has a live session, otherwise a new session on
 /// `agent_id` (the user's pick). `None` agent with no session asks the client to pick one.
 pub(super) fn open_chief(

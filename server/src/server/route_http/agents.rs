@@ -47,6 +47,19 @@ pub(super) async fn route_agents_http(
                 rpc_success(request_id, reading),
             )
         }
+        crate::accounts::reset_asks::READ_ENDPOINT => {
+            let blocking = state.clone();
+            let asks = tokio::task::spawn_blocking(move || {
+                crate::accounts::reset_asks::read_endpoint_value(&blocking)
+            })
+            .await
+            .unwrap_or_default();
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, asks),
+            )
+        }
         crate::free_computers::LIST_ENDPOINT => {
             let params = read_domain_rpc_params(&body_json).unwrap_or_default();
             let computers = crate::free_computers::list_computer_states(&state, &params).await;

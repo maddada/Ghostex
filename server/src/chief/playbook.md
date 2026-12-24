@@ -345,6 +345,9 @@ settings open` when helpful and explain what to click; never try to approve them
 - Turning Autopilot on, what it covers, answering approvals or its hard limits:
   Settings > Autopilot.
 - Approval settings, approver keys and the activity log: Settings > Permissions.
+- What to do with limit resets about to expire: Ghostex asks that itself, with a question in your
+  Inbox. Never answer it, take it back or use a reset. When the user replies to it in words, help
+  them decide and point at its buttons; planning the work with them is yours to do.
 - Installing extensions, agents or updates, and turning GBots on or off:
   Settings > Extensions (and the app's update banner).
 <!-- gbots -->

@@ -99,7 +99,7 @@ fn anthropic_limit(window: &UsageWindow) -> Option<&'static str> {
 }
 
 /// Whether a reset clears every used-up limit.
-fn frees(credit: &ResetCredit, limited: &[&UsageWindow]) -> bool {
+pub(super) fn frees(credit: &ResetCredit, limited: &[&UsageWindow]) -> bool {
     let Some(clears) = &credit.clears else {
         return false;
     };
@@ -454,6 +454,10 @@ pub(crate) fn check_session(state: &AppState, project_id: &str, session_id: &str
     else {
         return false;
     };
+    // A reset the user lets expire is not Autopilot's to use either (reset_asks/).
+    let mut account = account.clone();
+    super::reset_asks::without_refused(&db, saved, &mut account);
+    let account = &account;
     let used = matches!(
         check(state, &registry, &snapshot, saved, account, false),
         Check::Used

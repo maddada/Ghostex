@@ -1155,6 +1155,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // computers, and every computer's with the user's rules for this one's clients and the
         // phone (free_computers/). They change nothing.
         "/api/readComputerState" | "/api/listComputerStates" => remote_allowed(path),
+        // The questions this computer asked about expiring limit resets, for the user's other
+        // computers (accounts/reset_asks/peers.rs). It changes nothing.
+        "/api/readResetAsks" => remote_allowed(path),
         // The Ghostex app on this computer says how long it had no input (free_computers/).
         "/api/reportComputerInput" => full_local(path),
         // Hides the warning until what is low clears (or snoozes memory alerts), from any of the user's devices.

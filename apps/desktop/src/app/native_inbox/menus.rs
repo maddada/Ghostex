@@ -50,6 +50,7 @@ pub(super) fn choices(session: &SessionKey, row: &Value) -> Vec<Value> {
                     "offer": row["offer"],
                     "command": answer["command"],
                     "words": format!("{label}: {}", text(row, "title")),
+                    "opensChat": answer["opensChat"] == true,
                 },
             });
             if answer["recommended"] == true {
@@ -170,6 +171,11 @@ impl GhostexGpuiApp {
                     project_id,
                     session_id: text(command, "sessionId").to_string(),
                 };
+                // An answer that goes on in its chat opens it, so there is no Undo to wait out.
+                let opens_chat = command["opensChat"] == true;
+                if opens_chat {
+                    self.open_inbox_chat(&session, None, cx);
+                }
                 self.gx_store_answer_inbox_item(
                     InboxItemRef {
                         session,
@@ -177,7 +183,7 @@ impl GhostexGpuiApp {
                     },
                     text(command, "offer"),
                     command["command"].clone(),
-                    Some(text(command, "words").to_string()),
+                    (!opens_chat).then(|| text(command, "words").to_string()),
                     cx,
                 );
             }

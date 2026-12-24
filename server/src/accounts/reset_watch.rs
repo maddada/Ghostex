@@ -1,7 +1,8 @@
-//! Banked usage resets about to expire: a red row in the bell (the desktop also shows it as a system notification) when a reset of a saved account expires within 3 days and again within 24 hours, and, when the provider's auto-redeem setting is on, an automatic redeem before the reset is lost.
+//! Banked usage resets about to expire: Ghostex's question about them (reset_asks/) or, without a Ghostex AI chat to ask in, a red row in the bell (the desktop also shows it as a system notification) when a reset of a saved account expires within 3 days and again within 24 hours; what the user's answer to the question allows; and, when the provider's auto-redeem setting is on, an automatic redeem before the reset is lost.
 use super::{
     endpoint::account_id,
-    model::{DiscoveredAccount, Provider, ResetCredit, SavedAccount},
+    model::{DiscoveredAccount, Provider, ResetCredit, SavedAccount, UsageWindow},
+    reset_asks::{self, reset_key, PeerAsk},
     reset_claim, store,
 };
 use crate::{
@@ -117,30 +118,13 @@ pub(crate) fn decide(
     } else {
         None
     };
-    let fresh = account.status == "ready"
-        && account.usage_error.is_none()
-        && !account.usage.is_empty()
-        && account
-            .usage_updated_at
-            .as_deref()
-            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-            .is_some_and(|t| now - t.with_timezone(&Utc) < Span::minutes(10));
-    let limits: Vec<_> = account.usage.iter().filter(|w| w.id != "spend").collect();
-    let limited: Vec<_> = limits.iter().filter(|w| w.used_percent >= 100.).collect();
+    let fresh = is_fresh(account, now);
+    let limited = used_up(account);
     let mut redeem = None;
     let mut wait = None;
     if at_limit && fresh && remaining <= Span::hours(24) && !limited.is_empty() {
         // The moment the account could work again without the reset: the last of its full windows to reset.
-        let natural = limited
-            .iter()
-            .map(|w| {
-                w.resets_at
-                    .as_deref()
-                    .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-                    .map(|t| t.with_timezone(&Utc))
-            })
-            .collect::<Option<Vec<_>>>()
-            .and_then(|times| times.into_iter().max());
+        let natural = lifts_at(&limited);
         if natural.is_some_and(|t| t <= now + Span::minutes(30) && t < expires_at) {
             wait = Some("The limit resets on its own within 30 minutes.");
         } else {
@@ -162,6 +146,82 @@ pub(crate) fn decide(
         redeem,
         wait,
     })
+}
+
+/// The account's usage was read in the last 10 minutes, without an error.
+fn is_fresh(account: &DiscoveredAccount, now: DateTime<Utc>) -> bool {
+    account.status == "ready"
+        && account.usage_error.is_none()
+        && !account.usage.is_empty()
+        && account
+            .usage_updated_at
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .is_some_and(|t| now - t.with_timezone(&Utc) < Span::minutes(10))
+}
+
+fn used_up(account: &DiscoveredAccount) -> Vec<&UsageWindow> {
+    account
+        .usage
+        .iter()
+        .filter(|w| w.id != "spend" && w.used_percent >= 100.)
+        .collect()
+}
+
+/// When the last of these limits resets on its own; `None` when one of them does not say.
+fn lifts_at(limited: &[&UsageWindow]) -> Option<DateTime<Utc>> {
+    limited
+        .iter()
+        .map(|w| {
+            w.resets_at
+                .as_deref()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|t| t.with_timezone(&Utc))
+        })
+        .collect::<Option<Vec<_>>>()
+        .and_then(|times| times.into_iter().max())
+}
+
+/// Whether a reset the user agreed to use (reset_asks/) is used now, or why it waits.
+///
+/// CDXC:AgentProviders 2026-12-24 DECISION:
+/// User (Q2503 "limit or last minutes", recommended): "When the limit runs out, or 5 minutes before it expires. Whichever comes first." The answer is the permission, so this needs neither Auto-redeem switch and holds for the whole 3 days, not only the last 24 hours.
+/// The limit is the week's (the account's, or the model's a reset is for): a used-up 5-hour limit comes back by itself within hours, and a reset spent on it gives up what the week had left. Only when it would come back after the reset is gone does it count. A reset is never spent on a limit it does not clear.
+fn agreed_use(
+    account: &DiscoveredAccount,
+    credit: &ResetCredit,
+    expires_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<RedeemReason, &'static str> {
+    let fresh = is_fresh(account, now);
+    let limited = used_up(account);
+    let last_call = expires_at - Span::minutes(LAST_CALL_MINUTES);
+    if now >= last_call {
+        return if credit.requires_limit && fresh && limited.is_empty() {
+            Err("This reset only works at a usage limit.")
+        } else {
+            Ok(RedeemReason::LastCall)
+        };
+    }
+    if !fresh || limited.is_empty() {
+        return Err("Its limit has not run out.");
+    }
+    let clears = match credit.clears {
+        Some(_) => super::autopilot_reset::frees(credit, &limited),
+        // Codex names no limits: its reset clears them all.
+        None => account.provider == Provider::Codex,
+    };
+    if !clears {
+        return Err("This reset doesn't clear the limit that ran out.");
+    }
+    let lifts = lifts_at(&limited);
+    if lifts.is_some_and(|at| at <= now + Span::minutes(30) && at < expires_at) {
+        return Err("The limit resets on its own within 30 minutes.");
+    }
+    if limited.iter().all(|w| w.id == "fiveHour") && lifts.is_none_or(|at| at < last_call) {
+        return Err("The 5-hour limit comes back before this reset expires.");
+    }
+    Ok(RedeemReason::AtLimit)
 }
 
 /// One warning already shown, kept so a restart never shows it twice and so it can be marked read once its reset is gone.
@@ -240,6 +300,29 @@ fn simulate(account: &mut DiscoveredAccount, simulation: &Simulation, now: DateT
     }
 }
 
+/// Wakes the watcher for a look right now: the user agreed to use a reset, maybe at a limit.
+static LOOK_NOW: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+pub(super) fn look_now() {
+    LOOK_NOW.notify_one();
+}
+
+/// Whether a reset expires soon enough to be asked about, which is when the other computers'
+/// questions matter.
+fn any_expiring(state: &AppState) -> bool {
+    let soon = Utc::now() + Span::days(4);
+    state
+        .accounts
+        .refresh(&state.paths.home_dir, false)
+        .accounts
+        .iter()
+        .filter_map(|account| account.reset_credit_details.as_ref())
+        .flatten()
+        .filter_map(|credit| credit.expires_at.as_deref())
+        .filter_map(|at| DateTime::parse_from_rfc3339(at).ok())
+        .any(|at| at.with_timezone(&Utc) <= soon)
+}
+
 pub(crate) fn start(state: Arc<AppState>) {
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
@@ -248,10 +331,18 @@ pub(crate) fn start(state: Arc<AppState>) {
             tokio::select! {
                 _ = shutdown.recv() => break,
                 _ = tokio::time::sleep(delay) => {}
+                _ = LOOK_NOW.notified() => {}
             }
             delay = TICK;
+            let look_state = state.clone();
+            let peers = match tokio::task::spawn_blocking(move || any_expiring(&look_state)).await {
+                Ok(true) => reset_asks::read_peers(&state).await,
+                _ => Vec::new(),
+            };
             let pass_state = state.clone();
-            match tokio::task::spawn_blocking(move || pass(&pass_state, None, false, false)).await {
+            match tokio::task::spawn_blocking(move || pass(&pass_state, None, &peers, false, false))
+                .await
+            {
                 // A 5-minute check cannot hit a 5-minute window: the next look lands right after the soonest reset reaches its last 5 minutes, and again when a failed claim may be retried.
                 Ok(Ok(report)) => {
                     if let Some(seconds) = report["nextWakeInSeconds"].as_i64() {
@@ -308,13 +399,14 @@ pub(crate) fn endpoint(
             "notify needs simulate: real warnings come from the watcher itself.",
         ));
     }
-    pass(state, simulation.as_ref(), true, notify)
+    pass(state, simulation.as_ref(), &[], true, notify)
 }
 
 /// One look at every saved account. `dry_run` never redeems and records nothing; `notify_simulation` lets a dry run still post the simulated account's warning.
 fn pass(
     state: &AppState,
     simulation: Option<&Simulation>,
+    peers: &[PeerAsk],
     dry_run: bool,
     notify_simulation: bool,
 ) -> Result<Value, DomainStateError> {
@@ -345,6 +437,9 @@ fn pass(
     let snapshot = state.accounts.refresh(&state.paths.home_dir, false);
     let now = Utc::now();
     let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
+    // Ghostex's question about these resets comes first: a reset it asked about gets no red row.
+    let asked = reset_asks::run(state, &db, &registry, &snapshot, now, auto, peers, !dry_run)?;
+    let mut used: Vec<SavedAccount> = Vec::new();
     let mut shown = read_shown(&db);
     let shown_before = shown.len();
     shown.retain(|w| {
@@ -371,6 +466,8 @@ fn pass(
         let mut account = found.clone();
         if let Some(simulation) = simulated {
             simulate(&mut account, simulation, now);
+        } else {
+            reset_asks::without_refused(&db, saved, &mut account);
         }
         // Autopilot's "Use a limit reset when an account hits its limit" (autopilot_reset.rs). It
         // runs before the decisions below and, when it used a reset, skips them for this pass:
@@ -419,9 +516,62 @@ fn pass(
                 }
             }
         }
+        // What the user said yes to, before and apart from Auto-redeem.
+        let mut agreed_report = Vec::new();
+        if simulated.is_none() {
+            for agreed in agreed_resets(saved, &account, &asked, now) {
+                let until = agreed.expires_at - Span::minutes(LAST_CALL_MINUTES) - now;
+                if until > Span::zero() {
+                    wake_in(until + Span::seconds(2));
+                }
+                let mut result = Value::Null;
+                if let (Ok(reason), false) = (agreed.due, dry_run) {
+                    if !reset_asks::still_agreed(&db, &agreed.key) {
+                        continue;
+                    }
+                    let decision = agreed.decision(reason);
+                    match auto_redeem_now(state, saved, &decision, reason) {
+                        Claim::Ran {
+                            kind,
+                            message,
+                            show,
+                        } => {
+                            result = json!({ "outcome": kind, "message": message });
+                            if kind == "success" {
+                                used.push(saved.clone());
+                            } else if show {
+                                feed_changed |=
+                                    notify_redeem(&db, saved, &decision, reason, kind, &message)?;
+                            }
+                            if kind == "failed" {
+                                wake_in(Span::seconds(RETRY_FAILED_AFTER.as_secs() as i64));
+                            }
+                        }
+                        Claim::Wait(retry_in) => {
+                            if let Some(retry_in) = retry_in {
+                                wake_in(Span::seconds(retry_in.as_secs() as i64 + 1));
+                            }
+                        }
+                    }
+                }
+                agreed_report.push(json!({
+                    "creditId": agreed.credit_id,
+                    "expiresAt": agreed.expires_at.to_rfc3339(),
+                    "use": agreed.due.ok().map(RedeemReason::id),
+                    "wait": agreed.due.err(),
+                    "result": result,
+                }));
+                // The account's reading is from before the claim: anything else waits for the next look.
+                if result["outcome"] == "success" {
+                    break;
+                }
+            }
+        }
         let Some(decision) = decide(&account, now, auto_at_limit) else {
             continue;
         };
+        let key = reset_key(saved, &decision.credit_id, decision.expires_at);
+        let agreed = simulated.is_none() && asked.agreed.contains(&key);
         let until_last_call = decision.expires_at - Span::minutes(LAST_CALL_MINUTES) - now;
         if auto_redeem && simulated.is_none() && until_last_call > Span::zero() {
             wake_in(until_last_call + Span::seconds(2));
@@ -440,7 +590,7 @@ fn pass(
             let post = if simulated.is_some() {
                 notify_simulation
             } else {
-                !dry_run && !already(threshold, &shown)
+                !dry_run && !already(threshold, &shown) && !asked.asked.contains(&key)
             };
             if post {
                 let id = post_warning(
@@ -472,13 +622,14 @@ fn pass(
             }
         }
         let mut action = match (decision.redeem, auto_redeem) {
+            _ if agreed => "agreed",
             (Some(_), true) => "wouldRedeem",
             (Some(_), false) => "autoRedeemOff",
             (None, _) => "none",
         };
         let mut outcome = Value::Null;
         if let (Some(reason), true, false, None) =
-            (decision.redeem, auto_redeem, dry_run, simulated)
+            (decision.redeem, auto_redeem && !agreed, dry_run, simulated)
         {
             match auto_redeem_now(state, saved, &decision, reason) {
                 Claim::Ran {
@@ -492,7 +643,9 @@ fn pass(
                         "attempted"
                     };
                     outcome = json!({ "outcome": kind, "message": message });
-                    if show {
+                    if kind == "success" && asked.asked_here.contains(&key) {
+                        used.push(saved.clone());
+                    } else if show {
                         feed_changed |=
                             notify_redeem(&db, saved, &decision, reason, kind, &message)?;
                     }
@@ -523,9 +676,21 @@ fn pass(
             "wait": decision.wait,
             "autoRedeem": auto_redeem,
             "autoRedeemAtLimit": auto_at_limit,
+            "asked": asked.asked.contains(&key),
+            "agreed": agreed_report,
             "action": action,
             "result": outcome,
         }));
+    }
+    for provider in [Provider::Claude, Provider::Codex] {
+        let used: Vec<SavedAccount> = used
+            .iter()
+            .filter(|account| account.provider == provider)
+            .cloned()
+            .collect();
+        if !used.is_empty() {
+            reset_asks::post_used(state, &db, provider, &used);
+        }
     }
     if changed_shown && !dry_run {
         write_shown(&db, &shown)?;
@@ -539,6 +704,67 @@ fn pass(
         "dryRun": dry_run,
         "nextWakeInSeconds": next_wake.map(|span| span.num_seconds()),
     }))
+}
+
+/// A reset the user said yes to, and whether it is used now.
+struct AgreedReset {
+    key: String,
+    credit_id: String,
+    expires_at: DateTime<Utc>,
+    count: usize,
+    requires_limit: bool,
+    due: Result<RedeemReason, &'static str>,
+}
+
+impl AgreedReset {
+    fn decision(&self, reason: RedeemReason) -> Decision {
+        Decision {
+            credit_id: self.credit_id.clone(),
+            expires_at: self.expires_at,
+            count: self.count,
+            requires_limit: self.requires_limit,
+            warning: None,
+            redeem: Some(reason),
+            wait: None,
+        }
+    }
+}
+
+fn agreed_resets(
+    saved: &SavedAccount,
+    account: &DiscoveredAccount,
+    asked: &reset_asks::Verdicts,
+    now: DateTime<Utc>,
+) -> Vec<AgreedReset> {
+    let mut agreed: Vec<AgreedReset> = Vec::new();
+    for credit in account.reset_credit_details.as_deref().unwrap_or(&[]) {
+        let Some(expires_at) = credit
+            .expires_at
+            .as_deref()
+            .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| at.with_timezone(&Utc))
+            .filter(|at| !credit.paused && *at > now)
+        else {
+            continue;
+        };
+        let key = reset_key(saved, &credit.id, expires_at);
+        if !asked.agreed.contains(&key) {
+            continue;
+        }
+        if let Some(same) = agreed.iter_mut().find(|other| other.key == key) {
+            same.count += 1;
+            continue;
+        }
+        agreed.push(AgreedReset {
+            due: agreed_use(account, credit, expires_at, now),
+            key,
+            credit_id: credit.id.clone(),
+            expires_at,
+            count: 1,
+            requires_limit: credit.requires_limit,
+        });
+    }
+    agreed
 }
 
 fn same_time(a: &str, b: &str) -> bool {
