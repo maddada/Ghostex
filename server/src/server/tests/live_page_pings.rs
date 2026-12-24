@@ -222,3 +222,86 @@ async fn a_page_published_again_with_the_same_content_waits_once() {
     // Also after the answered copy left the published list.
     assert_eq!(statuses(), ["waiting", "waiting", "withdrawn", "answered"]);
 }
+
+/// A page about a pull request leaves Pings once it merged, says why, stays answerable, and is left
+/// alone after the user brings it back. One with a pick not sent never leaves.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_leaves_pings_when_its_pull_request_merged() {
+    const MERGE: &str = "<!doctype html><title>Fix</title>\
+        <a href=\"https://github.com/maddada/Ghostex/pull/1730\">PR #1730</a><gx-questions>\
+        <gx-question name=\"merge\" title=\"Merge this fix?\"><gx-choice value=\"yes\">Yes</gx-choice><gx-choice value=\"no\">No</gx-choice></gx-question>\
+        </gx-questions>";
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let db = open_gxserver_database(&state.paths).expect("db");
+    let server_id = state.metadata.server_id.clone();
+    let repository = DomainRepository::new(&db, server_id.as_str());
+    let session = chat_session(&repository, temp.path());
+    let project_id = session["projectId"].as_str().expect("projectId");
+    let session_id = session["sessionId"].as_str().expect("sessionId");
+    let mut ids = Vec::new();
+    for title in ["Merged fix", "Picked and not sent"] {
+        let published = call(
+            &state,
+            "/api/publishVisualPage",
+            json!({
+                "title": title, "html": MERGE,
+                "sessionRef": crate::ids::create_global_session_ref(&server_id, project_id, session_id),
+            }),
+        )
+        .await;
+        assert_eq!(published.response.status(), StatusCode::OK);
+        ids.push(
+            crate::session_chat_open_questions::read_published_page_ids(
+                &db, project_id, session_id,
+            )
+            .pop()
+            .expect("the published page"),
+        );
+    }
+    let picked = state
+        .paths
+        .root_dir
+        .join("visual-pages")
+        .join(format!("{}.json", ids[1]));
+    let mut record: Value =
+        serde_json::from_slice(&std::fs::read(&picked).expect("record")).expect("json");
+    record["draft"] = json!({ "picks": { "merge": "no" }, "fields": { "merge": "no" } });
+    std::fs::write(&picked, record.to_string()).expect("write");
+    // Past the grace a page of an idle chat waits before it is listed without being pasted.
+    tokio::time::sleep(std::time::Duration::from_millis(2_300)).await;
+    let waiting = || {
+        crate::session_chat_open_questions::refresh(&state, project_id, session_id, None);
+        let session = repository
+            .get_session(project_id, session_id)
+            .expect("session read")
+            .expect("session");
+        let mut waiting = crate::session_chat_open_questions::open_question_ids(&session);
+        waiting.sort();
+        waiting
+    };
+    let mut both = ids.clone();
+    both.sort();
+    assert_eq!(waiting(), both);
+    crate::session_chat_finished_pages::pass(&state, &|_| None);
+    assert_eq!(waiting(), both, "an open pull request keeps the page");
+    let merged = |_: &str| Some(chrono::Utc::now().timestamp_millis() + 1_000);
+    crate::session_chat_finished_pages::pass(&state, &merged);
+    assert_eq!(
+        waiting(),
+        [ids[1].clone()],
+        "a pick not sent keeps the page"
+    );
+    let mut entry = crate::session_chat_resources::read_entries(&db, project_id, session_id)
+        .into_iter()
+        .find(|entry| entry.id == ids[0])
+        .expect("the page's index entry");
+    crate::visual_pages::hydrate_page_resource_entry(&state.paths.root_dir, &mut entry);
+    assert_eq!(entry.over_because.as_deref(), Some("Merged"));
+    assert_eq!(entry.status, "waiting", "it can still be answered");
+    // Mark as unread in Recent: it waits again, for good.
+    crate::session_chat_open_questions::unset_removed(&state, project_id, session_id, &ids[0])
+        .expect("restore");
+    crate::session_chat_finished_pages::pass(&state, &merged);
+    assert_eq!(waiting(), both);
+}

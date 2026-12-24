@@ -331,6 +331,28 @@ pub(crate) fn open_question_count(session: &Value) -> usize {
     recorded_count(session, "ids", "count", &read_ping_question_ids(session))
 }
 
+/// The forms and pages this session's Inbox lists as waiting, as last recorded: not the ones put
+/// off For later, removed or opened.
+pub(crate) fn open_question_ids(session: &Value) -> Vec<String> {
+    let skipped: HashSet<String> = [
+        later_ids(session),
+        removed_ids(session),
+        opened_ids(session),
+    ]
+    .concat()
+    .into_iter()
+    .collect();
+    session
+        .pointer(&format!("/runtimeSettings/{RUNTIME_KEY}/ids"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|id| !skipped.contains(*id))
+        .map(str::to_string)
+        .collect()
+}
+
 /// How many of [`open_question_count`] were asked after the user's latest message in the chat
 /// (`OpenAsker::latest_turn`), as last recorded and filtered the same way; `None` when the record
 /// predates `latestIds` (written by an older gxserver, here or on a connected computer).

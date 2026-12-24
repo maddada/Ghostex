@@ -345,7 +345,7 @@ pub(crate) fn has_unsent_edits(gxserver_state_dir: &Path, id: &str) -> bool {
     record_has_unsent_edits(gxserver_state_dir, id, &record)
 }
 
-fn record_has_unsent_edits(gxserver_state_dir: &Path, id: &str, record: &Value) -> bool {
+pub(super) fn record_has_unsent_edits(gxserver_state_dir: &Path, id: &str, record: &Value) -> bool {
     if super::questions::answered_in(record) {
         return false;
     }

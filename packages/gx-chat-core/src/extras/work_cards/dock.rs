@@ -409,7 +409,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 "kind": "answered",
                 "askKind": if page { "page" } else { "form" },
                 "title": if asker.title.is_empty() { "Questions" } else { asker.title.as_str() },
-                "outcome": "Dismissed",
+                // One gxserver moved here because its question is over says why.
+                "outcome": crate::questions::open_questions::over_because(state, &asker.id)
+                    .unwrap_or_else(|| "Dismissed".to_string()),
                 "age": crate::transcript::message_time::age_label(now_ms, at),
                 "at": at,
                 "open": open_resource(state, asker),
