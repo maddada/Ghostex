@@ -782,7 +782,7 @@ impl NativeChatView {
 
     /// The buttons a board row shows in place of its links while its thread's card waits: the
     /// thread card's own, small; each tooltip names what it answers. `wrap` (a Needs you card,
-    /// coordinator_board.rs `board_dock_card`) lets them wrap onto more lines and cuts a label
+    /// coordinator_board/card.rs `board_dock_card`) lets them wrap onto more lines and cuts a label
     /// longer than the card ("Yes, and don't ask again for rm commands") at its end; the tooltip
     /// keeps it whole.
     ///

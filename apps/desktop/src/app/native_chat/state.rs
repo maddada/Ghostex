@@ -555,7 +555,7 @@ pub(crate) struct NativeChatView {
     pub(super) resource_modal_sent: Option<(String, bool)>,
     /// The Session details panel: wanted, docked or floating (session_details/).
     pub(crate) session_details: super::session_details::SessionDetailsView,
-    /// A coordinator's board: open, docked or floating (coordinator_board.rs).
+    /// A coordinator's board: open, docked or floating (coordinator_board/).
     pub(crate) board: super::coordinator_board::CoordinatorBoardView,
     pub(super) files_links_closing: bool,
     pub(super) files_links_jump_revision: u64,
