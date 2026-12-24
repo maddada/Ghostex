@@ -113,6 +113,13 @@ pub struct ParsedArgs {
     pub rest: Vec<String>,
 }
 
+/// `-h` or `--help` anywhere before a `--`.
+pub(crate) fn asks_for_help(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| matches!(arg.as_str(), "-h" | "--help"))
+}
+
 pub fn parse_args(args: &[String]) -> ParsedArgs {
     let mut flags = Flags::default();
     let mut rest: Vec<String> = Vec::new();

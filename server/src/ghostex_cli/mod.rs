@@ -349,6 +349,32 @@ pub(crate) fn only_prints_help(command: &str) -> bool {
         || is_known_command(command) && !HELP_GATE_EXCLUDED.contains(&command)
 }
 
+/// The command whose help `-h`/`--help` further along asks for, when that command reads the flag
+/// only right after its name (`server restart --help`).
+///
+/// CDXC:Cli 2026-12-24 DECISION: User: "with --help or -h, nothing may act". `ghostex server restart --help` restarted the live server and `ghostex app-update restart --help` the app, because a group left out of the help gate looked for the flag only in its first word. A group added to `HELP_GATE_EXCLUDED` either looks for it in all its words itself or is listed here.
+fn help_further_along(command: &str, args: &[String]) -> Option<Vec<String>> {
+    let (verb, rest) = args.split_first()?;
+    if verb.starts_with('-') && command != "notify" {
+        return None;
+    }
+    if !args::asks_for_help(rest) {
+        return None;
+    }
+    let own = match command {
+        "agent-guide" | "app-update" | "board" | "box" | "notify" | "shown-command" | "tailcat" => {
+            None
+        }
+        // gxserver prints these two's own help.
+        "server" if !matches!(verb.as_str(), "agent-skills" | "computer-code") => None,
+        "extensions" if matches!(verb.as_str(), "panel" | "message") => Some(verb.clone()),
+        "extensions" if !matches!(verb.as_str(), "builtin" | "built-in") => None,
+        "visual" if verb == "export" => None,
+        _ => return None,
+    };
+    Some(own.into_iter().chain(["--help".to_string()]).collect())
+}
+
 fn dispatch(argv: &[String]) -> CliResult<i32> {
     if argv.is_empty() {
         launchers::ghostex_desktop_command()?;
@@ -421,6 +447,10 @@ fn dispatch(argv: &[String]) -> CliResult<i32> {
     {
         println!("{}", usage::command_usage(command_name));
         return Ok(0);
+    }
+    if let Some(help) = help_further_along(command_name, &args) {
+        run_command(command_name, &help)?;
+        return Ok(exit_code());
     }
     run_command(command_name, &args)
         .map_err(|error| computers::point_to_session_on_another_computer(&args, error))?;
@@ -1426,7 +1456,37 @@ fn server_command(args: &[String]) -> CliResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_known_command;
+    use super::{help_further_along, is_known_command};
+
+    fn help(line: &str) -> Option<String> {
+        let words: Vec<String> = line.split(' ').map(str::to_string).collect();
+        help_further_along(&words[0], &words[1..]).map(|args| args.join(" "))
+    }
+
+    #[test]
+    fn help_after_a_subcommand_never_reaches_the_subcommand() {
+        for line in [
+            "server restart --help",
+            "server stop-all --json -h",
+            "app-update restart --help",
+            "tailcat disable --help",
+            "extensions uninstall an.extension -h",
+            "board start-work B-1 --help",
+            "box boot -h",
+            "notify --title Done --help",
+        ] {
+            assert_eq!(help(line).as_deref(), Some("--help"), "{line}");
+        }
+        assert_eq!(
+            help("extensions panel set x --help").as_deref(),
+            Some("panel --help")
+        );
+        // These read the flag themselves, and words after `--` are not flags.
+        assert_eq!(help("server agent-skills install --help"), None);
+        assert_eq!(help("extensions builtin on --help"), None);
+        assert_eq!(help("server restart --json"), None);
+        assert_eq!(help("notify Done -- --help"), None);
+    }
 
     #[test]
     fn the_numeric_alias_is_removed() {

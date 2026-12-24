@@ -84,6 +84,16 @@ pub async fn run(args: Vec<String>) -> Result<()> {
         return result;
     }
     let command = args.first().map(String::as_str);
+    // Before anything acts, storage included (CDXC:Cli 2026-12-24 in ghostex_cli/mod.rs).
+    if crate::ghostex_cli::args::asks_for_help(&args) {
+        match command {
+            Some("agent-skills") => print_agent_skills_help(),
+            Some("computer-code") => crate::ghostex_cli::run_computer_code(&args[1..])
+                .map_err(|error| anyhow!("{error}"))?,
+            _ => print_help(GXSERVER_VERSION),
+        }
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     if command == Some("--recover-after-login") {
         return crate::server::macos_login_recovery::recover().await;
@@ -206,7 +216,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
         Some("--version") | Some("version") => {
             println!("{version}");
         }
-        Some("--help") | Some("help") => {
+        Some("help") => {
             print_help(&version);
         }
         Some(other) => return Err(anyhow!("Unknown gxserver command: {other}")),
