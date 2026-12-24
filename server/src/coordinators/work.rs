@@ -849,8 +849,9 @@ pub fn list_all_work_items(db: &Connection) -> HashMap<SessionKey, Arc<Vec<WorkI
     items
 }
 
-/// How many open, unsnoozed asks a coordinator's active work items currently hold.
-/// Snoozed asks are excluded until `snoozed_until` has passed.
+/// How many open, unsnoozed asks a coordinator's work items currently hold, those of finished items
+/// too: a question outlives its item (`withdraw_open_asks`). Snoozed asks are excluded until
+/// `snoozed_until` has passed.
 pub fn open_unsnoozed_ask_count(db: &Connection, key: &SessionKey) -> usize {
     if super::v2_rollout::is_v1_silenced(db, key) {
         return 0;
@@ -859,7 +860,7 @@ pub fn open_unsnoozed_ask_count(db: &Connection, key: &SessionKey) -> usize {
     let Ok(mut statement) = db.prepare_cached(
         "SELECT asksJson FROM coordinator_work_items \
          WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
-         AND finishedAt IS NULL AND droppedAt IS NULL",
+         AND droppedAt IS NULL AND asksJson != '[]'",
     ) else {
         return 0;
     };
@@ -885,7 +886,7 @@ pub fn open_unsnoozed_ask_counts(db: &Connection) -> HashMap<SessionKey, usize> 
     let Ok(mut statement) = db.prepare_cached(
         "SELECT coordinatorProjectId, coordinatorSessionId, asksJson \
          FROM coordinator_work_items \
-         WHERE finishedAt IS NULL AND droppedAt IS NULL",
+         WHERE droppedAt IS NULL AND asksJson != '[]'",
     ) else {
         return counts;
     };
@@ -898,15 +899,12 @@ pub fn open_unsnoozed_ask_counts(db: &Connection) -> HashMap<SessionKey, usize> 
         return counts;
     };
     for (key, asks_json) in rows.flatten() {
-        if super::v2_rollout::is_v1_silenced(db, &key) {
-            continue;
-        }
         let open = serde_json::from_str::<Vec<WorkAsk>>(&asks_json)
             .unwrap_or_default()
             .into_iter()
             .filter(|ask| ask.is_open() && !ask.is_snoozed(now))
             .count();
-        if open > 0 {
+        if open > 0 && !super::v2_rollout::is_v1_silenced(db, &key) {
             *counts.entry(key).or_default() += open;
         }
     }

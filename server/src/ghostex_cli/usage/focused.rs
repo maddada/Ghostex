@@ -1068,8 +1068,8 @@ did it.
 pub fn needs_you_usage() -> String {
     r#"Usage:
   ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--window <id|app>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
-  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--details <markdown>] [--availability <text>] [--checkpoint] [--session <alias|id|title>]
-  ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--details <markdown>] [--session <alias|id|title>]
+  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--details <markdown>] [--availability <text>] [--review "<what to check>"] [--checkpoint] [--session <alias|id|title>]
+  ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--details <markdown>] [--review "<what to check>"] [--session <alias|id|title>]
   ghostex needs-you list [--all] [--session <alias|id|title>]
   ghostex needs-you done Q<n> [--session <alias|id|title>]
   ghostex needs-you drop Q<n>|S<n> [--session <alias|id|title>]
@@ -1117,6 +1117,11 @@ answer in the chat otherwise, however long; a coordinator uses it for a short st
 pictures and a Live page (`ghostex visual guide`) for a long report, a mockup, pictures or anything
 that asks. It takes its own id (S3); the user's Seen reaches you with your next message. Inside a coordinator's thread it
 goes to the coordinator's Inbox, named by the thread.
+--review "<what to check>": the user should look at this one, not only read it. It waits under Review
+in the Inbox, above Finished, with your words on its card; say in one or two sentences what to look
+at and where. A Live page that asks nothing, a report with pictures and work whose pull request
+is not merged go there by themselves, so leave the flag out for those. The user's Approve arrives as
+a message and means go ahead: merge what was waiting. Leave it out for plain news.
 list: the open to-dos and unseen statuses (--all adds the to-dos settled lately and how).
 done: you saw it happen yourself (the port answers now), so it leaves the user's list.
 drop: it is no longer needed (a to-do Q<n>, or a status S<n> you sent by mistake).

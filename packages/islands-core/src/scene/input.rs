@@ -3,7 +3,7 @@
 //! Two fingers sideways slide the strip, which always comes to rest on a stop. While a chat has the
 //! focus, up and down belongs to the island under the pointer (its chat scrolls), except over the
 //! ground, an island's bar, a gap or a slice at the edge, where it changes lanes. With nothing
-//! focused, or with Command and Option held, it changes lanes from anywhere. A web page that can
+//! focused, or with the keys for it held, it changes lanes from anywhere. A web page that can
 //! scroll sideways under the pointer gets a swipe before the strip does, which has it from the
 //! page's edge. A gesture keeps the direction it started with, and whoever it began with.
 //!
@@ -32,8 +32,8 @@ pub struct Scroll {
     pub dy: f32,
     pub phase: Phase,
     pub shift: bool,
-    /// Command and Option are both held.
-    pub lanes_key: bool,
+    /// The keys for it are held, so it is the lanes' wherever the pointer is.
+    pub always: bool,
     pub sideways: Sideways,
 }
 
@@ -405,7 +405,7 @@ impl Scene {
                 raw: from,
             };
         }
-        if s.lanes_key || !self.scrolls_vertically(s.pos) {
+        if s.always || !self.scrolls_vertically(s.pos) {
             let from = self.lane_pos.value;
             return Track::Lanes { from, raw: from };
         }
@@ -486,57 +486,44 @@ impl Scene {
         }
     }
 
+    /// Rests where the next island is in view, as the keys and a click on it do.
+    ///
+    /// CDXC:Islands 2026-12-24 DECISION:
+    /// The user, going through three islands that each nearly fill the window: "i need 1 unneeded swipe here in these steps when i go from most right to most left". One of the swipes only moved the island that had the focus from one side of the view to the other. So every swipe brings another island into focus: the next one that is not whole in view yet, or, with nothing left to slide to, the next one that is. A hard throw goes no further than that, and fingers that go further themselves do.
     fn land_strip(&mut self, id: LaneId, from: f32, raw: f32, speed: f32) {
-        let Some(layout) = self.layout_of(id).cloned() else {
+        let Some(layout) = self.layout_of(id) else {
             return;
         };
-        if layout.stops.is_empty() {
+        let (Some(lane), Some(strip)) = (self.lanes.get(id), self.strips.get(&id)) else {
             return;
-        }
+        };
         let moved = raw - from;
-        let dir = if moved + speed * COAST > 0.0 { 1 } else { -1 };
-        let meant = moved.abs() > 70.0 || (speed.abs() > 350.0 && speed.signum() == dir as f32);
-        let start = layout.nearest_stop(from);
-        let mut to = layout.nearest_stop(raw + speed * COAST);
-        if to == start && meant {
-            let next = start as i32 + dir;
-            if next >= 0 && (next as usize) < layout.stops.len() {
-                to = next as usize;
-            }
+        let on = moved + speed * COAST > 0.0;
+        let meant = moved.abs() > 70.0 || (speed.abs() > 350.0 && (speed > 0.0) == on);
+        let (rest, focus) = (strip.cam.target, lane.focus.col);
+        let mut ahead: Vec<(usize, f32)> = layout
+            .columns
+            .iter()
+            .filter(|c| if on { c.0 > focus } else { c.0 < focus })
+            .map(|c| (c.0, layout.cam_for(c.0, rest)))
+            .collect();
+        if !on {
+            ahead.reverse();
         }
-        // A hard throw goes one stop further than the fingers did, not to the far end.
-        let here = layout.nearest_stop(raw);
-        to = to
-            .clamp(here.saturating_sub(1), here + 1)
-            .min(layout.stops.len() - 1);
-        let cam = layout.stops[to];
+        let slides = ahead.iter().position(|c| (c.1 - rest).abs() > 1.0);
+        let off = |i: &usize| (ahead[*i].1 - raw).abs();
+        let under = (0..ahead.len()).min_by(|a, b| off(a).total_cmp(&off(b)));
+        let to = under.map(|under| ahead[under.max(slides.unwrap_or(0))].0);
+        // With the focus nowhere it does not walk, only the strip slides.
+        let to = to.filter(|_| meant && (slides.is_some() || !self.unfocused));
         if let Some(strip) = self.strips.get_mut(&id) {
             strip.cam.velocity = speed.clamp(-6000.0, 6000.0);
-            strip.cam.to(cam);
         }
-        if to == start {
-            // Nowhere to slide: the swipe walks the focus instead.
-            if meant && !self.unfocused {
-                self.focus_h(dir);
-            }
-            self.relayout(true);
-            return;
-        }
-        if let Some(lane) = self.lanes.get_mut(id)
-            && !layout.whole(lane.focus.col, cam, self.view.w)
+        if let Some(to) = to
+            && let Some(lane) = self.lanes.get_mut(id)
         {
-            let mut shown = layout
-                .columns
-                .iter()
-                .filter(|c| layout.whole(c.0, cam, self.view.w));
-            let pick = if dir > 0 {
-                shown.next_back()
-            } else {
-                shown.next()
-            };
-            if let Some(c) = pick {
-                lane.focus = Focus { col: c.0, tile: 0 };
-            }
+            lane.focus.col = to;
+            lane.clamp_focus();
         }
         self.relayout(true);
     }
@@ -552,28 +539,33 @@ impl Scene {
             return Route::Content;
         }
         let sideways = dx.abs() > dy.abs();
-        if !sideways && !self.in_overview() && !s.lanes_key && self.scrolls_vertically(s.pos) {
+        if !sideways && !self.in_overview() && !s.always && self.scrolls_vertically(s.pos) {
             return Route::Content;
         }
         if self.now - self.swipe.wheel_at < NOTCH {
             return Route::Taken;
         }
         self.swipe.wheel_at = self.now;
+        self.step(sideways, if sideways { dx } else { dy } < 0.0);
+        Route::Taken
+    }
+
+    /// One island along the lane, or one lane on: what a notch of a mouse wheel is worth.
+    pub fn step(&mut self, sideways: bool, on: bool) {
         if sideways {
-            self.act(if dx < 0.0 {
+            self.act(if on {
                 Action::FocusRight
             } else {
                 Action::FocusLeft
             });
-        } else {
-            let dir = if dy < 0.0 { 1 } else { -1 };
-            if self.in_overview() {
-                self.step_row(dir);
-            } else {
-                self.swipe_to_lane(self.lanes.at() as i32 + dir);
-            }
+            return;
         }
-        Route::Taken
+        let dir = if on { 1 } else { -1 };
+        if self.in_overview() {
+            self.step_row(dir);
+        } else {
+            self.swipe_to_lane(self.lanes.at() as i32 + dir);
+        }
     }
 
     /// A pinch: fingers together zooms out to every lane, apart goes into the island or the lane

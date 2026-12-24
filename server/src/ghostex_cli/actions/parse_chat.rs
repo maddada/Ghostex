@@ -260,10 +260,18 @@ fn parse_session_chat_draft_agent(rest: &[String], flags: &Flags) -> CliResult<V
         .filter(|value| !value.trim().is_empty())
     else {
         return Err(CliError::Other(
-            "switch-draft-agent requires --agent-id <id> from read-session-chat.".to_string(),
+            "Switching a chat's agent needs --agent-id <id> from read-session-chat.".to_string(),
         ));
     };
     map.insert("agentId".to_string(), Value::String(agent_id));
+    for (flag, key) in [("model", "agentModel"), ("effort", "agentEffort")] {
+        if let Some(value) = flags.text(flag).filter(|value| !value.trim().is_empty()) {
+            map.insert(key.to_string(), Value::String(value));
+        }
+    }
+    if flags.truthy("stopWorking") {
+        map.insert("stopWorking".to_string(), Value::Bool(true));
+    }
     Ok(Value::Object(map))
 }
 

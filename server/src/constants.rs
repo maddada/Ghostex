@@ -103,7 +103,7 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     it into the terminal on top of the skill line, so a client handing an
     orchestrator off to another computer checks this before it stages a draft
     there, and sends the handoff with the orchestrator's first message instead.
-    SEE-ALSO: apps/desktop/src/app/gx_store/git/export_transcript.rs (`git_start_handoff_session`).
+    Only clients from before 2026-12-23 (joined_chat/) still hand one off from a dialog.
     */
     "coordinatorHandoffDraft",
     /*
@@ -130,6 +130,9 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     // `/api/remoteScreenSwitch`: Remote screen turned on or off from another of your computers
     // (CDXC:RemoteScreen 2026-12-14 in remote_screen/switch.rs); older daemons have no such route.
     "remoteScreenSwitch",
+    // `/api/macPermissions`: what macOS lets Ghostex do on this Mac, for Settings > macOS Permissions
+    // on another computer and the phone (server/src/mac_permissions.rs); older daemons have no such route.
+    ghostex_gx_protocol::mac_permissions::MAC_PERMISSIONS_CAPABILITY,
     // A POST with `x-ghostex-request-once` runs once and every repeat of its key gets that answer,
     // so the CLI may retry a write while gxserver is busy (CDXC:Cli 2026-12-08 in
     // server/server/request_once.rs). Must equal `request_once::REQUEST_ONCE_CAPABILITY`.

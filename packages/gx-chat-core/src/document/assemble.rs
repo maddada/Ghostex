@@ -78,15 +78,16 @@ pub fn assemble_with(
     let turns_slice = turns.as_deref().map_or(&[][..], Vec::as_slice);
     let (work_cards, open_asks) =
         crate::extras::work_cards::project_kept(state, context, &mut cache.work, turns_slice);
+    document.work_cards = ghostex_gx_protocol::Tri::Value(work_cards);
+    let work_dock =
+        crate::extras::work_cards::dock_kept(state, context, &mut cache.dock, turns_slice);
     document.open_questions = crate::questions::open_questions::project_with(
         state,
         context,
         &mut cache.question_list,
         &open_asks,
+        crate::questions::open_questions::inbox_asks(&work_dock),
     );
-    document.work_cards = ghostex_gx_protocol::Tri::Value(work_cards);
-    let work_dock =
-        crate::extras::work_cards::dock_kept(state, context, &mut cache.dock, turns_slice);
     document.work_dock = ghostex_gx_protocol::Tri::Value(work_dock.clone());
     document.work_asks_settled =
         ghostex_gx_protocol::Tri::Value(crate::extras::work_cards::settled_asks(state, context));

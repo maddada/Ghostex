@@ -5,6 +5,8 @@
 //! to-do's floating card (dock_ask_modal.rs) with Seen in place of Done; under the pointer a row's
 //! time gives way to its Seen check; "N more" shows the rest in place; Mark all read (under the
 //! header's ⋯) clears them all with the Inbox's Undo toast. No right-click menu. The GPUI web build compiles this file too.
+//! Review (gx-chat-core `extras::inbox_review`) is the first of these sections: its rows say why
+//! they are there in a pill and carry one button, Open and then Approve (`dock_review_row`).
 //!
 //! CDXC:Coordinators 2026-12-06 SEE-ALSO: the user's decision lives in
 //! packages/gx-chat-core/src/extras/inbox_statuses.rs; the phone draws the same section
@@ -43,12 +45,29 @@ struct StatusesKind {
     element: &'static str,
     more: &'static str,
     mark: &'static str,
-    /// The count's colour: Finished's green (`status_look`), else the header's gray.
-    green_count: bool,
+    /// The count's and its rows' marks' colour.
+    ink: StatusesInk,
+}
+
+/// Review's blue, Finished's green, else gray.
+#[derive(Clone, Copy, PartialEq)]
+enum StatusesInk {
+    Review,
+    Finished,
+    Quiet,
 }
 
 fn statuses_kind(id: &str) -> StatusesKind {
     match id {
+        "review" => StatusesKind {
+            id: Some("review"),
+            motion: "work-dock:statuses:review",
+            section: "statuses:review",
+            element: "work-dock-statuses-review",
+            more: "work-dock-statuses-review-more",
+            mark: "work-dock-statuses-review-approve-all",
+            ink: StatusesInk::Review,
+        },
         "suggestions" => StatusesKind {
             id: Some("suggestions"),
             motion: "work-dock:statuses:suggestions",
@@ -56,7 +75,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             element: "work-dock-statuses-suggestions",
             more: "work-dock-statuses-suggestions-more",
             mark: "work-dock-statuses-suggestions-mark-read",
-            green_count: false,
+            ink: StatusesInk::Quiet,
         },
         "finished" => StatusesKind {
             id: Some("finished"),
@@ -65,7 +84,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             element: "work-dock-statuses-finished",
             more: "work-dock-statuses-finished-more",
             mark: "work-dock-statuses-finished-mark-read",
-            green_count: true,
+            ink: StatusesInk::Finished,
         },
         _ => StatusesKind {
             id: None,
@@ -74,7 +93,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             element: "work-dock-statuses",
             more: "work-dock-statuses-more",
             mark: "work-dock-statuses-mark-read",
-            green_count: false,
+            ink: StatusesInk::Quiet,
         },
     }
 }
@@ -91,6 +110,9 @@ pub(super) fn status_row_mark(
     in_finished: bool,
     p: &ChatAppearance,
 ) -> (&'static str, gpui::Hsla) {
+    if row["review"].is_object() {
+        return (review_icon(&row["review"]), review_ink(p));
+    }
     let icon = if row["note"] == true {
         if text(row, "noteKind") == "suggestion" {
             SUGGESTION_ICON
@@ -107,6 +129,27 @@ pub(super) fn status_row_mark(
         p.card_muted
     };
     (icon, color)
+}
+
+/// Review's blue, on its count, its rows' marks and the closed bar's eye. The phone's is the same
+/// pair (InboxStatuses.tsx `reviewColor`).
+pub(super) fn review_ink(p: &ChatAppearance) -> gpui::Hsla {
+    review_blue(p.light).into()
+}
+
+/// The same blue for the all-projects Inbox (native_inbox/rows.rs), which has no chat colours.
+pub(crate) fn review_blue(light: bool) -> gpui::Rgba {
+    gpui::rgb(if light { 0x2563eb } else { 0x60a5fa })
+}
+
+/// Why a row waits in Review, as its mark; `review` is gx-chat-core's `inbox_review::mark`.
+pub(crate) fn review_icon(review: &Value) -> &'static str {
+    match review["icon"].as_str() {
+        Some("git-pull-request") => "titlebar/git-pull-request.svg",
+        Some("photo") => "titlebar/photo.svg",
+        Some("file-text") => "titlebar/file-text.svg",
+        _ => "titlebar/eye.svg",
+    }
 }
 
 /// Whether a status row sits under Finished (gx-chat-core `inbox_statuses::kind_of`).
@@ -232,10 +275,12 @@ impl NativeChatView {
                     .child(dock_group_label(&text(value, "label"), p))
                     .child(crate::app::element::count_badge(
                         value["count"].as_u64().unwrap_or(0).to_string(),
-                        if kind.green_count {
-                            super::work_cards::status_look("finished", p).1
-                        } else {
-                            p.foreground
+                        match kind.ink {
+                            StatusesInk::Review => review_ink(p),
+                            StatusesInk::Finished => {
+                                super::work_cards::status_look("finished", p).1
+                            }
+                            StatusesInk::Quiet => p.foreground,
                         },
                         s,
                     )),
@@ -246,10 +291,15 @@ impl NativeChatView {
             .child(super::work_cards::dock_header_end(
                 if mark_all.is_object() {
                     let button = super::inbox_pings::dock_header_mark_read_button(
-                        kind.mark, mark_all, p, cx,
+                        kind.mark,
+                        &text(&value["markAllRead"], "label"),
+                        mark_all,
+                        p,
+                        cx,
                     );
                     // CDXC:Coordinators 2026-12-14 DECISION: User: Finished's Mark all as read shows only while the pointer is over the Finished header; the chevron stays. The phone, with no hover, keeps it shown.
-                    if kind.id == Some("finished") {
+                    // CDXC:Coordinators 2026-12-24 DECISION: User, of the button that approves all of Review: "It's just two checks". Review's Approve all is the same button in the same place, and also waits for the pointer.
+                    if kind.ink != StatusesInk::Quiet {
                         vec![div()
                             .opacity(0.0)
                             .group_hover(kind.element, |style| style.opacity(1.0))
@@ -288,7 +338,11 @@ impl NativeChatView {
                 .take(shown)
                 .enumerate()
             {
-                body = body.child(self.dock_status_row(row, index, kind.green_count, p, cx));
+                body = body.child(if row["review"].is_object() {
+                    self.dock_review_row(row, index, p, cx)
+                } else {
+                    self.dock_status_row(row, index, kind.ink == StatusesInk::Finished, p, cx)
+                });
             }
             if value["more"].is_object() {
                 let more = value["more"]["command"].clone();
@@ -533,6 +587,209 @@ impl NativeChatView {
             } else {
                 this.open_work_target(open.clone(), window, cx);
             }
+        }))
+        .into_any_element()
+    }
+
+    /// Opens a Review row the way its button or a press on it does, and tells the core it was
+    /// opened: it stays in Review, dimmed, until its button (Approve by then) is pressed.
+    fn open_review_row(
+        &mut self,
+        row: &Value,
+        command: Value,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if command.is_object() {
+            self.open_work_target(command, window, cx);
+        } else {
+            self.open_dock_ask_modal(&text(row, "key"), window, cx);
+        }
+        if row["review"]["onOpen"].is_object() {
+            self.invoke(row["review"]["onOpen"].clone(), cx);
+        }
+    }
+
+    /// One item to review: its blue mark, its title, why it is here, its one button (Open, then
+    /// Approve once opened) and when it came. A press on the row opens it, a right-click has
+    /// Approve and Nothing to check.
+    fn dock_review_row(
+        &self,
+        row: &Value,
+        index: usize,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const PILL_PAD: f32 = 8.0;
+        const BUTTON_PAD: f32 = 26.0;
+        const LEAST_TITLE: f32 = 120.0;
+        let s = p.scale;
+        let key = text(row, "key");
+        let review = &row["review"];
+        let title = text(row, "title");
+        let pill = text(review, "pill");
+        let button = text(&review["button"], "label");
+        let sent = text(row, "age");
+        let sent_title = text(row, "sentTitle");
+        let opened = review["opened"] == true;
+        let medium = gpui::FontWeight::NORMAL;
+        let tail_room = dock_text_width(&pill, 12.0, p, cx)
+            + 2.0 * PILL_PAD
+            + dock_text_width(&button, 14.0, p, cx)
+            + BUTTON_PAD
+            + dock_text_width(&sent, 14.0, p, cx).max(dock_trail_button())
+            + 3.0 * DOCK_GAP;
+        let whole = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP;
+        // A narrow chat keeps the title readable on a line of its own, over the rest.
+        let stacked = whole - tail_room < LEAST_TITLE;
+        let title_room = if stacked { whole } else { whole - tail_room };
+        let title_cut = dock_text_cut(&title, 14.0, medium, title_room, p, cx);
+        let label = div()
+            .id(gpui::SharedString::from(format!("dock-review-title:{key}")))
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_color(if opened { p.muted } else { p.foreground })
+            .child(title.clone())
+            .when(title_cut, |line| {
+                let title = title.clone();
+                line.tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
+                })
+            });
+        let (icon, color) = status_row_mark(row, false, p);
+        let mark = svg()
+            .path(icon)
+            .flex_shrink_0()
+            .size(px(13.0 * s))
+            .text_color(color)
+            .when(opened, |mark| mark.opacity(0.55));
+        let why = div()
+            .flex_shrink_0()
+            .px(px(PILL_PAD * s))
+            .rounded_full()
+            .bg(p.foreground.opacity(0.07))
+            .text_size(px(12.0 * s))
+            .line_height(px(19.0 * s))
+            .text_color(p.card_muted)
+            .child(pill);
+        let act = {
+            let row = row.clone();
+            self.tone_button(
+                gpui::SharedString::from(format!("dock-review-button:{key}")),
+                &button,
+                None,
+                super::tone_card::ToneButton::Secondary,
+                None,
+                false,
+                p,
+            )
+            .aria_label(format!("{button}: {title}"))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                let review = &row["review"];
+                let command = review["button"]["command"].clone();
+                if review["opens"] == true {
+                    this.open_review_row(&row, command, window, cx);
+                } else {
+                    this.invoke(command, cx);
+                }
+            }))
+        };
+        let stamp = div()
+            .id(gpui::SharedString::from(format!("dock-review-sent:{key}")))
+            .flex_shrink_0()
+            .min_w(px(dock_trail_button() * s))
+            .text_right()
+            .text_color(p.muted)
+            .font_features(gpui::FontFeatures(vec![("tnum".into(), 1)].into()))
+            .child(sent)
+            .when(!sent_title.is_empty(), |stamp| {
+                stamp.tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(sent_title.clone()).build(window, cx)
+                })
+            });
+        let menu: Vec<Value> = review["menu"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(at, entry)| {
+                let mut entry = entry.clone();
+                entry["iconPath"] = serde_json::json!(if at == 0 {
+                    "titlebar/check.svg"
+                } else {
+                    "titlebar/eye-off.svg"
+                });
+                entry
+            })
+            .collect();
+        let line = div()
+            .id(gpui::SharedString::from(format!(
+                "dock-review:{key}:{index}"
+            )))
+            .role(gpui::Role::Button)
+            .aria_label(title)
+            .w_full()
+            .min_w_0()
+            .flex()
+            .px(px(DOCK_ROW_PAD_X * s))
+            .py(px(3.0 * s))
+            .rounded(px(8.0 * s))
+            .chat_cursor_pointer()
+            .hover(|style| style.bg(p.foreground.opacity(0.04)))
+            .when(!menu.is_empty(), |el| {
+                el.on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.show_dock_row_menu(menu.clone(), event.position, window, cx);
+                    }),
+                )
+            });
+        let gap = px(DOCK_GAP * s);
+        let line = if stacked {
+            line.flex_col()
+                .gap(px(3.0 * s))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(gap)
+                        .child(mark)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .pl(px((13.0 + DOCK_GAP) * s))
+                        .flex()
+                        .items_center()
+                        .gap(gap)
+                        .child(why)
+                        .child(div().flex_1())
+                        .child(act)
+                        .child(stamp),
+                )
+        } else {
+            line.items_center()
+                .gap(gap)
+                .child(mark)
+                .child(label)
+                .child(why)
+                .child(act)
+                .child(stamp)
+        };
+        let row = row.clone();
+        line.on_click(cx.listener(move |this, _, window, cx| {
+            // A page opens as a page; the rest shows its card, which says what to check.
+            let command = if row["note"] == true {
+                Value::Null
+            } else {
+                row["open"].clone()
+            };
+            this.open_review_row(&row, command, window, cx);
         }))
         .into_any_element()
     }

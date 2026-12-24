@@ -258,6 +258,40 @@ pub(crate) fn closed_lid_mode(paths: &GxserverPaths) -> super::diagnose::ClosedL
     }
 }
 
+/// Reads the environment the helper sees: gxserver's own display, else the desktop session's.
+#[cfg(target_os = "linux")]
+fn desktop_var() -> impl Fn(&str) -> String {
+    let overrides = crate::platform::linux_desktop_env::desktop_display_overrides();
+    move |key| {
+        overrides
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.clone())
+            .or_else(|| std::env::var(key).ok())
+            .unwrap_or_default()
+    }
+}
+
+/// The desktop being shared, for a problem's report: `sway (Wayland)`.
+#[cfg(target_os = "linux")]
+pub(crate) fn desktop_label() -> String {
+    let var = desktop_var();
+    let desktop = var("XDG_CURRENT_DESKTOP");
+    let desktop = if desktop.is_empty() {
+        "unknown"
+    } else {
+        &desktop
+    };
+    let session = if !var("WAYLAND_DISPLAY").is_empty() {
+        "Wayland"
+    } else if !var("DISPLAY").is_empty() {
+        "X11"
+    } else {
+        "no display found"
+    };
+    format!("{desktop} ({session})")
+}
+
 pub(crate) fn platform_label() -> &'static str {
     #[cfg(target_os = "macos")]
     {
@@ -269,16 +303,7 @@ pub(crate) fn platform_label() -> &'static str {
     }
     #[cfg(target_os = "linux")]
     {
-        // What the helper sees: gxserver's own display, else the desktop session's.
-        let overrides = crate::platform::linux_desktop_env::desktop_display_overrides();
-        let var = |key: &str| {
-            overrides
-                .iter()
-                .find(|(name, _)| name == key)
-                .map(|(_, value)| value.clone())
-                .or_else(|| std::env::var(key).ok())
-                .unwrap_or_default()
-        };
+        let var = desktop_var();
         if !var("WAYLAND_DISPLAY").is_empty() {
             let desktop = var("XDG_CURRENT_DESKTOP").to_ascii_lowercase();
             if desktop.contains("hyprland") || desktop.contains("sway") {

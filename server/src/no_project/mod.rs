@@ -10,7 +10,7 @@
 
 mod home_threads;
 mod move_chat;
-mod moved_refs;
+pub(crate) mod moved_refs;
 mod project;
 mod upgrade;
 
@@ -35,6 +35,7 @@ pub(crate) fn start_no_project_pass(state: Arc<AppState>) {
             };
             // Old refs of sessions moved earlier keep resolving (moved_refs.rs).
             moved_refs::load(&db);
+            crate::joined_chat::load(&db, &state.metadata.server_id);
             let repository = crate::domain::DomainRepository::new(&db, &state.metadata.server_id);
             match ensure_no_project_project(&state, &db, &repository) {
                 Ok(project) => {
