@@ -7737,7 +7737,6 @@
  "The other computer's code",
  "The page the Grok Bot view opens on, for every Grok Bot login: grok.com, or a page of your own such as one of your Grok bots. Left empty, or not a web address, it opens grok.com.",
  "The page the Grok Bot view opens on, for every Grok Bot login: grok.com, or a page of your own such as one of your Grok bots. Left empty, or not a web address, it opens grok.com. Shown while the Grok Bot extension is on.",
- "The page was not dismissed",
  "The page was not snoozed",
  "The page's file changed. Reload it",
  "The page's star was not changed",
