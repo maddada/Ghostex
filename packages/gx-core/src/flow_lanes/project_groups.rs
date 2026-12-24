@@ -91,6 +91,11 @@ impl FlowGroups {
         self.names.contains_key(lane)
     }
 
+    /// Every project that is in a Group.
+    pub(super) fn projects(&self) -> impl Iterator<Item = &str> {
+        self.lanes.keys().map(String::as_str)
+    }
+
     /// The projects of the Group a lane is.
     pub(super) fn projects_of<'a>(&'a self, lane: &'a str) -> impl Iterator<Item = &'a str> {
         let mut lanes = self.lanes.iter();
