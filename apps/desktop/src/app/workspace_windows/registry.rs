@@ -618,6 +618,8 @@ impl GhostexGpuiApp {
         crate::app::browser_site_requests::register_browser_site_request_handler(cx);
         crate::app::voice_agent::typing::watch_typing(cx);
         crate::app::gx_store::client_presence::watch_keystrokes(cx);
+        #[cfg(all(target_os = "windows", not(ghostex_web)))]
+        crate::app::gx_store::computer_input_report::start(cx);
         #[cfg(target_os = "macos")]
         {
             register_gpui_menu_bar_status_callback_target(cx.weak_entity(), cx.to_async());
@@ -662,6 +664,7 @@ impl GhostexGpuiApp {
         self.publish_app_keep_awake();
         self.register_app_wide_callback_targets(cx);
         self.initialize_ghostex_capture(cx);
+        self.initialize_hey_ghostex(cx);
         self.apply_gpui_menu_bar_status_item_state();
         self.apply_app_icon_badge();
         self.sync_gpui_keep_awake_automation_from_current_settings(cx);

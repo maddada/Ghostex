@@ -1,6 +1,5 @@
 use super::composer_rows::{BUTTON_GAP, BUTTON_SIZE, ROW_GAP};
 use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
-use ghostex_gx_chat_core::composer::layout::ONE_ROW_TEXT_ROOM_PX;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -246,6 +245,9 @@ impl NativeChatView {
     }
 
     pub(super) fn render_toolbar(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
+        if self.is_page_box() {
+            return self.page_box_toolbar(p, cx);
+        }
         // A Ghostex Collab guest's chat box: how their message is handled, and Send. Nothing the
         // owner's chat box does to the agent, its model or this computer.
         if self.collab_guest() {
@@ -341,27 +343,15 @@ impl NativeChatView {
         }
     }
 
-    /// The buttons' width as drawn, with what More actions took off the row.
-    pub(super) fn composer_toolbar_width(&self, p: &ChatAppearance) -> f32 {
-        let (controls, width) = self.composer_toolbar_parts(p);
-        let folded: f32 = controls
-            .iter()
-            .filter(|id| self.composer_control_overflowed(id))
-            .map(|id| self.composer_control_width(id) + BUTTON_GAP)
-            .sum();
-        width - folded * p.scale
-    }
-
     /// Reports the box's width to the chat core, which says which controls fit it. Placed over the
-    /// box's whole inner width, so one row and two fold the same ones.
+    /// box's whole inner width.
     pub(super) fn composer_measurement(
         &self,
         p: &ChatAppearance,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let options_width =
-            self.option_pills_width(super::option_pills::PillFit::Full, false, p, window);
+        let options_width = self.option_pills_width(p, window);
         let scale = p.scale;
         // With the merged model picker there is no options pill to move into More actions.
         let has_overflow_options = (self.snapshot["optionLabels"]["showOptions"] == true
@@ -372,18 +362,13 @@ impl NativeChatView {
             .iter()
             .map(|id| json!({"id":id,"width":self.composer_control_width(id)*scale}))
             .collect();
-        let text_room = if self.collab_guest() || self.maximized_window.is_some() {
-            0.0
-        } else {
-            ONE_ROW_TEXT_ROOM_PX as f32
-        };
         let chat = cx.weak_entity();
         gpui::canvas(
             move |bounds, window, cx| {
                 let measurements = json!({
                     "available":bounds.size.width.as_f32(), "options":options_width,
                     "actions":actions_width, "footerGap":ROW_GAP*scale, "actionGap":BUTTON_GAP*scale,
-                    "clearance":16.0*scale, "textRoom":text_room*scale,
+                    "clearance":16.0*scale,
                     "hasOverflowOptions":has_overflow_options,
                     "controls":controls.clone(),
                 });

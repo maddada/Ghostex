@@ -33,6 +33,9 @@ pub struct SidebarView {
     /// out, `active_projects.rs`); `None` while nothing ends that way.
     pub active_projects_until_ms: Option<u64>,
     pub spaces: Vec<SpaceView>,
+    /// The list is a Space's whose tile shows its first project's icon, so its project headers
+    /// draw no icons (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs).
+    pub hide_project_icons: bool,
     /// The Bots extension is on, so the renderer draws the Hermes button.
     pub bots_enabled: bool,
     /// The list shows the Hermes bots rather than the projects.
@@ -286,13 +289,18 @@ pub struct GroupView {
 }
 
 /// The facts a Space decides a group's visibility from (`space_claims_project`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpaceProject {
     pub project_id: String,
     /// A worktree's parent project, whose Space the worktree follows.
     pub parent_project_id: Option<String>,
     /// The project's collection, which a grouped project takes its Space from.
     pub collection_id: Option<String>,
+    /// Home has it, whatever Space's file says it is a member (`home_space.rs`).
+    pub at_home: bool,
+    /// The Space a chat's own line was taken to, or Other, whatever the project's is
+    /// (`placed_chats.rs`).
+    pub moved_to: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -331,6 +339,33 @@ pub struct GroupCore {
     /// sessions show in their project is on (`worktree_fold.rs`): the header's Delete Worktree
     /// submenu lists them, and a folded row's menus act on its worktree's project.
     pub folded_worktrees: Vec<FoldedWorktree>,
+    /// The group is a lane of Ghostex Flow, or its chats without one (`lanes.rs`).
+    pub lane: Option<LaneView>,
+}
+
+/// What a lane's header draws, where a project's has its icon and its folder's facts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LaneView {
+    /// The chat the header stands for, which is not among the group's rows.
+    ///
+    /// CDXC:Islands 2026-12-23 DECISION: User (Q11): a lane's row is its coordinator, so clicking the lane opens the coordinator and it is not listed again among the lane's chats.
+    pub lead: Option<SessionView>,
+    /// The lead's dots; folded, the one most urgent dot of all the lane's chats.
+    pub status: FoldedStatus,
+    /// Something typed and not sent is in the lead, or in one of the chats and the lane is folded.
+    pub draft: bool,
+    /// The user is in one of its chats and the lane is folded.
+    pub holds_focus: bool,
+    pub plan: super::lanes::LanePlan,
+}
+
+/// A web page open in the window that is in no lane.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LanePage {
+    pub id: String,
+    pub title: String,
+    pub address: String,
+    pub focused: bool,
 }
 
 /// A worktree project drawn inside its parent project's group (`GroupCore::folded_worktrees`).
@@ -426,6 +461,8 @@ pub struct ProjectContextView {
     /// read the same here, because the one reader (the project menu's Copy Remote URL) tests it
     /// for truthiness.
     pub git_remote_origin_url: Option<String>,
+    /// The repository's root folder, which tells a subfolder of a repository from the repository.
+    pub git_repository_root_path: Option<String>,
     /// The hosting provider the project's gxserver resolved for its origin (`gitProvider`);
     /// `None` with no origin or from an older gxserver.
     pub git_provider: Option<ghostex_gx_protocol::git_provider::GitHostProvider>,
@@ -615,6 +652,8 @@ pub struct RowNesting {
     /// On a coordinator row: how many of its older threads are finished (`is_finished_thread`);
     /// when they all are, its older-threads row reads "N finished threads".
     pub finished_threads: u16,
+    /// Every one of its older threads is a subworker, so that row says subworkers.
+    pub older_are_subworkers: bool,
     /// On a coordinator row: its threads whose merged-PR Clean up / Keep offer its banner answers
     /// for all of them at once (server/src/server/work_cleanup_threads.rs).
     pub cleanup_offers: u16,
@@ -657,6 +696,33 @@ pub struct RowNesting {
     pub team_status: FoldedStatus,
 }
 
+impl RowNesting {
+    /// Drops what a coordinator's row says about its threads' branches.
+    ///
+    /// CDXC:Islands 2026-12-23 DECISION: User (Q19), of folders and worktrees in Ghostex Flow: "i don't want anything in ghostex flow about this. let the agent handle it." So no thread in a lane offers to clean up its branch, and no coordinator tells what was cleaned up.
+    pub(super) fn leave_folders_to_the_agent(&mut self) {
+        self.cleanup_offers = 0;
+        self.auto_cleaned = 0;
+        self.auto_cleaned_undo = 0;
+        self.auto_kept = 0;
+        self.auto_kept_reasons = 0;
+        self.cleanup_in_banner = true;
+    }
+
+    /// Draws the row `levels` higher: the rows above it that made those levels are gone.
+    pub(super) fn lift(&mut self, levels: u8) {
+        if levels == 0 {
+            return;
+        }
+        // Level 0 has no line.
+        let up = |lines: u8| (lines >> levels) & !1;
+        self.depth = self.depth.saturating_sub(levels);
+        self.passing_lines = up(self.passing_lines);
+        self.lines_below = up(self.lines_below);
+        self.last_child &= self.depth > 0;
+    }
+}
+
 /// Which status dots a folded coordinator's stack draws, counted as the computer tabs count them
 /// (`group_summary`): a row with a pending question, or a thread waiting on the user, is pink, not
 /// blue.
@@ -696,6 +762,23 @@ impl FoldedStatus {
             self.attention = false;
         }
         self.background_work |= row.shows_background_work();
+    }
+
+    /// One dot at most: what waits for the user first, then what runs.
+    pub(crate) fn most_urgent(self) -> Self {
+        let mut one = Self::default();
+        if self.approval {
+            one.approval = true;
+        } else if self.question {
+            one.question = true;
+        } else if self.attention {
+            one.attention = true;
+        } else if self.working {
+            one.working = true;
+        } else {
+            one.background_work = self.background_work;
+        }
+        one
     }
 
     /// Whether the stack draws any dot.
@@ -791,6 +874,12 @@ impl SessionRow {
     /// User: a lead session "can be collapsed/expanded in the sidebar, exactly like a coordinator's threads collapse (same control, same remembered state behaviour)", and "its child-count indicator uses exactly the coordinator's icon and style"; "The link icon is reserved for links (PRs, issues, Linear tickets), never for linked sessions." A lead folds from the coordinator's chevron, starts folded on each launch like a coordinator, and shows the crew badge with the coordinator's tones; its row keeps its agent's logo, and it still lists every linked session (no "N older threads" row). This supersedes the 2026-11-20 link-icon badge and always-open tree.
     pub fn folds_threads(&self) -> bool {
         self.is_coordinator || self.is_lead
+    }
+
+    /// Whether the row only reports to `coordinator_parent`, which neither started it nor owns it: it
+    /// stands with its own project wherever that one is put (`thread_fold.rs`, `placed_chats.rs`).
+    pub(crate) fn is_only_linked(&self) -> bool {
+        self.lead_linked && !self.is_subworker
     }
 
     /// A coordinator's own thread (not a session linked to a lead): it always shows under its
@@ -1110,6 +1199,12 @@ pub struct SessionRow {
     /// `coordinator_parent` is a lead, not a coordinator: the row is an ordinary session (no Mark
     /// Thread Done) whose menu offers Unlink from its lead.
     pub lead_linked: bool,
+    /// An agent in another session opened it (gxserver `isSubworker`): `coordinator_parent` is that
+    /// session, and it leaves its opener's list once finished (threads.rs `is_finished_thread`).
+    /// Under a coordinator it is a worker (`is_worker`), else an ordinary row (`lead_linked`).
+    ///
+    /// CDXC:SubworkerSessions 2026-12-24 SEE-ALSO: the user's decision in server/src/agents/subworker_links/mod.rs; apps/mobile/app/src/contract/coordinatorTree.ts (the phone's twin).
+    pub is_subworker: bool,
     /// A thread's state: `waiting`, `working`, `finished`, `sleeping`, `closed` or `done`.
     pub thread_state: Option<String>,
     /// A coordinator's threads on other computers, which the list nests under it from those
@@ -1128,6 +1223,9 @@ pub struct SessionRow {
     /// The project a coordinator's thread runs in, when the list draws it under a coordinator of
     /// another project (`thread_fold.rs`): the row's project line.
     pub thread_project: Option<String>,
+    /// Whether the session's computer is out of reach, on a row the user put in the group of a
+    /// project on another one (`placed_chats.rs`); elsewhere the group's `is_stale` says it.
+    pub is_out_of_reach: Option<bool>,
     /// The worktree the session runs in, when its parent project's group lists it
     /// (`worktree_fold.rs`); `None` everywhere else, a worktree's own group included.
     pub worktree: Option<RowWorktree>,
@@ -1291,8 +1389,32 @@ pub struct SpaceView {
     /// Work's Spaces): that workspace's id and name. Its hover card names the workspace; `None`
     /// for the window's own Spaces.
     pub joined_workspace: Option<(String, String)>,
-    /// The uploaded logo the tile draws in place of `icon` (gx-protocol `is_space_logo`).
+    /// The picture the tile draws in place of `icon`: the uploaded logo (gx-protocol
+    /// `is_space_logo`), or the first project's icon as a data URL of any image type.
     pub logo: Option<String>,
+    /// The project the tile follows, while its icon is the first project's (`space_project_icon.rs`).
+    pub first_project: Option<SpaceFirstProject>,
+    /// The Space's saved icon fields, which the Space editor opens with.
+    pub saved_icon: SpaceSavedIcon,
+}
+
+/// The first project of a Space whose tile shows that project's icon.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpaceFirstProject {
+    pub group_id: String,
+    /// The group of projects it is in, if any.
+    pub collection_id: Option<String>,
+    pub machine_id: String,
+    /// `None` for a project without an icon: the tile draws the Space's own look.
+    pub icon_data_url: Option<String>,
+}
+
+/// A Space's `icon`, `logo` and `iconSource` as they are stored (gx-protocol `SpaceIconChoice`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpaceSavedIcon {
+    pub icon: String,
+    pub logo: Option<String>,
+    pub icon_source: Option<String>,
 }
 
 /// A collection (a colored folder of projects).

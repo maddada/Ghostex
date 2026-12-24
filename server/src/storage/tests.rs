@@ -30,7 +30,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
     let journal_mode: String = db
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
         .expect("journal_mode");
-    assert_eq!(user_version, 106);
+    assert_eq!(user_version, 108);
     assert_eq!(foreign_keys, 1);
     assert_eq!(journal_mode, "wal");
     assert_eq!(
@@ -50,6 +50,8 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_automation_runs_project_created".to_string(),
             "idx_automations_due".to_string(),
             "idx_automations_project_updated".to_string(),
+            "idx_chat_compaction_requests_session".to_string(),
+            "idx_chat_compaction_rows_row".to_string(),
             "idx_cleanup_scope_grants_active".to_string(),
             "idx_coordinator_coming_pages_open".to_string(),
             "idx_coordinator_remote_threads_coordinator".to_string(),
@@ -90,6 +92,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_stashed_prompt_tag_links_tag".to_string(),
             "idx_stashed_prompts_agent_session".to_string(),
             "idx_stashed_prompts_updated".to_string(),
+            "idx_subworker_links_opener".to_string(),
             "session_chat_draft_handoffs_session".to_string(),
         ]
     );

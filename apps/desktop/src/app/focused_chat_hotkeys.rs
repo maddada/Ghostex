@@ -3,6 +3,21 @@
 use crate::*;
 
 impl GhostexGpuiApp {
+    /// The chat on screen that has the focus: the focused pane's while it shows its chat, or the
+    /// focused island's.
+    pub(crate) fn focused_native_chat(
+        &self,
+    ) -> Option<gpui::Entity<crate::app::native_chat::state::NativeChatView>> {
+        let session_id = self.focused_agents_or_companion_shell_session_id()?;
+        if self.islands_on() {
+            return self.island_chat_view_for_shell_session(session_id);
+        }
+        self.agents_chat_mode_sessions
+            .contains(&session_id)
+            .then(|| self.native_chat_views.get(&session_id).cloned())
+            .flatten()
+    }
+
     /// CDXC:Hotkeys 2026-09-25 WHY:
     /// The chat's key context only covers its chat box, so binding these there made Shift+Esc fire only when the chat box already had focus (the user found it did nothing). They are app hotkeys instead, acting on the chat shown for the focused session from anywhere in the window. Returns false when that session is not in chat view, so the key keeps its ordinary meaning.
     pub(crate) fn run_focused_chat_hotkey(
@@ -27,13 +42,10 @@ impl GhostexGpuiApp {
         {
             return true;
         }
-        let Some(session_id) = self.focused_agents_or_companion_shell_session_id() else {
-            return false;
-        };
-        if !self.agents_chat_mode_sessions.contains(&session_id) {
-            return false;
-        }
-        let Some(view) = self.native_chat_views.get(&session_id).cloned() else {
+        let (Some(session_id), Some(view)) = (
+            self.focused_agents_or_companion_shell_session_id(),
+            self.focused_native_chat(),
+        ) else {
             return false;
         };
         // Otherwise the chat's own Session Inbox and forms (native_chat/question_steps.rs).
@@ -51,6 +63,10 @@ impl GhostexGpuiApp {
             "focusSessionInbox" => {
                 self.reclaim_gpui_root_for_native_chat_composer(window);
                 view.update(cx, |view, cx| view.focus_inbox_from_hotkey(window, cx))
+            }
+            "openCatchUp" => {
+                self.reclaim_gpui_root_for_native_chat_composer(window);
+                view.update(cx, |view, cx| view.open_catch_up_from_hotkey(window, cx))
             }
             "copyLastChatCodeBlock" => {
                 view.update(cx, |view, cx| view.copy_last_reply_from_hotkey(true, cx))
@@ -128,13 +144,7 @@ impl GhostexGpuiApp {
     /// zero when the focused session shows no chat. The GPUI web build has its own twin in
     /// apps/gpui-web/src/app/web_app.rs.
     pub(crate) fn focused_chat_waiting_count(&self, cx: &gpui::App) -> u32 {
-        let Some(session_id) = self.focused_agents_or_companion_shell_session_id() else {
-            return 0;
-        };
-        if !self.agents_chat_mode_sessions.contains(&session_id) {
-            return 0;
-        }
-        let Some(view) = self.native_chat_views.get(&session_id) else {
+        let Some(view) = self.focused_native_chat() else {
             return 0;
         };
         view.read(cx).waiting_inbox_count()
@@ -149,13 +159,7 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let Some(session_id) = self.focused_agents_or_companion_shell_session_id() else {
-            return false;
-        };
-        if !self.agents_chat_mode_sessions.contains(&session_id) {
-            return false;
-        }
-        let Some(view) = self.native_chat_views.get(&session_id).cloned() else {
+        let Some(view) = self.focused_native_chat() else {
             return false;
         };
         self.reclaim_gpui_root_for_native_chat_composer(window);
@@ -187,13 +191,7 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let Some(session_id) = self.focused_agents_or_companion_shell_session_id() else {
-            return false;
-        };
-        if !self.agents_chat_mode_sessions.contains(&session_id) {
-            return false;
-        }
-        let Some(view) = self.native_chat_views.get(&session_id).cloned() else {
+        let Some(view) = self.focused_native_chat() else {
             return false;
         };
         self.reclaim_gpui_root_for_native_chat_composer(window);

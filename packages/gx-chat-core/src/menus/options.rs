@@ -20,7 +20,7 @@ use crate::menus::option_menus::{
     native_option_menus, DraftAgent, NativeOptionMenus, OptionMenuParams,
 };
 use crate::menus::option_pills::{
-    account_indicator, account_sign_in_note, option_pill_values, options_title,
+    account_indicator, account_sign_in_note, is_account_mark, option_pill_values, options_title,
 };
 use crate::menus::option_values::{current_model_value, OptionState};
 use crate::state::{ChatContext, ChatState};
@@ -70,7 +70,7 @@ pub struct OptionLabels {
     pub options_tooltip: String,
     pub show_model: bool,
     pub show_options: bool,
-    /// Words beside the Mode button while something about the mode waits ("Bypass when idle",
+    /// Words beside the Mode row while something about the mode waits ("Bypass when idle",
     /// `menus/mode_restart.rs`); the desktop's button is otherwise a glyph alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode_note: Option<String>,
@@ -134,9 +134,12 @@ impl NativeChatOptions {
     }
 }
 
-/// True in an orchestrator's chat.
+/// True in an orchestrator's chat, and in a new chat whose Coordinator switch is on.
 pub(crate) fn is_orchestrator(state: &ChatState) -> bool {
-    crate::extras::coordinator_threads::is_coordinator(state.session.coordinator_threads.as_deref())
+    state.menus.draft_coordinator.on
+        || crate::extras::coordinator_threads::is_coordinator(
+            state.session.coordinator_threads.as_deref(),
+        )
 }
 
 /// `computeNativeChatOptions`.
@@ -152,7 +155,7 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         }
         None => Vec::new(),
     };
-    if state.session.non_cli_mode {
+    if state.session.is_native() {
         option_descriptors.retain(|descriptor| !is_mode_button(descriptor));
         for descriptor in option_descriptors
             .iter_mut()
@@ -179,7 +182,7 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
     let can_pick_model = (!state.session.pending_model_selection.is_absent()
         || state.messages.snapshot.is_none())
         && provider.is_some();
-    let queued_controls = state.session.non_cli_mode
+    let queued_controls = state.session.is_native()
         || matches!(
             catalog.as_ref().map(|catalog| catalog.model_icon.as_str()),
             Some("codex")
@@ -208,7 +211,7 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         has_provider: provider.is_some(),
         selection_error: selection_error.clone(),
         unavailable_modes: state.session.unavailable_modes.clone(),
-        non_cli_mode: state.session.non_cli_mode,
+        non_cli_mode: state.session.is_native(),
         claude_chrome: state.session.claude_chrome.clone(),
         switch_to_terminal_hidden: crate::extras::native_switch::switch_to_terminal_based_hidden(
             state,
@@ -235,11 +238,17 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         .filter(|descriptor| !is_mode_button(descriptor))
         .collect::<Vec<_>>(),
     );
-    let draft_agent = draft_agents.as_ref().and_then(|agents| {
-        agents
-            .iter()
-            .find(|agent| Some(agent.agent_id.as_str()) == draft_agent_id.as_deref())
-    });
+    // A started chat's list names its agents too, for the switch in flight and for an agent
+    // outside the model catalog.
+    let chat_agents = DraftAgent::list(state.session.chat_agents.as_ref());
+    let draft_agent = draft_agents
+        .as_ref()
+        .or(chat_agents.as_ref())
+        .and_then(|agents| {
+            agents
+                .iter()
+                .find(|agent| Some(agent.agent_id.as_str()) == draft_agent_id.as_deref())
+        });
     let accounts = accounts_state(state);
     let mut option_labels = OptionLabels {
         model: pill_values.model.clone(),
@@ -251,10 +260,10 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         agent_chip: None,
         fast: pill_values.fast,
         plan: pill_values.plan,
-        // Screenshot mode names no account (CDXC:ScreenshotMode 2026-12-16 in
+        // Broadcast mode keeps the mark, and only a mark (CDXC:ScreenshotMode 2026-12-23 in
         // apps/desktop/src/app/screenshot_mode.rs).
         account_indicator: account_indicator(accounts.as_ref())
-            .filter(|_| !state.core.screenshot_mode),
+            .filter(|mark| !state.core.screenshot_mode || is_account_mark(mark)),
         account_sign_in_note: account_sign_in_note(
             accounts.as_ref(),
             state
@@ -309,7 +318,10 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
     }
     // CDXC:SessionChat 2026-12-20 DECISION: Keep the early picker, but never
     // present the catalog's first model as a confirmed launch choice.
-    let waiting_for_model = state.messages.snapshot.is_none()
+    // CDXC:SessionChat 2026-12-24 WHY: a running agent's screen is read after the first snapshot, and
+    // the default stood in as this chat's model until then. gxserver says `screenProbed` once it has
+    // looked, and at once for a chat that is not running, so the default shows only after that.
+    let waiting_for_model = (state.messages.snapshot.is_none() || !state.session.screen_probed)
         && catalog
             .as_ref()
             .is_some_and(|cat| !values.contains_key(&cat.model.id));

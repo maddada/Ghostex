@@ -190,9 +190,20 @@ pub(crate) async fn request(
     params: Value,
     timeout: Duration,
 ) -> Result<Value, ChannelError> {
+    request_while(project_id, session_id, kind, params, timeout, None).await
+}
+
+async fn request_while(
+    project_id: &str,
+    session_id: &str,
+    kind: &'static str,
+    params: Value,
+    timeout: Duration,
+    wanted: Option<crate::pi_chat_channel::StillWanted>,
+) -> Result<Value, ChannelError> {
     let (project, session) = (project_id.to_string(), session_id.to_string());
     tokio::task::spawn_blocking(move || {
-        crate::pi_chat_channel::request(&project, &session, kind, params, timeout)
+        crate::pi_chat_channel::request_while(&project, &session, kind, params, timeout, wanted)
     })
     .await
     .unwrap_or(Err(ChannelError::NoAnswer))
@@ -293,11 +304,24 @@ pub(crate) async fn send(
     image_paths: &[String],
     interrupt: bool,
 ) -> Result<Value, DomainStateError> {
+    send_while(paths, target, text, image_paths, interrupt, None).await
+}
+
+/// [`send`] for a message Ghostex sends by itself: `wanted` is asked right before it goes to the
+/// agent, so a Stop pressed meanwhile keeps it from going out.
+pub(crate) async fn send_while(
+    paths: &crate::paths::GxserverPaths,
+    target: &SessionChatSendTarget,
+    text: &str,
+    image_paths: &[String],
+    interrupt: bool,
+    wanted: Option<crate::pi_chat_channel::StillWanted>,
+) -> Result<Value, DomainStateError> {
     let validated_images = super::validate_acp_image_paths(paths, image_paths)?;
     if live(&target.project_id, &target.session_id, "send").is_none() {
         return Err(DomainStateError {
             code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
-            message: "The Native agent is still starting up. Your message is queued and will send as soon as it is ready.".to_string(),
+            message: "Sends when the agent has started.".to_string(),
         });
     }
     // Whatever goes out now is newer than the message a sign-in would send again.
@@ -317,12 +341,13 @@ pub(crate) async fn send(
     // CDXC:Notifications 2026-12-05 in agents/command_turns.rs: marked before the command goes
     // out, because its turn can end before the host's answer is read.
     let marked = crate::agents::command_turns::mark_native_send(paths, target, text, interrupt);
-    let answer = request(
+    let answer = request_while(
         &target.project_id,
         &target.session_id,
         "send",
         params,
         timeout,
+        wanted,
     )
     .await;
     let started_no_turn = match &answer {

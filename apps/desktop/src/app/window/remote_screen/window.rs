@@ -7,9 +7,9 @@
 //!
 //! The app starts the stream on the computer's gxserver (`/api/remoteScreenStart`, this computer's
 //! or a connected one's through its tunnel), shows the viewer address it answers in the system web
-//! view (web_view.rs), and closing the window ends the stream (`/api/remoteScreenStop`). It is
-//! opened by `ghostex screen open`, and since 2026-12-06 by Open screen on a connected computer
-//! (app/remote_screen_state.rs).
+//! view (web_view.rs), and closing the window ends its own viewer (`/api/remoteScreenLeave`,
+//! or `/api/remoteScreenStop` on an older computer). It is opened by `ghostex screen open`, and since
+//! 2026-12-06 by Open screen on a connected computer (app/remote_screen_state.rs).
 //!
 //! CDXC:RemoteScreen 2026-12-06 WHY: the computer can hold the start for up to a minute while
 //! someone there answers the ask-once prompt, so the window opens at once with a "Waiting for
@@ -44,6 +44,7 @@ use super::files_panel::{FilesEvent, FilesPanel};
 #[cfg(target_os = "linux")]
 use super::native_viewer::{NativeRemoteScreenViewer, ViewerEvent};
 use super::screen_link::ScreenLink;
+use super::scroll_direction;
 use super::shared_bar::{LOCKED_STRIP_HEIGHT, PROBLEM_STRIP_HEIGHT};
 use super::shared_bar::{locked_strip, problem_card, problem_strip};
 use super::top_bar::{BarEvent, ScreenBar, ScreenCommand, TOP_BAR_HEIGHT, TRAFFIC_LIGHTS};
@@ -85,6 +86,27 @@ pub(crate) fn notify_remote_screen_windows(cx: &mut gpui::App) {
         .filter(|handle| handle.update(cx, |_, _, cx| cx.notify()).is_ok())
         .collect();
     OPEN_WINDOWS.with(|windows| *windows.borrow_mut() = open);
+}
+
+/// The settings were read again: the open screens follow Reverse mouse scrolling and Reverse
+/// trackpad scrolling at once (scroll_direction.rs).
+pub(crate) fn remote_screen_scrolling_changed(
+    settings: &crate::shared_settings::SharedSidebarSettingsSnapshot,
+    cx: &mut gpui::App,
+) {
+    if !scroll_direction::read(settings) {
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    let _ = cx;
+    #[cfg(not(target_os = "linux"))]
+    for handle in OPEN_WINDOWS.with(|open| open.borrow().clone()) {
+        let _ = handle.update(cx, |root, _, _| {
+            if let Some(web_view) = &root.web_view {
+                web_view.tell(&scroll_direction::for_page());
+            }
+        });
+    }
 }
 
 /// Whose gxserver serves the screen.
@@ -186,12 +208,42 @@ impl ScreenServer {
             url: format!("{}{path}", self.origin().unwrap_or_default()),
             problems,
             started_at_ms: result.get("startedAtMs").and_then(Value::as_u64),
+            lease_id: result
+                .get("leaseId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string),
+            idle_timeout_secs: result.get("idleTimeoutSecs").and_then(Value::as_u64),
         })
     }
 
-    fn stop(&self) {
-        if !matches!(self, ScreenServer::Given) {
+    /// Leaves this window's own lease when the server supports leases (`lease_id` present), or
+    /// falls back to `/api/remoteScreenStop` on an older server so single-viewer teardown still
+    /// works without disconnecting other viewers on newer servers.
+    fn leave(&self, lease_id: Option<&str>) {
+        if matches!(self, ScreenServer::Given) {
+            return;
+        }
+        if let Some(lease_id) = lease_id {
+            let _ = self.post(
+                "/api/remoteScreenLeave",
+                &json!({ "leaseId": lease_id }),
+                STOP_TIMEOUT,
+            );
+        } else {
             let _ = self.post("/api/remoteScreenStop", &json!({}), STOP_TIMEOUT);
+        }
+    }
+
+    /// Renews this window's viewer lease.
+    fn heartbeat(&self, lease_id: &str) {
+        if !matches!(self, ScreenServer::Given) {
+            let _ = self.post(
+                "/api/remoteScreenHeartbeat",
+                &json!({ "leaseId": lease_id }),
+                STOP_TIMEOUT,
+            );
         }
     }
 }
@@ -202,6 +254,10 @@ struct ScreenStart {
     problems: Vec<ScreenProblem>,
     /// When the computer started the stream, which its status names while it runs.
     started_at_ms: Option<u64>,
+    /// This window's own viewer lease id (absent on older gxservers).
+    lease_id: Option<String>,
+    /// Server idle timeout in seconds (used to pace lease heartbeats).
+    idle_timeout_secs: Option<u64>,
 }
 
 /// Why the screen did not open, or opened without control: the computer's own title and steps
@@ -271,6 +327,18 @@ fn refusal_words(code: &str) -> Option<&'static str> {
     })
 }
 
+/// The computer's report with the system it was viewed from, which only this side knows (no names:
+/// CDXC:RemoteScreen 2026-12-24 in server/src/remote_screen/report.rs).
+fn with_viewer(report: &str) -> String {
+    format!(
+        "{}\n\nViewed from:\n- System: {}, {}\n- Ghostex: {}\n",
+        report.trim_end(),
+        crate::crash_report::os_description(),
+        std::env::consts::ARCH,
+        crate::crash_report::APP_VERSION,
+    )
+}
+
 struct RemoteScreenWindowRoot {
     bar: Entity<ScreenBar>,
     /// Kept once opened, with the files it is moving, while `files_open` is off.
@@ -309,6 +377,10 @@ struct RemoteScreenWindowRoot {
     /// When the computer started the open stream: its status then says what still works only in
     /// part, and the strip follows it.
     started_at_ms: Option<u64>,
+    /// This window's own viewer lease id, kept alive by the heartbeats.
+    lease_id: Option<String>,
+    /// Periodic lease heartbeat task; dropped automatically when the window closes.
+    _heartbeat: Option<gpui::Task<()>>,
     /// Copy fix steps was clicked (its label says Copied).
     copied: bool,
     /// The viewed computer's Picture while things move as its status last said, so the bar's
@@ -348,6 +420,31 @@ impl Render for RemoteScreenWindowRoot {
             if quality != self.status_quality {
                 self.status_quality = quality.clone();
                 self.bar.update(cx, |bar, cx| bar.set_quality(quality, cx));
+            }
+        }
+        // The helper there ended by itself: say so, in place of a picture that stands still.
+        if self.error.is_none()
+            && let (Some(key), Some(started_at_ms)) =
+                (self.status_key.as_deref(), self.started_at_ms)
+            && let Some(problem) =
+                crate::app::remote_screen_state::remote_screen_stop_problem(key, started_at_ms)
+        {
+            self.error = Some(ScreenProblem::from_status(problem));
+            self._heartbeat = None;
+            #[cfg(not(target_os = "linux"))]
+            {
+                self.web_view = None;
+            }
+            #[cfg(target_os = "macos")]
+            {
+                self.covered = false;
+                if let Some(picture) = self.picture.take() {
+                    window.drop_image(picture).ok();
+                }
+            }
+            #[cfg(target_os = "linux")]
+            {
+                self.native_viewer = None;
             }
         }
         let partial = self.partial.is_some() && !self.waiting && self.error.is_none();
@@ -416,7 +513,7 @@ impl Render for RemoteScreenWindowRoot {
         let copied = self.copied;
         let on_copy = |fix_steps: String| {
             cx.listener(move |root: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(fix_steps.clone()));
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(with_viewer(&fix_steps)));
                 root.copied = true;
                 cx.notify();
             })
@@ -587,6 +684,10 @@ impl GhostexGpuiApp {
                 "This computer".to_string(),
             ),
         };
+        remote_screen_scrolling_changed(
+            &crate::shared_settings::shared_sidebar_settings_snapshot(),
+            cx,
+        );
         let background = cx.background_executor().clone();
         let ending = Ending::default();
         let handle = open_window(title, name, server.clone(), ending.clone(), cx);
@@ -598,19 +699,31 @@ impl GhostexGpuiApp {
                     url,
                     problems: Vec::new(),
                     started_at_ms: None,
+                    lease_id: None,
+                    idle_timeout_secs: None,
                 }),
                 None => background.spawn(async move { starter.start() }).await,
             };
             if ending.closed.get() {
-                // Closed while the computer was asking: the stream it then started has no viewer.
-                if address.is_ok() && viewer_url_given.is_none() {
-                    background.spawn(async move { server.stop() }).detach();
+                // Closed while the computer was asking: leave only the lease this window started.
+                if let Ok(start) = &address
+                    && viewer_url_given.is_none()
+                {
+                    let lease_id = start.lease_id.clone();
+                    background
+                        .spawn(async move { server.leave(lease_id.as_deref()) })
+                        .detach();
                 }
                 return;
             }
-            ending
-                .started
-                .set(address.is_ok() && viewer_url_given.is_none());
+            if let Ok(start) = &address
+                && viewer_url_given.is_none()
+            {
+                *ending.lease_id.borrow_mut() = start.lease_id.clone();
+                ending.started.set(true);
+            } else {
+                ending.started.set(false);
+            }
             if let Some(handle) = handle {
                 let _ = handle.update(cx, |root, window, cx| root.attach(address, window, cx));
             }
@@ -642,6 +755,8 @@ impl RemoteScreenWindowRoot {
                 url,
                 problems,
                 started_at_ms,
+                lease_id,
+                idle_timeout_secs,
             }) => {
                 if let Some(problem) = problems.first() {
                     log::warn!(
@@ -652,6 +767,25 @@ impl RemoteScreenWindowRoot {
                 }
                 self.partial = problems.into_iter().next();
                 self.started_at_ms = started_at_ms;
+                self.lease_id = lease_id.clone();
+                self._heartbeat = lease_id.map(|id| {
+                    let server = self.server.clone();
+                    let every =
+                        Duration::from_secs((idle_timeout_secs.unwrap_or(90) / 3).clamp(10, 45));
+                    cx.spawn(async move |root, cx| {
+                        loop {
+                            cx.background_executor().timer(every).await;
+                            if root.upgrade().is_none() {
+                                break;
+                            }
+                            let srv = server.clone();
+                            let lease = id.clone();
+                            cx.background_executor()
+                                .spawn(async move { srv.heartbeat(&lease) })
+                                .await;
+                        }
+                    })
+                });
                 let link = ScreenLink::new(&url);
                 self.link = Some(link.clone());
                 self.bar.update(cx, |bar, cx| bar.screen_opened(link, cx));
@@ -891,6 +1025,11 @@ impl RemoteScreenWindowRoot {
     #[cfg(not(target_os = "linux"))]
     fn page_said(&mut self, message: &Value, window: &mut Window, cx: &mut Context<Self>) {
         match message["t"].as_str().unwrap_or_default() {
+            "bridgeReady" => {
+                if let Some(web_view) = &self.web_view {
+                    web_view.tell(&scroll_direction::for_page());
+                }
+            }
             "state" => self.bar.update(cx, |bar, cx| {
                 bar.set_info(ScreenInfo::from_page(message), window, cx)
             }),
@@ -911,12 +1050,13 @@ impl RemoteScreenWindowRoot {
     }
 }
 
-/// How a window ends the stream it started.
+/// How a window ends the lease it started without disconnecting other viewers.
 #[derive(Clone, Default)]
 struct Ending {
     closed: std::rc::Rc<std::cell::Cell<bool>>,
-    /// This window started the stream, so it stops it.
+    /// This window started the stream, so it ends its own lease (or stops an older server).
     started: std::rc::Rc<std::cell::Cell<bool>>,
+    lease_id: std::rc::Rc<std::cell::RefCell<Option<String>>>,
 }
 
 impl Ending {
@@ -924,8 +1064,9 @@ impl Ending {
         self.closed.set(true);
         if self.started.replace(false) {
             let server = server.clone();
+            let lease_id = self.lease_id.borrow_mut().take();
             cx.background_executor()
-                .spawn(async move { server.stop() })
+                .spawn(async move { server.leave(lease_id.as_deref()) })
                 .detach();
         }
     }
@@ -961,6 +1102,9 @@ fn open_window(
         #[cfg(target_os = "macos")]
         app_owns_titlebar_drag: true,
         window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
+        // GPUI holds a window that is not focused to 30 frames a second. This one is watched while
+        // the person works in another.
+        inactive_frame_interval: None,
         app_id: crate::gpui_platform_window_app_id(),
         icon: crate::gpui_platform_window_icon(),
         focus: true,
@@ -1015,6 +1159,8 @@ fn open_window(
                 error: None,
                 partial: None,
                 started_at_ms: None,
+                lease_id: None,
+                _heartbeat: None,
                 copied: false,
                 status_quality: None,
                 #[cfg(target_os = "macos")]

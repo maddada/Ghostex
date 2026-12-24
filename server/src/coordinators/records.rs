@@ -106,6 +106,55 @@ pub type SessionKey = (String, String);
 pub struct CoordinatorMemoryNote {
     pub text: String,
     pub created_at: String,
+    /// Optional expiry date (`YYYY-MM-DD`, inclusive UTC day) or RFC3339 timestamp (`--until`).
+    pub until: Option<String>,
+    /// Optional target release version (`--for-release <ver>`): auto-expires once Ghostex runs
+    /// that version or newer.
+    pub for_release: Option<String>,
+}
+
+impl CoordinatorMemoryNote {
+    /// Returns `true` when this memory note has passed its `--until` date/time or its
+    /// `--for-release` version has already shipped on this server.
+    pub fn is_expired(&self, now_iso: &str, current_version: &str) -> bool {
+        if let Some(until) = self
+            .until
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if let Ok(until_dt) = chrono::DateTime::parse_from_rfc3339(until) {
+                if let Ok(now_dt) = chrono::DateTime::parse_from_rfc3339(now_iso) {
+                    if now_dt > until_dt {
+                        return true;
+                    }
+                }
+            } else if let Ok(until_date) = chrono::NaiveDate::parse_from_str(until, "%Y-%m-%d") {
+                let today = chrono::DateTime::parse_from_rfc3339(now_iso)
+                    .map(|dt| dt.with_timezone(&chrono::Utc).date_naive())
+                    .unwrap_or_else(|_| chrono::Utc::now().date_naive());
+                if today > until_date {
+                    return true;
+                }
+            }
+        }
+        if let Some(rel) = self
+            .for_release
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if let (Some(target), Some(current)) = (
+                super::later_hygiene::parse_semver_token(rel),
+                super::later_hygiene::parse_semver_token(current_version),
+            ) {
+                if current >= target {
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,7 +177,19 @@ impl CoordinatorRecord {
         Value::Array(
             self.memory
                 .iter()
-                .map(|note| json!({ "text": note.text, "createdAt": note.created_at }))
+                .map(|note| {
+                    let mut obj = serde_json::Map::new();
+                    obj.insert("text".to_string(), json!(note.text));
+                    obj.insert("createdAt".to_string(), json!(note.created_at));
+                    if let Some(until) = note.until.as_deref().filter(|s| !s.is_empty()) {
+                        obj.insert("until".to_string(), json!(until));
+                    }
+                    if let Some(for_release) = note.for_release.as_deref().filter(|s| !s.is_empty())
+                    {
+                        obj.insert("forRelease".to_string(), json!(for_release));
+                    }
+                    Value::Object(obj)
+                })
                 .collect(),
         )
     }
@@ -218,6 +279,8 @@ pub(crate) fn sql_error(error: rusqlite::Error) -> DomainStateError {
 }
 
 fn parse_memory(text: &str) -> Vec<CoordinatorMemoryNote> {
+    let now = now_iso();
+    let current_version = crate::constants::GXSERVER_VERSION;
     serde_json::from_str::<Value>(text)
         .ok()
         .and_then(|value| value.as_array().cloned())
@@ -225,14 +288,30 @@ fn parse_memory(text: &str) -> Vec<CoordinatorMemoryNote> {
         .iter()
         .filter_map(|entry| {
             let text = entry.get("text")?.as_str()?.trim();
-            (!text.is_empty()).then(|| CoordinatorMemoryNote {
+            if text.is_empty() {
+                return None;
+            }
+            let note = CoordinatorMemoryNote {
                 text: text.to_string(),
                 created_at: entry
                     .get("createdAt")
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string(),
-            })
+                until: entry
+                    .get("until")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                for_release: entry
+                    .get("forRelease")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+            };
+            (!note.is_expired(&now, current_version)).then_some(note)
         })
         .collect()
 }
@@ -599,6 +678,7 @@ pub fn set_thread_resolved(
         .map_err(sql_error)?;
     if changed > 0 {
         note_coordinator_threads_written();
+        super::finished_by_itself::forget_finished_by_itself(db, project_id, session_id);
     }
     Ok(changed > 0)
 }

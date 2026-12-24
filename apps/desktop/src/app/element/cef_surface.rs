@@ -80,7 +80,7 @@ pub(crate) struct CefSurface {
     /// A pressed Live page movie stays within the last placed page in either viewer.
     video: live_video::Playback,
     pub(crate) video_bounds: std::cell::Cell<Option<(gpui::AnyWindowHandle, Bounds<Pixels>)>>,
-    /// A windowless page (Windowless web views on): its picture and pointer (page_frame.rs), and
+    /// A windowless page: its picture and pointer (page_frame.rs), and
     /// DevTools' beside it.
     frame: SharedPageFrame,
     dev_tools_frame: SharedPageFrame,
@@ -144,6 +144,7 @@ impl CefSurface {
             page_load_end_handler,
             mobile_user_agent,
             initial_frame,
+            crate::cef::windowless_pages(),
         )?);
         Ok(cx.new(|cx| Self::from_browser(id, background, visible, browser, cx)))
     }
@@ -181,6 +182,7 @@ impl CefSurface {
             page_load_end_handler,
             None,
             None,
+            crate::cef::windowless_pages(),
         )?);
         Ok(cx.new(|cx| Self::from_browser(id, background, visible, browser, cx)))
     }
@@ -207,9 +209,9 @@ impl CefSurface {
                 browser.cef_browser(),
                 browser.offscreen_view().clone(),
             )));
+            let external_bf = browser.offscreen_view().frame_rate().external_begin_frame();
             let task = cx.spawn(async move |surface, cx| {
                 use futures::StreamExt as _;
-                let external_bf = crate::cef::external_begin_frame();
                 loop {
                     let is_visible = surface
                         .read_with(cx, |surface, _| surface.visible)
@@ -730,12 +732,26 @@ impl CefSurface {
         self.browser.set_default_background_transparent(transparent)
     }
 
+    pub(crate) fn browser(&self) -> &Rc<CefBrowser> {
+        &self.browser
+    }
+
     pub(crate) fn browser_identifier(&self) -> i32 {
         self.browser.identifier()
     }
 
     pub(crate) fn focus(&mut self) {
         self.browser.focus();
+    }
+
+    /// Whether the page has the keyboard, for a caller that borrows it and gives it back.
+    pub(crate) fn has_keyboard(&self) -> bool {
+        self.browser.owns_native_focus()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn owns_native_focus(&self) -> bool {
+        self.browser.owns_native_focus()
     }
 
     #[cfg(target_os = "macos")]

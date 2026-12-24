@@ -19,7 +19,7 @@ use crate::gbots::changes::Change;
 use crate::gbots::departments::{self, list_departments, read_department, Department};
 use crate::gbots::folder::{bot_folder, MEMORY_FILE};
 use crate::gbots::memory::{
-    commit_memory, read_memory_file, redact, topic_path, within_budget, FileChange,
+    commit_memory, read_memory_to_change, redact, topic_path, within_budget, FileChange,
     MEMORY_MAX_BYTES, MEMORY_MAX_LINES,
 };
 use crate::gbots::record::{list_bots, new_id, read_bot, Bot, NAME_MAX_CHARS};
@@ -332,7 +332,7 @@ pub(crate) fn write_starter_notes(
     let folder = bot_folder(&state.paths, &bot.bot_id);
     let mut changes = Vec::new();
     if !notes.memory.trim().is_empty() {
-        let before = read_memory_file(&folder, MEMORY_FILE);
+        let before = read_memory_to_change(&folder, MEMORY_FILE)?;
         let (clean, _) = redact(notes.memory.trim());
         let joined = format!(
             "{}\n{}\n",
@@ -354,7 +354,7 @@ pub(crate) fn write_starter_notes(
             clean
         };
         let path = topic_path(stem);
-        let before = read_memory_file(&folder, &path);
+        let before = read_memory_to_change(&folder, &path)?;
         changes.push(FileChange::replaced(
             &path,
             before,

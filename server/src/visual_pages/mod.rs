@@ -7,9 +7,14 @@ mod answers;
 mod assets;
 mod autofix;
 mod broadcast_mask;
+mod broadcast_unmask;
 mod builtin;
+mod cards;
+mod change_pictures;
+mod change_send;
 pub(crate) mod computer;
 mod delivery;
+mod doubled;
 mod draft_carry;
 mod drafts;
 mod exported;
@@ -26,9 +31,11 @@ mod markup;
 mod media;
 mod mentions;
 mod notice;
+mod over;
 mod pick_markdown;
 mod prepare;
 mod publish;
+mod question_numbers;
 mod questions;
 mod retire;
 mod scroll;
@@ -54,10 +61,16 @@ pub(crate) use answers::{
 pub(crate) use assets::{is_asset_route, serve_asset as serve_page_asset};
 pub(crate) use autofix::autofix_page;
 pub(crate) use builtin::with_app_block;
+pub(crate) use cards::{
+    handle_report_http as handle_report_visual_page_card_http, is_card_route,
+    submit_http as submit_card_http, REPORT_VISUAL_PAGE_CARD_ENDPOINT,
+};
 pub(crate) use delivery::{
     is_retried_answer_send, plain_reason as plain_send_reason, resume as resume_answer_deliveries,
     retry as retry_answer_delivery, shared_status as shared_answer_status,
 };
+pub(crate) use doubled::doubled_page_refusal;
+pub(crate) use draft_carry::has_unsent_edits;
 pub(crate) use drafts::{is_draft_route, read as read_draft, save as save_draft};
 pub(crate) use exported::{
     download as download_exported_page, handle_export_http as handle_export_visual_page_http,
@@ -86,14 +99,19 @@ pub(crate) use linked::{follow as follow_page_link, is_link_route};
 pub(crate) use markup::has_element;
 pub(crate) use mentions::{is_mentions_route, read as read_page_mentions};
 pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
+pub(crate) use over::{
+    forget_over_reason, note_page_over, over_page_waits, page_asks, page_markup, PageAsks,
+};
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
 pub(crate) use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use publish::{
-    handle_publish_visual_page_http, publish_page, publish_system_page, published_page_metadata,
-    published_page_summary, read_published_page_summary, rewrite_stored_page_tags,
-    visual_block_for_published_page, PublishedPageSummaryRead,
-    PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES, PUBLISH_VISUAL_PAGE_ENDPOINT,
+    handle_publish_visual_page_http, note_pictures_of_unread_pages, publish_page,
+    publish_system_page, published_page_metadata, published_page_summary,
+    read_published_page_summary, rewrite_stored_page_tags, visual_block_for_published_page,
+    PublishedPageSummary, PublishedPageSummaryRead, PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES,
+    PUBLISH_VISUAL_PAGE_ENDPOINT,
 };
+pub(crate) use question_numbers::{number_opened_page, number_stored_page};
 pub(crate) use questions::{
     page_answered, page_overview, page_question_counts, page_questions, page_title,
     stored_page_tags, written_questions,
@@ -113,10 +131,10 @@ pub(crate) use source::{
 };
 pub(crate) use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::{
-    note_page_purpose, page_answered_at_ms, page_exists as page_is_stored, page_from_thread,
-    page_purpose, page_records_generation, page_session_ref, page_source_path, prune_old_pages,
-    read_import_page_record, repoint_page_session, source_key_of, ImportPageRecord,
-    VISUAL_PAGE_MAX_BYTES,
+    is_page_gone, note_page_purpose, page_answered_at_ms, page_exists as page_is_stored,
+    page_from_thread, page_purpose, page_records_generation, page_session_ref, page_source_path,
+    prune_old_pages, read_import_page_record, repoint_page_session, same_page_content,
+    source_key_of, ImportPageRecord, VISUAL_PAGE_MAX_BYTES,
 };
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,
@@ -132,5 +150,6 @@ pub(crate) use user_actions::{
 };
 pub(crate) use version::{is_modern_page, PAGE_VERSION_META_TAG};
 pub(crate) use videos::{
-    carry_videos, is_video_route, serve_video as serve_page_video, MediaReport,
+    carry_videos, check_page_video, is_video_check_route, is_video_route,
+    serve_video as serve_page_video, MediaReport,
 };

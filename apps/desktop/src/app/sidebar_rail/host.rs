@@ -31,6 +31,21 @@ fn rail_web_place(key: &str) -> Option<WebPlace> {
 impl GhostexGpuiApp {
     /// What item `key` shows now: whether it applies here and whether its page or view is on screen.
     pub(crate) fn sidebar_rail_item_state(&self, key: &str, cx: &gpui::App) -> RailItemState {
+        let mut state = self.sidebar_rail_item_state_in_work_area(key, cx);
+        // Islands is where the pages go, so none of them is on screen.
+        if self.islands_on()
+            && (rail_web_place(key).is_some()
+                || matches!(
+                    key,
+                    "usage" | "storage" | "mediaGen" | "agentsHub" | "allAutomations"
+                ))
+        {
+            state.showing = false;
+        }
+        state
+    }
+
+    fn sidebar_rail_item_state_in_work_area(&self, key: &str, cx: &gpui::App) -> RailItemState {
         let mut state = RailItemState::default();
         let snapshot = self.native_sidebar.snapshot.as_ref();
         if let Some(place) = rail_web_place(key) {
@@ -132,7 +147,8 @@ impl GhostexGpuiApp {
         } else {
             crate::browser_favicon_cache_lookup(&link.url, None).map(|favicon| favicon.image)
         };
-        let showing = self.web_place_on() == Some(WebPlace::Link)
+        let showing = !self.islands_on()
+            && self.web_place_on() == Some(WebPlace::Link)
             && crate::app::custom_links::custom_link_page_link()
                 .is_some_and(|showing| showing.id == link.id);
         Some(RailLinkPin {
@@ -189,7 +205,7 @@ impl GhostexGpuiApp {
             id: id.to_string(),
             title: self.extension_view_title(extension_id),
             image: extension.map(|extension| extension.icon_image.clone()),
-            showing: self.active_mode == mode,
+            showing: self.active_mode == mode && !self.islands_on(),
         })
     }
 
@@ -227,7 +243,8 @@ impl GhostexGpuiApp {
         _window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let showing = self.web_place_on() == Some(WebPlace::Link)
+        let showing = !self.islands_on()
+            && self.web_place_on() == Some(WebPlace::Link)
             && crate::app::custom_links::custom_link_page_link()
                 .is_some_and(|showing| showing.id == id);
         if showing {
@@ -275,7 +292,7 @@ impl GhostexGpuiApp {
             items.push(json!({"label": "No computer has Remote screen on", "disabled": true}));
         }
         items.push(json!({"separator": true}));
-        // CDXC:RemoteScreen 2026-12-15 DECISION: User: "instead of the "Remote screen settings" label, make it say "Configure" with a gear icon"; it opens Settings › Devices on its Remote screen tab.
+        // CDXC:RemoteScreen 2026-12-15 DECISION: User: "instead of the "Remote screen settings" label, make it say "Configure" with a gear icon"; it opens Settings › Devices on its Remote screen page.
         items.push(json!({"label": "Configure", "icon": "settings", "command": {"type": "remoteScreenSettings"}}));
         serde_json::Value::Array(items)
     }
@@ -377,7 +394,7 @@ impl GhostexGpuiApp {
         };
         if !self.sidebar_layout_collapsed()
             || self.floating_reveal.panel.is_some()
-            || self.sidebar_rail_menu_open()
+            || self.sidebar_rail_holds_reveal()
         {
             return;
         }
@@ -389,7 +406,7 @@ impl GhostexGpuiApp {
                     || app.sidebar_rail.reveal_half != Some(half)
                     || !app.sidebar_layout_collapsed()
                     || app.floating_reveal.panel.is_some()
-                    || app.sidebar_rail_menu_open()
+                    || app.sidebar_rail_holds_reveal()
                 {
                     return;
                 }
@@ -405,14 +422,8 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// A menu of the rail's (⋯, a pinned icon's right-click) is open.
-    pub(crate) fn sidebar_rail_menu_open(&self) -> bool {
-        self.native_sidebar
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.rail)
-    }
-
+    /// Also for the rail's opened icons (`open_sidebar_rail_fold` in fold.rs).
+    ///
     /// CDXC:Sidebar 2026-12-08 WHY:
     /// User: "the rail's context menu is being hidden behind the sidebar when it's collapsed by default, then I hover and click for the menu". The hover sidebar floats in a pop-up window of its own (floating_reveal/window.rs), and a rail menu is drawn inside the main window, so no paint order there can put the menu above it. Opening a rail menu therefore slides the floating panel away (none of the rail menus' rows need the sidebar, and the menu hangs from the rail, so nothing moves under the pointer), and the rail's hover reveal waits while the menu is open so it cannot float the panel back over it. When the floating panel is drawn inside the main window instead, the menu's `deferred` priority puts it on top and this can go.
     pub(crate) fn hold_sidebar_rail_reveal_for_menu(&mut self, cx: &mut gpui::Context<Self>) {

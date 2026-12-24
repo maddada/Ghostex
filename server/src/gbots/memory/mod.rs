@@ -45,5 +45,6 @@ pub(crate) use journal::{journal_path, FileChange};
 pub(crate) use redact::redact;
 pub(crate) use store::{
     bot_lock as bot_memory_lock, commit as commit_memory, read_file as read_memory_file,
+    read_to_change as read_memory_to_change,
 };
 pub(crate) use topics::{list as topic_list, relative_path as topic_path, stem_of as topic_stem};

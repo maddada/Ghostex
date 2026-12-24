@@ -197,8 +197,7 @@ impl GhostexGpuiApp {
         let title = self.session_popup_title(&key);
         let agent_icon = self
             .session_popup_shell_session(&key)
-            .and_then(|id| self.agents_workspace.session(id))
-            .and_then(|session| session.agent_icon);
+            .and_then(|id| self.agents_terminal_agent_icon(id));
         let icon_path = agent_icon
             .and_then(workspace_tab_agent_icon_path)
             .unwrap_or(TERMINAL_TAB_ICON);
@@ -590,7 +589,7 @@ impl GhostexGpuiApp {
             }
             SessionPopupTarget::New(frame) => {
                 self.session_popup_save_open_list();
-                self.open_session_popup_window(vec![key], Some(frame), true, false, cx);
+                self.open_session_popup_window(vec![key], Some(frame), true, false, true, cx);
             }
         }
     }

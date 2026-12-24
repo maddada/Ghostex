@@ -1,4 +1,6 @@
-use super::composer_rows::{BUTTON_SIZE, COMPOSER_RADIUS, PAD, PAD_TOP, ROW_GAP, TEXT_INSET};
+use super::composer_rows::{
+    BUTTON_SIZE, COMPOSER_RADIUS, CONTROLS_GAP, PAD, PAD_TOP, ROW_GAP, TEXT_INSET,
+};
 use super::{
     appearance::{ChatAppearance, ChatFilledButton as _},
     state::NativeChatView,
@@ -57,6 +59,10 @@ impl NativeChatView {
     /// CDXC:Drafts 2026-11-25 WHY:
     /// GitHub #754: Enter on a new coordinator's first message sent the guide line plus the typed words under the revision the typed words were already saved at, and gxserver refuses one revision saved with two texts ("Two editors changed the same draft revision"), so the message was not sent. That text goes as the draft's next revision, as the core does for text it rewrites (`composer/send.rs`).
     pub(crate) fn submit(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_page_box() {
+            self.submit_page_box(window, cx);
+            return;
+        }
         let requested = mode;
         let send_now = mode == "sendNow" || (mode == "send" && self.compact_prompt_open());
         let (mode, interrupt) = match mode {
@@ -177,29 +183,11 @@ impl NativeChatView {
         let mut submission = json!({"type":mode,"text":outgoing_text,"interrupt":interrupt,
             "sendRequestId":send_request_id,"clearArm":true,
             "draftVersion":{"draftId":self.draft_id,"revision":revision}});
+        submission["unsendMs"] = json!(super::unsend::wait_ms());
         if send_now {
             submission["sendNow"] = json!(true);
         }
-        // The pictures still on their way go where the caret is, as a paste that lands writes
-        // them (packages/gx-chat-core/src/composer/attaching.rs).
-        if pictures {
-            let caret = self
-                .input
-                .as_ref()
-                .map(|input| input.read(cx).selected_range().end)
-                .unwrap_or(self.draft.len());
-            submission["caret"] = json!(super::byte_offset_to_utf16_clamped(&self.draft, caret));
-            self.paste_tiles.claim_all();
-            // An upload whose stand-in the user deleted before Enter stays out of the message
-            // (composer_attach.rs).
-            let dropped: Vec<u64> = self
-                .uploading_stand_ins
-                .iter()
-                .filter(|(_, token)| !self.has_stand_in(*token))
-                .map(|(paste, _)| *paste)
-                .collect();
-            self.dropped_uploads.extend(dropped);
-        }
+        self.claim_uploads_for_send(&mut submission, cx);
         self.draft.clear();
         self.draft_id = next_id;
         self.draft_revision = 1;
@@ -330,6 +318,34 @@ impl NativeChatView {
         self.watch_send(send_request_id, submission, cx);
     }
 
+    /// The pictures still on their way go where the caret is, as a paste that lands writes them
+    /// (packages/gx-chat-core/src/composer/attaching.rs); `submission` takes them along.
+    pub(super) fn claim_uploads_for_send(
+        &mut self,
+        submission: &mut Value,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.attachments_on_their_way() {
+            return;
+        }
+        let caret = self
+            .input
+            .as_ref()
+            .map(|input| input.read(cx).selected_range().end)
+            .unwrap_or(self.draft.len());
+        submission["caret"] = json!(super::byte_offset_to_utf16_clamped(&self.draft, caret));
+        self.paste_tiles.claim_all();
+        // An upload whose stand-in the user deleted before Enter stays out of the message
+        // (composer_attach.rs).
+        let dropped: Vec<u64> = self
+            .uploading_stand_ins
+            .iter()
+            .filter(|(_, token)| !self.has_stand_in(*token))
+            .map(|(paste, _)| *paste)
+            .collect();
+        self.dropped_uploads.extend(dropped);
+    }
+
     /// The chat's neutral filled text button (Load earlier turns, Retry, Use / Dismiss, the
     /// terminal picker's actions).
     pub(crate) fn chat_button(
@@ -420,6 +436,10 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
+        // Dictation being set up: a ring shows how far, and a press opens its dialog.
+        let setup = (action == "dictate" && !self.dictating(cx))
+            .then(|| super::dictation::setting_up(cx))
+            .flatten();
         let label = match action {
             "moreActions" => "More actions",
             "maximizeComposer" if self.maximized_window.is_some() => "Exit maximize",
@@ -428,8 +448,10 @@ impl NativeChatView {
             "filesLinks" => "Files & Links",
             "terminalView" => "Terminal View",
             "dictate" if self.dictating(cx) => "Stop dictating",
+            "dictate" if setup.is_some() => "Setting up dictation",
             "dictate" if super::dictation::dictation_unready(cx) => "Dictate isn't ready",
             "dictate" => "Dictate",
+            "attachPath" => "Attach images or files",
             _ => action,
         };
         // CDXC:SessionChat 2026-09-18 SEE-ALSO: The session-note presence dot and pressed state come from the core's composer chrome (`packages/gx-chat-core/src/composer/note.rs`), ported from React's `session-chat-composer-actions.tsx` chrome.
@@ -447,7 +469,10 @@ impl NativeChatView {
             _ => None,
         };
         // Greyed, still pressed: a press says why (the Unavailable card in `dictation.rs`).
-        let dimmed = action == "dictate" && !pressed && super::dictation::dictation_unready(cx);
+        let dimmed = action == "dictate"
+            && !pressed
+            && setup.is_none()
+            && super::dictation::dictation_unready(cx);
         // ••• turns red and says why while the terminal, off the row, reads not ready
         // (CDXC:Experience 2026-11-15 in gx-chat-core composer/row.rs).
         let issue = (action == "moreActions")
@@ -486,6 +511,19 @@ impl NativeChatView {
                     p.primary
                 },
             ))
+            .when_some(setup, |this, percent| {
+                let p = p.clone();
+                this.child(
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            super::dictation::paint_setup_ring(bounds, percent, &p, window)
+                        },
+                    )
+                    .absolute()
+                    .inset(px(0.0)),
+                )
+            })
             .when_some(badge, |this, badge| {
                 let dot = badge.is_empty();
                 this.child(
@@ -509,6 +547,14 @@ impl NativeChatView {
                 if let Some(issue) = issue.clone() {
                     return crate::app::native_sidebar::tooltips::compact_card_tooltip(
                         issue, 280.0, window, cx,
+                    );
+                }
+                if let Some(percent) = setup {
+                    return crate::app::native_sidebar::tooltips::compact_card_tooltip(
+                        format!("Setting up dictation\n{percent}% \u{b7} click to show"),
+                        240.0,
+                        window,
+                        cx,
                     );
                 }
                 // The microphone says what will transcribe (dictation.rs).
@@ -913,7 +959,6 @@ impl NativeChatView {
         .flatten()
         .map(|item| inset(item).into_any_element())
         .collect();
-        let bare_row = rows.one_row && above.is_empty();
         let editor = self.with_composer_top_right(
             div()
                 .id("composer-editor")
@@ -1049,8 +1094,8 @@ impl NativeChatView {
                 .mr(px(-2.0 * s))
                 .child(self.expand_button(p, cx))
         });
-        let options =
-            (!self.collab_guest()).then(|| self.render_option_pills(&model, &effort, p, cx));
+        let options = (!self.collab_guest() && !self.is_page_box())
+            .then(|| self.render_option_pills(&model, &effort, p, cx));
         let toolbar = self.render_toolbar(p, cx);
         // Quiet lines about the box itself (box_notes.rs), under its text.
         let notes = self
@@ -1067,21 +1112,6 @@ impl NativeChatView {
             .when(!maximized, |this| this.flex_shrink_0())
             .children(above)
             .map(|this| {
-                if rows.one_row {
-                    return this
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .w_full()
-                                .min_w_0()
-                                .gap(px(ROW_GAP * s))
-                                .children(options.map(|pills| div().flex_shrink_0().child(pills)))
-                                .child(div().flex_1().min_w_0().child(editor))
-                                .child(toolbar),
-                        )
-                        .children(notes);
-                }
                 this.child(
                     div()
                         .flex()
@@ -1109,6 +1139,7 @@ impl NativeChatView {
                         .w_full()
                         .min_w_0()
                         .gap(px(ROW_GAP * s))
+                        .mt(px((CONTROLS_GAP - metrics.row_gap_px) * s))
                         .children(options)
                         // The maximized editor has no top strip.
                         .when(maximized, |row| {
@@ -1168,7 +1199,7 @@ impl NativeChatView {
         // CDXC:SessionChat 2026-09-18 WHY: React's inline composer had a zero-height notification section before its field, contributing one grid gap even while idle. Reserve that same gap here when nothing stacks above the box.
         // The chat's pills ride in a strip along the box's top edge, inside its border
         // (pills_strip.rs); what the box holds under it is unchanged.
-        let pills_strip = if maximized || self.collab_guest() {
+        let pills_strip = if maximized || self.collab_guest() || self.is_page_box() {
             self.set_where_pill_shows_project(false, cx);
             None
         } else {
@@ -1212,7 +1243,7 @@ impl NativeChatView {
                         .w_full()
                         .min_w_0()
                         .px(px(PAD * s))
-                        .pt(px(if bare_row { PAD } else { PAD_TOP } * s))
+                        .pt(px(PAD_TOP * s))
                         .pb(px(PAD * s))
                         .when(maximized, |this| this.flex_1().min_h_0())
                         .child(content)
@@ -1221,7 +1252,7 @@ impl NativeChatView {
                         .children(self.render_dictation_pill(p, cx)),
                 ),
         );
-        if self.status_line_shown() && !self.collab_guest() {
+        if self.status_line_shown() && !self.collab_guest() && !self.is_page_box() {
             footer = footer.child(self.render_context_status(p, cx));
         }
         // Where the window's toasts sit above this chat (window/toast/placement.rs).

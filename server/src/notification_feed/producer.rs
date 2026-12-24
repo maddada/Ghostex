@@ -85,7 +85,10 @@ pub(crate) fn observe_agent_activity_result(
     if !entered_attention && !left_attention && !explicitly_acknowledged {
         return;
     }
-    let Some(session) = result.get("session") else {
+    let Some(session) = result
+        .get("session")
+        .filter(|session| !crate::flow_agent::is_flow_chat(session))
+    else {
         return;
     };
     let Some(session_id) = session
@@ -186,10 +189,19 @@ fn record_attention_row(
     let body = match kind {
         NOTIFICATION_FEED_KIND_BELL => "Terminal bell".to_string(),
         NOTIFICATION_FEED_KIND_FINISHED => last_assistant_message_text(session)
-            .map(|text| bounded_notification_body(&text))
+            .map(|text| {
+                bounded_notification_body(
+                    &ghostex_gx_chat_core::transcript::reference_words::reference_words(&text),
+                )
+            })
             .unwrap_or_else(|| "Finished a turn".to_string()),
         _ => approval_body(activity)
-            .or_else(|| last_assistant_message_text(session))
+            .or_else(|| {
+                last_assistant_message_text(session).map(|text| {
+                    ghostex_gx_chat_core::transcript::reference_words::reference_words(&text)
+                        .into_owned()
+                })
+            })
             .map(|text| bounded_notification_body(&text))
             .unwrap_or_else(|| "Waiting for your input".to_string()),
     };
@@ -206,6 +218,18 @@ fn record_attention_row(
     // notify.
     if kind == NOTIFICATION_FEED_KIND_FINISHED
         && crate::worker_alerts::is_background_session_for_paths(&state.paths, &repository, session)
+    {
+        return Ok(false);
+    }
+    // CDXC:Coordinators 2026-12-23 DECISION (Q1129 `one-place-no-auto-mirror`):
+    // Drop bare coordinator quiet-ack (`ok` / `okay` / `noted` / `got it`) turn-end rows from
+    // `notification_feed` even if the transcript flush raced `quiet_coordinator_turn_end`.
+    if kind == NOTIFICATION_FEED_KIND_FINISHED
+        && crate::coordinators::is_quiet_ack_text(&body)
+        && crate::coordinators::read_coordinator(&db, project_id, session_id)
+            .ok()
+            .flatten()
+            .is_some()
     {
         return Ok(false);
     }
@@ -253,6 +277,16 @@ fn record_attention_row(
                 .map(str::to_string),
         },
     )?;
+    // Additive screenTarget metadata: recorded before push announce so both the authenticated
+    // feed overlay and the privacy-safe push payload pick it up.
+    super::screen_target::record_from_attention_with_db(
+        &state.paths,
+        Some(&db),
+        session,
+        &row,
+        activity,
+        params,
+    );
     // CDXC:Notifications 2026-11-08: the row is the bell's either way; an attention the rule says
     // does not alert (a thread's finished turn, a coordinator's with nothing for the user, an
     // approval Autopilot answers) is written already read and goes to no phone, so the bell, the
@@ -454,6 +488,7 @@ fn record_attention_left(
     session_id: &str,
     include_deferred: bool,
 ) -> Result<bool, DomainStateError> {
+    super::screen_target::clear_ephemeral_for_session(session_id);
     let db = open_gxserver_database_with_busy_timeout(&state.paths, OBSERVER_BUSY_TIMEOUT)
         .map_err(|error| DomainStateError {
             code: "internalError",

@@ -138,6 +138,9 @@ fn turn_rows(path: &Path, since_ms: i64) -> TurnRows {
 
 /// What one row says about the turn; `None` for rows that say nothing about it.
 fn classify(row: &Value) -> Option<TurnRows> {
+    if crate::acp::claude_in_place_compaction::is_compaction_row(row) {
+        return None;
+    }
     match row["type"].as_str()? {
         "assistant" => Some(TurnRows::Reply),
         "system" => match row["subtype"].as_str()? {
@@ -146,7 +149,7 @@ fn classify(row: &Value) -> Option<TurnRows> {
             _ => None,
         },
         "user" => {
-            if row["isMeta"] == true || row["isCompactSummary"] == true {
+            if row["isMeta"] == true {
                 return None;
             }
             let content = &row["message"]["content"];

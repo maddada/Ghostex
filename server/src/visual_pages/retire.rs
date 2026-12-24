@@ -326,6 +326,27 @@ fn authorize_retire(
     Err("This Live page belongs to another session; only its owner, its coordinator, or an active thread of that coordinator can retire it.".to_string())
 }
 
+/// Whether `caller` has a say over the page: who may retire it may also report on its cards
+/// (cards.rs). A caller that is no session (the owner's own CLI or app) always has.
+pub(super) fn may_manage_page(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    caller: &crate::security::Principal,
+    id: &str,
+    record: &Value,
+) -> bool {
+    let Some(scope) = resolve_retire_caller(state, db, caller) else {
+        return true;
+    };
+    let publisher = record
+        .get("sessionRef")
+        .and_then(Value::as_str)
+        .map(crate::agent_hooks::probing::parse_global_session_ref)
+        .and_then(|(project_id, session_id)| project_id.zip(session_id));
+    let chats = chats_showing(db, id, publisher.clone());
+    authorize_retire(db, &scope, record, publisher.as_ref(), &chats).is_ok()
+}
+
 /// Retires `given` (page ids, `/visual/<id>` URLs, or source file paths) enforcing `caller`
 /// authorization and recording a passive-digest line when an active worker thread retires a page
 /// through its parent coordinator. `replaced_by` is `Some((new_id, new_title))` for

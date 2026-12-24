@@ -6,8 +6,8 @@
 //! Nothing is installed system-wide, nothing runs as root or administrator, and no key is involved.
 //!
 //! CDXC:Freefall 2026-12-16 DECISION:
-//! User (Q1662, "b-upstream"): "let's do linux wayland hyperland to begin with (this is what omarchy uses which is the most popular OS for agentic dev) ... i want this to be fork of freefall that we publish and use in ghostex". Linux installs the published fork (github.com/maddada/freefall, branch linux-hyprland): Freefall 0.2.0 plus wlr-screencopy capture, drive input through the wlr virtual pointer and keyboard, and `freefall-linux control`, which takes the same stdin commands as the Mac driver. The Mac keeps the upstream commit its Swift driver was written and tested against until that driver moves to 0.2.0.
-//! User (Q1745, "windows-upstream"): Windows next, from the same fork caught up to upstream Freefall 0.2.0 (branch windows): upstream's Windows client plus the same control mode, WASAPI live voice and paced typing. The desktop says it runs on Windows (`client: "windows"`), so a gxserver running in WSL installs the Windows helper for it too, with the brain in WSL.
+//! User (Q1662, "b-upstream"): "let's do linux wayland hyperland to begin with (this is what omarchy uses which is the most popular OS for agentic dev) ... i want this to be fork of freefall that we publish and use in ghostex". Linux installs the published fork (github.com/maddada/freefall, branch ghostex): Freefall plus wlr-screencopy capture, drive input through the wlr virtual pointer and keyboard, and `freefall-linux control`, which takes the same stdin commands as the Mac driver.
+//! User (Q1745, "windows-upstream"): Windows next, from the same fork: upstream's Windows client plus the same control mode and WASAPI live voice. The desktop says it runs on Windows (`client: "windows"`), so a gxserver running in WSL installs the Windows helper for it too, with the brain in WSL.
 //!
 //! CDXC:Freefall 2026-12-15 DECISION:
 //! User (Q1655, "Ghostex installs it on first use"): the first time Freefall is turned on, Ghostex asks, then downloads a version we checked and builds it in its own folder, the way Install Hex works for Dictation. The commit is pinned and checked after the download; moving to a newer Freefall means reviewing it again and changing the pins below.
@@ -36,7 +36,7 @@ pub(super) enum Client {
 
 impl Client {
     /// This gxserver's own platform's client.
-    fn native() -> Self {
+    pub(super) fn native() -> Self {
         if cfg!(windows) {
             Self::Windows
         } else if cfg!(target_os = "linux") {
@@ -93,38 +93,37 @@ struct Pin {
     helper: Helper,
 }
 
-/// The pins (reviewed: MIT, pinned dependencies, no install hooks, network only to the model
-/// providers the user picks). Mac: upstream 0.1.0, which its Swift driver was written against.
-/// Linux: Ghostex's fork at the same base as Windows (upstream 0.2.0 at e369e3e plus the Hyprland
-/// and sway client and the shared control mode, 2026-12-16).
-/// Windows: the fork's windows branch (upstream 0.2.0 at e369e3e plus the control mode, WASAPI
-/// voice and paced typing, 2026-12-16), its `freefall-windows.exe` built from that commit.
+/// The pins (reviewed 2026-12-24: MIT, pinned dependencies, no install hooks, network only to the
+/// model providers the user picks), all Freefall 0.3.1. Mac: upstream's release commit, with
+/// Ghostex's own Swift driver. Linux and Windows: one commit of Ghostex's fork, which is that
+/// release plus the shared control mode, the Hyprland and sway client and WASAPI voice; both
+/// helpers are built from it.
 fn pin(client: Client) -> Pin {
     match client {
         Client::Mac => Pin {
             repository: "https://github.com/walidboulanouar/freefall",
-            commit: "73a42ccf248f223d8be67164eee7735c5767de99",
-            label: "0.1.0 (73a42cc)",
+            commit: "88520b21c6afdb85ad616d3486ca6cf988a40eeb",
+            label: "0.3.1 (88520b2)",
             helper: Helper::Swift,
         },
         Client::Linux => Pin {
             repository: "https://github.com/maddada/freefall",
-            commit: "a4ac95a6692718dfee76ffb1e859d5910855db0e",
-            label: "0.2.0 for Linux (a4ac95a)",
+            commit: "ba855b5cd3eb6a053cf94fa3bdafc943eeeb3dc8",
+            label: "0.3.1 for Linux (ba855b5)",
             helper: Helper::Download {
-                url: "https://github.com/maddada/freefall/releases/download/ghostex-linux-a4ac95a/freefall-linux-x86_64",
-                sha256: "57e71b97dc8831271192933e73000d1b5ef3c9440cbf8d210fc78661cb7d81b1",
+                url: "https://github.com/maddada/freefall/releases/download/ghostex-0.3.1-ba855b5/freefall-linux-x86_64",
+                sha256: "1e56edd69aa5debd837879f66c7f1a523f08cbb040c833b4eaf5a846a5516411",
                 file_name: "freefall-linux",
                 usage: "usage: freefall-linux control",
             },
         },
         Client::Windows => Pin {
             repository: "https://github.com/maddada/freefall",
-            commit: "b9d6f1c470901d0a287d41aab783f4dec47b2fa3",
-            label: "0.2.0 for Windows (b9d6f1c)",
+            commit: "ba855b5cd3eb6a053cf94fa3bdafc943eeeb3dc8",
+            label: "0.3.1 for Windows (ba855b5)",
             helper: Helper::Download {
-                url: "https://github.com/maddada/freefall/releases/download/ghostex-windows-b9d6f1c/freefall-windows-x86_64.exe",
-                sha256: "4a0bf4aef5da16a30f1a49f85944fbba57f3b4ee2377be7d55092533141035e5",
+                url: "https://github.com/maddada/freefall/releases/download/ghostex-0.3.1-ba855b5/freefall-windows-x86_64.exe",
+                sha256: "e6dcac914f1107ba413983d8e20bd217500d1eed251fc5cdcdaf12c18760f8ce",
                 file_name: "freefall-windows.exe",
                 usage: "usage: freefall-windows control",
             },

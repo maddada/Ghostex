@@ -1,0 +1,301 @@
+//! The keyboard while Islands is on. The keys for moving between panes, tabs and splits do the same
+//! between islands, and those that act on a pane of today's window do nothing while it is out of
+//! sight. Everything else (the chats' and terminals' keys, the sidebar's, Quick Access, Settings) works as always.
+//!
+//! These run before the app's own handlers (render/root_actions.rs).
+
+use ghostex_islands_core::Action;
+use gpui::{Context, Div, InteractiveElement as _, KeyDownEvent, Window};
+
+use super::page_bar::PageWish;
+use crate::GhostexGpuiApp;
+use crate::app::actions::*;
+use crate::app::element::page_keys::page_has_key_first;
+use crate::app::hotkeys::RunConfiguredGhostexHotkey;
+use crate::app::model::GpuiFocusedSurfaceZoomCommand;
+use crate::app::page_find_bar::PageFindCommand;
+
+/// What a configured hotkey does in the strip; `None` for one that has nothing to do there.
+fn hotkey(id: &str) -> Option<Option<Action>> {
+    Some(match id {
+        "focusLeft" => Some(Action::FocusLeft),
+        "focusRight" => Some(Action::FocusRight),
+        "focusUp" => Some(Action::FocusUp),
+        "focusDown" => Some(Action::FocusDown),
+        "focusPreviousPaneTab" => Some(Action::PrevTab),
+        "focusNextPaneTab" => Some(Action::NextTab),
+        "toggleAgentsFocusMode" => Some(Action::ToggleFill),
+        "closeFocusedSurface" => Some(Action::Close),
+        "mergeAllTabs"
+        | "rotatePanesClockwise"
+        | "focusPreviousGroup"
+        | "focusNextGroup"
+        | "sleepFocusedSession"
+        | "sleepFocusedSessionSecondKey"
+        | "closeFocusedSession"
+        | "expandViewPanel"
+        | "expandViewPanelFully" => None,
+        _ => return None,
+    })
+}
+
+/// What it does to the page that has the focus.
+fn on_a_page(id: &str) -> Option<PageWish> {
+    Some(match id {
+        "navigateHistoryBack" => PageWish::Back,
+        "navigateHistoryForward" => PageWish::Forward,
+        "reloadBrowserPage" => PageWish::Reload,
+        "openBrowserHistory" => PageWish::History,
+        "findInFocusedView" => PageWish::Find(None),
+        "findNextInBrowser" => PageWish::Find(Some(PageFindCommand::Next)),
+        "findPreviousInBrowser" => PageWish::Find(Some(PageFindCommand::Previous)),
+        "zoomInFocusedView" => PageWish::Zoom(GpuiFocusedSurfaceZoomCommand::In),
+        "zoomOutFocusedView" => PageWish::Zoom(GpuiFocusedSurfaceZoomCommand::Out),
+        "resetFocusedViewZoom" => PageWish::Zoom(GpuiFocusedSurfaceZoomCommand::Reset),
+        _ => return None,
+    })
+}
+
+fn with_command_and_option(key: &str, shift: bool) -> Option<Action> {
+    Some(match (key, shift) {
+        ("left", true) => Action::MoveLeft,
+        ("right", true) => Action::MoveRight,
+        ("up", true) => Action::MoveUp,
+        ("down", true) => Action::MoveDown,
+        ("enter", false) => Action::ToggleFill,
+        ("m", false) => Action::Merge,
+        ("o", false) => Action::ToggleOverview,
+        _ => return None,
+    })
+}
+
+/// With no other key held, in the overview.
+fn in_overview(key: &str) -> Option<Action> {
+    Some(match key {
+        "left" => Action::FocusLeft,
+        "right" => Action::FocusRight,
+        "up" => Action::FocusUp,
+        "down" => Action::FocusDown,
+        "enter" | "escape" => Action::ToggleOverview,
+        _ => return None,
+    })
+}
+
+fn on<A: gpui::Action>(
+    root: Div,
+    cx: &mut Context<GhostexGpuiApp>,
+    run: impl Fn(&mut GhostexGpuiApp, &mut Context<GhostexGpuiApp>) + 'static,
+) -> Div {
+    root.capture_action(cx.listener(move |this, _: &A, _, cx| {
+        run(this, cx);
+        cx.stop_propagation();
+    }))
+}
+
+/// The key of the hotkey `id`, for a page that has the focus. Anything else gets it as ever.
+fn on_page<A: gpui::Action>(root: Div, cx: &mut Context<GhostexGpuiApp>, id: &'static str) -> Div {
+    root.capture_action(cx.listener(move |this, _: &A, _, cx| {
+        let asked = on_a_page(id).and_then(|wish| this.ask_focused_island_page(wish, cx));
+        if asked.is_some() {
+            cx.stop_propagation();
+        }
+    }))
+}
+
+impl GhostexGpuiApp {
+    fn islands_act(&mut self, action: Action, cx: &mut Context<Self>) {
+        // From the Inbox a key that names a place goes there; any other only brings the strip back,
+        // for nobody sees what it would do there.
+        if self.islands_leave_inbox(cx)
+            && !matches!(action, Action::Lane(_) | Action::ToggleOverview)
+        {
+            return;
+        }
+        let stage = self.islands_stage(cx);
+        if action == Action::Close {
+            // Named, so it is still this one after a question.
+            let focused = stage.read(cx).scene.lanes.current();
+            let focused = focused.and_then(|lane| lane.focused());
+            if let Some((tile, tab)) = focused.map(|tile| (tile.id, tile.active)) {
+                self.islands_close(Action::CloseTab(tile, tab), "tabShortcut", cx);
+            }
+            return;
+        }
+        stage.update(cx, |stage, cx| stage.act(action, cx));
+    }
+
+    /// A new terminal opens beside the focused island, in its lane (`gx_store_flow_chat_made`), so a
+    /// split is the same thing.
+    fn islands_new_terminal(&mut self, cx: &mut Context<Self>) {
+        self.gx_store_create_terminal(None, cx).detach();
+    }
+
+    fn islands_say_no_commands(&mut self, cx: &mut Context<Self>) {
+        self.islands_send_to_classic("The Commands pane opens in Classic.", cx);
+    }
+
+    pub(crate) fn with_islands_keys(&self, root: Div, cx: &mut Context<Self>) -> Div {
+        if !self.islands_on() {
+            return root;
+        }
+        let act = |action: Action| {
+            move |this: &mut Self, cx: &mut Context<Self>| this.islands_act(action, cx)
+        };
+        let nothing = |_: &mut Self, _: &mut Context<Self>| {};
+        let root = on::<FocusWorkspaceLeft>(root, cx, act(Action::FocusLeft));
+        let root = on::<FocusWorkspaceRight>(root, cx, act(Action::FocusRight));
+        let root = on::<FocusWorkspaceUp>(root, cx, act(Action::FocusUp));
+        let root = on::<FocusWorkspaceDown>(root, cx, act(Action::FocusDown));
+        let root = on::<ToggleAgentsFocusMode>(root, cx, act(Action::ToggleFill));
+        let root = on::<CloseFocusedSurface>(root, cx, act(Action::Close));
+        let root = on::<CloseFocusedSurfaceMenuOnly>(root, cx, act(Action::Close));
+        let root = on::<NewTerminalTab>(root, cx, Self::islands_new_terminal);
+        let root = on::<SplitFocusedTerminalRight>(root, cx, Self::islands_new_terminal);
+        let root = on::<SplitFocusedTerminalDown>(root, cx, Self::islands_new_terminal);
+        let root = on::<NewBrowserTab>(root, cx, |this, cx| this.islands_new_page(None, cx));
+        let root = on::<OpenCommandPane>(root, cx, Self::islands_say_no_commands);
+        let root = on::<MergeAllTabs>(root, cx, nothing);
+        let root = on::<SleepFocusedSession>(root, cx, nothing);
+        let root = on::<WakeFocusedSession>(root, cx, |this, cx| {
+            this.wake_focused_island_terminal(cx);
+        });
+        let root = on_page::<ReloadFocusedBrowser>(root, cx, "reloadBrowserPage");
+        let root = on_page::<OpenBrowserHistory>(root, cx, "openBrowserHistory");
+        let root = on_page::<FindInFocusedTerminal>(root, cx, "findInFocusedView");
+        let root = on_page::<FindNextInFocusedBrowser>(root, cx, "findNextInBrowser");
+        let root = on_page::<FindPreviousInFocusedBrowser>(root, cx, "findPreviousInBrowser");
+        let root = on_page::<ZoomInFocusedSurface>(root, cx, "zoomInFocusedView");
+        let root = on_page::<ZoomOutFocusedSurface>(root, cx, "zoomOutFocusedView");
+        let root = on_page::<ResetFocusedSurfaceZoom>(root, cx, "resetFocusedViewZoom");
+        root.capture_action(
+            cx.listener(|this, run: &RunConfiguredGhostexHotkey, _, cx| {
+                if this.islands_run_hotkey(&run.action_id, cx) {
+                    cx.stop_propagation();
+                }
+            }),
+        )
+    }
+
+    /// What a hotkey of Settings, or its row in Quick Access, does in the strip. `false` for one that
+    /// has nothing to do with it and does what it always does.
+    pub(crate) fn islands_run_hotkey(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        if !self.islands_on() {
+            return false;
+        }
+        if let Some(wish) = on_a_page(id)
+            && self.ask_focused_island_page(wish, cx).is_some()
+        {
+            return true;
+        }
+        match (hotkey(id), id) {
+            (Some(action), _) => {
+                if let Some(action) = action {
+                    self.islands_act(action, cx);
+                }
+            }
+            (None, "createSession" | "splitMore" | "splitMoreDown" | "splitSessionRight") => {
+                self.islands_new_terminal(cx);
+            }
+            (None, "openBrowserPane") => self.islands_new_page(None, cx),
+            (None, "openCommandsPanel" | "openCommandsPanelSecondKey") => {
+                self.islands_say_no_commands(cx);
+            }
+            (None, "popOutPane") => self.islands_pop_out_focused(cx),
+            (None, "wakeFocusedSession") => {
+                self.wake_focused_island_terminal(cx);
+            }
+            // There is no page to do it to.
+            (None, "reloadBrowserPage" | "openBrowserHistory") => {}
+            (None, "focusLastTerminal") => self.focus_last_island_terminal(cx),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Lane 1 to 9 as the sidebar lists them. One with something open comes into view as it was
+    /// left; any other opens as a click on its row does.
+    fn islands_go_to_lane(&mut self, number: usize, cx: &mut Context<Self>) {
+        let Some(flow) = self.gx_store_flow_lane_slot(number) else {
+            return;
+        };
+        let lane = self.islands.lanes.lane(&flow);
+        let stage = self.islands_stage(cx);
+        let lanes = &stage.read(cx).scene.lanes;
+        let open = lane.and_then(|id| lanes.list().iter().position(|lane| lane.id == id));
+        match open {
+            Some(at) => self.islands_act(Action::Lane(at), cx),
+            None => {
+                let _ = self.go_to_flow_lane(&flow, cx);
+            }
+        }
+    }
+
+    /// The strip's own keys, which today's window has no hotkey for. Returns whether it was one.
+    pub(crate) fn islands_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.islands_on()
+            || self.islands_field_focused(window, cx)
+            || page_has_key_first(window, cx)
+        {
+            return false;
+        }
+        let keys = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        // A menu, a field of the sidebar's and the like keep their keys.
+        let free = window
+            .focused(cx)
+            .is_none_or(|focused| focused == self.root_action_focus_handle);
+        let stage = self.islands_stage(cx);
+        let overview = stage.read(cx).scene.in_overview();
+        let with_command = keys.platform && keys.number_of_modifiers() == 1;
+        if key == "l" && with_command {
+            return self.edit_focused_island_address(window, cx);
+        }
+        // Without a text field its Undo is no action, so render/root_actions.rs never hears of it.
+        if key == "z" && with_command {
+            return self.run_sidebar_undo(None, cx);
+        }
+        let with_option_too = keys.platform && keys.alt && !keys.control && !keys.function;
+        if with_option_too
+            && !keys.shift
+            && let Ok(lane @ 1..=9) = key.parse()
+        {
+            self.islands_go_to_lane(lane, cx);
+            return true;
+        }
+        if self.islands_inbox().is_some() && !with_option_too {
+            let leaves = free && key == "escape" && !keys.modified();
+            return leaves && self.islands_leave_inbox(cx);
+        }
+        let action = if with_option_too {
+            with_command_and_option(key, keys.shift)
+        } else if free && overview && !keys.modified() {
+            in_overview(key)
+        } else {
+            None
+        };
+        if let Some(action) = action {
+            self.islands_act(action, cx);
+            return true;
+        }
+        // Typing goes to the island that last had the focus.
+        let typed = event.keystroke.key_char.as_deref().unwrap_or_default();
+        if free
+            && !overview
+            && !keys.platform
+            && !keys.control
+            && !typed.is_empty()
+            && !typed.contains(char::is_control)
+        {
+            if stage.update(cx, |stage, cx| stage.unblur(cx)) {
+                self.islands_reconcile(cx);
+            }
+            return self.wake_focused_island_terminal(cx);
+        }
+        false
+    }
+}

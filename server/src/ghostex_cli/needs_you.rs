@@ -52,7 +52,7 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
             if parsed.flags.truthy("holds") {
                 params.insert("holds".into(), json!(true));
             }
-            for key in ["detail", "command", "recommended"] {
+            for key in ["detail", "command", "recommended", "window"] {
                 if let Some(value) = flag(&parsed, key) {
                     params.insert(key.into(), json!(value));
                 }
@@ -84,6 +84,11 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
             for key in ["detail", "details", "link", "availability"] {
                 if let Some(value) = flag(&parsed, key) {
                     params.insert(key.into(), json!(value));
+                }
+            }
+            if subcommand != "suggest" {
+                if let Some(what) = review_flag(rest)? {
+                    params.insert("review".into(), json!(what));
                 }
             }
             if matches!(subcommand, "status" | "answer") && parsed.flags.truthy("checkpoint") {
@@ -135,6 +140,22 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
     Ok(())
 }
 
+/// `--review "<what to check>"`: puts a finished report under the Inbox's Review section
+/// (session_needs_you/review.rs), refused without saying what to check.
+pub(super) fn review_flag(args: &[String]) -> CliResult<Option<String>> {
+    let named = args
+        .iter()
+        .any(|arg| arg == "--review" || arg.starts_with("--review="));
+    if !named {
+        return Ok(None);
+    }
+    let what = repeated(args, "review")
+        .pop()
+        .filter(|what| !what.starts_with("--"));
+    crate::session_needs_you::review_what_to_check(Some(&json!(what)))
+        .map_err(|error| usage_error(&error.to_string()))
+}
+
 fn print_answer(subcommand: &str, answer: &Value) {
     let text = |key: &str| answer.get(key).and_then(Value::as_str).unwrap_or_default();
     match subcommand {
@@ -144,25 +165,29 @@ fn print_answer(subcommand: &str, answer: &Value) {
             } else {
                 "Pings"
             };
+            let window_note = window_note(answer);
             println!(
-                "{} added to your coordinator's {bucket} ({}). The user's answer routes directly back to you as \"{}: <answer>\".",
+                "{} added to your coordinator's {bucket} ({}){window_note}. The user's answer routes directly back to you as \"{}: <answer>\".",
                 text("tag"),
                 text("item"),
                 text("tag"),
             );
         }
-        "add" => println!(
-            "{} added above the chat box. The user's answer arrives as a message: \"{}: Done\".",
-            text("tag"),
-            text("tag"),
-        ),
+        "add" => {
+            let window_note = window_note(answer);
+            println!(
+                "{} added above the chat box{window_note}. The user's answer arrives as a message: \"{}: Done\".",
+                text("tag"),
+                text("tag"),
+            );
+        }
         "suggest" if answer["coordinator"] == true => println!(
-            "{} added under Statuses in your coordinator's Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches your coordinator as a message.",
+            "{} added under Suggestions in your coordinator's Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches your coordinator as a message.",
             text("id"),
             text("title"),
         ),
         "suggest" => println!(
-            "{} added under Statuses in the Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches you as a message.",
+            "{} added under Suggestions in the Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches you as a message.",
             text("id"),
             text("title"),
         ),
@@ -170,6 +195,26 @@ fn print_answer(subcommand: &str, answer: &Value) {
             "Updated In progress silently (\"{}\"): held out of Inbox > Finished while {}. Pass --checkpoint only if the user explicitly asked for a mid-task check-in.",
             text("title"),
             text("reason"),
+        ),
+        "status" | "answer" if answer["awaitsPullRequest"] == true => println!(
+            "{} added to {} Inbox (\"{}\"). Silent; it waits under Review until its pull request is merged, and under Finished after that.",
+            text("id"),
+            if answer["coordinator"] == true {
+                "your coordinator's"
+            } else {
+                "the"
+            },
+            text("title"),
+        ),
+        "status" | "answer" if answer["review"] == true => println!(
+            "{} added under Review in {} Inbox (\"{}\"). Silent; when the user approves it, a message says so and you go ahead.",
+            text("id"),
+            if answer["coordinator"] == true {
+                "your coordinator's"
+            } else {
+                "the"
+            },
+            text("title"),
         ),
         "status" | "answer" if answer["coordinator"] == true => println!(
             "{} added under Finished in your coordinator's Inbox (\"{}\"). Silent; the user marks it Seen.",
@@ -288,6 +333,25 @@ fn print_answer(subcommand: &str, answer: &Value) {
             }
         }
         _ => println!("{} cleared.", text("tag")),
+    }
+}
+
+/// " (linked to <app> window <id>)" for a to-do about one window.
+fn window_note(answer: &Value) -> String {
+    let Some(win) = answer.get("window").and_then(Value::as_object) else {
+        return String::new();
+    };
+    let Some(id) = win.get("windowId").and_then(Value::as_u64) else {
+        return String::new();
+    };
+    let app = win
+        .get("appName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match app {
+        Some(name) => format!(" (linked to {name} window {id})"),
+        None => format!(" (linked to window {id})"),
     }
 }
 

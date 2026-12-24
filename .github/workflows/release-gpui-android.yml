@@ -98,7 +98,7 @@ jobs:
           bun-version: 1.4.5
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.3
+          node-version: 24.24.0
       - name: Restore pinned React Native sources
         env:
           GH_TOKEN: ${{ github.token }}

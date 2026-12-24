@@ -15,6 +15,14 @@ code_server_node_distribution_arch() {
 code_server_node_distribution_sha256() {
 	local distribution_arch="$1"
 	case "$CODE_SERVER_APP_NODE_VERSION:$distribution_arch" in
+	24.24.0:arm64)
+		printf 'b44dda7ea8b483f634fc68905757ce3f75f20a52467d748a12dfc364eb605960\n'
+		return 0
+		;;
+	24.24.0:x64)
+		printf '9f749d88dc6e897408052afabe47634f9543b3f79a1e019324cbc8adba4c4862\n'
+		return 0
+		;;
 	24.22.3:arm64)
 		printf '1d64136c8a43d648d1b3bad10797a4c995b1ca032d2bde8799de43b37f058fe5\n'
 		return 0
@@ -251,7 +259,7 @@ code_server_vscode_target() {
 
 code_server_vscode_ripgrep_bin() {
 	local vscode_root="$1"
-	printf '%s/node_modules/@vscode/ripgrep/bin/rg\n' "$vscode_root"
+	printf '%s/node_modules/@vscode/ripgrep-universal/bin/%s/rg\n' "$vscode_root" "$(code_server_vscode_target)"
 }
 
 code_server_vscode_payload_digest() {
@@ -284,11 +292,11 @@ code_server_vscode_payload_digest() {
 		"${vscode_pnpm_install_inputs[@]}"
 }
 
-# Sets vscode_pnpm_install_inputs to fingerprint_inputs arguments for every pnpm install root of VS Code 1.146 (the root install runs build/, remote/ and extensions/ from its postinstall).
+# Sets vscode_pnpm_install_inputs to fingerprint_inputs arguments for every pnpm install root of VS Code (the root install, whose workspace holds the extensions since 1.151, runs build/ and remote/ from its postinstall).
 set_vscode_pnpm_install_inputs() {
 	local install_root
 	vscode_pnpm_install_inputs=()
-	for install_root in "" build/ remote/ extensions/; do
+	for install_root in "" build/ remote/; do
 		vscode_pnpm_install_inputs+=(
 			--path "$CODE_SERVER_ROOT/lib/vscode/${install_root}pnpm-lock.yaml"
 			--path "$CODE_SERVER_ROOT/lib/vscode/${install_root}pnpm-workspace.yaml"
@@ -413,14 +421,14 @@ ensure_code_server_payload() {
 	payload_digest="$(code_server_vscode_payload_digest "$vscode_target" "$node_identity" "$pnpm_version" "$package_version" "$commit")"
 	vscode_deps_digest="$(code_server_vscode_deps_digest "$node_identity" "$pnpm_version")"
 	payload_cache_key="code-server-vscode-payload-$GHOSTEX_MACOS_ARCH"
-	# CDXC:CodeEditor 2026-06-09-17:06: Embedded VS Code search depends on @vscode/ripgrep/bin/rg. Rebuild the generated REH web payload when code-server packaging inputs change, server-main.js is missing, or ripgrep is missing/wrong-arch so `cargo xtask start` and release builds cannot reuse a stale payload that opens but fails search.
+	# CDXC:CodeEditor 2026-06-09-17:06: Embedded VS Code search depends on @vscode/ripgrep-universal/bin/<platform>/rg. Rebuild the generated REH web payload when code-server packaging inputs change, server-main.js is missing, or ripgrep is missing/wrong-arch so `cargo xtask start` and release builds cannot reuse a stale payload that opens but fails search.
 	if ! cache_matches "$payload_cache_key" "$payload_digest" "$vscode_release_root/out/server-main.js" "$vscode_ripgrep_bin" "$vscode_release_root/$(code_server_native_module_marker)" ||
 		! binary_supports_macos_arch "$vscode_ripgrep_bin" "$GHOSTEX_MACOS_ARCH"; then
 		(
 			cd "$CODE_SERVER_ROOT/lib/vscode"
 			# CDXC:CodeEditor 2026-09-14 WHY:
 			# A submodule update can leave node_modules from the previous VS Code revision, failing gulp on newly required packages.
-			# The deps stamp covers VS Code's root, build, remote, and extension install roots as well as the Node and pnpm versions.
+			# The deps stamp covers VS Code's root, build and remote install roots as well as the Node and pnpm versions.
 			if ! cache_matches "code-server-vscode-deps" "$vscode_deps_digest" "remote/$(code_server_native_module_marker)" ||
 				[[ -n "$(code_server_npm_node_modules "$CODE_SERVER_ROOT/lib/vscode")" ]]; then
 				echo "Installing VS Code dependencies from the current lockfiles..."
@@ -487,10 +495,10 @@ package_code_server_if_needed() {
 		--path "$CODE_SERVER_ROOT/.node-version" \
 		--path "$CODE_SERVER_ROOT/src/browser")"
 	# CDXC:CodeEditor 2026-06-08-12:17: The app bundle must contain a self-contained code-server runtime at Web/code-server and the single shared Node executable at Web/code-server/lib/node. Missing code-server resources are build failures instead of installed-user Node prompts.
-	if cache_matches "code-server-package-$GHOSTEX_MACOS_ARCH" "$package_digest" "$target_dir/out/node/entry.js" "$target_dir/lib/vscode/out/server-main.js" "$target_dir/lib/vscode/node_modules/@vscode/ripgrep/bin/rg" "$target_dir/lib/node" "$target_dir/node_modules" "$expected_node_pty_prebuild" "$target_dir/lib/vscode/$(code_server_native_module_marker)" &&
+	if cache_matches "code-server-package-$GHOSTEX_MACOS_ARCH" "$package_digest" "$target_dir/out/node/entry.js" "$target_dir/lib/vscode/out/server-main.js" "$(code_server_vscode_ripgrep_bin "$target_dir/lib/vscode")" "$target_dir/lib/node" "$target_dir/node_modules" "$expected_node_pty_prebuild" "$target_dir/lib/vscode/$(code_server_native_module_marker)" &&
 		binary_supports_macos_arch "$expected_node_pty_prebuild" "$GHOSTEX_MACOS_ARCH" &&
 		binary_supports_macos_arch "$target_dir/lib/node" "$GHOSTEX_MACOS_ARCH" &&
-		binary_supports_macos_arch "$target_dir/lib/vscode/node_modules/@vscode/ripgrep/bin/rg" "$GHOSTEX_MACOS_ARCH"; then
+		binary_supports_macos_arch "$(code_server_vscode_ripgrep_bin "$target_dir/lib/vscode")" "$GHOSTEX_MACOS_ARCH"; then
 		# CDXC:CodeEditor 2026-06-08-16:23: Web/code-server is a shared staging directory reused by arm64 and x86_64 release passes. A per-arch cache stamp is only valid when the staged Node executable still contains the requested CPU slice; otherwise restage the package so app validation uses the matching runtime.
 		echo "code-server package is current; skipping package rebuild."
 		return 0

@@ -177,6 +177,12 @@ pub(crate) fn gpui_chat_owned_hotkey_action_id(action_id: &str) -> bool {
             | "catchUpReply"
             | "catchUpDetails"
             | "catchUpUndo"
+            | "catchUpAnswer1"
+            | "catchUpAnswer2"
+            | "catchUpAnswer3"
+            | "catchUpAnswer4"
+            | "unsendMessage"
+            | "sendWaitingNow"
             | "replyAddToPrompt"
             | "replySend"
             | "newChatPickProject"
@@ -212,6 +218,7 @@ pub(crate) fn gpui_focused_chat_hotkey_action_id(action_id: &str) -> bool {
         action_id,
         "focusChatComposer"
             | "focusSessionInbox"
+            | "openCatchUp"
             | "copyLastChatCodeBlock"
             | "copyLastChatReply"
             | "toggleChatSummaryMode"
@@ -375,12 +382,19 @@ pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("inboxReply", "r"),
     ("inboxOpenLink", "o"),
     ("inboxMarkRead", "right"),
+    ("openCatchUp", "ctrl+alt+u"),
     ("catchUpLater", "left"),
     ("catchUpRead", "right"),
     ("catchUpOpenLink", "o"),
     ("catchUpReply", "r"),
     ("catchUpDetails", "d"),
     ("catchUpUndo", "z"),
+    ("catchUpAnswer1", "1"),
+    ("catchUpAnswer2", "2"),
+    ("catchUpAnswer3", "3"),
+    ("catchUpAnswer4", "4"),
+    ("unsendMessage", "cmd+z"),
+    ("sendWaitingNow", "cmd+enter"),
     ("replyAddToPrompt", "alt+enter"),
     ("replySend", "enter"),
     // CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs.

@@ -1,11 +1,11 @@
-//! Which controls the chat box's row shows (Settings > Experience): the mode picker, the terminal
+//! Which controls the chat box's row shows (Settings > Experience): the terminal
 //! button, the context ring and the computer's Maximize. Each host sends its own switches (the
 //! desktop and the web build from the computer's settings file, the phone from its own settings),
 //! and the core says what the row leaves out, so both renderers draw the same row.
 //!
 //! CDXC:Experience 2026-11-15 DECISION:
-//! User, Q3281 and Q3282 (packages/settings-catalog/src/experience.rs has the whole decision): a control the row leaves out moves into ••• (Terminal View and Maximize fold there as a narrow row folds them; the context ring stays under More › Context window), the effort always shows, and a hidden mode picker shows no mode at all. Of the terminal: "we need to color the 3 dots button red when there's an issue with terminal, so ppl would know (hovering over the red 3 dots button says the issue)", so while the terminal button is off the row and the terminal reads not ready, `terminalIssue` says why and the ••• button turns red with it (a hover on the computer, the Terminal View row's words on the phone).
-//! SEE-ALSO: apps/desktop/src/app/native_chat/toolbar.rs and actions.rs (the computer's row and •••), apps/mobile/app/src/chat/native/composer/NativeComposer.tsx and menus.ts (the phone's), server/src/agents/mode_picker_off.rs (Auto or Bypass permissions with the picker off).
+//! User, Q3281 and Q3282 (packages/settings-catalog/src/experience.rs has the whole decision): a control the row leaves out moves into ••• (Terminal View and Maximize fold there as a narrow row folds them; the context ring stays under More › Context window), and the effort always shows. The row had a mode picker switch until 2026-12-23, when the mode moved into the model list for everyone (CDXC:SessionChat 2026-12-23 in composer/layout.rs); hosts that still send `modePicker` are read as before without it. Of the terminal: "we need to color the 3 dots button red when there's an issue with terminal, so ppl would know (hovering over the red 3 dots button says the issue)", so while the terminal button is off the row and the terminal reads not ready, `terminalIssue` says why and the ••• button turns red with it (a hover on the computer, the Terminal View row's words on the phone).
+//! SEE-ALSO: apps/desktop/src/app/native_chat/toolbar.rs and actions.rs (the computer's row and •••), apps/mobile/app/src/chat/native/composer/NativeComposer.tsx and menus.ts (the phone's).
 
 use serde::{Deserialize, Serialize};
 
@@ -15,9 +15,6 @@ use crate::state::ChatState;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposerRowSettings {
-    /// `chatComposerModePicker`.
-    #[serde(default = "on")]
-    pub mode_picker: bool,
     /// `chatComposerTerminalButton`.
     #[serde(default = "on")]
     pub terminal_button: bool,
@@ -42,7 +39,6 @@ fn on() -> bool {
 impl Default for ComposerRowSettings {
     fn default() -> Self {
         Self {
-            mode_picker: true,
             terminal_button: true,
             context_ring: true,
             maximize: true,
@@ -58,9 +54,6 @@ pub struct ComposerRow {
     /// Toolbar controls (`COMPOSER_CONTROLS` ids) that always sit in ••• instead of the row.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folded: Vec<String>,
-    /// No mode picker: the mode pill, the mode in the model pill and its menu are gone.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub hide_mode: bool,
     /// No context ring on the row; More › Context window still opens it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hide_context_ring: bool,
@@ -83,7 +76,7 @@ const NOT_READY: &str = "The terminal is not ready for a message. Open Terminal 
 /// SEE-ALSO: apps/desktop/src/app/native_chat/actions.rs (`folded_toolbar_rows`), apps/mobile/app/src/chat/native/composer/menus.ts.
 pub fn document(state: &ChatState) -> ComposerRow {
     let settings = state.core.composer_row;
-    let non_cli = state.session.non_cli_mode;
+    let non_cli = state.session.is_native();
     let mut folded = Vec::new();
     if !settings.maximize {
         folded.push("maximize".to_string());
@@ -101,7 +94,6 @@ pub fn document(state: &ChatState) -> ComposerRow {
         });
     ComposerRow {
         folded,
-        hide_mode: !settings.mode_picker,
         hide_context_ring: !settings.context_ring,
         terminal_issue,
     }

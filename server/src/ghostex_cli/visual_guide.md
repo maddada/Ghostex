@@ -389,7 +389,9 @@ named states behind its buttons, such as `["Working", "Asked first"]`) and
 `script` (JavaScript as a string, a list of lines, or a `.js` file next to the
 spec), which goes at the end of the page and can use `ghostex.picks` and
 `ghostex.example`. Put the example's question in the same section, so its
-cards sit right under the example.
+cards sit right under the example. A report section that shows one choice of a
+question asked further down takes `"pick": {"question": "merge", "choice": "merge"}`
+(that question's `name` and the choice's `value`): it gets that choice's Pick button.
 A section that asks something adds `question` (its text; `tag`, `name`,
 `note` and `multiple` are optional) and either:
 
@@ -439,7 +441,7 @@ they exist before using them if the page may open there.
 
 ### A status page is short
 
-A page that asks nothing is a status: it waits under Statuses in the reader's
+A page that asks nothing is a status: it waits under Review in the reader's
 Inbox, and they read it in a few seconds. Build it from a status spec
 (`ghostex visual build --example status`), which has no `sections`. When the
 reader asked for a report or findings on a page, put the whole report there
@@ -463,7 +465,7 @@ decide, ask it as a question, and the page waits among their asks instead.
 A short status without pictures needs no page at all. When the reader asked for
 a status card, or you are a coordinator, send it with
 `ghostex needs-you status "<outcome>" --detail "<markdown>"`. It shows under
-Statuses like a to-do (its row, and its card with the details when opened)
+Finished (or Review, when there is something to check) like a to-do (its row, and its card with the details when opened)
 with a Seen button, and never pings. The detail is Markdown (text, bullets,
 links, ``` blocks), up to 4000 characters, no pictures. Otherwise answer in the
 chat, however long; a Live page is for a reader who asked for one, or for a
@@ -611,6 +613,10 @@ overflow, overlap, unpickable cards or repeated lists remain. `--no-check` is
 refused; for a rare emergency pass `--allow-broken --reason "<why>"`. If
 `visual check` can't read an `.html` file, this Ghostex is older than the check:
 skip it.
+
+A file is one page. Both refuse a file that holds a second copy of the page or
+anything after its closing `</html>`, which a script patching the built file
+easily leaves behind. Change the spec and build again instead.
 
 ### No page chrome of your own
 
@@ -850,7 +856,7 @@ older cards by itself. To replace an older page from a different file, pass
 carry over automatically). To take back a page that is out of date, with its
 open questions, run `ghostex page retire <page>` (newer Ghostex;
 `ghostex page --help` says how). When the reader asks for edits from a Live
-page's menu or bottom bar, Ghostex sends `<ghostex-page-change>` with their
+page's menu or send bar, Ghostex sends `<ghostex-page-change>` with their
 note, picks so far, and the exact `--replaces` command; when they withdraw a
 page, Ghostex delivers `<ghostex-page-withdrawn>` so you stop waiting for its
 answers.
@@ -993,7 +999,9 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   only while the menu named `agent` has that value, `a=x; b=y` needs both;
   `<select data-look="tiles">` draws its options as logo tiles, with
   `data-logo` naming a logo class and `data-note` a small line, and
-  `data-look="seg"` as segmented buttons). Content
+  `data-look="seg"` as segmented buttons);
+  `together="<word>"`, the same word on questions whose answers only work
+  together (they are then sent together, see One card on its own). Content
   before its choices, such as a `<p>`, explains the question. Link what the
   question is about here too: a Markdown link or a bare `https://` address in
   `title` becomes a link, and a `<p>` takes an `<a href>`.
@@ -1019,8 +1027,9 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   "Add a note (optional)" once a choice is picked; typing with no pick sends
   `"Other"` with that text, or adds a note to a pick) under every choice
   question, ends the page with
-  an "Anything else?" box (the reader can type there and paste images) just
-  above the send button, and adds the send button. Nothing is preselected
+  an "Anything else?" box (the reader can type there and paste or attach images), and adds
+  the send bar: a row at the top of the page on a computer, flat on the bottom
+  edge on a phone (above the keyboard while the reader types). It covers nothing, so leave no space for it. Nothing is preselected
   unless you mark it `recommended` or `picked` (the reader can also click a
   pick again to clear it), and a question left blank arrives as `"skipped"` (`null` in older
   Ghostex versions). Don't write your
@@ -1035,7 +1044,7 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   answers arrive as the next user message, which the chat shows as an answers
   card while the page's card reads Answered. A note arrives under the
   question's key plus ` (note)`, and the "Anything else?" box, when filled
-  in, arrives last as `"Additional notes"`. A pasted image arrives as an
+  in, arrives last as `"Additional notes"`. A pasted or attached image arrives as an
   `[Image #N](path)` reference you can open:
 
   ```text
@@ -1049,6 +1058,43 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   }
   </ghostex-page-answers>
   ```
+
+### One card on its own
+
+On a page with five or more questions the reader can send one card before the
+rest ("Send this one"), so its work can start while they read on. You then get
+only that card, and the page stays open:
+
+```text
+<ghostex-page-card page="7ea5c5be1f2d68ebc9e40f790db0ef29" title="Triage" tags="Q2310" open="21">
+{
+  "Ghostex #2110": "merge",
+  "Ghostex #2110 (note)": "start a thread for this"
+}
+The user sent only this card. The other 21 questions on the page are still open: …
+</ghostex-page-card>
+```
+
+- Act on every card in the message, and on those only: cards that belong
+  together, or were sent within the same few seconds, arrive in one message.
+  The others are not answered: don't act on them, don't ask them again, and
+  don't retire or replace the page while they are open.
+  When you must publish a newer version, use `--replaces` and keep the sent
+  cards' tags, so they stay marked as sent; a question you ask anew needs a
+  new tag.
+- The card shows how its work goes when you say so:
+  `ghostex page card <page id> Q2310 working --thread <session ref>` when it
+  starts, `… finished --link <url>` with the result, `… left` when they asked
+  to leave it. A coordinator starts its thread with
+  `ghostex coordinator start-thread … --card <page id>#Q2310`, which marks the
+  card as working by itself.
+- With `change="true"` the reader changed a card they sent before: the message
+  holds what it `was` and what it is `now`. Adjust the work, and say what can't
+  be undone.
+- What they send at the end holds only the cards not sent before
+  (`already-sent="…"` names the others). A page whose every card was sent on
+  its own is finished without another message, unless they wrote in "Anything
+  else?": that comes when they press Submit.
 
 ### Lists you ask about: picks on rows
 

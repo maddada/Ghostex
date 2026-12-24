@@ -187,9 +187,12 @@ impl AccountsTab {
         } else {
             bar = bar.child(strip).child(title_row);
             if view == AccountsView::Privacy {
-                bar = bar.child(div().text_size(px(13.0)).text_color(hsla(p.muted)).child(
-                    "Control account access and what people see when you share your screen.",
-                ));
+                bar = bar.child(
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(hsla(p.muted))
+                        .child("Choose which sign-ins and chats Ghostex may read."),
+                );
             }
         }
         bar.into_any_element()
@@ -711,8 +714,6 @@ impl AccountsTab {
         let provider = account.provider();
         let needs_sign_in = account.needs_sign_in() && !account.user_disabled();
         let mark = div()
-            .id(SharedString::from(format!("account-{id}-overview-mark")))
-            .relative()
             .size(px(28.0))
             .flex_shrink_0()
             .flex()
@@ -741,17 +742,9 @@ impl AccountsTab {
                     }
                 },
             ))
-            // CDXC:AgentProviders 2026-11-21 DECISION in list.rs's history: an account that needs
-            // signing in wears the Space tile's amber corner dot.
-            .when(needs_sign_in, |this| {
-                this.child(crate::app::native_sidebar::status::corner_dot(
-                    hsla(modal_rgba(0xfbbf24, 0.95)),
-                    1.0,
-                    hsla(p.raised),
-                    None,
-                ))
-                .tooltip(tooltip_text("Needs sign-in"))
-            })
+            // CDXC:AgentProviders 2026-12-23 DECISION: no amber dot (the calmer accounts list,
+            // Q2389 A): the row already says it with its Reconnect button. Supersedes the
+            // 2026-11-21 dot here.
             .into_any_element();
         let mode = if account.usage_only() {
             None

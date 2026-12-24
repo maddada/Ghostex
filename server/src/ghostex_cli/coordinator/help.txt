@@ -14,23 +14,31 @@ USAGE
   ghostex coordinator make-main <session-ref> [--computer <name>] [--json]
   ghostex coordinator options [--json]
   ghostex coordinator list [--project-id <id>] [--json]
+  ghostex coordinator inbox [--coordinator <ref>] [--json]
   ghostex coordinator status [--coordinator <ref> | --project-id <id> [--computer <name>]] [--full] [--json]
   ghostex coordinator status threads [--sleeping | --all] | thread <ref> | memory | usage
-  ghostex coordinator answer "<short headline>" --detail "<markdown>" [--link <url|label=url>]
-                              [--details "<markdown>"] [--availability "<pill>"] [--coordinator <ref>] [--json]
+  ghostex coordinator answer "<subject>: <short answer>" --detail "<markdown>" [--link <url|label=url>]
+                              [--details "<markdown>"] [--availability "<pill>"] [--review "<what to check>"]
+                              [--coordinator <ref>] [--json]
   ghostex coordinator suggest "<short idea>" [--detail "<why>"] [--coordinator <ref>] [--json]
   ghostex coordinator thread <ref>      Brief state and latest report headline
   ghostex coordinator panel show [--json] [--coordinator <ref>]
-  ghostex coordinator panel resolve --rule <number|default> --revision <version> [--computer <id|main|default>]
+  ghostex coordinator panel resolve --rule <number|default> --revision <version> [--computer <id|main|default|auto>]
                               [--agent <id> --model <id> --effort <level>] [--work <kind>] [--item Wn]
+  ghostex coordinator panel set <switch> <on|off|default> [--json]
+  ghostex coordinator panel undo [<number>] [--json]
+  ghostex coordinator panel changes [--json]
   ghostex coordinator panel propose --revision <version> --body-file <file|->
   ghostex coordinator start-thread --title <title> (--task <text> | --body-file <path|->)
                               [--work <large|focused|simple>] [--revision <version> --rule <number|default>]
                               [--agent <agent-id> [--allow-hidden]] [--model <m>] [--effort <e>]
                               [--account <number|email|hub> [--user-named] | --max-weekly <percent|off>]
                               [--worktree [--base-branch <branch>]]
-                              [--project-id <id> | --path <folder>] [--computer <name>]
-                              [--read-only] [--chrome] [--page "<page title>" [--page-ask "<the user's words>"]]
+                              [--project-id <id> | --path <folder>] [--computer <name|auto>]
+                              [--light] [--read-only] [--chrome] [--page "<page title>" [--page-ask "<the user's words>"]]
+                              [--card <page id>#<Q12>] [--item <W7> [--new-thread] | --no-item]
+                              [--from <R12>] [--parent <W10>] [--target "<device|dest>"]
+                              [--done-when "<outcome>"] [--link <url|path>]...
                               [--coordinator <ref>] [--json]
   ghostex coordinator page add "<page title>" [--ask "<the user's words>"] [--json]
   ghostex coordinator page list [--json]
@@ -80,7 +88,7 @@ USAGE
                               [--note "<internal bookkeeping>"] [--landed main|app|release|phone|posted|none]
                               [--release <name>] [--link <url|path>] [--final] [--force] [--wake]
                               [--link-purpose request|approved-design|preview|report=<Live page url>]...
-                              [--status | --no-status] [--no-page] [--json]
+                              [--review "<what to check>"] [--status | --no-status] [--no-page] [--json]
   ghostex coordinator item drop <W7> [--json]
   ghostex coordinator item restore <W7> [--json]
   ghostex coordinator item edit <W7> [--title "<name>"] [--status <status>] [--link <url|path>]...
@@ -96,7 +104,8 @@ USAGE
   ghostex coordinator board done <B7|thread-ref> [--keep-open] [--json]
   ghostex coordinator board drop <B7|thread-ref> [--json]
   ghostex coordinator board restore <B7|thread-ref> [--json]
-  ghostex coordinator remember [--replaces <n[,m]>] <note> [--coordinator <ref>]
+  ghostex coordinator remember [--replaces <n[,m]>] [--until <YYYY-MM-DD|RFC3339>]
+    [--for-release <ver>] <note> [--coordinator <ref>]
   ghostex coordinator forget <number> [--coordinator <ref>]
   ghostex coordinator rule list [--coordinator <ref>] [--json]
   ghostex coordinator rule add [--when always|after-merge|after-done|after-approval|before-done|when-unowned]
@@ -167,10 +176,20 @@ CONTROL PANEL
   model, effort and computer without launching. Default means coordinator host, main follows Sync, an id
   pins a computer. Keep the original thread for follow-ups, including implementation.
   Reuse the worker on an existing --item Wn, including implementation. Use --new-thread only for a separate assignment or requested handoff.
-  panel show --json includes draft, model ids and efforts. To edit, propose a JSON object
+  panel show lists every setting with its value now; --json adds the defaults, who may
+  change each one, the draft, model ids and efforts.
+  When the user asks for one of these, change it yourself at once and say so:
+    work-items, inbox-and-pages, automatic-recovery
+    follow-up-reminders, reply-length-check, keep-work-in-threads (you may only turn
+    these three on; they check you, so only the user turns them off)
+  panel set work-items off changes one. The user sees who changed what and when
+  in Control panel > Tools & checks > Recent changes, with Undo. panel changes prints
+  the same list and panel undo takes back your last one. A switch the user turned back
+  stays theirs. You can only change your own panel. A waiting proposal for the same change is cleared.
+  Everything else in the panel (thread rules, playbook, prompts, mode) is a proposal: a JSON object
   containing only changed draft fields. config merges one level, lists replace in full.
   For example {"config":{"rules":[{"when":"Design","computer":"main"}]}}.
-  Tell the user to review the proposal in Control panel. Never approve a proposal yourself.
+  Tell the user to review it in Control panel. Never approve a proposal yourself.
 
 CREATE
   create starts a coordinator in your project (--project-id picks another;
@@ -178,9 +197,8 @@ CREATE
   exist, and starts the coordinator there). Nothing but a GBot's own chats
   starts in a GBot's project, so from a GBot chat pass --path or --project-id;
   the same goes for start-thread and `ghostex agents create`.
-  --agent takes an id from `ghostex agents types`; it must be a Claude, Codex,
-  ZCode, Cursor, Grok, Copilot, Antigravity, Pi, OMP, OpenCode or DeepSeek
-  Harness (dsh) agent, and
+  --agent takes an id from `ghostex agents types`; any agent there except
+  Claude (cloud) can run a coordinator. It
   defaults to the first configured one, preferring Claude. --model picks its model (a value from
   the agent's model list, such as sonnet or opus[1m]). Without --model or --effort it starts on the
   model and effort you last switched a coordinator of that agent to; until then a Claude
@@ -199,7 +217,7 @@ CREATE
   levels from Low up to its highest below Max), and the line its first message starts with.
 
 PROMOTE
-  promote makes a session that already exists (of an agent create accepts) an
+  promote makes a session that already exists (of an agent create accepts) a
   coordinator, keeping its conversation: the sidebar's More > Make
   Coordinator does the same. Without <session-ref> it promotes the session it runs in. It never
   restarts or interrupts the agent: Ghostex queues a message that starts with
@@ -259,7 +277,12 @@ THREADS
   Switch agent moves new threads to the agent they named once every account of
   the usual one is low, Ask me tells the coordinator to ask, Wait for reset
   stays. The receipt says what was picked. --agent, --model and --effort still
-  win when passed. A computer the user turned off there is refused. Without
+  win when passed. The user's rule for each computer there (Always, Only when
+  I'm away, Never) decides whether it takes new work now; a refusal names the
+  computers that are free. --computer auto starts it on the free one with the
+  most room that has the project and the agent; the receipt says which and why,
+  and your report should too. --light says the work only reads and writes (no
+  builds or tests), which a computer the user is using still takes. Without
   --work, an --agent passed alone starts on that agent as before. The agent
   otherwise defaults to the coordinator's own agent; an --agent turned off
   in Settings > Agents is refused unless --allow-hidden is passed. --worktree gives the
@@ -306,8 +329,9 @@ THREADS
   leave the mode, that is an approval card for the user, never for you. An
   agent with no read-only mode is refused, and so is another computer whose
   Ghostex is too old to start one (nothing is left running there).
-  --chrome starts a Claude Code thread with `--chrome` so its Claude in Chrome
-  browser tools are connected (refused for non-Claude agents).
+  --chrome is accepted and changes nothing: every Claude Code thread gets
+  Claude in Chrome browser tools unless it is turned off in Settings > Agents >
+  Claude Code. Refused for non-Claude agents.
   A brief that holds code, backticks, $ or quotes goes in a quoted heredoc,
   --body-file - <<'EOF', never in --task "...": the shell runs a `command` or
   $(command) inside double quotes first, and start-thread waits for it.
@@ -428,6 +452,14 @@ IN PROGRESS
   ends before the page is done the row says Stopped, with Restart (asks you to
   start it again on the same brief) and Drop; page drop <id> takes one off.
 
+ONE CARD OF A LIVE PAGE
+  On a page with five or more questions the user can send one card before the
+  rest. You get it as <ghostex-page-card>, and the other cards are still open:
+  act on that card only. start-thread --card <page id>#<Q12> starts its thread
+  and shows the card as Working with a link to it; the card says Finished when
+  the thread is marked done, or with
+  ghostex page card <page id> <Q12> finished --link <url>.
+
 WORK ITEMS
   A coordinator tracks each line of work as one work item, named the way the
   user would name it ("iPhone voice calls"), as W<number> (never reused). A
@@ -461,7 +493,7 @@ WORK ITEMS
                rebuild) or something outside
     Later      nobody is on it yet (next, held for a release, parked, backlog)
     Finished   done; today's show, older ones compact into a searchable
-               one-line archive after 14 days (`item list --search`, `item restore`)
+               one-line archive after 7 days (`item list --search`, `item restore`)
   Ghostex works the status out: a working thread makes its item In progress, a
   thread waiting on a question or approval makes it Needs you, and a wait on
   another item, a question (an ask, or a tag a page or form asked in the
@@ -492,12 +524,13 @@ WORK ITEMS
   answered, or held by another item's ask or a to-do, is refused). Only the
   answer to its own question settles an ask: with --tag, the chat's form or
   page answer; otherwise its own card, never a form or page that shares the
+  tag.
   The same question asked again on an item while it is still open (the same
   title, case and punctuation aside, and the same answers) is not asked twice:
   item ask prints the open one's tag ("already asks this as Q12") and exits 0,
   so re-running an ask whose output was cut off is safe. The same title with
   other answers is refused: withdraw the open one first (--withdraw Q12).
-  tag. Asking on a finished item moves it back to Needs you. next-tag prints
+  Asking on a finished item moves it back to Needs you. next-tag prints
   the next free tag, one past every tag the chat, an ask, a to-do or an earlier
   next-tag used, and takes it so no one else gets it: take it after a context
   compaction, never reuse a tag. The user reads the row with
@@ -509,7 +542,8 @@ WORK ITEMS
   refuses them in titles). Never point at a Live page or Ghostex form
   ("Pick on the Live page", "See the form"): those ask their own questions
   and item ask refuses pointer questions. Every ask requires --detail of at
-  least 120 characters, in plain words and Markdown, detailed enough to
+  least 120 and at most 700 characters, no paragraph over 360, in plain
+  words and Markdown, detailed enough to
   decide without any other context: what it is, what each answer does, what
   you recommend and why, any risks, and links. Ask the
   user only this way, with a ```questions form or with a page: never with
@@ -579,7 +613,12 @@ WORK ITEMS
   Inbox > Recent when the user just answered that item's Live page or ask
   (within 30 minutes). `--no-status` skips posting any status record at all,
   and inside a thread `--no-page` bypasses the unshown Live page check for
-  draft-only tasks.
+  draft-only tasks. `--review "<what to check>"` puts the card under Review,
+  above Finished, for work the user should look at, and shows the words on it. A
+  Live page of the same work already waits there, so no second card is posted
+  for it. Live pages, reports with pictures and work whose pull request
+  (`--link`) is not merged go to Review by themselves. The user's
+  Approve reaches you as a message and means go ahead: merge what was waiting.
   Items finished on `main` show as "in your app after the next rebuild" until rebuilt.
   Re-running done on an already-finished item is idempotent, and a follow-up thread
   that becomes active after done resurfaces the item as In progress (flagged in
@@ -646,7 +685,10 @@ BOARD
 MEMORY AND INSTRUCTIONS
   remember saves a one-line note in the coordinator's memory for rules specific
   to this project or this user (local preferences, decisions, pitfalls); the
-  coordinator passes on the ones a thread needs in its brief. Do not use
+  coordinator passes on the ones a thread needs in its brief. Pass --until
+  <YYYY-MM-DD|RFC3339> for temporary notes (such as a timed debug flag) or
+  --for-release <ver> for one-off release pushes so they auto-expire once that
+  date passes or Ghostex runs that version or newer. Do not use
   remember for general rules that should apply to every v2 coordinator: those
   are product fixes that belong in the coordinator playbook (hand them to a
   thread to change the playbook so everyone gets them in an app update). forget

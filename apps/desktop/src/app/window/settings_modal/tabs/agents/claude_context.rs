@@ -1,6 +1,6 @@
-//! The Context group of Claude Code's row panel in Settings > Agents: Compact idle chats before the
-//! prompt cache expires, Claude Code's own Compact chats above (Inherit follows the shared size
-//! under Defaults), Compact workers before a coordinator returns to them and Use a 1-hour prompt
+//! The Context group of Claude Code's row panel in Settings > Agents: Compact idle chats
+//! automatically, Claude Code's own Compact chats above (Inherit follows the shared size
+//! under Defaults), Compact workers before giving them more work and Use a 1-hour prompt
 //! cache.
 //! gxserver hands them to each Claude launch and resume (server/src/agents/claude_idle_compaction.rs,
 //! where the user's decision is).
@@ -164,9 +164,9 @@ impl AgentsTab {
             self,
             p,
             IDLE_COMPACTION,
-            RowSpec::new("Compact idle chats before the prompt cache expires")
+            RowSpec::new("Compact idle chats automatically")
                 .description(
-                    "Claude Code compacts a long chat that has been idle for about 54 minutes, just before its 1-hour prompt cache expires, so your next message doesn't re-read the whole chat uncached. Runs only on a 1-hour cache. Auto Sleep waits for it before sleeping a qualifying Claude chat. Applies to Claude sessions started or resumed after you change it.",
+                    "A long Claude chat that has sat idle for almost an hour is compacted automatically, just before it drops out of Claude's cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. It needs a 1-hour cache, and Auto Sleep waits for it. Native chats follow a change at once, Terminal-based ones when you start or reopen them.",
                 )
                 .keyed(&values, IDLE_COMPACTION),
             idle_compaction,
@@ -190,8 +190,8 @@ impl AgentsTab {
             self,
             p,
             COMPACT_WORKERS,
-            RowSpec::new("Compact workers before a coordinator returns to them")
-                .description("When a coordinator messages one of its workers after the worker sat idle longer than its prompt cache lasts (5 minutes or 1 hour for Claude, 30 minutes for Codex), Ghostex compacts a worker at or above Compact chats above first, then hands it the message, to save tokens. Messages you type are never held.")
+            RowSpec::new("Compact workers before giving them more work")
+                .description("When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact chats above, under Defaults, are compacted.")
                 .keyed(&values, COMPACT_WORKERS),
             values.bool(COMPACT_WORKERS),
             cx,

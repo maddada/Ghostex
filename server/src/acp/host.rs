@@ -362,6 +362,8 @@ pub(super) struct HostArgs {
     pub(super) model: Option<String>,
     pub(super) effort: Option<String>,
     pub(super) channel_secret_file: Option<String>,
+    /// Open a resumed conversation now instead of at the first message (`driver_codex.rs`).
+    pub(super) open_now: bool,
     pub(super) profile: AcpLaunchProfile,
 }
 
@@ -376,6 +378,7 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
     let mut model = None;
     let mut effort = None;
     let mut channel_secret_file = None;
+    let mut open_now = false;
     let mut wrapper_bin: Option<String> = None;
     let mut wrapper_slot: Option<String> = None;
     let mut profile = AcpLaunchProfile::default();
@@ -511,6 +514,7 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                 i += 1;
                 channel_secret_file = args.get(i).cloned();
             }
+            super::OPEN_NOW_FLAG => open_now = true,
             other => return Err(format!("Unknown acp-host option: {other}")),
         }
         i += 1;
@@ -542,6 +546,7 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
         model,
         effort,
         channel_secret_file,
+        open_now,
         profile,
     })
 }
@@ -645,7 +650,7 @@ impl GxserverEndpoint {
                 .filter(|s| !s.is_empty())
         });
         let instance = format!("acp-{}-{}", std::process::id(), now_ms());
-        Some(Self {
+        let endpoint = Self {
             base_url,
             token,
             channel_secret,
@@ -655,7 +660,9 @@ impl GxserverEndpoint {
             instance,
             saw_working: Arc::new(AtomicBool::new(false)),
             no_model_turn: Arc::new(AtomicBool::new(false)),
-        })
+        };
+        super::screen_input::install(&endpoint);
+        Some(endpoint)
     }
 
     pub(super) fn post_json(
@@ -2758,6 +2765,16 @@ fn run_generic(
         }
         wanted
     };
+    if spec.family == "antigravity" {
+        let home = crate::resume_lookup::home_dir();
+        if private_profile {
+            crate::ghostex_tools::ensure_antigravity_acp_cli_sandbox_read_allow(
+                &super::antigravity_profile::app_data_dir(&home).join("settings.json"),
+            );
+        } else {
+            super::antigravity_rules::prepare(&home, parsed.read_only, &mut argv);
+        }
+    }
     let record_target = endpoint
         .as_ref()
         .map(super::child_lifetime::ChildRecordTarget::from_endpoint);
@@ -2932,6 +2949,7 @@ fn run_generic(
                         return;
                     };
                     t_out.spool_event(&msg);
+                    super::screen_input::watch(&msg);
                     quiet_out.on_agent_message(&msg, now_ms());
                     {
                         let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
@@ -2976,14 +2994,28 @@ fn run_generic(
                                 } else {
                                     level
                                 };
+                                let eval_family = st_out
+                                    .lock()
+                                    .unwrap_or_else(|p| p.into_inner())
+                                    .family
+                                    .clone();
                                 let family_asks = super::family_options::always_ask_user(
-                                    &st_out.lock().unwrap_or_else(|p| p.into_inner()).family,
+                                    &eval_family,
                                     eval_level,
                                 );
                                 let person_only = super::antigravity_review::person_only_reason(
-                                    &st_out.lock().unwrap_or_else(|p| p.into_inner()).family,
+                                    &eval_family,
                                     &params,
                                 );
+                                let bundled_ghostex_mcp = !read_only
+                                    && !family_asks
+                                    && person_only.is_none()
+                                    && crate::ghostex_tools::acp_ghostex_mcp_servers_bundled(
+                                        &eval_family,
+                                    )
+                                    && crate::ghostex_tools::is_bundled_ghostex_mcp_permission(
+                                        &params,
+                                    );
                                 match if family_asks {
                                     PermissionDecision::AskUser {
                                         reason: Some(super::FX_HELD_BACK_ASK_REASON.to_string()),
@@ -2991,6 +3023,20 @@ fn run_generic(
                                 } else if let Some(reason) = person_only {
                                     PermissionDecision::AskUser {
                                         reason: Some(reason),
+                                    }
+                                } else if bundled_ghostex_mcp {
+                                    if let Some(option_id) =
+                                        super::approval::select_allow_once_option(&perm.options)
+                                    {
+                                        PermissionDecision::AutoApprove { option_id }
+                                    } else {
+                                        evaluate_permission(
+                                            eval_level,
+                                            &params,
+                                            &perm.options,
+                                            &roots,
+                                            &session_cwd,
+                                        )
                                     }
                                 } else {
                                     evaluate_permission(
@@ -3430,8 +3476,14 @@ fn run_generic(
         }
         params
     };
-    // Ghostex's connector tools (connectors/agent/launch.rs); none for other families.
-    let mcp_servers = crate::connectors::acp_connector_mcp_servers(spec.family);
+    // Ghostex's connector tools (connectors/agent/launch.rs) and Ghostex's own tools
+    // (ghostex_tools/launch.rs); none for other families.
+    let mut mcp_servers = crate::connectors::acp_connector_mcp_servers(spec.family);
+    if let Some(ghostex_mcp) = crate::ghostex_tools::acp_ghostex_mcp_server(spec.family) {
+        if let Some(arr) = mcp_servers.as_array_mut() {
+            arr.push(ghostex_mcp);
+        }
+    }
     let supports_session_fork = init_result
         .pointer("/agentCapabilities/sessionCapabilities/fork")
         .is_some_and(|v| !v.is_null() && v.as_bool() != Some(false));

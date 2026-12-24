@@ -102,6 +102,110 @@ impl NativeChatView {
                     .into_any_element(),
             );
         }
+        body.extend(self.relayed_card_body(card, place, p, cx));
+        let busy = card["busy"] == true;
+        let footer_end = if pick_list {
+            body.push(self.relayed_pick_list(card, place, busy, p, cx));
+            vec![self.relayed_pick_continue(card, place, busy, p, cx)]
+        } else {
+            self.relayed_buttons(card, place, busy, p, cx)
+        };
+        // Autopilot's line, as on the thread's own card, takes the card's buttons on its row
+        // (`autopilot_card_line`), pinned at the card's bottom as the buttons were.
+        let (autopilot, footer_end) = if Self::has_autopilot_line(&card["autopilot"]) {
+            (
+                self.autopilot_card_line(
+                    &format!("relay:{place}:{key}"),
+                    &card["autopilot"],
+                    footer_end,
+                    p,
+                    cx,
+                ),
+                Vec::new(),
+            )
+        } else {
+            (None, footer_end)
+        };
+        // The answer on its way: the card dims and holds with "Sending…" until gxserver applied
+        // it, then reads as answered here (CDXC:SessionChat 2026-11-08 in the chat core's
+        // questions/pending_approval.rs).
+        let body = super::tone_card::dim_pending(body, busy);
+        let open_thread = json!({
+            "type": "openCoordinatorThread",
+            "projectId": text(card, "projectId"),
+            "sessionId": text(card, "sessionId"),
+        });
+        let note = text(card, "note");
+        let mut footer_start = Vec::new();
+        footer_start.extend((!note.is_empty()).then(|| {
+            div()
+                .id(gpui::SharedString::from(format!(
+                    "relay-open:{place}:{key}"
+                )))
+                .role(gpui::Role::Link)
+                .text_size(px(12.0 * s))
+                .text_color(p.muted)
+                .chat_cursor_pointer()
+                .hover(|style| style.text_color(p.foreground))
+                .tooltip(|window, cx| {
+                    crate::app::screenshot_mode::tooltip("Open the thread").build(window, cx)
+                })
+                .child(note)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.invoke(open_thread.clone(), cx);
+                }))
+                .into_any_element()
+        }));
+        if busy {
+            footer_start = vec![super::tone_card::pending_answer_note(
+                "relay-pending",
+                "Sending…",
+                p,
+            )];
+        }
+        footer_start.extend(autopilot);
+        self.tone_card_with_displays(
+            ToneCardParts {
+                look: super::tone_card::ToneLook {
+                    // A usage limit is no approval: a clock, as its wait is (Q1073 page).
+                    icon: if text(card, "kind") == "account" {
+                        "titlebar/clock.svg"
+                    } else {
+                        "titlebar/shield-check.svg"
+                    }
+                    .to_string(),
+                    ..tone_look("approval", p)
+                },
+                title: text(card, "title"),
+                detail,
+                trailing: Vec::new(),
+                body,
+                footer_start,
+                footer_note: None,
+                footer_end,
+            },
+            Some(&card["titleDisplay"]),
+            None,
+            None,
+            None,
+            p,
+        )
+    }
+
+    /// What an open card asks about: its path, its command or arguments with Show all, the reason,
+    /// when it closes by itself and the last refusal. Catch up draws the same inside its card
+    /// (inbox_catch_up/answers.rs).
+    pub(super) fn relayed_card_body(
+        &self,
+        card: &Value,
+        place: &'static str,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let s = p.scale;
+        let key = text(card, "key");
+        let mut body = Vec::new();
         let path = text(card, "path");
         if !path.is_empty() {
             body.push(
@@ -192,94 +296,7 @@ impl NativeChatView {
                     .into_any_element(),
             );
         }
-        let busy = card["busy"] == true;
-        let footer_end = if pick_list {
-            body.push(self.relayed_pick_list(card, place, busy, p, cx));
-            vec![self.relayed_pick_continue(card, place, busy, p, cx)]
-        } else {
-            self.relayed_buttons(card, place, busy, p, cx)
-        };
-        // Autopilot's line, as on the thread's own card, takes the card's buttons on its row
-        // (`autopilot_card_line`), pinned at the card's bottom as the buttons were.
-        let (autopilot, footer_end) = if Self::has_autopilot_line(&card["autopilot"]) {
-            (
-                self.autopilot_card_line(
-                    &format!("relay:{place}:{key}"),
-                    &card["autopilot"],
-                    footer_end,
-                    p,
-                    cx,
-                ),
-                Vec::new(),
-            )
-        } else {
-            (None, footer_end)
-        };
-        // The answer on its way: the card dims and holds with "Sending…" until gxserver applied
-        // it, then reads as answered here (CDXC:SessionChat 2026-11-08 in the chat core's
-        // questions/pending_approval.rs).
-        let body = super::tone_card::dim_pending(body, busy);
-        let open_thread = json!({
-            "type": "openCoordinatorThread",
-            "projectId": text(card, "projectId"),
-            "sessionId": text(card, "sessionId"),
-        });
-        let note = text(card, "note");
-        let mut footer_start = Vec::new();
-        footer_start.extend((!note.is_empty()).then(|| {
-            div()
-                .id(gpui::SharedString::from(format!(
-                    "relay-open:{place}:{key}"
-                )))
-                .role(gpui::Role::Link)
-                .text_size(px(12.0 * s))
-                .text_color(p.muted)
-                .chat_cursor_pointer()
-                .hover(|style| style.text_color(p.foreground))
-                .tooltip(|window, cx| {
-                    crate::app::screenshot_mode::tooltip("Open the thread").build(window, cx)
-                })
-                .child(note)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.invoke(open_thread.clone(), cx);
-                }))
-                .into_any_element()
-        }));
-        if busy {
-            footer_start = vec![super::tone_card::pending_answer_note(
-                "relay-pending",
-                "Sending…",
-                p,
-            )];
-        }
-        footer_start.extend(autopilot);
-        self.tone_card_with_displays(
-            ToneCardParts {
-                look: super::tone_card::ToneLook {
-                    // A usage limit is no approval: a clock, as its wait is (Q1073 page).
-                    icon: if text(card, "kind") == "account" {
-                        "titlebar/clock.svg"
-                    } else {
-                        "titlebar/shield-check.svg"
-                    }
-                    .to_string(),
-                    ..tone_look("approval", p)
-                },
-                title: text(card, "title"),
-                detail,
-                trailing: Vec::new(),
-                body,
-                footer_start,
-                footer_note: None,
-                footer_end,
-            },
-            Some(&card["titleDisplay"]),
-            None,
-            None,
-            None,
-            p,
-        )
+        body
     }
 
     /// The row picked on `card`'s pick list: the reader's, else the first.

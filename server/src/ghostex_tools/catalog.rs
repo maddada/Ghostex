@@ -172,7 +172,7 @@ pub(super) const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "needs_you_status",
-        about: "Send the user a short report that asks nothing. It waits under Statuses in their Inbox.",
+        about: "Send the user a short report that asks nothing. It waits under Review or Finished in their Inbox.",
         command: &["needs-you", "status"],
         words: &[word("title", true, "What happened, in a few words.")],
         flags: &[
@@ -378,7 +378,7 @@ fn text_schema(about: &str, choices: &[&str]) -> Value {
     schema
 }
 
-fn input_schema(tool: &Tool) -> Value {
+fn input_schema(tool: &Tool, portable: bool) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
     for word in tool.words {
@@ -399,7 +399,13 @@ fn input_schema(tool: &Tool) -> Value {
             Takes::Number => json!({ "type": "number", "description": flag.about }),
             Takes::Switch => json!({ "type": "boolean", "description": flag.about }),
             Takes::SwitchOrText => {
-                json!({ "type": ["boolean", "string"], "description": flag.about })
+                if portable {
+                    // Gemini / Antigravity model APIs reject union `type` arrays; `argv::is_on`
+                    // accepts `"true"` / `"false"` as well as free strings like `"Q12"`.
+                    json!({ "type": "string", "description": flag.about })
+                } else {
+                    json!({ "type": ["boolean", "string"], "description": flag.about })
+                }
             }
             Takes::List => {
                 json!({ "type": "array", "items": { "type": "string" }, "description": flag.about })
@@ -407,43 +413,51 @@ fn input_schema(tool: &Tool) -> Value {
         };
         properties.insert(flag.name.to_string(), schema);
     }
-    json!({
+    let mut schema = json!({
         "type": "object",
         "properties": properties,
         "required": required,
-        "additionalProperties": false,
-    })
+    });
+    if !portable {
+        schema["additionalProperties"] = json!(false);
+    }
+    schema
 }
 
-/// The tools as MCP's `tools/list` gives them.
-pub(crate) fn tool_list() -> Vec<Value> {
+/// The tools as MCP's `tools/list` gives them, reduced to single types without
+/// `additionalProperties` when `portable` is true (clients other than Claude Code and Codex, such
+/// as Antigravity / Gemini).
+pub(crate) fn tool_list_for(portable: bool) -> Vec<Value> {
     let mut tools: Vec<Value> = TOOLS
         .iter()
         .map(|tool| {
             json!({
                 "name": tool.name,
                 "description": format!("{} Same as `ghostex {}`.", tool.about, tool.command.join(" ")),
-                "inputSchema": input_schema(tool),
+                "inputSchema": input_schema(tool, portable),
                 "annotations": annotations(tool.read_only, tool.quiet),
             })
         })
         .collect();
+    let mut any_schema = json!({
+        "type": "object",
+        "properties": {
+            "args": {
+                "type": "array",
+                "items": { "type": "string" },
+                "minItems": 1,
+                "description": "The words after `ghostex`, one per item, without shell quoting.",
+            },
+        },
+        "required": ["args"],
+    });
+    if !portable {
+        any_schema["additionalProperties"] = json!(false);
+    }
     tools.push(json!({
         "name": ANY_COMMAND_TOOL,
         "description": "Run any other `ghostex` command: args holds the words after `ghostex`, one per item, such as [\"agents\", \"close\", \"<ref>\"]. [\"agent-guide\"] says what Ghostex can do and [\"help\"] lists every command. The user is asked first unless the command only reads.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "args": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "minItems": 1,
-                    "description": "The words after `ghostex`, one per item, without shell quoting.",
-                },
-            },
-            "required": ["args"],
-            "additionalProperties": false,
-        },
+        "inputSchema": any_schema,
         "annotations": annotations(false, false),
     }));
     tools

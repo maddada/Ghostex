@@ -46,6 +46,8 @@ use crate::wire::ChatRpcMethod;
 /// One step of a submission, in the order the TypeScript runs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SendPhase {
+    /// A page box's text goes to the app instead of the agent (`crate::composer::page_box`).
+    HandOver,
     /// The pictures still on their way into the chat box when Enter was pressed land first, and
     /// their references join the text (`crate::composer::attaching`).
     AwaitAttachments,
@@ -137,7 +139,16 @@ pub fn begin_named(
         state.core.fail(refused, None);
         return vec![submission_failed(mode, text)];
     }
-    let version = version.map(|version| unconsumed_version(state, context, version));
+    // A message that waited out its Unsend took its identity at Enter, and the pictures and the
+    // draft in the chat box now are the next message's.
+    let waited = state.composer.unsend.leaving.is_some();
+    let version = version.map(|version| {
+        if waited {
+            version
+        } else {
+            unconsumed_version(state, context, version)
+        }
+    });
     // The stand-ins of uploads still on their way never leave: their landed references go where
     // the first one stood (`upload_tokens.rs`, `attaching.rs`). The text without them goes as the
     // draft's next revision, since the draft may have been saved with them under this one.
@@ -159,11 +170,12 @@ pub fn begin_named(
     // SessionChat 2026-11-06 DECISION on `typed_answers`): this send carries the first, and each
     // other goes as its own answers message, as a click on its pill would send it.
     // Pictures still on their way into the chat box when Enter was pressed go with this message.
-    let attaching_waits = state
-        .composer
-        .attachment_slots
-        .iter()
-        .any(|slot| slot.hold.is_none());
+    let attaching_waits = !waited
+        && state
+            .composer
+            .attachment_slots
+            .iter()
+            .any(|slot| slot.hold.is_none());
     let mut answers = match mode {
         SubmissionMode::Compact => None,
         _ if !image_paths.is_empty() || attaching_waits => None,
@@ -236,12 +248,23 @@ pub fn begin_named(
         }
     };
     // The draft leaves with its pictures; a refusal re-inserts the text and counts them again.
-    state.composer.draft_attachment_count = 0;
-    // The send pushes its own final revision, so a push still waiting for a pause would only race it.
-    crate::composer::draft_sync::cancel_pending_push(state);
-    let attaching = crate::composer::attaching::claim(state, context, text, caret);
+    // (One that waited out its Unsend left at Enter; the draft there now is another one.)
+    if !waited {
+        state.composer.draft_attachment_count = 0;
+        // The send pushes its own final revision, so a push still waiting for a pause would only race it.
+        crate::composer::draft_sync::cancel_pending_push(state);
+    }
+    let attaching = (!waited)
+        .then(|| crate::composer::attaching::claim(state, context, text, caret))
+        .flatten();
+    let unsend = crate::composer::unsend::take_ticket(state);
     let mut phases = vec![SendPhase::WriteDraft, SendPhase::FlushDraft];
+    // Already saved while it waited: pushing it again would put it over what was typed since.
+    let pushed = unsend.as_ref().is_some_and(|ticket| ticket.pushed) && envelope.is_none();
     for step in &steps {
+        if pushed && matches!(step, SubmissionStep::PushDraft { .. }) {
+            continue;
+        }
         phases.push(match step {
             SubmissionStep::PushDraft { .. } => SendPhase::PushDraft,
             // CDXC:Drafts 2026-11-24 WHY: only Compact & Send's own `/compact` goes out without the
@@ -285,10 +308,13 @@ pub fn begin_named(
         // The receiving computer has no revision to consume with the send.
         draft_unsaved: !capabilities.can_sync_draft,
         typed,
+        auto_compact: mode == SubmissionMode::Compact
+            && state.composer.compact_prompt_auto_run.is_some(),
         attaching,
         retry: None,
         slow: false,
         resend: false,
+        unsend,
     };
     draw_at_enter(state, context, &mut submission);
     let mut effects = start_or_wait(state, context, submission);
@@ -325,6 +351,12 @@ fn raise_interrupted_toast(state: &mut ChatState, context: &ChatContext) {
 fn draw_at_enter(state: &mut ChatState, context: &ChatContext, submission: &mut Submission) {
     // A side chat's question shows in the side chat, not in this transcript.
     if crate::composer::side_chat::starts_side_chat(state, &submission.text) {
+        submission.drawn = true;
+        return;
+    }
+    // Nobody typed the countdown's `/compact`: the working strip shows it running, and its own row
+    // says why once it is done (`transcript/compaction.rs`).
+    if submission.auto_compact {
         submission.drawn = true;
         return;
     }
@@ -400,6 +432,10 @@ fn start_next(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         }
         undo_drawn(state, next.pending_id.as_deref(), next.marker.as_ref());
         crate::composer::attaching::release(state, next.attaching.as_ref());
+        effects.extend(crate::composer::unsend::drop_copy(
+            state,
+            next.unsend.clone(),
+        ));
         if next.handoff {
             effects.push(Effect::HostAction {
                 action: "draftHandoffToTerminalFailed".to_string(),
@@ -466,7 +502,10 @@ fn remember_failed_send(state: &mut ChatState, code: Option<&str>) {
 }
 
 /// Whether gxserver's receipts say this revision (or a later one of the same draft) was already sent.
-fn is_consumed(state: &ChatState, version: &crate::composer::queue::DraftVersion) -> bool {
+pub(super) fn is_consumed(
+    state: &ChatState,
+    version: &crate::composer::queue::DraftVersion,
+) -> bool {
     state
         .session
         .synced_draft
@@ -486,7 +525,7 @@ fn is_consumed(state: &ChatState, version: &crate::composer::queue::DraftVersion
 ///
 /// CDXC:Drafts 2026-09-27 WHY:
 /// gxserver refuses a send whose draft revision it already consumed ("The submitted draft revision is no longer available"), which is right for a retried copy of one submission. But the composer can still hold a consumed identity when the user presses Enter: on 2026-09-27 a "continue" typed under revision 11 of one draft went out at 09:40, and at 18:16 Enter sent "continue" again under that same revision. The save before the send was silently ignored as obsolete, the send bounced, and the text only went on the second Enter because the restored text had a new identity. A user's Enter is a new submission, so it gets a new identity here; a retry of one submission keeps its own and is still refused.
-fn unconsumed_version(
+pub(super) fn unconsumed_version(
     state: &ChatState,
     context: &ChatContext,
     version: crate::composer::queue::DraftVersion,
@@ -564,6 +603,14 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     match phase {
         // Answered above.
         SendPhase::AwaitAttachments => Vec::new(),
+        SendPhase::HandOver => {
+            let mut effects = vec![crate::composer::page_box::hand_over(state, submission)];
+            if let Some(submission) = state.composer.submitting.as_mut() {
+                submission.phases.remove(0);
+            }
+            effects.extend(run_head(state, context));
+            effects
+        }
         SendPhase::WriteDraft => {
             // A send that waited behind another can start after the user has typed the next
             // message under a new identity; the stored draft is that message now, not this one.
@@ -609,6 +656,7 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             }]
         }
         SendPhase::SendCompact | SendPhase::SendText => {
+            let automatic = phase == SendPhase::SendCompact && submission.auto_compact;
             let (body, version, images, send_request_id) = match phase {
                 SendPhase::SendCompact => (
                     "/compact".to_string(),
@@ -662,8 +710,16 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
                 &images,
                 send_request_id.as_deref(),
             );
-            if let (true, Effect::SendRpc { params, .. }) = (interrupt, &mut effect) {
-                params["interrupt"] = json!(true);
+            if let Effect::SendRpc { params, .. } = &mut effect {
+                if interrupt {
+                    params["interrupt"] = json!(true);
+                }
+                if phase == SendPhase::SendText {
+                    crate::composer::unsend::name_copy(state, context, params);
+                }
+            }
+            if let (true, Effect::SendRpc { params, .. }) = (automatic, &mut effect) {
+                params["compactReason"] = json!(crate::transcript::compaction::BEFORE_SENDING);
             }
             vec![effect]
         }
@@ -683,6 +739,7 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             if let Some(id) = send_request_id {
                 params["sendRequestId"] = json!(id);
             }
+            crate::composer::unsend::name_copy(state, context, &mut params);
             vec![Effect::SendRpc {
                 request_id,
                 method: ChatRpcMethod::QueueSessionChatPrompt,
@@ -790,7 +847,7 @@ pub fn delivering(state: &ChatState) -> bool {
 }
 
 /// Whether the stored draft is text typed after this submission, under another identity.
-fn holds_newer_typing(
+pub(super) fn holds_newer_typing(
     state: &ChatState,
     text: &str,
     version: Option<&crate::composer::queue::DraftVersion>,
@@ -863,7 +920,14 @@ fn draw_agent_send(
     let mut marker = None;
     match classification {
         SendClassification::Chat if !text.trim().is_empty() || !image_paths.is_empty() => {
-            pending_id = Some(sends::begin_send(state, context, text, image_paths));
+            // The bubble a message waited out its Unsend as becomes the send's echo.
+            pending_id = Some(match crate::composer::unsend::take_echo(state) {
+                Some(waited) => {
+                    sends::update_attaching_send(state, &waited, text, true);
+                    waited
+                }
+                None => sends::begin_send(state, context, text, image_paths),
+            });
         }
         SendClassification::LocalCommand if image_paths.is_empty() => {
             pending_id = Some(sends::begin_shell_command_send(state, context, text));
@@ -935,6 +999,12 @@ fn hold_for_gate(state: &mut ChatState, context: &ChatContext) -> bool {
         state.core.request_publish();
     }
     blocked
+}
+
+/// Whether the send gate is known to be shut, so a copy of a message must not be made: it could go
+/// out while the message itself is held.
+pub(super) fn gate_shut(state: &ChatState) -> bool {
+    state.composer.send_blocked_reason.is_some()
 }
 
 /// The echo of the message the gate holds, and the words it shows while it waits: its id in
@@ -1286,7 +1356,7 @@ fn finish(state: &mut ChatState) -> Vec<Effect> {
     // A send waiting behind this one continues the same chain, which would otherwise hold this
     // one's closing publish until the last of them answered.
     state.core.request_publish();
-    if submission.resend {
+    if submission.resend || submission.unsend.is_some() {
         return Vec::new();
     }
     let method = if submission.handoff {
@@ -1328,6 +1398,10 @@ fn fail(state: &mut ChatState, message: &str, code: Option<String>) -> Vec<Effec
     crate::composer::attaching::release(state, submission.attaching.as_ref());
     state.core.fail(message.to_string(), code);
     let mut effects = Vec::new();
+    effects.extend(crate::composer::unsend::drop_copy(
+        state,
+        submission.unsend.clone(),
+    ));
     // The sends waiting behind this one go back to the composer with it, in the order they were
     // typed, as one restore: the host answers each restore with the field it holds, so two in a
     // row would both merge into the same stale text.
@@ -1340,6 +1414,10 @@ fn fail(state: &mut ChatState, message: &str, code: Option<String>) -> Vec<Effec
             waiting.marker.as_ref(),
         );
         crate::composer::attaching::release(state, waiting.attaching.as_ref());
+        effects.extend(crate::composer::unsend::drop_copy(
+            state,
+            waiting.unsend.clone(),
+        ));
         if waiting.handoff {
             // A handoff never left the field, so its text is still there.
             handoffs += 1;
@@ -1412,6 +1490,7 @@ pub(crate) fn fail_attaching(
     let returned: Vec<Submission> = state.composer.waiting.split_off(at);
     state.core.fail(message.to_string(), None);
     let mut text = String::new();
+    let mut effects = Vec::new();
     let mut mode = SubmissionMode::Send;
     for (index, submission) in returned.iter().enumerate() {
         undo_drawn(
@@ -1420,6 +1499,10 @@ pub(crate) fn fail_attaching(
             submission.marker.as_ref(),
         );
         crate::composer::attaching::release(state, submission.attaching.as_ref());
+        effects.extend(crate::composer::unsend::drop_copy(
+            state,
+            submission.unsend.clone(),
+        ));
         if index == 0 {
             mode = submission.mode;
         }
@@ -1431,7 +1514,8 @@ pub(crate) fn fail_attaching(
             };
         }
     }
-    vec![submission_failed(mode, &text)]
+    effects.push(submission_failed(mode, &text));
+    effects
 }
 
 fn undo_drawn(state: &mut ChatState, pending_id: Option<&str>, marker: Option<&(String, i64)>) {

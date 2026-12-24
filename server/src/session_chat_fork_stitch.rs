@@ -58,6 +58,10 @@ carry retained history for a replacement rollout in the same thread.
 Every other agent takes the untouched single-file path.
 */
 
+/// The hop of a joined chat's saved history (server/src/joined_chat/): it continues whatever the
+/// current agent's own files hold, so it comes after every hop a lineage can have.
+pub(crate) const JOINED_HISTORY_HOP: usize = 100;
+
 /// First cursor value that names an ancestor hop instead of a raw byte offset.
 pub const ANCESTOR_CURSOR_BASE: u64 = 1 << 50;
 const ANCESTOR_CURSOR_HOP_SHIFT: u32 = 42;
@@ -79,6 +83,30 @@ pub(crate) fn encode_stitched_cursor(hop: usize, offset: u64) -> u64 {
     ANCESTOR_CURSOR_BASE
         + ((hop as u64) << ANCESTOR_CURSOR_HOP_SHIFT)
         + offset.min(ANCESTOR_CURSOR_OFFSET_MASK)
+}
+
+/// Each row's own cursor, for rows that end at a cursor in `end_hop` (0 at the chat's end). A saved
+/// history's rows carry theirs already; the others count the fork dividers after them, as each one
+/// separates an older file from the next newer one.
+pub(crate) fn row_cursors(messages: &[SessionChatMessage], end_hop: usize) -> Vec<u64> {
+    let mut hop = end_hop;
+    let mut cursors: Vec<u64> = messages
+        .iter()
+        .rev()
+        .map(|message| {
+            let offset = message.byte_offset.unwrap_or(0);
+            if offset >= ANCESTOR_CURSOR_BASE {
+                return offset;
+            }
+            let cursor = encode_stitched_cursor(hop, offset);
+            if message.id.starts_with(FORK_BOUNDARY_MESSAGE_ID_PREFIX) {
+                hop += 1;
+            }
+            cursor
+        })
+        .collect();
+    cursors.reverse();
+    cursors
 }
 
 pub(crate) fn decode_stitched_cursor(cursor: u64) -> (usize, u64) {
@@ -124,9 +152,23 @@ pub struct SessionChatForkLineage {
 struct SessionChatForkHistory {
     ancestor: SessionChatForkAncestor,
     end_offset: u64,
+    /// Optional fallback timestamp for the seam divider when the child file has no timestamped
+    /// message yet (for example immediately after a Fresh-Chat Rollover before its first message).
+    boundary_timestamp_ms: Option<i64>,
 }
 
 impl SessionChatForkLineage {
+    /// One file and nothing before it.
+    fn single_file() -> Self {
+        Self {
+            session_id: String::new(),
+            forked_from_id: None,
+            ancestors: Vec::new(),
+            history: Vec::new(),
+            imported_line: None,
+        }
+    }
+
     fn session_id_at(&self, hop: usize) -> Option<&str> {
         if hop == 0 {
             return Some(self.session_id.as_str());
@@ -157,6 +199,10 @@ impl SessionChatForkLineage {
         self.history
             .get(hop.checked_sub(1)?)
             .map(|entry| entry.end_offset)
+    }
+
+    fn boundary_fallback_timestamp(&self, hop: usize) -> Option<i64> {
+        self.history.get(hop)?.boundary_timestamp_ms
     }
 
     pub fn fork_info(&self) -> Option<SessionChatForkInfo> {
@@ -377,6 +423,7 @@ fn resolve_codex_fork_history(
                 forked_from_id: source_meta.and_then(|meta| meta.forked_from_id),
             },
             end_offset: end_offset.unwrap_or(0),
+            boundary_timestamp_ms: None,
         });
         let Some(next_path) = next_path else {
             break;
@@ -508,6 +555,7 @@ fn imported_lineage(
                 history: vec![SessionChatForkHistory {
                     ancestor,
                     end_offset,
+                    boundary_timestamp_ms: None,
                 }],
                 imported_line: Some(line),
             })
@@ -518,14 +566,95 @@ fn imported_lineage(
     lineage
 }
 
-/// The history a transcript's read continues into above its own first record: a Codex fork's
-/// ancestors or a continued import's history.
+/// Multi-hop Fresh-Chat Rollover lineage for a Coordinator v2 transcript (`coordinators/rollover.rs`).
+/// Works for Claude Code and Codex transcripts across restarts without needing a database handle;
+/// `lookup_rollover_chain` keeps an mtime-checked in-memory map, so new hops appear immediately.
+fn rollover_lineage(
+    agent: SessionChatTranscriptAgent,
+    file_path: &Path,
+) -> Option<SessionChatForkLineage> {
+    if !matches!(
+        agent,
+        SessionChatTranscriptAgent::Claude | SessionChatTranscriptAgent::Codex
+    ) {
+        return None;
+    }
+    let chain = crate::coordinators::lookup_rollover_chain(file_path);
+    if chain.is_empty() {
+        return None;
+    }
+    let stem = file_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "current".to_string());
+    let current_id = format!("rollover-{stem}");
+    let hop_ids: Vec<String> = chain
+        .iter()
+        .enumerate()
+        .map(|(idx, hop)| {
+            let suffix = if !hop.prev_session_id.trim().is_empty() {
+                hop.prev_session_id.trim().to_string()
+            } else {
+                Path::new(&hop.prev_path)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| format!("hop{idx}"))
+            };
+            format!("rollover-{suffix}")
+        })
+        .collect();
+    let mut ancestors = Vec::with_capacity(chain.len());
+    let mut history = Vec::with_capacity(chain.len());
+    for (idx, hop) in chain.iter().enumerate() {
+        let prev = PathBuf::from(&hop.prev_path);
+        let readable = if agent == SessionChatTranscriptAgent::Codex {
+            crate::codex_rollout_archive::readable_rollout(&prev)
+                .or_else(|| prev.is_file().then_some(prev.clone()))
+        } else {
+            prev.is_file().then_some(prev.clone())
+        };
+        let next_parent = hop_ids.get(idx + 1).cloned();
+        let ancestor = SessionChatForkAncestor {
+            session_id: hop_ids[idx].clone(),
+            path: readable,
+            forked_from_id: next_parent,
+        };
+        let end_offset = if hop.prev_end_offset > 0 {
+            hop.prev_end_offset
+        } else {
+            ancestor
+                .path
+                .as_deref()
+                .and_then(|p| fs::metadata(p).ok().map(|m| m.len()))
+                .unwrap_or(0)
+        };
+        ancestors.push(ancestor.clone());
+        history.push(SessionChatForkHistory {
+            ancestor,
+            end_offset,
+            boundary_timestamp_ms: (hop.created_at_ms > 0).then_some(hop.created_at_ms),
+        });
+    }
+    Some(SessionChatForkLineage {
+        session_id: current_id,
+        forked_from_id: hop_ids.first().cloned(),
+        ancestors,
+        history,
+        imported_line: Some(crate::coordinators::ROLLOVER_DIVIDER_TEXT.to_string()),
+    })
+}
+
+/// The history a transcript's read continues into above its own first record: a Fresh-Chat
+/// Rollover chain, a Codex fork's ancestors, or a continued import's history.
 fn stitched_lineage(
     agent: SessionChatTranscriptAgent,
     file_path: &Path,
 ) -> Option<SessionChatForkLineage> {
-    codex_fork_lineage(agent, file_path)
-        .filter(|lineage| !lineage.history.is_empty() || lineage.forked_from_id.is_some())
+    rollover_lineage(agent, file_path)
+        .or_else(|| {
+            codex_fork_lineage(agent, file_path)
+                .filter(|lineage| !lineage.history.is_empty() || lineage.forked_from_id.is_some())
+        })
         .or_else(|| imported_lineage(agent, file_path))
 }
 
@@ -538,11 +667,13 @@ pub(crate) fn stitch_session_chat_snapshot(
     limit: usize,
     tail: &mut SessionChatTailFileResult,
 ) -> std::io::Result<()> {
-    if tail.has_more || stitched_lineage(agent, file_path).is_none() {
+    let joined = crate::joined_chat::registry::for_file(file_path).is_some();
+    if !joined && (tail.has_more || stitched_lineage(agent, file_path).is_none()) {
         return Ok(());
     }
-    let stitched =
-        read_session_chat_tail_page_stitched(agent, file_path, limit, Some(tail.consumed_to))?;
+    let window_end =
+        (!crate::joined_chat::history::is_history_file(file_path)).then_some(tail.consumed_to);
+    let stitched = read_session_chat_tail_page_stitched(agent, file_path, limit, window_end)?;
     match stitched.page {
         SessionChatTailPage::Page {
             messages,
@@ -677,10 +808,15 @@ pub fn read_session_chat_tail_page_stitched(
     if limit == 0 {
         return unstitched(agent, file_path, limit, before_offset);
     }
-    let Some(lineage) = stitched_lineage(agent, file_path) else {
-        return unstitched(agent, file_path, limit, before_offset);
+    let joined = crate::joined_chat::registry::for_file(file_path);
+    let lineage = match stitched_lineage(agent, file_path) {
+        Some(lineage) => lineage,
+        None if joined.is_some() => SessionChatForkLineage::single_file(),
+        None => return unstitched(agent, file_path, limit, before_offset),
     };
     let fork_info = lineage.fork_info();
+    // A joined chat whose current agent has written nothing yet is its saved history alone.
+    let mut in_history = crate::joined_chat::history::is_history_file(file_path);
 
     let (mut hop, mut window_end) = match before_offset {
         Some(cursor) => {
@@ -696,6 +832,9 @@ pub fn read_session_chat_tail_page_stitched(
         }
         None => (0usize, None),
     };
+    if hop == JOINED_HISTORY_HOP {
+        in_history = true;
+    }
     let mut messages: Vec<SessionChatMessage> = Vec::new();
     let mut row_count = 0usize;
     let mut lifecycle = None;
@@ -704,7 +843,7 @@ pub fn read_session_chat_tail_page_stitched(
     let mut has_more = false;
     let mut first_read = true;
 
-    loop {
+    while !in_history {
         let hop_path = if hop == 0 {
             Some(file_path)
         } else {
@@ -719,7 +858,7 @@ pub fn read_session_chat_tail_page_stitched(
             limit.saturating_sub(row_count),
             window_end,
         )?;
-        let (mut chunk, page_lifecycle, file_has_more, page_before_offset) = match &*page {
+        let (mut chunk, page_lifecycle, mut file_has_more, mut page_before_offset) = match &*page {
             SessionChatTailPage::NotFound => {
                 if first_read {
                     return Ok(SessionChatStitchedPage {
@@ -749,20 +888,51 @@ pub fn read_session_chat_tail_page_stitched(
                 )
             }
         };
+        // An agent that got the chat back wrote its earlier part of this file before the others
+        // had the chat: those rows are in the saved history, in their own place.
+        let part_start = joined
+            .as_ref()
+            .map_or(0, |joined| joined.start_in(hop_path));
+        let mut part_starts_here = part_start > 0 && page_before_offset <= part_start;
+        if part_starts_here {
+            chunk.retain(|message| message.byte_offset.is_none_or(|at| at >= part_start));
+            file_has_more = false;
+            page_before_offset = part_start;
+        }
+        // A fork's copy of that file has the same earlier rows, at other places.
+        if let Some(joined) = joined.as_ref().filter(|joined| {
+            hop == 0 && lineage.ancestor_path(1).is_none() && joined.copies_older_rows(hop_path)
+        }) {
+            let rows = chunk.len();
+            chunk.retain(|message| message.timestamp.is_none_or(|at| at >= joined.since));
+            if chunk.len() < rows {
+                part_starts_here = true;
+                file_has_more = false;
+            }
+        }
+        let nothing_said_yet = (part_start > 0 || part_starts_here) && chunk.is_empty();
         if first_read {
             // Only a live tail read of the current file may carry lifecycle;
             // `read_session_chat_tail_page` already suppresses it for a
             // pagination window, and ancestor reads are history by definition.
-            lifecycle = page_lifecycle;
+            lifecycle = page_lifecycle.filter(|_| !nothing_said_yet);
             first_read = false;
         }
         row_count += chunk.len();
         result_cursor = encode_stitched_cursor(hop, page_before_offset);
 
+        let mut add = |mut chunk: Vec<SessionChatMessage>| {
+            chunk.append(&mut messages);
+            messages = chunk;
+        };
         if file_has_more {
             has_more = true;
-            chunk.extend(messages);
-            messages = chunk;
+            add(chunk);
+            break;
+        }
+        if part_starts_here {
+            add(chunk);
+            in_history = true;
             break;
         }
         // The window reached this file's first record, so its boundary (if any)
@@ -773,7 +943,8 @@ pub fn read_session_chat_tail_page_stitched(
             .map(str::to_string);
         let ancestor_path_exists = lineage.ancestor_path(hop + 1).is_some();
         if let Some(boundary_session_id) = boundary_session_id {
-            let boundary_timestamp = fork_boundary_timestamp_ms(&chunk, hop_path);
+            let boundary_timestamp = fork_boundary_timestamp_ms(&chunk, hop_path)
+                .or_else(|| lineage.boundary_fallback_timestamp(hop));
             chunk.insert(
                 0,
                 fork_boundary_message(
@@ -784,14 +955,14 @@ pub fn read_session_chat_tail_page_stitched(
                 ),
             );
         } else if !ancestor_path_exists {
-            // Root of the lineage: nothing older exists at all.
-            chunk.extend(messages);
-            messages = chunk;
+            // Root of the lineage: nothing older exists at all, but a joined chat's history.
+            add(chunk);
+            in_history = joined.is_some();
             break;
         }
-        chunk.extend(messages);
-        messages = chunk;
+        add(chunk);
         if !ancestor_path_exists {
+            in_history = joined.is_some();
             break;
         }
         if row_count >= limit {
@@ -800,6 +971,33 @@ pub fn read_session_chat_tail_page_stitched(
         }
         hop += 1;
         window_end = lineage.ancestor_end_offset(hop);
+    }
+
+    if let Some(joined) = joined.as_ref() {
+        settle_after(&mut messages, joined.since);
+    }
+    if let (true, Some(joined)) = (in_history, joined.as_ref()) {
+        let end = before_offset
+            .map(decode_stitched_cursor)
+            .filter(|(hop, _)| *hop == JOINED_HISTORY_HOP)
+            .map_or(joined.history_bytes, |(_, offset)| {
+                offset.min(joined.history_bytes)
+            });
+        let wanted = limit.saturating_sub(row_count);
+        let (mut rows, start) = if wanted == 0 {
+            (Vec::new(), end)
+        } else {
+            crate::joined_chat::history::read_page(&joined.history, end, wanted)?
+        };
+        for row in &mut rows {
+            row.byte_offset = row
+                .byte_offset
+                .map(|at| encode_stitched_cursor(JOINED_HISTORY_HOP, at));
+        }
+        result_cursor = encode_stitched_cursor(JOINED_HISTORY_HOP, start);
+        has_more = start > 0;
+        rows.append(&mut messages);
+        messages = rows;
     }
 
     Ok(SessionChatStitchedPage {
@@ -812,4 +1010,13 @@ pub fn read_session_chat_tail_page_stitched(
         },
         fork_info,
     })
+}
+
+/// A row of the current agent's without a time, or with one from before the change (a clock that
+/// was set back, another computer's), would sort above the saved history: it belongs after the
+/// divider, in the order the agent wrote it.
+pub(crate) fn settle_after(messages: &mut [SessionChatMessage], since: i64) {
+    for message in messages {
+        message.timestamp = Some(message.timestamp.map_or(since + 1, |at| at.max(since + 1)));
+    }
 }

@@ -109,6 +109,19 @@ pub(crate) struct NotificationFeedsHost {
 }
 
 impl NotificationFeedsHost {
+    /// The computers whose rows the last merge listed: this one and every online one, once read.
+    fn shown_machines(&self) -> Vec<MachineId> {
+        let online = |machine: &MachineId| {
+            machine.is_local()
+                || self
+                    .remote_machines
+                    .iter()
+                    .any(|(remote, online)| *online && remote == machine)
+        };
+        let read = self.feeds.keys().filter(|machine| online(machine));
+        read.cloned().collect()
+    }
+
     pub(crate) fn epoch(&self, machine: &MachineId) -> u64 {
         self.epochs.get(machine).copied().unwrap_or(0)
     }
@@ -410,7 +423,8 @@ impl NotificationFeedsHost {
 
 /// Where a computer's feed calls go: `Some(None)` is this computer, `Some(Some(_))` a remote one
 /// through its tunnel, and `None` a computer that cannot be reached now.
-pub(super) type NotificationFeedRoute = Option<Option<GpuiRemoteGxserverRequestTarget>>;
+pub(in crate::app::gx_store) type NotificationFeedRoute =
+    Option<Option<GpuiRemoteGxserverRequestTarget>>;
 
 impl GhostexGpuiApp {
     pub(crate) fn gx_store_mark_notification_item_seen(
@@ -424,7 +438,7 @@ impl GhostexGpuiApp {
             .mark_item_seen(machine, id, kind);
     }
 
-    pub(super) fn gx_store_notification_feed_route(
+    pub(in crate::app::gx_store) fn gx_store_notification_feed_route(
         &self,
         machine: &MachineId,
     ) -> NotificationFeedRoute {
@@ -490,7 +504,9 @@ impl GhostexGpuiApp {
 
     /// This computer, then every remote computer in the sidebar, with its name and whether it is
     /// online.
-    fn gx_store_notification_machine_list(&self) -> Vec<(MachineId, String, bool)> {
+    pub(in crate::app::gx_store) fn gx_store_notification_machine_list(
+        &self,
+    ) -> Vec<(MachineId, String, bool)> {
         let mut machines = vec![(MachineId::Local, String::new(), true)];
         machines.extend(
             self.gx_store_notification_remote_machines()
@@ -501,6 +517,11 @@ impl GhostexGpuiApp {
                 }),
         );
         machines
+    }
+
+    /// The computers whose rows the bell has now (`NotificationFeedsHost::shown_machines`).
+    pub(crate) fn gx_store_notification_shown_machines(&self) -> Vec<MachineId> {
+        self.gx_store.notifications.shown_machines()
     }
 
     /// Reads one computer's feed and merges it into the bell. A computer that cannot be reached

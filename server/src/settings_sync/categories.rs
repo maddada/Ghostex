@@ -10,8 +10,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ghostex_gx_core::settings_sync::{
-    category_setting_values, hlc_wall_ms, key_category, seed_hlc, setting_of_sync_key, SyncEntry,
-    PRIMARY_KEY,
+    category_setting_values, hlc_wall_ms, key_category, seed_hlc, setting_of_sync_key,
+    SyncConflict, SyncEntry, PRIMARY_KEY,
 };
 use serde_json::{Map, Value};
 
@@ -175,7 +175,61 @@ fn drops_sign_ins_choice(key: &str, value: &Value) -> bool {
         && value.as_object().is_some_and(serde_json::Map::is_empty)
 }
 
+/// The deletion of a settings row, which only says that the computer that wrote it doesn't have the
+/// row: every version keeps a value, at least the default, for each setting it knows.
+///
+/// CDXC:SettingsSync 2026-12-24 WHY: a computer that went back to an older Ghostex, or an older one
+/// next to a newer one, no longer knew some synced settings and sent them as deleted, and every
+/// other computer then put them back to their default. So a setting missing here is never sent as
+/// deleted, a deletion that arrives (older versions still send them) changes nothing here, and
+/// [`Engine::keep_dropped_settings`] answers it with the value it replaced.
+fn is_dropped_setting(entry: &SyncEntry) -> bool {
+    entry.value.is_none() && setting_of_sync_key(&entry.key).is_some()
+}
+
 impl Engine<'_> {
+    /// The settings `incoming` deletes, each with the value to keep: the synced one, else what this
+    /// computer has.
+    pub(super) fn settings_dropped_by(&self, incoming: &[SyncEntry]) -> Vec<(String, Value)> {
+        incoming
+            .iter()
+            .filter(|entry| is_dropped_setting(entry))
+            .filter_map(|entry| {
+                let synced = self
+                    .store
+                    .entries
+                    .get(&entry.key)
+                    .and_then(|known| known.value.clone());
+                let value = synced.or_else(|| {
+                    let (mut own, _) =
+                        category_setting_values(key_category(&entry.key), self.settings());
+                    own.remove(&entry.key)
+                })?;
+                Some((entry.key.clone(), value))
+            })
+            .collect()
+    }
+
+    /// After a merge: writes the settings another computer deleted again as newer edits, so every
+    /// computer keeps them, and leaves out the notes about them ([`is_dropped_setting`]).
+    pub(super) fn keep_dropped_settings(
+        &mut self,
+        dropped: Vec<(String, Value)>,
+        conflicts: Vec<SyncConflict>,
+    ) -> Vec<SyncConflict> {
+        for (key, value) in dropped {
+            if self.store.entries.get(&key).is_some_and(is_dropped_setting) {
+                self.edit(&key, Some(value));
+            }
+        }
+        conflicts
+            .into_iter()
+            .filter(|conflict| {
+                !is_dropped_setting(&conflict.kept) && !is_dropped_setting(&conflict.lost)
+            })
+            .collect()
+    }
+
     /// What this computer has for category `prefix`, by synced key, and the keys still at their
     /// default (a fresh computer's defaults never seed).
     fn category_values(
@@ -367,8 +421,11 @@ impl Engine<'_> {
     /// CDXC:SettingsSync 2026-11-08 WHY:
     /// Until then a project's playbook key falls back to its folder name (`dir:trading`), so the first step after every start deleted each repository's playbook key on every computer and wrote `dir:` copies; found proving #488's follow-up on two throwaway gxservers.
     fn category_ready(&self, prefix: &str) -> Result<bool, DomainStateError> {
-        if prefix != "coordinator" {
-            return Ok(true);
+        match prefix {
+            "coordinator" => {}
+            "skills" => return Ok(super::lists_bridge::skills_folder_readable(self.state)),
+            BOOSTS_CATEGORY => return Ok(crate::boosts::saved_file_readable(&self.state.paths)),
+            _ => return Ok(true),
         }
         let keys = project_repo_keys(
             self.db,
@@ -380,9 +437,15 @@ impl Engine<'_> {
     }
 
     /// Takes this computer's `value` in as a seed, older than any real edit, unless the entries
-    /// already hold the key: it only fills in what no computer synced.
+    /// already hold the key: it only fills in what no computer synced. A deleted setting counts as
+    /// one no computer synced ([`is_dropped_setting`]).
     fn seed(&mut self, key: &str, value: &Value) {
-        if self.store.entries.contains_key(key) {
+        if self
+            .store
+            .entries
+            .get(key)
+            .is_some_and(|entry| !is_dropped_setting(entry))
+        {
             return;
         }
         self.store.entries.insert(
@@ -412,7 +475,14 @@ impl Engine<'_> {
             if !self.category_ready(prefix)? {
                 continue;
             }
-            let (current, mut defaults) = self.category_values(prefix)?;
+            // The Boosts file stays once it is written, so a damaged or missing one is a loss, not
+            // the user deleting every Boost: the entries give them back in the import.
+            if prefix == BOOSTS_CATEGORY && crate::boosts::saved_file_lost(&self.state.paths) {
+                if let Some(baseline) = self.store.value_baselines.get_mut(prefix) {
+                    baseline.clear();
+                }
+            }
+            let (mut current, mut defaults) = self.category_values(prefix)?;
             // CDXC:Spaces 2026-12-12 WHY: the catalog keeps true for older profiles. A new
             // computer's initial false must not turn Spaces off on those computers when it
             // joins sync. Once a baseline exists, changes in either direction are real edits.
@@ -485,11 +555,25 @@ impl Engine<'_> {
                     // turned off or once it is known to be one (lists_bridge.rs): it goes from
                     // the baseline without a deletion, so no other computer loses it.
                     let extension_skills = super::lists_bridge::extension_skill_names(self.state);
-                    for key in baseline.keys().filter(|key| !current.contains_key(*key)) {
-                        if super::lists_bridge::is_extension_skill_key(key, &extension_skills) {
+                    // CDXC:SettingsSync 2026-12-24 WHY: a skill that is still here but can't be
+                    // sent (too large, a linked folder, unreadable) read as deleted, and every
+                    // other computer removed it. It keeps its place in the baseline, so only its
+                    // folder going away is a deletion.
+                    let unsent = match prefix {
+                        "skills" => super::lists_bridge::unsent_skill_keys(self.state, &current),
+                        _ => Default::default(),
+                    };
+                    for (key, value) in baseline {
+                        if current.contains_key(&key)
+                            || super::lists_bridge::is_extension_skill_key(&key, &extension_skills)
+                        {
                             continue;
                         }
-                        self.edit(key, None);
+                        if unsent.contains(&key) {
+                            current.insert(key, value);
+                        } else if setting_of_sync_key(&key).is_none() {
+                            self.edit(&key, None);
+                        }
                     }
                 }
             }
@@ -510,12 +594,17 @@ impl Engine<'_> {
             }
             let (current, _) = self.category_values(prefix)?;
             let extension_skills = super::lists_bridge::extension_skill_names(self.state);
+            let unsent_skills = match prefix {
+                "skills" => super::lists_bridge::unsent_skill_keys(self.state, &current),
+                _ => Default::default(),
+            };
             let wanted: Vec<(String, Option<Value>, String)> = self
                 .store
                 .entries
                 .values()
                 .filter(|entry| key_category(&entry.key) == prefix && value_key(prefix, &entry.key))
                 .filter(|entry| current.get(&entry.key) != entry.value.as_ref())
+                .filter(|entry| !is_dropped_setting(entry))
                 .filter(|entry| !self.playbook_entry_ignored(entry, &current))
                 .filter(|entry| !self.stale_shared_switch(entry))
                 // An extension's skill is never written from another computer
@@ -523,6 +612,8 @@ impl Engine<'_> {
                 .filter(|entry| {
                     !super::lists_bridge::is_extension_skill_key(&entry.key, &extension_skills)
                 })
+                // Nor is the folder of a skill this computer can't send replaced by an older copy.
+                .filter(|entry| !unsent_skills.contains(&entry.key))
                 .map(|entry| {
                     (
                         entry.key.clone(),
@@ -549,12 +640,7 @@ impl Engine<'_> {
             let (playbook_prefix, repos) = self.playbook_keys()?;
             for (key, value, _) in &wanted {
                 if let Some(setting) = setting_of_sync_key(key) {
-                    let value = value.clone().or_else(|| {
-                        ghostex_settings_catalog::default_value(setting).map(|default| {
-                            ghostex_settings_catalog::ToJson::to_json(default).to_value()
-                        })
-                    });
-                    if let Some(value) = value.filter(|value| {
+                    if let Some(value) = value.clone().filter(|value| {
                         ghostex_gx_core::settings_patch_value_allowed(setting, value)
                     }) {
                         patch.insert(setting.to_string(), value);

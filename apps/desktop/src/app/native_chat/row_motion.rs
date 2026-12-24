@@ -9,7 +9,7 @@
 
 use super::{
     appearance::ChatAppearance,
-    indicator_overlay::Layer,
+    indicator_overlay::{Layer, on_screen},
     state::NativeChatView,
     tool_card::{SHIMMER, SPIN, shimmer_text},
 };
@@ -346,10 +346,8 @@ impl Element for RowMotionLayer {
         cx: &mut App,
     ) {
         let rows = self.list.item_count();
-        let visible = self
-            .list
-            .viewport_bounds()
-            .intersect(&window.content_mask().bounds);
+        let visible =
+            on_screen(self.list.viewport_bounds()).intersect(&window.content_mask().bounds);
         let mut shown = Vec::new();
         {
             let mut parts = self.parts.borrow_mut();
@@ -376,6 +374,7 @@ impl Element for RowMotionLayer {
                 let Some(place) = part.placed.clone() else {
                     continue;
                 };
+                let row = on_screen(row);
                 let at_row = |bounds: Bounds<Pixels>| Bounds {
                     origin: bounds.origin + row.origin,
                     size: bounds.size,

@@ -8,7 +8,15 @@ use super::{
     },
     workspace_tile,
 };
-use crate::{GhostexGpuiApp, app::helpers::*};
+use crate::{
+    GhostexGpuiApp,
+    app::helpers::{
+        menu_letters::{
+            menu_key_cell, menu_row_key, menu_tile_letter, picked_menu_letter, types_a_character,
+        },
+        *,
+    },
+};
 use ghostex_gx_core::confirm_in_place::{CONFIRMED_IN_PLACE, ConfirmPress};
 use gpui::{
     AnyElement, Bounds, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
@@ -294,15 +302,15 @@ impl GhostexGpuiApp {
                         && row["command"]["action"] == ghostex_gx_core::COMMANDS_ACTION
                 })
             {
-                row["suffix"] = Value::from(shortcut);
+                row["keyLabel"] = Value::from(shortcut);
             }
             for row in rows.iter_mut() {
-                if row.get("suffix").is_none()
+                if row.get("keyLabel").is_none()
                     && let Some(hotkey) = row["hotkey"].as_str()
                     && let Some(label) = crate::app::hotkeys::gpui_configured_hotkey_label(hotkey)
                         .filter(|label| !label.is_empty())
                 {
-                    row["suffix"] = Value::from(label);
+                    row["keyLabel"] = Value::from(label);
                 }
             }
             // A row the rail reaches (pinned or under its ⋯) is the rail's
@@ -334,6 +342,10 @@ impl GhostexGpuiApp {
                         trim_menu_separators(children);
                     }
                 }
+            }
+            #[cfg(not(ghostex_web))]
+            if self.islands_on() {
+                self.flow_more_menu(rows);
             }
             // A submenu every row of which is switched off has nothing to open.
             rows.retain(|row| {
@@ -600,8 +612,29 @@ impl GhostexGpuiApp {
                 size: window.viewport_size(),
             }
         } else {
-            self.native_sidebar.bounds
+            // A menu of another area has that area, which nothing native covers.
+            let menu = self.native_sidebar.menu.as_ref();
+            menu.and_then(|menu| menu.region)
+                .unwrap_or(self.native_sidebar.bounds)
         }
+    }
+
+    /// Whether the pointer is on the open menu, where the menu's own window draws it.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn pointer_on_native_sidebar_menu(&self, cx: &mut gpui::Context<Self>) -> bool {
+        let Some(menu) = &self.native_sidebar.menu else {
+            return false;
+        };
+        let pointer = menu
+            .window
+            .update(cx, |_, window, _| window.mouse_position());
+        let area = menu.region.unwrap_or(self.native_sidebar.bounds);
+        pointer.is_ok_and(|pointer| {
+            menu.panels.iter().enumerate().any(|(index, panel)| {
+                let place = panel.bounds(area, menu.scale, index > 0);
+                place.contains(&pointer)
+            })
+        })
     }
 
     pub(crate) fn dismiss_native_sidebar_menu(&mut self, cx: &mut gpui::Context<Self>) {
@@ -836,7 +869,10 @@ impl GhostexGpuiApp {
             self.open_native_sidebar_snooze_picker(panel_index, command, window, cx);
             return;
         }
-        let sidebar = self.native_sidebar.bounds;
+        let menu = self.native_sidebar.menu.as_ref();
+        let sidebar = menu
+            .and_then(|menu| menu.region)
+            .unwrap_or(self.native_sidebar.bounds);
         let submenu_room = self.native_sidebar_submenu_room(window);
         let arming = self.native_sidebar.next_menu_request + 1;
         let Some(menu) = self.native_sidebar.menu.as_mut() else {
@@ -958,6 +994,8 @@ impl GhostexGpuiApp {
                 command[CONFIRMED_IN_PLACE] = true.into();
             }
             let action = NativeSidebarAction { command };
+            #[cfg(not(ghostex_web))]
+            self.note_flow_start(&action.command);
             if item["keepOpen"] != true {
                 self.close_native_sidebar_menu(window, cx);
             }
@@ -1290,6 +1328,43 @@ impl GhostexGpuiApp {
                 return;
             }
         }
+        // An action's letter does what a click on it does. Other keys that type
+        // something are the menu's too, so they never reach what is behind it. Space picks the
+        // selected row, below.
+        let key = if key != "space" && types_a_character(&event.keystroke) {
+            let panel_index = menu.panels.len() - 1;
+            let panel = &mut menu.panels[panel_index];
+            let pick = picked_menu_letter(event)
+                .and_then(|letter| panel.letters().picks(letter))
+                .filter(|(index, _)| !panel.row_confirm_is_armed(&panel.items[*index]));
+            match pick {
+                Some((index, None)) => {
+                    panel.selected = Some(index);
+                    // A row that asks "Are you sure?" is seen asking.
+                    panel.scroll.scroll_to_item(index);
+                    "enter"
+                }
+                pick => {
+                    if let Some((index, Some(tile))) = pick {
+                        app.activate_native_sidebar_menu_quick(
+                            panel_index,
+                            index,
+                            tile,
+                            window,
+                            cx,
+                        );
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+        } else {
+            key
+        };
+        let Some(menu) = app.native_sidebar.menu.as_mut() else {
+            return;
+        };
         // The agent account page returns on Escape or Left, like the React launcher.
         let back = menu
             .panels
@@ -1486,6 +1561,6 @@ fn hide_sidebar_menu_hosts(from: usize, over: gpui::AnyWindowHandle, cx: &mut gp
 /// CDXC:ScreenshotMode 2026-12-19 WHY: the rows come from gx-core as data (account names, branch
 /// and worktree names, `@owner` suffixes, daemon errors) and were drawn as they came (eleventh
 /// review); masking at the one row builder covers every menu, including ones added later.
-fn menu_text(text: &str) -> String {
+pub(super) fn menu_text(text: &str) -> String {
     crate::app::screenshot_mode::masked_string(ghostex_i18n::tr(text))
 }

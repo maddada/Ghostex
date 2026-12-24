@@ -966,11 +966,12 @@ pub(super) async fn maybe_compact(state: Arc<AppState>) {
     };
     let size = crate::carry_on_compaction::short_tokens(tokens);
     let (did, outcome) = match command {
-        Some(command) => match crate::carry_on_compaction::send_like_coordinator(
+        Some(command) => match crate::carry_on_compaction::send_compaction(
             &state,
             &record.project_id,
             &record.session_id,
             command,
+            crate::chat_compactions::AUTOPILOT,
         )
         .await
         {

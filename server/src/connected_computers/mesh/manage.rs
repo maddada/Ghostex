@@ -161,7 +161,7 @@ fn records(params: &Value) -> Result<Bundle> {
 }
 
 /// Takes this computer's place in the mesh, with the identity it just made for it.
-fn join(params: &Value) -> Result<Changed> {
+pub(super) fn join(params: &Value) -> Result<Changed> {
     // Checking the signatures takes a while, so before the lock.
     let mut joining = Mesh::open(&records(params)?)?;
     let nonce: Id = serde_json::from_value(params["nonce"].clone()).context(CHANGED)?;
@@ -183,6 +183,9 @@ fn join(params: &Value) -> Result<Changed> {
         // It may know of a removal the other computer hasn't heard of.
         joining.merge(&before.mesh.bundle());
         settings_recovery = before.settings_recovery.clone();
+    }
+    if let Some(before) = next.left.remove(joining.id()) {
+        joining.merge(&before.bundle());
     }
     let joined = Joined {
         me: pending.me,

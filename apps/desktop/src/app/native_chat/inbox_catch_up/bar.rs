@@ -2,8 +2,8 @@ use super::*;
 
 impl NativeChatView {
     /// The bar at the card's bottom, in the same place on every card: Later, Snooze and Not
-    /// needed (an ask's) on the left; the card's own next step on the right (Read, an
-    /// ask's answers, Go to the asks, Back to the chat).
+    /// needed (an ask's) on the left; the card's own next step on the right (Reply, Read, Go to the
+    /// asks, Back to the chat). An ask's answers stand right above it (answers.rs).
     pub(super) fn catch_up_bar(
         &mut self,
         value: &Value,
@@ -21,99 +21,48 @@ impl NativeChatView {
         match phase {
             "status" => {
                 let card = value["card"].clone();
-                left.push(key_button(
-                    "inbox-catch-up-later",
-                    &text(&card, "laterLabel"),
-                    "Keep it in your Inbox for later",
-                    &bound_key("catchUpLater"),
-                    true,
-                    card["later"].clone(),
-                    fills,
-                    p,
-                    cx,
-                ));
-                // A to-do style status: its link, Details and Reply, then Read (its Seen).
-                right.extend(foot_lead);
-                right.extend(foot_buttons);
-                if let Some(reply) = self.catch_up_reply_button(&card["row"], fills, p, cx) {
-                    right.push(reply);
+                let key = text(&card, "key");
+                if self.catch_up_snoozing(&key) {
+                    left = self.catch_up_snooze_lengths(&card["snooze"], fills, p, cx);
+                } else {
+                    left.push(key_button(
+                        "inbox-catch-up-later",
+                        &text(&card, "laterLabel"),
+                        "Keep it in your Inbox for later",
+                        &bound_key("catchUpLater"),
+                        true,
+                        card["later"].clone(),
+                        fills,
+                        p,
+                        cx,
+                    ));
+                    left.extend(self.catch_up_snooze_button(&key, &card["snooze"], fills, p, cx));
+                    // A to-do style status: its link and Details, then Reply and Read (its Seen).
+                    right.extend(foot_lead);
+                    right.extend(foot_buttons);
+                    right.extend(self.catch_up_reply_button(&card, fills, p, cx));
+                    right.push(key_button(
+                        "inbox-catch-up-read",
+                        &text(&card, "readLabel"),
+                        if card["review"].is_object() {
+                            "Approve it and go on"
+                        } else {
+                            "Mark it read and go on"
+                        },
+                        &bound_key("catchUpRead"),
+                        false,
+                        card["read"].clone(),
+                        fills,
+                        p,
+                        cx,
+                    ));
                 }
-                right.push(key_button(
-                    "inbox-catch-up-read",
-                    &text(&card, "readLabel"),
-                    "Mark it read and go on",
-                    &bound_key("catchUpRead"),
-                    false,
-                    card["read"].clone(),
-                    fills,
-                    p,
-                    cx,
-                ));
             }
             "ask" => {
                 let ask = value["ask"].clone();
                 let key = text(&ask, "key");
-                let snoozing = self.board.catch_up_snooze.as_deref() == Some(key.as_str());
-                if snoozing {
-                    left.push(quiet_text("Snooze for", p));
-                    for (index, length) in ask["snooze"]
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_default()
-                        .into_iter()
-                        .enumerate()
-                    {
-                        if length["separator"] == true {
-                            left.push(
-                                gpui::div()
-                                    .flex_shrink_0()
-                                    .w(px(1.0))
-                                    .h(px(16.0 * s))
-                                    .bg(p.border)
-                                    .into_any_element(),
-                            );
-                            continue;
-                        }
-                        let command = length["command"].clone();
-                        let custom = length["custom"] == true;
-                        let label = text(&length, "label");
-                        let tip = if custom {
-                            "Pick when it comes back".to_string()
-                        } else if length["indefinite"] == true {
-                            "It stays in Snoozed until you bring it back".to_string()
-                        } else {
-                            format!("Bring it back in {label}")
-                        };
-                        left.push(
-                            plain_button(("inbox-catch-up-snooze-length", index), &label, fills, p)
-                                .with_tip(&tip)
-                                .on_click(cx.listener(
-                                    move |this, event: &gpui::ClickEvent, window, cx| {
-                                        if custom {
-                                            this.show_snooze_picker_at(
-                                                command.clone(),
-                                                event.position(),
-                                                window,
-                                                cx,
-                                            );
-                                            return;
-                                        }
-                                        this.board.catch_up_snooze = None;
-                                        this.invoke(command.clone(), cx);
-                                    },
-                                ))
-                                .into_any_element(),
-                        );
-                    }
-                    left.push(
-                        quiet_button("inbox-catch-up-snooze-cancel", "Cancel", p)
-                            .with_tip("Don't snooze it")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.board.catch_up_snooze = None;
-                                cx.notify();
-                            }))
-                            .into_any_element(),
-                    );
+                if self.catch_up_snoozing(&key) {
+                    left = self.catch_up_snooze_lengths(&ask["snooze"], fills, p, cx);
                 } else {
                     left.push(key_button(
                         "inbox-catch-up-ask-later",
@@ -130,24 +79,7 @@ impl NativeChatView {
                         p,
                         cx,
                     ));
-                    if ask["snooze"].is_array() {
-                        let snooze_key = key.clone();
-                        left.push(
-                            plain_button("inbox-catch-up-snooze", "Snooze", fills, p)
-                                .with_tip_key("Hide it, then bring it back later", "inboxSnooze")
-                                .child(
-                                    svg()
-                                        .path("titlebar/chevron-down.svg")
-                                        .size(px(12.0 * s))
-                                        .text_color(p.card_muted),
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.board.catch_up_snooze = Some(snooze_key.clone());
-                                    cx.notify();
-                                }))
-                                .into_any_element(),
-                        );
-                    }
+                    left.extend(self.catch_up_snooze_button(&key, &ask["snooze"], fills, p, cx));
                     if ask["dismiss"].is_object() {
                         let command = ask["dismiss"]["command"].clone();
                         let label = text(&ask["dismiss"], "label");
@@ -164,34 +96,39 @@ impl NativeChatView {
                         // Its page was taken back: Next (the left key) moves on.
                     } else if has_page {
                         right.push(quiet_text("Answer on the page to move on", p));
-                    } else if foot_buttons.is_empty() && ask["row"]["needs"] == true {
+                    } else if foot_buttons.is_empty()
+                        && ask["row"]["needs"] == true
+                        && !ask["answers"].is_array()
+                    {
                         right.push(quiet_text(
                             "Press \u{21b5} to answer it in its own window",
                             p,
                         ));
                     }
-                    // Its floating card's foot: item pills, threads and a link, then its answers
-                    // (Seen, Done, Approve, a decision's choices) and Details.
+                    // Its floating card's foot: threads, a link, Details and the answers no
+                    // numbered list shows (a pick of several, Open for a thread that waits).
                     right.extend(foot_lead);
                     right.extend(foot_buttons);
-                    if let Some(reply) = self.catch_up_reply_button(&ask["row"], fills, p, cx) {
-                        right.push(reply);
-                    }
+                    right.extend(self.catch_up_reply_button(&ask["row"], fills, p, cx));
                 }
             }
             "pause" => {
                 let pause = &value["pause"];
                 let stop = pause["stop"]["command"].clone();
+                let hint = |button: &Value, usual: &str| match text(button, "hint") {
+                    hint if hint.is_empty() => usual.to_string(),
+                    hint => hint,
+                };
                 left.push(
                     quiet_button("inbox-catch-up-stop", &text(&pause["stop"], "label"), p)
-                        .with_tip("Close; the asks stay in your Inbox")
+                        .with_tip(&hint(&pause["stop"], "Close; the asks stay in your Inbox"))
                         .on_click(cx.listener(move |this, _, _, cx| this.invoke(stop.clone(), cx)))
                         .into_any_element(),
                 );
                 right.push(key_button(
                     "inbox-catch-up-go",
                     &text(&pause["go"], "label"),
-                    "Go on to the questions",
+                    &hint(&pause["go"], "Go on to the pings"),
                     &bound_key("catchUpRead"),
                     false,
                     pause["go"]["command"].clone(),
@@ -248,6 +185,107 @@ impl NativeChatView {
                     .children(right),
             )
             .into_any_element()
+    }
+
+    /// Whether the bar shows the Snooze lengths of the item `key`.
+    fn catch_up_snoozing(&self, key: &str) -> bool {
+        !key.is_empty() && self.board.catch_up_snooze.as_deref() == Some(key)
+    }
+
+    /// Snooze, on every item that can wait: its press swaps the bar for the lengths.
+    fn catch_up_snooze_button(
+        &self,
+        key: &str,
+        lengths: &Value,
+        fills: super::super::appearance::ChatButtonFills,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !lengths.is_array() {
+            return None;
+        }
+        let s = p.scale;
+        let key = key.to_string();
+        Some(
+            plain_button("inbox-catch-up-snooze", "Snooze", fills, p)
+                .with_tip_key("Hide it, then bring it back later", "inboxSnooze")
+                .child(
+                    svg()
+                        .path("titlebar/chevron-down.svg")
+                        .size(px(12.0 * s))
+                        .text_color(p.card_muted),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.board.catch_up_snooze = Some(key.clone());
+                    cx.notify();
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// "Snooze for", every length and Cancel.
+    fn catch_up_snooze_lengths(
+        &self,
+        lengths: &Value,
+        fills: super::super::appearance::ChatButtonFills,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let s = p.scale;
+        let mut left = vec![quiet_text("Snooze for", p)];
+        for (index, length) in lengths.as_array().into_iter().flatten().enumerate() {
+            if length["separator"] == true {
+                left.push(
+                    gpui::div()
+                        .flex_shrink_0()
+                        .w(px(1.0))
+                        .h(px(16.0 * s))
+                        .bg(p.border)
+                        .into_any_element(),
+                );
+                continue;
+            }
+            let command = length["command"].clone();
+            let custom = length["custom"] == true;
+            let label = text(length, "label");
+            let tip = if custom {
+                "Pick when it comes back".to_string()
+            } else if length["indefinite"] == true {
+                "It stays in Snoozed until you bring it back".to_string()
+            } else {
+                format!("Bring it back in {label}")
+            };
+            left.push(
+                plain_button(("inbox-catch-up-snooze-length", index), &label, fills, p)
+                    .with_tip(&tip)
+                    .on_click(
+                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            if custom {
+                                this.show_snooze_picker_at(
+                                    command.clone(),
+                                    event.position(),
+                                    window,
+                                    cx,
+                                );
+                                return;
+                            }
+                            this.board.catch_up_snooze = None;
+                            this.invoke(command.clone(), cx);
+                        }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        left.push(
+            quiet_button("inbox-catch-up-snooze-cancel", "Cancel", p)
+                .with_tip("Don't snooze it")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.board.catch_up_snooze = None;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+        left
     }
 
     /// CDXC:Coordinators 2026-12-10 DECISION:

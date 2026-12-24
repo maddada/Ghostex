@@ -184,6 +184,19 @@ pub(super) fn first_message(bot: &Bot, family: Option<&str>, task: Option<&str>)
     )
 }
 
+/// What an agent that takes over one of `bot`'s chats is told (joined_chat/role.rs).
+pub(crate) fn role_for_new_agent(bot: &Bot) -> String {
+    let title = if bot.title.is_empty() {
+        String::new()
+    } else {
+        format!(", {}", bot.title)
+    };
+    format!(
+        "You are {}{title}, one of the user's GBots in Ghostex. Before your next reply, and again after any context compaction, run `ghostex gbots guide` and `ghostex gbots brief` and follow them for the whole session.",
+        bot.name
+    )
+}
+
 fn message_with_instructions(
     bot: &Bot,
     task: Option<&str>,
@@ -309,7 +322,20 @@ pub(crate) fn default_approval(rows: &[Value], agent_id: &str) -> &'static str {
     }
 }
 
-fn apply_approval(params: &mut Map<String, Value>, approval: &str, family: Option<&str>) {
+/// The flags that let `family` edit files without asking.
+pub(crate) fn edits_flags(family: &str) -> Option<&'static str> {
+    match family {
+        "claude" => Some("--permission-mode acceptEdits"),
+        "codex" => Some("--sandbox workspace-write --ask-for-approval on-request"),
+        _ => None,
+    }
+}
+
+pub(crate) fn apply_approval(
+    params: &mut Map<String, Value>,
+    approval: &str,
+    family: Option<&str>,
+) {
     let launch = params
         .entry("launchSettings".to_string())
         .or_insert_with(|| Value::Object(Map::new()));
@@ -325,10 +351,8 @@ fn apply_approval(params: &mut Map<String, Value>, approval: &str, family: Optio
     if !matches!(approval, "edits" | "auto") {
         return;
     }
-    let extra = match family {
-        Some("claude") => "--permission-mode acceptEdits",
-        Some("codex") => "--sandbox workspace-write --ask-for-approval on-request",
-        _ => return,
+    let Some(extra) = family.and_then(edits_flags) else {
+        return;
     };
     let Some(command) = launch
         .get("agentCommand")
@@ -688,4 +712,42 @@ pub(crate) fn sleep_chat(state: &AppState, project_id: &str, session_id: &str) {
         "gbots-turned-off".to_string(),
         params,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_only_the_task() {
+        let mut bot: Bot = serde_json::from_value(json!({
+            "botId": "B1", "name": "Nova", "title": "", "description": "", "soul": "",
+            "icon": "", "color": "", "agentId": "claude", "approval": "", "isLead": false,
+            "computer": "", "projectId": "P1", "memoryEnabled": true, "createdBy": "user",
+            "createdAt": "", "updatedAt": "",
+        }))
+        .expect("a bot");
+        for title in ["", "Research Lead"] {
+            bot.title = title.to_string();
+            for family in ["claude", "codex"] {
+                for message in [
+                    first_message(&bot, Some(family), None),
+                    message_with_instructions(
+                        &bot,
+                        None,
+                        "Read and adhere to this skill: the GBot playbook in CLAUDE.md.",
+                        CLAUDE_INSTRUCTIONS,
+                    ),
+                ] {
+                    shows(&message, "");
+                }
+                let task = Some("Compare the two vendors.");
+                shows(
+                    &first_message(&bot, Some(family), task),
+                    "Compare the two vendors.",
+                );
+            }
+        }
+    }
 }

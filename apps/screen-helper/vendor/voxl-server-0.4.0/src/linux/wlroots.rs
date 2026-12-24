@@ -21,7 +21,9 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
-use wayland_client::protocol::{wl_buffer, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool};
+use wayland_client::protocol::{
+    wl_buffer, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
 use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1, zxdg_output_v1};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
@@ -81,17 +83,17 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProbeState {
                 "zwp_virtual_keyboard_manager_v1" => state.has_virtual_keyboard = true,
                 "zwlr_data_control_manager_v1" => state.has_data_control = true,
                 "zxdg_output_manager_v1" => {
-                    state.xdg_output_mgr =
-                        Some(reg.bind::<zxdg_output_manager_v1::ZxdgOutputManagerV1, _, _>(
+                    state.xdg_output_mgr = Some(
+                        reg.bind::<zxdg_output_manager_v1::ZxdgOutputManagerV1, _, _>(
                             name,
                             version.min(3),
                             qh,
                             (),
-                        ));
+                        ),
+                    );
                 }
                 "wl_output" => {
-                    let out =
-                        reg.bind::<wl_output::WlOutput, _, _>(name, version.min(4), qh, name);
+                    let out = reg.bind::<wl_output::WlOutput, _, _>(name, version.min(4), qh, name);
                     state.outputs.push((name, out));
                 }
                 _ => {}
@@ -311,11 +313,52 @@ impl MemfdShm {
     fn as_slice(&self) -> &[u8] {
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
+
+    fn as_mut_slice(&mut self) -> &mut [u8] {
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
+    }
+
+    fn fits(&self, width: u32, height: u32, stride: u32, format: wl_shm::Format) -> bool {
+        (self.width, self.height, self.stride, self.format) == (width, height, stride, format)
+    }
+
+    /// Turns what the compositor wrote into BGRX rows from the top, where it isn't already.
+    fn make_bgrx(&mut self, y_invert: bool) {
+        let (width, height, stride) = (
+            self.width as usize,
+            self.height as usize,
+            self.stride as usize,
+        );
+        let swap_rb = matches!(
+            self.format,
+            wl_shm::Format::Xbgr8888 | wl_shm::Format::Abgr8888
+        );
+        let pixels = self.as_mut_slice();
+        if y_invert {
+            for y in 0..height / 2 {
+                let (top, bottom) = pixels.split_at_mut((height - 1 - y) * stride);
+                top[y * stride..][..stride].swap_with_slice(&mut bottom[..stride]);
+            }
+        }
+        if swap_rb {
+            for row in pixels.chunks_exact_mut(stride) {
+                for pixel in row[..width * 4].chunks_exact_mut(4) {
+                    pixel.swap(0, 2);
+                }
+            }
+        }
+    }
 }
 
+/// Ghostex: frames are handed over, not copied. The compositor writes the whole screen into the
+/// buffer it is given each time (`copy_with_damage` only waits for a change), so three buffers
+/// take turns: one it writes, `latest`, and one the video thread reads. Copying a 4K frame twice
+/// took about 13 ms and was what held scrolling near 46 frames a second.
 struct SharedCapture {
-    /// Physical captured BGRX pixels (`phys_w * 4` bytes per row).
-    buf: Vec<u8>,
+    /// The newest whole frame, until the video thread takes it.
+    latest: Option<MemfdShm>,
+    /// Buffers the video thread is done with.
+    free: Vec<MemfdShm>,
     phys_w: u32,
     phys_h: u32,
     rects: Vec<(u32, u32, u32, u32)>,
@@ -339,6 +382,8 @@ struct CapState {
     outputs: Vec<(u32, wl_output::WlOutput)>,
     output_names: HashMap<u32, String>,
     buf_format: Option<(wl_shm::Format, u32, u32, u32)>,
+    /// Ghostex: every format this frame was offered in, for the error when none is readable.
+    offered: Vec<String>,
     y_invert: bool,
     damage: Vec<(u32, u32, u32, u32)>,
     phase: FramePhase,
@@ -364,26 +409,27 @@ impl Dispatch<wl_registry::WlRegistry, ()> for CapState {
                     state.shm = Some(reg.bind::<wl_shm::WlShm, _, _>(name, version.min(1), qh, ()));
                 }
                 "zwlr_screencopy_manager_v1" => {
-                    state.screencopy =
-                        Some(reg.bind::<zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1, _, _>(
+                    state.screencopy = Some(
+                        reg.bind::<zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1, _, _>(
                             name,
                             version.min(3),
                             qh,
                             (),
-                        ));
+                        ),
+                    );
                 }
                 "zxdg_output_manager_v1" => {
-                    state.xdg_output_mgr =
-                        Some(reg.bind::<zxdg_output_manager_v1::ZxdgOutputManagerV1, _, _>(
+                    state.xdg_output_mgr = Some(
+                        reg.bind::<zxdg_output_manager_v1::ZxdgOutputManagerV1, _, _>(
                             name,
                             version.min(3),
                             qh,
                             (),
-                        ));
+                        ),
+                    );
                 }
                 "wl_output" => {
-                    let out =
-                        reg.bind::<wl_output::WlOutput, _, _>(name, version.min(4), qh, name);
+                    let out = reg.bind::<wl_output::WlOutput, _, _>(name, version.min(4), qh, name);
                     state.outputs.push((name, out));
                 }
                 _ => {}
@@ -498,6 +544,10 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, ()> for CapState 
                 height,
                 stride,
             } => {
+                state.offered.push(match format {
+                    WEnum::Value(fmt) => format!("{fmt:?}"),
+                    WEnum::Unknown(code) => format!("{code:#010x}"),
+                });
                 if let WEnum::Value(fmt) = format {
                     // Prefer Xrgb8888 / Argb8888 / Xbgr8888 / Abgr8888 (all 32-bit).
                     let supported = matches!(
@@ -532,7 +582,9 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, ()> for CapState 
                 height,
             } => {
                 if width > 0 && height > 0 {
-                    state.damage.push((x, y, x.saturating_add(width), y.saturating_add(height)));
+                    state
+                        .damage
+                        .push((x, y, x.saturating_add(width), y.saturating_add(height)));
                 }
             }
             zwlr_screencopy_frame_v1::Event::Ready { .. } => {
@@ -546,54 +598,6 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, ()> for CapState 
     }
 }
 
-fn copy_shm_to_bgrx(
-    shm: &MemfdShm,
-    y_invert: bool,
-    rects: &[(u32, u32, u32, u32)],
-    dst: &mut [u8],
-) {
-    let w = shm.width as usize;
-    let h = shm.height as usize;
-    let src = shm.as_slice();
-    let sstride = shm.stride as usize;
-    let dstride = w * 4;
-    let swap_rb = matches!(
-        shm.format,
-        wl_shm::Format::Xbgr8888 | wl_shm::Format::Abgr8888
-    );
-
-    let mut row_ranges: Vec<(usize, usize)> = if rects.is_empty() {
-        vec![(0, h)]
-    } else {
-        rects
-            .iter()
-            .map(|&(_, y0, _, y1)| ((y0 as usize).min(h), (y1 as usize).min(h)))
-            .filter(|(a, b)| b > a)
-            .collect()
-    };
-    if row_ranges.is_empty() {
-        row_ranges.push((0, h));
-    }
-
-    for (ry0, ry1) in row_ranges {
-        for y in ry0..ry1 {
-            let sy = if y_invert { h - 1 - y } else { y };
-            let srow = &src[sy * sstride..sy * sstride + dstride];
-            let drow = &mut dst[y * dstride..(y + 1) * dstride];
-            if !swap_rb {
-                drow.copy_from_slice(srow);
-            } else {
-                for (sp, dp) in srow.chunks_exact(4).zip(drow.chunks_exact_mut(4)) {
-                    dp[0] = sp[2];
-                    dp[1] = sp[1];
-                    dp[2] = sp[0];
-                    dp[3] = 255;
-                }
-            }
-        }
-    }
-}
-
 pub struct WlrootsCapturer {
     pub width: u32,
     pub height: u32,
@@ -601,7 +605,7 @@ pub struct WlrootsCapturer {
     phys_h: u32,
     shared: Arc<Mutex<SharedCapture>>,
     wake_r: OwnedFd,
-    frame: Vec<u8>,
+    frame: MemfdShm,
     scaled: Option<Vec<u8>>,
     pub damaged: bool,
     pub damaged_at: Option<Instant>,
@@ -626,7 +630,8 @@ impl WlrootsCapturer {
         let (init_tx, init_rx) = mpsc::sync_channel::<Result<(u32, u32, u32), String>>(1);
 
         let shared = Arc::new(Mutex::new(SharedCapture {
-            buf: Vec::new(),
+            latest: None,
+            free: Vec::new(),
             phys_w: 0,
             phys_h: 0,
             rects: Vec::new(),
@@ -665,7 +670,11 @@ impl WlrootsCapturer {
             stream_h: height,
         });
 
-        let frame = vec![0u8; (phys_w as usize) * (phys_h as usize) * 4];
+        let frame = shared
+            .lock()
+            .latest
+            .take()
+            .ok_or("Wayland capture delivered no first frame")?;
         let scaled = if (width, height) != (phys_w, phys_h) {
             Some(vec![0u8; (width as usize) * (height as usize) * 4])
         } else {
@@ -709,18 +718,9 @@ impl WlrootsCapturer {
             return Ok(());
         }
         let rects: Vec<(u32, u32, u32, u32)> = sh.rects.drain(..).collect();
-        if sh.buf.len() == self.frame.len() {
-            // Copy dirty row ranges from shared physical buffer into our frame.
-            let stride = self.phys_w as usize * 4;
-            for &(_, py0, _, py1) in &rects {
-                let y0 = (py0 as usize).min(self.phys_h as usize);
-                let y1 = (py1 as usize).min(self.phys_h as usize);
-                if y1 > y0 {
-                    let off = y0 * stride;
-                    let end = y1 * stride;
-                    self.frame[off..end].copy_from_slice(&sh.buf[off..end]);
-                }
-            }
+        if let Some(latest) = sh.latest.take() {
+            let read = std::mem::replace(&mut self.frame, latest);
+            sh.free.push(read);
         }
         drop(sh);
 
@@ -789,8 +789,8 @@ impl WlrootsCapturer {
     pub fn grab(&mut self, band: crate::linux::capture::Band) -> Result<(), String> {
         if let Some(scaled) = &mut self.scaled {
             scale_bgrx_rows(
-                &self.frame,
-                self.phys_w as usize * 4,
+                self.frame.as_slice(),
+                self.frame.stride as usize,
                 self.phys_w as usize,
                 self.phys_h as usize,
                 scaled,
@@ -804,18 +804,25 @@ impl WlrootsCapturer {
     }
 
     pub fn convert(&self, dst: &mut I420, y0: usize, y1: usize, threads: usize) {
-        let pixels = self.pixels();
-        convert_band(pixels, self.width as usize * 4, dst, y0, y1, threads);
+        let (pixels, stride) = self.pixels();
+        convert_band(pixels, stride, dst, y0, y1, threads);
     }
 
     pub fn snapshot(&mut self) -> Result<Vec<u8>, String> {
         self.pump()?;
         self.grab(self.full())?;
-        Ok(self.pixels().to_vec())
+        let (pixels, stride) = self.pixels();
+        let row = self.width as usize * 4;
+        Ok(pixels
+            .chunks(stride)
+            .take(self.height as usize)
+            .flat_map(|line| &line[..row])
+            .copied()
+            .collect())
     }
 
     pub fn bgrx(&self) -> Option<(&[u8], usize)> {
-        Some((self.pixels(), self.width as usize * 4))
+        Some(self.pixels())
     }
 
     pub fn needs_rebuild(&self) -> bool {
@@ -826,8 +833,12 @@ impl WlrootsCapturer {
         self.shared.lock().rebuild
     }
 
-    fn pixels(&self) -> &[u8] {
-        self.scaled.as_deref().unwrap_or(&self.frame)
+    /// The streamed picture as BGRX and its bytes per row.
+    fn pixels(&self) -> (&[u8], usize) {
+        match &self.scaled {
+            Some(scaled) => (scaled, self.width as usize * 4),
+            None => (self.frame.as_slice(), self.frame.stride as usize),
+        }
     }
 }
 
@@ -872,6 +883,7 @@ fn capture_thread(
             outputs: Vec::new(),
             output_names: HashMap::new(),
             buf_format: None,
+            offered: Vec::new(),
             y_invert: false,
             damage: Vec::new(),
             phase: FramePhase::Idle,
@@ -940,6 +952,7 @@ fn capture_thread(
     while !stop.load(Ordering::Relaxed) {
         let frame_start = Instant::now();
         state.buf_format = None;
+        state.offered.clear();
         state.y_invert = false;
         state.damage.clear();
         state.phase = FramePhase::WaitingBuffer;
@@ -979,7 +992,11 @@ fn capture_thread(
         let Some((fmt, w, h, stride)) = state.buf_format else {
             frame.destroy();
             if !sent_init {
-                let _ = init_tx.send(Err("Wayland screencopy offered no supported SHM format".into()));
+                // SEE-ALSO: `picture_format` in server/src/remote_screen/diagnose.rs reads this line.
+                let _ = init_tx.send(Err(format!(
+                    "Wayland screencopy offered no supported SHM format (offered: {})",
+                    state.offered.join(", ")
+                )));
             }
             break;
         };
@@ -996,10 +1013,11 @@ fn capture_thread(
             }
         }
 
-        let need_new_shm = mem_buf.as_ref().is_none_or(|b| {
-            b.width != w || b.height != h || b.stride != stride || b.format != fmt
-        });
-        if need_new_shm {
+        if mem_buf.is_none() {
+            let mut sh = shared.lock();
+            mem_buf = sh.free.pop();
+        }
+        if !mem_buf.as_ref().is_some_and(|b| b.fits(w, h, stride, fmt)) {
             match MemfdShm::new(&shm, &qh, w, h, stride, fmt) {
                 Ok(b) => mem_buf = Some(b),
                 Err(e) => {
@@ -1077,13 +1095,15 @@ fn capture_thread(
             std::mem::take(&mut state.damage)
         };
         {
+            let mut done = mem_buf
+                .take()
+                .expect("the buffer this frame was copied into");
+            done.make_bgrx(state.y_invert);
             let mut sh = shared.lock();
-            if sh.buf.len() != (w as usize) * (h as usize) * 4 {
-                sh.buf = vec![0u8; (w as usize) * (h as usize) * 4];
-                sh.phys_w = w;
-                sh.phys_h = h;
-            }
-            copy_shm_to_bgrx(buf_ref, state.y_invert, &rects, &mut sh.buf);
+            sh.phys_w = w;
+            sh.phys_h = h;
+            // Not taken yet: the next frame goes into it. Its changed areas stay in `rects`.
+            mem_buf = sh.latest.replace(done);
             sh.rects.extend_from_slice(&rects);
             sh.frames += 1;
         }
@@ -1095,9 +1115,13 @@ fn capture_thread(
         }
         first_frame = false;
 
+        // Ghostex: hold for most of a frame, not all of it. The next copy waits for the
+        // compositor's next change anyway, so holding a whole frame often missed one and waited
+        // for the change after it. The video thread keeps to the frame rate.
+        let hold = min_interval.mul_f64(0.75);
         let elapsed = frame_start.elapsed();
-        if elapsed < min_interval {
-            std::thread::sleep(min_interval - elapsed);
+        if elapsed < hold {
+            std::thread::sleep(hold - elapsed);
         }
     }
 }
@@ -1130,7 +1154,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for InputState {
         {
             match interface.as_str() {
                 "wl_seat" if state.seat.is_none() => {
-                    state.seat = Some(reg.bind::<wl_seat::WlSeat, _, _>(name, version.min(7), qh, ()));
+                    state.seat =
+                        Some(reg.bind::<wl_seat::WlSeat, _, _>(name, version.min(7), qh, ()));
                 }
                 "zwlr_virtual_pointer_manager_v1" => {
                     state.vptr_mgr = Some(
@@ -1153,8 +1178,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for InputState {
                     );
                 }
                 "wl_output" => {
-                    let out =
-                        reg.bind::<wl_output::WlOutput, _, _>(name, version.min(4), qh, name);
+                    let out = reg.bind::<wl_output::WlOutput, _, _>(name, version.min(4), qh, name);
                     state.outputs.insert(name, out);
                 }
                 _ => {}
@@ -1519,7 +1543,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ClipState {
         {
             match interface.as_str() {
                 "wl_seat" if state.seat.is_none() => {
-                    state.seat = Some(reg.bind::<wl_seat::WlSeat, _, _>(name, version.min(7), qh, ()));
+                    state.seat =
+                        Some(reg.bind::<wl_seat::WlSeat, _, _>(name, version.min(7), qh, ()));
                 }
                 "zwlr_data_control_manager_v1" => {
                     state.mgr = Some(

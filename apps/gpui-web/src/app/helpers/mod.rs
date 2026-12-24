@@ -1,7 +1,7 @@
 //! Same module paths as the desktop's `helpers/`. `chrome_palette`, `clipboard_read`, `drag_ghost`, `indicator_animation` and `markdown_table_csv` are the desktop files; the others hold only the items `build.rs` lifts out of the desktop files of the same name (see `extracted-items.txt`), because the rest of those files is native-only.
 pub(crate) mod chrome_palette;
 pub(crate) mod clipboard_image;
-/// The web reads through GPUI Kit fields only, so `gpui_read_clipboard` has no caller here.
+/// The web reads through GPUI Kit fields, apart from the Space editor's logo paste.
 #[allow(dead_code)]
 pub(crate) mod clipboard_read;
 /// The shared drag ghost look; the web draws only some of the ghosts that use it.
@@ -10,6 +10,7 @@ pub(crate) mod drag_ghost;
 pub(crate) mod floating_glass;
 pub(crate) mod indicator_animation;
 pub(crate) mod markdown_table_csv;
+pub(crate) mod menu_letters;
 pub(crate) mod settings_backdrop;
 pub(crate) mod space_tint;
 pub(crate) mod theme_role_defaults;

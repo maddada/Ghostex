@@ -269,6 +269,9 @@ impl SessionChatQueueRuntime {
             }
             if let Ok(mut gates) = self.gates.lock() {
                 let gate = gates.entry(key.clone()).or_default();
+                if delivery.sent {
+                    gate.delivered_at = Some(Utc::now());
+                }
                 gate.terminal_draft = delivery.held_for_draft.then(|| ready.prompt_id.clone());
                 gate.agent_not_running = delivery
                     .held_agent_not_running
@@ -447,6 +450,7 @@ impl SessionChatQueueRuntime {
             let wait = words.map(|text| crate::session_chat_queue::QueueWait {
                 text: text.to_string(),
                 label: reason.label().to_string(),
+                send_now: reason.offers_send_now(),
             });
             noted.changed |= crate::session_chat_queue::set_queue_wait_reason(prompt_id, wait);
             return noted;
@@ -470,6 +474,7 @@ impl SessionChatQueueRuntime {
             Some(crate::session_chat_queue::QueueWait {
                 text: text.clone(),
                 label: label.to_string(),
+                send_now: false,
             }),
         );
         if report {

@@ -171,6 +171,8 @@ impl GhostexGpuiApp {
             parent_native_view: self.parent_ns_view,
             initial_snapshot: None,
             initial_presentation: None,
+            in_flow: false,
+            page_box: None,
         };
         let view = self.insert_native_chat(config, None, cx);
         let staged = StagedLaunchState::new(
@@ -220,6 +222,7 @@ impl NativeChatView {
         // The new session's chat core has heard none of this view's folds, which the working card
         // reads (search.rs, `sync_search_folds`): send them again on the next frame.
         self.search_folds_sent = None;
+        self.draft_coordinator_sent = None;
         cx.notify();
     }
 

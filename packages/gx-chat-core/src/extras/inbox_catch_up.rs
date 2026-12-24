@@ -1,8 +1,10 @@
-//! Catch up follows the Inbox: Pings first, then unread statuses under Finished. Answering a
-//! ping moves on by itself. Read (→) marks a status seen, Later (←) keeps it in the Inbox. If the
+//! Catch up follows the Inbox: Pings first, then what is under Review (Read is Approve there,
+//! `inbox_review`), then unread statuses under Finished. Answering a
+//! ping moves on by itself, and the answer waits a few seconds behind an Undo (`held.rs`). Read (→)
+//! marks a status seen, Later (←) keeps it in the Inbox. If the
 //! reader jumps past pings into Finished, the pause card offers to return to the skipped pings.
 //! The end card counts what was read, answered and kept,
-//! lists what was kept, and closes itself two seconds after it shows.
+//! lists what was kept, and closes itself two seconds after it shows (once nothing can be undone).
 //!
 //! Where it stands is worked out from the Inbox each time, not stored step by step: the session
 //! keeps what it started with and what the reader pressed, and a status read or an ask answered
@@ -36,6 +38,15 @@
 //! both noted through `settle`), Pop out and the card's next step. The phone keeps its full screen
 //! card with the same bar and no list. Supersedes the 2026-12-08 strip along the top and Q653 A's
 //! ask opened in its own panel.
+//! CDXC:Coordinators 2026-12-23 DECISION: User, on the Catch up page, kept "List and card"
+//! and picked all ten small improvements: a thread's approval is answered inside (`ask.approval`,
+//! no longer only Open approval); every item can be snoozed, finished ones and approvals too
+//! (`row_snooze.rs`); answers can be undone (`held.rs`); the counts use the list's words, "3 pings,
+//! 3 finished"; one Reply and one Read for a Live page, in the bar, with the page's own reply box
+//! and Seen button gone here; the words that led to an item and its thread's name (`why.rs`); keys
+//! 1 to 4 for the answers, which stand right above the bar with their numbers (`ask.answers`);
+//! Mark all finished as read, with Undo (`readAll`); a hotkey that opens Catch up; and no work item
+//! number on the bar.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/inbox_catch_up.rs (desktop and web),
 //! apps/mobile/app/src/chat/native/cards/InboxCatchUp.tsx (the phone).
 
@@ -45,11 +56,42 @@ use serde_json::{json, Value};
 use crate::effect::Effect;
 use crate::state::{ChatContext, ChatState};
 
+mod answers;
+pub(crate) mod held;
+pub mod items;
+mod tour;
+mod why;
+
 /// How long the end card shows before Catch up closes by itself (the user's note on Q654).
 pub const END_CLOSES_AFTER_MS: u64 = 2_000;
 
 /// The most next cards the strip along the run's top lists; `queueMore` counts the rest.
 pub const QUEUE_SHOWN: usize = 12;
+
+/// What the run's last step did, for its Undo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Took {
+    /// Read (Approve in Review), on one finished item or on a whole section.
+    Read,
+    /// Later on a finished item.
+    Later,
+    /// Later on a ping.
+    AskLater,
+    /// An answer, Reply, Snooze or Not needed still waiting to go out (`held.rs`).
+    Held,
+}
+
+/// The step Undo takes back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub took: Took,
+    /// The items it was about: page ids, note keys or an ask's key.
+    pub ids: Vec<String>,
+    /// "Read \u{b7} Release notes".
+    pub label: String,
+    /// The approval it sent, for its Undo (`inbox_review`); "" for none.
+    pub approval: String,
+}
 
 /// One Catch up run in this chat, while it is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -67,20 +109,35 @@ pub struct CatchUpState {
     pub kept: Vec<String>,
     /// Start with Pings unless the reader jumps into Finished.
     pub pings_first: bool,
-    /// The last Read or Later, which Undo takes back: `(page id, read, page title)`.
-    pub last: Option<(String, bool, String)>,
+    /// The last step, which Undo takes back.
+    pub last: Option<Step>,
+    /// The answer waiting out its Undo.
+    pub held: Option<held::Held>,
+    /// Answers that went out and are not settled yet. Kept when the run closes, like the next one.
+    pub sent: Vec<held::Sent>,
+    /// The calls that only keep or drop gxserver's copy of a held answer.
+    pub hold_requests: Vec<u64>,
+    /// The copies being dropped, until gxserver says so.
+    pub cancels: Vec<held::Cancel>,
+    /// Set while a held answer goes out, so it is not held again.
+    pub sending: bool,
+    /// The ask on the card and when it was shown: its answers take no click right away.
+    pub shown: Option<(String, i64)>,
     /// The rows of everything kept, as they read when kept, for the end card's list.
     pub kept_rows: Vec<Value>,
     /// The asks that were open when it started and are gone now (answered) are counted from
     /// `asks`; this counts how many asks it opened, so the end says "answered" only for those.
     pub opened_asks: Vec<String>,
-    /// Asks snoozed or marked Not needed from the card's bar, with which (`snoozed`, `dismissed`).
+    /// Items answered, snoozed or marked Not needed here, with which (`answered`, `snoozed`,
+    /// `dismissed`): asks by key, statuses by id.
     pub settled: Vec<(String, String)>,
     /// The list's Done section is open (`showRead`), showing what was gone through.
     pub show_read: bool,
     /// The list in original Inbox order, independent of jumps (a status's row by page id, an ask's dock row by
     /// key), so the card it is on can still be drawn after its agent retires or replaces it.
     pub rows: Vec<(String, Value)>,
+    /// Set while this run is one stop of a Catch up through every project (`tour.rs`).
+    pub tour: Option<tour::Tour>,
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -126,15 +183,22 @@ fn note_status_id(id: &str) -> Option<&str> {
     id.strip_prefix("status-note:")
 }
 
-/// The statuses Catch up goes through: everything under Finished, its pages and its to-do style
-/// statuses, in the order the Inbox lists them.
+/// The statuses Catch up goes through: everything under Review, then everything under Finished,
+/// pages and to-do style statuses alike, in the order the Inbox lists them.
 pub fn caught_up_statuses(statuses: &[Value]) -> Vec<Value> {
-    statuses
-        .iter()
-        .filter(|row| super::inbox_statuses::kind_of(row) == super::inbox_statuses::FINISHED.0)
-        .filter(|row| !status_id(row).is_empty())
-        .cloned()
-        .collect()
+    [
+        super::inbox_review::REVIEW.0,
+        super::inbox_statuses::FINISHED.0,
+    ]
+    .into_iter()
+    .flat_map(|kind| {
+        statuses
+            .iter()
+            .filter(move |row| super::inbox_statuses::kind_of(row) == kind)
+    })
+    .filter(|row| !status_id(row).is_empty())
+    .cloned()
+    .collect()
 }
 
 /// The Inbox bar's Catch up button (▶ and its `count`), `null` when there is nothing to go through. Its
@@ -167,20 +231,50 @@ fn button_for(rows: &[Value], statuses: &[Value], beside_panel: bool) -> Value {
     json!({
         "label": "Catch up",
         "count": statuses.len() + asks,
-        "hint": counts(statuses.len(), asks),
+        "hint": counts(asks, review_count(statuses.iter()), statuses.len()),
         "command": command,
     })
 }
 
-fn counts(statuses: usize, asks: usize) -> String {
-    match (statuses, asks) {
-        (0, asks) => plural(asks, "ping", "pings"),
-        (statuses, 0) => plural(statuses, "status", "statuses"),
-        (statuses, asks) => format!(
-            "{}, {}",
-            plural(statuses, "status", "statuses"),
-            plural(asks, "ping", "pings")
-        ),
+/// "3 pings, 2 to review, 3 finished": the list's own words, in its order. `statuses` counts both
+/// what is for review and what is finished.
+fn counts(pings: usize, review: usize, statuses: usize) -> String {
+    let finished = statuses - review;
+    let words: Vec<String> = [
+        (pings > 0).then(|| plural(pings, "ping", "pings")),
+        (review > 0).then(|| format!("{review} to review")),
+        (finished > 0).then(|| format!("{finished} finished")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if words.is_empty() {
+        return plural(0, "ping", "pings");
+    }
+    words.join(", ")
+}
+
+fn review_count<'a>(rows: impl Iterator<Item = &'a Value>) -> usize {
+    rows.filter(|row| super::inbox_review::is_review(row))
+        .count()
+}
+
+/// Whether the run's item `id` is for review: as the Inbox has it now, else as it started.
+fn is_review(run: &CatchUpState, statuses: &[Value], id: &str) -> bool {
+    statuses
+        .iter()
+        .find(|row| status_id(row) == id)
+        .or_else(|| started_row(run, id))
+        .is_some_and(super::inbox_review::is_review)
+}
+
+impl CatchUpState {
+    /// How an item was settled here, if it was.
+    fn settled_as(&self, id: &str) -> Option<&str> {
+        self.settled
+            .iter()
+            .find(|(settled, _)| settled == id)
+            .map(|(_, how)| how.as_str())
     }
 }
 
@@ -237,6 +331,7 @@ fn now<'a>(
         .filter(|(id, _)| {
             (unread.contains(id.as_str()) || is_retired(id))
                 && !run.later.contains(id)
+                && run.settled_as(id).is_none()
                 && !run.read.iter().any(|(read, _)| read == id)
         })
         .collect();
@@ -256,7 +351,7 @@ fn now<'a>(
     let mut ask_gone = false;
     let mut asks_left: Vec<&Value> = Vec::new();
     for key in &run.asks {
-        if run.kept.contains(key) || run.settled.iter().any(|(settled, _)| settled == key) {
+        if run.kept.contains(key) || run.settled_as(key).is_some() {
             continue;
         }
         if let Some(row) = open
@@ -298,7 +393,7 @@ fn now<'a>(
         .opened_asks
         .iter()
         .filter(|key| !run.kept.contains(key))
-        .filter(|key| !run.settled.iter().any(|(settled, _)| settled == *key))
+        .filter(|key| run.settled_as(key).is_none())
         .filter(|key| !open.iter().any(|row| text(row, "key") == key.as_str()))
         .filter(|key| {
             !(ask_gone
@@ -417,7 +512,12 @@ pub fn value(
     }
     let now = now(run, rows, statuses, &retired_ids(state));
     let close = json!({ "type": "inboxCatchUp", "op": "close" });
-    let read = run.read.len();
+    let approved = run
+        .read
+        .iter()
+        .filter(|(id, _)| started_row(run, id).is_some_and(super::inbox_review::is_review))
+        .count();
+    let read = run.read.len() - approved;
     let later = run.later.len();
     // The progress bar: the phone puts a gap between Pings and Finished.
     let status_done = run.statuses.len() - now.statuses_left.len();
@@ -429,9 +529,9 @@ pub fn value(
                 .map(|index| json!({ "kind": "status", "done": index < status_done })),
         )
         .collect();
-    let undo = run.last.as_ref().map_or(Value::Null, |(_, was_read, name)| {
+    let undo = run.last.as_ref().map_or(Value::Null, |step| {
         json!({
-            "label": if *was_read { format!("{name} read") } else { format!("{name} kept for later") },
+            "label": step.label,
             "command": { "type": "inboxCatchUp", "op": "undo" },
         })
     });
@@ -441,11 +541,18 @@ pub fn value(
         "progress": progress,
         "undo": undo,
         "statusesSplit": run.asks.len(),
-        "counts": counts(now.statuses_left.len(), now.asks_left.len()),
+        "counts": counts(
+            now.asks_left.len(),
+            now.statuses_left
+                .iter()
+                .filter(|(id, _)| is_review(run, statuses, id))
+                .count(),
+            now.statuses_left.len(),
+        ),
     });
     out["queue"] = json!(queue(run, &now, statuses));
-    let list = list(run, &now);
-    out["listView"] = list_view(run, &list);
+    let list = list(run, &now, statuses);
+    out["listView"] = list_view(run, &now, &list);
     out["list"] = json!(list);
     out["queueMore"] =
         json!((now.statuses_left.len() + now.asks_left.len()).saturating_sub(QUEUE_SHOWN));
@@ -472,6 +579,8 @@ pub fn value(
                 + 1;
             out["phase"] = json!("status");
             let note = note_status_id(id).is_some();
+            let review = &row["review"];
+            let for_review = review.is_object();
             out["card"] = json!({
                 // A to-do style status (`note`) has no page: it draws its floating card's content
                 // from `row`, whose Seen is the bar's Read.
@@ -482,14 +591,24 @@ pub fn value(
                 "thread": thread,
                 "place": if from_thread > 1 { format!("{place} of {from_thread} from this thread") } else { String::new() },
                 "title": row["title"],
-                "sent": format!("Status, sent {}", text(&row, "sent")),
+                "key": id,
+                // "Finished by Opening hours", "Question from Cake orders".
+                "from": why::from(state, &row, "", why::Item::Finished),
+                "sent": format!("Sent {}", text(&row, "sent")),
+                "why": why::asked(state, &row),
                 "open": row["open"],
+                // Its words to the agent, in the bar (a page's own reply box is hidden here): sent,
+                // they mark it read and move on.
+                "reply": if now.gone { Value::Null } else { row["reply"].clone() },
+                "snooze": if now.gone { Value::Null } else { settling(id, "snoozed", super::row_snooze::choices(&row)) },
                 "read": { "type": "inboxCatchUp", "op": "read" },
                 "later": { "type": "inboxCatchUp", "op": "later" },
-                "readLabel": "Read",
+                "readLabel": if for_review { "Approve" } else { "Read" },
+                // What the agent asked to check, over the item's own words (`inbox_review`).
+                "review": review,
                 "laterLabel": "Later",
                 "openLabel": "Pop out",
-                "hint": "Swipe right to read, left for later",
+                "hint": if for_review { "Swipe right to approve, left for later" } else { "Swipe right to read, left for later" },
                 // Its agent retired or replaced it while it was open here (#1549).
                 "gone": if now.gone { gone_notice(state, id) } else { Value::Null },
             });
@@ -498,8 +617,8 @@ pub fn value(
         if !run.pings_first && !run.statuses.is_empty() && !now.asks_left.is_empty() {
             out["phase"] = json!("pause");
             out["pause"] = json!({
-                "title": "Statuses done",
-                "chips": chips(&[(read, "read"), (later, "for later")]),
+                "title": "Finished items done",
+                "chips": chips(&[(approved, "approved"), (read, "read"), (later, "for later")]),
                 "line": if now.asks_left.len() == 1 {
                     "1 ping waits for you.".to_string()
                 } else {
@@ -518,19 +637,42 @@ pub fn value(
         let gone = now.gone;
         // Counted by how many are through, so an ask jumped to reads as the next one.
         let place = asks_done + 1;
-        out["phase"] = json!("ask");
-        if now.statuses_left.is_empty() {
-            out["counts"] = json!(format!("Ping {place} of {}", run.asks.len()));
+        let answers = answers::of(state, context, row);
+        let approval = answers.approval;
+        // One whose only answer is Done asks for a step, not a question.
+        let only_done = answers
+            .list
+            .as_array()
+            .is_some_and(|list| matches!(list.as_slice(), [only] if text(only, "label") == "Done"));
+        let asked = if only_done {
+            why::Item::ToDo
+        } else {
+            why::Item::Ask
+        };
+        // An approval shown inside says what it asks by itself, so its row's words stay off.
+        let mut shown = (*row).clone();
+        if approval.is_object() {
+            shown["detail"] = json!([]);
+            shown["preview"] = json!("");
         }
+        out["phase"] = json!("ask");
         out["ask"] = json!({
             "key": key,
-            "title": row["title"],
+            "title": if approval.is_object() { approval["title"].clone() } else { row["title"].clone() },
             // What opens it full size: a page opens as itself (`open`), any other ask in the
-            // Inbox's own ask panel (`panel`, the dock row's key). `seq` changes with each new ask, so a renderer opens
-            // each one once.
+            // Inbox's own ask panel (`panel`, the dock row's key). `seq` changes with each new ask and
+            // with what an approval asks, so a renderer opens each one once.
             "open": row["open"],
             "panel": if row["open"]["page"]["url"].is_string() { Value::Null } else { json!(key) },
-            "seq": format!("{place}:{key}"),
+            "seq": format!("{place}:{key}:{}", text(row, "card")),
+            "why": why::asked(state, row),
+            "from": why::from(state, row, text(&approval, "threadTitle"), asked),
+            // Its answers, numbered, for the list right above the bar; `null` for one that is
+            // answered in its own content (a page, a form, a pick of several).
+            "answers": if gone { Value::Null } else { answers.list },
+            // What a thread asks to be allowed, as its card in the chat says it; its answers are
+            // `answers`.
+            "approval": approval,
             "openLabel": "Pop out",
             "later": if gone {
                 json!({ "label": "Next", "command": { "type": "inboxCatchUp", "op": "pass", "key": key } })
@@ -540,21 +682,10 @@ pub fn value(
             "stop": { "label": "Stop", "command": close },
             "gone": if gone { gone_notice(state, text(&row["open"]["page"], "pageId")) } else { Value::Null },
             // The bar's Snooze lengths and Not needed (or Dismiss), each noted by the run first.
-            "snooze": row["snooze"].as_array().filter(|_| !gone).map(|lengths| {
-                lengths
-                    .iter()
-                    .map(|length| {
-                        let mut length = length.clone();
-                        if length["command"].is_object() {
-                            length["command"] = json!({ "type": "inboxCatchUp", "op": "settle", "key": key, "how": "snoozed", "command": length["command"] });
-                        }
-                        length
-                    })
-                    .collect::<Vec<_>>()
-            }),
+            "snooze": if gone { Value::Null } else { settling(key, "snoozed", super::row_snooze::choices(row)) },
             "dismiss": if row["dismiss"].is_object() && !gone {
                 json!({
-                    "label": row["dismissLabel"],
+                    "label": row["dismissLabel"].as_str().filter(|label| !label.is_empty()).unwrap_or("Dismiss"),
                     "command": { "type": "inboxCatchUp", "op": "settle", "key": key, "how": "dismissed", "command": row["dismiss"] },
                 })
             } else {
@@ -562,11 +693,32 @@ pub fn value(
             },
             // The Inbox row itself, so an ask that is not a page draws inside the card: its
             // details and its answer buttons.
-            "row": row,
+            "row": shown,
         });
         return out;
     }
     let answered = now.answered;
+    let settled = |how: &str| {
+        run.settled
+            .iter()
+            .filter(|(_, settled)| settled == how)
+            .count()
+    };
+    let chips = chips(&[
+        (approved, "approved"),
+        (read, "read"),
+        (answered + settled("answered"), "answered"),
+        (later + run.kept.len(), "for later"),
+        (settled("snoozed"), "snoozed"),
+        (settled("dismissed"), "not needed"),
+    ]);
+    let undo_left = held::left_ms(state, context.now_millis()).map(|left| left as u64);
+    if let Some(next) = run.tour.as_ref().and_then(|tour| tour.next.as_ref()) {
+        out["phase"] = json!("pause");
+        out["counts"] = json!("Done");
+        out["pause"] = tour::next_card(next, close, undo_left);
+        return out;
+    }
     let mut kept_rows = run.kept_rows.clone();
     kept_rows.retain(|kept| {
         let id = text(kept, "id");
@@ -588,22 +740,31 @@ pub fn value(
     }
     out["phase"] = json!("end");
     out["counts"] = json!("Done");
-    out["undo"] = Value::Null;
+    let back = if run.tour.is_some() {
+        json!({ "label": "Back to the Inbox", "command": tour::go_on() })
+    } else {
+        json!({ "label": "Back to the chat", "command": close })
+    };
     out["end"] = json!({
         "title": "All caught up",
-        "chips": chips(&[
-            (read, "read"),
-            (answered, "answered"),
-            (later + run.kept.len(), "for later"),
-            (run.settled.iter().filter(|(_, how)| how == "snoozed").count(), "snoozed"),
-            (run.settled.iter().filter(|(_, how)| how == "dismissed").count(), "not needed"),
-        ]),
+        "chips": chips,
         "kept": kept_rows,
         "note": if run.later.is_empty() && run.kept.is_empty() { "" } else { "Kept for later. They stay in your Inbox." },
-        "back": { "label": "Back to the chat", "command": close },
-        "closeAfterMs": END_CLOSES_AFTER_MS,
+        "back": back,
+        // The last answer can still be undone here, so the card waits for that first.
+        "closeAfterMs": undo_left.map_or(END_CLOSES_AFTER_MS, |left| END_CLOSES_AFTER_MS.max(left)),
     });
     out
+}
+
+/// A Snooze menu's lengths, each noted by the run first (`settle`); `null` for no menu.
+fn settling(id: &str, how: &str, mut lengths: Value) -> Value {
+    for length in lengths.as_array_mut().into_iter().flatten() {
+        if length["command"].is_object() {
+            length["command"] = json!({ "type": "inboxCatchUp", "op": "settle", "key": id, "how": how, "command": length["command"] });
+        }
+    }
+    lengths
 }
 
 /// The strip of cards along the run's top: what is left, in the order it comes, the current one
@@ -658,7 +819,7 @@ fn queue(run: &CatchUpState, now: &Now, statuses: &[Value]) -> Vec<Value> {
 
 /// The list beside the card (Q1008 B): everything the run started with, in that order, each
 /// `current`, `left` (a jump), `read`, `answered`, `later`, `snoozed` or `dismissed`.
-fn list(run: &CatchUpState, now: &Now) -> Vec<Value> {
+fn list(run: &CatchUpState, now: &Now, statuses: &[Value]) -> Vec<Value> {
     let statuses_first = !run.pings_first || now.asks_left.is_empty();
     let pause = !run.pings_first && now.statuses_left.is_empty() && !now.asks_left.is_empty();
     let current_status = (statuses_first && !pause)
@@ -685,7 +846,7 @@ fn list(run: &CatchUpState, now: &Now) -> Vec<Value> {
                 } else if run.later.contains(id) {
                     "later"
                 } else {
-                    "read"
+                    run.settled_as(id).unwrap_or("read")
                 }
             } else if current_ask == Some(id.as_str()) {
                 "current"
@@ -697,14 +858,15 @@ fn list(run: &CatchUpState, now: &Now) -> Vec<Value> {
                 .any(|row| text(row, "key") == id.as_str())
             {
                 "left"
-            } else if let Some((_, how)) = run.settled.iter().find(|(settled, _)| settled == id) {
-                how.as_str()
+            } else if let Some(how) = run.settled_as(id) {
+                how
             } else {
                 "answered"
             };
             json!({
                 "id": id,
                 "kind": kind,
+                "review": kind == "status" && is_review(run, statuses, id),
                 "rowKey": row["key"],
                 "title": row["title"],
                 "thread": row["thread"],
@@ -724,13 +886,16 @@ fn list(run: &CatchUpState, now: &Now) -> Vec<Value> {
 /// User (W768): "Pings first, then Finished ... the same sort inside each section". Keep the
 /// dock's order for both the first card and the list. This replaces the 2026-12-10 grouping
 /// by thread, which could pull a later item above an earlier one. Done stays folded as before.
-fn list_view(run: &CatchUpState, list: &[Value]) -> Value {
+fn list_view(run: &CatchUpState, now: &Now, list: &[Value]) -> Value {
     let mut pings = Vec::new();
+    let mut review = Vec::new();
     let mut finished = Vec::new();
     let mut done = Vec::new();
     for item in list {
         if !matches!(text(item, "state"), "current" | "left") {
             done.push(item);
+        } else if item["review"] == true {
+            review.push(item);
         } else if item["kind"] == "status" {
             finished.push(item);
         } else {
@@ -739,12 +904,16 @@ fn list_view(run: &CatchUpState, list: &[Value]) -> Value {
     }
     let sections = [
         (("pings", super::work_panel::ASKS_GROUP_NAME), pings),
+        (super::inbox_review::REVIEW, review),
         (super::inbox_statuses::FINISHED, finished),
     ];
     json!({
         "sections": sections.into_iter()
             .filter(|(_, items)| !items.is_empty())
-            .map(|((id, label), items)| json!({ "id": id, "label": label, "items": items }))
+            .map(|((id, label), items)| {
+                let read_all = if id == "pings" { Value::Null } else { read_all(now, id, &items) };
+                json!({ "id": id, "label": label, "items": items, "readAll": read_all })
+            })
             .collect::<Vec<_>>(),
         "done": if done.is_empty() {
             Value::Null
@@ -761,6 +930,24 @@ fn list_view(run: &CatchUpState, list: &[Value]) -> Value {
     })
 }
 
+/// Approve all on the list's Review header and Mark seen on its Finished one, `null` when the bar's own Read already says the
+/// same (one item left, and it is the one shown).
+fn read_all(now: &Now, section: &str, items: &[&Value]) -> Value {
+    if now.statuses_left.is_empty() || (items.len() == 1 && items[0]["state"] == "current") {
+        return Value::Null;
+    }
+    let label = if section == super::inbox_review::REVIEW.0 {
+        "Approve all"
+    } else {
+        "Mark seen"
+    };
+    json!({
+        "label": label,
+        "hint": label,
+        "command": { "type": "inboxCatchUp", "op": "readAll", "section": section },
+    })
+}
+
 fn chips(counts: &[(usize, &str)]) -> Value {
     json!(counts
         .iter()
@@ -769,9 +956,142 @@ fn chips(counts: &[(usize, &str)]) -> Value {
         .collect::<Vec<_>>())
 }
 
-/// `inboxCatchUp {op}`: `start`, `read`, `later`, `undo`, `asks` (Go to the asks), `askLater {key}`,
-/// `opened {key}` (a renderer opened that ask), `pass {key}` (Next on an ask whose page was retired), `showRead` (fold or open the list's Done section), `jump {id}` (a card in the strip: a status's page
-/// id or an ask's key comes next) and `close`.
+/// The Inbox's own rows and its Finished ones, as the dock lists them now.
+fn inbox(state: &ChatState, context: &ChatContext) -> (Vec<Value>, Vec<Value>) {
+    let dock = super::work_cards::dock(state, context);
+    let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    (rows(&dock["rows"]), rows(&dock["statuses"]["rows"]))
+}
+
+/// The item on the card: its run id, its row and whether it is a finished one.
+fn current(state: &ChatState, context: &ChatContext) -> Option<(String, Value, bool)> {
+    let run = &state.extras.panels.inbox_catch_up;
+    let (rows, statuses) = inbox(state, context);
+    let now = now(run, &rows, &statuses, &retired_ids(state));
+    if !run.pings_first || now.asks_left.is_empty() {
+        let (id, _) = now.statuses_left.first()?;
+        let row = statuses
+            .iter()
+            .find(|row| status_id(row) == id.as_str())
+            .or_else(|| started_row(run, id))?;
+        return Some((id.clone(), row.clone(), true));
+    }
+    let row = now.asks_left.first()?;
+    Some((text(row, "key").to_string(), (*row).clone(), false))
+}
+
+/// The row of `id` as it reads now, else as the run started with it.
+fn row_of(state: &ChatState, context: &ChatContext, id: &str) -> Option<Value> {
+    let (rows, statuses) = inbox(state, context);
+    rows.into_iter()
+        .find(|row| text(row, "key") == id)
+        .or_else(|| statuses.into_iter().find(|row| status_id(row) == id))
+        .or_else(|| started_row(&state.extras.panels.inbox_catch_up, id).cloned())
+}
+
+/// An answer pressed or written while Catch up shows its item, from whichever control sent it (the
+/// numbered answers, a Choices menu, the Reply box, a form inside the card): held behind its Undo
+/// instead of going out. `None` for every other command, which runs as usual.
+pub fn intercept(
+    state: &mut ChatState,
+    action: &crate::action::UserAction,
+    context: &ChatContext,
+) -> Option<Vec<Effect>> {
+    let run = &state.extras.panels.inbox_catch_up;
+    if !run.open || run.sending || !answers::may_answer(&action.kind) {
+        return None;
+    }
+    let (id, row, status) = current(state, context)?;
+    if !answers::answers_row(state, context, action, &row) {
+        return None;
+    }
+    // The second click of a double click, or one meant for the card before this one, never answers
+    // the card that just came in under the pointer.
+    if !status {
+        let card = answers::approval_id(&row);
+        let now_ms = context.now_millis();
+        match &run.shown {
+            Some((shown, at)) if *shown == card => {
+                if now_ms - at < held::SHOWN_GUARD_MS {
+                    return Some(Vec::new());
+                }
+            }
+            // An approval no renderer has shown yet takes no answer at all.
+            _ if answers::is_approval(&action.kind) => {
+                state.extras.panels.inbox_catch_up.shown = Some((card, now_ms));
+                return Some(Vec::new());
+            }
+            _ => {}
+        }
+    }
+    // Words on a finished page answer it: it is read once they went out.
+    let read_after = (status && note_status_id(&id).is_none()).then(|| id.clone());
+    let title = text(&row, "title").to_string();
+    held::hold(state, context, &id, &title, "answered", action, read_after)
+}
+
+/// Marks finished items read, a page through its Seen and a to-do style status through its own.
+fn read_statuses(state: &mut ChatState, ids: Vec<String>) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    for id in ids {
+        let name = if let Some(note) = note_status_id(&id).map(str::to_string) {
+            let request_id = state.core.allocate_request_id();
+            effects.extend(super::inbox_statuses::mark_note_seen(
+                state, &note, true, request_id,
+            ));
+            String::new()
+        } else {
+            let (sent, cleared) = crate::questions::later::mark_seen(state, &[id.as_str()]);
+            effects.extend(sent);
+            cleared
+                .into_iter()
+                .find(|(cleared, _)| cleared.eq_ignore_ascii_case(&id))
+                .map(|(_, name)| name)
+                .unwrap_or_default()
+        };
+        state.extras.panels.inbox_catch_up.read.push((id, name));
+    }
+    effects
+}
+
+/// Approves items of Review, all in one message to the agent (`inbox_review`). Returns the
+/// approval's id with the calls.
+fn approve_statuses(
+    state: &mut ChatState,
+    context: &ChatContext,
+    ids: &[String],
+) -> (Vec<Effect>, String) {
+    let mut effects = Vec::new();
+    let mut approved = Vec::new();
+    for id in ids {
+        if let Some(note) = note_status_id(id).map(str::to_string) {
+            let request_id = state.core.allocate_request_id();
+            effects.extend(super::inbox_statuses::mark_note_approved(
+                state, &note, request_id,
+            ));
+            approved.push(note);
+        } else {
+            effects.extend(crate::questions::later::mark_approved(state, &[id.as_str()]).0);
+            approved.push(id.clone());
+        }
+        let run = &mut state.extras.panels.inbox_catch_up;
+        run.read.push((id.clone(), String::new()));
+    }
+    if approved.is_empty() {
+        return (effects, String::new());
+    }
+    let request_id = state.core.allocate_request_id();
+    let (sent, approval) = super::inbox_review::approve(state, context, &approved, request_id);
+    effects.push(sent);
+    (effects, approval)
+}
+
+/// `inboxCatchUp {op}`: `start`, `read` (Approve on an item of Review), `readAll {section}` (every
+/// item of that section left), `later`, `undo`,
+/// `asks` (Go to the asks), `askLater {key}`, `opened {key}` (a renderer opened that ask), `settle
+/// {key, how, command}` (Snooze or Not needed), `pass {key}` (Next on an ask whose page was
+/// retired), `goOn` and `tour {tour}` (a run that is one of several, `tour.rs`), `showRead` (fold or open the list's Done section), `jump {id}` (an item in the list: a
+/// status's page id or an ask's key comes next) and `close`.
 pub fn handle(
     state: &mut ChatState,
     context: &ChatContext,
@@ -786,13 +1106,10 @@ pub fn handle(
     };
     let op = field("op");
     if op == "start" {
-        let dock = super::work_cards::dock(state, context);
-        let rows: Vec<Value> = dock["rows"].as_array().cloned().unwrap_or_default();
-        let status_rows: Vec<Value> = caught_up_statuses(
-            dock["statuses"]["rows"]
-                .as_array()
-                .map_or(&[][..], Vec::as_slice),
-        );
+        let mut effects = held::flush(state, context);
+        let tour = tour::of(params);
+        let (rows, statuses) = inbox(state, context);
+        let status_rows = caught_up_statuses(&statuses);
         let statuses: Vec<(String, String)> = status_rows
             .iter()
             .map(|row| (status_id(row).to_string(), text(row, "thread").to_string()))
@@ -803,6 +1120,19 @@ pub fn handle(
             .into_iter()
             .filter(|row| !beside_panel || !super::work_panel::lists_inbox_row(row))
             .collect();
+        // The hotkey starts it whatever the Inbox holds; there is nothing to show for an empty one.
+        if walked.is_empty() && statuses.is_empty() {
+            // One stop of several that emptied on the way there: on to the next.
+            if tour.is_some() {
+                effects.push(tour::next_stop());
+                return effects;
+            }
+            effects.push(Effect::Toast {
+                level: "info".to_string(),
+                message: "You're all caught up".to_string(),
+            });
+            return effects;
+        }
         let asks: Vec<String> = walked
             .iter()
             .map(|row| text(row, "key").to_string())
@@ -817,71 +1147,78 @@ pub fn handle(
                     .map(|row| (status_id(&row).to_string(), row)),
             )
             .collect();
+        let before = std::mem::take(&mut state.extras.panels.inbox_catch_up);
         state.extras.panels.inbox_catch_up = CatchUpState {
             open: true,
             pings_first: true,
             statuses,
             asks,
             rows: started,
+            tour,
+            sent: before.sent,
+            hold_requests: before.hold_requests,
+            cancels: before.cancels,
             ..CatchUpState::default()
         };
         state.core.request_publish();
-        return Vec::new();
+        return effects;
     }
     if !state.extras.panels.inbox_catch_up.open {
         return Vec::new();
     }
-    let mut effects = Vec::new();
+    // The next step ends the last one's Undo, so an answer still waiting goes out first.
+    let mut effects = if matches!(
+        op.as_str(),
+        "close" | "goOn" | "read" | "readAll" | "later" | "askLater" | "pass"
+    ) {
+        held::flush(state, context)
+    } else {
+        Vec::new()
+    };
     match op.as_str() {
-        "close" => state.extras.panels.inbox_catch_up = CatchUpState::default(),
+        "close" | "goOn" => {
+            if op == "goOn" {
+                effects.push(tour::next_stop());
+            }
+            let before = std::mem::take(&mut state.extras.panels.inbox_catch_up);
+            state.extras.panels.inbox_catch_up = CatchUpState {
+                sent: before.sent,
+                hold_requests: before.hold_requests,
+                cancels: before.cancels,
+                ..CatchUpState::default()
+            };
+        }
         "asks" => state.extras.panels.inbox_catch_up.pings_first = true,
+        "tour" => {
+            let run = &mut state.extras.panels.inbox_catch_up;
+            let tour = tour::of(params);
+            if run.tour.is_none() || run.tour == tour {
+                return effects;
+            }
+            run.tour = tour;
+        }
         "showRead" => {
             let run = &mut state.extras.panels.inbox_catch_up;
             run.show_read = !run.show_read;
         }
-        "read" | "later" => {
-            let dock = super::work_cards::dock(state, context);
-            let rows: Vec<Value> = dock["rows"].as_array().cloned().unwrap_or_default();
-            let statuses: Vec<Value> = dock["statuses"]["rows"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
+        "read" | "later" | "readAll" => {
+            let (rows, statuses) = inbox(state, context);
             let run = &state.extras.panels.inbox_catch_up;
-            let Some((id, _)) = now(run, &rows, &statuses, &retired_ids(state))
+            let left: Vec<String> = now(run, &rows, &statuses, &retired_ids(state))
                 .statuses_left
-                .first()
-                .map(|entry| (*entry).clone())
-            else {
-                return Vec::new();
+                .iter()
+                .map(|(id, _)| id.clone())
+                .collect();
+            let Some(id) = left.first().cloned() else {
+                return effects;
             };
             let title = statuses
                 .iter()
                 .find(|row| status_id(row) == id.as_str())
-                .or_else(|| started_row(&state.extras.panels.inbox_catch_up, &id))
+                .or_else(|| started_row(run, &id))
                 .map(|row| text(row, "title").to_string())
                 .unwrap_or_default();
-            if op == "read" && note_status_id(&id).is_some() {
-                // A to-do style status: its Seen, as its floating card's Seen marks it.
-                let request_id = state.core.allocate_request_id();
-                let note = note_status_id(&id).unwrap_or_default().to_string();
-                effects.extend(super::inbox_statuses::mark_note_seen(
-                    state, &note, true, request_id,
-                ));
-                let run = &mut state.extras.panels.inbox_catch_up;
-                run.read.push((id.clone(), String::new()));
-                run.last = Some((id, true, title));
-            } else if op == "read" {
-                let (sent, cleared) = crate::questions::later::mark_seen(state, &[id.as_str()]);
-                effects.extend(sent);
-                let name = cleared
-                    .into_iter()
-                    .find(|(cleared, _)| cleared.eq_ignore_ascii_case(&id))
-                    .map(|(_, name)| name)
-                    .unwrap_or_default();
-                let run = &mut state.extras.panels.inbox_catch_up;
-                run.read.push((id.clone(), name));
-                run.last = Some((id, true, title));
-            } else {
+            if op == "later" {
                 let kept = statuses
                     .iter()
                     .find(|row| status_id(row) == id.as_str())
@@ -891,55 +1228,109 @@ pub fn handle(
                 let run = &mut state.extras.panels.inbox_catch_up;
                 run.later.push(id.clone());
                 run.kept_rows.extend(kept);
-                run.last = Some((id, false, title));
+                run.last = Some(Step {
+                    took: Took::Later,
+                    ids: vec![id],
+                    label: format!("Kept for later \u{b7} {title}"),
+                    approval: String::new(),
+                });
+            } else {
+                // A section's own button clears that section only.
+                let approve = match field("section").as_str() {
+                    "" => is_review(run, &statuses, &id),
+                    section => section == super::inbox_review::REVIEW.0,
+                };
+                let ids: Vec<String> = if op == "readAll" {
+                    left.into_iter()
+                        .filter(|id| is_review(run, &statuses, id) == approve)
+                        .collect()
+                } else {
+                    vec![id]
+                };
+                if ids.is_empty() {
+                    return effects;
+                }
+                let label = match (approve, ids.len()) {
+                    (true, 1) => format!("Approved \u{b7} {title}"),
+                    (true, count) => super::actions::approved_label(count),
+                    (false, 1) => format!("Read \u{b7} {title}"),
+                    (false, count) => format!("Marked {count} seen"),
+                };
+                let approval = if approve {
+                    let (sent, approval) = approve_statuses(state, context, &ids);
+                    effects.extend(sent);
+                    approval
+                } else {
+                    effects.extend(read_statuses(state, ids.clone()));
+                    String::new()
+                };
+                state.extras.panels.inbox_catch_up.last = Some(Step {
+                    took: Took::Read,
+                    ids,
+                    label,
+                    approval,
+                });
             }
         }
         "undo" => {
-            let Some((id, was_read, _)) = state.extras.panels.inbox_catch_up.last.take() else {
+            let Some(step) = state.extras.panels.inbox_catch_up.last.take() else {
                 return Vec::new();
             };
-            let run = &mut state.extras.panels.inbox_catch_up;
-            if was_read {
-                let name = run
-                    .read
-                    .iter()
-                    .position(|(read, _)| *read == id)
-                    .map(|at| run.read.remove(at).1);
-                if let Some(note) = note_status_id(&id).map(str::to_string) {
+            match step.took {
+                Took::Held => effects.extend(held::undo(state)),
+                Took::Read => {
                     let request_id = state.core.allocate_request_id();
-                    effects.extend(super::inbox_statuses::mark_note_seen(
-                        state, &note, false, request_id,
-                    ));
-                } else {
-                    effects.extend(crate::questions::later::restore(
+                    effects.extend(super::inbox_review::undo_approve(
                         state,
-                        &id,
-                        name.as_deref(),
+                        &step.approval,
+                        request_id,
                     ));
+                    for id in step.ids {
+                        let run = &mut state.extras.panels.inbox_catch_up;
+                        let name = run
+                            .read
+                            .iter()
+                            .position(|(read, _)| *read == id)
+                            .map(|at| run.read.remove(at).1);
+                        if let Some(note) = note_status_id(&id).map(str::to_string) {
+                            let request_id = state.core.allocate_request_id();
+                            effects.extend(super::inbox_statuses::mark_note_seen(
+                                state, &note, false, request_id,
+                            ));
+                        } else {
+                            effects.extend(crate::questions::later::restore(
+                                state,
+                                &id,
+                                name.as_deref(),
+                            ));
+                        }
+                    }
                 }
-            } else {
-                run.later.retain(|later| *later != id);
-                run.kept_rows.retain(|row| text(row, "id") != id.as_str());
+                Took::Later | Took::AskLater => {
+                    let run = &mut state.extras.panels.inbox_catch_up;
+                    let back = |id: &str| step.ids.iter().any(|undone| undone == id);
+                    run.later.retain(|id| !back(id));
+                    run.kept.retain(|id| !back(id));
+                    run.kept_rows.retain(|row| !back(text(row, "id")));
+                }
             }
         }
         "askLater" => {
             let key = field("key");
             if key.is_empty() {
-                return Vec::new();
+                return effects;
             }
-            let dock = super::work_cards::dock(state, context);
-            let kept = dock["rows"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|row| text(row, "key") == key.as_str())
-                .map(|row| {
-                    json!({ "id": key, "kind": "ask", "askKind": row["kind"], "title": row["title"], "at": row["at"], "age": row["age"] })
-                });
+            let row = row_of(state, context, &key).unwrap_or(Value::Null);
             let run = &mut state.extras.panels.inbox_catch_up;
             if !run.kept.contains(&key) {
-                run.kept.push(key);
-                run.kept_rows.extend(kept);
+                run.kept.push(key.clone());
+                run.kept_rows.push(json!({ "id": key, "kind": "ask", "askKind": row["kind"], "title": row["title"], "at": row["at"], "age": row["age"] }));
+                run.last = Some(Step {
+                    took: Took::AskLater,
+                    ids: vec![key],
+                    label: format!("Kept for later \u{b7} {}", text(&row, "title")),
+                    approval: String::new(),
+                });
             }
         }
         "jump" => {
@@ -958,7 +1349,7 @@ pub fn handle(
             }
         }
         // Snooze or Not needed from the card's bar: noted so the list says so (not "answered"),
-        // then the row's own command runs as it would from the Inbox.
+        // then the row's own command runs as it would from the Inbox, once its Undo ran out.
         "settle" => {
             let key = field("key");
             let how = field("how");
@@ -975,8 +1366,17 @@ pub fn handle(
             {
                 return vec![super::actions::snooze_refused(message)];
             }
+            if key.is_empty() {
+                return Vec::new();
+            }
+            let title = row_of(state, context, &key)
+                .map(|row| text(&row, "title").to_string())
+                .unwrap_or_default();
+            if let Some(held) = held::hold(state, context, &key, &title, &how, &command, None) {
+                return held;
+            }
             let run = &mut state.extras.panels.inbox_catch_up;
-            if !key.is_empty() && !run.settled.iter().any(|(settled, _)| *settled == key) {
+            if run.settled_as(&key).is_none() {
                 run.settled.push((key, how));
             }
             effects.extend(crate::dispatch::actions::dispatch(state, &command, context));
@@ -986,13 +1386,19 @@ pub fn handle(
         "pass" => {
             let key = field("key");
             let run = &mut state.extras.panels.inbox_catch_up;
-            if !key.is_empty() && !run.settled.iter().any(|(settled, _)| *settled == key) {
+            if !key.is_empty() && run.settled_as(&key).is_none() {
                 run.settled.push((key, "dismissed".to_string()));
             }
         }
         "opened" => {
             let key = field("key");
+            let shown = row_of(state, context, &key).map(|row| answers::approval_id(&row));
             let run = &mut state.extras.panels.inbox_catch_up;
+            if let Some(shown) = shown {
+                if run.shown.as_ref().is_none_or(|(known, _)| *known != shown) {
+                    run.shown = Some((shown, context.now_millis()));
+                }
+            }
             if !key.is_empty() && !run.opened_asks.contains(&key) {
                 run.opened_asks.push(key);
             }

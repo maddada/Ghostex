@@ -38,6 +38,11 @@ the sender and publisher are, so this module never learns about AppState.
 pub type SessionChatQueueNoticeReader =
     Arc<dyn Fn(&str, &str) -> Option<SessionChatTerminalNotice> + Send + Sync>;
 
+/// Why a message `(session, text)` stays in the queue at the chat's usage limit
+/// (accounts/limit_hold.rs), injected the same way.
+pub type SessionChatQueueLimitReader =
+    Arc<dyn Fn(&Value, &str) -> Option<crate::accounts::limit_hold::RowWaitsFor> + Send + Sync>;
+
 /*
 CDXC:SessionChat 2026-08-26:
 The session's last known composer verdict, injected the same way. Read from the
@@ -79,6 +84,8 @@ struct SessionQueueGate {
     /// First moment this session looked stopped without looking busy since.
     /// `None` means the window has not started (or was just reset).
     stopped_since: Option<DateTime<Utc>>,
+    /// When the last row went out: the next row's window never starts before it.
+    delivered_at: Option<DateTime<Utc>>,
     transcript: SessionChatTranscriptGate,
     /// The head row held for a missing input box, since when, and whether that was logged.
     input_box_hold: Option<InputBoxHold>,
@@ -441,6 +448,7 @@ pub struct SessionChatQueueRuntime {
     model_selector: crate::session_chat_model_selection::ModelSelectionSender,
     publisher_factory: SessionChatQueuePublisherFactory,
     notice_reader: SessionChatQueueNoticeReader,
+    limit_reader: SessionChatQueueLimitReader,
     composer_reader: SessionChatQueueComposerReader,
     compacting_refresher: SessionChatQueueCompactingRefresher,
     waker: SessionChatQueueWaker,
@@ -466,6 +474,7 @@ impl SessionChatQueueRuntime {
         model_selector: crate::session_chat_model_selection::ModelSelectionSender,
         publisher_factory: SessionChatQueuePublisherFactory,
         notice_reader: SessionChatQueueNoticeReader,
+        limit_reader: SessionChatQueueLimitReader,
         composer_reader: SessionChatQueueComposerReader,
         compacting_refresher: SessionChatQueueCompactingRefresher,
         waker: SessionChatQueueWaker,
@@ -479,6 +488,7 @@ impl SessionChatQueueRuntime {
             model_selector,
             publisher_factory,
             notice_reader,
+            limit_reader,
             composer_reader,
             compacting_refresher,
             waker,
@@ -870,6 +880,13 @@ impl SessionChatQueueRuntime {
         // CDXC:SessionChat 2026-11-11 WHY: an agent killed at its approval leaves the session in attention for good (no hook ends it; seen live on a throwaway server, the two queued rows still held a minute later). Nothing on screen can take the row's Return as an answer once the agent is confirmed gone, so the row goes to the send path, which restarts the agent first (`restart_exited_agent_before_send` in send_heal.rs).
         let agent_gone =
             crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id);
+        // Nothing goes into a full account, Stop always wins, and a wait a restart paused asks first
+        // (accounts/limit_hold.rs). Ahead of the input-box ladder, whose last resort would send the
+        // row anyway.
+        if let Some(waits_for) = (self.limit_reader)(&session, &head.text) {
+            self.reset_gate(key);
+            return hold(head, WaitReason::AtLimit(waits_for));
+        }
         // A panel the send closes itself (Claude's rating survey, an Escape-safe offer) holds a
         // startup send no longer than an ordinary row: it goes on to the gates below, and out as
         // soon as the input box is back (mid-turn too, GitHub #591 below).
@@ -958,7 +975,14 @@ impl SessionChatQueueRuntime {
         */
         if account_recovery_waiting(&session) {
             self.reset_gate(key);
-            return hold(head, WaitReason::AccountRecovery);
+            return hold(
+                head,
+                if crate::accounts::limit_hold::waits_at_limit(&session) {
+                    WaitReason::AtLimit(crate::accounts::limit_hold::RowWaitsFor::Account)
+                } else {
+                    WaitReason::AccountRecovery
+                },
+            );
         }
         // Hermes's gateway already said it is idle with nothing waiting on the user, which is what
         // this hook-fed activity stands for (CDXC:HermesGateway 2026-11-05 in hermes_gateway.rs).
@@ -1189,6 +1213,7 @@ impl SessionChatQueueRuntime {
 
     /// The window starts when the agent's own activity record last changed to stopped
     /// (`idle_since`) when there is one, else on this first tick to see it stopped.
+    /// CDXC:SessionChat 2026-12-24 WHY: the agent's record says stopped for a few milliseconds after it took a row, and that old stamp let the next row straight into the turn the first one had just started: in a new chat, the first of two messages queued with Tab left the queue at once in 7 of 10 tries.
     fn stability_window_elapsed(
         &self,
         key: &str,
@@ -1199,9 +1224,13 @@ impl SessionChatQueueRuntime {
             return false;
         };
         let gate = gates.entry(key.to_string()).or_default();
-        let since = *gate
-            .stopped_since
-            .get_or_insert_with(|| idle_since.filter(|since| *since <= now).unwrap_or(now));
+        let delivered_at = gate.delivered_at;
+        let since = *gate.stopped_since.get_or_insert_with(|| {
+            idle_since
+                .filter(|since| *since <= now)
+                .unwrap_or(now)
+                .max(delivered_at.unwrap_or_default())
+        });
         now.signed_duration_since(since).num_milliseconds() >= SESSION_CHAT_QUEUE_STABILITY_MS
     }
 
@@ -1424,6 +1453,10 @@ fn sign_in_wait(
         && crate::session_chat_own_login::uses_own_claude_login(repository, session)
     {
         Some(WaitReason::MissingLogin)
+    } else if notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT {
+        Some(WaitReason::AtLimit(
+            crate::accounts::limit_hold::RowWaitsFor::Account,
+        ))
     } else {
         Some(WaitReason::AccountRecovery)
     }
@@ -1436,7 +1469,7 @@ fn account_recovery_waiting(session: &Value) -> bool {
             .pointer("/runtimeSettings/accountRecovery/status")
             .and_then(Value::as_str),
         Some("waiting" | "retrying" | "needsAttention")
-    )
+    ) && !crate::accounts::limit_hold::answered_since(session)
 }
 
 /// Idle, or a finished turn's attention with no interactive card pending.

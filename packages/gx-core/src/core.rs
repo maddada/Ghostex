@@ -205,6 +205,8 @@ pub enum Effect {
     RefetchSidebarHud { machine: MachineId },
     /// `notificationFeedChanged` carries no payload: read `/api/readNotificationFeed`.
     RefetchNotificationFeed { machine: MachineId },
+    /// `inboxChanged` carries no payload: read `/api/readInbox`.
+    RefetchInbox { machine: MachineId },
     /// A `cloudBoxesChanged` frame without a row: read this computer's `/api/cloudBoxes` `list`
     /// again and hand it back as [`Event::CloudBoxesListed`].
     RefetchCloudBoxes,
@@ -212,6 +214,9 @@ pub enum Effect {
     AccountMetersChanged { machine: MachineId },
     /// `connectorsChanged`: an open Settings › Connectors page reads `/api/readConnectors` again.
     ConnectorsChanged { machine: MachineId },
+    /// `flowLanesChanged` from this computer, whose gxserver holds the lanes of every computer:
+    /// Ghostex Flow reads `/api/readFlowLanes` again.
+    FlowLanesChanged,
     /// `remoteScreenStateChanged` from a computer's gxserver: this computer's drives the
     /// shared-screen bar and the ask-once prompt, a connected one's its Open screen entries.
     RemoteScreenChanged {
@@ -657,6 +662,11 @@ impl Core {
                     machine: machine.clone(),
                 });
             }
+            ServerEvent::InboxChanged(_) => {
+                output.effects.push(Effect::RefetchInbox {
+                    machine: machine.clone(),
+                });
+            }
             ServerEvent::NotificationFeedChanged(_) => {
                 output.effects.push(Effect::RefetchNotificationFeed {
                     machine: machine.clone(),
@@ -671,6 +681,9 @@ impl Core {
                 output.effects.push(Effect::ConnectorsChanged {
                     machine: machine.clone(),
                 });
+            }
+            ServerEvent::FlowLanesChanged(_) if machine.is_local() => {
+                output.effects.push(Effect::FlowLanesChanged);
             }
             ServerEvent::RemoteScreenStateChanged(frame) => {
                 output.effects.push(Effect::RemoteScreenChanged {
@@ -719,6 +732,7 @@ impl Core {
             | ServerEvent::RendererCommand(_)
             | ServerEvent::CloudBoxesChanged(_)
             | ServerEvent::SettingsSyncNote(_)
+            | ServerEvent::FlowLanesChanged(_)
             | ServerEvent::SessionChatSnapshot(_)
             | ServerEvent::SessionChatReplaced(_)
             | ServerEvent::SessionChatAppended(_)

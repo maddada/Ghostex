@@ -27,9 +27,6 @@ const SETTINGS_WRITE_CONFIRM_TIMEOUT: Duration = Duration::from_secs(3);
 const SETTINGS_WRITE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub(super) const SETTINGS_UPDATE_SOURCE: &str = "cli:settings";
 
-// The tabs `--tab` may name: the desktop app's own list, so the two never drift apart.
-use ghostex_gx_core::SETTINGS_MODAL_TABS;
-
 #[derive(Clone, Debug, Deserialize)]
 pub struct CatalogOption {
     pub label: String,
@@ -347,6 +344,17 @@ pub fn settings_command(args: &[String]) -> CliResult<()> {
     }
 }
 
+/// Refuses a `--tab` that names no Settings page, listing the ones there are.
+fn require_settings_page(tab: &str) -> CliResult<()> {
+    if ghostex_settings_catalog::settings_page(tab).is_some() {
+        return Ok(());
+    }
+    Err(CliError::Other(format!(
+        "There is no Settings page \"{tab}\". Pages: {}",
+        ghostex_settings_catalog::SETTINGS_PAGES.join(", ")
+    )))
+}
+
 fn list_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     let catalog = catalog()?;
@@ -358,12 +366,7 @@ fn list_command(args: &[String]) -> CliResult<()> {
         .map(|tab| tab.trim().to_string())
         .filter(|tab| !tab.is_empty());
     if let Some(tab) = &tab_filter {
-        if !SETTINGS_MODAL_TABS.contains(&tab.as_str()) {
-            return Err(CliError::Other(format!(
-                "Unknown Settings tab \"{tab}\". Tabs: {}",
-                SETTINGS_MODAL_TABS.join(", ")
-            )));
-        }
+        require_settings_page(tab)?;
     }
     let entries: Vec<&CatalogEntry> = catalog
         .settings
@@ -371,13 +374,16 @@ fn list_command(args: &[String]) -> CliResult<()> {
         .filter(|entry| !hidden_here(entry, &file))
         .filter(|entry| !writable_only || entry.agent_writable)
         // `interface` names the rail's Interface group: its four pages (Themes keeps the `theme` id).
+        // `devices` names the Devices group, whose rows all have the tab `remote`; its other pages are
+        // the sections of that tab.
         .filter(|entry| {
-            tab_filter.as_deref().is_none_or(|tab| {
-                if tab == "interface" {
-                    entry.group.as_deref() == Some("appearance")
-                } else {
-                    entry.tab == tab
+            tab_filter.as_deref().is_none_or(|tab| match tab {
+                "interface" => entry.group.as_deref() == Some("appearance"),
+                "devices" => entry.tab == "remote",
+                tab if ghostex_settings_catalog::devices_page_title(tab).is_some() => {
+                    entry.tab == "remote" && entry.section == tab
                 }
+                tab => Some(entry.tab.as_str()) == ghostex_settings_catalog::settings_page(tab),
             })
         })
         .collect();
@@ -534,11 +540,20 @@ pub(crate) fn not_writable_error(entry: &CatalogEntry) -> CliError {
             "it decides whether agents may switch the user's view, so only the user changes it"
                 .to_string()
         }
+        _ if ghostex_settings_catalog::help::BROADCAST_USER_ONLY_SETTINGS
+            .contains(&entry.key.as_str()) =>
+        {
+            "it decides what is hidden while the user's screen is shared, so only the user changes it"
+                .to_string()
+        }
         _ if ghostex_settings_catalog::help::VOICE_READ_OUT_SETTINGS
             .contains(&entry.key.as_str()) =>
         {
             "it decides what the voice agent reads out and what reaches the voice provider, so only the user changes it"
                 .to_string()
+        }
+        _ if entry.key == ghostex_settings_catalog::help::HEY_GHOSTEX_SETTING => {
+            "it keeps the microphone open, so only the user changes it".to_string()
         }
         _ => "it may hold a secret".to_string(),
     };
@@ -713,6 +728,7 @@ pub(super) fn apply_setting(
     }
     let file = read_settings_file()?;
     let (previous, previous_source) = current_value(entry, &file);
+    refuse_taken_swipe_keys(entry, &value, &file)?;
     let payload = json!({
         "patch": { entry.key.clone(): value.clone() },
         "source": SETTINGS_UPDATE_SOURCE,
@@ -762,6 +778,33 @@ pub(super) fn apply_setting(
         );
     }
     Ok(())
+}
+
+/// Two rows of Settings > Hotkeys > Swipe and scroll never have the same keys, as in Settings.
+fn refuse_taken_swipe_keys(
+    entry: &CatalogEntry,
+    value: &Value,
+    file: &Map<String, Value>,
+) -> CliResult<()> {
+    use ghostex_settings_catalog::{built_in_extensions, swipe_keys, Platform};
+    let hidden = built_in_extensions::hidden_setting_keys_with(|key| file.get(key)?.as_bool());
+    let taken_by = value.as_str().and_then(|value| {
+        swipe_keys::taken_by(
+            Platform::current(),
+            &entry.key,
+            value,
+            |other| !hidden.contains(&other),
+            |key| Some(file.get(key)?.as_str()?.to_string()),
+        )
+    });
+    taken_by.map_or(Ok(()), |other| {
+        Err(CliError::Other(format!(
+            "{} already goes with \"{}\" ({other}). Pick other keys for \"{}\", or change that one first.",
+            format_value(value),
+            swipe_keys::title(other),
+            entry.title
+        )))
+    })
 }
 
 const WINDOWLESS_WEB_VIEWS_KEY: &str = "windowlessWebViews";
@@ -874,12 +917,7 @@ pub(super) fn open_command(args: &[String]) -> CliResult<()> {
         .map(|tab| tab.trim().to_string())
         .filter(|tab| !tab.is_empty());
     if let Some(tab) = &explicit_tab {
-        if !SETTINGS_MODAL_TABS.contains(&tab.as_str()) {
-            return Err(CliError::Other(format!(
-                "Unknown Settings tab \"{tab}\". Tabs: {}",
-                SETTINGS_MODAL_TABS.join(", ")
-            )));
-        }
+        require_settings_page(tab)?;
     }
     let tab = explicit_tab
         .or_else(|| entry.map(|entry| entry.tab.clone()))

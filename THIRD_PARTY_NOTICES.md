@@ -284,6 +284,34 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## Hex (its Linux install script and its icon)
+
+Ghostex sets up Hex, the dictation app, by downloading the maker's own release when you press Install. Two pieces of Hex are included here: its Linux install script (`server/src/managed_tools/hex_setup/install-linux.sh`) and its app icon (`apps/desktop/assets/modals/hex-setup/hex.webp`), from <https://github.com/anomalyco/hex> 3.9.1, MIT:
+
+```
+MIT License
+
+Copyright (c) 2026 Christopher Langton
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## voxl, x264, Opus and libyuv (the remote screen helper only)
 
 `ghostex-screen` (apps/screen-helper), the separate program that streams a computer's screen for Remote screen, is built on voxl and links x264, so it is under the GPL. It is started by gxserver as its own process and is not part of gxserver or the app, which stay under the MIT licence. Release packages link the libraries below into it. It ships in:
@@ -295,6 +323,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 The licence files are LICENSE.ghostex-screen (the GPL, versions 2 and 3, and where to get the source), SOURCES.ghostex-screen (the exact versions in that copy and links to their source), LICENSE.voxl, LICENSE.opus and, on Windows, LICENSE.libyuv.
 
 - voxl, <https://github.com/tembo/voxl>, MIT, Copyright (c) 2026 Tembo. The helper builds a modified copy of voxl-server 0.4.0 (apps/screen-helper/vendor/voxl-server-0.4.0, its changes in GHOSTEX-CHANGES.md there), with voxl's LICENSE beside it.
+- str0m, <https://github.com/algesten/str0m>, and sctp-proto, <https://crates.io/crates/sctp-proto>, both MIT or Apache-2.0: the direct route for the picture. The helper builds modified copies of sctp-proto 0.10.9 and str0m-rust-crypto 0.7.0 (apps/screen-helper/vendor, their changes in each GHOSTEX-CHANGES.md).
 - x264, <https://code.videolan.org/videolan/x264>, GPL-2.0-or-later, Copyright (C) 2003-2025 x264 project. Because the helper links x264, the helper binary as a whole is distributed under the GPL; the binaries are under version 3, because they also contain Apache-2.0 libraries that version 2 does not allow. x264 comes from Homebrew on macOS, Ubuntu's libx264-dev on Linux and vcpkg on Windows.
 - Opus, <https://opus-codec.org>, BSD-3-Clause, Copyright (c) the Xiph.Org Foundation and the Opus contributors. It comes from the same places as x264. The Linux app also contains it (the copy in the opusic-sys crate), to play the sound of the computer it views; LICENSE.opus covers both.
 - libyuv, <https://chromium.googlesource.com/libyuv/libyuv>, BSD-3-Clause, Copyright 2011 The LibYuv Project Authors. Windows only, from vcpkg.

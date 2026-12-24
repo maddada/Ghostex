@@ -78,6 +78,10 @@ pub struct SessionChatQueuedPrompt {
     /// Optional on the wire: a client from before it shows the sentence alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_label: Option<String>,
+    /// The message waits for an account and can go in anyway (accounts/limit_hold.rs): its card in
+    /// the chat offers Send now. Written only then; a client from before it shows no button.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub send_now: bool,
     pub created_at: String,
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -85,6 +89,10 @@ pub struct SessionChatQueuedPrompt {
     /// The user paused it (`set_prompt_paused`). Always written, so its presence tells a client
     /// this gxserver can pause rows; a client from before it ignores the field.
     pub paused: bool,
+    /// Why Ghostex queued this `/compact` (chat_compactions.rs), which the chat then does not show
+    /// as a message of the user's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compact_reason: Option<String>,
 }
 
 /// What a waiting row shows: the full sentence and the status chip's short label.
@@ -92,6 +100,7 @@ pub struct SessionChatQueuedPrompt {
 pub(crate) struct QueueWait {
     pub text: String,
     pub label: String,
+    pub send_now: bool,
 }
 
 /// The waiting reasons the scheduler shows, by prompt id. In memory only: a reason is a reading
@@ -623,10 +632,12 @@ pub fn handle_session_chat_queue_endpoint(
                     error_message: None,
                     wait_reason: None,
                     wait_label: None,
+                    send_now: false,
                     created_at: now_iso(),
                     updated_at: now_iso(),
                     version: None,
                     paused: false,
+                    compact_reason: None,
                 };
                 let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
                 let mut value = snapshot_value(&snapshot);
@@ -647,6 +658,7 @@ pub fn handle_session_chat_queue_endpoint(
                 &text,
                 startup_send,
                 &images,
+                crate::chat_compactions::cause_param(params),
             )?;
             if let Some(version) = version.as_ref() {
                 crate::session_chat_draft_versions::consume_in(
@@ -1003,6 +1015,9 @@ impl ClaimedDelivery {
                             || held_for_prompt
                             || held_for_busy
                             || held_for_draft
+                            // Refused before anything was typed: a recovery that was stopped, or is
+                            // not ready yet, never costs the message it was about to carry.
+                            || error.code == crate::accounts::continuation::NOT_READY
                             || error.code
                                 == crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING =>
                     {
@@ -1124,7 +1139,9 @@ async fn deliver_once(
     }
     match begun {
         Begin::Send(attempt) => {
-            let outcome = send(text, images).await;
+            let cause = crate::chat_compactions::queued_cause(paths, prompt_id);
+            let outcome =
+                crate::chat_compactions::with_cause(cause.as_deref(), send(text, images)).await;
             attempt.settle(match &outcome {
                 Ok(()) => crate::session_chat_send_requests::Outcome::Sent(json!({})),
                 Err(error) if crate::session_chat_send_requests::submitted_nothing(error.code) => {
@@ -1428,8 +1445,21 @@ fn inbox_versions() -> &'static std::sync::Mutex<std::collections::HashMap<(Stri
     VERSIONS.get_or_init(Default::default)
 }
 
-/// Current monotonic Inbox mutation version for `(project_id, session_id)` in this gxserver
-/// process (starts at 1 so `Some(1)` is always emitted on frames).
+/// The version every session's Inbox has when this gxserver starts: its start time in milliseconds.
+///
+/// CDXC:SessionChat 2026-12-24 WHY:
+/// It started at 1 each time. A chat that is asleep is read without a stream epoch, so a client that kept the chat from the run before (the phone's saved copy) compared the bare versions, took the new run's smaller one for an old answer, and kept its old Inbox: pages without an address after an update that gave them one. Counting on from the start time, a later run is always ahead, for the clients already installed too.
+fn first_inbox_version() -> u64 {
+    static FIRST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *FIRST.get_or_init(|| {
+        u64::try_from(chrono::Utc::now().timestamp_millis())
+            .unwrap_or(1)
+            .max(1)
+    })
+}
+
+/// Current monotonic Inbox mutation version for `(project_id, session_id)`, ahead of every one an
+/// earlier gxserver process gave.
 pub(crate) fn current_inbox_version(project_id: &str, session_id: &str) -> u64 {
     inbox_versions()
         .lock()
@@ -1438,7 +1468,7 @@ pub(crate) fn current_inbox_version(project_id: &str, session_id: &str) -> u64 {
             map.get(&(project_id.to_string(), session_id.to_string()))
                 .copied()
         })
-        .unwrap_or(1)
+        .unwrap_or_else(first_inbox_version)
 }
 
 /// Bumps the monotonic Inbox mutation version for `(project_id, session_id)`.
@@ -1447,19 +1477,19 @@ pub(crate) fn current_inbox_version(project_id: &str, session_id: &str) -> u64 {
 /// reading DB rows so no pre-mutation snapshot can ever carry a version >= a post-mutation one.
 pub(crate) fn bump_inbox_version(project_id: &str, session_id: &str) -> u64 {
     if project_id.is_empty() || session_id.is_empty() {
-        return 1;
+        return first_inbox_version();
     }
     let Ok(mut map) = inbox_versions().lock() else {
-        return 1;
+        return first_inbox_version();
     };
     let entry = map
         .entry((project_id.to_string(), session_id.to_string()))
-        .or_insert(1);
+        .or_insert_with(first_inbox_version);
     *entry = entry.saturating_add(1);
     *entry
 }
 
-fn read_snapshot(
+pub(crate) fn read_snapshot(
     db: &Connection,
     project_id: &str,
     session_id: &str,
@@ -1486,7 +1516,7 @@ fn read_snapshot(
             .prepare(
                 r#"
                 SELECT promptId, text, state, errorMessage, createdAt, updatedAt, startupSend,
-                  imagePaths, version, paused
+                  imagePaths, version, paused, compactReason
                 FROM session_chat_queued_prompts
                 WHERE projectId = ?1 AND sessionId = ?2
                 ORDER BY position, createdAt, promptId
@@ -1503,12 +1533,15 @@ fn read_snapshot(
                     Some(QueueWait {
                         text: PAUSED_WAIT_REASON.to_string(),
                         label: PAUSED_WAIT_LABEL.to_string(),
+                        send_now: false,
                     })
                 } else {
                     queue_wait_reason(&id)
                 };
+                let send_now = wait.as_ref().is_some_and(|wait| wait.send_now);
                 let (wait_reason, wait_label) = wait.map(|wait| (wait.text, wait.label)).unzip();
                 Ok(SessionChatQueuedPrompt {
+                    send_now,
                     wait_reason,
                     wait_label,
                     id,
@@ -1521,6 +1554,7 @@ fn read_snapshot(
                     image_paths: crate::session_chat_queue_attachments::decode(row.get(7)?),
                     version: u64::try_from(version).ok(),
                     paused,
+                    compact_reason: row.get(10)?,
                 })
             })
             .map_err(sql_error)?
@@ -1623,6 +1657,7 @@ fn append_prompt(
     text: &str,
     startup_send: bool,
     images: &[String],
+    compact_reason: Option<&str>,
 ) -> Result<SessionChatQueuedPrompt, DomainStateError> {
     with_write_tx(db, |db| {
         let count: i64 = db
@@ -1663,18 +1698,21 @@ fn append_prompt(
             error_message: None,
             wait_reason: None,
             wait_label: None,
+            send_now: false,
             created_at: now_iso(),
             updated_at: now_iso(),
             version: Some(next_version),
             paused: false,
+            compact_reason: compact_reason.map(str::to_string),
         };
         db.execute(
             r#"
             INSERT INTO session_chat_queued_prompts (
               promptId, projectId, sessionId, position, text,
-              state, errorMessage, createdAt, updatedAt, startupSend, imagePaths, version
+              state, errorMessage, createdAt, updatedAt, startupSend, imagePaths, version,
+              compactReason
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, 'queued', NULL, ?6, ?6, ?7, ?8, ?9)
+            VALUES (?1, ?2, ?3, ?4, ?5, 'queued', NULL, ?6, ?6, ?7, ?8, ?9, ?10)
             "#,
             params![
                 prompt.id,
@@ -1686,6 +1724,7 @@ fn append_prompt(
                 prompt.startup_send,
                 crate::session_chat_queue_attachments::encode(&prompt.image_paths),
                 next_version as i64,
+                prompt.compact_reason,
             ],
         )
         .map_err(|error| {
@@ -1709,7 +1748,16 @@ pub(crate) fn enqueue_session_chat_prompt(
     text: &str,
     startup_send: bool,
 ) -> Result<SessionChatQueuedPrompt, DomainStateError> {
-    append_prompt(None, db, project_id, session_id, text, startup_send, &[])
+    append_prompt(
+        None,
+        db,
+        project_id,
+        session_id,
+        text,
+        startup_send,
+        &[],
+        None,
+    )
 }
 
 /// Replaces the text of a queued (not yet sending or failed) prompt in place, returning true if the
@@ -2544,7 +2592,7 @@ fn read_prompt(
     db.query_row(
         r#"
         SELECT promptId, text, state, errorMessage, createdAt, updatedAt, startupSend, imagePaths,
-          version, paused
+          version, paused, compactReason
         FROM session_chat_queued_prompts
         WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3
         "#,
@@ -2552,10 +2600,11 @@ fn read_prompt(
         |row| {
             let id: String = row.get(0)?;
             let version: i64 = row.get(8)?;
-            let (wait_reason, wait_label) = queue_wait_reason(&id)
-                .map(|wait| (wait.text, wait.label))
-                .unzip();
+            let wait = queue_wait_reason(&id);
+            let send_now = wait.as_ref().is_some_and(|wait| wait.send_now);
+            let (wait_reason, wait_label) = wait.map(|wait| (wait.text, wait.label)).unzip();
             Ok(SessionChatQueuedPrompt {
+                send_now,
                 wait_reason,
                 wait_label,
                 id,
@@ -2568,6 +2617,7 @@ fn read_prompt(
                 image_paths: crate::session_chat_queue_attachments::decode(row.get(7)?),
                 version: u64::try_from(version).ok(),
                 paused: row.get(9)?,
+                compact_reason: row.get(10)?,
             })
         },
     )

@@ -11,7 +11,7 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, ROW_PADDING_X, RowSpec, SELECT_WIDTH, setting_row,
     settings_button_sized, settings_list_item, settings_select, settings_select_described,
-    wrapped_tooltip_text,
+    toggle_field, wrapped_tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
@@ -72,6 +72,8 @@ fn off_note(p: &SettingsPalette, name: &str) -> AnyElement {
 
 /// Width of the Name and Command inputs.
 const INPUT_WIDTH: f32 = 300.0;
+/// Whether the user's own Codex chats show in the Codex app (server/src/codex_workers/launch.rs).
+pub(super) const CODEX_SHOW_GHOSTEX_CHATS: &str = "codexShowGhostexChats";
 
 /// The warning dot's tooltip on an Antigravity command that runs a custom agent.
 const ANTIGRAVITY_AGENT_FLAG_WARNING: &str = "Antigravity bills custom agents (--agent) at about 4x the usual quota. Put your instructions in AGENTS.md, GEMINI.md or a skill instead.";
@@ -513,29 +515,28 @@ impl AgentsTab {
                     RowSpec::new("Session mode").description(if family == "antigravity" {
                         // CDXC:AgentProviders 2026-11-27: Native Antigravity refuses agy older
                         // than 1.5.1 (server/src/acp/startup_error.rs), so its row says so.
-                        "Choose Native (best for most people, more stable; the default; needs Antigravity CLI 1.5.1 or newer) or Terminal-based (best if you prefer the terminal: the agent's own CLI, with all its options and instant switching between Chat and Terminal). Applies to new or resumed sessions."
+                        "Native is best for most people. Ghostex talks to the agent directly, so it's more stable. It's the default, and needs Antigravity CLI 1.5.1 or newer.\n\nTerminal-based is best if you prefer the terminal. It runs the agent's own CLI with all its options, and you can switch between Chat and Terminal at any time. Applies to new or resumed sessions."
                     } else {
-                        "Choose Native (best for most people, more stable; the default) or Terminal-based (best if you prefer the terminal: the agent's own CLI, with all its options and instant switching between Chat and Terminal). Applies to new or resumed sessions."
+                        "Native is best for most people. Ghostex talks to the agent directly, so it's more stable. It's the default.\n\nTerminal-based is best if you prefer the terminal. It runs the agent's own CLI with all its options, and you can switch between Chat and Terminal at any time. Applies to new or resumed sessions."
                     }),
                     None,
                     control,
                     cx,
                 );
                 children.push(panel_child(session_mode_row));
-                // Antigravity's private profile, on the computers gxserver runs it on (Linux:
-                // server/src/acp/antigravity_profile.rs `supported_here`).
-                // It applies to Native chats only, so it shows only while Session mode is Native.
-                // Hidden on every computer for now (settings-catalog availability.rs `NOT_OFFERED`).
-                if family == "antigravity"
-                    && current_mode == "non-cli"
-                    && cfg!(target_os = "linux")
-                    && ghostex_settings_catalog::availability::offered(
-                        super::antigravity_profile::PRIVATE_PROFILE,
-                    )
-                {
-                    for row in self.antigravity_profile_rows(p, window, cx) {
-                        children.push(panel_child(row));
-                    }
+                if family == "codex" {
+                    let values = self.store.read(cx).values();
+                    let row = toggle_field(
+                        self,
+                        p,
+                        CODEX_SHOW_GHOSTEX_CHATS,
+                        RowSpec::new("Show my chats in the Codex app")
+                            .description("Codex chats you start in Ghostex also show in the Codex app and in codex resume.\n\nTurn it off to keep that list to the chats you started in Codex. New ones, coordinators included, then stay in Ghostex, with the same sign-in, settings and connectors. Chats you already have stay where they are. Codex reads its memories in them but doesn't learn from them. Chats a coordinator's workers start never show there.")
+                            .keyed(&values, CODEX_SHOW_GHOSTEX_CHATS),
+                        values.bool(CODEX_SHOW_GHOSTEX_CHATS),
+                        cx,
+                    );
+                    children.push(panel_child(row));
                 }
             }
             if let Some(catalog) = crate::app::gx_chat::current_model_catalog() {

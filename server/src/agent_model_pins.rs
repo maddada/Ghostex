@@ -393,7 +393,8 @@ pub(crate) fn explicit_settings_default_model(
 ///   1. Explicit per-agent Settings > Agents choice (`agentDefaultModels.<family>`), with its
 ///      `agentDefaultEfforts.<family>` when that model has the level, else the model's own level
 ///   2. Remembered "last used" choice picked in a chat (`launch_default(family)`)
-///   3. Concrete default from the agent's live model list (`preferred_default_model`), except
+///   3. For Codex, the model its own `config.toml` names (`codex_config_default_model`)
+///   4. Concrete default from the agent's live model list (`preferred_default_model`), except
 ///      OpenCode, whose own default is that model already, so its launch is left alone, and
 ///      Neon Hub, which starts on `NEON_HUB_DEFAULT_MODEL`.
 ///
@@ -493,6 +494,14 @@ pub(crate) fn launch_default_and_saved_pick(
                     None => (pin, None),
                 },
             );
+        }
+    }
+    if family == "codex" {
+        if let Some((model, effort)) = codex_config_default_model() {
+            return Some((
+                enriched_preview_pin(family, model, effort, None, None),
+                None,
+            ));
         }
     }
     // Cursor's `--model` flag rewrites `~/.cursor/cli-config.json` and rejects non-CLI names
@@ -1418,6 +1427,26 @@ fn opencode_config_default_model() -> Option<(String, Option<String>)> {
         .filter(|v| !v.is_empty())
         .map(|v| v.to_ascii_lowercase());
     Some((model, variant))
+}
+
+/// The `(model, effort)` Codex's `config.toml` names, its active profile first.
+///
+/// CDXC:AgentProviders 2026-12-24 WHY: with no pick remembered (a new install, or `config.toml` edited since the last one) a new Codex chat was launched with `--model` on the newest Sol, so the model the user set in Codex itself never ran. It is pinned rather than left out of the launch because a Native Codex start without a model also takes the newest Sol (acp/driver_codex.rs). It is the user's exact choice, so it does not follow newer versions.
+fn codex_config_default_model() -> Option<(String, Option<String>)> {
+    if cfg!(test) {
+        return None;
+    }
+    let config = settings_snapshot("codex");
+    let first = |keys: [&str; 2]| {
+        keys.into_iter()
+            .filter_map(|key| config.get(key).and_then(Value::as_str))
+            .map(str::trim)
+            .find(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    let model =
+        first(["profileModel", "model"]).filter(|model| launchable_model("codex", model))?;
+    Some((model, first(["profileEffort", "effort"])))
 }
 
 fn settings_snapshot(family: &str) -> Value {

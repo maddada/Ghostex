@@ -43,58 +43,6 @@ use crate::workspace_groups::{SessionGroupOp, SessionGroupRequest};
 pub const DEBUG_SHOW_MODALS: [&str; 3] =
     ["native-mode-intro", "coordinators-v2-intro", "ghostex-way"];
 
-/// The tabs `ghostex settings open --tab` may name: every `SettingsTabId` id
-/// (apps/desktop/src/app/window/settings_modal/model.rs) plus the old ids it still opens
-/// (`settings`, `interface`, `voice`). The `ghostex` CLI checks `--tab` against this same list
-/// (server/src/ghostex_cli/settings.rs) before the desktop app checks it again.
-pub const SETTINGS_MODAL_TABS: [&str; 45] = [
-    "settings",
-    "updates",
-    "experience",
-    "chat",
-    "sidebar",
-    "terminal",
-    "notifications",
-    "tools",
-    "browser",
-    "system",
-    "theme",
-    "interface",
-    "textFonts",
-    "sizeZoom",
-    "windowLayout",
-    "integrations",
-    "browserUse",
-    "computerUse",
-    "grokBot",
-    "voiceAgent",
-    "voice",
-    "dictation",
-    "connectors",
-    "collab",
-    "sharing",
-    "workspaces",
-    "cloudBoxes",
-    "extensions",
-    "osIntegration",
-    "remote",
-    "sync",
-    "projects",
-    "agents",
-    "accounts",
-    "coordinators",
-    "autopilot",
-    "boosts",
-    "secrets",
-    "security",
-    "actions",
-    "openTargets",
-    "beads",
-    "hotkeys",
-    "debugging",
-    "about",
-];
-
 const RENAME_TITLE_MAX_UTF16: usize = 120;
 const OPEN_BROWSER_URL_MAX_UTF16: usize = 16 * 1024;
 const SETTINGS_SEARCH_MAX_UTF16: usize = 200;
@@ -116,6 +64,8 @@ pub enum AppUpdateOp {
     /// Download and install the update without asking, then restart.
     Install,
 }
+
+pub use ghostex_gx_protocol::freefall::FreefallCommandOp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenPathsMode {
@@ -242,6 +192,9 @@ pub enum RendererVerb {
     /// `appUpdate`, sent only by gxserver's own `/api/appUpdate*` endpoints, never the CLI's
     /// renderer-command door.
     AppUpdate(AppUpdateOp),
+    /// `freefallCommand`, sent only by gxserver's own `/api/freefallCommand` endpoint, never the
+    /// CLI's renderer-command door.
+    FreefallCommand(FreefallCommandOp),
     /// `sessionGroups`: the `ghostex` session group verbs (`workspace_groups/verb_edits.rs`).
     SessionGroups(SessionGroupRequest),
     /// `showDebugModal` (`ghostex debug show-modal <name>`): one of [`DEBUG_SHOW_MODALS`] as a
@@ -402,7 +355,7 @@ pub fn plan_renderer_command(
         }
         "openSettings" => {
             let tab = trimmed(payload, "tab").unwrap_or_else(|| "settings".to_string());
-            if !SETTINGS_MODAL_TABS.contains(&tab.as_str()) {
+            if ghostex_settings_catalog::settings_page(&tab).is_none() {
                 return Err(RendererCommandError::InvalidSettingsTab);
             }
             let search_query = string(payload, "searchQuery")
@@ -479,6 +432,7 @@ pub fn plan_renderer_command(
             Some("install") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Install)),
             _ => Err(RendererCommandError::Unsupported),
         },
+        "freefallCommand" => freefall_command(payload),
         "sessionGroups" => session_groups(core, payload).map(RendererVerb::SessionGroups),
         "showDebugModal" => trimmed(payload, "name")
             .filter(|name| DEBUG_SHOW_MODALS.contains(&name.as_str()))
@@ -776,6 +730,15 @@ fn open_paths(payload: &Value) -> Result<RendererVerb, RendererCommandError> {
         return Err(RendererCommandError::NoPaths);
     }
     Ok(RendererVerb::OpenPaths { mode, targets })
+}
+
+fn freefall_command(payload: &Value) -> Result<RendererVerb, RendererCommandError> {
+    let obj = payload
+        .as_object()
+        .ok_or(RendererCommandError::Unsupported)?;
+    FreefallCommandOp::parse_params(obj, "op", None)
+        .map(RendererVerb::FreefallCommand)
+        .map_err(|_| RendererCommandError::Unsupported)
 }
 
 #[cfg(test)]

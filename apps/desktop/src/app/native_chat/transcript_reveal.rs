@@ -65,6 +65,19 @@ pub(crate) struct TranscriptReveal {
 }
 
 impl NativeChatView {
+    /// The transcript is still being read, or is fading in.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn transcript_awaited(&self) -> bool {
+        self.transcript_arrives()
+            || self.list.item_count() == 0
+                && self.transcript_loading_stage(&self.snapshot).is_some()
+    }
+
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn transcript_arrives(&self) -> bool {
+        self.transcript_reveal.fade_started.is_some()
+    }
+
     /// The hold stage while the transcript is still being read. A chat whose host has not published
     /// its first snapshot yet is reading its transcript too.
     pub(super) fn transcript_loading_stage<'a>(&self, state: &'a Value) -> Option<&'a str> {

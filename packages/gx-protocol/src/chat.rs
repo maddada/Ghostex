@@ -226,7 +226,8 @@ pub struct ChatMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mention_paths: Option<Vec<String>>,
     /// On a row OMP wrote as a `custom_message`: its own type and, for the types the chat draws as
-    /// cards or rows, the details OMP recorded with it (server/src/session_chat_decode_pi.rs).
+    /// cards or rows, the details OMP recorded with it (server/src/session_chat_decode_pi.rs). Also
+    /// on the row of a model Claude changed by itself (gx-chat-core `transcript/model_change.rs`).
     /// Absent on every other row and from an older gxserver; the row's text is the same either way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_message: Option<CustomMessage>,
@@ -245,6 +246,11 @@ pub struct ChatMessage {
     /// takes the block out of the row, and draws "2 held notes went in with this message".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_notes: Option<Vec<String>>,
+    /// On a user row whose words are ones Ghostex sends too: the user wrote them, so they show.
+    /// Never on the wire: the chat core fills it as it takes gxserver's mark out of the row
+    /// (gx-chat-core `transcript/ghostex_words.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub user_wrote: bool,
     /// Token counts an agent recorded on a compaction record (Claude's `compact_boundary`,
     /// Copilot's `session.compaction_complete`, Pi/OMP's `compaction`). Absent on every other row,
     /// when the agent recorded no counts, and from an older gxserver; ignored by older clients.
@@ -253,13 +259,48 @@ pub struct ChatMessage {
 }
 
 /// Token counts recorded on an agent's compaction event, in raw tokens.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompactionInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens_before: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens_after: Option<u64>,
+    /// How the agent's transcript says it started, when it does: Claude's `manual` or `auto`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<String>,
+    /// Why it happened when the user did not ask for it (server/src/chat_compactions.rs): `idle`,
+    /// `coordinator`, `worker`, `beforeSending`, `quick`, `full`, `restart`, `limit`, `autopilot`,
+    /// or `unknown` when nothing recorded it. Also on the `/compact` row that asked for it. Absent
+    /// on the user's own and from an older gxserver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The settings key that turns this kind of compaction off, when one does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setting: Option<String>,
+    /// Never on the wire: the chat core fills it with where that setting stands
+    /// (gx-chat-core `transcript/compaction.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<CompactionSwitch>,
+    /// Never on the wire either: the chat's agent, on a row it compacted by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
+/// Where the setting behind an automatic compaction stands, for the row's menu and words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionSwitch {
+    pub on: bool,
+    /// The user changed it from this row, which says so and offers Undo.
+    #[serde(default)]
+    pub changed: bool,
+    /// The chat's running agent keeps the old choice until it is started again.
+    #[serde(default)]
+    pub later: bool,
+    /// Why the change did not take.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
 }
 
 /// An OMP custom message's type (`advisor`, `async-result`, `irc:incoming`, …) and its details.
@@ -738,6 +779,10 @@ pub struct ChatSnapshotFrame {
     pub available_agents: Tri<Value>,
     #[serde(default, skip_serializing_if = "Tri::is_absent")]
     pub switchable_agents: Tri<Value>,
+    /// [`ReadSessionChatResult::chat_agents`] on a snapshot a host made from a read; absent leaves
+    /// what the core knows.
+    #[serde(default, skip_serializing_if = "Tri::is_absent")]
+    pub chat_agents: Tri<Value>,
     /// Absent on a snapshot or replaced frame means cleared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<TurnLifecycle>,
@@ -859,6 +904,16 @@ pub struct ReadSessionChatResult {
     pub available_agents: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switchable_agents: Option<Value>,
+    /// The agents a chat with a conversation can go on with in the same chat, in the shape
+    /// `available_agents` has; empty when this chat keeps its agent, absent from an older gxserver.
+    /// Its own field because phones that predate it switch an `available_agents` chat as an empty
+    /// draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_agents: Option<Value>,
+    /// With `chat_agents`: only the agent can change, the chat can't go to another project or
+    /// computer (a coordinator and its threads, a GBot's chat, Ghostex AI). Reads alone carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_stays: Option<bool>,
     /// Whether the session runs on its own login and offers no account; reads alone carry it,
     /// and `None` (an older daemon, or a frame) leaves what the core already knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -936,6 +991,11 @@ pub struct ReadSessionChatResult {
     /// daemons and before the first pick.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact_before_sending_choice: Option<String>,
+    /// Which automatic compactions are on, by settings key (gx-chat-core
+    /// `transcript::compaction::SWITCHES`), so a compaction's row can turn its own off; absent on
+    /// older daemons, whose rows offer none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_compactions: Option<std::collections::BTreeMap<String, bool>>,
     /// True when this computer's gxserver supports Terminal -> Native switching with mid-reply queueing (`Q4772`).
     /// Absent on older daemons, which hides the offer quietly on remote computers.
     #[serde(default, skip_serializing_if = "Option::is_none")]

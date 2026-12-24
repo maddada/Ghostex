@@ -52,6 +52,20 @@ struct ChromeFlags {
     setting_sources: bool,
     /// `--strict-mcp-config`, used to skip unrelated global MCPs on Coordinator v2 sessions.
     strict_mcp_config: bool,
+    /// `--disable-slash-commands`, used to skip skills on Ghostex's own text jobs.
+    disable_slash_commands: bool,
+    /// Claude Code runs a plugin's hooks module, as `CLAUDE_HOOK_MODULES_VERSION` says.
+    hook_modules: bool,
+}
+
+/// CDXC:AgentProviders 2026-12-23 WHY: the first Claude Code Quick Compact's plugin was tried on. Its help lists no flag for hooks modules, and an older one would report the plugin's `hooks.json` as broken, so the version decides.
+const CLAUDE_HOOK_MODULES_VERSION: (u64, u64, u64) = (2, 1, 357);
+
+/// Which flags of a text job that needs no tools (agents/lean_text_job.rs) a `claude` accepts.
+pub(crate) struct LeanTextJobSupport {
+    pub(crate) strict_mcp_config: bool,
+    pub(crate) tools: bool,
+    pub(crate) disable_slash_commands: bool,
 }
 
 type HelpCacheKey = PathBuf;
@@ -319,6 +333,36 @@ pub(crate) fn claude_cli_supports_strict_mcp_config(prog_hint: Option<&str>) -> 
     claude_cli_chrome_flags(prog_hint).strict_mcp_config
 }
 
+/// Whether the installed `claude` runs a plugin's hooks module (claude_in_place_compaction.rs).
+pub(crate) fn claude_cli_takes_hook_modules(prog_hint: Option<&str>) -> bool {
+    claude_cli_chrome_flags(prog_hint).hook_modules
+}
+
+/// Whether `claude --version`'s answer (`2.1.357 (Claude Code)`) is new enough for hooks modules.
+fn takes_hook_modules(version: &str) -> bool {
+    let number = version.split_whitespace().next().unwrap_or_default();
+    let mut parts = number.split('.').map(|part| {
+        let digits = part.split(|ch: char| !ch.is_ascii_digit()).next();
+        digits.and_then(|digits| digits.parse::<u64>().ok())
+    });
+    let (Some(Some(major)), Some(Some(minor)), Some(Some(patch))) =
+        (parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    (major, minor, patch) >= CLAUDE_HOOK_MODULES_VERSION
+}
+
+/// What the `claude` a text job runs (`prog_hint`) accepts, from one reading of its help.
+pub(crate) fn claude_cli_lean_text_job_support(prog_hint: Option<&str>) -> LeanTextJobSupport {
+    let flags = claude_cli_chrome_flags(prog_hint);
+    LeanTextJobSupport {
+        strict_mcp_config: flags.strict_mcp_config,
+        tools: flags.tools,
+        disable_slash_commands: flags.disable_slash_commands,
+    }
+}
+
 /// The Chrome flags `claude --help` lists (cached per binary path, mtime, and size). None when
 /// Claude is not found or does not answer.
 fn claude_cli_chrome_flags(prog_hint: Option<&str>) -> ChromeFlags {
@@ -378,16 +422,15 @@ fn resolve_claude_executable_for_probe(prog_hint: Option<&str>) -> Option<PathBu
         .and_then(|home| crate::accounts::helpers::probe_executable(home, "claude"))
 }
 
-fn probe_help_chrome_flags(executable: &Path) -> ChromeFlags {
+/// What the installed `claude` prints for `arg`, or `None` when it fails or does not answer.
+fn claude_cli_answer(executable: &Path, arg: &str) -> Option<String> {
     let mut cmd = crate::platform::process::background_command(executable);
-    cmd.arg("--help")
+    cmd.arg(arg)
         .env_remove("CLAUDECODE")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let Ok(mut child) = cmd.spawn() else {
-        return ChromeFlags::default();
-    };
+    let mut child = cmd.spawn().ok()?;
     let stdout = child.stdout.take();
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
@@ -411,10 +454,15 @@ fn probe_help_chrome_flags(executable: &Path) -> ChromeFlags {
         }
     };
     let bytes = reader.join().unwrap_or_default();
-    if !ok {
+    ok.then(|| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn probe_help_chrome_flags(executable: &Path) -> ChromeFlags {
+    let Some(help) = claude_cli_answer(executable, "--help") else {
         return ChromeFlags::default();
-    }
-    let help = String::from_utf8_lossy(&bytes);
+    };
+    let hook_modules =
+        claude_cli_answer(executable, "--version").is_some_and(|text| takes_hook_modules(&text));
     let lists = |flag: &str| {
         help.split_whitespace().any(|token| {
             token.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-') == flag
@@ -427,6 +475,8 @@ fn probe_help_chrome_flags(executable: &Path) -> ChromeFlags {
         tools: lists("--tools"),
         setting_sources: lists("--setting-sources"),
         strict_mcp_config: lists("--strict-mcp-config"),
+        disable_slash_commands: lists("--disable-slash-commands"),
+        hook_modules,
     }
 }
 
@@ -446,7 +496,18 @@ mod tests {
         tools: false,
         setting_sources: false,
         strict_mcp_config: false,
+        disable_slash_commands: false,
+        hook_modules: false,
     };
+
+    #[test]
+    fn quick_compacts_plugin_needs_a_claude_that_runs_it() {
+        assert!(takes_hook_modules("2.1.357 (Claude Code)"));
+        assert!(takes_hook_modules("2.2.0 (Claude Code)"));
+        assert!(!takes_hook_modules("2.1.356 (Claude Code)"));
+        assert!(!takes_hook_modules("1.9.400"));
+        assert!(!takes_hook_modules("not a version"));
+    }
 
     #[test]
     fn the_setting_is_on_unless_turned_off() {

@@ -46,8 +46,11 @@ pub struct SessionState {
     /// A connectors reload waiting for the reply to end, as gxserver keeps it
     /// (`extras/composer_cards.rs` draws its card). Absent means unchanged.
     pub connectors_reload: ghostex_gx_protocol::ConnectorsReload,
-    /// True while this session runs through a Non-CLI (ACP) host. Absent means unchanged.
-    pub non_cli_mode: bool,
+    /// True while this session runs through a Non-CLI (ACP) host, false for a Terminal-based chat,
+    /// `None` until something said which (the sidebar's row, a frame or a read). Only what needs a
+    /// chat *known* to be Terminal-based reads the field; everything else asks [`Self::is_native`].
+    /// Absent on the wire means unchanged.
+    pub non_cli_mode: Option<bool>,
     /// True when this computer's gxserver turns quote pills into plain quotes for the agent
     /// (`composer/quote_pills.rs`); only then does the chat put pills in the chat box. False until
     /// a frame says so, which an older gxserver never does.
@@ -65,8 +68,11 @@ pub struct SessionState {
     pub native_switch_dismissed: Option<bool>,
     /// Whether this session's agent opens in Chat by default on this computer.
     pub preferred_chat_first: Option<bool>,
-    /// True when this session is a coordinator worker thread (`Q4772`).
-    pub is_coordinator_thread: bool,
+    /// True when this session is a coordinator worker thread (`Q4772`); `None` until a read says.
+    pub is_coordinator_thread: Option<bool>,
+    /// A read's (or a saved copy's) agent fields were applied, so a missing `available_agents`
+    /// says "not a draft" instead of "not known yet".
+    pub agent_fields_known: bool,
     /// The question forms and pages the user removed without answering, as gxserver keeps them
     /// (`crate::questions::later`). Absent means unchanged.
     pub removed_question_ids: crate::state::Stamped<Vec<String>>,
@@ -112,6 +118,11 @@ pub struct SessionState {
     pub session_agent_id: Option<String>,
     /// A draft session's agent choices, carried by reads alone; an omission promotes the draft.
     pub available_agents: Option<Value>,
+    /// The agents a started chat can go on with in the same chat (`menus/chat_switch.rs`), reads
+    /// alone.
+    pub chat_agents: Option<Value>,
+    /// The chat can't go to another project or computer (`extras/chat_move.rs`), reads alone.
+    pub chat_stays: bool,
     /// The same-family accounts a prompted session can resume under, reads alone.
     pub switchable_agents: Option<Value>,
     /// The session runs on its own login (its command sets the profile or runs a wrapper), so it
@@ -241,6 +252,13 @@ pub struct SessionState {
     pub deliveries_recorded_revision: u64,
 }
 
+impl SessionState {
+    /// Whether this chat is known to run as a Native chat.
+    pub fn is_native(&self) -> bool {
+        self.non_cli_mode == Some(true)
+    }
+}
+
 impl Default for SessionState {
     fn default() -> Self {
         Self {
@@ -257,7 +275,7 @@ impl Default for SessionState {
             unavailable_modes: Vec::new(),
             claude_chrome: Default::default(),
             connectors_reload: Default::default(),
-            non_cli_mode: false,
+            non_cli_mode: None,
             quote_pills: false,
             switch_to_native_queued: false,
             switch_to_native_wait: None,
@@ -265,7 +283,8 @@ impl Default for SessionState {
             native_default_for_agent: None,
             native_switch_dismissed: None,
             preferred_chat_first: None,
-            is_coordinator_thread: false,
+            is_coordinator_thread: None,
+            agent_fields_known: false,
             removed_question_ids: Default::default(),
             retired_page_ids: Vec::new(),
             starred_page_ids: Vec::new(),
@@ -282,6 +301,8 @@ impl Default for SessionState {
             agent_session_id: None,
             session_agent_id: None,
             available_agents: None,
+            chat_agents: None,
+            chat_stays: false,
             switchable_agents: None,
             uses_own_login: false,
             enabled_agent_icons: None,

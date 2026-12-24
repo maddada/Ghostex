@@ -30,6 +30,11 @@ use std::{
 
 type Target = Option<GpuiRemoteGxserverRequestTarget>;
 
+/// Held from the last look at whether a computer is still wanted until it is in, and while one is
+/// taken off that list or out of the mesh: "Don’t add" and a removal either come first, or say
+/// that they came too late.
+static ADDING: LazyLock<futures::lock::Mutex<()>> = LazyLock::new(Default::default);
+
 #[derive(Default)]
 pub(super) struct Panel {
     pub(super) busy: bool,
@@ -166,6 +171,27 @@ impl Shown {
     /// What gxserver knows about how a computer is doing.
     pub(super) fn about(&self, id: &str) -> &Value {
         &self.status["mesh"]["members"][id]
+    }
+}
+
+/// What a gxserver without Tailscale answers (server/src/connected_computers/pairs.rs), and what
+/// the ones up to 14.1.0 answer whatever the number of computers.
+const NO_TAILSCALE: [&str; 2] = [
+    "Connect your computers to Tailscale first.",
+    "Connect all three computers to Tailscale first.",
+];
+
+/// `error` for a mesh that would have `computers`: only this app knows how many that is.
+fn with_count(error: String, computers: usize) -> String {
+    if !NO_TAILSCALE.contains(&error.as_str()) {
+        error
+    } else if computers <= 2 {
+        ghostex_i18n::tr("Connect both computers to Tailscale first.").to_owned()
+    } else {
+        ghostex_i18n::tr_args(
+            "Connect all {count} computers to Tailscale first.",
+            &[("count", &computers.to_string())],
+        )
     }
 }
 
@@ -383,10 +409,16 @@ impl Change {
         on: bool,
         wish: Option<&Wanted>,
     ) -> Result<String, String> {
+        // The new one with those already in the mesh, or with this one in a new mesh.
+        let others = self.shown.mesh.iter().flat_map(|mesh| mesh.members());
+        let others = others.filter(|m| m.member.end.server_id != new.server);
+        let computers = others.count().max(1) + 1;
         let there = async |mut params: Value| {
             params["expected"] = json!(new.server);
             params["background"] = json!(self.background);
-            call(new.target.clone(), &new.name, params).await
+            call(new.target.clone(), &new.name, params)
+                .await
+                .map_err(|error| with_count(error, computers))
         };
         let (server, done) = (new.server.clone(), wish.cloned());
         let settled = async || {
@@ -428,25 +460,25 @@ impl Change {
         } else {
             known.iter().all(|m| m.access == Access::On)
         };
+        let adding = ADDING.lock().await;
         // Cancelled, or chosen anew, while the other computer was being asked.
-        let still_wanted = async || match wish {
-            Some(wish) => Ok(self.note(|_| {}).await?.wanted.contains(wish)),
-            None => Ok::<_, String>(true),
-        };
-        if !still_wanted().await? {
+        if let Some(wish) = wish
+            && !self.note(|_| {}).await?.wanted.contains(wish)
+        {
             return Ok(String::new());
         }
         let (mesh, me) = match self.shown.mesh {
             Some(_) => self.mine().await?,
-            None => self.start(on).await?,
+            None => self
+                .start(on)
+                .await
+                .map_err(|error| with_count(error, computers))?,
         };
-        if !still_wanted().await? {
-            return Ok(String::new());
-        }
         let records = mesh
             .add(&me, member, on, now_ms())
             .map_err(|error| error.to_string())?;
         let after = self.apply(&mesh, &records).await?;
+        drop(adding);
         there(json!({"action":"join","bundle":after.bundle(),"nonce":ready["nonce"]}))
             .await
             .map_err(|error| {
@@ -487,9 +519,20 @@ impl Change {
             Operation::Add(new, on) if new.target.is_none() => return self.want(new, *on).await,
             Operation::Add(new, on) => return self.add(new, *on, None).await,
             Operation::Forget(server) => {
-                let server = server.clone();
-                self.note(move |note| note.wanted.retain(|w| w.server != server))
+                let _adding = ADDING.lock().await;
+                let gone = server.clone();
+                self.note(move |note| note.wanted.retain(|w| w.server != gone))
                     .await?;
+                let now = look(&self.executor, self.background).await.map_err(
+                    |_| "Couldn’t check whether it was already added. Look for it in the list.",
+                )?;
+                let mut members = now.mesh.iter().flat_map(|mesh| mesh.members());
+                if let Some(m) = members.find(|m| m.member.end.server_id == *server) {
+                    return Ok(format!(
+                        "{} was already added. To take it out, choose Remove from mesh… in its ⋯ menu.",
+                        m.member.end.name
+                    ));
+                }
             }
             // The one whose computers were on the screen, whatever gxserver shows since.
             Operation::UseThisMesh(id) => {
@@ -503,6 +546,12 @@ impl Change {
                 .await?;
             }
             Operation::Remove(who) => {
+                let _adding = ADDING.lock().await;
+                // Let in anew meanwhile, it has another place, and this would take out the old one.
+                let now = look(&self.executor, self.background).await?;
+                if now.mesh.is_none_or(|mesh| mesh.member(who).is_none()) {
+                    return Err(CHANGED.into());
+                }
                 let (mesh, me) = self.mine().await?;
                 let server = mesh
                     .member(who)

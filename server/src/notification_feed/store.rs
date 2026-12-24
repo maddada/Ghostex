@@ -25,6 +25,11 @@ pub(crate) const NOTIFICATION_FEED_KIND_SEND_FAILED: &str = "sendFailed";
 /// CDXC:Coordinators 2026-11-10 WHY:
 /// The row is `sendFailed` so the desktop and phones already in use draw it red as "Not sent" and open the coordinator, but it is not a chat message that failed: a chat-send failure on the same coordinator must not delete it or mark it read, and it must not delete theirs. Only its owner replaces it (`insert_coordinator_reports_notice`) and marks it read (`mark_coordinator_reports_notice_read`); retention and the user reading or dismissing it treat it like any row.
 pub(crate) const COORDINATOR_REPORTS_NOTICE_MARK: &str = "coordinator-reports";
+/// The `attentionEventId` prefix (never sent raw to clients) marking a coordinator-owned
+/// `needsInput` row fired directly from a worker question filed into the coordinator's Inbox
+/// (CDXC:Notifications 2026-12-23, GitHub #2069, Q1126/Q1127). Clients receive only the additive
+/// boolean `coordinatorAsk: true`.
+pub(crate) const WORKER_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:";
 /// An agent's turn ended on an error Ghostex positively identified (failure.rs); clients draw it red.
 pub(crate) const NOTIFICATION_FEED_KIND_FAILED: &str = "failed";
 /// A banked usage reset of a saved account expires soon; clients draw it red.
@@ -83,7 +88,7 @@ pub(crate) struct NewNotificationFeedRow {
 /// hidden Ghostex notes (`<ghostex-system>`, `<ghostex-page-withdrawn>`) are stripped.
 pub(crate) fn bounded_notification_body(text: &str) -> String {
     let cleaned = ghostex_gx_chat_core::transcript::page_change::preview_line(
-        &ghostex_gx_chat_core::session::appended_notes::without_notes(text),
+        &ghostex_gx_chat_core::session::appended_notes::without_added_notes(text),
     );
     let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.chars().count() <= NOTIFICATION_FEED_BODY_MAX_CHARS {
@@ -109,12 +114,14 @@ pub(crate) fn insert_notification_feed_row(
     // A newer row of any other kind (finished, needs input, failed) therefore sits next to an unread
     // Not sent row: a session can hold two unread rows, Not sent and the newer one.
     db.execute(
-        "DELETE FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL AND (kind <> ?2 OR ?3 = ?2) AND COALESCE(attentionEventId, '') <> ?4 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%'",
+        "DELETE FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL AND (kind <> ?2 OR ?3 = ?2) AND COALESCE(attentionEventId, '') <> ?4 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%' AND NOT (?3 = ?5 AND COALESCE(attentionEventId, '') LIKE ?6)",
         params![
             row.session_id,
             NOTIFICATION_FEED_KIND_SEND_FAILED,
             row.kind,
-            COORDINATOR_REPORTS_NOTICE_MARK
+            COORDINATOR_REPORTS_NOTICE_MARK,
+            NOTIFICATION_FEED_KIND_FINISHED,
+            format!("{WORKER_ASK_NOTIFICATION_PREFIX}%")
         ],
     )
     .map_err(sql_error)?;
@@ -310,8 +317,9 @@ pub(crate) fn mark_session_notifications_read(
     let sql = if include_deferred {
         "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1), deferredAt = NULL WHERE sessionId = ?2 AND readAt IS NULL"
     } else {
-        // Attention ending on its own says nothing about a message that was not sent.
-        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND deferredAt IS NULL AND kind <> 'sendFailed'"
+        // Attention ending on its own says nothing about a message that was not sent, nor about a
+        // worker's question: that one is read once it is answered (`mark_worker_ask_notifications_read`).
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND deferredAt IS NULL AND kind <> 'sendFailed' AND COALESCE(attentionEventId, '') NOT LIKE 'worker-ask:%'"
     };
     db.execute(sql, params![now_iso(), session_id])
         .map_err(sql_error)
@@ -376,6 +384,38 @@ pub(crate) fn mark_coordinator_reports_notice_read(
     .map_err(sql_error)
 }
 
+/// Updates the body of a still-unread feed row in-place so coalesced worker asks in the same turn
+/// keep one row id (no second sound, banner, or push) while reflecting the updated count.
+pub(crate) fn update_unread_notification_feed_body(
+    db: &Connection,
+    id: &str,
+    body: &str,
+) -> DomainResult<bool> {
+    let updated = db
+        .execute(
+            "UPDATE notification_feed SET body = ?1 WHERE id = ?2 AND readAt IS NULL",
+            params![body, id],
+        )
+        .map_err(sql_error)?;
+    Ok(updated > 0)
+}
+
+/// Marks unread coordinator worker-ask rows read once no open asks remain on that coordinator.
+pub(crate) fn mark_worker_ask_notifications_read(
+    db: &Connection,
+    session_id: &str,
+) -> DomainResult<usize> {
+    db.execute(
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND COALESCE(attentionEventId, '') LIKE ?3",
+        params![
+            now_iso(),
+            session_id,
+            format!("{WORKER_ASK_NOTIFICATION_PREFIX}%")
+        ],
+    )
+    .map_err(sql_error)
+}
+
 /// Turns the session's unread turn-end row into a Needs input row with `body`, when its finished
 /// turn left questions waiting (`session_chat_open_questions.rs`). Returns how many rows changed.
 pub(crate) fn mark_unread_session_notification_needs_input(
@@ -392,6 +432,20 @@ pub(crate) fn mark_unread_session_notification_needs_input(
             NOTIFICATION_FEED_KIND_FINISHED
         ],
     )
+    .map_err(sql_error)
+}
+
+/// Returns the newest unread notification feed row id for `session_id`, if any.
+pub(crate) fn latest_unread_notification_id(
+    db: &Connection,
+    session_id: &str,
+) -> DomainResult<Option<String>> {
+    db.query_row(
+        "SELECT id FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL ORDER BY createdAt DESC LIMIT 1",
+        params![session_id],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
     .map_err(sql_error)
 }
 
@@ -602,12 +656,13 @@ pub(crate) fn attention_notification_id(
 }
 
 const ITEM_COLUMNS: &str =
-    "id, projectId, sessionId, kind, title, subtitle, body, agentName, createdAt, readAt, seenAt";
+    "id, projectId, sessionId, kind, title, subtitle, body, agentName, createdAt, readAt, seenAt, attentionEventId";
 
 fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let agent_name: Option<String> = row.get(7)?;
     let read_at: Option<String> = row.get(9)?;
     let seen_at: Option<String> = row.get(10)?;
+    let attention_event_id: Option<String> = row.get(11)?;
     let mut item = json!({
         "id": row.get::<_, String>(0)?,
         "projectId": row.get::<_, String>(1)?,
@@ -622,6 +677,12 @@ fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     });
     if let Some(agent_name) = agent_name.filter(|value| !value.trim().is_empty()) {
         item["agentName"] = Value::String(agent_name);
+    }
+    if attention_event_id
+        .as_deref()
+        .is_some_and(|id| id.starts_with(WORKER_ASK_NOTIFICATION_PREFIX))
+    {
+        item["coordinatorAsk"] = Value::Bool(true);
     }
     if item["sessionId"]
         .as_str()
@@ -685,6 +746,7 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
         .map_err(sql_error)?;
     overlay_live_session_agent_icons(db, &mut items)?;
     super::security_actions::overlay_removable_devices(db, &mut items);
+    super::screen_target::overlay_feed_items(&mut items);
     let mut newest_by_session = std::collections::HashMap::new();
     for item in &items {
         if let (Some(session), Some(id)) = (item["sessionId"].as_str(), item["id"].as_str()) {

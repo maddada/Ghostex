@@ -23,6 +23,7 @@ const ACCOUNT_SETTINGS: &[&str] = &[
     "agentCommand",
     "accountSuppressedUsageNotice",
     "accountSuppressedUsageNoticeAt",
+    super::space_pool::PICK_KEY,
 ];
 
 /// CDXC:AgentProviders 2026-09-11 WHY:
@@ -283,6 +284,13 @@ fn typed_resume_command(
     if is_acp {
         let project_id = session["projectId"].as_str().unwrap_or_default();
         let session_id = session["sessionId"].as_str().unwrap_or_default();
+        // Only Codex's host waits with its agent, and the switch needs one to check.
+        let command =
+            if crate::acp::acp_family_from_launch_command(&command).as_deref() == Some("codex") {
+                format!("{} {}", command.trim(), crate::acp::OPEN_NOW_FLAG)
+            } else {
+                command
+            };
         return prepare_non_cli_in_place_launch_command(
             &state.paths,
             &state.auth_token,
@@ -589,7 +597,7 @@ async fn finish(
             apply_account_settings(&mut runtime, &account_settings);
             super::switch_progress::set_phase(
                 &mut runtime,
-                if continue_turn && source != SwitchSource::Manual {
+                if continue_turn && !source.stays_quiet() {
                     "continuing"
                 } else {
                     "success"
@@ -792,6 +800,11 @@ fn fail(
     );
     if endpoint::update_session_changes(repo, row, &runtime, Map::new()).is_ok() {
         let _ = endpoint::publish(state, repo, row);
+        // A chat that was to carry on there gets its red dot and alert (carry_on.rs `check`).
+        state.accounts.recovery.wake(
+            row["projectId"].as_str().unwrap_or_default(),
+            row["sessionId"].as_str().unwrap_or_default(),
+        );
     }
 }
 

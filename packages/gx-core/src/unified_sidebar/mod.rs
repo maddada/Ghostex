@@ -32,6 +32,7 @@ pub use build::{
     UnifiedFilterOptions, UnifiedMachineInput, UnifiedRow, UnifiedSettings, UnifiedShelf,
     UnifiedSidebarView, UnifiedStatus, UnifiedTreeLine,
 };
+pub(crate) use build::{space_of_group, unified_row_status};
 pub use choices::{
     add_listed_worktrees, default_machine, filter_project_choices, move_project_choice_machine,
     new_thread_start_heading, new_thread_start_rows, project_picker_row_of, project_picker_rows,
@@ -53,6 +54,7 @@ pub use reveal::{
     unified_shelf_open, UnifiedFound, UnifiedRevealSpot,
 };
 pub use saved::{UnifiedSavedState, RECENT_REPOS_MAX, UNIFIED_SAVED_STATE_KEY};
+pub(crate) use spaces::{picked_space_scope, space_row_spaces};
 pub use spaces::{unified_machine_spaces, unified_space_scope, UnifiedSpaceScope};
 pub use status_groups::{
     group_unified_by_tags, session_status_group, tree_status_group, unified_grouping_settings,

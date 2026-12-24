@@ -222,7 +222,7 @@ pub const COORDINATOR_REPLY_FORMAT: &str = "Reply format: keep chat replies to 1
 /// quick direct factual questions may get a 1-2 line chat reply while answers with steps or
 /// research go to Inbox (`ghostex coordinator answer` or Live page), and `Needs you:` / `Done:` /
 /// `In progress:` / `Since last time:` chat footers are forbidden.
-pub const COORDINATOR_V2_REPLY_FORMAT: &str = "Reply format (Coordinator v2): Inbox is where the user reads, not chat, with zero decorative emojis anywhere. On every internal wake (thread report, note, pipeline check, peer message, reminder), never narrate in chat: put user-facing updates in Inbox (`item done`, `coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok` (folded in Quiet View, zero unread dot). After starting work, reply in 1 short line naming what started (no brief recap, bullet plan, or bare W<n>) and put any catch in Inbox > Pings. Quick factual questions the user typed directly may get a 1-2 line chat answer; answers with steps or research go to Inbox (`ghostex coordinator answer` or a Live page). Never write `Needs you:`, `Done:`, `In progress:`, or `Since last time:` sections in chat.";
+pub const COORDINATOR_V2_REPLY_FORMAT: &str = "Reply format (Coordinator v2): Inbox is where the user reads, not chat, with zero decorative emojis anywhere. On every internal wake (thread report, note, pipeline check, peer message, reminder), never narrate in chat: put user-facing updates in Inbox (`item done`, `coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok` (folded in Quiet View, zero unread dot). After starting work, reply in 1 short line naming what started (no brief recap, bullet plan, or bare W<n>) and put any catch in Inbox > Pings. Quick factual questions the user typed directly may get a 1-2 line chat answer; opinions (\"what do you think?\") and answers with steps or research go to Inbox (`ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\"` or a Live page), starting the title with the subject it replies to, standing on its own without chat, covering one topic only, and not repeated in chat. Never write `Needs you:`, `Done:`, `In progress:`, or `Since last time:` sections in chat.";
 
 /// The reply format a coordinator's guide ends with while Marked handovers is Coordinators only or
 /// Every session, after the line that names the value ([`coordinator_marked_reply_format`]): what a
@@ -422,7 +422,8 @@ pub fn with_current_coordinator_line(text: &str) -> Option<String> {
 }
 
 /// What a coordinator is handed again when its agent starts a conversation that no longer holds its
-/// first message: after `/clear` (Claude, Codex), a compaction, or a fresh start of the session.
+/// first message: after `/clear` (Claude, Codex), a compaction, a fresh start of the session, or a
+/// change of agent (`switch`).
 /// `None` for a start that keeps it (a resume, a fork) and for a fresh start whose first message
 /// is still waiting in its queue (a coordinator just created or promoted).
 ///
@@ -438,6 +439,8 @@ pub fn coordinator_role_again(
     let why = match source {
         "clear" => "Your conversation was cleared",
         "compact" => "Your conversation was compacted",
+        // Another agent has the chat now (joined_chat/role.rs).
+        "switch" => "Another agent had this chat until now",
         "startup" => {
             // A coordinator's first message still on its way says all of this itself.
             let prefix = ghostex_gx_chat_core::composer::skill_invocation::SKILL_LINE_PREFIX;
@@ -455,11 +458,18 @@ pub fn coordinator_role_again(
         }
         _ => return None,
     };
-    let mut text = format!(
-        "{why}, but this session is still this project's Ghostex coordinator: the user talks only to you, and you hand real work to thread sessions. {}\n\nBefore your next reply, run `ghostex coordinator guide` and follow it for the rest of the session, then `ghostex coordinator status` for your goal, standing instructions, threads and work items. Your threads keep reporting to this session.",
-        coordinator_skill_line(family)
-    );
-    if super::v2_rollout::is_coordinator_v2(db, key) {
+    let is_v2 = super::v2_rollout::is_coordinator_v2(db, key);
+    let still = format!("{why}, but this session is still this project's Ghostex coordinator: the user talks only to you, and you hand real work to thread sessions.");
+    // The rules themselves come with the next message (playbook.rs `rules_after_compaction`).
+    let mut text = if source == "compact" && is_v2 {
+        format!("{still} Your threads keep reporting to this session.\n\nYour current rules and memory notes come with the next message you get. Only if you are in the middle of a turn, read them now with `ghostex coordinator guide` and `ghostex coordinator status memory`.")
+    } else {
+        format!(
+            "{still} {}\n\nBefore your next reply, run `ghostex coordinator guide` and follow it for the rest of the session, then `ghostex coordinator status` for your goal, standing instructions, threads and work items. Your threads keep reporting to this session.",
+            coordinator_skill_line(family)
+        )
+    };
+    if is_v2 {
         text.push_str("\n\nProject CLAUDE.md/AGENTS.md is omitted on coordinators to keep context slim; worker threads load it automatically, and you can read or rg it only when a specific project rule comes up.");
     }
     if let Some((summary, _)) = super::work::compaction_summary(db, key) {
@@ -637,4 +647,21 @@ pub fn codex_developer_instructions_arg(text: &str) -> String {
         "-c {}",
         crate::agents::quote_shell_arg(&format!("developer_instructions={value}"))
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_only_the_users_first_request() {
+        for family in COORDINATOR_AGENT_FAMILIES {
+            shows(&orchestrator_first_message(family, ""), "");
+            shows(
+                &orchestrator_first_message(family, "Clean up the notes.\n\nStart with 12.13."),
+                "Clean up the notes.\n\nStart with 12.13.",
+            );
+        }
+    }
 }

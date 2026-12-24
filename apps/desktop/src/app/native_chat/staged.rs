@@ -634,6 +634,7 @@ impl StagedLaunchState {
                 | "modelMenuTrait"
                 | "selectOption"
                 | "switchDraftAgent"
+                | "setDraftCoordinator"
                 | "openAgentSettings"
         ) {
             return (None, None);

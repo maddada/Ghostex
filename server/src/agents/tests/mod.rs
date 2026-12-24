@@ -10,6 +10,7 @@ mod metadata_title_reconcile;
 mod model_follow;
 mod neon_hub;
 mod settings_and_launch_plans;
+mod subworker_backfill;
 mod title_capture;
 
 use fixtures::*;

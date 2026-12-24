@@ -559,6 +559,16 @@ pub fn drop_coming_page(
     Ok(changed > 0)
 }
 
+/// A change asked for on a Live page never reached its agent: the page is not being updated.
+pub fn drop_page_update(db: &Connection, coordinator: &SessionKey, title: &str) {
+    let title = normalized(&clip(title, TITLE_MAX_CHARS));
+    for page in open_pages_of(db, coordinator) {
+        if page.source == "updating" && normalized(&page.title) == title {
+            let _ = drop_coming_page(db, coordinator, page.id);
+        }
+    }
+}
+
 /// Lexically cleans `.` and `..` components from `path` without touching the filesystem.
 pub(crate) fn clean_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();

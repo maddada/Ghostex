@@ -4,7 +4,7 @@
 //! CDXC:Sidebar 2026-10-01 DECISION:
 //! User: "When I drag a session between sessions into Pinned, it's not added to Pinned at the position I dropped it, and we don't show the drop line for it", and "make sure drop lines work perfectly in the sidebar". A session dropped on a row of another section of its group (`moveSessionToSection`) still takes that section's flags (CDXC:Sidebar 2026-09-24 in native_sidebar/section_move.rs), and a drop into Pinned now also lands at the drop position: before or after the hovered pinned row, or at the end of Pinned when dropped on the heading. The pin carries the `sidebarOrder` the order write gives the row, so gxserver's pin-at-the-bottom rule (CDXC:Sessions 2026-09-29) cannot overtake the order write whichever call lands first. The drop line is drawn from [`SessionDrop::landing`], which lays the group out again with the drop's writes applied, so it shows where the row really lands; a drop that moves nothing draws no line.
 //!
-//! SEE-ALSO: packages/gx-core/src/sidebar_drag/session_handoff.rs (a drop on another project),
+//! SEE-ALSO: packages/gx-core/src/sidebar_drag/session_place.rs (a drop on another project),
 //! packages/gx-core/src/sidebar_view/drop_landing.rs,
 //! apps/desktop/src/app/native_sidebar/drag.rs, apps/desktop/src/app/native_sidebar/section_move.rs.
 
@@ -17,11 +17,11 @@ use crate::sidebar_view::{
 };
 
 use super::inventory::{group_by_id, group_of_session};
-use super::session_handoff::{check_session_handoff, SessionHandoffCheck, SessionHandoffDrop};
 use super::session_move::plan_session_move;
+use super::session_place::{check_session_place, SessionPlace, SessionPlaceCheck};
 
 /// What a session drop does, and where the row ends up.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SessionDrop {
     /// The messages to post, in order: flags first (`setSessionParked`, `setSessionPinned`), then
     /// the order (`syncSessionOrder`, `moveSessionToGroup`).
@@ -31,9 +31,9 @@ pub struct SessionDrop {
     /// The command as planned: a drop on a row of a coordinator's tree aims at the coordinator
     /// (`SidebarViewModel::tree_drop_target`), so this is what the host must perform.
     pub command: Value,
-    /// The drop hands the session over to a new one in another project instead of moving a row:
-    /// no messages and no landing, and the host asks first.
-    pub handoff: Option<SessionHandoffDrop>,
+    /// The drop gives the chat another place in the list instead of moving a row where it stands:
+    /// no messages and no landing.
+    pub place: Option<SessionPlace>,
 }
 
 /// Whether this payload is one [`plan_session_drop`] answers.
@@ -54,7 +54,7 @@ pub fn plan_session_drop(
 ) -> Option<SessionDrop> {
     let session_id = command.get("sessionId")?.as_str()?;
     // A pinned row next to another pinned row of the same drawn list, whatever project or machine
-    // each is from (pinned_order.rs); ahead of the handoff check, which refuses a folded worktree
+    // each is from (pinned_order.rs); ahead of the check for another project, which refuses a folded worktree
     // row inside its parent.
     if let Some(drop) = plan_drawn_pinned_move(inputs, model, command) {
         return drop;
@@ -62,28 +62,43 @@ pub fn plan_session_drop(
     if let Some(drop) = plan_drawn_manual_move(inputs, model, command) {
         return drop;
     }
+    // A lane of Ghostex Flow is no project: its rows only change places as they are drawn, or take
+    // a section's flags. Where else they go is for the lanes' own drops (native_sidebar/flow/).
+    let in_lane = command
+        .get("groupId")
+        .and_then(Value::as_str)
+        .and_then(|group_id| model.drawn_group(group_id))
+        .and_then(|group| group.core.lane.as_ref())
+        .is_some_and(|lane| !lane.plan.among_projects);
+    if in_lane && command.get("type").and_then(Value::as_str) != Some("moveSessionToSection") {
+        return None;
+    }
     // Ahead of every move rule below, which would refuse a row leaving its project.
-    match check_session_handoff(core, inputs, command) {
-        SessionHandoffCheck::Handoff(handoff) => {
+    let place = match in_lane {
+        true => SessionPlaceCheck::Stays,
+        false => check_session_place(core, inputs, model, command),
+    };
+    match place {
+        SessionPlaceCheck::Move(place) => {
             return Some(SessionDrop {
                 messages: Vec::new(),
                 landing: None,
                 command: command.clone(),
-                handoff: Some(handoff),
+                place: Some(place),
             });
         }
-        SessionHandoffCheck::Refused(_) => return None,
-        SessionHandoffCheck::NotAcross => {}
+        SessionPlaceCheck::Refused(_) => return None,
+        SessionPlaceCheck::Stays => {}
     }
     let mut command = command.clone();
     // A section heading of another project aims at that project and at nothing else; one of
     // another group of the row's own project takes the row into that group.
-    if command.get("handoffOnly").and_then(Value::as_bool) == Some(true) {
+    if command.get("overHeading").and_then(Value::as_bool) == Some(true) {
         if !heading_takes_row_into_group(core, inputs, &command, session_id) {
             return None;
         }
         if let Some(object) = command.as_object_mut() {
-            object.remove("handoffOnly");
+            object.remove("overHeading");
             object.remove("headingSection");
         }
     }
@@ -117,7 +132,7 @@ pub fn plan_session_drop(
         messages,
         landing,
         command,
-        handoff: None,
+        place: None,
     })
 }
 
@@ -174,11 +189,7 @@ fn plan_drawn_pinned_move(
             position,
         } => (coordinator, position.to_string()),
     };
-    let group = model
-        .view()
-        .groups
-        .iter()
-        .find(|group| group.core.group_id == group_id)?;
+    let group = model.drawn_group(group_id)?;
     let pinned_section = group
         .core
         .sections
@@ -247,7 +258,7 @@ fn plan_drawn_pinned_move(
             unchanged: false,
         }),
         command: planned,
-        handoff: None,
+        place: None,
     }))
 }
 
@@ -289,13 +300,20 @@ fn plan_drawn_manual_move(
             position,
         } => (coordinator, position.to_string()),
     };
-    let group = model
-        .view()
-        .groups
-        .iter()
-        .find(|group| group.core.group_id == group_id)?;
+    let group = model.drawn_group(group_id)?;
+    // The last three are a lane's, for the rows a project has under Sessions.
+    let in_order = |section: SectionId| {
+        matches!(
+            section,
+            SectionId::Working
+                | SectionId::Sessions
+                | SectionId::Threads
+                | SectionId::Recent
+                | SectionId::More
+        )
+    };
     let section = group.core.sections.iter().find(|section| {
-        matches!(section.id, SectionId::Working | SectionId::Sessions)
+        in_order(section.id)
             && section.session_ids.iter().any(|id| id == session_id)
             && section.session_ids.iter().any(|id| *id == target)
     })?;
@@ -305,7 +323,7 @@ fn plan_drawn_manual_move(
         .core
         .sections
         .iter()
-        .filter(|section| matches!(section.id, SectionId::Working | SectionId::Sessions))
+        .filter(|section| in_order(section.id))
         .flat_map(|section| section.session_ids.iter())
         .filter_map(|id| {
             let row = &group
@@ -327,7 +345,8 @@ fn plan_drawn_manual_move(
     match projects.next() {
         Some(Some(first)) => {
             let mut rest = projects.collect::<Option<Vec<_>>>()?.into_iter();
-            if first.machine.is_local() && rest.all(|project| project == first) {
+            let one_project = first.machine.is_local() && rest.all(|project| project == first);
+            if one_project && group.core.lane.is_none() {
                 return None;
             }
         }
@@ -375,7 +394,7 @@ fn plan_drawn_manual_move(
             unchanged: false,
         }),
         command: planned,
-        handoff: None,
+        place: None,
     }))
 }
 
@@ -518,10 +537,10 @@ pub fn plan_section_move(
 
 /// Whether the list draws `session_id` as a coordinator's thread (`SessionRow::stays_under_coordinator`).
 fn stays_under_coordinator(model: &SidebarViewModel, session_id: &str) -> bool {
-    model
-        .view()
-        .groups
-        .iter()
+    let lanes = model.lanes_view().into_iter();
+    lanes
+        .chain([model.view()])
+        .flat_map(|view| &view.groups)
         .flat_map(|group| group.core.sessions.iter())
         .any(|session| {
             session.row.sidebar_session_id == session_id && session.row.stays_under_coordinator()
@@ -540,11 +559,7 @@ fn drawn_pinned_rows(
     group_id: &str,
     session_id: &str,
 ) -> Option<Vec<(String, Option<i64>)>> {
-    let group = model
-        .view()
-        .groups
-        .iter()
-        .find(|group| group.core.group_id == group_id)?;
+    let group = model.drawn_group(group_id)?;
     Some(
         group
             .core

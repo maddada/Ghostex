@@ -28,6 +28,7 @@ use crate::cloud_runner::{
 };
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::paths::GxserverPaths;
+use crate::platform::kept_file::read_json_to_change;
 use crate::server::AppState;
 use crate::storage::open_gxserver_database;
 use crate::workspaces::{project_workspace_id, read_sidebar_workspaces};
@@ -203,7 +204,8 @@ fn plan_cloud_ticket(
 /// Whether `origin` has the branch (exact name), asked without a credentials prompt.
 fn branch_on_remote(project_path: &str, branch: &str) -> bool {
     let reference = format!("refs/heads/{branch}");
-    crate::platform::process::background_command("git")
+    let mut command = crate::platform::process::background_command("git");
+    command
         .args([
             "-C",
             project_path,
@@ -213,8 +215,9 @@ fn branch_on_remote(project_path: &str, branch: &str) -> bool {
             "origin",
         ])
         .arg(&reference)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
+        .env("GIT_TERMINAL_PROMPT", "0");
+    // A host that takes the connection and never answers would otherwise hold this request for good.
+    crate::managed_tools::run::output_within(command, std::time::Duration::from_secs(20))
         .is_ok_and(|output| output.status.success())
 }
 
@@ -347,6 +350,7 @@ pub(crate) fn start_cloud_work(
             &db,
             &project,
             text(params, "accountId").as_deref(),
+            &Map::new(),
         )?
     };
     let runner = match account.get("accountId").and_then(Value::as_str) {
@@ -417,9 +421,11 @@ pub(crate) fn start_cloud_work(
     });
     // The session is live from here on: a record that fails to save is reported, not undone.
     if let Err(error) = store_cloud_session(&state.paths, record) {
-        warnings.push(format!(
-            "The session started, but Ghostex could not remember it on this computer: {error}"
-        ));
+        eprintln!("Could not save the started cloud chat: {error}");
+        warnings.push(
+            "The chat started, but Ghostex couldn't save it on this computer. Keep its link so you can open it again."
+                .to_string(),
+        );
     }
     let mut team_recorded = false;
     if plan.team {
@@ -461,15 +467,30 @@ fn read_records(paths: &GxserverPaths) -> Vec<Value> {
     fs::read_to_string(records_path(paths))
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| value.get("sessions").and_then(Value::as_array).cloned())
+        .map(record_list)
         .unwrap_or_default()
+}
+
+fn record_list(value: Value) -> Vec<Value> {
+    value
+        .get("sessions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// `read_records` for a change that writes the file back.
+fn read_records_to_change(paths: &GxserverPaths) -> std::io::Result<Vec<Value>> {
+    read_json_to_change(&records_path(paths))
+        .map(record_list)
+        .map_err(std::io::Error::other)
 }
 
 fn store_cloud_session(paths: &GxserverPaths, record: Value) -> std::io::Result<()> {
     let _guard = RECORDS_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut sessions = read_records(paths);
+    let mut sessions = read_records_to_change(paths)?;
     sessions.insert(0, record);
     sessions.truncate(MAX_RECORDS);
     fs::create_dir_all(&paths.app_data_dir)?;
@@ -505,7 +526,7 @@ pub(crate) fn link_cloud_record_to_session(
     let _guard = RECORDS_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut sessions = read_records(paths);
+    let mut sessions = read_records_to_change(paths)?;
     let mut changed = false;
     for record in &mut sessions {
         if record.get("sessionUrl").and_then(Value::as_str) == Some(session_url) {

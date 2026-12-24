@@ -206,6 +206,9 @@ impl EventLoop {
             }
             s.last_event_at_ms = now_ms();
         }
+        if matches!(method, "item/started" | "item/completed") {
+            crate::acp::screen_input::watch(&json!({ "method": method, "params": params }));
+        }
         let changed = match method {
             "session/started" => {
                 if let Some(session) = params.get("session") {

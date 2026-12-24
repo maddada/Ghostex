@@ -506,6 +506,26 @@ pub(crate) struct OlderThreadsRow {
     /// How many of the `count` older threads are finished: when all are, the row reads "N finished
     /// threads" (gx-core `RowNesting::finished_threads`).
     pub(crate) finished: u64,
+    /// The row says subworkers (gx-core `RowNesting::older_are_subworkers`).
+    pub(crate) subworkers: bool,
+}
+
+impl OlderThreadsRow {
+    /// Those of the coordinator a lane's header stands for (gx-core `sidebar_view/lanes.rs`), whose
+    /// threads are drawn a level up.
+    pub(super) fn of_lane_lead(lead: &ghostex_gx_core::SessionView) -> Option<Self> {
+        let nesting = &lead.nesting;
+        (nesting.older_threads > 0 && !nesting.collapsed).then(|| Self {
+            coordinator: lead.row.sidebar_session_id.clone(),
+            unified_key: None,
+            depth: -1.0,
+            count: u64::from(nesting.older_threads),
+            shown: nesting.older_threads_shown,
+            passing_lines: 0,
+            finished: u64::from(nesting.finished_threads),
+            subworkers: nesting.older_are_subworkers,
+        })
+    }
 }
 
 fn older_threads_row(session: &NativeSidebarSession) -> Option<OlderThreadsRow> {
@@ -523,6 +543,7 @@ fn older_threads_row(session: &NativeSidebarSession) -> Option<OlderThreadsRow> 
         shown: threads.get("olderShown").and_then(Value::as_bool) == Some(true),
         passing_lines: number("passingLinesBelow"),
         finished: number("finished"),
+        subworkers: threads.get("olderAreSubworkers").and_then(Value::as_bool) == Some(true),
     })
 }
 
@@ -594,13 +615,17 @@ impl GhostexGpuiApp {
         let scale = appearance.scale;
         // CDXC:WorkMode 2026-11-20 SEE-ALSO: gx-core `is_finished_thread` (the user's decision, Q4286): the row names finished threads when they are all it holds.
         let finished = row.finished == row.count;
-        let label = match (row.shown, row.count, finished) {
-            (true, _, true) => "Hide finished threads".to_string(),
-            (true, _, false) => "Hide older threads".to_string(),
-            (false, 1, true) => "1 finished thread".to_string(),
-            (false, count, true) => format!("{count} finished threads"),
-            (false, 1, false) => "1 older thread".to_string(),
-            (false, count, false) => format!("{count} older threads"),
+        // Plain texts, so each has its translation; a subworker waits here only once finished.
+        let label = match (row.subworkers, row.shown, row.count, finished) {
+            (true, true, _, _) => "Hide finished subworkers".to_string(),
+            (true, false, 1, _) => "1 finished subworker".to_string(),
+            (true, false, count, _) => format!("{count} finished subworkers"),
+            (false, true, _, true) => "Hide finished threads".to_string(),
+            (false, true, _, false) => "Hide older threads".to_string(),
+            (false, false, 1, true) => "1 finished thread".to_string(),
+            (false, false, count, true) => format!("{count} finished threads"),
+            (false, false, 1, false) => "1 older thread".to_string(),
+            (false, false, count, false) => format!("{count} older threads"),
         };
         let coordinator = row.coordinator.clone();
         let unified_key = row.unified_key.clone();

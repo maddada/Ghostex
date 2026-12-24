@@ -9,6 +9,28 @@
 
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#include <sys/sysctl.h>
+
+// CDXC:RemoteScreen 2026-12-22 WHY: the guide names the Privacy & Security rows as this Mac's
+// System Settings does: macOS 15 renamed Screen Recording, macOS 27 renamed Accessibility to
+// Device Control and Data Access. The version is read the way gxserver reads it
+// (`kern.osproductversion`, server/src/remote_screen/gate.rs), so both name the same rows.
+// SEE-ALSO: packages/gx-protocol/src/remote_screen.rs (`macos_privacy_names`).
+static long GhostexMacosMajor(void) {
+  char version[32] = {0};
+  size_t size = sizeof(version) - 1;
+  if (sysctlbyname("kern.osproductversion", version, &size, NULL, 0) != 0) return 0;
+  return strtol(version, NULL, 10);
+}
+
+static NSString *GhostexScreenRecordingRow(void) {
+  long major = GhostexMacosMajor();
+  return major == 0 || major >= 15 ? @"Screen & System Audio Recording" : @"Screen Recording";
+}
+
+static NSString *GhostexInputRow(void) {
+  return GhostexMacosMajor() >= 27 ? @"Device Control and Data Access" : @"Accessibility";
+}
 
 /// The largest on-screen window of System Settings in GPUI's global space (points from the
 /// top-left corner of the primary display, y down). False while it is not running, hidden,
@@ -211,7 +233,20 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
 @property(nonatomic) BOOL recording;
 @property(nonatomic) BOOL reduceMotion;
 @property(nonatomic) BOOL demonstrated;
+// GhostexScreen carries Apple's Persistent Content Capture entitlement (the helper reads its own
+// signature, server/src/remote_screen/permissions.rs). Only then does macOS list it under Privacy &
+// Security > Remote Desktop, which stops the monthly screen-recording question. Whether that row
+// is on cannot be read without a prompt, so the "All set" card asks to check it once.
+@property(nonatomic) BOOL remoteDesktop;
 @property(nonatomic) NSRect target;
+// Settings > macOS Permissions' card (GhostexAllowCardShow): Rust writes its words, for whichever
+// app the step is about. `cardStep` of `cardSteps` when Allow all walks through several.
+@property(nonatomic, copy) NSString *cardTitle;
+@property(nonatomic, copy) NSString *cardBody;
+@property(nonatomic) BOOL cardDrag;
+@property(nonatomic) NSInteger cardStep;
+@property(nonatomic) NSInteger cardSteps;
+@property(nonatomic) NSInteger cardAnswer;
 @end
 
 @implementation GhostexSetupGuide
@@ -285,14 +320,119 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
   });
 }
 
+- (void)answerCard:(NSButton *)button {
+  self.cardAnswer = button.tag;
+}
+
+- (NSTextField *)cardLabel:(NSString *)text size:(CGFloat)size bold:(BOOL)bold {
+  NSTextField *label = [NSTextField wrappingLabelWithString:text];
+  label.alignment = NSTextAlignmentCenter;
+  label.selectable = NO;
+  label.font = [NSFont systemFontOfSize:size weight:bold ? NSFontWeightSemibold : NSFontWeightRegular];
+  label.textColor = bold ? NSColor.labelColor : NSColor.secondaryLabelColor;
+  return label;
+}
+
+- (void)presentCardBeside:(NSRect)target visibleFrame:(NSRect)screen {
+  const CGFloat width = 248, inner = width - 32;
+  BOOL rightToLeft = NSApp.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft;
+  CGFloat left = NSMinX(target) - NSMinX(screen);
+  CGFloat right = NSMaxX(screen) - NSMaxX(target);
+  // With no room on either side it covers the sidebar, never the list.
+  BOOL onLeft = MAX(left, right) < width + 24 ? !rightToLeft : left >= right;
+
+  NSTextField *title = [self cardLabel:self.cardTitle size:16 bold:YES];
+  NSTextField *body = [self cardLabel:self.cardBody size:13 bold:NO];
+  NSRect unbounded = NSMakeRect(0, 0, inner, CGFLOAT_MAX);
+  CGFloat titleHeight = ceil([title.cell cellSizeForBounds:unbounded].height);
+  CGFloat bodyHeight = ceil([body.cell cellSizeForBounds:unbounded].height);
+  BOOL several = self.cardSteps > 1;
+  BOOL skip = several && self.cardStep < self.cardSteps && !self.ready;
+  CGFloat stepsHeight = several ? 26 : 0;
+  CGFloat height = 16 + stepsHeight + 64 + 10 + titleHeight + 4 + bodyHeight + 14 + (skip ? 36 : 0) + 32 + 12;
+
+  CGFloat x = onLeft ? NSMinX(target) - width - 12 : NSMaxX(target) + 12;
+  CGFloat y = NSMidY(target) - height / 2;
+  NSRect frame = NSMakeRect(round(MAX(NSMinX(screen), MIN(x, NSMaxX(screen) - width))),
+                            round(MAX(NSMinY(screen), MIN(y, NSMaxY(screen) - height))), width, height);
+  if (self.panel.visible && NSEqualRects(self.panel.frame, frame) && NSEqualRects(self.target, target)) return;
+  [self.hint orderOut:nil];
+  self.target = target;
+  if (!self.panel) self.panel = [[GhostexSetupPanel alloc] init];
+  [self.panel setFrame:frame display:NO];
+  NSView *card = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+  self.panel.contentView = card;
+  card.wantsLayer = YES;
+  card.layer.cornerRadius = 18;
+  card.layer.backgroundColor = [NSColor.windowBackgroundColor colorWithAlphaComponent:1].CGColor;
+  self.panel.hasShadow = YES;
+
+  CGFloat top = height - 16;
+  if (several) {
+    NSString *words = [NSString stringWithFormat:@"%ld of %ld", (long)self.cardStep, (long)self.cardSteps];
+    NSTextField *count = [self cardLabel:words size:11 bold:NO];
+    count.frame = NSMakeRect(16, top - 15, inner, 15);
+    [card addSubview:count];
+    top -= stepsHeight;
+  }
+
+  GhostexSetupIcon *icon = [[GhostexSetupIcon alloc] initWithFrame:NSMakeRect(width / 2 - 32, top - 64, 64, 64)];
+  icon.imageScaling = NSImageScaleProportionallyUpOrDown;
+  if (self.ready) {
+    icon.image = [NSImage imageWithSystemSymbolName:@"checkmark.circle.fill" accessibilityDescription:@"Done"];
+    icon.contentTintColor = NSColor.systemGreenColor;
+    [icon setAccessibilityLabel:@"Done"];
+  } else {
+    icon.image = [NSWorkspace.sharedWorkspace iconForFile:self.screenBundle.path];
+    if (self.cardDrag) {
+      icon.bundle = self.screenBundle;
+      icon.toolTip = self.cardTitle;
+      NSTextField *arrow = [self cardLabel:onLeft ? @"→" : @"←" size:28 bold:YES];
+      arrow.frame = NSMakeRect(onLeft ? width / 2 + 36 : width / 2 - 84, top - 50, 48, 38);
+      [card addSubview:arrow];
+    }
+    [icon setAccessibilityLabel:self.cardTitle];
+  }
+  self.icon = icon;
+  [card addSubview:icon];
+  top -= 64 + 10 + titleHeight;
+  title.frame = NSMakeRect(16, top, inner, titleHeight);
+  [card addSubview:title];
+  top -= 4 + bodyHeight;
+  body.frame = NSMakeRect(16, top, inner, bodyHeight);
+  [card addSubview:body];
+
+  if (skip) {
+    NSButton *pass = [NSButton buttonWithTitle:@"Skip" target:self action:@selector(answerCard:)];
+    pass.tag = 1;
+    pass.frame = NSMakeRect(width / 2 - 80, 48, 160, 32);
+    [card addSubview:pass];
+  }
+  NSButton *back = [NSButton buttonWithTitle:@"Back to Ghostex" target:self action:@selector(answerCard:)];
+  back.tag = 2;
+  back.frame = NSMakeRect(width / 2 - 80, 12, 160, 32);
+  [card addSubview:back];
+  [self.panel orderFrontRegardless];
+  if (self.ready || !self.cardDrag) return;
+  CGFloat listX = NSMinX(target) + target.size.width * (rightToLeft ? 0.34 : 0.66);
+  [self demonstrateTo:NSMakePoint(MAX(NSMinX(screen) + 26, MIN(listX, NSMaxX(screen) - 26)),
+                                  MAX(NSMinY(screen) + 26, MIN(NSMidY(target), NSMaxY(screen) - 26)))];
+}
+
 - (void)presentBeside:(NSRect)target visibleFrame:(NSRect)screen {
+  if (self.cardTitle) {
+    [self presentCardBeside:target visibleFrame:screen];
+    return;
+  }
   CGFloat left = NSMinX(target) - NSMinX(screen);
   CGFloat right = NSMaxX(screen) - NSMaxX(target);
   BOOL onLeft = left >= right;
   BOOL remote = self.screenBundle != nil;
   BOOL compact = !remote && MAX(left, right) < 242;
   CGFloat width = compact ? 92 : 224;
-  CGFloat height = remote ? (self.ready ? 218 : (self.stale ? 284 : 258)) : (compact ? 144 : 242);
+  BOOL remoteDesktopRow = remote && self.ready && self.remoteDesktop;
+  CGFloat height = remote ? (self.ready ? (remoteDesktopRow ? 300 : 218) : (self.stale ? 284 : 258))
+                          : (compact ? 144 : 242);
   if (remote && MAX(left, right) < 242) onLeft = NSApp.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionLeftToRight;
   // In full screen the only clear strip is the leading edge of the sidebar.
   if (compact && MAX(left, right) < 104) onLeft = self.owner.contentView.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionLeftToRight;
@@ -321,8 +461,10 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
   [card addSubview:icon];
   NSString *arrow = onLeft ? @"→" : @"←";
   if (remote) {
-    NSString *title = self.ready ? @"All set" : (self.recording ? @"Screen Recording" : @"Accessibility");
-    NSString *body = self.ready ? @"GhostexScreen can now share and control this Mac." :
+    NSString *title = self.ready ? @"All set" : (self.recording ? GhostexScreenRecordingRow() : GhostexInputRow());
+    NSString *body = self.ready ? (remoteDesktopRow
+                                       ? @"GhostexScreen can now share and control this Mac. One more row: turn on GhostexScreen under Privacy & Security > Remote Desktop, so macOS stops asking every month to allow screen recording."
+                                       : @"GhostexScreen can now share and control this Mac.") :
         (self.stale ? @"This Mac may still list an older GhostexScreen, even with its switch on. Select the old entry, click −, then drag this icon into the list and turn it on."
                     : @"Drag GhostexScreen into the list and turn it on. Already on? Select the old entry, click −, then drag this icon back in.");
     if (self.ready) {
@@ -340,7 +482,7 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
     [self addText:[NSString stringWithFormat:@"Drag %@", arrow] rect:NSMakeRect(0, 40, width, 24) size:14 bold:YES];
   } else {
     [self addText:arrow rect:NSMakeRect(onLeft ? 148 : 28, height - 64, 48, 38) size:28 bold:YES];
-    [self addText:self.recording ? @"Screen Recording" : @"Full Disk Access"
+    [self addText:self.recording ? GhostexScreenRecordingRow() : @"Full Disk Access"
               rect:NSMakeRect(6, 132, width - 12, 22) size:16 bold:YES];
     [self addText:self.recording ? @"Switch Ghostex on. If missing, drag this icon into the list. Quit and reopen if asked."
                                  : @"Drag this icon into the list and switch Ghostex on. Choose Later if offered, then set up Screen Recording."
@@ -420,18 +562,81 @@ void GhostexScreenGuideClose(void) {
   screenGuide = nil;
 }
 
-void GhostexScreenGuideShow(const char *bundle, bool recording, bool stale, bool ready) {
+void GhostexScreenGuideShow(const char *bundle, bool recording, bool stale, bool ready, bool remote_desktop) {
   if (!GhostexScreenGuideOpen()) {
     screenGuide = [GhostexSetupGuide new];
     followSettings(screenGuide);
   }
+  screenGuide.cardTitle = nil;
   screenGuide.target = NSZeroRect;
   screenGuide.demonstrated = NO;
   screenGuide.screenBundle = [NSURL fileURLWithFileSystemRepresentation:bundle isDirectory:YES relativeToURL:nil];
   screenGuide.recording = recording;
   screenGuide.stale = stale;
   screenGuide.ready = ready;
+  screenGuide.remoteDesktop = remote_desktop;
   [screenGuide update];
+}
+
+/// Settings > macOS Permissions' card, in the same window as Remote screen's guide, so there is
+/// never more than one beside System Settings. `drag`: the icon can be dragged into the list (the
+/// lists that only have switches take nothing). Showing the same step again only moves its words.
+void GhostexAllowCardShow(const char *bundle, const char *title, const char *body, bool drag,
+                          bool ready, int32_t step, int32_t steps) {
+  if (!GhostexScreenGuideOpen()) {
+    screenGuide = [GhostexSetupGuide new];
+    followSettings(screenGuide);
+  }
+  NSString *newTitle = [NSString stringWithUTF8String:title];
+  if (![newTitle isEqualToString:screenGuide.cardTitle]) screenGuide.demonstrated = NO;
+  screenGuide.cardTitle = newTitle;
+  screenGuide.cardBody = [NSString stringWithUTF8String:body];
+  screenGuide.cardDrag = drag;
+  screenGuide.cardStep = step;
+  screenGuide.cardSteps = steps;
+  screenGuide.cardAnswer = 0;
+  screenGuide.ready = ready;
+  screenGuide.screenBundle = [NSURL fileURLWithPath:[NSFileManager.defaultManager
+      stringWithFileSystemRepresentation:bundle length:strlen(bundle)]];
+  screenGuide.target = NSZeroRect;
+  [screenGuide update];
+}
+
+/// Whether System Settings is open at all.
+bool GhostexAllowCardSettingsRuns(void) {
+  return [NSRunningApplication
+             runningApplicationsWithBundleIdentifier:@"com.apple.systempreferences"].count > 0;
+}
+
+/// What was pressed on the card: 0 nothing yet, 1 Skip, 2 Back to Ghostex, 3 the card is gone
+/// (System Settings was quit).
+int32_t GhostexAllowCardAnswer(void) {
+  return GhostexScreenGuideOpen() ? (int32_t)screenGuide.cardAnswer : 3;
+}
+
+/// Whether System Settings shows a question over its window ("Ghostex may not be able to record
+/// the contents of your screen until it is quit"): a second, smaller window of its own on top of
+/// the first. Opening another pane while it is up does nothing.
+bool GhostexAllowCardSettingsAsks(void) {
+  double x, y, w, h;
+  if (!GhostexGpuiSystemSettingsWindowFrame(&x, &y, &w, &h)) return false;
+  pid_t pid = [NSRunningApplication
+      runningApplicationsWithBundleIdentifier:@"com.apple.systempreferences"].firstObject.processIdentifier;
+  NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+      kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+  CGRect settings = CGRectMake(x, y, w, h);
+  for (NSDictionary *info in windows) {
+    CGRect bounds;
+    if ([info[(id)kCGWindowOwnerPID] intValue] != pid ||
+        !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds], &bounds) ||
+        CGRectEqualToRect(bounds, settings)) {
+      continue;
+    }
+    if (bounds.size.width >= 200 && bounds.size.height >= 90 && CGRectIntersectsRect(bounds, settings)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 void GhostexSetupGuideDismiss(void *handle) {

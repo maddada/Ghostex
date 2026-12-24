@@ -310,12 +310,9 @@ pub(crate) fn summary_agent(
             .and_then(Value::as_str)
             .or(session_agent.as_deref()),
     );
-    let custom = settings
-        .get("customSessionTitleGenerationCommand")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|command| !command.is_empty())
-        .map(|command| command.chars().take(240).collect::<String>());
+    let custom = ghostex_gx_core::custom_background_command(
+        settings.get("customSessionTitleGenerationCommand"),
+    );
     let runtime = if session_agent.as_deref() == Some(agent.as_str()) {
         session.clone()
     } else if let (true, Some(command)) = (agent == "custom", custom) {

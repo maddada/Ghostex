@@ -16,6 +16,7 @@
 use crate::app::model::*;
 use crate::app::voice_agent::{Dictate, DictateEvent, DictatePhase};
 use crate::*;
+use ghostex_gx_protocol::mac_permissions::MacPermissionId;
 use gpui::{AppContext as _, Entity, Subscription, Window};
 
 /// Whether this build can dictate: macOS, Windows and Linux, like the chat box's Dictate
@@ -143,7 +144,12 @@ impl GhostexGpuiApp {
         let session = self.workspace_terminal_key_for_shell_session(session_id);
         let target = session.clone();
         let dictate = cx.new(|_| Dictate::new());
-        let subscription = cx.subscribe_in(&dictate, window, move |this, _, event, _, cx| {
+        let subscription = cx.subscribe_in(&dictate, window, move |this, dictate, event, _, cx| {
+            let sets_up_hex = matches!(
+                dictate.read(cx).phase(),
+                DictatePhase::Unavailable { failure }
+                    if crate::app::native_chat::dictation::hex_setup_fixes(&failure.code)
+            );
             match event {
                 // Only into its own session's terminal: after a project switch the same number
                 // is another project's tab.
@@ -153,6 +159,8 @@ impl GhostexGpuiApp {
                     this.paste_terminal_dictation(session_id, text, cx)
                 }
                 DictateEvent::Text(_) => {}
+                // This bar draws no card with Install Hex: the press opens the dialog itself.
+                DictateEvent::Failure { .. } if sets_up_hex => this.open_hex_setup(None, cx),
                 DictateEvent::Failure { title, message } => {
                     let message = if title == "Transcription failed" {
                         format!(
@@ -164,6 +172,9 @@ impl GhostexGpuiApp {
                     let toast =
                         crate::app::native_chat::dictation::dictation_toast(title, &message);
                     this.receive_gpui_app_toast_bridge_message(&toast, cx);
+                }
+                DictateEvent::MicrophoneNotAllowed => {
+                    this.offer_mac_permission(MacPermissionId::Microphone, cx);
                 }
             }
             cx.notify();

@@ -95,6 +95,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::PageOpened
         | ActionKind::QuestionsReply
         | ActionKind::QuestionListFilter
+        | ActionKind::QuestionListSearch
         | ActionKind::OpenResource
         | ActionKind::CloseResource
         | ActionKind::GoToResource
@@ -159,6 +160,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::PauseQueue
         | ActionKind::RemoveQueue
         | ActionKind::TakeBackQueued
+        | ActionKind::Unsend
+        | ActionKind::SendWaitingNow
         | ActionKind::FirstMessageStart
         | ActionKind::FirstMessageEdit
         | ActionKind::FirstMessageToggle
@@ -189,6 +192,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         ActionKind::SelectOption
         | ActionKind::RestartInMode
         | ActionKind::SetClaudeChrome
+        | ActionKind::SetAutomaticCompaction
+        | ActionKind::SetDraftCoordinator
         | ActionKind::RestartWaitingNow
         | ActionKind::ModelMenuView
         | ActionKind::ModelMenuFavorite
@@ -230,6 +235,9 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::PageSubmitPending
         | ActionKind::PageSubmitSettled
         | ActionKind::PageSubmitFailed
+        | ActionKind::PageChangePending
+        | ActionKind::PageChangeSettled
+        | ActionKind::PageChangeFailed
         | ActionKind::MarkAllInboxRead
         | ActionKind::UndoMarkAllInboxRead
         | ActionKind::MarkInboxUnread
@@ -238,6 +246,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::UnsnoozeWorkAsk
         | ActionKind::BeingBuilt
         | ActionKind::InboxStatuses
+        | ActionKind::InboxReview
         | ActionKind::InboxPings
         | ActionKind::InboxCatchUp
         | ActionKind::WithdrawPage
@@ -325,6 +334,12 @@ pub fn dispatch(state: &mut ChatState, action: &UserAction, context: &ChatContex
     // Every `action` call is its own promise, so what it awaits is a chain of its own. A dispatch
     // nested inside another (the controller's own `restoreReturned` effect) hands the outer chain
     // back when it returns.
+    // An answer given in Catch up waits behind its Undo first (extras/inbox_catch_up/held.rs).
+    if state.core.controller_started {
+        if let Some(effects) = crate::extras::inbox_catch_up::intercept(state, action, context) {
+            return effects;
+        }
+    }
     state.core.quiet_action = renders_nothing(&action.kind);
     let outer_chain = state.core.publish_chain;
     state.core.begin_publish_chain();
@@ -460,6 +475,9 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::PageSubmitPending
         | ActionKind::PageSubmitSettled
         | ActionKind::PageSubmitFailed
+        | ActionKind::PageChangePending
+        | ActionKind::PageChangeSettled
+        | ActionKind::PageChangeFailed
         | ActionKind::MarkAllInboxRead
         | ActionKind::UndoMarkAllInboxRead
         | ActionKind::MarkInboxUnread
@@ -468,6 +486,7 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::UnsnoozeWorkAsk
         | ActionKind::BeingBuilt
         | ActionKind::InboxStatuses
+        | ActionKind::InboxReview
         | ActionKind::InboxPings
         | ActionKind::InboxCatchUp
         | ActionKind::WithdrawPage
@@ -561,6 +580,7 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::UnsnoozeWorkAsk
             | ActionKind::BeingBuilt
             | ActionKind::InboxStatuses
+            | ActionKind::InboxReview
             | ActionKind::InboxPings
             | ActionKind::InboxCatchUp
             | ActionKind::RunNeedsYouCommand

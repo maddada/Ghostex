@@ -349,7 +349,6 @@ pub(super) fn chat_settings() -> ChatSettings {
         composer_row: (!object.is_empty()).then(|| {
             let switch = |key: &str| object.get(key).and_then(Value::as_bool).unwrap_or(true);
             ghostex_gx_chat_core::composer::row::ComposerRowSettings {
-                mode_picker: switch("chatComposerModePicker"),
                 terminal_button: switch("chatComposerTerminalButton"),
                 context_ring: switch("chatComposerContextRing"),
                 maximize: switch("chatComposerMaximize"),

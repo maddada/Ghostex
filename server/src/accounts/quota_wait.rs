@@ -122,6 +122,17 @@ fn applies_to_session(project: &Value, session: &Value) -> bool {
     launch::provider(project, session).is_none()
 }
 
+/// [`applies_to_session`] for a session whose project is not at hand.
+///
+/// CDXC:AgentProviders 2026-12-23 WHY:
+/// `clear_for_session` used to record every session's banner as `suppressed`, Claude and Codex ones too, and `is_suppressed_notice` then hid each later limit that used the same words. A chat the user (or an agent) had written to at its limit therefore never showed that limit again, so nothing moved it to another account. Their limits belong to account recovery, so nothing is recorded for them here, and a record an older version stored is dropped.
+fn belongs_here(repo: &DomainRepository<'_>, session: &Value) -> bool {
+    session["projectId"]
+        .as_str()
+        .and_then(|id| repo.get_project(id).ok().flatten())
+        .is_some_and(|project| applies_to_session(&project, session))
+}
+
 /// Observes the latest terminal detection for a session: records a new quota-blocked episode,
 /// sends a deduplicated Grok Bot alert for coordinators, or clears the episode when a real reply
 /// clears the notice.
@@ -191,7 +202,9 @@ pub(crate) fn observe(
         // brief redraws, model switches, and post-resume probes while the same banner text is
         // still on screen so we never re-block, shift `resetsAt`, or double-ping Grok Bot.
         let status = existing["status"].as_str().unwrap_or_default();
-        if matches!(status, "blocked" | "waiting" | "dismissed" | "suppressed")
+        // A limit the agent dated itself needs no such guess: another time is another limit.
+        if !n.is_recorded()
+            && matches!(status, "blocked" | "waiting" | "dismissed" | "suppressed")
             && existing["evidence"].as_str().is_some()
             && existing["evidence"].as_str() == n.details.as_deref()
         {
@@ -327,6 +340,12 @@ pub(crate) fn clear_for_session(state: &AppState, project_id: &str, session_id: 
         .filter(|v| v.is_object())
         .cloned()
         .or(cached);
+    if !belongs_here(&repo, &session) {
+        if existing.is_some() {
+            let _ = save_state(state, &repo, &session, None);
+        }
+        return;
+    }
     let detected_at = existing
         .as_ref()
         .and_then(|e| e["detectedAt"].as_str())
@@ -393,9 +412,10 @@ pub(crate) fn is_suppressed_notice(
     let same_detected = record["detectedAt"]
         .as_str()
         .is_some_and(|d| d == notice.detected_at.as_str());
-    let same_evidence = record["evidence"]
-        .as_str()
-        .is_some_and(|e| notice.details.as_deref() == Some(e));
+    let same_evidence = !notice.is_recorded()
+        && record["evidence"]
+            .as_str()
+            .is_some_and(|e| notice.details.as_deref() == Some(e));
     same_detected || same_evidence
 }
 
@@ -606,6 +626,10 @@ pub(crate) fn restore(state: &AppState, repo: &DomainRepository<'_>, session: &V
     else {
         return;
     };
+    if !belongs_here(repo, session) {
+        let _ = save_state(state, repo, session, None);
+        return;
+    }
     match record["status"].as_str() {
         Some("resuming") => {
             // Restart interrupted an in-flight continuation: return to blocked so the user sees it
@@ -787,10 +811,7 @@ pub(crate) fn finish_delivery(
         }
         Err(error) => {
             let now = Utc::now();
-            if matches!(
-                error.code,
-                "composerNotReady" | "promptWaiting" | "accountRecoveryNotReady"
-            ) {
+            if super::continuation::not_ready(&error) {
                 let next = now + chrono::Duration::minutes(2);
                 record["status"] = json!("waiting");
                 record["claim"] = Value::Null;

@@ -172,7 +172,8 @@ impl NativeChatView {
     ) {
         let is_held = self.composer_held_key.as_deref() == Some(key);
         self.composer_held_key = Some(key.to_owned());
-        self.composer_key_down(
+        let let_go = std::mem::take(&mut self.composer_chord_let_go);
+        self.composer_key_down_as(
             &gpui::KeyDownEvent {
                 keystroke: gpui::Keystroke {
                     key: key.to_owned(),
@@ -182,6 +183,7 @@ impl NativeChatView {
                 is_held,
                 prefer_character_input: false,
             },
+            is_held && !let_go,
             window,
             cx,
         );
@@ -192,8 +194,29 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.composer_key_down_as(event, event.is_held, window, cx);
+    }
+
+    /// `chord_held` is `is_held` that also ends when a modifier is let go (`composer_chord_let_go`).
+    fn composer_key_down_as(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        chord_held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // React dropped a pending pill open on any key press (`onKeyDownCapture` on its composer).
         self.cancel_composer_reference_open();
+        // A Live page's "Ask for changes" box answers its own keys, and none of the chat's.
+        if self.is_page_box() {
+            self.page_box_key_down(event, window, cx);
+            return;
+        }
+        // That box under Catch up's Live page is a view of its own inside this one, and its keys
+        // pass here first.
+        if self.board.catch_up_page.change_box.has_keyboard(window, cx) {
+            return;
+        }
         // The question keys (Control+Option+Enter, the arrows) reach their app hotkeys, never the
         // chat box's own Enter and arrow handling (question_steps.rs).
         if is_question_step_keystroke(&event.keystroke) {
@@ -478,10 +501,20 @@ impl NativeChatView {
             the composer even when only the chat background is focused. The shared rules decide what
             counts as typing intent; everything else keeps its own keyboard ownership here.
             */
+            // Enter and Space press a focused Unsend control instead of going to the composer.
+            if super::unsend::presses_control(key, window) {
+                return;
+            }
             if this.side_question_key(key, cx) || this.composer_background_key(key, window, cx) {
                 cx.stop_propagation();
                 window.prevent_default();
             }
+            return;
+        }
+        // A message still waits and the box is empty: the key sends it now (unsend.rs).
+        if this.send_waiting_on_key(key, chord_held, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
             return;
         }
         let terminal_chord = match key.key.as_str() {
@@ -572,6 +605,16 @@ impl NativeChatView {
             && !key.modifiers.alt
             && !key.modifiers.platform
             && !key.modifiers.control;
+        // CDXC:SessionChat 2026-12-24 DECISION:
+        // User (Q2568), on Esc with an approval card up while a sent message still waits: "Take the message back first". The next press answers the card. The repeats of a held Esc do nothing while a card is up: they would go on to the interrupt below, whose Escape in the agent's terminal denies the approval too.
+        let card_up = this.snapshot["noticeVisible"] == true
+            || (this.snapshot["questionCard"]["visible"] == true
+                && this.snapshot["prompt"]["kind"] == "approval");
+        if secondary && card_up && (event.is_held || this.unsend_on_escape(cx)) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // CDXC:SessionChat 2026-11-20 WHY:
         // Cmd+Enter (Ctrl+Enter on Windows and Linux) also sends a typed message now, so with a draft in the box it sends the draft and never answers the notice: an urgent "stop" must not approve a command (security review of the dock approval rows).
         let draft_typed = this
@@ -675,7 +718,7 @@ impl NativeChatView {
         // packages/gx-chat-core/src/composer/history.rs): only in an empty box, or while an
         // unedited recalled message shows (`historyActive`; any edit clears it), so Up/Down keep
         // stepping once started. It never takes a queued message back; that is the queued
-        // bubble's Back to composer button.
+        // bubble's Unsend button.
         // CDXC:SessionChat 2026-11-14 DECISION: User: "when i have new text that i wrote inside
         // the composer, then pressing up while im at the top of the text shouldn't start showing
         // me older stuff". A typed or edited draft keeps Up and Down as plain caret movement (Up
@@ -718,6 +761,12 @@ impl NativeChatView {
             window.prevent_default();
         } else if key.key == "escape" && !key.modifiers.shift && this.cancel_dictation(cx) {
             // Escape cancels Dictate's recording or transcription first (the recording is kept).
+            cx.stop_propagation();
+            window.prevent_default();
+        } else if (key.key == "escape" && !key.modifiers.shift && this.unsend_on_escape(cx))
+            || this.unsend_on_key(key, cx)
+        {
+            // A message still waiting out its Unsend comes back; the agent keeps working (unsend.rs).
             cx.stop_propagation();
             window.prevent_default();
         } else if (key.key == "tab" || key.key == "escape")
@@ -812,6 +861,9 @@ impl NativeChatView {
             && matches_configured_inbox_hotkey("focusSessionInbox", &event.keystroke)
         {
             return self.focus_inbox_from_hotkey(window, cx);
+        }
+        if cfg!(ghostex_web) && matches_configured_inbox_hotkey("openCatchUp", &event.keystroke) {
+            return self.open_catch_up_from_hotkey(window, cx);
         }
         if self.board.inbox_focus.is_none() {
             return false;
@@ -1039,6 +1091,15 @@ pub(super) fn interrupt_send_shortcut() -> &'static str {
 }
 
 /// Settings > Chat > Auto List (`chatAutoList`); a missing key reads as its default, off.
+/// Enter in a list line writes the next one's marker; whether it did.
+pub(super) fn continue_list(
+    input: &gpui::Entity<gpui_component::input::TextareaState>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> bool {
+    auto_list_on() && input.update(cx, |input, cx| auto_list(input, window, cx))
+}
+
 fn auto_list_on() -> bool {
     crate::shared_settings::shared_sidebar_settings_snapshot()
         .object()

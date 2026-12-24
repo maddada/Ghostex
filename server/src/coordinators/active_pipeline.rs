@@ -23,13 +23,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::playbook::{read_metadata, write_metadata};
-use super::records::{now_iso, SessionKey};
+use super::records::{now_iso, sql_error, SessionKey};
 use super::work::WorkItem;
+use crate::domain::DomainStateError;
 
 const OUTCOME_KEY_PREFIX: &str = "coordinatorItemOutcome/v1";
 const UNOWNED_WAKE_KEY: &str = "coordinators.unownedWake.v1";
@@ -43,6 +44,11 @@ const MAX_DONE_WHEN_CHARS: usize = 240;
 /// next owner for an open Outcome Item that has zero active threads, open asks, or open waits.
 pub const DEFAULT_UNOWNED_PIPELINE_WAKE_MS: i64 = 120_000;
 
+/// Minimum cooldown (30 minutes) before waking the same coordinator again about the same item
+/// (CDXC:Coordinators 2026-12-23 Q1132 `dedupe-plus-backoff`), scaled by
+/// `GXSERVER_TEST_STALL_SCALE` in test servers.
+pub const DEFAULT_UNOWNED_PIPELINE_COOLDOWN_MS: i64 = 30 * 60 * 1_000;
+
 /// Effective unowned-pipeline wake delay (respects `GXSERVER_TEST_STALL_SCALE` in test servers).
 pub fn unowned_pipeline_wake_ms() -> i64 {
     let scale = std::env::var("GXSERVER_TEST_STALL_SCALE")
@@ -53,6 +59,18 @@ pub fn unowned_pipeline_wake_ms() -> i64 {
     ((DEFAULT_UNOWNED_PIPELINE_WAKE_MS as f64) * scale)
         .round()
         .max(1_000.0) as i64
+}
+
+/// Effective per-item cooldown between unowned-pipeline wakes (30m in production).
+pub fn unowned_pipeline_cooldown_ms() -> i64 {
+    let scale = std::env::var("GXSERVER_TEST_STALL_SCALE")
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| *v > 0.0 && *v <= 1.0)
+        .unwrap_or(1.0);
+    ((DEFAULT_UNOWNED_PIPELINE_COOLDOWN_MS as f64) * scale)
+        .round()
+        .max(2_000.0) as i64
 }
 
 /// One recorded lifecycle milestone on an Outcome Item.
@@ -129,11 +147,73 @@ pub fn read_item_outcomes(db: &Connection, coord: &SessionKey) -> HashMap<i64, I
 }
 
 fn write_item_outcomes(db: &Connection, coord: &SessionKey, map: &HashMap<i64, ItemOutcomeMeta>) {
+    if map.is_empty() {
+        let _ = db.execute(
+            "DELETE FROM metadata WHERE key = ?1",
+            [outcome_storage_key(coord)],
+        );
+        return;
+    }
     let mut obj = Map::new();
     for (num, meta) in map {
         obj.insert(num.to_string(), json!(meta));
     }
     let _ = write_metadata(db, &outcome_storage_key(coord), &Value::Object(obj));
+}
+
+/// Prunes `coordinatorItemOutcome` entries whose item numbers are no longer in the coordinator's
+/// active work-items table (`coordinator_work_items`), deleting the metadata row when empty (Q1131).
+pub fn prune_item_outcomes(
+    db: &Connection,
+    coord: &SessionKey,
+    live_item_numbers: &HashSet<i64>,
+) -> usize {
+    let mut map = read_item_outcomes(db, coord);
+    if map.is_empty() {
+        return 0;
+    }
+    let before = map.len();
+    map.retain(|num, _| live_item_numbers.contains(num));
+    let removed = before.saturating_sub(map.len());
+    if removed > 0 {
+        write_item_outcomes(db, coord, &map);
+    }
+    removed
+}
+
+/// Deletes `coordinatorItemOutcome/v1/*` metadata rows whose coordinator record no longer exists.
+pub fn prune_orphaned_item_outcome_rows(db: &Connection) -> usize {
+    let Ok(mut stmt) =
+        db.prepare("SELECT key FROM metadata WHERE key LIKE 'coordinatorItemOutcome/v1/%'")
+    else {
+        return 0;
+    };
+    let keys: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .ok()
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default();
+    let mut removed = 0usize;
+    for key in keys {
+        let rest = key
+            .strip_prefix("coordinatorItemOutcome/v1/")
+            .unwrap_or_default();
+        let Some((pid, sid)) = rest.split_once('/') else {
+            continue;
+        };
+        let exists = super::records::read_coordinator(db, pid, sid)
+            .ok()
+            .flatten()
+            .is_some();
+        if !exists
+            && db
+                .execute("DELETE FROM metadata WHERE key = ?1", [&key])
+                .is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// Reads one item's outcome metadata if present.
@@ -143,16 +223,25 @@ pub fn read_item_outcome(db: &Connection, coord: &SessionKey, number: i64) -> It
         .unwrap_or_default()
 }
 
-/// Carries outcome metadata when a coordinator session is restored to a new session ID.
-pub fn carry_item_outcomes(db: &Connection, from: &SessionKey, to: &SessionKey) {
-    let existing = read_item_outcomes(db, from);
-    if existing.is_empty() {
-        return;
-    }
-    let target_existing = read_item_outcomes(db, to);
-    if target_existing.is_empty() {
-        write_item_outcomes(db, to, &existing);
-    }
+/// Copies a coordinator's outcome metadata to the session that takes over from it, unless that one
+/// has some of its own. The hourly sweep removes the old row.
+pub fn carry_item_outcomes(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+) -> Result<(), DomainStateError> {
+    db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) \
+         SELECT ?2, value, ?3 FROM metadata WHERE key = ?1 \
+         ON CONFLICT(key) DO NOTHING",
+        params![
+            outcome_storage_key(from),
+            outcome_storage_key(to),
+            now_iso()
+        ],
+    )
+    .map_err(sql_error)?;
+    Ok(())
 }
 
 /// Initializes or updates outcome metadata (`requestedAt`, `target`, `doneWhen`) on a work item.
@@ -357,6 +446,53 @@ pub struct UnownedPipelineAlert {
     pub signature: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WakeDedupRecord {
+    sig: String,
+    sent_at_ms: i64,
+}
+
+fn read_wake_dedup_records(db: &Connection, key: &str) -> HashMap<String, WakeDedupRecord> {
+    let Ok(val) = read_metadata(db, key) else {
+        return HashMap::new();
+    };
+    val.as_object()
+        .map(|obj| {
+            obj.iter()
+                .filter_map(|(k, v)| {
+                    if let Some(s) = v.as_str() {
+                        Some((
+                            k.clone(),
+                            WakeDedupRecord {
+                                sig: s.to_string(),
+                                sent_at_ms: 0,
+                            },
+                        ))
+                    } else if let Some(sig) = v.get("sig").and_then(Value::as_str) {
+                        Some((
+                            k.clone(),
+                            WakeDedupRecord {
+                                sig: sig.to_string(),
+                                sent_at_ms: v.get("sentAtMs").and_then(Value::as_i64).unwrap_or(0),
+                            },
+                        ))
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn write_wake_dedup_records(db: &Connection, key: &str, map: &HashMap<String, WakeDedupRecord>) {
+    let mut obj = Map::new();
+    for (k, v) in map {
+        obj.insert(k.clone(), json!({ "sig": v.sig, "sentAtMs": v.sent_at_ms }));
+    }
+    let _ = write_metadata(db, key, &Value::Object(obj));
+}
+
 fn read_wake_dedup(db: &Connection, key: &str) -> HashMap<String, String> {
     let Ok(val) = read_metadata(db, key) else {
         return HashMap::new();
@@ -380,8 +516,9 @@ fn write_wake_dedup(db: &Connection, key: &str, map: &HashMap<String, String>) {
 
 /// Finds open v2 work items that have sat unowned (zero active threads, zero open asks, zero
 /// active waits, and no open unanswered question Live page) for at least
-/// `unowned_pipeline_wake_ms()`, deduplicated per `(coord, item, signature)` so each unowned
-/// stretch wakes the coordinator once.
+/// `unowned_pipeline_wake_ms()`, deduplicated by unchanged state digest AND rate-limited by a
+/// 30-minute per-item cooldown (`unowned_pipeline_cooldown_ms()`, Q1132) so passive touches or
+/// brief flickers never trigger wake storms.
 pub fn find_unowned_pipeline_alerts(
     gxserver_state_dir: &std::path::Path,
     db: &Connection,
@@ -392,10 +529,11 @@ pub fn find_unowned_pipeline_alerts(
     now_ms: i64,
 ) -> Vec<UnownedPipelineAlert> {
     let threshold_ms = unowned_pipeline_wake_ms();
+    let cooldown_ms = unowned_pipeline_cooldown_ms();
     let outcomes = read_item_outcomes(db, coord);
     let open_live_pages =
         super::work::open_question_live_pages_for_coordinator(gxserver_state_dir, db, coord);
-    let mut dedup = read_wake_dedup(db, UNOWNED_WAKE_KEY);
+    let mut dedup = read_wake_dedup_records(db, UNOWNED_WAKE_KEY);
     let mut alerts = Vec::new();
     let mut active_dedup_keys: HashSet<String> = HashSet::new();
     let coord_prefix = format!("{}:{}:", coord.0, coord.1);
@@ -491,18 +629,32 @@ pub fn find_unowned_pipeline_alerts(
 
         let item_ref = item.reference();
         let dedup_key = format!("{coord_prefix}{item_ref}");
+        let target = meta.map(|m| m.target.clone()).unwrap_or_default();
+        let latest_answer_at = item
+            .asks
+            .iter()
+            .filter_map(|a| a.settled_at.as_deref())
+            .max()
+            .unwrap_or("");
+        // Stable state digest (omitting benign `updated_at` churn from passive notes) paired with
+        // a 30-minute cooldown so one unowned item cannot wake the coordinator repeatedly (Q1132).
         let signature = format!(
-            "{}:{}:{}",
+            "{}:{}:{}:{}:{}",
             if unmet_target { "target" } else { "unowned" },
-            item.updated_at,
-            item.finished_at.as_deref().unwrap_or("")
+            item.status,
+            target.trim(),
+            item.finished_at.as_deref().unwrap_or(""),
+            latest_answer_at,
         );
         active_dedup_keys.insert(dedup_key.clone());
-        if dedup.get(&dedup_key).is_some_and(|seen| seen == &signature) {
-            continue;
+        if let Some(seen) = dedup.get(&dedup_key) {
+            let within_cooldown =
+                seen.sent_at_ms > 0 && now_ms.saturating_sub(seen.sent_at_ms) < cooldown_ms;
+            if seen.sig == signature || within_cooldown {
+                continue;
+            }
         }
 
-        let target = meta.map(|m| m.target.clone()).unwrap_or_default();
         let reason = if unmet_target {
             format!(
                 "merged to main, but target \"{}\" is not yet rebuilt/verified",
@@ -527,7 +679,13 @@ pub fn find_unowned_pipeline_alerts(
             }
         };
 
-        dedup.insert(dedup_key, signature.clone());
+        dedup.insert(
+            dedup_key,
+            WakeDedupRecord {
+                sig: signature.clone(),
+                sent_at_ms: now_ms,
+            },
+        );
         alerts.push(UnownedPipelineAlert {
             item_ref,
             title: item.title.clone(),
@@ -537,11 +695,16 @@ pub fn find_unowned_pipeline_alerts(
         });
     }
 
-    // Prune dedup entries for this coordinator that are no longer unowned.
+    // Keep entries while the item is still unowned OR still inside its 30-minute cooldown so a
+    // brief status flicker cannot reset the cooldown.
     let before = dedup.len();
-    dedup.retain(|k, _| !k.starts_with(&coord_prefix) || active_dedup_keys.contains(k));
+    dedup.retain(|k, entry| {
+        !k.starts_with(&coord_prefix)
+            || active_dedup_keys.contains(k)
+            || (entry.sent_at_ms > 0 && now_ms.saturating_sub(entry.sent_at_ms) < cooldown_ms)
+    });
     if !alerts.is_empty() || dedup.len() != before {
-        write_wake_dedup(db, UNOWNED_WAKE_KEY, &dedup);
+        write_wake_dedup_records(db, UNOWNED_WAKE_KEY, &dedup);
     }
     alerts
 }

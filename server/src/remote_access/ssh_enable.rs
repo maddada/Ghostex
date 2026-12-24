@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
@@ -84,51 +84,23 @@ const MACOS_REMOTE_LOGIN_PROMPT: &str =
 
 #[cfg(target_os = "macos")]
 fn run_privileged_enable(_install: bool) -> SshEnableResult {
-    use super::macos_administrator::{run_as_administrator, AdministratorRun};
-    match run_as_administrator(MACOS_REMOTE_LOGIN_SCRIPT, MACOS_REMOTE_LOGIN_PROMPT, true) {
-        AdministratorRun::Succeeded => return enabled(),
-        AdministratorRun::Cancelled => return cancelled(),
-        AdministratorRun::Failed => return failed(
+    use super::macos_administrator::{
+        run_as_administrator_or_osascript, AdministratorFallbackOutcome,
+    };
+    match run_as_administrator_or_osascript(MACOS_REMOTE_LOGIN_SCRIPT, MACOS_REMOTE_LOGIN_PROMPT) {
+        AdministratorFallbackOutcome::Succeeded => enabled(),
+        AdministratorFallbackOutcome::Cancelled => cancelled(),
+        AdministratorFallbackOutcome::FailedDirect(_) => failed(
             "Turning on SSH access failed: macOS did not allow it or the command did not finish."
                 .to_string(),
         ),
-        AdministratorRun::Unavailable => {}
+        AdministratorFallbackOutcome::LaunchFailed(error) => {
+            failed(format!("Could not open the administrator prompt: {error}."))
+        }
+        AdministratorFallbackOutcome::FallbackFailed(detail) => {
+            failed(format!("Turning on SSH access failed: {detail}."))
+        }
     }
-    run_privileged_enable_with_osascript()
-}
-
-#[cfg(target_os = "macos")]
-fn run_privileged_enable_with_osascript() -> SshEnableResult {
-    let output = Command::new("/usr/bin/osascript")
-        .arg("-e")
-        .arg(format!(
-            "do shell script \"{MACOS_REMOTE_LOGIN_SCRIPT}\" with prompt \"{MACOS_REMOTE_LOGIN_PROMPT}\" with administrator privileges"
-        ))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output();
-    let output = match output {
-        Ok(output) => output,
-        Err(error) => return failed(format!("Could not open the administrator prompt: {error}.")),
-    };
-    if output.status.success() {
-        return enabled();
-    }
-    let combined = combined_output(&output.stdout, &output.stderr);
-    let normalized = combined.to_lowercase();
-    // osascript reports a dismissed prompt as AppleScript error -128
-    // ("User canceled.").
-    if normalized.contains("user canceled")
-        || normalized.contains("user cancelled")
-        || normalized.contains("(-128)")
-    {
-        return cancelled();
-    }
-    failed(format!(
-        "Turning on SSH access failed: {}.",
-        trimmed_or_exit_code(&combined, &output.status)
-    ))
 }
 
 // Windows: the steps are the ones in Microsoft's "Get started with OpenSSH
@@ -516,7 +488,7 @@ pub fn manual_ssh_command() -> Option<String> {
     None
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn combined_output(stdout: &[u8], stderr: &[u8]) -> String {
     let stdout = String::from_utf8_lossy(stdout);
     let stderr = String::from_utf8_lossy(stderr);
@@ -527,7 +499,7 @@ fn combined_output(stdout: &[u8], stderr: &[u8]) -> String {
         .collect::<String>()
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn trimmed_or_exit_code(combined: &str, status: &std::process::ExitStatus) -> String {
     let trimmed = combined.trim().trim_end_matches('.');
     if trimmed.is_empty() {

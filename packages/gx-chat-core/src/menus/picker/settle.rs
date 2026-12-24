@@ -496,7 +496,7 @@ fn settle_desired_receipt(state: &mut ChatState, context: &ChatContext) {
             }
             // A Native Codex chat's Plan mode row sends `mode` like a terminal's, but keeps its
             // value under its own id (`NATIVE_PLAN_MODE_ID`), apart from the approval level.
-            let native_codex = state.session.non_cli_mode
+            let native_codex = state.session.is_native()
                 && crate::menus::option_catalog::session_option_catalog(
                     &state.menus.model_catalog,
                     state.session.agent.as_deref(),

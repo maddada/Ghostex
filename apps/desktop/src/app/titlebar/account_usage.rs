@@ -1,4 +1,5 @@
-use super::account_readings::{meter_reading, readable};
+use super::account_readings::{borrows_readings, meter_reading, readable};
+use super::account_tile::{TileFill, TileNumber, TileWord, reset_worth_showing, tile_fill};
 use crate::*;
 use gpui::FontWeight;
 use gpui::InteractiveElement as _;
@@ -53,10 +54,9 @@ fn distinct_accounts(accounts: &[Value]) -> Vec<&Value> {
 /// the other computers' copies in the published order.
 ///
 /// CDXC:AgentProviders 2026-11-19 DECISION:
-/// User (Q4198 A, the signed-out accounts page): a signed-out account's card is marked, and only
-/// its icon's dot says it is signed out on another computer only, so the card has to know every
-/// computer's copy, not only the one it shows. Since 2026-11-21 the mark is a dot on the icon's
-/// top-right corner, not amber letters and numbers (`render_account_usage_meter`).
+/// User (Q4198 A, the signed-out accounts page): the card and its popup have to know every
+/// computer's copy, not only the one it shows. Since 2026-12-23 a card is only marked when the
+/// account is signed out everywhere (app/titlebar/account_tile.rs).
 pub(crate) fn distinct_account_copies(accounts: &[Value]) -> Vec<Vec<&Value>> {
     let saved = swap_logins();
     let swap_login = |hub: &Value| {
@@ -93,14 +93,13 @@ pub(crate) fn distinct_account_copies(accounts: &[Value]) -> Vec<Vec<&Value>> {
     shown
 }
 
-/// Whether gxserver reads this copy of an account as needing a sign-in: its saved login is dead
-/// or a session on it reported "Login expired" (`loginRequired`, server/src/accounts/login_expired.rs),
-/// the login now belongs to someone else (`identityChanged`), or it was synced from another
-/// computer and was never signed in on this one (`unavailable` with `syncedFrom`,
-/// server/src/accounts/endpoint.rs). A plain `unavailable` (the saved login is missing for another
-/// reason) is not drawn as signed out. A copy whose computer's connection was stopped
-/// (`connectionStopped`, [`flag_stopped_machine_accounts`]) is not either: its state is from before
-/// the connection ended, so it reads as a computer that can't be reached.
+/// Whether this copy of an account needs a sign-in on its computer: its saved login is dead or a
+/// session on it reported "Login expired" (`loginRequired`, server/src/accounts/login_expired.rs),
+/// the login now belongs to someone else (`identityChanged`), its login is missing there
+/// (`unavailable`, server/src/accounts/endpoint_state.rs), or its reading says to reconnect it (a
+/// Codex login stays `ready` when its read is refused). A copy whose computer's connection was
+/// stopped (`connectionStopped`, [`flag_stopped_machine_accounts`]) does not: its state is from
+/// before the connection ended, so it reads as a computer that can't be reached.
 fn signed_out(account: &Value) -> bool {
     needs_sign_in(account) && account["signInIgnored"] != true
 }
@@ -108,14 +107,15 @@ fn signed_out(account: &Value) -> bool {
 /// [`signed_out`] before the user's "Don't use on <computer>" (`signInIgnored`, gxserver's
 /// `SavedAccount::sign_in_ignored`): a copy that needs a sign-in the user said it won't get.
 fn needs_sign_in(account: &Value) -> bool {
-    if account["connectionStopped"] == true {
+    if account["connectionStopped"] == true || account["hub"] == true {
         return false;
     }
-    match text(account, "status") {
-        "loginRequired" | "identityChanged" => true,
-        "unavailable" => !text(account, "syncedFrom").is_empty(),
-        _ => false,
+    if usage_only_provider(text(account, "provider")) {
+        // `unavailable` is only a failed read there (server/src/accounts/usage_only/mod.rs).
+        return text(account, "status") == "loginRequired";
     }
+    ghostex_gx_chat_core::menus::native_accounts::account_problem(account, now_ms() as i64)
+        .is_some_and(|problem| problem.action.as_deref() == Some("Reconnect"))
 }
 
 /// A computer's accounts whose connection was stopped: they stay (an account only that computer
@@ -191,91 +191,51 @@ pub(crate) fn provider_label(provider: &str) -> &'static str {
     }
 }
 
-/// The amber Settings > Accounts gives "Needs sign-in" (settings_modal/tabs/accounts/widgets.rs
-/// `TagTone::Warning`): the dot on a signed-out card's icon (its letters and numbers were this
-/// colour until 2026-11-21).
-///
-/// CDXC:AgentProviders 2026-11-19 WHY:
-/// In light mode a Claude card's letters are Claude's own #9c4328, and the Settings amber #b45309
-/// sat too close to it to tell a signed-out Claude card at a glance (the review of 03107bf0d). A
-/// light Claude card takes a darker ochre, #785800: hue 44 against Claude's 14, and 5.2:1 on the
-/// light card (#e5e5e6, the 96% light chrome under the card's 5% black). Everywhere else keeps the
-/// Settings amber.
-pub(crate) fn needs_sign_in_amber(claude: bool) -> gpui::Rgba {
-    chrome_color(0xfcd34d, if claude { 0x785800 } else { 0xb45309 })
+/// Whether no computer can use the account: every copy needs a sign-in.
+fn signed_out_everywhere(copies: &[&Value]) -> bool {
+    copies.iter().all(|copy| needs_sign_in(copy))
 }
 
-/// How a card shows that its account needs signing in somewhere.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum MeterSignIn {
-    #[default]
-    SignedIn,
-    /// The copy the card shows (this computer's, when it has one) is signed out: the icon's dot.
-    SignedOut,
-    /// The shown copy is signed in, another computer's is not: the same dot, and a tooltip that
-    /// names the computer.
-    SignedOutElsewhere,
-}
-
-/// A card's sign-in state, whether the reading's computer could not be reached, and the
-/// tooltip that lists every computer's copy, for a card that draws amber or faded only.
+/// The tooltip of a card that has something to explain: signed out everywhere, or a reading whose
+/// computer could not be reached. It lists every computer's copy.
 ///
-/// CDXC:AgentProviders 2026-11-19 DECISION:
-/// User (Q4198 A): a card with a problem gets a tooltip naming each computer and the account's
-/// state there; a card without one keeps no tooltip (the 2026-09-21 "please don't show tooltips
-/// for the account usage cards" still holds for them). A card whose computer did not answer fades
-/// its numbers, which are that computer's last reading.
-fn meter_state(
-    label: &str,
-    copies: &[&Value],
-    reading: &Value,
-) -> (MeterSignIn, bool, Option<String>) {
+/// CDXC:AgentProviders 2026-12-23 DECISION:
+/// User: "Just about not being signed in on some computers, that's fine. It's not an issue if I'm
+/// not signed on all of the accounts". A card signed out on some computers only has no mark and no
+/// tooltip; its popup still lists the computers. A card without a problem keeps no tooltip (the
+/// 2026-09-21 "please don't show tooltips for the account usage cards"). Supersedes the 2026-11-19
+/// tooltip (Q4198 A) for a card signed out on another computer.
+fn computers_tooltip(label: &str, copies: &[&Value], reading: &Value) -> Option<String> {
     let unreachable = |account: &Value| account["machineUnreachable"] == true;
-    let sign_in = if signed_out(copies[0]) {
-        MeterSignIn::SignedOut
-    } else if !on_hub(copies[0]) && copies[1..].iter().any(|copy| signed_out(copy)) {
-        MeterSignIn::SignedOutElsewhere
-    } else {
-        MeterSignIn::SignedIn
-    };
-    // Only a card that looks different (amber, or faded) explains itself: another computer that
-    // didn't answer leaves this card as it is, and so without a tooltip.
-    let problem = sign_in != MeterSignIn::SignedIn || unreachable(reading);
-    let tooltip = problem.then(|| {
-        let mut lines = vec![format!(
-            "{label} · {}",
-            provider_label(text(copies[0], "provider"))
-        )];
-        for copy in copies {
-            let state = if signed_out(copy) {
-                "signed out"
-            } else if needs_sign_in(copy) {
-                "signed out, not used there"
-            } else if unreachable(copy) && std::ptr::eq(*copy, reading) {
-                "can't reach it, showing its last reading"
-            } else if unreachable(copy) {
-                "can't reach it"
-            } else {
-                "signed in"
-            };
-            lines.push(format!(
-                "{}: {state}",
-                machine_label(text(copy, "titlebarMachine"))
-            ));
-        }
-        let shown_here = matches!(text(copies[0], "titlebarMachine"), "" | "local");
-        match sign_in {
-            // The card's popup has the account's Reconnect.
-            MeterSignIn::SignedOut if shown_here => lines.push("Click to reconnect it.".into()),
-            // The popup signs it in on that computer, from Settings > Accounts' machine picker.
-            MeterSignIn::SignedOut | MeterSignIn::SignedOutElsewhere => {
-                lines.push("Click to sign it in again there.".into())
-            }
-            MeterSignIn::SignedIn => {}
-        }
-        lines.join("\n")
-    });
-    (sign_in, unreachable(reading), tooltip)
+    let everywhere = signed_out_everywhere(copies);
+    if !everywhere && !unreachable(reading) {
+        return None;
+    }
+    let mut lines = vec![format!(
+        "{label} · {}",
+        provider_label(text(copies[0], "provider"))
+    )];
+    for copy in copies {
+        let state = if signed_out(copy) {
+            "signed out"
+        } else if needs_sign_in(copy) {
+            "signed out, not used there"
+        } else if unreachable(copy) && std::ptr::eq(*copy, reading) && readable(copy) {
+            "can't reach it, showing its last reading"
+        } else if unreachable(copy) {
+            "can't reach it"
+        } else {
+            "signed in"
+        };
+        lines.push(format!(
+            "{}: {state}",
+            machine_label(text(copy, "titlebarMachine"))
+        ));
+    }
+    if everywhere {
+        lines.push("Click to sign in again.".into());
+    }
+    Some(lines.join("\n"))
 }
 
 /// The account the usage popup `key` opens on, with every computer's copy of it listed in
@@ -321,7 +281,7 @@ pub(crate) fn usage_popup_account(accounts: &[Value], key: &str) -> Option<Value
         .collect();
     let mut account = shown.clone();
     let source = meter_reading(shown, &copies);
-    if source["provider"] == "claude" && source["hub"] != true && readable(source) {
+    if borrows_readings(source) && readable(source) {
         for field in ["usage", "usageUpdatedAt", "usageStale"] {
             account[field] = source[field].clone();
         }
@@ -356,7 +316,7 @@ pub(crate) fn usage_popup_account(accounts: &[Value], key: &str) -> Option<Value
 /// Whether new sessions of this copy's agent start on a CLIProxyAPI hub on its computer.
 ///
 /// CDXC:AgentProviders 2026-12-14 DECISION:
-/// User: "if we have hub configured and user is using it for connections please don't show this area at the top of usage since we login just once for all machines there in cliproxyapi hub". An agent whose new sessions start on a hub leaves out the pop-up's Computers card, and its card no longer turns amber for another computer's signed-out copy.
+/// User: "if we have hub configured and user is using it for connections please don't show this area at the top of usage since we login just once for all machines there in cliproxyapi hub". An agent whose new sessions start on a hub leaves out the pop-up's Computers card, and its card says nothing of another computer's signed-out copy (no card does since 2026-12-23).
 fn on_hub(copy: &Value) -> bool {
     copy["providerOnHub"] == true
 }
@@ -579,12 +539,11 @@ pub(crate) fn popup_account(account: &Value) -> Value {
     account
 }
 
-fn badge_lines(account: &Value) -> Vec<String> {
+fn tile_numbers(account: &Value) -> Vec<TileNumber> {
     let windows = account["usage"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    let pct = |w: &Value| w["usedPercent"].as_f64().map(|v| format!("{:.0}", v));
     if usage_only_provider(text(account, "provider")) {
         // CDXC:AgentProviders 2026-11-07 DECISION:
         // User, with a screenshot of the sidebar's usage meters (Claude and Codex stacked "74%" over "0%", Gemini packed as "0/0%"): "pls make the gemini one 2 lines like the others". A usage-only provider draws one stacked "N%" line per window, in the order gxserver lists them (Gemini's 5h then 7d); Cursor's and Copilot's single Mo window stays one line. The tile has no tooltip (2026-09-21), so the window labels stay in the usage popup.
@@ -603,7 +562,7 @@ fn badge_lines(account: &Value) -> Vec<String> {
                     })
                     .filter_map(|w| w["usedPercent"].as_f64())
                     .reduce(f64::max)
-                    .map(|v| format!("{v:.0}%"))
+                    .map(TileNumber::new)
             })
             .collect();
     }
@@ -620,44 +579,43 @@ fn badge_lines(account: &Value) -> Vec<String> {
         [session, weekly]
             .into_iter()
             .flatten()
-            .filter_map(|w| pct(w).map(|v| format!("{v}%")))
+            .filter_map(|w| w["usedPercent"].as_f64().map(TileNumber::new))
             .collect()
     } else {
         super::account_readings::limit_rows(windows, false)
             .into_iter()
             .take(2)
             .filter_map(|(row, _)| row)
-            .filter_map(|w| w["usedPercent"].as_f64().map(|v| format!("{}%", v.round())))
+            .filter_map(|w| w["usedPercent"].as_f64().map(TileNumber::new))
             .collect()
     }
 }
 
-/// One account's meter: the provider glyph with the account label on it and the two
-/// headline numbers beside it, without any of the chrome its host puts around it.
+/// One account's meter: the provider's logo with the account's letters on it and its two headline
+/// numbers on the right, without any of the chrome its host puts around it.
 pub(crate) struct GpuiAccountUsageMeter {
     pub(crate) id: ExtensionId,
     pub(crate) codex: bool,
     /// `claude`, `codex`, or a usage-only provider (`cursor`, `antigravity`, `copilot`).
     pub(crate) provider: String,
     pub(crate) indicator: Option<String>,
-    pub(crate) badge_lines: Vec<String>,
+    pub(crate) fill: TileFill,
+    /// A saved reset worth using now (`reset_worth_showing`).
     pub(crate) has_reset: bool,
     pub(crate) accessible_label: String,
-    pub(crate) sign_in: MeterSignIn,
-    /// The shown copy's computer did not answer: its numbers are its last reading, faded.
-    pub(crate) unreachable: bool,
-    /// Only on a card with a problem ([`meter_state`]).
+    /// Only on a card with something to explain ([`computers_tooltip`]).
     pub(crate) tooltip: Option<String>,
 }
 
-/// The badge text size beside a meter's glyph. A host that lines its meters up in columns
-/// needs it, and the renderer below, to agree on how wide a character cell is.
+/// A meter's letters and numbers.
 pub(crate) const ACCOUNT_USAGE_BADGE_TEXT_SIZE: f32 =
     crate::app::window::native_modal_kit::UI_TEXT_MARK;
 
-/// The glyph box drawn beside the badge, and the gap between the two.
-pub(crate) const ACCOUNT_USAGE_BADGE_GLYPH_WIDTH: f32 = 19.2;
-pub(crate) const ACCOUNT_USAGE_BADGE_GAP: f32 = 4.0;
+/// A meter's logo under the account's letters, the logo of an account without any (centred in the
+/// same box, so the tiles line up), and the space between the box and what is on the right.
+pub(crate) const ACCOUNT_USAGE_LOGO_SIZE: f32 = 19.2;
+const ACCOUNT_USAGE_PLAIN_LOGO_SIZE: f32 = 14.0;
+pub(crate) const ACCOUNT_USAGE_GAP: f32 = 2.7;
 
 /// The chrome the hosting surface wants around a meter. The meter renderer takes this
 /// rather than reading the titlebar constants, so one implementation serves every host.
@@ -674,9 +632,8 @@ pub(crate) struct GpuiAccountUsageMeterHost {
     /// The fill for the meter whose usage popup is open. It must stay distinct from the
     /// host's own hovered background rather than being swallowed by it.
     pub(crate) open_background: gpui::Hsla,
-    /// Whether the meter fills the cell it is given instead of hugging its content. The
-    /// meter centres its content either way, so a filled cell centres it in the column.
-    pub(crate) fill_width: bool,
+    /// The width of the cell the meter fills: a word too long for it is drawn as its icon.
+    pub(crate) cell_width: f32,
     pub(crate) scale: f32,
     /// Set when the meters are drawn in a window other than the one their popup and menu belong
     /// to (the sidebar's frosted usage strip): presses are handed to that window.
@@ -1037,6 +994,7 @@ impl GhostexGpuiApp {
                             Ok(result) => {
                                 // The Limits cards' saved order is this computer's (limits_order.rs).
                                 if machine == "local" {
+                                    this.flow_space_look_for_added(cx);
                                     let order = result["limitsOrder"].as_array().map(|keys| {
                                         keys.iter().filter_map(|key| key.as_str().map(str::to_string)).collect::<Vec<_>>()
                                     });
@@ -1127,40 +1085,65 @@ impl GhostexGpuiApp {
                     .clone()
                     .unwrap_or_else(|| account_display_name(account));
                 let reading = meter_reading(account, &copies);
-                let (sign_in, unreachable, mut tooltip) = meter_state(&label, &copies, reading);
+                let mut tooltip = computers_tooltip(&label, &copies, reading);
+                let now = now_ms() as i64;
                 let outdated = provider == "claude"
                     && (reading["usageStale"] == true
-                        || super::account_readings::overdue(reading, now_ms() as i64));
-                if outdated {
-                    let message = tooltip.get_or_insert_with(|| format!("{label} · Claude"));
-                    message.push_str("\nShowing older usage. Open to refresh.");
+                        || super::account_readings::overdue(reading, now));
+                let fill = tile_fill(
+                    signed_out_everywhere(&copies),
+                    tile_numbers(reading),
+                    reading["machineUnreachable"] == true,
+                    outdated,
+                    text(reading, "status") == "loading",
+                );
+                let mut explain = |line: String| {
+                    let message = tooltip
+                        .get_or_insert_with(|| format!("{label} · {}", provider_label(provider)));
+                    message.push('\n');
+                    message.push_str(&line);
+                };
+                match &fill {
+                    TileFill::Numbers { .. } if outdated => {
+                        explain("Showing older usage. Open to refresh.".into())
+                    }
+                    TileFill::Word(TileWord::NoUsage) => {
+                        explain(match text(reading, "usageError") {
+                            "" => "No usage to show for this account.".into(),
+                            error => account_display_text(error),
+                        })
+                    }
+                    _ => {}
                 }
-                // CDXC:AgentProviders 2026-12-12 DECISION:
-                // Q21: a small reset icon at the logo's lower right, never a count in place
-                // of usage. Only banked resets count, independent of usage and refresh times.
-                let has_reset = matches!(provider, "codex" | "claude")
-                    && account["resetCredits"].as_u64().is_some_and(|n| n > 0);
-                let badge_lines = badge_lines(reading);
+                // Only banked resets count, independent of usage and refresh times.
+                let has_reset = reset_worth_showing(account, &fill, now);
+                if has_reset {
+                    explain("A limit reset is saved. Click to use it.".into());
+                }
                 let mut accessible_label = tooltip
                     .clone()
                     .unwrap_or_else(|| format!("{label} · {}", provider_label(provider)));
-                for line in &badge_lines {
-                    accessible_label.push_str(", ");
-                    accessible_label.push_str(line);
-                }
-                if has_reset {
-                    accessible_label.push_str(", limit reset available");
+                match &fill {
+                    TileFill::Numbers { lines, .. } => {
+                        for line in lines {
+                            accessible_label.push_str(", ");
+                            accessible_label.push_str(&line.text);
+                        }
+                    }
+                    TileFill::Loading => accessible_label.push_str(", loading usage"),
+                    TileFill::Word(word) => {
+                        accessible_label.push_str(", ");
+                        accessible_label.push_str(&word.label());
+                    }
                 }
                 Some(GpuiAccountUsageMeter {
                     id,
                     codex,
                     provider: provider.to_string(),
                     indicator,
-                    badge_lines,
+                    fill,
                     has_reset,
                     accessible_label,
-                    sign_in,
-                    unreachable: unreachable || outdated,
                     tooltip,
                 })
             })
@@ -1169,9 +1152,10 @@ impl GhostexGpuiApp {
 
     /// CDXC:AgentProviders 2026-09-20 DECISION:
     /// User: the account usage meters live at the bottom of the sidebar, not in the titlebar; this supersedes the 2026-09-13 rule that placed them before the extension buttons in the titlebar strip.
-    /// Their shape is unchanged: darker Claude/Codex colors in light mode, the account label centered over a 19.2px background icon, a 9.9px label and 9.5px usage text in the chat indicator's monospace font, and the usage percentages beside it. A meter still opens its account's usage popup.
-    /// CDXC:AgentProviders 2026-09-09 DECISION:
-    /// User wants the same account-label font centered over a larger provider icon as its background. Account icons always use original provider colors; labels and adjacent usage figures share the chat indicator's monospace font. Claude keeps its label color; Codex uses #7db8fb. The background icon is 19.2px (20% smaller) and the label is 9.9px (10% bigger). This replaces the label-underneath design. Sidebar icons and account menus have no indicator. Labels accept up to two letters or digits; - hides the label and an empty setting uses the slot number.
+    /// A meter still opens its account's usage popup.
+    /// CDXC:AgentProviders 2026-12-24 DECISION:
+    /// User: "we moved the number/letters outside of the icon and it's not nice. same in the bottom of sidebar". The account's letters are centred on a 19.2px logo faded to 30%, and the numbers line up on the tile's right edge (Q2389 A), so an account without numbers lines up too. Letters and numbers share the chat indicator's monospace font; Claude keeps its label color, Codex uses #7db8fb. Labels accept up to two letters or digits; - hides the label and an empty setting uses the slot number. Supersedes the small logo with the letters beside it of 2026-12-23.
+    /// SEE-ALSO: apps/desktop/src/app/native_chat/option_pills.rs, settings_modal/tabs/accounts/widgets.rs `account_mark`, the phone's src/chat/native/composer/OptionPills.tsx.
     /// The host owns the geometry so the meter has one implementation wherever it is drawn.
     pub(crate) fn render_account_usage_meter(
         &self,
@@ -1192,14 +1176,6 @@ impl GhostexGpuiApp {
             .read(cx)
             .trigger_bounds_captured
             .then_some(anchor_bounds);
-        let badge_lines = meter
-            .badge_lines
-            .iter()
-            .filter(|line| !line.trim().is_empty())
-            .take(2)
-            .cloned()
-            .collect::<Vec<_>>();
-        let show_badge = !badge_lines.is_empty();
         let scale = host.scale;
         let icon_image = if usage_only_provider(&meter.provider) {
             usage_only_icon(&meter.provider)
@@ -1207,22 +1183,12 @@ impl GhostexGpuiApp {
             icon(meter.codex)
         };
         let indicator = meter.indicator.clone();
-        let claude_card = meter.provider == "claude";
-        // CDXC:AgentProviders 2026-11-21 DECISION:
-        // User: "change how we indicate that an account has issues: instead of the text name of the
-        // account becoming yellow, add a small dot top right of the account's icon (like the one we
-        // have on top right of space icon now)". A card whose account needs a sign-in, here or on
-        // another computer, keeps its letters, numbers and logo in their usual colours and its icon
-        // wears the Space tile's 4pt dot in its top-right corner, in the amber the letters used to
-        // turn (`needs_sign_in_amber`); the tooltip (`meter_state`) says which computer. This
-        // supersedes the amber letters, numbers and logo of 2026-11-19 (Q4198 A).
         let indicator_color = if meter.codex {
             chrome_color(0x7db8fb, 0x285b8c)
         } else {
             chrome_color(0xa4a8af, 0x9c4328)
         };
         let badge_color = chrome_color(0xb9b9b9, 0x404040);
-        let unreachable = meter.unreachable;
         let base = crate::app::helpers::titlebar_background();
         let ring = base.blend(if open {
             host.open_background
@@ -1234,75 +1200,128 @@ impl GhostexGpuiApp {
         } else {
             host.hover_background
         });
-        let dot_group = format!("{}-{}", host.element_id_prefix, account_id.as_str());
+        let card_group = format!("{}-{}", host.element_id_prefix, account_id.as_str());
         let tooltip = meter.tooltip.clone();
         let tooltip_delay = host.tooltip_delay;
         let hover_background = host.hover_background;
         let open_background = host.open_background;
         let route = host.route;
 
-        let glyph = |size: f32| {
-            let size = if indicator.is_some() {
-                ACCOUNT_USAGE_BADGE_GLYPH_WIDTH
-            } else {
-                size
-            } * scale;
-            div()
-                .relative()
-                .size(px(size))
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .child(
-                    img(icon_image.clone())
+        let logo_size = if indicator.is_some() {
+            ACCOUNT_USAGE_LOGO_SIZE
+        } else {
+            ACCOUNT_USAGE_PLAIN_LOGO_SIZE
+        };
+        let logo = div()
+            .relative()
+            .flex_shrink_0()
+            .size(px(ACCOUNT_USAGE_LOGO_SIZE * scale))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        img(icon_image)
+                            .size(px(logo_size * scale))
+                            .when(indicator.is_some(), |logo| logo.opacity(0.3)),
+                    ),
+            )
+            .children(indicator.map(|letters| {
+                div()
+                    .relative()
+                    .line_height(px(9.9 * scale))
+                    .text_color(indicator_color)
+                    .child(letters)
+            }))
+            .when(meter.has_reset, |logo| {
+                // Far enough into the corner that its disc clears the second letter.
+                logo.child(
+                    div()
                         .absolute()
-                        .top_0()
-                        .left_0()
-                        .size(px(size))
-                        .when(indicator.is_some(), |this| this.opacity(0.3)),
+                        .right(px(-5.0 * scale))
+                        .bottom(px(-3.4 * scale))
+                        .rounded_full()
+                        .bg(ring)
+                        .group_hover(card_group.clone(), move |badge| badge.bg(hover_ring))
+                        .child(
+                            svg()
+                                .path("titlebar/rotate-clockwise.svg")
+                                .size(px(9.5 * scale))
+                                .text_color(badge_color),
+                        ),
                 )
-                .when_some(indicator.clone(), |this, indicator| {
-                    this.child(
-                        div()
-                            .relative()
-                            .text_color(indicator_color)
-                            .text_size(px(
-                                crate::app::window::native_modal_kit::UI_TEXT_MARK * scale
-                            ))
-                            .line_height(px(9.9 * scale))
-                            .font_family(ACCOUNT_INDICATOR_FONT_FAMILY)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_center()
-                            .child(indicator),
+            });
+        let text_size = px(ACCOUNT_USAGE_BADGE_TEXT_SIZE * scale);
+        let fill = match &meter.fill {
+            TileFill::Numbers { lines, faded } => v_flex()
+                .items_end()
+                .line_height(text_size)
+                .when(*faded, |this| this.opacity(0.45))
+                .children(lines.iter().take(2).map(|line| {
+                    div()
+                        .when(line.full, |this| {
+                            this.text_color(chrome_color(0xf5817a, 0xb42318))
+                        })
+                        .child(line.text.clone())
+                }))
+                .into_any_element(),
+            TileFill::Loading => v_flex()
+                .items_end()
+                .gap(px(4.5 * scale))
+                .children((0..2).map(|_| {
+                    div()
+                        .w(px(22.0 * scale))
+                        .h(px(4.5 * scale))
+                        .rounded_full()
+                        .bg(chrome_ink().opacity(0.13))
+                }))
+                .into_any_element(),
+            TileFill::Word(word) => {
+                let label = word.label();
+                let style = window.text_style();
+                let width = window
+                    .text_system()
+                    .shape_line(
+                        label.clone(),
+                        text_size,
+                        &[gpui::TextRun {
+                            len: label.len(),
+                            font: gpui::Font {
+                                weight: FontWeight::MEDIUM,
+                                ..style.font()
+                            },
+                            color: style.color,
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        }],
+                        None,
                     )
-                })
-                .when(meter.sign_in != MeterSignIn::SignedIn, |glyph| {
-                    glyph.child(crate::app::native_sidebar::status::corner_dot(
-                        needs_sign_in_amber(claude_card).into(),
-                        scale,
-                        ring,
-                        Some((hover_ring, dot_group.clone().into())),
-                    ))
-                })
-                .when(meter.has_reset, |glyph| {
-                    glyph.child(
-                        div()
-                            .absolute()
-                            .right(px(-2.5 * scale))
-                            .bottom(px(-2.5 * scale))
-                            .rounded_full()
-                            .bg(ring)
-                            .group_hover(dot_group.clone(), move |badge| badge.bg(hover_ring))
-                            .child(
-                                svg()
-                                    .path("titlebar/rotate-clockwise.svg")
-                                    .size(px(10.0 * scale))
-                                    .text_color(badge_color)
-                                    .when(unreachable, |icon| icon.opacity(0.45)),
-                            ),
-                    )
-                })
+                    .width;
+                let room = host.cell_width
+                    - 2.0 * host.padding_x
+                    - (ACCOUNT_USAGE_LOGO_SIZE + ACCOUNT_USAGE_GAP) * scale;
+                if f32::from(width) <= room {
+                    div()
+                        .whitespace_nowrap()
+                        .font_family(style.font_family)
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(label)
+                        .into_any_element()
+                } else {
+                    svg()
+                        .path(word.icon())
+                        .size(px(14.0 * scale))
+                        .text_color(badge_color)
+                        .into_any_element()
+                }
+            }
         };
 
         div()
@@ -1313,18 +1332,21 @@ impl GhostexGpuiApp {
             ))
             .role(gpui::Role::Button)
             .aria_label(meter.accessible_label.clone())
-            .group(dot_group.clone())
-            .when(!host.fill_width, |this| this.flex_shrink_0())
-            .when(host.fill_width, |this| {
-                this.w_full().min_w_0().overflow_hidden()
-            })
+            .group(card_group)
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .relative()
             .flex()
             .h(px(host.height))
             .px(px(host.padding_x))
             .rounded(px(host.corner_radius))
             .items_center()
-            .justify_center()
+            .gap(px(ACCOUNT_USAGE_GAP * scale))
+            .text_size(text_size)
+            .font_family(ACCOUNT_INDICATOR_FONT_FAMILY)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(badge_color)
             .cursor_default()
             .bg(host.background)
             .when(open, |this| this.bg(open_background))
@@ -1388,7 +1410,7 @@ impl GhostexGpuiApp {
             */
             .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| cx.stop_propagation()))
             // CDXC:AgentProviders 2026-09-21 DECISION: "please don't show tooltips for the account usage cards at the bottom of the gpui sidebar". A press opens the account's usage popup, which says everything the tooltip did.
-            // Since 2026-11-19 a card with a problem has one (`meter_state`): which computer its account is signed out on, or can't reach.
+            // A card with something to explain has one (`computers_tooltip`): an account signed out everywhere, a computer it can't reach, why it has no numbers.
             .when_some(tooltip, |this, tooltip| {
                 this.managed_discrete_tooltip_with_placement(
                     ManagedTooltipPlacement::Auto,
@@ -1417,27 +1439,8 @@ impl GhostexGpuiApp {
                     }
                 }
             })
-            .map(|this| {
-                if show_badge {
-                    this.child(
-                        h_flex()
-                            .gap(px(ACCOUNT_USAGE_BADGE_GAP * scale))
-                            .child(glyph(14.0))
-                            .child(
-                                v_flex()
-                                    .text_size(px(ACCOUNT_USAGE_BADGE_TEXT_SIZE * scale))
-                                    .line_height(px(ACCOUNT_USAGE_BADGE_TEXT_SIZE * scale))
-                                    .font_family(ACCOUNT_INDICATOR_FONT_FAMILY)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(badge_color)
-                                    .when(unreachable, |this| this.opacity(0.45))
-                                    .children(badge_lines),
-                            ),
-                    )
-                } else {
-                    this.child(glyph(18.0))
-                }
-            })
+            .child(logo)
+            .child(div().ml_auto().flex_shrink_0().child(fill))
             .into_any_element()
     }
 
@@ -1586,79 +1589,101 @@ mod tests {
         account
     }
 
-    fn state(accounts: &[Value]) -> (MeterSignIn, bool, Option<String>) {
+    fn tooltip(accounts: &[Value]) -> Option<String> {
         let copies = distinct_account_copies(accounts).remove(0);
-        meter_state("ST", &copies, meter_reading(copies[0], &copies))
+        computers_tooltip("ST", &copies, meter_reading(copies[0], &copies))
     }
 
-    /// Q4198 A: signed out on this computer marks the card (the icon's dot since 2026-11-21).
-    #[test]
-    fn a_signed_out_copy_shown_here_is_signed_out() {
-        let here = with(
-            account("local", "claude", "claude-st", "ST"),
-            "status",
-            json!("loginRequired"),
-        );
-        let (sign_in, unreachable, tooltip) = state(&[here]);
-        assert_eq!(sign_in, MeterSignIn::SignedOut);
-        assert!(!unreachable);
-        assert_eq!(
-            tooltip,
-            Some(format!(
-                "ST · Claude\n{}: signed out\nClick to reconnect it.",
-                crate::host_name::local_computer_name()
-            ))
-        );
-    }
-
-    /// Signed in here, signed out on the Windows machine: the card is marked, and shows this
-    /// computer's copy whatever the order.
-    #[test]
-    fn signed_out_on_another_computer_only_is_elsewhere() {
-        let windows = "remote-mvb5laq3-4aol2";
-        let accounts = vec![
-            with(
-                account(windows, "claude", "claude-st", "ST"),
-                "status",
-                json!("loginRequired"),
-            ),
-            with(
-                account("local", "claude", "claude-st", "ST"),
-                "status",
-                json!("ready"),
-            ),
-        ];
-        let copies = distinct_account_copies(&accounts);
-        assert_eq!(copies.len(), 1);
-        assert_eq!(text(copies[0][0], "titlebarMachine"), "local");
-        let (sign_in, _, tooltip) = state(&accounts);
-        assert_eq!(sign_in, MeterSignIn::SignedOutElsewhere);
-        let tooltip = tooltip.unwrap();
-        assert!(
-            tooltip.contains(&format!(
-                "{}: signed in",
-                crate::host_name::local_computer_name()
-            )),
-            "{tooltip}"
-        );
-        assert!(
-            tooltip.contains(": signed out\nClick to sign it in again there."),
-            "{tooltip}"
-        );
+    fn everywhere(accounts: &[Value]) -> bool {
+        signed_out_everywhere(&distinct_account_copies(accounts).remove(0))
     }
 
     #[test]
-    fn a_computer_that_did_not_answer_fades_and_explains() {
-        let stale = with(
+    fn an_account_signed_out_on_its_only_computer_asks_to_sign_in() {
+        let here = account("local", "claude", "claude-st", "ST");
+        for (key, value) in [
+            ("status", json!("loginRequired")),
+            // Its saved login is missing here, synced or not.
+            ("status", json!("unavailable")),
+        ] {
+            let here = with(here.clone(), key, value);
+            assert!(everywhere(&[here.clone()]));
+            assert_eq!(
+                tooltip(&[here]),
+                Some(format!(
+                    "ST · Claude\n{}: signed out\nClick to sign in again.",
+                    crate::host_name::local_computer_name()
+                ))
+            );
+        }
+        // A failed read of a usage-only account is not a sign-out.
+        let cursor = with(
             account("local", "cursor", "cursor-1", "G"),
-            "machineUnreachable",
-            json!(true),
+            "status",
+            json!("unavailable"),
         );
-        let (sign_in, unreachable, tooltip) = state(&[stale]);
-        assert_eq!(sign_in, MeterSignIn::SignedIn);
-        assert!(unreachable);
+        assert!(!everywhere(&[cursor]));
+    }
+
+    /// Signed out on one computer, fine on the other: nothing to say, whichever is shown.
+    #[test]
+    fn signed_out_on_some_computers_is_not_a_problem() {
+        for (here, there) in [("ready", "loginRequired"), ("unavailable", "ready")] {
+            let accounts = vec![
+                with(
+                    account("remote-a", "codex", "codex-st", "ST"),
+                    "status",
+                    json!(there),
+                ),
+                with(
+                    account("local", "codex", "codex-st", "ST"),
+                    "status",
+                    json!(here),
+                ),
+            ];
+            assert!(!everywhere(&accounts));
+            assert_eq!(tooltip(&accounts), None);
+        }
+    }
+
+    #[test]
+    fn a_codex_tile_borrows_another_computers_reading() {
+        let there = with(
+            with(
+                account("remote-a", "codex", "codex-st", "ST"),
+                "usage",
+                json!([{"usedPercent": 91, "limitWindowSeconds": 604800}]),
+            ),
+            "usageUpdatedAt",
+            json!("2026-12-23T13:29:54Z"),
+        );
+        let here = with(
+            account("local", "codex", "codex-st", "ST"),
+            "status",
+            json!("unavailable"),
+        );
+        let accounts = [here, there];
+        let copies = distinct_account_copies(&accounts).remove(0);
+        let reading = meter_reading(copies[0], &copies);
+        assert_eq!(tile_numbers(reading), [TileNumber::new(91.0)]);
+        let popup = usage_popup_account(&accounts, text(copies[0], "titlebarKey")).unwrap();
+        assert_eq!(popup["usage"][0]["usedPercent"], 91);
+        assert_eq!(popup["signInComputers"][0]["state"], "signedOut");
+    }
+
+    #[test]
+    fn a_computer_that_did_not_answer_explains_its_last_reading() {
+        let stale = with(
+            with(
+                account("local", "cursor", "cursor-1", "G"),
+                "machineUnreachable",
+                json!(true),
+            ),
+            "usage",
+            json!([{"usedPercent": 5}]),
+        );
         assert_eq!(
-            tooltip,
+            tooltip(&[stale]),
             Some(format!(
                 "ST · Cursor\n{}: can't reach it, showing its last reading",
                 crate::host_name::local_computer_name()
@@ -1677,57 +1702,20 @@ mod tests {
                 json!(true),
             ),
         ];
-        assert_eq!(state(&accounts), (MeterSignIn::SignedIn, false, None));
+        assert_eq!(tooltip(&accounts), None);
     }
 
-    /// `unavailable` is signed out only for an account synced from another computer.
+    /// A stopped computer's stale "signed out" is not a sign-out: it can't be reached.
     #[test]
-    fn unavailable_is_signed_out_only_when_synced() {
-        let synced = with(
-            with(
-                account("local", "claude", "claude-st", "ST"),
-                "status",
-                json!("unavailable"),
-            ),
-            "syncedFrom",
-            json!("Windows PC"),
-        );
-        assert_eq!(state(&[synced]).0, MeterSignIn::SignedOut);
-        let missing = with(
-            account("local", "claude", "claude-st", "ST"),
+    fn a_stopped_computers_copy_is_unreachable_not_signed_out() {
+        let mut accounts = vec![with(
+            account("remote-a", "claude", "claude-only", "OT"),
             "status",
-            json!("unavailable"),
-        );
-        assert_eq!(state(&[missing]), (MeterSignIn::SignedIn, false, None));
-    }
-
-    /// A stopped computer's stale "signed out" can't keep a card amber: it fades instead.
-    #[test]
-    fn a_stopped_computers_copy_is_faded_not_amber() {
-        let mut accounts = vec![
-            account("local", "claude", "claude-st", "ST"),
-            with(
-                account("remote-a", "claude", "claude-st", "ST"),
-                "status",
-                json!("loginRequired"),
-            ),
-            with(
-                account("remote-a", "claude", "claude-only", "OT"),
-                "status",
-                json!("loginRequired"),
-            ),
-        ];
+            json!("loginRequired"),
+        )];
         flag_stopped_machine_accounts(&mut accounts, "remote-a");
-        let copies = distinct_account_copies(&accounts);
-        let (sign_in, unreachable, tooltip) = meter_state("ST", &copies[0], copies[0][0]);
-        assert_eq!(
-            (sign_in, unreachable, tooltip),
-            (MeterSignIn::SignedIn, false, None)
-        );
-        let (sign_in, unreachable, tooltip) = meter_state("OT", &copies[1], copies[1][0]);
-        assert_eq!(sign_in, MeterSignIn::SignedIn);
-        assert!(unreachable);
-        assert!(tooltip.unwrap().contains("can't reach it"));
+        assert!(!everywhere(&accounts));
+        assert!(tooltip(&accounts).unwrap().contains("can't reach it"));
     }
 
     /// One failed read doesn't fade a card; two counted ones in a row, or 90 seconds, do. A failure
@@ -1799,7 +1787,7 @@ mod tests {
             account("local", "claude", "claude-ms", "MS"),
             account("remote-a", "claude", "claude-ms", "MS"),
         ];
-        assert_eq!(state(&accounts), (MeterSignIn::SignedIn, false, None));
+        assert_eq!(tooltip(&accounts), None);
     }
 
     #[test]

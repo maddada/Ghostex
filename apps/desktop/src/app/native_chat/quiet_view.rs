@@ -397,7 +397,9 @@ impl NativeChatView {
         // The rail of a line that is gone or shut forgets its hover and press.
         let open: HashSet<&str> = new
             .iter()
-            .filter(|next| self.is_expanded(key(next), next["open"] == true))
+            .filter(|next| {
+                next["empty"] != true && self.is_expanded(key(next), next["open"] == true)
+            })
             .map(key)
             .collect();
         for line in old {
@@ -488,7 +490,7 @@ impl NativeChatView {
     }
 
     fn quiet_open(&self, line: &QuietStretch) -> bool {
-        self.is_expanded(&line.key, line.open)
+        !line.empty && self.is_expanded(&line.key, line.open)
     }
 
     /// The gap row `index` keeps below it when a line changes it (transcript.rs): none on an opened
@@ -854,7 +856,7 @@ impl NativeChatView {
             icons,
             styled_segments(segments),
             open,
-            true,
+            !line.empty,
             line.open_inner.clone(),
             actions,
             p,

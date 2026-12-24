@@ -20,10 +20,17 @@ pub(crate) fn build_session_history_title_source(prompts: &[String]) -> Option<S
     let mut recent: Vec<String> = prompts
         .iter()
         .rev()
+        // Ghostex's own instructions never name a chat (gx-chat-core `internal_wake.rs`).
+        .map(|prompt| {
+            ghostex_gx_chat_core::transcript::internal_wake::shown_words(
+                crate::coordinators::strip_agent_message_header(prompt),
+            )
+        })
+        .filter(|prompt| !prompt.trim().is_empty())
         .take(GXSERVER_SESSION_HISTORY_TITLE_SOURCE_MESSAGE_COUNT)
         .map(|prompt| {
             js_string_slice_prefix(
-                crate::coordinators::strip_agent_message_header(prompt),
+                &prompt,
                 GXSERVER_SESSION_HISTORY_TITLE_SOURCE_MESSAGE_MAX_LENGTH,
             )
             .trim()
@@ -107,6 +114,7 @@ pub(crate) const BACKGROUND_MODEL_AUTO_NAME_SESSIONS_KEY: &str = "backgroundMode
 pub(crate) const BACKGROUND_MODEL_NAME_BOARD_ITEMS_KEY: &str = "backgroundModelNameBoardItems";
 pub(crate) const BACKGROUND_MODEL_GBOT_MEMORY_KEY: &str = "backgroundModelGbotMemory";
 pub(crate) const BACKGROUND_MODEL_COMMIT_MESSAGES_KEY: &str = "backgroundModelCommitMessages";
+pub(crate) const BACKGROUND_MODEL_FLOW_LANES_KEY: &str = "backgroundModelFlowLanes";
 
 /// Built-in Background model agents in fallback preference order.
 pub(crate) const BACKGROUND_MODEL_FALLBACK_ORDER: [&str; 5] =
@@ -243,12 +251,9 @@ pub(crate) fn resolve_background_model_for_state(
         normalize_title_generation_agent(configured_raw.as_deref().or(session_agent.as_deref()));
 
     if desired == "custom" {
-        let custom = settings
-            .get("customSessionTitleGenerationCommand")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|command| !command.is_empty())
-            .map(|command| command.chars().take(240).collect::<String>());
+        let custom = ghostex_gx_core::custom_background_command(
+            settings.get("customSessionTitleGenerationCommand"),
+        );
         let runtime = if let Some(command) = custom {
             json!({"runtimeSettings": {
                 "firstPromptTitleGenerationAgent": "custom",
@@ -636,9 +641,8 @@ pub(crate) fn stdin_title_generation_command(
     let command = match agent {
         "codex" => {
             let command = one_shot_text_job_command(command, "codex");
-            // Without the tools a title never needs (CDXC:AgentProviders 2026-11-20 in
-            // agents/codex_lean.rs).
-            let lean = crate::agents::lean_codex_flags();
+            // Without the tools a title never needs (agents/codex_lean.rs, agents/lean_text_job.rs).
+            let lean = crate::agents::lean_codex_text_job_flags(&command);
             format!(
                 "{command} exec --sandbox read-only --ephemeral --skip-git-repo-check -m gpt-6-luna -c 'model_reasoning_effort=\"low\"'{lean}"
             )
@@ -649,7 +653,8 @@ pub(crate) fn stdin_title_generation_command(
             // `--no-session-persistence`: like Codex's `--ephemeral`, no transcript is written, so
             // the job never comes back as a sidebar session (`external_sessions` imports Claude
             // transcripts by their folder).
-            format!("{command} -p --permission-mode dontAsk --model claude-haiku-5-5 --effort low --no-session-persistence")
+            let lean = crate::agents::lean_claude_text_job_flags(&command);
+            format!("{command} -p --permission-mode dontAsk --model claude-haiku-5-5 --effort low --no-session-persistence{lean}")
         }
         "empryo" => {
             format!("{command} --headless --quiet --no-genome --marionette-mode none --max-steps 1")

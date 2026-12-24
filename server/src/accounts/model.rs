@@ -197,6 +197,14 @@ impl SavedAccount {
             && self.login_expired_at.is_none()
             && !self.selector.is_empty()
     }
+
+    /// A person may put a chat on this account: signed in here, on, and not refused.
+    pub(super) fn can_be_picked(&self) -> bool {
+        !self.user_disabled
+            && self.disabled.is_none()
+            && self.login_expired_at.is_none()
+            && !self.selector.is_empty()
+    }
 }
 /// Where a synced account came from, the number it has there and its email (for the sign-in).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -284,6 +292,21 @@ pub(crate) struct DiscoveredAccount {
     /// The plan the provider reports for this login, as anonymous analytics names it (`max_20x`,
     /// `team`, `plus`, ...; telemetry/settings_snapshot.rs). Only the daily snapshot reads it.
     pub plan: Option<&'static str>,
+}
+impl DiscoveredAccount {
+    /// The usage windows whose end stops work on this account.
+    ///
+    /// CDXC:AgentProviders 2026-12-24 WHY:
+    /// Extra usage only pays for work past the plan's own windows, so an account whose extra usage is spent still works for as long as those have room. The switch at a limit, the wait for a reset and the early reset check read it as one more window, so an account that had used up its monthly allowance counted as full until the month ended: no chat moved to it, a chat on it never went on after its reset, and any error there read as a usage limit. The picker for new chats already left it out (default_account.rs). An account billed by use alone has no other window, and there it does count.
+    pub(super) fn limits(&self) -> impl Iterator<Item = &UsageWindow> {
+        let has_plan = self
+            .usage
+            .iter()
+            .any(|window| window.id != "spend" && window.model.is_none());
+        self.usage
+            .iter()
+            .filter(move |window| !has_plan || window.id != "spend")
+    }
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

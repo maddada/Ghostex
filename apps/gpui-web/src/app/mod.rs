@@ -28,6 +28,7 @@ pub(crate) mod model;
 pub(crate) mod native_beads;
 pub(crate) mod native_changes;
 pub(crate) mod native_chat;
+pub(crate) mod native_inbox;
 pub(crate) mod native_kanban;
 pub(crate) mod native_media_gen;
 pub(crate) mod native_sidebar;
@@ -35,6 +36,8 @@ pub(crate) mod native_storage;
 pub(crate) mod notice_modal_host;
 /// A stand-in: the page has no owner key (`owner_security.rs`).
 pub(crate) mod owner_security;
+/// The chat box under a Live page (the desktop's file).
+pub(crate) mod page_change_box;
 /// The window panels' tween alone (the page has none of the desktop's panels), which the chat's
 /// docked Session details column slides on.
 #[allow(dead_code)]
@@ -79,7 +82,6 @@ mod rename_session_modal_lifecycle;
 mod rename_worktree_modal_lifecycle;
 pub(crate) mod render;
 pub(crate) mod screenshot_mode;
-pub(crate) mod session_handoff_modal_lifecycle;
 mod session_note_modal_lifecycle;
 pub(crate) mod session_notes;
 mod work_link_picker_modal_lifecycle;
@@ -87,6 +89,8 @@ mod work_link_picker_modal_lifecycle;
 pub(crate) mod sidebar_direct_focus {
     include!(concat!(env!("OUT_DIR"), "/sidebar_direct_focus.rs"));
 }
+/// The keys held to go between Spaces with a swipe or a mouse wheel (the desktop's file).
+pub(crate) mod swipe_keys;
 pub(crate) mod terminal_host;
 pub(crate) mod titlebar;
 pub(crate) mod voice_agent;

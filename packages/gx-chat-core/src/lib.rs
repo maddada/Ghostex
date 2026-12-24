@@ -65,6 +65,7 @@ mod document;
 mod effect;
 mod event;
 pub mod extras;
+pub mod headless;
 pub mod jsnum;
 pub mod jstime;
 pub mod menus;

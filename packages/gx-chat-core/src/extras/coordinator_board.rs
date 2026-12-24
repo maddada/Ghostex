@@ -1043,6 +1043,15 @@ pub fn settle_change(
     let mut effects = Vec::new();
     let prefix = match pending {
         crate::state::PendingBoardChange::Generic => "Board not changed",
+        crate::state::PendingBoardChange::Approve => "The agent was not told",
+        crate::state::PendingBoardChange::UndoApprove => "Approval not undone",
+        // Only the row's dimming, which holds here anyway.
+        crate::state::PendingBoardChange::ReviewOpened => return Some(Vec::new()),
+        crate::state::PendingBoardChange::NothingToCheck { id_lower } => {
+            state.extras.panels.inbox_review.cleared.remove(&id_lower);
+            state.core.request_publish();
+            "Not moved to Finished"
+        }
         crate::state::PendingBoardChange::MarkNoteSeen {
             key,
             id_lower,
@@ -1879,7 +1888,7 @@ pub struct BoardInputs {
     board_answers: std::collections::BTreeMap<String, String>,
     board_answer_versions: std::collections::BTreeMap<String, String>,
     board_answer_unsent: std::collections::BTreeSet<String>,
-    page_question_counts: std::collections::BTreeMap<String, (u64, u64)>,
+    page_question_counts: std::collections::BTreeMap<String, (u64, u64, u64)>,
     answered_page_ids: std::collections::BTreeSet<String>,
     pending_page_submits: std::collections::BTreeMap<String, crate::state::PendingPageSubmit>,
     board_focus: Option<(String, u64)>,
@@ -2754,6 +2763,45 @@ fn answer_message(
     }
 }
 
+/// The message that follows the record going out as `request_id`, as its parameters: what
+/// gxserver's copy of the answer sends after it (Catch up's Undo, inbox_catch_up/held.rs). `None`
+/// for a call that no message follows.
+pub(crate) fn message_after(state: &ChatState, request_id: u64) -> Option<Value> {
+    let panels = &state.extras.panels;
+    let (key, _, text, _) = panels.board_answer_requests.get(&request_id)?;
+    if text.is_empty() {
+        return None;
+    }
+    let send_id = panels.board_answer_delivery_ids.get(key)?;
+    Some(json!({ "text": text, "sendRequestId": send_id }))
+}
+
+/// Whether `request_id` is a board answer's record or message, which [`wait_out_answer`] sends
+/// again by itself.
+pub(crate) fn is_answer_call(state: &ChatState, request_id: u64) -> bool {
+    let panels = &state.extras.panels;
+    panels.board_answer_requests.contains_key(&request_id)
+        || panels.board_answer_sends.contains_key(&request_id)
+}
+
+/// The record going out as `request_id` took over from gxserver's copy: a retry repeats `params`,
+/// and its message keeps the id the copy's has.
+pub(crate) fn take_over_copy(
+    state: &mut ChatState,
+    request_id: u64,
+    params: &Value,
+    message_id: Option<String>,
+) {
+    let panels = &mut state.extras.panels;
+    if let Some(call) = panels.board_answer_calls.get_mut(&request_id) {
+        *call = params.clone();
+    }
+    let key = panels.board_answer_requests.get(&request_id);
+    if let Some((id, (key, ..))) = message_id.zip(key.cloned()) {
+        panels.board_answer_delivery_ids.insert(key, id);
+    }
+}
+
 /// Fires when the board answers gxserver never answered go again.
 pub const BOARD_ANSWER_RETRY_TIMER: &str = "extras.boardAnswerRetry";
 
@@ -2790,6 +2838,7 @@ pub fn wait_out_answer(
         (key, label, String::new(), reply, true)
     } else {
         let (key, label, text, reply) = panels.board_answer_requests.remove(&request_id)?;
+        panels.board_answer_resent.remove(&request_id);
         (key, label, text, reply, false)
     };
     let params = panels
@@ -2799,7 +2848,7 @@ pub fn wait_out_answer(
     let (key, label, text, reply, message) = waiting;
     panels
         .board_answer_waiting
-        .push((key, label, text, reply, message, params));
+        .push((key, label, text, reply, message, params, request_id));
     state.core.timers.arm_once(
         BOARD_ANSWER_RETRY_TIMER,
         context.now_ms,
@@ -2817,8 +2866,9 @@ pub fn resend_waiting_answers(
     let panels = &mut state.extras.panels;
     waiting
         .into_iter()
-        .map(|(key, label, text, reply, message, params)| {
+        .map(|(key, label, text, reply, message, params, went_as)| {
             let request_id = next_request_id();
+            panels.inbox_catch_up.follow(went_as, request_id);
             panels.board_answer_calls.insert(request_id, params.clone());
             let method = if message {
                 panels
@@ -2829,6 +2879,7 @@ pub fn resend_waiting_answers(
                 panels
                     .board_answer_requests
                     .insert(request_id, (key, label, text, reply));
+                panels.board_answer_resent.insert(request_id);
                 crate::wire::ChatRpcMethod::CoordinatorBoard
             };
             crate::effect::Effect::SendRpc {
@@ -2864,6 +2915,18 @@ fn answer_send_id(session: &str, key: &str, label: &str, salt: &str) -> String {
     format!("board-answer-{short}-{hash:016x}")
 }
 
+/// Whether gxserver's "already answered" refusal quotes `label`, the answer this chat gave.
+///
+/// CDXC:Coordinators 2026-12-24 WHY: gxserver recorded an answer and its response was lost (gxserver restarting, a phone's link dropping). The app sent the record again by itself, was told "already answered", and stopped there: the card looked answered on every device and the coordinator was never told. The message goes now. If another device gave the same answer it carries the same send id, so gxserver delivers it once.
+/// SEE-ALSO: the refusals in server/src/coordinators/work.rs (`answer`, `reply`) and server/src/session_needs_you/api.rs.
+fn holds_answer(refusal: &str, label: &str) -> bool {
+    // work.rs keeps this much of a Reply.
+    let given: String = label.trim().chars().take(2_000).collect();
+    !given.is_empty()
+        && (refusal.contains(&format!("already answered: {given}."))
+            || refusal.contains(&format!("already answered ({given})")))
+}
+
 /// A Reply that did not go: the card unlocks, and the Reply box opens again with the words and
 /// why (desktop `workReplyFailed`), so nothing typed is lost.
 fn reply_failed(key: &str, label: &str, message: &str) -> crate::effect::Effect {
@@ -2892,6 +2955,14 @@ pub fn settle_answer(
         .panels
         .board_answer_requests
         .remove(&request_id)?;
+    // A repeat refused because the card holds this very answer: the first try was recorded and
+    // only its response was lost.
+    let resent = state.extras.panels.board_answer_resent.remove(&request_id);
+    let recorded = json!({});
+    let answer = match answer {
+        Err(message) if resent && holds_answer(&message, &label) => Ok(&recorded),
+        other => other,
+    };
     Some(match answer {
         // A Dismiss has no message; an answer already routed directly to an open worker thread
         // does not wake the coordinator either (Coordinators v2).
@@ -2899,14 +2970,18 @@ pub fn settle_answer(
             state.extras.panels.board_answer_delivery_ids.remove(&key);
             Vec::new()
         }
-        Ok(_) => vec![answer_message(
-            state,
-            next_request_id,
-            &key,
-            &label,
-            &text,
-            reply,
-        )],
+        Ok(_) => {
+            let went = &mut state.extras.panels.inbox_catch_up;
+            went.follow(request_id, next_request_id);
+            vec![answer_message(
+                state,
+                next_request_id,
+                &key,
+                &label,
+                &text,
+                reply,
+            )]
+        }
         Err(message) if message.contains("already answered") && !reply => {
             state.extras.panels.board_answer_delivery_ids.remove(&key);
             Vec::new()

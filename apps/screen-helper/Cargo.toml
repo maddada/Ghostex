@@ -15,6 +15,8 @@ path = "src/main.rs"
 [dependencies]
 # `pulseaudio`: the computer's sound on Linux, through libpulse-simple loaded at run time.
 voxl-server = { version = "=0.4.0", default-features = false, features = ["pulseaudio"] }
+# The system's own "keep the display on" request while a viewer watches (src/main.rs).
+ghostex-power-hold = { path = "../../packages/power-hold" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # posix_spawn with responsibility disclaimed (src/main.rs, become_own_privacy_identity).
@@ -31,3 +33,8 @@ lto = "thin"
 # upstream to tembo/voxl; drop this patch once a release has it.
 [patch.crates-io]
 voxl-server = { path = "vendor/voxl-server-0.4.0" }
+# Two changes, in its GHOSTEX-CHANGES.md: a lost packet no longer halves the speed or starts an endless
+# exchange of small packets.
+sctp-proto = { path = "vendor/sctp-proto-0.10.9" }
+# The same: one certificate less to make, a crypto library less to link.
+str0m-rust-crypto = { path = "vendor/str0m-rust-crypto-0.7.0" }

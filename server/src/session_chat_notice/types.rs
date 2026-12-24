@@ -367,6 +367,9 @@ pub struct SessionChatTerminalNotice {
     /// session_chat_omp_blocking.rs): part of what makes two readings the same notice, never sent
     /// to a client.
     request_identity: Option<String>,
+    /// `detected_at` is when the agent itself recorded this, not when Ghostex first saw it, so a
+    /// later one in the same words is another notice (`with_recorded_at`). Never sent to a client.
+    recorded: bool,
 }
 
 impl SessionChatTerminalNotice {
@@ -407,7 +410,20 @@ impl SessionChatTerminalNotice {
             sign_in: None,
             blocks_input: session_chat_notice_kind_blocks_input(kind),
             request_identity: None,
+            recorded: false,
         }
+    }
+
+    /// Dates the notice by the agent's own record of it instead of by when it was seen.
+    pub fn with_recorded_at(mut self, at: String) -> Self {
+        self.detected_at = at;
+        self.recorded = true;
+        self
+    }
+
+    /// Whether `detected_at` is the agent's own record of when it happened.
+    pub fn is_recorded(&self) -> bool {
+        self.recorded
     }
 
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
@@ -563,6 +579,7 @@ impl SessionChatTerminalNotice {
                 // The exact request, which the words can show alike for two requests
                 // (CDXC:SessionChat 2026-11-26 in session_chat_omp_blocking.rs).
                 && self.request_identity == other.request_identity
+                && (!self.recorded || self.detected_at == other.detected_at)
                 // Labels only: the highlight moves whenever the user arrows
                 // around in the terminal, and re-minting `detectedAt` for that
                 // would resurrect a card they just dismissed.
@@ -668,6 +685,18 @@ impl SessionChatTerminalNotice {
             && (self.kind == SESSION_CHAT_NOTICE_PERMISSION_PROMPT && self.blocks_input
                 || self.kind == SESSION_CHAT_NOTICE_OMP_INPUT_BLOCKED
                     && self.is_permission_request())
+    }
+
+    /// An approval on the screen, Codex's included, which reads as `codexInputBlocked` like every
+    /// other Codex dialog: what the session's approval marker follows (session_approval.rs).
+    pub fn shows_approval(&self) -> bool {
+        self.is_screen_approval()
+            || !self.auto_trust
+                && self.blocks_input
+                && self.kind == SESSION_CHAT_NOTICE_CODEX_INPUT_BLOCKED
+                && (self.title == crate::session_chat_codex_blocking::CODEX_APPROVAL_TITLE
+                    || crate::session_chat_codex_dialog::codex_approval_heading(&self.title)
+                        .is_some())
     }
 
     /// The session's login can never answer again (its organization disabled Claude

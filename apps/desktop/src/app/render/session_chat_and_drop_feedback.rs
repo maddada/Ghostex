@@ -47,9 +47,11 @@ impl GhostexGpuiApp {
             .native_chat_views
             .values()
             .chain(self.side_panel_chat_views())
+            .chain(self.island_chat_views())
         {
             view.update(cx, |_, cx| cx.notify());
         }
+        self.notify_island_terminals(cx);
         // The Kanban board, the Automate page and the Bot automations feed are cached views drawn from the same settings.
         self.native_kanban_notify_appearance(cx);
         self.native_automate_notify_appearance(cx);
@@ -143,7 +145,14 @@ impl GhostexGpuiApp {
             };
             let (title, message) = (progress.title.as_str(), progress.email.as_str());
             let hide_emails = crate::app::screenshot_mode::account_emails_hidden();
-            let message = if hide_emails {
+            let message = if crate::app::screenshot_mode::screenshot_mode_on() {
+                // Broadcast mode names no account here either: only its mark on the logo stays
+                // (CDXC:ScreenshotMode 2026-12-23 in app/screenshot_mode.rs).
+                match message {
+                    "" => String::new(),
+                    _ => ghostex_i18n::tr("Account").to_string(),
+                }
+            } else if hide_emails {
                 match message.split_once('@') {
                     Some((address, _)) => {
                         let chars: Vec<_> = address.chars().collect();

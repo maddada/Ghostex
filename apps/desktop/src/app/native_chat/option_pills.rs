@@ -25,22 +25,10 @@ fn measure_pill_text(text: String, scale: f32, fits: Rc<Cell<bool>>) -> impl Int
     .inset(px(0.0))
 }
 
-/// How much of the model's name the one-row chat box draws, so its text keeps its room
-/// (composer_rows.rs).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PillFit {
-    Full,
-    /// Without the muted effort after the name.
-    Name,
-    /// The agent's logo alone.
-    Icon,
-}
-
 fn pill(
     kind: &'static str,
     label: &str,
     values: &Value,
-    fit: PillFit,
     open: bool,
     appearance: &ChatAppearance,
     cx: &mut Context<NativeChatView>,
@@ -60,18 +48,13 @@ fn pill(
         .filter(|value| merged && !value.is_empty())
         .unwrap_or(label);
     let loading = display.is_empty();
-    let icon_only = kind == "mode";
-    // CDXC:SessionChat 2026-10-27 WHY: Codex's permission mode can stay unknown until its next turn (a `/clear` wipes the line that named it), so an unread mode still opens the Mode menu, whose rows are known, instead of waiting on a reading that may not come.
-    let title = if loading && kind == "mode" {
-        "Mode".to_string()
-    } else if loading {
+    let title = if loading {
         format!("Reading {}…", kind)
     } else {
         format!(
             "{}: {display}",
             match kind {
                 "model" => "Model",
-                "mode" => "Mode",
                 _ => "Options",
             }
         )
@@ -86,7 +69,7 @@ fn pill(
     } else {
         display
     };
-    let tooltip = if !loading && kind != "mode" {
+    let tooltip = if !loading {
         let shortcut = crate::app::hotkeys::gpui_configured_hotkey_label("openModelPicker");
         if kind == "model" {
             match shortcut.filter(|_| merged_menu(values)) {
@@ -108,10 +91,8 @@ fn pill(
     // row half empty.
     let suffix = values["modelMenu"]["pill"]["suffix"]
         .as_str()
-        .filter(|_| merged && !loading && fit == PillFit::Full)
+        .filter(|_| merged && !loading)
         .map(str::to_owned);
-    // With no logo to stand for it, the name stays.
-    let logo_only = fit == PillFit::Icon && !loading && values["agentIcon"].is_string();
     let sign_in_note = values["accountSignInNote"]
         .as_str()
         .filter(|_| kind == "model" && !loading)
@@ -133,11 +114,7 @@ fn pill(
         .min_w_0()
         .max_w(px(pill_max_width(kind) * scale))
         .h(px(24.0 * scale))
-        .px(px(if icon_only {
-            ICON_PILL_PADDING
-        } else {
-            PILL_PADDING
-        } * scale))
+        .px(px(PILL_PADDING * scale))
         .flex()
         .items_center()
         .justify_center()
@@ -180,18 +157,20 @@ fn pill(
         let logo = svg()
             .path(format!("agent-icons/{icon}.svg"))
             .text_color(gpui::rgb(color));
-        /*
-        React's `.gx-account-mark` in packages/core-ui/accounts/accounts.css: once the session is
-        bound to an account, the pill's logo grows to 19.2px and dims to 0.3 so the account's mark
-        can sit centred on it in the account monospace, 9.9px semibold, muted except on Codex.
-        A session without a bound account keeps the plain 14px logo.
-        */
+        // CDXC:AgentProviders 2026-12-24 DECISION:
+        // User: "we moved the number/letters outside of the icon and it's not nice. same in the bottom of sidebar".
+        // Once the session is bound to an account, its letters sit on the pill's logo: the logo
+        // grows to 19.2px and dims to 0.3, the letters are centred on it in the account monospace,
+        // semibold, muted except on Codex. A session without a bound account keeps the plain 14px
+        // logo. Supersedes the letters beside the logo of 2026-12-23 (Q2389 A). The phone's
+        // OptionPills.tsx draws the same.
         // CDXC:AgentProviders 2026-11-21 DECISION:
         // User: an account with an issue gets "a small dot top right of the account's icon" instead of
-        // its name turning yellow. A session bound to an account that needs signing in on its
+        // its name turning yellow. It stays here after the calmer accounts list took it off the
+        // sidebar's tiles (2026-12-23): here it means sending won't work. A session bound to an account that needs signing in on its
         // computer (Q4198 A; the tooltip says where) keeps the letters' usual colour and the mark
         // wears the Space tile's 4pt dot (native_sidebar/status.rs `corner_dot`) in Settings >
-        // Accounts' Needs sign-in amber, as on the sidebar's cards.
+        // Accounts' Needs sign-in amber.
         let issue_dot = || {
             signed_out.then(|| {
                 crate::app::native_sidebar::status::corner_dot(
@@ -228,7 +207,11 @@ fn pill(
                         ))
                         .line_height(px(9.9 * scale))
                         .text_color(if icon == "codex" {
-                            gpui::Hsla::from(gpui::rgb(0x7db8fb))
+                            gpui::Hsla::from(gpui::rgb(if appearance.light {
+                                0x285b8c
+                            } else {
+                                0x7db8fb
+                            }))
                         } else {
                             appearance.muted
                         })
@@ -243,100 +226,58 @@ fn pill(
                 .children(issue_dot()),
         });
     }
-    if icon_only {
-        // A mode not read yet keeps the grey pause glyph, as on the phone, so the button stays visible.
-        let mode = values["modeValue"].as_str().unwrap_or_default();
-        // Codex's permission modes take the colour of the Claude mode closest to them.
-        let (icon, color) = match mode {
-            "accept-edits" | "auto-edits" => ("mode-advance", 0xd3bff8),
-            "auto" | "approve-for-me" => ("mode-advance", 0xf6daa0),
-            "bypass" | "full-access" => ("mode-advance", 0xffb6c5),
-            "manual" | "ask-for-approval" | "ask" => ("mode-pause", 0xd2d4dc),
-            "plan" | "read-only" => ("mode-pause", 0xa6ddd8),
-            _ => ("mode-pause", 0xd2d4dc),
-        };
-        let mut color = gpui::rgb(color);
-        if appearance.light {
-            color.r *= 0.525;
-            color.g *= 0.525;
-            color.b *= 0.525;
-        }
-        item = item
-            .child(
-                svg()
-                    .path(format!("titlebar/{icon}.svg"))
-                    .w(px(16.0 * scale))
-                    .h(px(14.0 * scale))
-                    .text_color(color)
-                    .opacity(0.55),
+    item = item
+        .when(!loading, |item| {
+            item.child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    // CDXC:SessionChat 2026-12-23 WHY: In a pane too narrow for both, the name is cut first and the effort stays whole ("we have to keep effort shown please always", CDXC:Experience 2026-11-15); the tooltip has the whole name.
+                    .flex_shrink(1000.0)
+                    .text_ellipsis()
+                    .child(display.to_owned())
+                    .child(measure_pill_text(display.to_owned(), scale, name_box)),
             )
-            // While a restart into another mode waits ("Bypass when idle", chat core
-            // `menus/mode_restart.rs`), the button says so beside its glyph.
-            .when_some(
-                values["modeNote"].as_str().map(str::to_owned),
-                |item, note| {
-                    item.child(
-                        div()
-                            .min_w_0()
-                            .text_ellipsis()
-                            .text_color(appearance.muted)
-                            .child(note),
-                    )
-                },
-            );
-    } else {
-        item = item
-            .when(!loading && !(logo_only && kind == "model"), |item| {
-                item.child(
-                    div()
-                        .relative()
-                        .min_w_0()
-                        .text_ellipsis()
-                        .child(display.to_owned())
-                        .child(measure_pill_text(display.to_owned(), scale, name_box)),
-                )
-            })
-            .when_some(suffix, |item, suffix| {
-                item.child(
-                    div()
-                        .min_w_0()
-                        .flex_shrink(1000.0)
-                        .text_ellipsis()
-                        .text_color(appearance.muted.opacity(0.8))
-                        .relative()
-                        .child(measure_pill_text(suffix.clone(), scale, suffix_box))
-                        .child(suffix),
-                )
-            })
-            .when(loading, |item| {
-                item.child(
-                    div()
-                        .w(px(if kind == "model" { 52.0 } else { 36.0 } * scale))
-                        .h(px(10.0 * scale))
-                        .rounded_full()
-                        .bg(appearance.primary.opacity(0.24)),
-                )
-            });
-        if (kind == "options" || merged) && !loading {
-            for (key, icon) in [("fast", "bolt"), ("plan", "map")] {
-                if values[key] == true {
-                    item = item.child(
-                        svg()
-                            .path(format!("titlebar/{icon}.svg"))
-                            .size(px(12.0 * scale))
-                            .text_color(appearance.primary),
-                    );
-                }
+        })
+        .when_some(suffix, |item, suffix| {
+            item.child(
+                div()
+                    .min_w_0()
+                    .text_ellipsis()
+                    .text_color(appearance.muted.opacity(0.8))
+                    .relative()
+                    .child(measure_pill_text(suffix.clone(), scale, suffix_box))
+                    .child(suffix),
+            )
+        })
+        .when(loading, |item| {
+            item.child(
+                div()
+                    .w(px(if kind == "model" { 52.0 } else { 36.0 } * scale))
+                    .h(px(10.0 * scale))
+                    .rounded_full()
+                    .bg(appearance.primary.opacity(0.24)),
+            )
+        });
+    if (kind == "options" || merged) && !loading {
+        for (key, icon) in [("fast", "bolt"), ("plan", "map")] {
+            if values[key] == true {
+                item = item.child(
+                    svg()
+                        .path(format!("titlebar/{icon}.svg"))
+                        .size(px(12.0 * scale))
+                        .text_color(appearance.primary),
+                );
             }
         }
-        item = item.child(
-            svg()
-                .path("titlebar/chevron-down.svg")
-                .size(px(12.0 * scale))
-                .flex_shrink_0()
-                .text_color(appearance.primary),
-        );
     }
+    item = item.child(
+        svg()
+            .path("titlebar/chevron-down.svg")
+            .size(px(12.0 * scale))
+            .flex_shrink_0()
+            .text_color(appearance.primary),
+    );
     item.on_click(cx.listener(move |chat, _, window, cx| {
         if merged {
             chat.show_model_menu(bounds.get(), window, cx);
@@ -371,11 +312,9 @@ impl NativeChatView {
         values
     }
 
-    /// The pills' width at `fit`; `drawn` leaves out the options pill while More actions has it.
+    /// The pills' width with nothing cut.
     pub(super) fn option_pills_width(
         &self,
-        fit: PillFit,
-        drawn: bool,
         appearance: &ChatAppearance,
         window: &gpui::Window,
     ) -> f32 {
@@ -408,13 +347,9 @@ impl NativeChatView {
             // The merged pill's muted suffix, with the 4px gap that sets it off from the name.
             let suffix = pill["suffix"]
                 .as_str()
-                .filter(|_| kind == "model" && !label.is_empty() && fit == PillFit::Full)
+                .filter(|_| kind == "model" && !label.is_empty())
                 .map_or(0.0, |suffix| text_width(suffix) + 4.0 * scale);
-            let logo_only =
-                kind == "model" && fit == PillFit::Icon && values["agentIcon"].is_string();
-            let text_width = if logo_only && !label.is_empty() {
-                0.0
-            } else if label.is_empty() {
+            let text_width = if label.is_empty() {
                 (if kind == "model" { 52.0 } else { 36.0 }) * scale
             } else {
                 text_width(label) + suffix
@@ -450,23 +385,13 @@ impl NativeChatView {
             width += text_width(name)
                 + (AGENT_CHIP_PADDING * 2.0 + AGENT_TILE + AGENT_CHIP_GAP + 2.0) * scale;
         }
-        let options_away = drawn && self.snapshot["composerOverflow"]["optionsOverflowed"] == true;
-        if values["showOptions"] == true && !merged && !options_away {
+        if values["showOptions"] == true && !merged {
             width += measure("options") + 2.0 * scale;
-        }
-        if self.snapshot["optionMenus"]["mode"]
-            .as_array()
-            .is_some_and(|rows| !rows.is_empty())
-        {
-            let note = values["modeNote"]
-                .as_str()
-                .map_or(0.0, |note| text_width(note) + 4.0 * scale);
-            width += (30.0 * scale + note).min(pill_max_width("mode") * scale);
         }
         width - self.option_pills_lead_in(values) * scale
     }
 
-    /// CDXC:SessionChat 2026-12-22 WHY: The first pill's icon sits where the text starts when the text has the box's width (`PAD` + `TEXT_INSET`, 14px from the border), so nothing on the left moves sideways as the box goes from one row to two. The pill carries its own padding (its hover background) before the icon, so the row is pulled left by what that padding has over `TEXT_INSET`. Replaces the 2026-11-14 rule, which lined the icon up with a square Send button the box no longer has.
+    /// CDXC:SessionChat 2026-12-23 WHY: The first pill's icon sits right under the first letter of the text (`PAD` + `TEXT_INSET`, 14px from the border). The pill carries its own padding (its hover background) before the icon, so the row is pulled left by what that padding has over `TEXT_INSET`. Replaces the 2026-11-14 rule, which lined the icon up with a square Send button the box no longer has.
     fn option_pills_lead_in(&self, values: &Value) -> f32 {
         (self.first_pill_padding(values) - super::composer_rows::TEXT_INSET).max(0.0)
     }
@@ -481,11 +406,6 @@ impl NativeChatView {
             && self.snapshot["composerOverflow"]["optionsOverflowed"] != true
         {
             PILL_PADDING
-        } else if self.snapshot["optionMenus"]["mode"]
-            .as_array()
-            .is_some_and(|rows| !rows.is_empty())
-        {
-            ICON_PILL_PADDING
         } else {
             0.0
         }
@@ -499,7 +419,6 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let values = &self.option_pill_values();
-        let fit = self.composer_rows.pills;
         let merged = values["modelMenu"].is_object();
         let open =
             |kind: &str| self.chat_menu_is_open(super::menu_toggle::option_pill_trigger_id(kind));
@@ -524,7 +443,6 @@ impl NativeChatView {
                     "model",
                     model,
                     values,
-                    fit,
                     open("model"),
                     appearance,
                     cx,
@@ -540,25 +458,7 @@ impl NativeChatView {
                         "options",
                         options,
                         values,
-                        fit,
                         open("options"),
-                        appearance,
-                        cx,
-                        None,
-                    ))
-                },
-            )
-            .when(
-                self.snapshot["optionMenus"]["mode"]
-                    .as_array()
-                    .is_some_and(|rows| !rows.is_empty()),
-                |item| {
-                    item.child(pill(
-                        "mode",
-                        values["mode"].as_str().unwrap_or_default(),
-                        values,
-                        fit,
-                        open("mode"),
                         appearance,
                         cx,
                         None,
@@ -570,13 +470,10 @@ impl NativeChatView {
 }
 
 /// The widest a pill grows before its text is cut: the model name gets the room, since it is the
-/// longest label (provider/model), the options pill stays compact. The mode pill is a glyph alone
-/// except while a restart waits, when its note says what it waits on ("Chrome on when idle · 2
-/// background tasks running", gx-chat-core menus/mode_restart.rs), so it may grow for that note.
+/// longest label (provider/model), the options pill stays compact.
 fn pill_max_width(kind: &str) -> f32 {
     match kind {
         "model" => 320.0,
-        "mode" => 360.0,
         _ => 160.0,
     }
 }
@@ -592,9 +489,8 @@ pub(super) fn agent_accent(icon: &str, appearance: &ChatAppearance) -> u32 {
 }
 
 const AGENT_CHIP_PADDING: f32 = 8.0;
-/// A pill's inner padding either side of its label, and of an icon-only pill.
+/// A pill's inner padding either side of its label.
 const PILL_PADDING: f32 = 10.0;
-const ICON_PILL_PADDING: f32 = 6.0;
 const AGENT_TILE: f32 = 14.0;
 const AGENT_CHIP_GAP: f32 = 4.0;
 

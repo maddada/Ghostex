@@ -221,7 +221,7 @@ pub(super) fn record_sent_prompt(
         let _ = append_session_sent(session_key, text, now_ms);
     }
     let parts: Vec<&str> = session_key
-        .map(|key| key.split(':').collect())
+        .map(|key| super::identity::chat_storage_key(key).split(':').collect())
         .unwrap_or_default();
     let prompt_id = format!(
         "sent:{}",

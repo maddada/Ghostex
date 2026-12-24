@@ -230,7 +230,9 @@ impl Render for GhostexGpuiApp {
         self.maybe_open_native_mode_intro(cx);
         // After onboarding: the How Ghostex works window (app/onboarding_wrap_up.rs).
         self.maybe_run_onboarding_wrap_up(cx);
-        crate::app::workspace_windows::sync_workspace_window_title(window, &self.project_name, cx);
+        let lane = self.islands_window_name(cx);
+        let name = lane.as_deref().unwrap_or(&self.project_name);
+        crate::app::workspace_windows::sync_workspace_window_title(window, name, cx);
         self.sync_main_window_glass(window, cx);
         crate::app::window::frosted_host::sync_frosted_tooltip_presenter(window, cx);
         crate::app::render::terminal_agent_action_bar::drop_unseen_terminal_bar_hosts(window, cx);
@@ -238,6 +240,10 @@ impl Render for GhostexGpuiApp {
         self.native_docs_drop_unseen_format_bar(cx);
         self.native_docs_drop_unseen_notes_windows(cx);
         self.main_window_display_id = window.display(cx).map(|display| display.id());
+        self.background_page_frame = Some((
+            self.background_browser_page_bounds(window),
+            window.scale_factor(),
+        ));
         #[cfg(target_os = "windows")]
         if self.windows_first_run_setup_state != GpuiWindowsFirstRunSetupState::Ready {
             return self.render_windows_first_run_setup(cx);
@@ -278,6 +284,7 @@ impl Render for GhostexGpuiApp {
         self.sync_terminal_search_inputs(window, cx);
         self.sync_composited_terminal_keyboard_owner(window, cx);
         self.sync_browser_page_row_focus(window, cx);
+        self.islands_release_keyboard(window, cx);
         self.drain_pending_keyboard_handoff_in_render(window, cx);
         self.sync_session_chat_pane_focus(window, cx);
         self.refresh_zmx_persistence_focused_terminal_if_changed(cx);
@@ -317,8 +324,9 @@ impl Render for GhostexGpuiApp {
 
         // An art theme's artwork, under everything else in the window (helpers/window_art.rs).
         let art_backdrop = window_art_backdrop(cx);
+        let root = self.with_root_action_handlers(v_flex(), cx);
         let content = self
-            .with_root_action_handlers(v_flex(), cx)
+            .with_islands_keys(root, cx)
             // CDXC:Hotkeys 2026-09-25 DECISION:
             // User: hotkeys go to the Code editor only while it is focused, not whenever it is open. A CEF page keeps AppKit's first responder until something takes it, so clicking the sidebar, a header or the tab strip left Code (or a browser page) receiving every chord. Clicks inside a CEF page never reach GPUI, so a GPUI mouse-down is always a click outside it and hands the keyboard back to the window.
             .capture_any_mouse_down(cx.listener(|app, _: &MouseDownEvent, window, cx| {
@@ -344,9 +352,11 @@ impl Render for GhostexGpuiApp {
                         }))
                 },
             )
-            .when(self.active_mode == TitlebarMode::Browser, |this| {
-                this.key_context(BROWSER_KEY_CONTEXT)
-            })
+            // In Islands each page has the Browser's keys for itself (islands/page_pane.rs).
+            .when(
+                self.active_mode == TitlebarMode::Browser && !self.islands_on(),
+                |this| this.key_context(BROWSER_KEY_CONTEXT),
+            )
             .when(titlebar_popup_dismissal_active, |this| {
                 /*
                 Native titlebar dropdowns live in non-activating panels, while
@@ -441,8 +451,13 @@ impl Render for GhostexGpuiApp {
             // Space holds Talk in a voice call while nothing has the keyboard, and the hold's key coming
             // up ends it (voice_agent/hold_to_talk.rs); both run before any field or terminal sees the key.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                this.sidebar_undo_note_key(event);
-                if this.voice_agent_space_down(event, window, cx) {
+                let voice = this.voice_agent_space_down(event, window, cx);
+                let islands = !voice && this.islands_key_down(event, window, cx);
+                // A key that walks Flow's islands types nothing.
+                if !islands {
+                    this.sidebar_undo_note_key(event);
+                }
+                if voice || islands {
                     window.prevent_default();
                     cx.stop_propagation();
                 }
@@ -482,21 +497,32 @@ impl Render for GhostexGpuiApp {
                 if this.in_window_popup_has_keyboard(window, cx) {
                     return;
                 }
-                if this
-                    .wake_focused_sleeping_command_placeholder_from_keystroke(&event.keystroke, cx)
+                // Ghostex Flow is in place of every pane: a session asleep in one behind it would wake
+                // and take the letter typed in an island.
+                let panes_hear = !this.islands_on();
+                if panes_hear
+                    && this.wake_focused_sleeping_command_placeholder_from_keystroke(
+                        &event.keystroke,
+                        cx,
+                    )
                 {
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
                 }
-                if this
-                    .wake_focused_sleeping_agents_placeholder_from_keystroke(&event.keystroke, cx)
+                if panes_hear
+                    && this.wake_focused_sleeping_agents_placeholder_from_keystroke(
+                        &event.keystroke,
+                        cx,
+                    )
                 {
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
                 }
-                if this.open_view_from_view_picker_keystroke(&event.keystroke, window, cx) {
+                if panes_hear
+                    && this.open_view_from_view_picker_keystroke(&event.keystroke, window, cx)
+                {
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
@@ -566,7 +592,9 @@ impl Render for GhostexGpuiApp {
                 };
                 // A focused terminal deliberately lets composition keys reach the platform
                 // text input handler. Forwarding them again here would commit the accent early.
-                if terminal.read(cx).focus_handle(cx).is_focused(window) {
+                if terminal.read(cx).focus_handle(cx).is_focused(window)
+                    && !this.island_terminal_hears_no_letters(cx)
+                {
                     return;
                 }
                 let Some(text) = committed_terminal_text_from_key_down_event(event) else {
@@ -600,6 +628,8 @@ impl Render for GhostexGpuiApp {
                     this.cancel_view_tab_drag(cx);
                 }),
             )
+            // First, so it hears a scroll before anything else in the window.
+            .child(self.swipe_keys_listener(cx))
             // Starts the frame's list of the sidebar extensions' web blocks on screen
             // (extensions/web_blocks.rs); before anything that can draw one.
             .child(self.extension_web_blocks_frame_start())
@@ -698,13 +728,28 @@ impl Render for GhostexGpuiApp {
                         this.child(self.render_sidebar_resize_divider(cx))
                     })
                     // Under glass the frame's gutter is a ring the card sits in, painted before it.
-                    .when(window_glass_active(), |this| {
+                    .when(window_glass_active() && !self.islands_on(), |this| {
                         this.child(crate::app::element::work_area_frame_glass_gutter(
                             card_left_gutter == 0.0,
                             card_notch,
                         ))
                     })
                     .map(|row| {
+                        // Islands has no card and no header (app/islands/): the strip has the
+                        // whole of the card's place, and starts past the macOS lights.
+                        if self.islands_on() {
+                            let left =
+                                card_left_gutter + card_notch.map_or(0.0, |notch| notch.width);
+                            let beside_rail =
+                                (card_left_gutter == 0.0).then(|| self.sidebar_rail_width());
+                            let islands = self.render_islands(left, window, cx);
+                            return row
+                                .child(crate::app::element::work_area_frame_glass_ground(
+                                    beside_rail,
+                                    self.islands_ground_cards(cx),
+                                ))
+                                .child(div().flex_1().h_full().min_w_0().child(islands));
+                        }
                         /*
                         CDXC:Titlebar 2026-09-20 WHY:
                         The header floats (the decision is on it, in

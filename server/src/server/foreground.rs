@@ -381,6 +381,7 @@ pub async fn run_gxserver_foreground(
         repository_clone_jobs: RepositoryCloneJobManager::default(),
         session_chat_followers: Arc::new(Mutex::new(HashMap::new())),
         session_chat_option_cache: Arc::new(Mutex::new(HashMap::new())),
+        settings_patch_queue: Default::default(),
         share_manager: Arc::new(crate::sharing::ShareManager::new(
             paths.root_dir.clone(),
             local_port,
@@ -481,6 +482,7 @@ pub async fn run_gxserver_foreground(
     let (metadata_cleanup_tx, metadata_cleanup_rx) = tokio::sync::oneshot::channel();
     let http_drain_rx = shutdown_tx.subscribe();
     let loopback_v6_task = loopback_v6_listener.map(|listener| {
+        let listener = send_at_once(listener);
         let mut shutdown_rx = shutdown_tx.subscribe();
         let app = app.clone();
         tokio::spawn(async move {
@@ -495,6 +497,7 @@ pub async fn run_gxserver_foreground(
         })
     });
     let mut serve_task = {
+        let listener = send_at_once(listener);
         let mut shutdown_rx = shutdown_tx.subscribe();
         tokio::spawn(async move {
             axum::serve(
@@ -626,6 +629,8 @@ pub async fn run_gxserver_foreground(
     // The No project project and the one-time move of Main Hub's chats into it.
     crate::no_project::start_no_project_pass(state.clone());
     storage_cleanup_sweep::start_storage_cleanup_sweep(state.clone());
+    // Whether this computer is in use and how much room it has (free_computers/).
+    crate::free_computers::start(state.clone());
     // The Storage page's cleanups and low-space notice (storage_extension/).
     crate::storage_extension::start(state.clone());
     sidebar_spaces_switch::start_sidebar_spaces_switch_watch(state.clone());
@@ -647,6 +652,7 @@ pub async fn run_gxserver_foreground(
     crate::session_chat_mode_restart::resume_waiting_restarts(&state);
     coordinator_runtime::start_coordinator_runtime(state.clone());
     lead_runtime::start_lead_runtime(state.clone());
+    subworker_runtime::start_subworker_runtime(state.clone());
     session_stall_runtime::start_session_stall_runtime(state.clone());
     network_status_runtime::start_network_status_runtime(state.clone());
     autopilot_runtime::start_autopilot_runtime(state.clone());
@@ -673,6 +679,7 @@ pub async fn run_gxserver_foreground(
     crate::visual_pages::resume_answer_deliveries(state.clone());
     crate::visual_pages::resume_pending_withdrawals(state.clone());
     crate::session_needs_you::resume_suggestion_answers(state.clone());
+    crate::session_needs_you::resume_approvals(state.clone());
     // The branch chip of every open chat follows its folder's branch (session_branch_change.rs).
     crate::session_branch_change::start_branch_watch(state.clone());
     /*
@@ -691,6 +698,7 @@ pub async fn run_gxserver_foreground(
         crate::session_chat_model_selection::sender(&state),
         session_chat_queue_publisher_factory(&state),
         session_chat_queue_notice_reader(&state),
+        crate::session_chat_queue_runtime::session_chat_queue_limit_reader(&state),
         session_chat_queue_composer_reader(&state),
         session_chat_queue_compacting_refresher(&state),
         session_chat_queue_waker(&state),
@@ -798,6 +806,9 @@ pub async fn run_gxserver_foreground(
     let worktree_branch_rename_task = spawn_worktree_branch_rename_task(&state);
     // A coordinator's merged threads cleaned up by themselves (work_cleanup_threads.rs).
     let work_auto_cleanup_task = super::work_cleanup_threads::spawn_work_auto_cleanup_task(&state);
+    // Threads marked done by themselves, closed once nothing is left in them.
+    let finished_thread_close_task =
+        super::finished_thread_close::spawn_finished_thread_close_task(&state);
     let session_chat_follower_sync_task = spawn_session_chat_follower_sync_task(&state);
     let session_chat_fleet_status_task =
         crate::session_chat_fleet_status::spawn_fleet_status_task(&state);
@@ -805,8 +816,11 @@ pub async fn run_gxserver_foreground(
         crate::session_chat_async_questions::spawn_async_question_status_task(&state);
     crate::session_chat_mention_paths::install(&state.paths, &state.metadata.server_id);
     crate::chat_message_numbers::install(&state);
+    crate::chat_compactions::install(&state.paths, &state.metadata.server_id);
     let session_chat_open_questions_task =
         crate::session_chat_open_questions::spawn_open_questions_task(&state);
+    let session_chat_finished_pages_task =
+        crate::session_chat_finished_pages::spawn_finished_pages_task(&state);
     let freebuff_activity_task = crate::freebuff_activity::spawn_freebuff_activity_task(&state);
     let dsh_activity_task = crate::dsh_activity::spawn_dsh_activity_task(&state);
     let hookless_activity_task = crate::hookless_activity::spawn_hookless_activity_task(&state);
@@ -880,6 +894,11 @@ pub async fn run_gxserver_foreground(
                 crate::zmx::watch_session_host_registrations();
             });
             crate::chat_search::start_with_gxserver(&deferred_state);
+            crate::flow_agent::start_with_gxserver(&deferred_state);
+            let lanes_state = deferred_state.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::flow_lanes::drop_gone_chats(&lanes_state);
+            });
             crate::agentbox::start_agentbox_activity_poller(deferred_state.clone());
             crate::cloud_boxes::start_cloud_boxes_scheduler(deferred_state.clone());
             crate::claude_cloud::start_claude_cloud_poller(deferred_state.clone());
@@ -942,16 +961,28 @@ pub async fn run_gxserver_foreground(
     let shutdown_tail_started = std::time::Instant::now();
     let mut shutdown_tail_steps: Vec<(&str, u128)> = Vec::new();
     let step_started = std::time::Instant::now();
+    // A phone's Voice panel made Ghostex Microphone the default input: it goes back now, or the
+    // computer would keep a silent microphone after gxserver stops (a call nobody hears). Costs
+    // nothing when no phone switched it; bounded so it cannot hold the exit.
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        tokio::task::spawn_blocking(crate::remote_screen::mic::input_route::give_back_for_shutdown),
+    )
+    .await;
+    shutdown_tail_steps.push(("remoteScreenInput", step_started.elapsed().as_millis()));
+    let step_started = std::time::Instant::now();
     agent_metadata_title_sync_task.abort();
     session_lifecycle_sweep_task.abort();
     session_git_status_refresh_task.abort();
     project_metadata_refresh_task.abort();
     worktree_branch_rename_task.abort();
     work_auto_cleanup_task.abort();
+    finished_thread_close_task.abort();
     session_chat_follower_sync_task.abort();
     session_chat_fleet_status_task.abort();
     session_chat_async_question_status_task.abort();
     session_chat_open_questions_task.abort();
+    session_chat_finished_pages_task.abort();
     freebuff_activity_task.abort();
     dsh_activity_task.abort();
     hookless_activity_task.abort();
@@ -1019,6 +1050,23 @@ pub async fn run_gxserver_foreground(
         });
     }
     Ok(GxserverForegroundResult { reused: false })
+}
+
+/// Every connection this listener accepts sends each write at once (`TCP_NODELAY`).
+///
+/// CDXC:RemoteScreen 2026-12-22 WHY: without it the system holds the last small piece of a write
+/// back until the viewer confirms the one before, up to 40 ms on Linux. A remote screen carried
+/// through gxserver (`remote_screen/proxy.rs`) then arrived in bunches: measured at 4K and 30
+/// frames a second, 1 frame in 20 came 75 ms after the last one, and 39 ms with this on. Terminals
+/// and chat send small writes over the same listener. The peer listener and the share proxy use it
+/// too.
+pub(crate) fn send_at_once(
+    listener: TcpListener,
+) -> axum::serve::TapIo<TcpListener, fn(&mut tokio::net::TcpStream)> {
+    use axum::serve::ListenerExt;
+    listener.tap_io(|connection| {
+        let _ = connection.set_nodelay(true);
+    })
 }
 
 /// CDXC:ServerDaemon 2026-10-09 WHY:

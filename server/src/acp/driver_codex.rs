@@ -1206,7 +1206,7 @@ fn restart_codex_until_settled(
             return Ok(());
         }
     }
-    Err("Codex's sandbox setting for this folder kept changing while the chat restarted, so the message was not sent. Send it again, or pick a level on the Mode button.".to_string())
+    Err("Codex's sandbox setting for this folder kept changing while the chat restarted, so the message was not sent. Send it again, or pick a level under Mode in the model list.".to_string())
 }
 
 /// Build `(approvalPolicy, approvalsReviewer, sandboxPolicy)` for Codex `turn/start` matching
@@ -1717,12 +1717,24 @@ fn spawn_and_init_codex(
     // alone (`keep_default::thread_profile_config`): the retry after an unarchive and the new
     // thread after a resume that found no saved one each get their own. The thread runs on the
     // name of the last request sent, the one that was answered.
+    let skip_project_doc = crate::coordinators::launched_as_v2_coordinator();
     let sent_profile_name: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
     let thread_config = || -> Option<Value> {
-        let (plain, table) = profile_table.as_ref()?;
-        let name = keep_default::profile_name(plain, &keep_default::fresh_profile_suffix());
-        let config = keep_default::thread_profile_config(&name, table.clone());
-        *sent_profile_name.borrow_mut() = Some(name);
+        let mut config = if let Some((plain, table)) = profile_table.as_ref() {
+            let name = keep_default::profile_name(plain, &keep_default::fresh_profile_suffix());
+            let cfg = keep_default::thread_profile_config(&name, table.clone());
+            *sent_profile_name.borrow_mut() = Some(name);
+            cfg
+        } else if skip_project_doc {
+            json!({})
+        } else {
+            return None;
+        };
+        if skip_project_doc {
+            if let Some(obj) = config.as_object_mut() {
+                obj.insert("project_doc_max_bytes".to_string(), json!(0));
+            }
+        }
         Some(config)
     };
     let (init_approval, init_reviewer, _) = codex_turn_policies(approval_level, read_only, &roots);
@@ -2833,6 +2845,7 @@ fn spawn_codex_stdout_reader(
                     return;
                 };
                 t_out.spool_reply(&msg);
+                super::screen_input::watch(&msg);
                 if gen_out.load(Ordering::Acquire) != my_gen {
                     return;
                 }
@@ -3677,6 +3690,12 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                 argv.push(feat);
             }
         }
+        if crate::coordinators::launched_as_v2_coordinator()
+            && !argv.iter().any(|arg| arg.contains("project_doc_max_bytes"))
+        {
+            argv.push("-c".to_string());
+            argv.push(crate::coordinators::CODEX_SKIP_PROJECT_DOC_CONFIG.to_string());
+        }
     }
     if super::driver_claude::background_compaction_enabled() {
         let codex_home = acp_envs
@@ -3812,7 +3831,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         .resume_session_id
         .as_deref()
         .map(str::trim)
-        .filter(|id| !id.is_empty() && !parsed.fork_session);
+        .filter(|id| !id.is_empty() && !parsed.fork_session && !parsed.open_now);
     let process_gen = Arc::new(AtomicU64::new(u64::from(deferred.is_none())));
 
     let mut proc_opt = if let Some(id) = deferred {
@@ -3905,7 +3924,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "switch_to_cli",
         "rewind",
         "turn_options",
-        "dismiss_notice"
+        "dismiss_notice",
+        "open"
     ]);
     let channel_agent = format!("acp:{}", spec.family);
     let mut reconnecting = false;
@@ -4601,6 +4621,29 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         ),
                         Err(err) => ep.ack(id, false, Value::Null, Some(&err)),
                     }
+                }
+                // A restored host opens its conversation with the first message. A chat that comes
+                // back to Codex asks for it at once, so a Codex that is signed out or can't start is
+                // known before the chat leaves the agent it has (joined_chat/switch.rs).
+                "open" => {
+                    if proc_opt.is_none() {
+                        if let Err(err) = restart_codex_until_settled(
+                            &mut proc_opt,
+                            &spawn_cfg,
+                            &state,
+                            &activity,
+                            &child_pid,
+                            &active_transport,
+                            &process_gen,
+                        ) {
+                            open_failed(&err);
+                            if first_open {
+                                break 'host;
+                            }
+                            continue;
+                        }
+                    }
+                    ep.ack(id, true, json!({ "opened": true }), None);
                 }
                 "rewind" => {
                     let message_id = params

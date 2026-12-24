@@ -32,11 +32,19 @@ Video:
   --motion-framerate            max frames per second while a quarter of the
                                 screen or more changes, each given the bits of
                                 the frames it replaces (default: no limit)
+  --roomy-motion-framerate      the same limit while the connection has room to
+                                spare (default: --motion-framerate)
   --crf                         base quality (default 24)
   --max-kbps, --min-kbps        adaptive bitrate ceiling and floor
                                 (default 30000, 2000)
-  --preset                      x264 preset (default ultrafast)
-  --encoder-threads             x264 sliced threads (default min(4, cores/4))
+  --preset                      x264 preset (default ultrafast), or screen:
+                                close to superfast's picture in about half the
+                                time on scrolled text
+  --encoder                     auto (default): the graphics chip where it can
+                                (a Mac, Linux with an NVIDIA card), else x264;
+                                hardware: the same, on Windows too;
+                                software: always x264
+  --encoder-threads             x264 sliced threads (default min(8, cores/4))
   --adaptive-threads            encode on one thread, fanning out only under
                                 sustained heavy motion (default false)
   --paintover-crf, --paintover-burst, --paintover-delay-ms
@@ -46,6 +54,14 @@ Video:
                                 (experimental, default 1)
   --convert-threads, --coalesce-us
                                 tuning (default 4, 0)
+
+Direct route (the picture over WebRTC beside the WebSocket, for viewers far away):
+  --direct                      offer it (default false)
+  --direct-min-rtt              only to viewers at least this many milliseconds
+                                away (default 15)
+  --direct-stun                 HOST:PORT of a STUN server, which tells both
+                                sides their address outside their router
+                                (default: none is asked)
 ";
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -73,7 +89,8 @@ Desktop (the X11 display in $DISPLAY):
 const DESKTOP: &str = "
 Desktop (this Mac's screen):
   --display                     display to stream: an index (0 is the main
-                                display) or a display ID
+                                display) or a display ID; id:<ID> is
+                                always an ID
   --capture-scale               streamed pixels per point (default: native,
                                 within the budget)
   --max-capture-pixels          pixel budget for the automatic scale

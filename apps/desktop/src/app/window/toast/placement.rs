@@ -1,7 +1,10 @@
 //! Where the toast stacks sit in the window.
 //!
 //! CDXC:AppModal 2026-12-22 DECISION:
-//! User: "i don't like the toasts appearing top side of the window now.. let's please make them appear somewhere better", and on the toast options page they picked "Next to the cause" (Q2221). Toasts draw inside the main window on every platform. A chat list action's Undo (Park, Pin, Snooze, Close) sits beside the sidebar row it was done on; every other toast (the Inbox's Undo, a long paste's Keep inline, finished and failed work, progress) sits just above the controls of the chat it came from or the focused chat (its Inbox bar or chat box), centred on them; with no chat on screen the stack sits at the bottom centre, 47px up. A row that is no longer drawn sends its Undo to that stack. Supersedes the 2026-12-08 decision that drew toasts in a window of their own on macOS and Windows (the Linux in-window stack is now everyone's) and the 2026-12-21 Undo stack under the header (#1974).
+//! User: "i don't like the toasts appearing top side of the window now.. let's please make them appear somewhere better", and on the toast options page they picked "Next to the cause" (Q2221). Toasts draw inside the main window on every platform. A chat list action's Undo (Park, Pin, Snooze, Close) sits at the height of the sidebar row it was done on; every other toast (the Inbox's Undo, a long paste's Keep inline, finished and failed work, progress) sits just above the controls of the chat it came from or the focused chat (its Inbox bar or chat box), centred on them; with no chat on screen the stack sits at the bottom centre, 47px up. Supersedes the 2026-12-08 decision that drew toasts in a window of their own on macOS and Windows (the Linux in-window stack is now everyone's) and the 2026-12-21 Undo stack under the header (#1974).
+//!
+//! CDXC:AppModal 2026-12-24 DECISION:
+//! User, of the Undo starting over the sidebar's right edge: "this is overlapping here wish it wasn't overlapping and it was always anchoreed to be outside of the sidebar". A sidebar action's notice starts a small gap right of the sidebar's outer edge, which is the work area card's left edge, never of the row, whose right end is inset by an amount each layout picks for itself. Its shadow is cut at that edge. It follows the sidebar as it is resized or slides, sits beside the rail while the sidebar is hidden, and beside the floating sidebar while that is out. A row that is no longer drawn leaves its notice at the height it was last drawn at, superseding the 2026-12-22 rule that sent it above the chat's controls. In a narrow window the card narrows and its title ends in ….
 //!
 //! CDXC:AppModal 2026-12-22 WHY:
 //! The stacks are placed while the window prepaints, after the sidebar and the chats laid out this frame, so a chat box that grows or a sidebar that scrolls moves its toast in the same frame. The chats and the sidebar are cached views whose measuring canvases only run when they draw again; a reused frame keeps its bounds, so their last measurement is still where they are. A chat drawn this frame marks itself (`drawn_chat_marker`), so a chat hidden behind another view never anchors a toast.
@@ -14,26 +17,21 @@ use gpui::{AvailableSpace, EntityId, WindowId};
 use super::*;
 use crate::app::native_chat::state::NativeChatView;
 
-/// How far a toast sits from the row or controls it belongs to.
+/// How far a notice sits from the sidebar's outer edge. On macOS its × hangs over the card's left
+/// corner by `GPUI_APP_TOAST_CLOSE_OUTSET`, which this has to hold.
 const ANCHOR_GAP: f32 = 12.0;
 /// The least room a stack keeps from the window's edges.
 const EDGE_MARGIN: f32 = 8.0;
+/// The narrowest a notice beside the sidebar gets: its dot, a few letters and a whole Undo.
+const BESIDE_MIN_WIDTH: f32 = 160.0;
 
 thread_local! {
-    /// Each sidebar chat row's frame as the sidebar last laid it out, by window and
-    /// `sidebarSessionId`.
+    /// Each sidebar row's frame as the sidebar last laid it out, by window and `sidebarSessionId`.
+    /// A row that is gone keeps its last one, so the notice about it stays where it was.
     static SIDEBAR_ROWS: RefCell<HashMap<WindowId, HashMap<String, Bounds<Pixels>>>> =
         RefCell::new(HashMap::new());
     /// The chat views drawn in the window's frame so far (`begin_toast_frame`).
     static DRAWN_CHATS: RefCell<Vec<EntityId>> = const { RefCell::new(Vec::new()) };
-}
-
-/// The sidebar is laying out its rows again: forget the ones it drew last time in this window.
-pub(crate) fn sidebar_rows_start(window: &Window) {
-    let id = window.window_handle().window_id();
-    SIDEBAR_ROWS.with_borrow_mut(|rows| {
-        rows.remove(&id);
-    });
 }
 
 /// A chat row the sidebar laid out at `bounds`.
@@ -46,9 +44,63 @@ pub(crate) fn note_sidebar_row(window: &Window, session_id: &str, bounds: Bounds
     });
 }
 
-fn sidebar_row(window: &Window, session_id: &str) -> Option<Bounds<Pixels>> {
-    let id = window.window_handle().window_id();
-    SIDEBAR_ROWS.with_borrow(|rows| rows.get(&id)?.get(session_id).copied())
+fn sidebar_row(window: WindowId, session_id: &str) -> Option<Bounds<Pixels>> {
+    SIDEBAR_ROWS.with_borrow(|rows| rows.get(&window)?.get(session_id).copied())
+}
+
+/// The notices about sidebar rows and where the sidebar ends.
+pub(crate) struct BesideSidebar {
+    pub(crate) view: gpui::Entity<GpuiAppToastWindow>,
+    /// The row's `sidebarSessionId`, for the notice's height.
+    pub(crate) row: Option<String>,
+    /// The floating sidebar's window and how far its top is below this window's, while it is out:
+    /// it draws the rows then.
+    pub(crate) floating: Option<(WindowId, Pixels)>,
+    /// The sidebar's outer edge, from the window content's left.
+    pub(crate) edge: f32,
+    /// How wide the cards may get for a long title.
+    pub(crate) widest: f32,
+}
+
+impl BesideSidebar {
+    /// The row's middle in the main window, where it was last drawn.
+    fn row_middle(&self, window: &Window) -> Option<Pixels> {
+        let row = self.row.as_deref()?;
+        let floating = self
+            .floating
+            .and_then(|(panel, top)| sidebar_row(panel, row).map(|bounds| bounds.center().y + top));
+        floating.or_else(|| {
+            sidebar_row(window.window_handle().window_id(), row).map(|bounds| bounds.center().y)
+        })
+    }
+}
+
+/// A notice card's width beside the sidebar's `edge`: `wanted`, or what the window leaves.
+fn beside_width(area: Bounds<Pixels>, edge: Pixels, wanted: Pixels) -> Pixels {
+    let outset = px(GPUI_APP_TOAST_CLOSE_OUTSET);
+    let room = area.right() - edge - px(ANCHOR_GAP) - px(EDGE_MARGIN) - outset;
+    wanted.min(room).max(px(BESIDE_MIN_WIDTH))
+}
+
+/// Where a stack of `size` goes beside the sidebar's `edge`: its cards' middle on `middle`, or at
+/// the bottom without one, inside the window. `card_shift` is how far its cards start in from the
+/// stack's left.
+fn beside_origin(
+    area: Bounds<Pixels>,
+    edge: Pixels,
+    middle: Option<Pixels>,
+    size: gpui::Size<Pixels>,
+    card_shift: Pixels,
+) -> gpui::Point<Pixels> {
+    let outset = px(GPUI_APP_TOAST_CLOSE_OUTSET);
+    let margin = px(EDGE_MARGIN);
+    let y = match middle {
+        Some(middle) => (middle - (size.height + outset) / 2.0)
+            .min(area.bottom() - margin - size.height)
+            .max(area.top() + margin),
+        None => area.bottom() - px(GPUI_APP_TOAST_BOTTOM_MARGIN) - size.height,
+    };
+    gpui::point(edge + px(ANCHOR_GAP) - card_shift, y)
 }
 
 /// The window's root starts drawing: no chat is drawn yet.
@@ -80,8 +132,8 @@ fn chat_drawn(chat: EntityId) -> bool {
 pub(crate) struct ToastPlacement {
     /// The stack above a chat's controls.
     pub(crate) main: Option<gpui::Entity<GpuiAppToastWindow>>,
-    /// The stack beside a sidebar row, with the row's `sidebarSessionId` while the sidebar shows.
-    pub(crate) beside: Option<(gpui::Entity<GpuiAppToastWindow>, Option<String>)>,
+    /// The stack beside the sidebar.
+    pub(crate) beside: Option<BesideSidebar>,
     /// The chats whose controls the main stack may sit above, best first.
     pub(crate) chats: Vec<gpui::Entity<NativeChatView>>,
     /// Only a chat marked drawn this frame counts (`drawn_chat_marker`); the web build passes the
@@ -98,9 +150,11 @@ impl ToastPlacement {
             gpui::deferred(
                 canvas(
                     move |area, window, cx| self.prepaint(area, window, cx),
-                    |_, mut stacks, window, cx| {
-                        for stack in &mut stacks {
-                            stack.paint(window, cx);
+                    |_, stacks, window, cx| {
+                        for (mut stack, mask) in stacks {
+                            // Without a mask of its own a stack keeps the window's.
+                            let mask = mask.map(|bounds| gpui::ContentMask { bounds });
+                            window.with_content_mask(mask, |window| stack.paint(window, cx));
                         }
                     },
                 )
@@ -116,7 +170,13 @@ impl ToastPlacement {
         )
     }
 
-    fn prepaint(self, area: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+    /// The stacks to paint, each with the part of the window it may paint in when not all of it.
+    fn prepaint(
+        self,
+        area: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<(AnyElement, Option<Bounds<Pixels>>)> {
         let outset = px(GPUI_APP_TOAST_CLOSE_OUTSET);
         // The × hangs over the card's left corner on macOS, so a stack's cards start one outset in.
         let card_shift = if super::super::round_close_button::close_buttons_on_left() {
@@ -124,7 +184,6 @@ impl ToastPlacement {
         } else {
             px(0.0)
         };
-        let gap = px(ANCHOR_GAP);
         let margin = px(EDGE_MARGIN);
         let controls = self.chats.iter().find_map(|chat| {
             if self.drawn_only && !chat_drawn(chat.entity_id()) {
@@ -156,43 +215,33 @@ impl ToastPlacement {
                 .min(area.right() - margin - stack_width)
         };
         let mut stacks = Vec::new();
-        let mut main_top = bottom;
+        let mut main_bounds = None;
         if let Some(main) = self.main {
             let (mut stack, size) = Self::laid_out(main, card_width, window, cx);
             let origin = gpui::point(centred_x(size.width), bottom - size.height);
             stack.prepaint_at(origin, window, cx);
-            main_top = origin.y;
-            stacks.push(stack);
+            main_bounds = Some(Bounds { origin, size });
+            stacks.push((stack, None));
         }
-        if let Some((beside, row)) = self.beside {
-            let row = row.and_then(|row| sidebar_row(window, &row));
-            let width = if row.is_some() {
-                px(GPUI_APP_TOAST_WIDTH)
-            } else {
-                card_width
-            };
-            let (mut stack, size) = Self::laid_out(beside, width, window, cx);
-            let origin = match row {
-                Some(row) => {
-                    let right = row.right() + gap - card_shift;
-                    let x = if right + size.width <= area.right() - margin {
-                        right
-                    } else {
-                        // A sidebar on the window's right: the toast goes on the row's left.
-                        row.left() - gap - size.width + (outset - card_shift)
-                    };
-                    // The cards' middle on the row's middle, kept inside the window.
-                    let y = (row.center().y - (size.height + outset) / 2.0)
-                        .min(area.bottom() - margin - size.height)
-                        .max(area.top() + margin);
-                    gpui::point(x, y)
-                }
-                // The row is not drawn (closed, scrolled away, the sidebar hidden): above the
-                // other stack.
-                None => gpui::point(centred_x(size.width), main_top - size.height),
-            };
+        if let Some(beside) = self.beside {
+            let edge = area.left() + px(beside.edge);
+            let usual = px(GPUI_APP_TOAST_WIDTH);
+            let wanted =
+                title_width(&beside.view, window, cx).clamp(usual, px(beside.widest).max(usual));
+            let width = beside_width(area, edge, wanted);
+            let middle = beside.row_middle(window);
+            let (mut stack, size) = Self::laid_out(beside.view, width, window, cx);
+            let mut origin = beside_origin(area, edge, middle, size, card_shift);
+            // Never over the chat's own toasts.
+            if let Some(main) = main_bounds
+                && main.intersects(&Bounds { origin, size })
+            {
+                origin.y = (main.top() - size.height).max(area.top() + margin);
+            }
             stack.prepaint_at(origin, window, cx);
-            stacks.push(stack);
+            // The card's shadow ends where the sidebar does.
+            let outside = Bounds::from_corners(gpui::point(edge, area.top()), area.bottom_right());
+            stacks.push((stack, Some(outside)));
         }
         stacks
     }
@@ -216,6 +265,34 @@ impl ToastPlacement {
         );
         (stack, size)
     }
+}
+
+/// How wide the cards of `view` have to be to show their titles whole beside an Undo button.
+fn title_width(view: &gpui::Entity<GpuiAppToastWindow>, window: &Window, cx: &App) -> Pixels {
+    let text = |text: &str, size: f32| {
+        let run = gpui::TextRun {
+            len: text.len(),
+            // The one the cards inherit from the window.
+            font: gpui::Font {
+                weight: FontWeight::SEMIBOLD,
+                ..window.text_style().font()
+            },
+            ..Default::default()
+        };
+        let line = text.replace('\n', " ").into();
+        let line = window
+            .text_system()
+            .shape_line(line, px(size), &[run], None);
+        line.width.ceil()
+    };
+    let titles = view.read(cx).toasts.iter().map(|toast| {
+        let title = crate::app::screenshot_mode::masked_string(toast.title.to_string());
+        text(&title, 13.0)
+    });
+    // The card's padding and border, the dot with its gap, the button with its.
+    let around = GPUI_APP_TOAST_HORIZONTAL_PADDING * 2.0 + 2.0;
+    let around = around + GPUI_APP_TOAST_DOT_SIZE + 10.0 + 10.0 + 19.0;
+    titles.fold(px(0.0), Pixels::max) + px(around) + text("Undo", 12.0) + px(1.0)
 }
 
 impl GpuiAppToastWindow {
@@ -249,5 +326,67 @@ impl GpuiAppToastWindow {
                 Some(GpuiAppToastAction::ChatUndo(undo)) => undo.chat.upgrade(),
                 _ => None,
             })
+    }
+}
+
+#[cfg(test)]
+mod beside_tests {
+    use super::*;
+
+    fn area(width: f32) -> Bounds<Pixels> {
+        Bounds {
+            origin: gpui::point(px(0.0), px(0.0)),
+            size: gpui::size(px(width), px(900.0)),
+        }
+    }
+
+    /// The card's left and right edges beside a sidebar that ends at `edge`, with the × on the
+    /// left (macOS) or the right.
+    fn card(width: f32, edge: f32, close_on_left: bool) -> (f32, f32) {
+        let outset = px(GPUI_APP_TOAST_CLOSE_OUTSET);
+        let shift = if close_on_left { outset } else { px(0.0) };
+        let card = beside_width(area(width), px(edge), px(GPUI_APP_TOAST_WIDTH));
+        let size = gpui::size(card + outset, px(60.0));
+        let origin = beside_origin(area(width), px(edge), Some(px(500.0)), size, shift);
+        // The × itself stays off the sidebar too.
+        assert!(origin.x >= px(edge));
+        let left = origin.x + shift;
+        (left.as_f32(), (left + card).as_f32())
+    }
+
+    #[test]
+    fn the_notice_starts_the_same_gap_outside_the_sidebar_at_any_width() {
+        // The rail alone, a narrow and a wide sidebar.
+        for edge in [48.0, 220.0, 389.5, 560.0] {
+            for close_on_left in [true, false] {
+                let (left, right) = card(1650.0, edge, close_on_left);
+                assert_eq!(left, edge + ANCHOR_GAP);
+                assert_eq!(right - left, GPUI_APP_TOAST_WIDTH);
+            }
+        }
+    }
+
+    #[test]
+    fn a_narrow_window_narrows_the_notice_instead_of_moving_it_over_the_sidebar() {
+        for close_on_left in [true, false] {
+            let (left, right) = card(640.0, 389.5, close_on_left);
+            assert_eq!(left, 389.5 + ANCHOR_GAP);
+            assert!(right <= 640.0 - EDGE_MARGIN);
+            assert!(right - left >= BESIDE_MIN_WIDTH);
+        }
+    }
+
+    #[test]
+    fn the_notice_keeps_its_rows_height_inside_the_window() {
+        let size = gpui::size(px(366.0), px(60.0));
+        let y = |middle: Option<f32>| {
+            let origin = beside_origin(area(1650.0), px(389.5), middle.map(px), size, px(0.0));
+            origin.y.as_f32()
+        };
+        let card_middle = (60.0 + GPUI_APP_TOAST_CLOSE_OUTSET) / 2.0;
+        assert_eq!(y(Some(500.0)), 500.0 - card_middle);
+        assert_eq!(y(Some(-300.0)), EDGE_MARGIN);
+        assert_eq!(y(Some(2000.0)), 900.0 - EDGE_MARGIN - 60.0);
+        assert_eq!(y(None), 900.0 - GPUI_APP_TOAST_BOTTOM_MARGIN - 60.0);
     }
 }

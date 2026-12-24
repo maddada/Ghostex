@@ -99,7 +99,19 @@ pub(crate) fn short_tokens(tokens: u64) -> String {
     }
 }
 
-/// Types `text` (the compact command, or a carry-on message) into the session the way a coordinator's message goes: typed now,
+/// Sends the compact `command` as [`send_like_coordinator`] does, for `cause`
+/// (chat_compactions.rs), which the chat's row then says.
+pub(crate) async fn send_compaction(
+    state: &crate::server::AppState,
+    project_id: &str,
+    session_id: &str,
+    command: &str,
+    cause: &'static str,
+) -> Result<(), String> {
+    send_text(state, project_id, session_id, command, Some(cause)).await
+}
+
+/// Types `text` (a carry-on message) into the session the way a coordinator's message goes: typed now,
 /// taken by a busy agent at its next input boundary, a sleeping session woken for it; whatever is
 /// sent after it waits in the queue until the compaction's turn ends.
 pub(crate) async fn send_like_coordinator(
@@ -108,7 +120,17 @@ pub(crate) async fn send_like_coordinator(
     session_id: &str,
     text: &str,
 ) -> Result<(), String> {
-    let body = serde_json::json!({
+    send_text(state, project_id, session_id, text, None).await
+}
+
+async fn send_text(
+    state: &crate::server::AppState,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+    cause: Option<&'static str>,
+) -> Result<(), String> {
+    let mut body = serde_json::json!({
         "params": {
             "projectId": project_id,
             "sessionId": session_id,
@@ -116,6 +138,9 @@ pub(crate) async fn send_like_coordinator(
             "sendRequestId": uuid::Uuid::new_v4().to_string(),
         }
     });
+    if let Some(cause) = cause {
+        body["params"][crate::chat_compactions::CAUSE_PARAM] = cause.into();
+    }
     let routed = crate::session_chat_send::handle_send_session_chat_message_http(
         state,
         "/api/sendSessionChatMessage".to_string(),
@@ -162,7 +187,7 @@ const ONE_HOUR_MS: i64 = 60 * 60_000;
 /// How much of a Claude transcript's end is read for its last cache write.
 const TRANSCRIPT_TAIL_BYTES: u64 = 512 * 1024;
 
-/// Whether "Compact workers before a coordinator returns to them" is on (on by default).
+/// Whether "Compact workers before giving them more work" is on (on by default).
 pub(crate) fn compact_workers_enabled() -> bool {
     crate::session_lifecycle::read_sidebar_settings(&crate::paths::get_gxserver_paths(None))
         .and_then(|settings| {

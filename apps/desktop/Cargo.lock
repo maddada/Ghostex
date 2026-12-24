@@ -1866,9 +1866,9 @@ dependencies = [
 
 [[package]]
 name = "dom_query"
-version = "0.29.0"
+version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "498c698ac51127148a3984450e51fca7f01805a91d7a1f7a24af0a5f761e3385"
+checksum = "8e6286eca0cd183d236fad42b846e59e925d6cba6e948173d0b2335531346c94"
 dependencies = [
  "bit-set 0.11.1",
  "cssparser",
@@ -2640,6 +2640,7 @@ name = "ghostex-gpui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ashpd",
  "backtrace",
  "base64 0.23.1",
  "cc",
@@ -2659,7 +2660,9 @@ dependencies = [
  "ghostex-gx-client",
  "ghostex-gx-core",
  "ghostex-gx-protocol",
+ "ghostex-hey-ghostex",
  "ghostex-i18n",
+ "ghostex-islands-core",
  "ghostex-owner-keys",
  "ghostex-pair-route",
  "ghostex-paths",
@@ -2730,6 +2733,7 @@ dependencies = [
  "velopack",
  "wayland-client",
  "wayland-protocols",
+ "wayland-protocols-wlr",
  "web-time",
  "windows 0.62.2",
  "windows-sys 0.61.2",
@@ -2807,11 +2811,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghostex-hey-ghostex"
+version = "0.1.0"
+
+[[package]]
 name = "ghostex-i18n"
 version = "0.1.0"
 dependencies = [
  "serde_json",
 ]
+
+[[package]]
+name = "ghostex-islands-core"
+version = "0.1.0"
 
 [[package]]
 name = "ghostex-owner-keys"
@@ -10908,9 +10920,9 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wry"
-version = "0.57.3"
+version = "0.58.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ceb43f824178e8110e3181bfd478359c43b041452a9560d321bd8d121e468f86"
+checksum = "a9fadb3ce0a4ec6f7acddf364af8bbf14f5a1e532e5d5eed3b8141cdd3b3a774"
 dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",
@@ -10932,7 +10944,7 @@ dependencies = [
  "objc2-web-kit",
  "percent-encoding",
  "raw-window-handle",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tao-macros",
  "thiserror 2.0.21",
  "url",

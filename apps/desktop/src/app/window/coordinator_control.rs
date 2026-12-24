@@ -8,6 +8,7 @@ use super::settings_modal::{
     rail, shell,
 };
 use crate::app::{gx_store::gx_rpc, model::GpuiRemoteGxserverRequestTarget};
+use ghostex_gx_chat_core::transcript::line_breaks::user_line_breaks;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
@@ -201,13 +202,71 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
             out.push((label, fmt(a), fmt(b)));
             return;
         }
-        out.push((
-            trimmed.trim_start_matches("config  ").into(),
-            summary(a),
-            summary(b),
-        ))
+        let key = trimmed.trim_start_matches("config  ");
+        out.push((key.to_string(), summary(a), summary(b)))
     }
 }
+
+/// `draft` with what changed from `old` to `new` taken over wherever the user had not edited it.
+fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
+    if let (Some(edited), Some(latest)) = (draft.as_object(), new.as_object()) {
+        let keys: std::collections::BTreeSet<_> = edited.keys().chain(latest.keys()).collect();
+        return keys
+            .into_iter()
+            .filter(|k| match (edited.get(*k), old.get(k)) {
+                // Removed by the user.
+                (None, Some(_)) => false,
+                (mine, was) => mine != was || latest.contains_key(*k),
+            })
+            .map(|k| (k.clone(), rebase(&old[k], &draft[k], &new[k])))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+    }
+    if draft == old { new } else { draft }.clone()
+}
+
+/// "24 Dec, 14:05" on this computer's clock.
+fn change_time(at: &Value) -> String {
+    chrono::DateTime::parse_from_rfc3339(at.as_str().unwrap_or_default())
+        .map(|at| {
+            at.with_timezone(&chrono::Local)
+                .format("%-d %b, %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+fn within_a_day(at: &Value) -> bool {
+    chrono::DateTime::parse_from_rfc3339(at.as_str().unwrap_or_default())
+        .is_ok_and(|at| chrono::Utc::now().signed_duration_since(at).num_hours() < 24)
+}
+
+fn change_title(change: &Value) -> String {
+    let state = if change["isOn"] == true { "on" } else { "off" };
+    format!("{} turned {state}", text(&change["label"]))
+}
+
+fn change_detail(change: &Value) -> String {
+    let who = |by: &Value| {
+        if by == "you" {
+            "you"
+        } else {
+            "this coordinator"
+        }
+    };
+    let mut detail = format!("By {} · {}", who(&change["by"]), change_time(&change["at"]));
+    if change["undoneAt"] != "" {
+        detail.push_str(&format!(
+            " · Undone by {} · {}",
+            who(&change["undoneBy"]),
+            change_time(&change["undoneAt"])
+        ));
+    }
+    detail
+}
+
+/// How often an open panel asks whether something changed.
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub(crate) struct ControlPanel {
     p: SettingsPalette,
@@ -272,7 +331,87 @@ impl ControlPanel {
             fields: fields::FieldStates::default(),
         };
         this.request("read", cx);
+        this.watch(cx);
         this
+    }
+    /// Shows what the coordinator (or another device) changes while the panel is open. The user's
+    /// unsaved edits stay (`rebase`).
+    fn watch(&mut self, cx: &mut Context<Self>) {
+        if self.fresh() {
+            return;
+        }
+        let remote = self.remote.clone();
+        let mut ask = self.ids.clone();
+        ask["op"] = json!("stamp");
+        cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor().timer(WATCH_EVERY).await;
+                let Ok(seen) = view.update(cx, |this, _| {
+                    (!this.busy).then(|| this.data["stamp"].clone())
+                }) else {
+                    return;
+                };
+                let Some(seen) = seen else { continue };
+                if !seen.is_string() {
+                    // Not read yet, or a gxserver from before the panel could be watched.
+                    continue;
+                }
+                let Ok(now) =
+                    gx_rpc(remote.clone(), "/api/coordinatorControlPanel", ask.clone()).await
+                else {
+                    continue;
+                };
+                if now["stamp"] == seen {
+                    continue;
+                }
+                if view.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+    /// Reads the panel again and keeps the user's unsaved edits.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let remote = self.remote.clone();
+        let mut ask = self.ids.clone();
+        ask["op"] = json!("read");
+        let seen = self.data["stamp"].clone();
+        cx.spawn(async move |view, cx| {
+            let Ok(latest) = gx_rpc(remote, "/api/coordinatorControlPanel", ask).await else {
+                return;
+            };
+            let _ = view.update(cx, |this, cx| {
+                // Something the user started meanwhile brings its own answer.
+                if !this.busy && this.data["stamp"] == seen {
+                    this.take_latest(latest);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+    fn take_latest(&mut self, latest: Value) {
+        let before = std::mem::take(&mut self.draft);
+        let same_proposal = latest["pending"]["id"] == self.data["pending"]["id"];
+        if self.proposal && !same_proposal {
+            // The proposal under review was applied, dismissed or no longer needed.
+            self.proposal = false;
+            self.draft = latest["draft"].clone();
+            self.go("");
+        } else if self.proposal && before == self.data["pending"]["draft"] {
+            self.draft = latest["pending"]["draft"].clone();
+        } else {
+            self.draft = rebase(&self.data["draft"], &before, &latest["draft"]);
+        }
+        if !self.edit.is_empty() && self.draft.pointer(&self.edit).is_none() {
+            self.edit.clear();
+        }
+        // A text box keeps its own copy: drop the ones whose text just changed.
+        let draft = &self.draft;
+        self.inputs
+            .retain(|path, _| path.starts_with('@') || before.pointer(path) == draft.pointer(path));
+        self.data = latest;
     }
     fn fresh(&self) -> bool {
         self.ids["sessionId"] == ""
@@ -295,6 +434,7 @@ impl ControlPanel {
         q["proposalId"] = self.data["pending"]["id"].clone();
         q["draft"] = self.draft.clone();
         q["name"] = self.aux["name"].clone();
+        q["number"] = self.aux["undo"].clone();
         let remote = self.remote.clone();
         cx.spawn(async move |view, cx| {
             let res = gx_rpc(remote, "/api/coordinatorControlPanel", q).await;
@@ -336,6 +476,7 @@ impl ControlPanel {
                             this.aux["guide"] = v["guide"].clone();
                             this.aux["worker"] = v["worker"].clone()
                         }
+                        "undo" => this.refresh(cx),
                         "validate" => (this.host)(PanelAction::Launch(v["draft"].clone()), cx),
                         _ => (this.host)(PanelAction::Close, cx),
                     },
@@ -558,6 +699,8 @@ impl ControlPanel {
             "main".into(),
             format!("Main machine · {}", name(&m["main"])),
         ));
+        // Whichever is free when the thread starts, by the rules in Settings > Coordinators.
+        items.push(("auto".into(), "Any free computer".into()));
         items.extend(
             rows(&m["rows"])
                 .iter()
@@ -628,9 +771,12 @@ impl ControlPanel {
                 .child(self.btn("list", "Back to rules", false, |t, _| t.go(""), cx))
                 .into_any_element();
         }
-        if !self.edit.is_empty() {
+        // A path the draft no longer has draws the list of rules.
+        let edited = (!self.edit.is_empty())
+            .then(|| self.draft.pointer(&self.edit).cloned())
+            .flatten();
+        if let Some(r) = edited {
             let fallback = self.edit.ends_with("fallback");
-            let r = self.draft.pointer(&self.edit).unwrap().clone();
             let i = self
                 .edit
                 .rsplit('/')
@@ -1147,7 +1293,11 @@ impl ControlPanel {
             4 => {
                 body = body
                     .child(self.note("Required start instruction"))
-                    .child(text(&d["firstLine"]));
+                    .child(MarkdownBox::new(
+                        "control-first-line",
+                        text(&d["firstLine"]),
+                        &p,
+                    ));
                 if self.fresh() {
                     body = body
                         .child("First request · sent before the text in chat")
@@ -1162,7 +1312,16 @@ impl ControlPanel {
                         .child(
                             self.note("Already sent. Edit standing instructions for future work."),
                         )
-                        .child(text(&self.draft["firstRequest"]))
+                        .child(
+                            MarkdownBox::new(
+                                "control-first-request",
+                                text(&self.draft["firstRequest"]),
+                                &p,
+                            )
+                            .typed()
+                            .framed()
+                            .scrolls_within(360.),
+                        )
                 }
             }
             5 => {
@@ -1209,6 +1368,42 @@ impl ControlPanel {
                     ));
                 }
                 body = body.children(fields::settings_section(&p, "", None, None, checks));
+                let mut recent = Vec::new();
+                for change in rows(&self.data["changes"].clone()) {
+                    let number = change["number"].clone();
+                    let id = number.as_u64().unwrap_or_default() as usize;
+                    let undo = (change["canUndo"] == true).then(|| {
+                        fields::settings_button(
+                            &p,
+                            ("undo-change", id),
+                            "Undo".to_string(),
+                            None,
+                            ButtonVariant::Outline,
+                            self.busy,
+                            None,
+                            move |this: &mut Self, _, cx| {
+                                this.aux["undo"] = number.clone();
+                                this.request("undo", cx);
+                            },
+                            cx,
+                        )
+                    });
+                    recent.push(fields::settings_list_item_wrapped(
+                        &p,
+                        change_title(change),
+                        div().child(change_detail(change)).into_any_element(),
+                        undo,
+                    ));
+                }
+                if !recent.is_empty() {
+                    body = body.children(fields::settings_section(
+                        &p,
+                        "Recent changes",
+                        None,
+                        None,
+                        recent,
+                    ));
+                }
             }
             _ => {
                 body = body.child(self.menu(
@@ -1221,13 +1416,26 @@ impl ControlPanel {
                     w,
                     cx,
                 ));
-                if self.aux["preview"] == "Worker" {
-                    body = body.child(text(&self.aux["worker"]))
+                let (id, shown) = if self.aux["preview"] == "Worker" {
+                    ("control-preview-worker", text(&self.aux["worker"]))
                 } else {
-                    body = body
-                        .child(text(&self.draft["goal"]))
-                        .child(text(&self.draft["instructions"]))
-                        .child(text(&self.aux["guide"]))
+                    let parts = [
+                        user_line_breaks(&text(&self.draft["goal"])),
+                        user_line_breaks(&text(&self.draft["instructions"])),
+                        text(&self.aux["guide"]),
+                    ];
+                    let parts: Vec<_> = parts.iter().map(|part| part.trim()).collect();
+                    ("control-preview-coordinator", parts.join("\n\n"))
+                };
+                if !shown.trim().is_empty() {
+                    // What the dialog keeps around the box: its header, this page's title and
+                    // picker, and the footer.
+                    let room = f32::from(w.viewport_size().height) - 236.;
+                    body = body.child(
+                        MarkdownBox::new(id, shown.trim().to_string(), &p)
+                            .framed()
+                            .scrolls_within(room.max(180.)),
+                    )
                 }
             }
         }
@@ -1332,6 +1540,7 @@ impl ControlPanel {
                 icon,
                 selected,
                 None,
+                false,
                 bind_press(cx, move |panel, _, cx| {
                     panel.navigate(panel.last_page[i], cx)
                 }),
@@ -1461,6 +1670,8 @@ impl Render for ControlPanel {
                         |t, _| {
                             t.draft = t.data["pending"]["draft"].clone();
                             t.proposal = true;
+                            // The rule that was open may not exist in the proposal.
+                            t.edit.clear();
                             t.go("review")
                         },
                         cx,
@@ -1473,6 +1684,31 @@ impl Render for ControlPanel {
                     |t, cx| t.request("dismiss", cx),
                     cx,
                 )));
+            }
+
+            // The coordinator's own latest change, on every page but the one that lists them all.
+            if self.tab != 6 && self.screen.is_empty() {
+                let recent = rows(&self.data["changes"])
+                    .iter()
+                    .find(|change| change["by"] == "coordinator" && change["canUndo"] == true)
+                    .filter(|change| within_a_day(&change["at"]))
+                    .map(change_title);
+                if let Some(title) = recent {
+                    content = content.child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(self.note(format!("Your coordinator's latest change: {title}")))
+                            .child(div().flex_1())
+                            .child(self.btn(
+                                "see-changes",
+                                "See changes",
+                                false,
+                                |t, cx| t.navigate(6, cx),
+                                cx,
+                            )),
+                    );
+                }
             }
 
             content = content.child(self.editor(w, cx));

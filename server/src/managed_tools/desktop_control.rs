@@ -90,7 +90,7 @@ pub(crate) fn permission_note(grants: &Grants) -> Option<String> {
     }
     let unknown = grants.accessibility.is_none() && grants.screen_recording.is_none();
     Some(format!(
-        "{} Only someone at that Mac can allow {}: in Ghostex's Settings > Computer Use there, or System Settings > Privacy & Security.",
+        "{} Only someone at that Mac can allow {}: in Ghostex's Settings > macOS Permissions there.",
         if unknown {
             "Installed, but Ghostex couldn't check its permissions yet."
         } else {
@@ -340,7 +340,14 @@ pub(crate) fn script(tool: ToolId, operation: &str, home: &Path) -> String {
 /// back to GitHub, and the installer keeps the saved release channel itself.
 fn trycua_update(executable: &Path) -> String {
     let quoted = format!("'{}'", executable.to_string_lossy().replace('\'', r"'\''"));
-    format!("{quoted} check-update --no-cache && {TRYCUA_INSTALL_JOB} && {TRYCUA_START}")
+    // CuaDriver.app is a Mac's; Freefall's notice updates the driver on Linux too, where agents
+    // start it themselves (server/src/freefall/cua_driver.rs).
+    let start = if platform::os() == Os::Mac {
+        format!(" && {TRYCUA_START}")
+    } else {
+        String::new()
+    };
+    format!("{quoted} check-update --no-cache && {TRYCUA_INSTALL_JOB}{start}")
 }
 
 /// Runs the official installer, updater or uninstaller.
@@ -619,10 +626,16 @@ mod tests {
         // it installs from GitHub too. `/usr/bin/true` stands in for the driver's update check.
         let update = trycua_update(Path::new("/usr/bin/true"));
         assert!(!update.contains("update --apply"), "{update}");
-        let update = update
-            .strip_suffix(TRYCUA_START)
-            .expect("ends by starting CuaDriver");
-        let (ok, out) = run_with_fake_curl(&format!("{update}echo started"), false);
+        // Only a Mac has CuaDriver.app to start afterwards.
+        let install = if platform::os() == Os::Mac {
+            update
+                .strip_suffix(&format!(" && {TRYCUA_START}"))
+                .expect("ends by starting CuaDriver")
+        } else {
+            assert!(!update.contains(TRYCUA_START), "{update}");
+            update.as_str()
+        };
+        let (ok, out) = run_with_fake_curl(&format!("{install} && echo started"), false);
         assert!(ok && out.contains("started"), "{out}");
         assert!(out.contains("_install-rust.sh"), "{out}");
 

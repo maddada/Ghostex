@@ -430,11 +430,26 @@ pub(super) fn dispatch_checked(
                         helpers::tool_label(first.provider.helper())
                     ))
                 })?;
-            let output = crate::platform::process::background_command(binary)
-                .args(["swap", &first.selector, &second.selector])
-                .stdin(std::process::Stdio::null())
-                .output()
-                .map_err(store::error)?;
+            let mut swap = crate::platform::process::background_command(binary);
+            swap.args(["swap", &first.selector, &second.selector]);
+            // It runs while `mutation_gate` is held, so a helper that never answers (a Keychain
+            // prompt nobody sees) would hold every account switch, wake and restart for good. Long,
+            // because ending a swap that is still moving logins is worse than waiting for it.
+            let output = crate::managed_tools::run::output_within(
+                swap,
+                std::time::Duration::from_secs(120),
+            )
+            .map_err(|unfinished| match unfinished {
+                crate::managed_tools::run::Unfinished::Start => store::error(format!(
+                    "{} could not start",
+                    helpers::tool_label(first.provider.helper())
+                )),
+                crate::managed_tools::run::Unfinished::TimedOut(_) => {
+                    DomainStateError::bad_request(
+                        "Swapping these two accounts took too long and was stopped. Check both accounts, then try again.",
+                    )
+                }
+            })?;
             if !output.status.success() {
                 return Err(DomainStateError::bad_request(
                     "Couldn't swap these two accounts. For Claude, stop sessions using either account first, then try again.",
@@ -738,6 +753,7 @@ pub(super) fn dispatch_checked(
                     .cloned()
                     .unwrap_or_default();
                 super::switch_progress::set_phase(&mut runtime, "cancelled", None);
+                super::carry_on::forget(&mut runtime, &session);
                 update_session(&repository, &session, runtime)?;
                 changed_sessions.push(session);
             }
@@ -888,9 +904,14 @@ pub(super) fn dispatch_checked(
                 super::limit_wait::acknowledge(state, &repository, provider, &session)?;
             } else if operation == "stopRecovery" {
                 runtime.remove("accountRecovery");
+                super::carry_on::forget(&mut runtime, &session);
                 runtime.insert("accountRecoverySuppressed".into(), json!(true));
                 super::switch_progress::set_phase(&mut runtime, "cancelled", None);
                 update_session(&repository, &session, runtime)?;
+                crate::pi_chat_channel::withdraw_unwanted(
+                    required(params, "projectId")?,
+                    required(params, "sessionId")?,
+                );
                 crate::session_chat_send::cancel_session_chat_sends(
                     required(params, "projectId")?,
                     required(params, "sessionId")?,
@@ -931,6 +952,23 @@ pub(super) fn dispatch_checked(
                             "Stop the current turn before switching accounts.",
                         ));
                     }
+                    // The limit card's "Use Personal once" in a Space (space_pool.rs).
+                    let once = params.get("once").and_then(Value::as_bool) == Some(true);
+                    let held = super::space_hold::is_held(&session);
+                    let chosen = required(params, "accountId")?;
+                    // Retry on the card of a failed switch finishes that switch, the message
+                    // that gets the chat going again included.
+                    let forced =
+                        force || super::continuation::retries_owed_carry_on(&session, chosen);
+                    let source = if once {
+                        SwitchSource::Once {
+                            goes_on: !held && session["lifecycleState"] == "running",
+                        }
+                    } else if forced && session["lifecycleState"].as_str() == Some("running") {
+                        SwitchSource::Forced
+                    } else {
+                        SwitchSource::Manual
+                    };
                     select(
                         state,
                         &repository,
@@ -938,19 +976,17 @@ pub(super) fn dispatch_checked(
                         &snapshot,
                         &project,
                         &session,
-                        Some(required(params, "accountId")?),
-                        if force && session["lifecycleState"].as_str() == Some("running") {
-                            SwitchSource::Forced
-                        } else {
-                            SwitchSource::Manual
-                        },
+                        Some(chosen),
+                        source,
                     )?;
+                    if held {
+                        super::space_hold::picked(state, &repository, &session, chosen, source)?;
+                    }
                     // Also handles picking the current account, which changes no launch settings.
                     super::queued_switch::clear(&repository, &session)?;
                     // The switch may have marked the account it left as needing sign-in (login_expired.rs), so the writes below start from the stored list.
                     registry = store::read(&db)?;
                     // Choosing a disabled account by hand is the user saying it works again (disabled.rs); otherwise the next send would move the session straight off it.
-                    let chosen = required(params, "accountId")?;
                     if let Some(account) = registry
                         .accounts
                         .iter_mut()
@@ -1360,6 +1396,7 @@ pub(crate) fn select(
         let command = launch::with_account_command(base, provider, provider.id())?;
         runtime.insert("accountCommand".into(), json!(command));
     }
+    super::space_pool::note_switch(&state.paths, &mut runtime, source);
     // Consume the queue with the account change, after validation. A refused switch can
     // still be cancelled, and a cancelled wait cannot be resurrected as an error card.
     if source != SwitchSource::Automatic {
@@ -1449,6 +1486,9 @@ pub(crate) fn select(
             "provider": provider,
             "source": if super::autopilot::switching() { "autopilot" } else if source == SwitchSource::Automatic { "automatic" } else { "manual" },
             "phase": "switching",
+            // Whether the chat still has to be told to carry on once it is there, which its Retry
+            // reads (continuation.rs `retries_owed_carry_on`); `source` says who chose the account.
+            "carriesOn": !source.stays_quiet(),
             "fromAccountId": from_account,
             "toAccountId": id,
             // When the session left `fromAccountId`; `updatedAt` follows every later phase (recovery::left_account).
@@ -1456,6 +1496,39 @@ pub(crate) fn select(
             "updatedAt": chrono::Utc::now().to_rfc3339(),
         }),
     );
+    if source.stays_quiet() || no_conversation {
+        super::carry_on::forget(&mut runtime, session);
+    } else {
+        let at_limit = crate::session_chat_options::cached_session_chat_terminal_notice(
+            state,
+            session["projectId"].as_str().unwrap_or_default(),
+            session["sessionId"].as_str().unwrap_or_default(),
+        )
+        .is_some_and(|notice| {
+            notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT
+        });
+        let name = registry
+            .accounts
+            .iter()
+            .find(|account| Some(account.id.as_str()) == id)
+            .map(|account| account.name.clone())
+            .unwrap_or_default();
+        super::carry_on::owe(
+            &mut runtime,
+            session,
+            Some(&name)
+                .filter(|name| !name.is_empty())
+                .map(String::as_str),
+            // A retry keeps the reason its first try had.
+            if at_limit {
+                Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT)
+            } else if retrying_failed_switch {
+                None
+            } else {
+                Some("")
+            },
+        );
+    }
     // Only what the switch changed, onto the row as stored now (CDXC:Notifications 2026-10-31 in
     // api_errors.rs): a question card or published question stored meanwhile stays.
     let launch_settings = json!({ "launchSettings": launch_settings });

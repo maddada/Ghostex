@@ -118,14 +118,7 @@ impl ChatOptionMenuPanel {
             let active = tab["active"] == true;
             let id = tab["id"].clone();
             let name = tab["name"].as_str().unwrap_or_default().to_owned();
-            // CDXC:SessionChat 2026-09-24 DECISION:
-            // User: show a handoff icon where switching to another agent means another agent CLI, but "don't show the icon for handover so much, just show it on the agent icons up top": another agent's tab carries a small badge and the model rows carry none. A draft switches agents without a handoff, so it shows none.
-            let handoff = tab["handoff"] == true;
-            let tooltip = if handoff {
-                format!("{name}: picking a model hands off to {name}")
-            } else {
-                name.clone()
-            };
+            let tooltip = name.clone();
             let hover = palette.ink(0.06);
             let icon = match tab["icon"].as_str() {
                 Some(icon) => agent_logo(icon, appearance).size(px(16.0 * scale)),
@@ -157,26 +150,6 @@ impl ChatOptionMenuPanel {
                         );
                     }))
                     .child(icon.opacity(if active { 1.0 } else { 0.72 }))
-                    .when(handoff, |tab| {
-                        tab.child(
-                            div()
-                                .absolute()
-                                .right(px(3.0 * scale))
-                                .bottom(px(3.0 * scale))
-                                .size(px(12.0 * scale))
-                                .rounded_full()
-                                .bg(palette.surface)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    svg()
-                                        .path("titlebar/switch-horizontal.svg")
-                                        .size(px(9.0 * scale))
-                                        .text_color(palette.muted),
-                                ),
-                        )
-                    })
                     // The 32px tab sits centred in the 40px bar, so 4px below it is the bar's own hairline.
                     .when(active, |tab| {
                         tab.child(
@@ -377,11 +350,9 @@ impl ChatOptionMenuPanel {
                         .font_family(crate::app::native_chat::fonts::CHAT_MONO)
                         .text_size(px(11.0 * scale))
                         .text_color(palette.muted)
-                        .child(if crate::app::native_chat::keyboard::chat_mac_keys() {
-                            format!("⌥{slot}")
-                        } else {
-                            format!("Alt+{slot}")
-                        }),
+                        .child(crate::app::native_chat::keyboard::chat_chord_label(
+                            &format!("alt+{slot}"),
+                        )),
                 )
             })
             .when(starrable, |item| {
@@ -1238,6 +1209,7 @@ impl ChatOptionMenuPanel {
                         ))
                     }),
             )
+            .children(self.render_model_mode_row(active, &appearance, &palette, cx))
             .children(self.render_model_traits(
                 &view,
                 &traits,

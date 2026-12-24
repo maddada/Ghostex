@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 #[cfg(not(ghostex_web))]
 mod approved_pairs;
+#[cfg(not(ghostex_web))]
+mod computer_use;
 mod controls;
 mod evidence;
 mod link_pair;
@@ -33,10 +35,14 @@ pub(crate) struct Checks {
     pairs: approved_pairs::Panel,
     #[cfg(not(ghostex_web))]
     mesh: mesh::Panel,
+    #[cfg(not(ghostex_web))]
+    uses: computer_use::Panel,
     popover: menu::Popover,
     controls: controls::Controls,
     /// The tab a search last flashed, and how many flashes so far (each flash a new animation).
     search_flash: (Option<&'static str>, u64),
+    /// A search found the "Your computers" card: scroll to it once it is drawn.
+    show_card: bool,
     removal: Option<removal::Remove>,
     notice: Option<String>,
     pub(crate) open: bool,
@@ -335,6 +341,49 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// What stands beside the title of every Devices page: Add computer and ⋯, and Check now while a
+    /// check has failed.
+    fn devices_actions(&self, cx: &mut Context<Self>) -> AnyElement {
+        let checks = &self.native_sidebar.checks;
+        let trouble = !failures(checks).is_empty();
+        // CDXC:RemoteMachines 2026-12-22 DECISION: User, on this page's text: "this is not good writing here, it's long and not needed. Simplify please". The title stands alone: a computer's row says when it can't be reached, Check now shows only while a check has failed (Q1625, 2026-12-15), and everything rare is in ⋯.
+        let busy = checks.busy || checks.running.is_some();
+        h_flex()
+            .flex_none()
+            .gap(px(8.))
+            .items_center()
+            .when(trouble, |actions| {
+                actions.child(
+                    button(
+                        if checks.busy {
+                            "Checking…"
+                        } else {
+                            "Check now"
+                        },
+                        0,
+                        Look::Secondary,
+                        Some("titlebar/refresh.svg"),
+                    )
+                    .when(!busy, |v| {
+                        v.on_click(cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)))
+                    })
+                    .when(busy, |v| v.opacity(0.6).cursor_default()),
+                )
+            })
+            .child(
+                button("Add computer", 0, Look::Primary, Some("titlebar/plus.svg")).on_click(
+                    cx.listener(|app, _, _, cx| {
+                        app.open_app_modal_from_bridge(
+                            json!({"type":"open","modal":"remoteSetup","device":"computer"}),
+                            cx,
+                        )
+                    }),
+                ),
+            )
+            .child(self.page_menu(checks, trouble, cx))
+            .into_any_element()
+    }
+
     pub(crate) fn render_device_checks(
         &mut self,
         window: &mut Window,
@@ -346,6 +395,8 @@ impl GhostexGpuiApp {
         if let Some(panel) = self.remote_panel(window, cx) {
             return panel;
         }
+        let checks = &mut self.native_sidebar.checks;
+        let show_card = !checks.reports.is_empty() && std::mem::take(&mut checks.show_card);
         let checks = &self.native_sidebar.checks;
         let ink = titlebar_active_text_color();
         let compact = window.viewport_size().width < px(1150.);
@@ -384,50 +435,7 @@ impl GhostexGpuiApp {
             }
         }
         let trouble = !failures(checks).is_empty();
-        // CDXC:RemoteMachines 2026-12-22 DECISION: User, on this page's text: "this is not good writing here, it's long and not needed. Simplify please". The title stands alone: a computer's row says when it can't be reached, Check now shows only while a check has failed (Q1625, 2026-12-15), and everything rare is in ⋯.
-        let busy = checks.busy || checks.running.is_some();
-        let actions = h_flex()
-            .flex_none()
-            .gap(px(8.))
-            .items_center()
-            .when(trouble, |actions| {
-                actions.child(
-                    button(
-                        if checks.busy {
-                            "Checking…"
-                        } else {
-                            "Check now"
-                        },
-                        0,
-                        Look::Secondary,
-                        Some("titlebar/refresh.svg"),
-                    )
-                    .when(!busy, |v| {
-                        v.on_click(cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)))
-                    })
-                    .when(busy, |v| v.opacity(0.6).cursor_default()),
-                )
-            })
-            .child(
-                button("Add computer", 0, Look::Primary, Some("titlebar/plus.svg")).on_click(
-                    cx.listener(|app, _, _, cx| {
-                        app.open_app_modal_from_bridge(
-                            json!({"type":"open","modal":"remoteSetup","device":"computer"}),
-                            cx,
-                        )
-                    }),
-                ),
-            )
-            .child(self.page_menu(checks, trouble, cx))
-            .into_any_element();
-        let header = controls::top_bar(
-            controls::Back::None,
-            None,
-            None,
-            Some(actions),
-            Some("overview"),
-            cx,
-        );
+        let header = controls::top_bar(None, self.devices_actions(cx));
         let mut body = v_flex()
             .id("checks-report")
             .overflow_y_scroll()
@@ -448,6 +456,18 @@ impl GhostexGpuiApp {
         }
         if !locals.is_empty() {
             body = body.child(network(&edges, checks, self, cx));
+        }
+        if show_card {
+            // The card comes right after the graph and whatever stands above it.
+            let above = [
+                checks.notice.is_some(),
+                checks.legend,
+                checks.picker_open && computers(checks).len() >= 2,
+                !locals.is_empty(),
+            ];
+            checks
+                .scroll
+                .scroll_to_top_of_item(above.into_iter().filter(|shown| *shown).count());
         }
         #[cfg(not(ghostex_web))]
         {
@@ -1067,6 +1087,7 @@ impl GhostexGpuiApp {
             {
                 self.refresh_approved_pairs_quietly(cx);
                 self.poll_mesh(cx);
+                self.poll_computer_use(cx);
             }
         }
         self.notify_native_sidebar(cx);

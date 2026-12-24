@@ -508,11 +508,12 @@ impl AutomationRuntime {
                             .ok()
                             .flatten()
                             .is_some_and(|session| {
-                                crate::worker_alerts::is_background_session_for_paths(
-                                    &self.paths,
-                                    repository,
-                                    &session,
-                                )
+                                crate::flow_agent::is_flow_chat(&session)
+                                    || crate::worker_alerts::is_background_session_for_paths(
+                                        &self.paths,
+                                        repository,
+                                        &session,
+                                    )
                             })
                 }
                 None => true,

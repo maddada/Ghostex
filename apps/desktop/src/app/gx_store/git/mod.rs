@@ -7,7 +7,7 @@
 //! the header's Git button or a Git hotkey does; `review.rs` the commit review dialog and its
 //! confirm; `merge.rs` the review's direct merge into main; `prompt_agent.rs` starts the agent a
 //! Git workflow hands its work to; the `worktree_*.rs` files are the Add, Delete and Rename
-//! Worktree dialogs; `export_transcript.rs` is Handoff / Export and `export_handoff_remote.rs` its handoff to somewhere else.
+//! Worktree dialogs; `export_transcript.rs` is Export.
 //!
 //! CDXC:Git 2026-09-25 WHY:
 //! These used to run in the desktop's QuickJS app runtime (`gxserver-runtime/git/`,
@@ -20,7 +20,6 @@
 mod actions;
 pub(crate) mod calls;
 mod changes;
-mod export_handoff_remote;
 mod export_transcript;
 mod hud;
 mod merge;
@@ -29,7 +28,6 @@ mod poll;
 mod prompt_agent;
 pub(crate) mod review;
 mod scope;
-mod session_handoff;
 mod toasts;
 mod worktree_create;
 mod worktree_delete;
@@ -43,8 +41,7 @@ use ghostex_gx_core::git_menu::{
     GIT_HUB_MEMO_TTL_MS, GIT_STATE_MEMO_TTL_MS, GitHubState, GitState, GitTtlMemo, PendingGitReview,
 };
 
-pub(crate) use export_transcript::{ExportTranscriptHost, HandoffTarget};
-pub(crate) use session_handoff::SessionHandoffRequest;
+pub(crate) use export_transcript::ExportTranscriptHost;
 pub(crate) use worktree_create::{worktree_warning_identity, worktree_warning_place};
 pub(crate) use worktree_list::TrustedWorktreeList;
 

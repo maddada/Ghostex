@@ -980,11 +980,23 @@ pub fn live_card_id(messages: &[ChatRow], working: bool) -> Option<String> {
     if !working {
         return None;
     }
-    let anchor = messages
-        .iter()
-        .rev()
-        .find(|message| message.role == ChatRole::User || !is_tool_only_message(message))?;
-    matches!(anchor.role, ChatRole::Assistant | ChatRole::Reasoning).then(|| anchor.id.clone())
+    // The calls after a thread's Live page are a row of their own; with none after it, the page
+    // stands beside the card still running above it (`late_results.rs`).
+    let mut first_call: Option<&ChatRow> = None;
+    for message in messages.iter().rev() {
+        if message.role != ChatRole::User && is_tool_only_message(message) {
+            let has_call = |block: &ChatBlock| matches!(block, ChatBlock::ToolCall { .. });
+            if message.blocks.iter().any(has_call) {
+                first_call = Some(message);
+            }
+        } else if !crate::transcript::published_pages::is_published_page_row(message) {
+            return matches!(message.role, ChatRole::Assistant | ChatRole::Reasoning)
+                .then(|| message.id.clone());
+        } else if let Some(call) = first_call {
+            return Some(call.id.clone());
+        }
+    }
+    None
 }
 
 /// Marks the live card's row (`toolCardLive`), in the row's own copy of its model.

@@ -292,6 +292,11 @@ impl ChatCore {
         // An answered Live page's questions, for its receipt (`page_labels`), once the rows above
         // say which pages were answered.
         effects.extend(crate::transcript::page_labels::ask_missing(&mut self.state));
+        // The text of a sent message its command does not show, for its card.
+        effects.extend(crate::transcript::sent_texts::ask_missing(
+            &mut self.state,
+            &self.context,
+        ));
         if tick_pre
             .as_ref()
             .is_some_and(|pre| pre.is_noop(self, &effects))
@@ -694,8 +699,9 @@ impl ChatCore {
             !rebuilt && self.parts_items_current && !self.state.transcript_view.items.is_empty();
         // No projection and no new pending/deferred objects: the rail and row
         // identities are identical. Only the side viewer and detail panel can move.
-        let reuse =
-            keep_items && self.parts_object_counter == self.state.messages.deferred_object_counter;
+        let reuse = keep_items
+            && !crate::composer::page_box::is_page_box(&self.state)
+            && self.parts_object_counter == self.state.messages.deferred_object_counter;
         let parts = if reuse {
             let subagent_items = crate::extras::subagent_rows(&self.state, &self.context);
             let row_details = crate::transcript::row_details(&self.state, &self.context);

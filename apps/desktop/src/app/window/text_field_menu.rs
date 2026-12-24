@@ -48,6 +48,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters, pressed_letter};
 use gpui::{
     Action, AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, FocusHandle,
     InteractiveElement as _, IntoElement, Keystroke, KeystrokeEvent, ParentElement as _, Pixels,
@@ -56,6 +57,7 @@ use gpui::{
 };
 use gpui_component::input::{InputContextMenuCapabilities, InputContextMenuRequest};
 
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key, types_a_character};
 use crate::app::helpers::{
     popup_menu_surface, titlebar_popup_menu_background, titlebar_popup_menu_border_color,
     titlebar_popup_menu_foreground, titlebar_popup_menu_hover_color,
@@ -144,10 +146,24 @@ pub(crate) fn takes_keystroke(keystroke: &Keystroke) -> bool {
         || (OPEN.with(|open| open.borrow().is_some()) && is_menu_key(keystroke))
 }
 
-/// Escape, Up, Down and Return without modifiers: the keys the menu handles itself.
+/// Escape, Up, Down and Return without modifiers, and every key that types something (a row's
+/// letter picks it): the keys the menu handles itself.
 fn is_menu_key(keystroke: &Keystroke) -> bool {
-    !keystroke.modifiers.modified()
-        && matches!(keystroke.key.as_str(), "escape" | "up" | "down" | "enter")
+    types_a_character(keystroke)
+        || (!keystroke.modifiers.modified()
+            && matches!(keystroke.key.as_str(), "escape" | "up" | "down" | "enter"))
+}
+
+/// The letter each line is picked with (gx-core menu_letters.rs).
+fn letters(lines: &[Line]) -> Vec<Option<MenuLetter>> {
+    let labels: Vec<_> = lines
+        .iter()
+        .map(|line| match line {
+            Line::Row(row) => Some(MenuLabel::english(&row.label)),
+            Line::Separator => None,
+        })
+        .collect();
+    menu_letters(&labels)
 }
 
 /// Draws every text field's right-click menu as Ghostex's own (see the module comment). Call once
@@ -418,8 +434,9 @@ fn refresh(cx: &mut App) {
     notify_layer(parent, layer, cx);
 }
 
-/// Escape closes the menu, the arrow keys move between its rows and Return picks one; any other
-/// key closes it and reaches the field.
+/// Escape closes the menu, the arrow keys move between its rows, Return picks one and a row's
+/// letter picks that row; any other key that types something does nothing, and a
+/// shortcut closes the menu and reaches the field.
 fn menu_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let keystroke = &event.keystroke;
     let plain = !keystroke.modifiers.modified();
@@ -448,6 +465,19 @@ fn menu_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
             match OPEN.with(|open| open.borrow().as_ref().and_then(|menu| menu.selected)) {
                 Some(index) => activate(index, window, cx),
                 None => close_text_field_menu(cx),
+            }
+        }
+        key if types_a_character(keystroke) => {
+            cx.stop_propagation();
+            let picked = pressed_letter(key).and_then(|letter| {
+                let lines =
+                    OPEN.with(|open| open.borrow().as_ref().map(|menu| menu.lines.clone()))?;
+                letters(&lines)
+                    .iter()
+                    .position(|row| row.is_some_and(|row| row.letter == letter))
+            });
+            if let Some(index) = picked {
+                activate(index, window, cx);
             }
         }
         _ => close_text_field_menu(cx),
@@ -542,7 +572,7 @@ fn menu_panel(hosted: bool) -> AnyElement {
         .text_size(px(13.0))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation());
-    for (index, line) in lines.iter().enumerate() {
+    for (index, (line, letter)) in lines.iter().zip(letters(&lines)).enumerate() {
         let row = match line {
             Line::Separator => {
                 panel = panel.child(
@@ -599,6 +629,10 @@ fn menu_panel(hosted: bool) -> AnyElement {
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .child(row.label.clone()),
+                )
+                .children(
+                    menu_row_key(letter.filter(|_| !disabled), None)
+                        .map(|key| menu_key_cell(key, foreground.into(), 1.0)),
                 ),
         );
     }

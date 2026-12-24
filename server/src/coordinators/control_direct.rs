@@ -1,0 +1,613 @@
+//! The Control panel switches a coordinator changes itself (`ghostex coordinator panel set`), the
+//! record of who changed them, and Undo.
+//!
+//! CDXC:CoordinatorControl 2026-12-24 DECISION:
+//! User, asked to approve the Fresh-chat rollover switch by hand: "You enable it for yourself. Add commands so you can control this kind of stuff my friend". So a coordinator turns the panel's harmless switches on and off itself. Anything it could use to get around a limit the user set stays the user's: turning off a check on the coordinator itself (`Switch::guard`), a switch the user turned back, thread rules, playbook text, standing rules, the hard guards, the rules for each computer, approvals, limit resets, security and pairing. Those keep going through a proposal or the app. Supersedes Q23 (2026-12-12, every agent edit is a proposal) for these switches only.
+//! SEE-ALSO: server/src/coordinators/control.rs (the panel and proposals), server/src/ghostex_cli/coordinator/control.rs (the commands), apps/desktop/src/app/window/coordinator_control.rs and the phone's CoordinatorControl.tsx (Recent changes).
+
+use super::{
+    control::{storage, Config, Draft},
+    playbook::{digest, read_metadata, write_metadata},
+    records::{now_iso, SessionKey},
+};
+use crate::domain::DomainStateError as Error;
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+type Result<T> = std::result::Result<T, Error>;
+
+const CHANGES_KEPT: usize = 20;
+const BY_COORDINATOR: &str = "coordinator";
+const BY_USER: &str = "you";
+
+pub(super) struct Switch {
+    /// The field of `Config`, and of the panel's `defaults`.
+    pub key: &'static str,
+    /// What the command calls it.
+    pub name: &'static str,
+    /// What the panel calls it.
+    pub label: &'static str,
+    /// A check on the coordinator itself: it may turn it on, only the user turns it off.
+    pub guard: bool,
+}
+
+pub(super) const SWITCHES: [Switch; 6] = [
+    Switch {
+        key: "workItems",
+        name: "work-items",
+        label: "Work items",
+        guard: false,
+    },
+    Switch {
+        key: "inboxAndPages",
+        name: "inbox-and-pages",
+        label: "Inbox and Live pages",
+        guard: false,
+    },
+    Switch {
+        key: "autoHeal",
+        name: "automatic-recovery",
+        label: "Automatic recovery",
+        guard: false,
+    },
+    Switch {
+        key: "reminders",
+        name: "follow-up-reminders",
+        label: "Follow-up reminders",
+        guard: true,
+    },
+    Switch {
+        key: "replyLengthCheck",
+        name: "reply-length-check",
+        label: "Check reply length",
+        guard: true,
+    },
+    Switch {
+        key: "blockSubagents",
+        name: "keep-work-in-threads",
+        label: "Keep work in Ghostex threads",
+        guard: true,
+    },
+];
+
+impl Switch {
+    fn slot<'a>(&self, config: &'a mut Config) -> &'a mut Option<bool> {
+        match self.key {
+            "workItems" => &mut config.work_items,
+            "inboxAndPages" => &mut config.inbox_and_pages,
+            "autoHeal" => &mut config.auto_heal,
+            "reminders" => &mut config.reminders,
+            "replyLengthCheck" => &mut config.reply_length_check,
+            _ => &mut config.block_subagents,
+        }
+    }
+
+    /// What this coordinator has set itself, `None` while it follows the default.
+    fn own(&self, config: &Config) -> Option<bool> {
+        *self.slot(&mut config.clone())
+    }
+
+    fn default(&self, defaults: &Value) -> bool {
+        defaults[self.key].as_bool().unwrap_or(false)
+    }
+
+    fn is_on(&self, config: &Config, defaults: &Value) -> bool {
+        self.own(config).unwrap_or_else(|| self.default(defaults))
+    }
+}
+
+/// One direct change, as the panel's Recent changes lists it.
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Change {
+    number: u64,
+    at: String,
+    by: String,
+    setting: String,
+    /// The coordinator's own value before and after (`None` follows the default).
+    from: Option<bool>,
+    to: Option<bool>,
+    was_on: bool,
+    is_on: bool,
+    undone_at: String,
+    undone_by: String,
+}
+
+fn bad(message: impl Into<String>) -> Error {
+    Error::bad_request(message.into())
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on {
+        "on"
+    } else {
+        "off"
+    }
+}
+
+fn changes_key(k: &SessionKey) -> String {
+    format!("{}/changes", storage(k))
+}
+
+fn read_changes(db: &Connection, k: &SessionKey) -> Result<Vec<Change>> {
+    Ok(read_metadata(db, &changes_key(k))?
+        .get("changes")
+        .cloned()
+        .and_then(|rows| serde_json::from_value(rows).ok())
+        .unwrap_or_default())
+}
+
+fn write_changes(db: &Connection, k: &SessionKey, mut changes: Vec<Change>) -> Result<()> {
+    // What the user turned back stays, or enough other changes would let the coordinator repeat it.
+    while changes.len() > CHANGES_KEPT {
+        let Some(oldest) = changes.iter().position(|c| c.undone_by != BY_USER) else {
+            break;
+        };
+        changes.remove(oldest);
+    }
+    write_metadata(db, &changes_key(k), &json!({ "changes": changes }))
+}
+
+/// The record moves with the settings to the coordinator's next chat, so what the user turned
+/// back stays theirs there too.
+pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
+    let changes = read_changes(db, from)?;
+    if changes.is_empty() {
+        return Ok(());
+    }
+    write_changes(db, to, changes)
+}
+
+/// The newest change of `switch`, when it still stands: not undone, and nothing changed it since.
+fn standing<'a>(changes: &'a [Change], switch: &Switch, config: &Config) -> Option<&'a Change> {
+    changes
+        .iter()
+        .rev()
+        .find(|change| change.setting == switch.key)
+        .filter(|change| change.undone_at.is_empty() && change.to == switch.own(config))
+}
+
+/// Every setting of the panel with its value now, its default and who may change it.
+pub(super) fn settings_view(config: &Config, defaults: &Value) -> Value {
+    let mut rows: Vec<Value> = SWITCHES
+        .iter()
+        .map(|switch| {
+            json!({
+                "name": switch.name,
+                "label": switch.label,
+                "value": on_off(switch.is_on(config, defaults)),
+                "default": on_off(switch.default(defaults)),
+                "setHere": switch.own(config).is_some(),
+                "change": if switch.guard { "on: direct, off: ask" } else { "direct" },
+            })
+        })
+        .collect();
+    let mode = defaults["mode"].as_str().unwrap_or("ghostex");
+    rows.push(json!({
+        "name": "coordinator-mode",
+        "label": "Coordinator mode",
+        "value": if config.mode.is_empty() { mode } else { &config.mode },
+        "default": mode,
+        "setHere": !config.mode.is_empty(),
+        "change": "ask",
+    }));
+    for (name, label, set_here) in [
+        (
+            "playbook-sections",
+            "Playbook sections",
+            !config.sections.is_empty(),
+        ),
+        (
+            "additional-rules",
+            "Additional rules",
+            config.extra_rules.is_some(),
+        ),
+        (
+            "custom-prompt",
+            "Custom prompt",
+            config.custom_prompt.is_some(),
+        ),
+        (
+            "worker-prompt",
+            "Worker prompt",
+            config.worker_rules.is_some(),
+        ),
+        ("thread-rules", "Thread rules", !config.rules.is_empty()),
+    ] {
+        rows.push(json!({
+            "name": name,
+            "label": label,
+            "value": if set_here { "set here" } else { "default" },
+            "default": "default",
+            "setHere": set_here,
+            "change": "ask",
+        }));
+    }
+    json!(rows)
+}
+
+/// The direct changes, newest first, each saying whether Undo still applies.
+pub(super) fn changes_view(db: &Connection, k: &SessionKey, config: &Config) -> Result<Value> {
+    let changes = read_changes(db, k)?;
+    let rows = changes
+        .iter()
+        .rev()
+        .filter_map(|change| {
+            let switch = SWITCHES.iter().find(|s| s.key == change.setting)?;
+            let can_undo =
+                standing(&changes, switch, config).is_some_and(|last| last.number == change.number);
+            let mut row = json!(change);
+            row["name"] = json!(switch.name);
+            row["label"] = json!(switch.label);
+            row["canUndo"] = json!(can_undo);
+            Some(row)
+        })
+        .collect::<Vec<_>>();
+    Ok(json!(rows))
+}
+
+/// What an open panel compares to know it must read again.
+pub(super) fn stamp(
+    current: &Draft,
+    row: &Value,
+    pending: &Value,
+    db: &Connection,
+    k: &SessionKey,
+) -> Result<String> {
+    let changes = read_metadata(db, &changes_key(k))?;
+    Ok(digest(
+        &json!([
+            current,
+            row["nonce"],
+            pending["id"],
+            pending["revision"],
+            changes
+        ])
+        .to_string(),
+    ))
+}
+
+fn plain(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+const PROPOSE: &str =
+    "A coordinator can suggest it with `ghostex coordinator panel propose`, for the user to review.";
+
+fn find_switch(name: &str) -> Result<&'static Switch> {
+    let wanted = plain(name);
+    if let Some(switch) = SWITCHES
+        .iter()
+        .find(|s| [s.key, s.name, s.label].iter().any(|n| plain(n) == wanted))
+    {
+        return Ok(switch);
+    }
+    let where_to = |what: &str, place: &str| {
+        Err(bad(format!(
+            "Not changed. Only the user can change {what}, in {place}. {PROPOSE}"
+        )))
+    };
+    match wanted.as_str() {
+        "rules" | "threadrules" | "cases" | "case" | "fallback" | "everythingelse" | "agent"
+        | "model" | "effort" | "computer" => where_to("thread rules", "Control panel > Thread rules"),
+        "mode" | "coordinatormode" | "sections" | "playbook" | "playbooksections" | "extrarules"
+        | "additionalrules" | "customprompt" => {
+            where_to("the playbook", "Control panel > Playbook")
+        }
+        "workerrules" | "workerprompt" => {
+            where_to("the worker prompt", "Control panel > Worker prompt")
+        }
+        "profile" | "profiles" => where_to("the profile", "Control panel"),
+        "goal" | "instructions" | "standinginstructions" | "memory" => Err(bad(
+            "Not changed here. Use `ghostex coordinator set-goal` or `set-instructions`, and `ghostex coordinator remember` or `forget` for memory.",
+        )),
+        "standingrules" | "standingrule" => Err(bad(
+            "Not changed here. Use `ghostex coordinator rule add`: a rule that acts on its own waits for the user to confirm it. The user edits rules in Control panel > Memory.",
+        )),
+        "hardguards" | "requireuiapprovalbeforemerge" | "serialhealthcheckedrestarts"
+        | "autopilotdraftonly" => Err(bad(
+            "Not changed. This safety guard is always on and can't be turned off.",
+        )),
+        "computerrules" | "wherethreadsrun" | "never" | "onlywhenimaway" => Err(bad(
+            "Not changed. Only the user can set where threads may run, in Settings > Coordinators > Where threads run.",
+        )),
+        "limitresets" | "limitreset" => Err(bad(
+            "Not changed. Only the user can spend a limit reset, in Settings > Accounts.",
+        )),
+        "approvals" | "approval" | "permissions" | "security" => Err(bad(
+            "Not changed. Only the user can change approvals and security, in Settings > Agent Permissions.",
+        )),
+        "pairing" | "devices" => Err(bad(
+            "Not changed. Only the user can pair devices, in Settings > Devices.",
+        )),
+        _ => Err(bad(format!(
+            "No Control panel switch is called \"{}\". Use one of: {}.",
+            name.trim(),
+            SWITCHES.map(|s| s.name).join(", ")
+        ))),
+    }
+}
+
+/// Why the coordinator may not make this change itself, or `None`. `is_on` is what it would become.
+fn refusal(switch: &Switch, to: Option<bool>, is_on: bool, changes: &[Change]) -> Option<String> {
+    let page = "Control panel > Tools & checks";
+    if switch.guard && to != Some(true) {
+        return Some(format!(
+            "Not changed. \"{}\" keeps the coordinator in check, so only the user can turn it off, in {page}. {PROPOSE}",
+            switch.label
+        ));
+    }
+    let turned_back = changes
+        .iter()
+        .rev()
+        .find(|change| change.setting == switch.key && change.is_on == is_on)
+        .is_some_and(|last| last.undone_by == BY_USER);
+    turned_back.then(|| {
+        format!(
+            "Not changed. The user turned {} back {}, so only they can turn it {} again, in {page}. {PROPOSE}",
+            switch.label,
+            on_off(!is_on),
+            on_off(is_on)
+        )
+    })
+}
+
+/// Who is changing the panel: the user (their app or own terminal), or the coordinator itself.
+fn author(own: bool) -> &'static str {
+    if own {
+        BY_USER
+    } else {
+        BY_COORDINATOR
+    }
+}
+
+/// What `set` and `undo` did, before the caller writes it.
+pub(super) struct Applied {
+    pub config: Config,
+    pub answer: Value,
+    pub changed: bool,
+    switch: &'static Switch,
+    is_on: bool,
+}
+
+pub(super) fn set(
+    db: &Connection,
+    k: &SessionKey,
+    config: &Config,
+    defaults: &Value,
+    params: &Map<String, Value>,
+    own: bool,
+) -> Result<Applied> {
+    let given = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or("").trim();
+    let switch = find_switch(given("setting"))?;
+    let to = match given("value").to_ascii_lowercase().as_str() {
+        "on" => Some(true),
+        "off" => Some(false),
+        "default" => None,
+        _ => {
+            return Err(bad(format!(
+                "Say on, off or default: ghostex coordinator panel set {} on",
+                switch.name
+            )))
+        }
+    };
+    apply(db, k, config, defaults, switch, to, own, None)
+}
+
+pub(super) fn undo(
+    db: &Connection,
+    k: &SessionKey,
+    config: &Config,
+    defaults: &Value,
+    params: &Map<String, Value>,
+    own: bool,
+) -> Result<Applied> {
+    let changes = read_changes(db, k)?;
+    let stands = |change: &&Change| {
+        SWITCHES
+            .iter()
+            .find(|s| s.key == change.setting)
+            .and_then(|switch| standing(&changes, switch, config))
+            .is_some_and(|last| last.number == change.number)
+    };
+    let number = params.get("number").and_then(Value::as_u64);
+    let change = match number {
+        Some(number) => changes
+            .iter()
+            .find(|change| change.number == number)
+            .ok_or_else(|| {
+                bad(format!(
+                    "There is no change {number}. `ghostex coordinator panel changes` lists them."
+                ))
+            })
+            .and_then(|change| {
+                if !own && change.by == BY_USER {
+                    return Err(bad(format!(
+                        "The user made change {number}, so only they can undo it."
+                    )));
+                }
+                stands(&change).then_some(change).ok_or_else(|| {
+                    bad(format!(
+                        "Change {number} was already undone or replaced by a later one."
+                    ))
+                })
+            })?,
+        None => changes
+            .iter()
+            .rev()
+            .filter(|change| own || change.by == BY_COORDINATOR)
+            .find(stands)
+            .ok_or_else(|| bad("There is no change to undo."))?,
+    };
+    let switch = SWITCHES
+        .iter()
+        .find(|s| s.key == change.setting)
+        .ok_or_else(|| bad("This setting is no longer in the Control panel."))?;
+    apply(
+        db,
+        k,
+        config,
+        defaults,
+        switch,
+        change.from,
+        own,
+        Some(change.number),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply(
+    db: &Connection,
+    k: &SessionKey,
+    config: &Config,
+    defaults: &Value,
+    switch: &'static Switch,
+    to: Option<bool>,
+    own: bool,
+    undoes: Option<u64>,
+) -> Result<Applied> {
+    let from = switch.own(config);
+    let was_on = switch.is_on(config, defaults);
+    let is_on = to.unwrap_or_else(|| switch.default(defaults));
+    // Setting what it already is changes nothing, except going back to following the default.
+    let changed = undoes.is_some() || was_on != is_on || (to.is_none() && from.is_some());
+    let mut changes = read_changes(db, k)?;
+    let mut next = config.clone();
+    let mut answer = json!({
+        "setting": switch.name,
+        "label": switch.label,
+        "value": on_off(is_on),
+        "was": on_off(was_on),
+        "changed": changed,
+        "by": author(own),
+        // Taking back a check on the coordinator would turn it off, which is the user's.
+        "undoIsTheUsers": switch.guard,
+    });
+    if changed {
+        if !own {
+            if let Some(message) = refusal(switch, to, is_on, &changes) {
+                return Err(bad(message));
+            }
+        }
+        *switch.slot(&mut next) = to;
+        if let Some(number) = undoes {
+            for change in changes.iter_mut().filter(|c| c.number == number) {
+                change.undone_at = now_iso();
+                change.undone_by = author(own).into();
+            }
+            answer["undone"] = json!(number);
+        } else {
+            let number = changes.last().map_or(0, |change| change.number) + 1;
+            changes.push(Change {
+                number,
+                at: now_iso(),
+                by: author(own).into(),
+                setting: switch.key.into(),
+                from,
+                to,
+                was_on,
+                is_on,
+                ..Change::default()
+            });
+            answer["number"] = json!(number);
+        }
+        write_changes(db, k, changes)?;
+    }
+    Ok(Applied {
+        config: next,
+        answer,
+        changed,
+        switch,
+        is_on,
+    })
+}
+
+/// The user saved the panel: a coordinator's change they turned back counts as undone by them, so
+/// the coordinator can't simply make it again.
+pub(super) fn note_user_save(
+    db: &Connection,
+    k: &SessionKey,
+    before: &Config,
+    after: &Config,
+    defaults: &Value,
+) -> Result<()> {
+    let mut changes = read_changes(db, k)?;
+    let turned_back: Vec<u64> = SWITCHES
+        .iter()
+        .filter(|switch| switch.is_on(before, defaults) != switch.is_on(after, defaults))
+        .filter_map(|switch| standing(&changes, switch, before))
+        .filter(|change| change.by == BY_COORDINATOR)
+        .map(|change| change.number)
+        .collect();
+    if turned_back.is_empty() {
+        return Ok(());
+    }
+    for change in changes
+        .iter_mut()
+        .filter(|change| turned_back.contains(&change.number))
+    {
+        change.undone_at = now_iso();
+        change.undone_by = BY_USER.into();
+    }
+    write_changes(db, k, changes)
+}
+
+/// What happens to the proposal waiting for review after a direct change.
+pub(super) enum Pending {
+    /// It asked for exactly this change.
+    Clear,
+    /// It asks for something else: the same proposal, on top of the change.
+    Rebase(Value),
+    /// It was already out of date.
+    Keep,
+}
+
+pub(super) fn settle_pending(
+    pending: &Value,
+    before: &Draft,
+    applied: &Applied,
+    defaults: &Value,
+    old_revision: &str,
+) -> Pending {
+    let Ok(proposed) = serde_json::from_value::<Draft>(pending["draft"].clone()) else {
+        return Pending::Keep;
+    };
+    let switch = applied.switch;
+    let fresh = pending["revision"] == old_revision;
+    // `fields` is what the proposal named. One made before this existed has none, so its draft is
+    // compared: memory notes come and go beside a waiting proposal, so an outdated one may differ.
+    let only_this = match pending["fields"].as_array() {
+        Some(fields) => fields
+            .iter()
+            .all(|field| field.as_str() == Some(&format!("config.{}", switch.key))),
+        None => {
+            let without = |config: &Config| {
+                let mut config = config.clone();
+                *switch.slot(&mut config) = None;
+                json!(config)
+            };
+            without(&proposed.config) == without(&before.config)
+                && proposed.goal == before.goal
+                && proposed.instructions == before.instructions
+                && (!fresh || proposed.memory == before.memory)
+        }
+    };
+    if only_this && switch.is_on(&proposed.config, defaults) == applied.is_on {
+        return Pending::Clear;
+    }
+    if !applied.changed || !fresh {
+        return Pending::Keep;
+    }
+    let mut rebased = pending.clone();
+    let mut config = proposed.config.clone();
+    // A switch the proposal leaves alone follows the direct change.
+    if switch.own(&proposed.config) == switch.own(&before.config) {
+        *switch.slot(&mut config) = switch.own(&applied.config);
+    }
+    rebased["draft"]["config"] = json!(config);
+    Pending::Rebase(rebased)
+}

@@ -60,13 +60,17 @@ mod attention;
 mod autopilot;
 mod burst;
 mod capture_targets;
+mod chat_move;
+pub(crate) mod chat_places;
 mod client_document;
 pub(crate) mod client_presence;
 mod client_storage_init;
 mod cloud_boxes;
 mod collection_menu;
 mod computer_icons;
-mod computer_presence;
+#[cfg(all(target_os = "windows", not(ghostex_web)))]
+pub(crate) mod computer_input_report;
+pub(crate) mod computer_presence;
 mod coordinator_actions;
 mod create;
 mod custom_tags_sync;
@@ -79,12 +83,21 @@ mod diagnostics_remote_last_seen;
 mod diagnostics_runtime_facts;
 mod draft_arrivals;
 mod effects;
+pub(crate) mod flow_agent;
+mod flow_keys;
+mod flow_lanes;
+mod flow_new_chats;
+mod flow_sidebar;
+mod flow_sign_ins;
 mod focus_perform;
 mod focus_publish;
 pub(crate) mod git;
 mod host;
 mod hud;
+mod inbox;
 mod indicators;
+#[cfg(not(ghostex_web))]
+mod lane_list;
 /// The current Language's file and its download (CDXC:Languages 2026-12-03).
 pub(crate) mod language_files;
 mod layout_persist;
@@ -191,12 +204,14 @@ pub(crate) use added_project::{NewProjectChoice, NewProjectStart, read_new_proje
 pub(crate) use agentbox::{
     AGENTBOX_STATUS_ON_OPEN, cached_agentbox_locations, invalidate_agentbox_status,
 };
+pub(crate) use attention::attention_sound;
 pub(crate) use capture_targets::CaptureTargetProject;
 pub(crate) use client_storage_init::initialize_client_storage_at_start;
 pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
 pub(crate) use computer_icons::{COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts};
 pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;
+pub(crate) use inbox::{InboxItemRef, PageAsk};
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, try_read_agent_choices, write_agent_choices,
 };
@@ -207,5 +222,6 @@ pub(crate) use rpc::{gx_rpc, gx_rpc_with_timeout};
 #[allow(unused_imports)]
 pub(crate) use rpc_types::GxRpcError;
 pub(crate) use session_deep_link::note_app_started_for_session_links;
+pub(crate) use space_switch::space_switch_restores;
 pub(crate) use workspace_groups::note_native_host_message_dropped;
 pub(crate) use workspace_return::WorkspacePlace;

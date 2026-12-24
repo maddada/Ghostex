@@ -1,6 +1,7 @@
 //! The header's pinnable controls and how they look: the 16px icon rule, the icon-only button and
 //! the ⋯ menu's row with its pin. Its own file so the native-modal-demo can draw the app's real
 //! rows and buttons; what pins them and what they do is render/workarea_header/header_pins.rs.
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key};
 use gpui::{
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
@@ -229,7 +230,10 @@ pub(crate) struct HeaderMoreRow {
 
 /// One ⋯ row: the control's icon and name, what it is doing now, and the pin, shown while the
 /// pointer is on the row.
-pub(crate) fn header_more_row(row: HeaderMoreRow) -> impl IntoElement {
+pub(crate) fn header_more_row(
+    row: HeaderMoreRow,
+    letter: Option<ghostex_gx_core::menu_letters::MenuLetter>,
+) -> impl IntoElement {
     let slot = row.slot;
     let group: gpui::SharedString = format!("header-more-row-{}", slot.key()).into();
     let foreground = titlebar_popup_menu_foreground();
@@ -272,6 +276,7 @@ pub(crate) fn header_more_row(row: HeaderMoreRow) -> impl IntoElement {
                     .child(status),
             )
         })
+        .children(menu_row_key(letter, None).map(|key| menu_key_cell(key, foreground.into(), 1.0)))
         .child(
             h_flex()
                 .id(gpui::SharedString::from(format!(

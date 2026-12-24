@@ -172,7 +172,7 @@ pub(crate) fn announce_blocked(
 /// synthetic `account:pool:<provider>` id as a session.
 pub(crate) fn announce_pool_blocked(
     state: &AppState,
-    provider_label: &str,
+    title: &str,
     pool_session_id: &str,
     notification_id: &str,
 ) {
@@ -181,13 +181,14 @@ pub(crate) fn announce_pool_blocked(
         project_id: crate::notification_feed::store::ACCOUNT_NOTIFICATION_PROJECT_ID.to_string(),
         session_id: pool_session_id.to_string(),
         notification_id: notification_id.to_string(),
-        agent_name: format!("{provider_label} accounts at limit"),
+        agent_name: title.to_string(),
         project_name: String::new(),
         session_title: String::new(),
         occurred_at_ms: chrono::Utc::now().timestamp_millis(),
         worker: false,
         open_session_id: None,
         url: Some("ghostex://accounts".to_string()),
+        screen_target: None,
     });
 }
 
@@ -213,6 +214,7 @@ pub(crate) fn announce_usage_low(
         worker: false,
         open_session_id: None,
         url: None,
+        screen_target: None,
     });
 }
 
@@ -234,6 +236,9 @@ fn enqueue_row_alert(
     kind: AlertKind,
     route: PushRoute,
 ) {
+    if crate::flow_agent::is_flow_chat(session) {
+        return;
+    }
     let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default();
     let occurred_at_ms = chrono::DateTime::parse_from_rfc3339(text("createdAt"))
         .map(|at| at.timestamp_millis())
@@ -281,11 +286,14 @@ fn enqueue_row_alert(
         })
         .unwrap_or_else(|| "Agent".to_string());
     let session_title = crate::coordinators::session_title_of(session);
+    let notification_id = text("id");
+    let screen_target =
+        crate::notification_feed::screen_target::push_target_for_notification(notification_id);
     state.push.enqueue_alert(AlertEvent {
         kind,
         project_id: text("projectId").to_string(),
         session_id: text("sessionId").to_string(),
-        notification_id: text("id").to_string(),
+        notification_id: notification_id.to_string(),
         agent_name,
         project_name: text("subtitle").to_string(),
         session_title,
@@ -293,6 +301,7 @@ fn enqueue_row_alert(
         worker: route.worker,
         open_session_id: route.open_session_id,
         url: None,
+        screen_target,
     });
 }
 

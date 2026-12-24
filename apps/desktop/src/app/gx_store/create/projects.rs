@@ -25,6 +25,7 @@ use ghostex_gx_core::{ProjectKey, local_project_group_project_id};
 use serde_json::{Value, json};
 
 use super::super::gx_rpc;
+use super::super::sidebar_lifecycle::log_failed_call;
 use crate::GhostexGpuiApp;
 use crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode;
 
@@ -47,14 +48,24 @@ impl GhostexGpuiApp {
             self.gx_store_remove_remote_project(&machine_id, &project.project_id, cx);
             return;
         }
-        // A failure was an unhandled rejection in the runtime: no toast, and the row stays.
-        cx.spawn(async move |_, _| {
-            let _ = gx_rpc(
+        cx.spawn(async move |this, cx| {
+            let removed = gx_rpc(
                 None,
                 "/api/removeProject",
                 json!({ "projectId": project.project_id }),
             )
             .await;
+            if let Err(error) = removed {
+                log_failed_call(&error.path, &error.message);
+                let _ = this.update(cx, |this, cx| {
+                    this.gx_store_create_toast(
+                        "error",
+                        ghostex_i18n::tr("Couldn't remove the project"),
+                        Some(ghostex_i18n::tr("It's still in the sidebar. Try again, or restart Ghostex if it keeps happening.")),
+                        cx,
+                    )
+                });
+            }
         })
         .detach();
     }
@@ -139,6 +150,7 @@ impl GhostexGpuiApp {
             .get("successorSessionId")
             .and_then(Value::as_str)
             .filter(|successor| !successor.is_empty())
+            .filter(|_| self.gx_store_close_goes_on_elsewhere())
         {
             self.dispatch_native_sidebar_command(
                 json!({ "type": "focusSession", "sessionId": successor }),
@@ -187,13 +199,24 @@ impl GhostexGpuiApp {
         self.gx_store.create.counters.project_closes += 1;
         // CDXC:Projects 2026-06-24-12:38:
         // GPUI reuses SidebarApp's macOS close/remove split. Close must call the gxserver park endpoint with the project id resolved from the live presentation group, then consume gxserver's authoritative parked row; never synthesize a Recent Project row or map Close to hard delete when resolution or the daemon mutation fails.
-        cx.spawn(async move |_, _| {
-            let _ = gx_rpc(
+        cx.spawn(async move |this, cx| {
+            let closed = gx_rpc(
                 None,
                 "/api/closeProjectToRecent",
                 json!({ "projectId": project_id }),
             )
             .await;
+            if let Err(error) = closed {
+                log_failed_call(&error.path, &error.message);
+                let _ = this.update(cx, |this, cx| {
+                    this.gx_store_create_toast(
+                        "error",
+                        ghostex_i18n::tr("Couldn't close the project"),
+                        Some(ghostex_i18n::tr("It's still in the sidebar. Try again, or restart Ghostex if it keeps happening.")),
+                        cx,
+                    )
+                });
+            }
         })
         .detach();
     }

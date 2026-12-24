@@ -83,6 +83,24 @@ pub fn cached_thread_rows(key: &SessionKey) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// What of a coordinator's panel its Inbox is made of, as a digest that a thread's own progress
+/// does not move (inbox_list/read.rs); 0 when the session has no panel.
+pub fn inbox_digest(key: &SessionKey) -> u64 {
+    use std::hash::{Hash, Hasher};
+    panels()
+        .lock()
+        .ok()
+        .and_then(|panels| {
+            let summary = &panels.get(key)?.summary;
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            for field in ["work", "approvals", "relayedWaits"] {
+                summary[field].to_string().hash(&mut hasher);
+            }
+            Some(hasher.finish())
+        })
+        .unwrap_or(0)
+}
+
 fn panels() -> &'static Mutex<HashMap<SessionKey, CachedPanel>> {
     static PANELS: OnceLock<Mutex<HashMap<SessionKey, CachedPanel>>> = OnceLock::new();
     PANELS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -399,6 +417,9 @@ struct PanelInputs {
     row_ids: Vec<(SessionKey, u64)>,
     /// The threads on other computers, built fresh every tick (`build_remote_row`).
     remote_rows: Vec<Value>,
+    /// The subworkers its threads opened, for their approval cards only, and its own ones, listed
+    /// (`subworker_rows`).
+    subworker_rows: (Vec<Value>, Vec<Value>),
     /// The very list `list_all_work_items` gave while the items are unchanged, so comparing it
     /// with the next one is a pointer comparison.
     items: Arc<Vec<super::work::WorkItem>>,
@@ -1004,6 +1025,108 @@ fn build_lead_row(
     row
 }
 
+/// A subworker's row in the Workers list of the session that opened it.
+struct SubworkerRow {
+    opener: SessionKey,
+    coordinator: Option<SessionKey>,
+    row: Value,
+}
+
+/// Every subworker as a Workers row, the closed ones too, so they open again from there
+/// (CDXC:SubworkerSessions 2026-12-24 in agents/subworker_links/mod.rs).
+fn open_subworker_rows(
+    db: &Connection,
+    server_id: &str,
+    sessions: &mut TickSessionCache<'_>,
+    generated_at: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Vec<SubworkerRow> {
+    let mut coordinators: HashMap<SessionKey, Option<SessionKey>> = HashMap::new();
+    crate::agents::subworker_links::list_subworker_links(db)
+        .into_iter()
+        .map(|link| {
+            let opener = link.opener_key();
+            let coordinator = coordinators
+                .entry(opener.clone())
+                .or_insert_with(|| crate::agents::subworker_links::coordinator_above(db, &opener))
+                .clone();
+            let mut row = if link.is_remote() {
+                build_remote_row(
+                    &RemoteThreadRecord {
+                        server_id: link.server_id,
+                        project_id: link.project_id,
+                        session_id: link.session_id,
+                        coordinator_project_id: opener.0.clone(),
+                        coordinator_session_id: opener.1.clone(),
+                        task: String::new(),
+                        title: link.title,
+                        resolved_at: None,
+                        observed_working: false,
+                        reported_at: None,
+                        reported_prompt_key: None,
+                        last_report: None,
+                        last_state: Some(link.state),
+                        reported_message_id: None,
+                        checked_activity_ms: None,
+                        updated_at: link.updated_at,
+                    },
+                    now,
+                )
+            } else {
+                let closed = link.state == "closed";
+                let session = sessions.get(&link.key());
+                let title = link.title.clone();
+                let mut row = build_lead_row(
+                    server_id,
+                    &crate::agents::lead_links::LeadLink {
+                        project_id: link.project_id,
+                        session_id: link.session_id,
+                        lead_project_id: opener.0.clone(),
+                        lead_session_id: opener.1.clone(),
+                        owed_since: None,
+                        observed_working: false,
+                        reported_at: None,
+                        reported_prompt_key: None,
+                        reported_quiet_since: None,
+                        created_at: link.created_at,
+                        reported_owed_since: None,
+                        reported_reply_at: None,
+                        report_marker: None,
+                    },
+                    session.as_deref(),
+                    generated_at,
+                    now,
+                );
+                if closed && session.is_none() && !title.is_empty() {
+                    row["title"] = json!(title);
+                }
+                row
+            };
+            row["isSubworker"] = json!(true);
+            SubworkerRow {
+                opener,
+                coordinator,
+                row,
+            }
+        })
+        .collect()
+}
+
+/// The rows of the subworkers `key`'s threads opened, and of its own.
+fn subworker_rows_of(subworkers: &[SubworkerRow], key: &SessionKey) -> (Vec<Value>, Vec<Value>) {
+    let rows = |own: bool| {
+        subworkers
+            .iter()
+            .filter(|subworker| {
+                (subworker.opener == *key) == own
+                    && (own || subworker.coordinator.as_ref() == Some(key))
+            })
+            .map(|subworker| subworker.row.clone())
+            .collect()
+    };
+    (rows(false), rows(true))
+}
+
 /// A thread on another computer this one is connected to, from what the remote supervisor last saw
 /// of it (server/coordinator_remote_runtime.rs). `serverId` tells the panel's click to open it on
 /// that computer, and `computer` names it on the row.
@@ -1435,6 +1558,13 @@ fn rebuild_coordinator_panels(
         Vec<Value>,
         chrono::DateTime<chrono::Utc>,
     )> = Vec::new();
+    let subworkers = open_subworker_rows(
+        db,
+        repository.server_id.as_str(),
+        sessions,
+        &generated_at,
+        now,
+    );
     let mut turn_starts = super::turns::read_turn_starts(db);
     for coordinator in coordinators {
         if coordinator.lifecycle_state.is_none() {
@@ -1580,6 +1710,7 @@ fn rebuild_coordinator_panels(
             sessions,
             &generated_at,
         );
+        let subworker_rows = subworker_rows_of(&subworkers, &key);
         if let Some(last) = inputs.remove(&key).filter(|last| {
             panels.contains_key(&key)
                 && last.topic == topic
@@ -1592,6 +1723,7 @@ fn rebuild_coordinator_panels(
                 && last.idle_floor == idle_floor
                 && last.row_ids == row_ids
                 && last.remote_rows == remote_rows
+                && last.subworker_rows == subworker_rows
         }) {
             next_inputs.insert(key.clone(), last);
             kept.push(key);
@@ -1607,7 +1739,16 @@ fn rebuild_coordinator_panels(
             })
             .collect::<Vec<_>>();
         panel_rows.extend(remote_rows.iter().cloned());
+        panel_rows.extend(subworker_rows.1.iter().cloned());
+        // A thread's subworker is in that thread's own Workers list; only its card shows here.
+        let listed = panel_rows.len();
+        panel_rows.extend(subworker_rows.0.iter().cloned());
         let approvals = super::relay::track_approvals(&mut panel_rows);
+        let listed_rows = panel_rows[..listed].to_vec();
+        // Its board and Inbox hold a subworker only while that one needs the user (a secret, a
+        // sign-in, an approval with no card).
+        panel_rows
+            .retain(|row| row["isSubworker"] != true || super::work::thread_wait_needs_user(row));
         let mut board =
             super::board::board_value(&panel_rows, &items, Some(super::board::SUMMARY_ROWS), now);
         super::board::add_tag_looks(&mut board, &custom_tags);
@@ -1751,7 +1892,7 @@ fn rebuild_coordinator_panels(
             work["beingBuilt"] = Value::Array(being_built_entries);
         }
         let panel = cached_panel(
-            panel_rows,
+            listed_rows,
             board,
             work,
             approvals,
@@ -1766,6 +1907,7 @@ fn rebuild_coordinator_panels(
             PanelInputs {
                 row_ids,
                 remote_rows,
+                subworker_rows,
                 items,
                 custom_tags: custom_tags.clone(),
                 topic,
@@ -1802,6 +1944,11 @@ fn rebuild_coordinator_panels(
         }
         lead_keys.insert(lead_key.clone());
         remote_by_lead.entry(lead_key).or_default().push(link);
+    }
+    for subworker in &subworkers {
+        if !next.contains_key(&subworker.opener) && !kept.contains(&subworker.opener) {
+            lead_keys.insert(subworker.opener.clone());
+        }
     }
     for lead_key in lead_keys {
         if !sessions.exists(&lead_key) {
@@ -1852,6 +1999,7 @@ fn rebuild_coordinator_panels(
             }
             lead_rows.push(row);
         }
+        lead_rows.extend(subworker_rows_of(&subworkers, &lead_key).1);
         let lead_approvals = super::relay::track_approvals(&mut lead_rows);
         let panel = cached_panel(
             lead_rows,
@@ -1902,6 +2050,9 @@ fn rebuild_coordinator_panels(
         || crate::secret_requests::has_any_pending()
         || !lead_links.is_empty()
         || !remote_lead_links.is_empty()
+        || subworkers
+            .iter()
+            .any(|subworker| subworker.row["state"] != "closed")
         || remote_threads
             .iter()
             .any(|thread| thread.resolved_at.is_none());

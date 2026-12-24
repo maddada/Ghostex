@@ -19,6 +19,7 @@ pub(crate) mod host;
 pub(crate) mod logs;
 pub(crate) mod manifest;
 pub(crate) mod quick;
+mod refusals;
 pub(crate) mod routes;
 pub(crate) mod service;
 

@@ -12,6 +12,8 @@ mod coming_pages;
 mod compaction_policy;
 mod completion_gate;
 pub(crate) mod control;
+mod control_direct;
+pub(crate) use control::{apply_controls, AUTO_COMPUTER};
 mod copy_from;
 mod create;
 mod customize;
@@ -21,8 +23,10 @@ mod done_guard;
 mod drift;
 mod earlier_turns;
 mod endpoint;
+mod finished_by_itself;
 mod guide_changes;
 mod handoff;
+mod held_done_cards;
 mod held_reports;
 mod idle_compaction;
 mod idle_progress;
@@ -55,6 +59,7 @@ mod report_page;
 mod restore;
 mod role;
 mod role_addresses;
+pub(crate) mod rollover;
 mod seen_threads;
 mod session_cache;
 mod session_work;
@@ -87,6 +92,7 @@ mod v2_rollout;
 mod version_upgrades;
 mod versions;
 mod work;
+mod work_prune;
 mod work_requests;
 mod worker_question_ping;
 
@@ -110,12 +116,14 @@ pub(crate) use done_guard::*;
 pub use drift::*;
 pub(crate) use earlier_turns::*;
 pub use endpoint::*;
+pub use finished_by_itself::*;
 pub(crate) use handoff::handle_role_handoff_http;
 pub use handoff::{
     find_imported_item, handoff_item_fingerprint, list_handoffs, read_handoff,
     record_imported_item, session_in_active_handoff, ReceiptEntry, RoleHandoffRecord,
     TransferReceipt, ROLE_HANDOFF_ENDPOINT,
 };
+pub(crate) use held_done_cards::*;
 pub use held_reports::*;
 pub use idle_compaction::*;
 pub use idle_progress::*;
@@ -159,6 +167,7 @@ pub use role_addresses::{
     roles_pointing_at_target, slugify_role, sync_chief_role_address, PreviousRoleTarget,
     RoleAddressRecord, RolePolicy, VerifiedSuccessor, ROLE_ADDRESSES_ENDPOINT,
 };
+pub use rollover::{lookup_rollover_chain, RolloverHop, ROLLOVER_DIVIDER_TEXT};
 pub(crate) use seen_threads::*;
 pub use session_cache::*;
 pub use session_work::{
@@ -190,5 +199,7 @@ pub use v2_rollout::*;
 pub use version_upgrades::*;
 pub use versions::*;
 pub use work::*;
+pub(crate) use work::{clear_window_target_for_coordinator, open_window_targets};
+pub use work_prune::prune;
 pub use work_requests::*;
 pub(crate) use worker_question_ping::*;

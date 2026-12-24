@@ -236,8 +236,9 @@ fn transcript_stamp(session: &Value) -> Option<SystemTime> {
 /// Unwraps `<ghostex-page-change>` and strips `<ghostex-system>`/`<ghostex-page-withdrawn>`.
 fn one_line(text: &str, max: usize) -> String {
     let cleaned = ghostex_gx_chat_core::transcript::page_change::preview_line(
-        &ghostex_gx_chat_core::session::appended_notes::without_notes(text),
+        &ghostex_gx_chat_core::session::appended_notes::without_added_notes(text),
     );
+    let cleaned = ghostex_gx_chat_core::transcript::reference_words::reference_words(&cleaned);
     let plain: String = cleaned
         .lines()
         .map(|line| {

@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::effect::Effect;
-use crate::session::apply::{apply_authoritative, apply_draft_agent_carriage};
+use crate::session::apply::{apply_authoritative, apply_draft_agent_carriage, apply_saved_copy};
 use crate::session::constants::{
     INITIAL_LIMIT, MAX_LIMIT, PERSISTED_MAX_AGE_MS, PERSISTED_MAX_RECORD_BYTES,
     STORE_PERSISTENCE_DEBOUNCE_MS,
@@ -68,7 +68,7 @@ pub struct KeptSend {
 }
 
 impl KeptSend {
-    fn of(send: &PendingSend) -> Self {
+    pub(crate) fn of(send: &PendingSend) -> Self {
         Self {
             id: send.id.clone(),
             text: send.text.clone(),
@@ -84,7 +84,7 @@ impl KeptSend {
         }
     }
 
-    fn echo(self) -> PendingSend {
+    pub(crate) fn echo(self) -> PendingSend {
         PendingSend {
             id: self.id,
             queued_prompt_id: self.queued_prompt_id,
@@ -319,8 +319,10 @@ pub fn adopt(state: &mut ChatState, value: Option<&str>, context: &ChatContext) 
     state.messages.limit = state.messages.limit.max(window).min(MAX_LIMIT);
     state.messages.position.epoch = Some(stored.snapshot.result.epoch);
     state.messages.position.seq = stored.snapshot.result.seq;
-    apply_draft_agent_carriage(state, &stored.snapshot.result);
-    apply_authoritative(state, &stored.snapshot.read_result(), true, false, context);
+    apply_saved_copy(state, |state| {
+        apply_draft_agent_carriage(state, &stored.snapshot.result);
+        apply_authoritative(state, &stored.snapshot.read_result(), true, false, context);
+    });
     let mut snapshot = stored.snapshot;
     crate::session::merge::share_with_list(&mut snapshot.rows, &state.messages);
     state.messages.snapshot = Some(snapshot);

@@ -54,21 +54,30 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         }],
         ActionKind::OpenAgentSettings => vec![Effect::HostAction {
             action: "openSettingsPage".to_string(),
-            // `search` names one row to open the page on (the compact card's Settings).
-            params: Box::new(
-                match action.param("search").and_then(serde_json::Value::as_str) {
-                    Some(search) => serde_json::json!({ "page": "agents", "search": search }),
-                    None => serde_json::json!({ "page": "agents" }),
-                },
-            ),
+            // `search` names one row to open the page on (the compact card's Settings), `setting`
+            // its settings key, and `page` another page than Agents (an automatic compaction's row).
+            params: Box::new({
+                let mut params = serde_json::json!({ "page": "agents" });
+                for key in ["page", "search", "setting"] {
+                    if let Some(value) = action.param(key).and_then(serde_json::Value::as_str) {
+                        params[key] = serde_json::json!(value);
+                    }
+                }
+                params
+            }),
         }],
         ActionKind::SwitchToTerminal => vec![Effect::HostAction {
             action: "switchToTerminal".to_string(),
             params: Box::new(serde_json::json!({})),
         }],
         ActionKind::SelectOption => select_option(state, action, context),
+        ActionKind::SetDraftCoordinator => {
+            crate::menus::draft_coordinator::set(state, action);
+            Vec::new()
+        }
         ActionKind::RestartInMode => crate::menus::mode_restart::toggle(state, action),
         ActionKind::SetClaudeChrome => crate::menus::chrome_switch::toggle(state, action),
+        ActionKind::SetAutomaticCompaction => crate::transcript::compaction::set(state, action),
         ActionKind::RestartWaitingNow => crate::menus::mode_restart::restart_now(state, action),
 
         _ => Vec::new(),
@@ -131,24 +140,36 @@ pub fn switch_draft_agent_with(
     effort: Option<String>,
 ) -> Vec<Effect> {
     let known =
-        crate::menus::option_menus::DraftAgent::list(state.session.available_agents.as_ref())
+        crate::menus::option_menus::DraftAgent::list(crate::menus::chat_switch::agents(state))
             .is_some_and(|agents| agents.iter().any(|agent| agent.agent_id == agent_id));
     // A model still waiting for an earlier switch's agent is not this pick's.
     state.pickers.draft_handoff_model = None;
     if !known || state.session.session_agent_id.as_deref() == Some(agent_id) {
         return Vec::new();
     }
+    let switch = crate::state::DraftAgentSwitch {
+        agent_id: agent_id.to_string(),
+        model,
+        effort,
+        request_id: None,
+        stop_working: false,
+    };
+    if crate::menus::chat_switch::ask(state, &switch) {
+        return Vec::new();
+    }
+    begin_switch(state, switch)
+}
+
+/// Starts a switch that needs no more questions.
+pub fn begin_switch(state: &mut ChatState, switch: crate::state::DraftAgentSwitch) -> Vec<Effect> {
+    state.menus.chat_switch = Default::default();
     // `await composer('flush')` comes first: the draft outbox is on disk before the agent changes
     // under it. The call itself goes out when the flush answers (`switch_after_flush`), and the
     // arm's `finally { chat.refresh() }` runs when the call answers (`switch_settled`). Publish
     // right away so the composer pill shows the newly picked agent/model without waiting on the
     // flush + RPC + resync round trip.
-    state.menus.draft_agent_switch = Some(crate::state::DraftAgentSwitch {
-        agent_id: agent_id.to_string(),
-        model,
-        effort,
-        request_id: None,
-    });
+    state.menus.draft_agent_switch = Some(switch);
+    state.core.request_publish();
     vec![Effect::FlushStorage {
         store: crate::composer::storage::DRAFTS_STORE.to_string(),
     }]
@@ -176,7 +197,8 @@ pub fn switch_after_flush(
         return Vec::new();
     }
     let request_id = state.core.allocate_request_id();
-    let (agent_id, model, effort) = state
+    let in_place = crate::menus::chat_switch::in_place(state);
+    let (agent_id, model, effort, stop_working) = state
         .menus
         .draft_agent_switch
         .as_ref()
@@ -185,6 +207,7 @@ pub fn switch_after_flush(
                 switch.agent_id.clone(),
                 switch.model.clone(),
                 switch.effort.clone(),
+                switch.stop_working,
             )
         })
         .unwrap_or_default();
@@ -199,9 +222,16 @@ pub fn switch_after_flush(
     if let Some(effort) = effort {
         params.insert("agentEffort".to_string(), Value::String(effort));
     }
+    if in_place && stop_working {
+        params.insert("stopWorking".to_string(), Value::Bool(true));
+    }
     let effects = vec![Effect::SendRpc {
         request_id,
-        method: ChatRpcMethod::SwitchDraftAgent,
+        method: if in_place {
+            ChatRpcMethod::SwitchChatAgent
+        } else {
+            ChatRpcMethod::SwitchDraftAgent
+        },
         params: Box::new(Value::Object(params)),
     }];
     state.core.publish_after(&effects);
@@ -224,10 +254,22 @@ pub fn switch_settled(
     {
         return Vec::new();
     }
-    state.menus.draft_agent_switch = None;
-    // A refused switch leaves the draft on its old agent: the model picked for the new one goes.
-    if matches!(outcome, crate::wire::RpcOutcome::Err { .. }) {
-        state.pickers.draft_handoff_model = None;
+    let switch = state.menus.draft_agent_switch.take();
+    // A refused switch leaves the chat on its old agent: the model picked for the new one goes.
+    if let crate::wire::RpcOutcome::Err { code, message, .. } = outcome {
+        let later_model = state.pickers.draft_handoff_model.take();
+        if let Some(switch) = switch.filter(|_| crate::menus::chat_switch::in_place(state)) {
+            crate::menus::chat_switch::refused(
+                state,
+                switch,
+                later_model,
+                code.as_deref(),
+                message,
+            );
+        }
+    } else if let Some(switch) = switch.filter(|_| crate::menus::chat_switch::in_place(state)) {
+        // The option values kept for this chat were the old agent's.
+        state.menus.latched_draft_agent = Some((switch.agent_id, state.menus.session_key.clone()));
     }
     let effects = crate::session::reads::request_resync(state, context);
     // `for (const delay of [2000, 6000]) schedule(() => chat.refresh(), delay)`: two more reads
@@ -250,7 +292,11 @@ pub fn switch_settled(
 /// The decision tree is `option-dispatch.ts`'s `plan_dispatch`; the plan's steps are then walked
 /// one answer at a time by `crate::menus::dispatch_run`, because the TypeScript awaited them in
 /// order (a `command-confirm-picker` types the command and only then presses Enter).
-fn select_option(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> Vec<Effect> {
+pub(super) fn select_option(
+    state: &mut ChatState,
+    action: &UserAction,
+    context: &ChatContext,
+) -> Vec<Effect> {
     let Some(descriptor_id) = action.params.get("descriptorId").and_then(Value::as_str) else {
         return Vec::new();
     };

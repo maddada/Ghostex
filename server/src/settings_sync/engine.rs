@@ -57,14 +57,19 @@ pub(super) fn with_engine<T>(
     // The sign-ins choice and the outside-chats switch as gxserver holds them, so a settings file
     // the app hasn't updated yet (or copied back over, on Windows with WSL) never reads as an edit
     // made here (held_settings.rs). Held values locked by another process: this step waits.
-    let settings = crate::held_settings::with_held(
-        &state.paths,
-        crate::session_lifecycle::read_sidebar_settings(&state.paths),
-    )
-    .map_err(|error| DomainStateError {
-        code: "unavailable",
-        message: format!("Settings sync waits: {error}"),
-    })?;
+    // A settings file the system refuses to read waits too: read as missing, every synced setting
+    // would go out as its default.
+    let settings = crate::shared_settings_file::read_shared_settings_checked(&state.paths)
+        .and_then(|settings| crate::held_settings::with_held(&state.paths, settings))
+        .map_err(|error| {
+            // Sync asks every few seconds: one line per start is enough.
+            static LOGGED: std::sync::Once = std::sync::Once::new();
+            LOGGED.call_once(|| eprintln!("Settings sync waits: {error}"));
+            DomainStateError {
+                code: "unavailable",
+                message: "Couldn't read this computer's settings file, so sync has to wait. Check that you can open the file, then try again.".to_string(),
+            }
+        })?;
     let existed = SyncStore::exists(&db)?;
     let mut loaded = SyncStore::load(&db)?;
     let loaded_text = serde_json::to_string(&loaded).ok();
@@ -160,6 +165,9 @@ const HOLD_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
 /// What the queue takes: patches in order, each flagged when it only retries a held value.
 type PatchBatch = Vec<(serde_json::Map<String, Value>, bool)>;
 
+/// The queue of one gxserver ([`app_patch_queue`]), made with its first patch.
+pub(crate) type AppPatchQueue = OnceLock<tokio::sync::mpsc::UnboundedSender<PatchBatch>>;
+
 /// One task hands the patches to the app, in the order they were made.
 ///
 /// CDXC:ScreenshotMode 2026-12-17 WHY: while a hold waits for the file (up to `HOLD_SETTLE`),
@@ -167,10 +175,10 @@ type PatchBatch = Vec<(serde_json::Map<String, Value>, bool)>;
 /// ended the hold (the value was changed in the open app meanwhile, which wins), a queued retry
 /// would hand the old value to the app again and undo that change. So a retry hands over only the
 /// values still held when its turn comes, and is dropped when none is; new values from sync always
-/// go.
-fn app_patch_queue(state: &AppState) -> &'static tokio::sync::mpsc::UnboundedSender<PatchBatch> {
-    static QUEUE: OnceLock<tokio::sync::mpsc::UnboundedSender<PatchBatch>> = OnceLock::new();
-    QUEUE.get_or_init(|| {
+/// go. The queue lives on [`AppState`]: a process-wide one handed every patch to the app of the
+/// first state that sent any, so a second gxserver state in the process (the tests) reached none.
+fn app_patch_queue(state: &AppState) -> &tokio::sync::mpsc::UnboundedSender<PatchBatch> {
+    state.settings_patch_queue.get_or_init(|| {
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel::<PatchBatch>();
         let hub = state.event_hub.clone();
         let paths = state.paths.clone();
@@ -336,6 +344,7 @@ impl Engine<'_> {
         self.welcome(&server_id, &name);
         self.take_over_when_picked();
         self.export_values()?;
+        self.sync_flow_lanes()?;
         if !self.enabled("spaces/") {
             return Ok(());
         }
@@ -540,6 +549,7 @@ impl Engine<'_> {
             .entries
             .get(&tag_list_key)
             .and_then(|entry| entry.value.clone());
+        let dropped = self.settings_dropped_by(&incoming);
         let outcome = merge_entries(&mut self.store.entries, incoming);
         if outcome.changed.contains(&tag_list_key) {
             self.keep_status_entries_merged(tag_list_before);
@@ -551,7 +561,8 @@ impl Engine<'_> {
         }
         self.take_over_late(&outcome.changed);
         let at_ms = now_ms();
-        let conflicts = self.settle_for_primary(outcome.conflicts);
+        let conflicts = self.keep_dropped_settings(dropped, outcome.conflicts);
+        let conflicts = self.settle_for_primary(conflicts);
         let notes = conflicts
             .into_iter()
             // A value a computer only seeded (CDXC:SettingsSync in categories.rs) was never an edit

@@ -10,6 +10,23 @@ use crate::server::{argument_title_generation_command, stdin_title_generation_co
 const PROMPT_MAX_CHARS: usize = 40_000;
 const ARGUMENT_PROMPT_MAX_CHARS: usize = 8_000;
 
+/// The longest prompt today's Background model takes, for a caller that builds its prompt to fit
+/// instead of having the end cut off.
+pub(crate) fn prompt_max_chars(state: &AppState) -> Result<usize, String> {
+    let settings = crate::session_chat_catch_up::read_settings(&state.paths);
+    let resolved = crate::server::title_generation::resolve_background_model_for_state(
+        state,
+        &settings,
+        &json!({}),
+    )?;
+    Ok(
+        match stdin_title_generation_command(&resolved.agent, &resolved.command, &resolved.pick) {
+            Some(_) => PROMPT_MAX_CHARS,
+            None => ARGUMENT_PROMPT_MAX_CHARS,
+        },
+    )
+}
+
 pub(crate) async fn ask(state: &AppState, prompt: &str, title: &str) -> Result<String, String> {
     if prompt.trim().is_empty() {
         return Err("ai.quick needs a prompt.".to_string());

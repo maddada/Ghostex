@@ -25,6 +25,8 @@ pub enum ChatRpcMethod {
     ReadSessionChatImage,
     /// The whole text of a tool output gxserver cut (`transcript::output_cut`).
     ReadSessionChatToolOutput,
+    /// The texts of messages this session's agent sent (`transcript::sent_texts`).
+    ReadSentAgentMessages,
     /// One form, page or chart of the session's resource index, read back by its offsets
     /// (`server/src/session_chat_resources.rs`).
     ReadSessionChatResource,
@@ -46,6 +48,9 @@ pub enum ChatRpcMethod {
     SendSessionChatMessage,
     InterruptSessionChat,
     AnswerSessionChatPrompt,
+    /// Keeps a copy of an answer waiting out its Undo in Catch up, or drops it
+    /// (`extras/inbox_catch_up/held.rs`, server/src/server/held_answers.rs).
+    HoldSessionChatAnswer,
     RewindSessionChat,
     SelectSessionChatModel,
     QueueSessionChatPrompt,
@@ -64,6 +69,7 @@ pub enum ChatRpcMethod {
     /// Sends a fork's new turns back into its parent conversation (`/api/bringBackFork`).
     BringBackFork,
     SwitchDraftAgent,
+    SwitchChatAgent,
     /// Where a draft will run (`/api/draftRunLocation`), read and changed by the Run on row.
     DraftRunLocation,
     /// A draft's worktree tray and its move (`/api/draftWorktree`).
@@ -135,6 +141,9 @@ pub enum ChatRpcMethod {
     /// The Mode menu's retired "Claude in Chrome" switch, answered only by a gxserver older than
     /// the Claude in Chrome setting (menus/chrome_switch.rs).
     SetSessionClaudeChrome,
+    /// An automatic compaction's row turns its setting off or on, on the chat's own computer
+    /// (server/src/chat_compactions.rs).
+    SetAutomaticCompaction,
     /// Hold a message on THIS computer's gxserver for a session whose computer is offline
     /// (`session/computer.rs`). The host sends these three to its own gxserver, never the
     /// session's.
@@ -164,6 +173,7 @@ impl ChatRpcMethod {
             Self::ReadSessionChatPullRequests => "readSessionChatPullRequests",
             Self::ReadSessionChatImage => "readSessionChatImage",
             Self::ReadSessionChatToolOutput => "readSessionChatToolOutput",
+            Self::ReadSentAgentMessages => "readSentAgentMessages",
             Self::ReadSessionChatResource => "readSessionChatResource",
             Self::ReadVisualPageThumbnail => "readVisualPageThumbnail",
             Self::ReadVisualPageSource => "readVisualPageSource",
@@ -175,6 +185,7 @@ impl ChatRpcMethod {
             Self::SendSessionChatMessage => "sendSessionChatMessage",
             Self::InterruptSessionChat => "interruptSessionChat",
             Self::AnswerSessionChatPrompt => "answerSessionChatPrompt",
+            Self::HoldSessionChatAnswer => "holdSessionChatAnswer",
             Self::RewindSessionChat => "rewindSessionChat",
             Self::SelectSessionChatModel => "selectSessionChatModel",
             Self::QueueSessionChatPrompt => "queueSessionChatPrompt",
@@ -190,6 +201,7 @@ impl ChatRpcMethod {
             Self::SessionForkBranches => "sessionForkBranches",
             Self::BringBackFork => "bringBackFork",
             Self::SwitchDraftAgent => "switchDraftAgent",
+            Self::SwitchChatAgent => "switchChatAgent",
             Self::DraftRunLocation => "draftRunLocation",
             Self::DraftWorktree => "draftWorktree",
             Self::AgentAccounts => "agentAccounts",
@@ -225,6 +237,7 @@ impl ChatRpcMethod {
             Self::ReloadSessionConnectors => "reloadSessionConnectors",
             Self::RestartSessionInMode => "restartSessionInMode",
             Self::SetSessionClaudeChrome => "setSessionClaudeChrome",
+            Self::SetAutomaticCompaction => "setAutomaticCompaction",
             Self::HoldSessionChatSend => "holdSessionChatSend",
             Self::ListHeldSessionChatSends => "listHeldSessionChatSends",
             Self::CancelHeldSessionChatSend => "cancelHeldSessionChatSend",
@@ -244,6 +257,7 @@ impl ChatRpcMethod {
             "readSessionChatPullRequests" => Self::ReadSessionChatPullRequests,
             "readSessionChatImage" => Self::ReadSessionChatImage,
             "readSessionChatToolOutput" => Self::ReadSessionChatToolOutput,
+            "readSentAgentMessages" => Self::ReadSentAgentMessages,
             "readSessionChatResource" => Self::ReadSessionChatResource,
             "readVisualPageThumbnail" => Self::ReadVisualPageThumbnail,
             "readVisualPageSource" => Self::ReadVisualPageSource,
@@ -255,6 +269,7 @@ impl ChatRpcMethod {
             "sendSessionChatMessage" => Self::SendSessionChatMessage,
             "interruptSessionChat" => Self::InterruptSessionChat,
             "answerSessionChatPrompt" => Self::AnswerSessionChatPrompt,
+            "holdSessionChatAnswer" => Self::HoldSessionChatAnswer,
             "rewindSessionChat" => Self::RewindSessionChat,
             "selectSessionChatModel" => Self::SelectSessionChatModel,
             "queueSessionChatPrompt" => Self::QueueSessionChatPrompt,
@@ -270,6 +285,7 @@ impl ChatRpcMethod {
             "sessionForkBranches" => Self::SessionForkBranches,
             "bringBackFork" => Self::BringBackFork,
             "switchDraftAgent" => Self::SwitchDraftAgent,
+            "switchChatAgent" => Self::SwitchChatAgent,
             "draftRunLocation" => Self::DraftRunLocation,
             "draftWorktree" => Self::DraftWorktree,
             "agentAccounts" => Self::AgentAccounts,
@@ -305,6 +321,7 @@ impl ChatRpcMethod {
             "reloadSessionConnectors" => Self::ReloadSessionConnectors,
             "restartSessionInMode" => Self::RestartSessionInMode,
             "setSessionClaudeChrome" => Self::SetSessionClaudeChrome,
+            "setAutomaticCompaction" => Self::SetAutomaticCompaction,
             "holdSessionChatSend" => Self::HoldSessionChatSend,
             "listHeldSessionChatSends" => Self::ListHeldSessionChatSends,
             "cancelHeldSessionChatSend" => Self::CancelHeldSessionChatSend,

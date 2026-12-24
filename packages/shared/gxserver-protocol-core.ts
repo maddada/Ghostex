@@ -119,6 +119,11 @@ export type GxserverEndpointPath =
    * first prompt reaches the agent the session's agent is fixed.
    */
   | '/api/switchDraftAgent'
+  | '/api/switchChatAgent'
+  | '/api/packChatMove'
+  | '/api/unpackChatMove'
+  | '/api/finishChatMove'
+  | '/api/cancelChatMove'
   /**
    * CDXC:AgentBox 2026-10-01:
    * Reads, and with `runLocation` changes, where a DRAFT will run: this computer or an agentbox
@@ -147,6 +152,11 @@ export type GxserverEndpointPath =
    * `ghostex extensions builtin`; only the owner's own apps and terminal may flip them.
    */
   | '/api/machineExtensions'
+  /**
+   * What macOS lets Ghostex do on that Mac (server/src/mac_permissions.rs), for Settings > macOS
+   * Permissions with that Mac picked and the phone's read-only list.
+   */
+  | '/api/macPermissions'
   /**
    * Sets up or takes over a CLIProxyAPI hub on that computer for `ghostex accounts hub setup`
    * (server/src/accounts/hub/setup/); only the owner's own terminal, or a computer the owner's app
@@ -252,6 +262,7 @@ export type GxserverEndpointPath =
   | '/api/catchUpSession'
   | '/api/readSessionFilesLinks'
   | '/api/readSessionChatSent'
+  | '/api/readSentAgentMessages'
   | '/api/readSessionChatSkills'
   | '/api/readSessionChatFiles'
   | '/api/readSessionChatPullRequests'

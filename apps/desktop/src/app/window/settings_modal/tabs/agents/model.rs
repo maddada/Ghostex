@@ -241,7 +241,7 @@ pub(super) fn permission_mode_options(
                 label: "Use app default".to_string(),
                 value: "inherit".to_string(),
             },
-            Some("Follows Settings > Agents > Agent approvals.".to_string()),
+            Some("Follows Settings > Agent Permissions.".to_string()),
         ),
         (
             SettingOption {
@@ -501,7 +501,9 @@ pub(in super::super) fn title_generation_preview(
     };
     match agent {
         // gxserver passes only the features the installed Codex knows (CDXC:AgentProviders
-        // 2026-11-20 in server/src/agents/codex_lean.rs); a current Codex knows them all.
+        // 2026-11-20 in server/src/agents/codex_lean.rs); a current Codex knows them all. It also
+        // turns off each MCP server of that computer's config.toml, and leaves out the Claude flags
+        // below an older Claude lacks (server/src/agents/lean_text_job.rs).
         "codex" => stdin_pipe(
             &format!(
                 "{read_only} exec --sandbox read-only --ephemeral --skip-git-repo-check -m {} -c 'model_reasoning_effort=\"{}\"' --disable plugins --disable apps --disable remote_plugin --disable plugin_sharing --disable browser_use --disable browser_use_external --disable computer_use --disable image_generation --disable in_app_browser --disable skill_search --disable skill_mcp_dependency_install",
@@ -512,7 +514,7 @@ pub(in super::super) fn title_generation_preview(
         ),
         "claude" => stdin_pipe(
             &format!(
-                "{read_only} -p --permission-mode dontAsk --model {} --effort {} --no-session-persistence",
+                "{read_only} -p --permission-mode dontAsk --model {} --effort {} --no-session-persistence --strict-mcp-config --tools= --disable-slash-commands",
                 or(model, "claude-haiku-5-5"),
                 or(effort, "low")
             ),
@@ -619,7 +621,7 @@ impl HookStatus {
 
 /// Whether `family`'s Session mode is Native: its `agentSessionMode` entry, else the legacy
 /// `agentAcpMode`, else Terminal-based (gxserver's `agent_acp_setting`, which launch reads).
-pub(super) fn session_mode_native(modes: &Value, legacy: &Value, family: &str) -> bool {
+pub(crate) fn session_mode_native(modes: &Value, legacy: &Value, family: &str) -> bool {
     match modes.get(family).and_then(Value::as_str) {
         Some(mode) if mode.eq_ignore_ascii_case("non-cli") => true,
         Some(_) => false,

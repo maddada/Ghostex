@@ -100,7 +100,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let Some((origin_view_id, lease)) = (match target.engine_target() {
-            GpuiEngineTerminalEventTarget::Agents(id) => self.agents_gpui_engine_terminals.get(&id),
+            GpuiEngineTerminalEventTarget::Agents(id) => self.agents_terminal_record(id),
             GpuiEngineTerminalEventTarget::Command(id) => {
                 self.command_gpui_engine_terminals.get(&id)
             }
@@ -236,7 +236,7 @@ impl GhostexGpuiApp {
             return;
         };
         let Some((origin_view_id, lease)) = (match target.engine_target() {
-            GpuiEngineTerminalEventTarget::Agents(id) => self.agents_gpui_engine_terminals.get(&id),
+            GpuiEngineTerminalEventTarget::Agents(id) => self.agents_terminal_record(id),
             GpuiEngineTerminalEventTarget::Command(id) => {
                 self.command_gpui_engine_terminals.get(&id)
             }
@@ -337,8 +337,7 @@ impl GhostexGpuiApp {
     ) -> bool {
         match target {
             GpuiEngineTerminalEventTarget::Agents(session_id) => self
-                .agents_gpui_engine_terminals
-                .get(&session_id)
+                .agents_terminal_record(session_id)
                 .is_some_and(|record| record.runtime_session_id == runtime_session_id),
             GpuiEngineTerminalEventTarget::Command(session_id) => self
                 .command_gpui_engine_terminals
@@ -359,7 +358,7 @@ impl GhostexGpuiApp {
         }
         let record = match target {
             GpuiEngineTerminalEventTarget::Agents(session_id) => {
-                self.agents_gpui_engine_terminals.get(&session_id)
+                self.agents_terminal_record(session_id)
             }
             GpuiEngineTerminalEventTarget::Command(session_id) => {
                 self.command_gpui_engine_terminals.get(&session_id)
@@ -437,11 +436,11 @@ impl GhostexGpuiApp {
 
     /// Adds `prompt` to the session's input: after the chat box's draft when the session is shown
     /// as a chat, else pasted into its terminal. With `reveal` the app switches to the Agents view
-    /// and focuses the pane first (Add to Session Context); without it the text lands while the
+    /// and focuses the pane first (Reference in Session); without it the text lands while the
     /// current view stays put.
     ///
     /// CDXC:Docs 2026-10-25 DECISION:
-    /// User (Q574): Files' Add to Session Context adds its text to the chat box when the target session is shown as a chat, through the same append path as review comments (after the draft, never replacing it); a session in terminal view keeps getting it pasted into the terminal. Before this the text went into the hidden terminal behind the chat.
+    /// User (Q574): Files' Reference in Session adds its text to the chat box when the target session is shown as a chat, through the same append path as review comments (after the draft, never replacing it); a session in terminal view keeps getting it pasted into the terminal. Before this the text went into the hidden terminal behind the chat.
     pub(crate) fn insert_manage_file_context_into_agents_session(
         &mut self,
         shell_session_id: TerminalSessionId,
@@ -617,8 +616,7 @@ impl GhostexGpuiApp {
         }
         let view = match target {
             GpuiEngineTerminalEventTarget::Agents(session_id) => self
-                .agents_gpui_engine_terminals
-                .get(&session_id)
+                .agents_terminal_record(session_id)
                 .map(|record| record.view.clone()),
             GpuiEngineTerminalEventTarget::Command(session_id) => self
                 .command_gpui_engine_terminals
@@ -709,13 +707,15 @@ impl GhostexGpuiApp {
             &mut self.command_terminal_runtime_osc_states,
             cx,
         );
+        let (records, osc_states) = self.islands.terminals_and_osc_states();
+        changed |= mirror_totals(records, osc_states, cx);
         if changed {
             cx.notify();
         }
     }
 
     /// The GPUI-engine record backing a runtime session id, if any
-    /// (Agents and command maps share the runtime-id namespace).
+    /// (Agents, island and command maps share the runtime-id namespace).
     pub(crate) fn gpui_engine_record_for_runtime_session_id(
         &self,
         runtime_session_id: AgentsTerminalRuntimeSessionId,
@@ -723,6 +723,7 @@ impl GhostexGpuiApp {
         self.agents_gpui_engine_terminals
             .values()
             .chain(self.command_gpui_engine_terminals.values())
+            .chain(self.island_terminal_records())
             .find(|record| record.runtime_session_id == runtime_session_id)
     }
 }
@@ -779,7 +780,7 @@ fn dropped_path_terminal_word(path: &std::path::Path) -> Option<String> {
     Some(out)
 }
 
-/// Where text added to a session (Add to Session Context) goes.
+/// Where text added to a session (Reference in Session) goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SessionContextDestination {
     /// After the chat box's draft (`append_to_session_chat_composer`).

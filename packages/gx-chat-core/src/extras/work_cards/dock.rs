@@ -409,7 +409,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 "kind": "answered",
                 "askKind": if page { "page" } else { "form" },
                 "title": if asker.title.is_empty() { "Questions" } else { asker.title.as_str() },
-                "outcome": "Dismissed",
+                // One gxserver moved here because its question is over says why.
+                "outcome": crate::questions::open_questions::over_because(state, &asker.id)
+                    .unwrap_or_else(|| "Dismissed".to_string()),
                 "age": crate::transcript::message_time::age_label(now_ms, at),
                 "at": at,
                 "open": open_resource(state, asker),
@@ -498,7 +500,13 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             continue;
         }
         let at = at_ms(text(item, "at")).unwrap_or(now_ms);
-        let row = thread_wait_dock_row(item, thread, turns, now_ms);
+        let mut row = thread_wait_dock_row(item, thread, turns, now_ms);
+        // Its approval, when the thread's card can be answered from here: Catch up shows it inside
+        // (`inbox_catch_up/answers.rs`), and a snooze covers only this one (`row_snooze`).
+        row["card"] = json!(super::relayed_approvals::open_card_of(
+            state,
+            text(thread, "sessionId")
+        ));
         needs.push((now_ms - at > DAY_MS, at, row));
     }
     // Then every blocked line of work no holding ask already stands for (none from a server since
@@ -627,11 +635,19 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     later.sort_by(|left, right| right.0.cmp(&left.0));
     done_entries.sort_by(|left, right| right.0.cmp(&left.0));
     // The approval the agent waits on, and the one just answered, lead (`dock_approvals`).
-    let mut rows: Vec<Value> = crate::extras::dock_approvals::rows(state)
+    let rows: Vec<Value> = crate::extras::dock_approvals::rows(state)
         .into_iter()
-        .chain(needs.into_iter().map(|(_, _, row)| row))
-        .chain(later.into_iter().map(|(_, row)| row))
+        .chain(needs.into_iter().map(|(_, at, row)| since(row, at, now_ms)))
+        .chain(later.into_iter().map(|(at, row)| since(row, at, now_ms)))
         .collect();
+    // Rows with no Snooze of their own that Catch up put off (`row_snooze`).
+    let mut rows = crate::extras::row_snooze::split(state, rows, &mut snoozed_rows, now_ms);
+    let statuses: Vec<Value> = crate::extras::row_snooze::split(
+        state,
+        statuses.into_iter().map(|(_, row)| row).collect(),
+        &mut snoozed_rows,
+        now_ms,
+    );
     // Autopilot's line on the approval it is looking at (`autopilot_card::line`).
     if let Some(line) = crate::extras::autopilot_card::line(state, context) {
         for row in rows.iter_mut().filter(|row| row["kind"] == "approval") {
@@ -773,9 +789,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     };
     // The Live pages the user asked for that are not shown yet (`being_built`).
     let being_built = super::being_built::dock_value(state, context);
-    let statuses: Vec<Value> = statuses.into_iter().map(|(_, row)| row).collect();
-    // What Catch up goes through after the pings: everything under Finished, pages and to-do
-    // style statuses alike (`inbox_catch_up::caught_up_statuses`).
+    // What Catch up goes through after the pings: everything under Review, then Finished, pages and
+    // to-do style statuses alike (`inbox_catch_up::caught_up_statuses`).
     let catch_up_statuses = super::inbox_catch_up::caught_up_statuses(&statuses);
     if rows.is_empty()
         && statuses.is_empty()
@@ -825,15 +840,18 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             }
         }
     }
-    // Clear Inbox clears the statuses too: the pages and the to-do style ones.
+    // Clear Inbox clears the statuses too: the pages and the to-do style ones, but nothing that is
+    // for review, which only its own button clears (CDXC:Coordinators 2026-12-24, inbox_review.rs).
     clear_page_ids.extend(
         statuses
             .iter()
+            .filter(|row| !super::inbox_review::is_review(row))
             .map(|row| text(row, "pageId").to_string())
             .filter(|id| !id.is_empty()),
     );
     let clear_status_ids: Vec<String> = statuses
         .iter()
+        .filter(|row| !super::inbox_review::is_review(row))
         .map(|row| text(row, "statusId").to_string())
         .filter(|id| !id.is_empty())
         .collect();
@@ -908,6 +926,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "catchUp": super::inbox_catch_up::value(state, context, &rows, &catch_up_statuses),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
+        // How many are for review, which the bar says while the Inbox is closed (`inbox_review`).
+        "reviewBar": super::inbox_review::bar(&statuses),
         // The open Inbox's line where the pings were once nothing is left to answer or read
         // (`inbox_fold::caught_up`); `null` while something is. A renderer from before it draws
         // nothing for it.
@@ -1309,4 +1329,13 @@ pub fn question_actions(state: &ChatState, context: &ChatContext, id: &str) -> V
                 "showInChat": row["showInChat"],
             })
         })
+}
+
+/// `row` with when it began to wait (`since`, epoch ms) for the Inbox of every project, which words
+/// ages itself; one whose time is not known has none.
+fn since(mut row: Value, at: i64, now_ms: i64) -> Value {
+    if at > 0 && at < now_ms {
+        row["since"] = json!(at);
+    }
+    row
 }

@@ -1,7 +1,8 @@
-//! A Live page's Send (Send answers, Send to agent, Skip all) and Archive, taken by the window: the
-//! page hands its answers to the app through the page bridge (`page_submit.js`), the app puts them
-//! in its pending actions (app/pending_actions.rs), which post them to the page's `/answers` and
-//! show a row in the sidebar until they land, and the window closes at once.
+//! A Live page's Send (Send answers, Send to agent, Skip all), Archive and "Ask for changes", taken
+//! by the window: the page hands its answers or its change request to the app through the page
+//! bridge (`page_submit.js`), the app puts them in its pending actions (app/pending_actions.rs),
+//! which post them to the page's `/answers` or `/request-changes` and show a row in the sidebar
+//! until they land, and the window closes at once.
 //!
 //! CDXC:PendingActions 2026-12-07 DECISION:
 //! User: "PLEASE AGAIN MAKE SURE WHEN I CLICK ON THE SEND BUTTON END OF A LIVE PAGE IT CLOSES THE LIVE PAGE INSTANTLY!!", with an "in progress" row in the sidebar that turns into a failed one when the send fails. The window closes on the click whatever gxserver does; a send that fails shows Retry and Dismiss in the sidebar instead of keeping the window open. This supersedes the CDXC:SessionChat 2026-10-11 and 2026-11-12 decisions in visual_page_modal.rs ("close once the answers are sent", "keep it open with the answers if the send fails"), whose wait for gxserver's reply kept the window open for over 15 seconds while gxserver was busy.
@@ -16,10 +17,39 @@ use serde_json::Value;
 
 use super::GpuiVisualPageModalWindow;
 use crate::app::element::CefSurface;
+use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
 use crate::app::page_dictation::{PAGE_DICTATION_BRIDGE_SCRIPT, PageDictation, PageShown};
 
 /// Added to every document the page window loads, with the page bridge's queue.
 pub(crate) const PAGE_SUBMIT_SCRIPT: &str = include_str!("page_submit.js");
+
+impl PageChangeHost for GpuiVisualPageModalWindow {
+    fn change_box(&mut self) -> &mut ChangeBoxSlot {
+        &mut self.change_box
+    }
+
+    fn tell_page(&mut self, state: ChangeBoxState, cx: &mut Context<Self>) {
+        if let Some(surface) = &self.surface {
+            surface.update(cx, |surface, _| {
+                surface.execute_app_owned_script(&state.script())
+            });
+        }
+    }
+
+    fn close_asked_page(&mut self, cx: &mut Context<Self>) {
+        let Some(page_id) = self.page_id.clone() else {
+            return;
+        };
+        let machine_id = self.remote.as_ref().map(|remote| remote.machine_id.clone());
+        let own_window = self.window_handle;
+        cx.spawn(async move |modal, cx| {
+            crate::app::pending_actions::wait_for_page_hidden_and_painted(page_id, machine_id, cx)
+                .await;
+            super::fade_out_and_close(modal, own_window, cx).await;
+        })
+        .detach();
+    }
+}
 
 impl GpuiVisualPageModalWindow {
     /// Installs the page's one bridge, for Dictate (where the app dictates) and for Send and
@@ -40,7 +70,8 @@ impl GpuiVisualPageModalWindow {
             PAGE_SUBMIT_SCRIPT.to_string()
         };
         let (permit, video) = CefSurface::video_bridge();
-        let script = format!("{script}\n{video}");
+        let bar = super::send_bar::PAGE_SEND_BAR_SCRIPT;
+        let script = format!("{script}\n{video}\n{bar}");
         let Some(mut bridge) = CefSurface::install_page_bridge(surface, &script, cx) else {
             return;
         };
@@ -71,7 +102,19 @@ impl GpuiVisualPageModalWindow {
                             });
                         }
                     }
-                    Some("submit") => this.hand_off_answers(&message, window, cx),
+                    Some("submit" | "change") => this.hand_off(&message, window, cx),
+                    Some("askChanges" | "askChangesAnswers") => {
+                        this.take_change_box_message(&message, cx)
+                    }
+                    Some("sendBar") => this.send_bar_changed(&message["state"], cx),
+                    // The Tab key's press on one of the window's own buttons (send_bar.js).
+                    Some("windowButton") => match message["id"].as_str() {
+                        Some("more") => this.toggle_more_menu(window, cx),
+                        Some("pin") => this.toggle_keep_open(cx),
+                        Some("hide") => (this.host)(super::VisualPageModalCommand::Hide, cx),
+                        Some("close") => (this.host)(super::VisualPageModalCommand::Close, cx),
+                        _ => {}
+                    },
                     Some("htmlReady") => this.html_arrived(message["path"].as_str(), cx),
                     _ => {}
                 });
@@ -82,8 +125,32 @@ impl GpuiVisualPageModalWindow {
         }));
     }
 
-    /// The page's Send or Archive: queue its answers for its gxserver and close the window now.
-    fn hand_off_answers(&mut self, message: &Value, window: &mut Window, cx: &mut Context<Self>) {
+    /// The page's "Ask for changes" (app/page_change_box.rs). A page put aside takes no clicks, so a
+    /// message from it is not the reader's.
+    fn take_change_box_message(&mut self, message: &Value, cx: &mut Context<Self>) {
+        let Some(id) = self.page_id.clone().filter(|_| !self.hidden) else {
+            return;
+        };
+        if message["path"]
+            .as_str()
+            .and_then(super::page::page_id)
+            .is_none_or(|from| from != id)
+        {
+            return;
+        }
+        let page = ChangePage {
+            id,
+            url: self.url.clone(),
+            machine_id: self.remote.as_ref().map(|remote| remote.machine_id.clone()),
+            remote: self.remote.clone(),
+            title: self.title.clone(),
+        };
+        crate::app::page_change_box::take_page_message(self, page, message, cx);
+    }
+
+    /// The page's Send or Archive, or its request for a change: queue it for its gxserver and close
+    /// the window now.
+    fn hand_off(&mut self, message: &Value, window: &mut Window, cx: &mut Context<Self>) {
         // A page put aside takes no clicks, so a message from it is not the reader's.
         if self.hidden {
             return;
@@ -105,7 +172,8 @@ impl GpuiVisualPageModalWindow {
         } else {
             page_title.to_string()
         };
-        crate::app::pending_actions::enqueue_live_page_submit(
+        crate::app::pending_actions::enqueue_live_page_hand_off(
+            message,
             &page_id,
             &self.url,
             body,
@@ -113,8 +181,11 @@ impl GpuiVisualPageModalWindow {
             machine_id.clone(),
             cx,
         );
-        // The page answered: its pill and question counts go with the window.
-        self.page_answered = Some(true);
+        // The page answered: its pill and question counts go with the window. One asked to change
+        // still has its questions.
+        if message["type"] == "submit" {
+            self.page_answered = Some(true);
+        }
         let modal = cx.weak_entity();
         let own_window = gpui::Window::window_handle(window);
         cx.spawn(async move |_, cx| {

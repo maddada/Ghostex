@@ -209,6 +209,8 @@ def exercise(a, b, c, d):
     until("The same record with C's own signature and nonce: D reaches A and B",
           lambda: reaches(d, a) and reaches(d, b) and reaches(a, d))
 
+    # C lets D in anew just before A removes it, and nobody hears of that until later.
+    late = c.click("add", ready=d.mesh("prepare"), on=True)
     c.sleep()
     a.change("remove", server="SMd")
     until("A removed D while C slept: A and B refuse it",
@@ -221,6 +223,14 @@ def exercise(a, b, c, d):
     for p in (a, b, c):
         assert not p.ask("olderLink", target="SMd")["open"]
     passed("No computer lets D back in over an older link")
+    c.mesh("apply", bundle=late["bundle"])
+    until("C's addition from before the removal arrives late: D is listed, but off",
+          lambda: all(p.members().get("SMd", {}).get("access") == "off" for p in (a, b, c)))
+    for p in (a, b, c):
+        assert not p.ask("olderLink", target="SMd")["open"] and refused(p, d)
+    passed("and it opens nothing, on older links either")
+    a.change("remove", server="SMd")
+    until("D is out again", lambda: all("SMd" not in p.members() for p in (a, b, c)))
     a.mesh("allowAgain", server="SMd")
     assert a.ask("olderLink", target="SMd")["open"] and not b.ask("olderLink", target="SMd")["open"]
     passed("Allowed again on A, and only there")

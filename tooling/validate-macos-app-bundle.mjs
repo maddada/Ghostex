@@ -147,14 +147,15 @@ async function validateBundledCodeServerRuntime({ arch, resourcesRoot, expectedN
     'vscode',
     'node_modules',
     '@vscode',
-    'ripgrep',
+    'ripgrep-universal',
     'bin',
+    expectedNodePtyPrebuild,
     'rg'
   );
 
   /*
    CDXC:CodeEditor 2026-06-09-17:06:
-   Embedded VS Code search shells out to @vscode/ripgrep/bin/rg. Treat that binary as a required app resource, not an optional npm postinstall side effect, so local starts and releases fail before users see ENOENT in the search panel.
+   Embedded VS Code search shells out to @vscode/ripgrep-universal/bin/<platform>/rg. Treat that binary as a required app resource, not an optional npm postinstall side effect, so local starts and releases fail before users see ENOENT in the search panel.
    CDXC:Release 2026-07-03-04:55:
    Do not run a VS Code ripgrep --version smoke test from this validator. Directly executing nested helpers from a mounted notarized DMG can block in macOS policy assessment even when the app container is valid and notarized. Package builders own functional smoke tests before sealing; bundle validation proves the helper is present, executable, and the right Mach-O architecture.
    */

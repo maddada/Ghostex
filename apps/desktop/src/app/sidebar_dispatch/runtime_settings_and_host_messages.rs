@@ -158,6 +158,8 @@ impl GhostexGpuiApp {
             self.scroll_all_active_tab_strips();
             cx.notify();
         }
+        self.islands_settings_changed(cx);
+        crate::app::window::remote_screen::window::remote_screen_scrolling_changed(settings, cx);
         let next_snapshot = sidebar_runtime_settings_snapshot_from_shared_settings(settings);
         let Some(next_snapshot) = changed_sidebar_runtime_settings_snapshot(
             &self.sidebar_runtime_settings_snapshot,
@@ -223,7 +225,13 @@ impl GhostexGpuiApp {
             .parked_browser_runtimes_by_project
             .values()
             .flat_map(|runtime| runtime.surfaces.values());
-        for surface in self.browser_surfaces.values().chain(parked_browser) {
+        let islands = self.island_page_surfaces();
+        for surface in self
+            .browser_surfaces
+            .values()
+            .chain(parked_browser)
+            .chain(islands)
+        {
             surface.update(cx, |surface, cx| {
                 surface.set_background(browser_background, cx)
             });
@@ -348,6 +356,19 @@ impl GhostexGpuiApp {
             }
             Some(serde_json::Value::Null) => {
                 message.insert("logo".to_string(), serde_json::Value::Null);
+            }
+            _ => {}
+        }
+        // The icon choice, `null` for one `icon` and `logo` already say (gx-protocol
+        // `SpaceIconChoice`).
+        match command.get("iconSource") {
+            Some(serde_json::Value::String(source)) => {
+                if let Some(source) = ghostex_gx_protocol::space_icon_source(source) {
+                    message.insert("iconSource".to_string(), serde_json::json!(source));
+                }
+            }
+            Some(serde_json::Value::Null) => {
+                message.insert("iconSource".to_string(), serde_json::Value::Null);
             }
             _ => {}
         }

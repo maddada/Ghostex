@@ -1,0 +1,389 @@
+//! One item of the Inbox: its mark, title, what an approval would allow, and the buttons that
+//! answer it without opening its chat.
+//!
+//! CDXC:Inbox 2026-12-23 WHY:
+//! An approval's row always shows the command or path it allows, and says when some of it is cut:
+//! Allow is one click here, far from the chat that explains it, so it is never offered blind.
+
+use ghostex_gx_core::InboxProject;
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Rgba,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+};
+use gpui_component::{h_flex, v_flex};
+use serde_json::Value;
+
+use super::page::{InboxPage, row_key, session_of};
+use super::parts::{ROW_TEXT, SMALL_TEXT, age, small_button};
+use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
+use crate::app::screenshot_mode::{masked_command, masked_string};
+use crate::app::window::native_modal_kit::{ModalPalette, hsla, modal_icon, ui_hover_wash};
+
+/// A command longer than this shows its start and says there is more.
+const SHORT_LINES: usize = 3;
+const SHORT_CHARS: usize = 240;
+/// The width the ages take, so every row's buttons end on one line.
+const AGE_WIDTH: f32 = 40.0;
+
+pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key].as_str().unwrap_or_default()
+}
+
+fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
+    let pink = gpui::rgb(QUESTION_COLOR);
+    if row["review"].is_object() {
+        return (
+            crate::app::native_chat::review_icon(&row["review"]),
+            crate::app::native_chat::review_blue(p.light),
+        );
+    }
+    match text(row, "kind") {
+        "approval" => ("titlebar/shield-alert.svg", gpui::rgb(APPROVAL_COLOR)),
+        "page" => ("titlebar/file-text.svg", pink),
+        "todo" => ("titlebar/checkbox.svg", pink),
+        "blocked" => ("titlebar/barrier-block.svg", pink),
+        "wait" => ("titlebar/clock.svg", pink),
+        _ if row["finished"] == true => ("titlebar/circle-check.svg", p.success),
+        _ => ("titlebar/help-circle.svg", pink),
+    }
+}
+
+/// The start of `code` as a row shows it, and whether there is more of it.
+fn short(code: &str) -> (String, bool) {
+    let lines: Vec<&str> = code.lines().collect();
+    let mut out = lines[..lines.len().min(SHORT_LINES)].join("\n");
+    let mut cut = lines.len() > SHORT_LINES;
+    if out.chars().count() > SHORT_CHARS {
+        out = out.chars().take(SHORT_CHARS).collect();
+        cut = true;
+    }
+    if cut {
+        out.push('\u{2026}');
+    }
+    (out, cut)
+}
+
+impl InboxPage {
+    pub(super) fn render_row(
+        &self,
+        project: &InboxProject,
+        row: &Value,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = row_key(project, row);
+        let session = session_of(project, row);
+        let (icon, color) = mark(row, p);
+        let title = masked_string(text(row, "title"));
+        let finished = row["finished"] == true;
+        let review = &row["review"];
+        // For review reads like a ping until it was opened; the rest of what is finished is quiet.
+        let quiet = finished && (!review.is_object() || review["opened"] == true);
+        let pill = text(review, "pill").to_string();
+        let from = masked_string(text(row, "from"));
+        let detail = match text(review, "what") {
+            "" => text(row, "detail"),
+            what => what,
+        };
+        let tip = match (from.is_empty(), detail) {
+            (true, "") => title.clone(),
+            (true, detail) => masked_string(detail),
+            (false, "") => from.clone(),
+            (false, detail) => format!("{from}\n\n{}", masked_string(detail)),
+        };
+        let wash = ui_hover_wash(p.foreground);
+        let open_session = session.clone();
+        let ask = (!finished).then(|| text(row, "id").to_string());
+        let refused = text(row, "refused").to_string();
+        v_flex()
+            .id(SharedString::from(format!("inbox-row-{key}")))
+            .w_full()
+            .rounded(px(8.0))
+            .hover(move |row| row.bg(hsla(wash)))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_h(px(36.0))
+                    .pl(px(30.0))
+                    .pr(px(8.0))
+                    .gap(px(10.0))
+                    .child(
+                        h_flex()
+                            .id(SharedString::from(format!("inbox-open-{key}")))
+                            .role(gpui::Role::Button)
+                            .aria_label(title.clone())
+                            .tab_index(0)
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(36.0))
+                            .gap(px(10.0))
+                            .cursor_pointer()
+                            .rounded(px(6.0))
+                            .focus_visible({
+                                let ring = p.focus_border;
+                                move |line| {
+                                    line.shadow(
+                                        crate::app::window::native_modal_kit::ui_focus_ring_inset(
+                                            ring,
+                                        ),
+                                    )
+                                }
+                            })
+                            .child(modal_icon(icon, 15.0, color))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(ROW_TEXT))
+                                    .text_color(hsla(if quiet { p.muted } else { p.foreground }))
+                                    .child(title.clone()),
+                            )
+                            .tooltip(move |window, cx| {
+                                crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_chat(open_session.clone(), ask.clone(), cx)
+                            })),
+                    )
+                    .when(!pill.is_empty(), |line| {
+                        line.child(
+                            div()
+                                .flex_shrink_0()
+                                .px(px(8.0))
+                                .rounded_full()
+                                .bg(hsla(p.raised))
+                                .text_size(px(SMALL_TEXT))
+                                .line_height(px(20.0))
+                                .text_color(hsla(p.muted))
+                                .child(pill),
+                        )
+                    })
+                    .children(self.row_buttons(project, row, &key, p, cx))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .w(px(AGE_WIDTH))
+                            .text_right()
+                            .text_size(px(SMALL_TEXT))
+                            .text_color(hsla(p.muted))
+                            .child(age(row["at"].as_i64())),
+                    ),
+            )
+            .children(self.allows(row, &key, p, cx))
+            .when(!refused.is_empty(), |row| {
+                row.child(
+                    div()
+                        .pl(px(55.0))
+                        .pr(px(8.0))
+                        .pb(px(8.0))
+                        .text_size(px(SMALL_TEXT))
+                        .text_color(hsla(p.destructive))
+                        .child(masked_string(refused)),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// What an approval lets the agent do, whole or with its cut said.
+    fn allows(
+        &self,
+        row: &Value,
+        key: &str,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let allows = &row["allows"];
+        if !allows.is_object() {
+            return None;
+        }
+        let code = text(allows, "code");
+        let whole = self.whole.contains(key);
+        let (start, cut) = short(code);
+        let shown = if whole { code.to_string() } else { start };
+        let line = |words: &str| {
+            div()
+                .text_size(px(SMALL_TEXT))
+                .line_height(px(17.0))
+                .text_color(hsla(p.muted))
+                .child(masked_string(words))
+        };
+        let toggle_key = key.to_string();
+        Some(
+            v_flex()
+                .ml(px(55.0))
+                .mr(px(8.0))
+                .mb(px(8.0))
+                .gap(px(4.0))
+                .when(!text(allows, "path").is_empty(), |column| {
+                    column.child(line(text(allows, "path")))
+                })
+                .when(!shown.is_empty(), |column| {
+                    column.child(
+                        div()
+                            .px(px(9.0))
+                            .py(px(6.0))
+                            .rounded(px(6.0))
+                            .bg(hsla(p.raised))
+                            .font_family(crate::app::native_chat::fonts::CHAT_MONO)
+                            .text_size(px(SMALL_TEXT))
+                            .line_height(px(18.0))
+                            .text_color(hsla(p.foreground))
+                            .child(masked_command(shown)),
+                    )
+                })
+                .when(cut, |column| {
+                    column.child(
+                        div()
+                            .id(SharedString::from(format!("inbox-whole-{key}")))
+                            .role(gpui::Role::Button)
+                            .text_size(px(SMALL_TEXT))
+                            .text_color(hsla(p.muted))
+                            .cursor_pointer()
+                            .hover({
+                                let ink = p.foreground;
+                                move |link| link.text_color(hsla(ink))
+                            })
+                            .child(if whole { "Show less" } else { "Show all of it" })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.whole.remove(&toggle_key) {
+                                    this.whole.insert(toggle_key.clone());
+                                }
+                                cx.notify();
+                            })),
+                    )
+                })
+                .when(!text(allows, "more").is_empty(), |column| {
+                    column.child(line(text(allows, "more")))
+                })
+                .when(!text(allows, "why").is_empty(), |column| {
+                    column.child(line(text(allows, "why")))
+                })
+                .into_any_element(),
+        )
+    }
+
+    fn row_buttons(
+        &self,
+        project: &InboxProject,
+        row: &Value,
+        key: &str,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let session = session_of(project, row);
+        let id = |name: &str| SharedString::from(format!("inbox-{name}-{key}"));
+        let title = text(row, "title").to_string();
+        let mut buttons = Vec::new();
+        if row["busy"] == true {
+            buttons.push(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(SMALL_TEXT))
+                    .text_color(hsla(p.muted))
+                    .child("Sending\u{2026}")
+                    .into_any_element(),
+            );
+            return buttons;
+        }
+        let page = text(&row["page"], "url").to_string();
+        let has_page = !page.is_empty();
+        if has_page {
+            let session = session.clone();
+            buttons.push(
+                small_button(id("page"), None, "Open page", false, p)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_page(session.clone(), page.clone(), cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if row["finished"] == true {
+            let approve = &row["review"]["approve"];
+            if approve["command"].is_object() {
+                let row = row.clone();
+                let command = approve["command"].clone();
+                buttons.push(
+                    small_button(id("approve"), None, "Approve", false, p)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.answer(
+                                session.clone(),
+                                &row,
+                                command.clone(),
+                                Some(format!("Approved: {title}")),
+                                cx,
+                            )
+                        }))
+                        .into_any_element(),
+                );
+            } else if row["read"].is_object() {
+                let row = row.clone();
+                buttons.push(
+                    small_button(id("read"), None, "Read", false, p)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.answer(
+                                session.clone(),
+                                &row,
+                                row["read"].clone(),
+                                Some(format!("Read: {title}")),
+                                cx,
+                            )
+                        }))
+                        .into_any_element(),
+                );
+            }
+            return buttons;
+        }
+        let answers = row["answers"]
+            .as_array()
+            .filter(|_| row["multiple"] != true);
+        match answers.map(Vec::as_slice) {
+            // Few enough to stand on the row: Done, or Deny and Allow.
+            Some(few @ ([_] | [_, _])) if few.len() == 1 || text(row, "kind") == "approval" => {
+                // Allow ends the row, where the other rows' one button is.
+                for (index, answer) in few.iter().enumerate().rev() {
+                    let (session, row) = (session.clone(), row.clone());
+                    let (label, command) =
+                        (text(answer, "label").to_string(), answer["command"].clone());
+                    let words = format!("{label}: {title}");
+                    let tip = text(answer, "tooltip").to_string();
+                    buttons.push(
+                        small_button(id(&format!("answer-{index}")), None, label, false, p)
+                            .when(!tip.is_empty(), |button| {
+                                button.tooltip(move |window, cx| {
+                                    crate::app::screenshot_mode::tooltip(tip.clone())
+                                        .build(window, cx)
+                                })
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.answer(
+                                    session.clone(),
+                                    &row,
+                                    command.clone(),
+                                    Some(words.clone()),
+                                    cx,
+                                )
+                            }))
+                            .into_any_element(),
+                    );
+                }
+            }
+            Some([_, ..]) => {
+                let items = super::menus::choices(&session, row);
+                buttons.push(self.menu_button(id("choices"), "Choices", items, p, cx));
+            }
+            _ if !has_page => {
+                let ask = text(row, "id").to_string();
+                buttons.push(
+                    small_button(id("chat"), None, "Open chat", false, p)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_chat(session.clone(), Some(ask.clone()), cx)
+                        }))
+                        .into_any_element(),
+                )
+            }
+            _ => {}
+        }
+        buttons
+    }
+}

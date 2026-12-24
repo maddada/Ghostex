@@ -60,8 +60,8 @@ pub struct CoreState {
     pub unreachable_run: Option<crate::session::unreachable_grace::UnreachableRun>,
     /// Masks account text everywhere the chat shows it.
     pub hide_account_emails: bool,
-    /// Screenshot mode: no account mark on the model pill and no account named
-    /// (CDXC:ScreenshotMode 2026-12-16 in apps/desktop/src/app/screenshot_mode.rs).
+    /// Broadcast mode: no account named beyond its short mark on the model pill
+    /// (CDXC:ScreenshotMode 2026-12-23 in apps/desktop/src/app/screenshot_mode.rs).
     pub screenshot_mode: bool,
     /// The Catch me up setting (`chatCatchMeUp`), from the chat settings or the latest read.
     pub catch_up_enabled: bool,
@@ -102,6 +102,9 @@ pub struct CoreState {
     /// True once the host has supplied `offerCompactBeforeSending` via `ChatSettings` or the user
     /// picked "Don't ask again: Always", so a remote or stale `readSessionChat` cannot overwrite it.
     pub offer_compact_before_sending_from_host: bool,
+    /// The switches of the chat's automatic compactions and what was changed from a row
+    /// (`transcript/compaction.rs`).
+    pub compaction: crate::transcript::compaction::CompactionSwitches,
     /// The user's last pick on the compact-before-sending card (`compactBeforeSendingChoice`:
     /// `"compact-picked"` or `"send"`), app-wide; `None` has never picked, which runs Send now.
     pub compact_before_sending_choice: Option<String>,
@@ -276,6 +279,12 @@ impl CoreState {
         let mut awaited = false;
         for effect in effects {
             let await_on = match effect {
+                // Only a hint to read the list again: nothing waits for its answer, and a computer
+                // on 14.0.0 or older refuses it (`menus/picker/refresh.rs` `opened`).
+                Effect::SendRpc {
+                    method: crate::wire::ChatRpcMethod::AgentModelPickerOpened,
+                    ..
+                } => continue,
                 Effect::SendRpc { request_id, .. } => PublishAwait::Rpc(*request_id),
                 Effect::ReadStorage { key } | Effect::WriteStorage { key, .. } => {
                     PublishAwait::Storage(key.clone())

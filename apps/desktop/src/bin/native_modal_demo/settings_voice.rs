@@ -4,15 +4,12 @@
 //!
 //! States: `dictation` (Hex ready), `dictation-hex-missing` (Hex not installed), `dictation-openai` (OpenAI picked, its key row under the engine),
 //! `dictation-xai` (xAI picked, no key), `dictation-hex-stopped` (Hex installed but not running),
-//! `dictation-hex-nomodel` (Hex running with no model ready), `dictation-install` (Hex
-//! missing; Install Hex plays a stubbed installer, then Open Hex works), `dictation-install-confirm`,
-//! `-asking`, `-running`, `-failed` and `-nobrew` (each step of it), `voice-agent` (the Voice Agent page on xAI with its saved key),
+//! `dictation-hex-nomodel` (Hex running with no model ready), `dictation-hex-setup` (Ghostex is
+//! setting Hex up), `dictation-hex-remove` (Remove Hex's dialog), `voice-agent` (the Voice Agent page on xAI with its saved key),
 //! `voice-agent-openai` (with `{"voiceAgentProvider":"openai"}`: no OpenAI key yet, Codex signed in with ChatGPT, so Use my ChatGPT sign-in is offered).
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The stubbed installer finished: Hex is installed, and not running until Open Hex.
-static INSTALLED: AtomicBool = AtomicBool::new(false);
 /// Open Hex was pressed: Hex runs.
 static OPENED: AtomicBool = AtomicBool::new(false);
 
@@ -28,19 +25,17 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
 }
 
 fn hex(state: &str) -> Value {
-    // The install states start without Hex; the stubbed installer and Open Hex move them on.
-    let state = if state.starts_with("dictation-install") {
-        if OPENED.load(Ordering::SeqCst) {
-            "dictation"
-        } else if INSTALLED.load(Ordering::SeqCst) {
-            "dictation-hex-stopped"
-        } else {
-            "dictation-hex-missing"
-        }
-    } else {
-        state
+    let state = match state {
+        "dictation-hex-stopped" if OPENED.load(Ordering::SeqCst) => "dictation",
+        state => state,
     };
     match state {
+        "dictation-hex-setup" => json!({
+            "available": true, "state": "notInstalled", "version": null, "olderVersion": null,
+            "models": [], "model": null, "ready": false, "setupPercent": 58,
+            "problem": { "code": "hexNotInstalled", "message": "Dictation is being set up (58%). It works as soon as that's done." },
+            "downloadUrl": "https://github.com/anomalyco/hex#downloads",
+        }),
         "dictation-hex-missing" => json!({
             "available": true, "state": "notInstalled", "version": null, "olderVersion": null,
             "models": [], "model": null, "ready": false,
@@ -56,7 +51,7 @@ fn hex(state: &str) -> Value {
         "dictation-hex-nomodel" => json!({
             "available": true, "state": "ready", "version": "3.3.0", "olderVersion": null,
             "models": [], "model": null, "ready": false, "canOpen": true,
-            "problem": { "code": "hexNoModels", "message": "Hex has no model ready. Open Hex and download a model there." },
+            "problem": { "code": "hexNoModels", "message": "Hex has no speech model yet. It needs one to dictate." },
             "downloadUrl": "https://github.com/anomalyco/hex#downloads",
         }),
         _ => json!({
@@ -104,32 +99,26 @@ fn dictate_settings(state: &str) -> Value {
 }
 
 /// The stubbed app host: what the real one would send back for a Settings message, as `(delay in
-/// milliseconds, payload)`. No installer runs in the preview; Install Hex only plays the steps.
+/// milliseconds, payload)`. Open Hex opens nothing; the row only sees it run.
 pub(super) fn script(state: &str, message: &Value) -> Vec<(u64, Value)> {
-    if !owns(state) {
-        return Vec::new();
+    if owns(state) && message["type"] == "hexOpen" {
+        OPENED.store(true, Ordering::SeqCst);
     }
-    let step = |phase: &str| json!({ "type": "hexInstallState", "phase": phase });
-    match message.get("type").and_then(Value::as_str) {
-        Some("hexInstallRun") => {
-            INSTALLED.store(true, Ordering::SeqCst);
-            vec![
-                (0, step("asking")),
-                (1200, step("installing")),
-                (4200, step("done")),
-            ]
-        }
-        Some("hexOpen") => {
-            OPENED.store(true, Ordering::SeqCst);
-            Vec::new()
-        }
-        _ => Vec::new(),
+    Vec::new()
+}
+
+/// The stubbed gxserver's Hex: Ghostex's own to remove, and gone right after.
+fn managed_hex(params: &Value) -> Value {
+    if params["action"] == "setupState" {
+        return json!({ "installed": true, "ready": true, "removableBytes": 1_146_000_000_u64 });
     }
+    json!({ "job": { "status": "succeeded", "operation": "uninstall" } })
 }
 
 /// The scripted daemon for these states; `None` for paths it does not know.
-pub(super) fn rpc(state: &str, path: &str, _params: &Value) -> Option<Result<Value, String>> {
+pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Option<Result<Value, String>> {
     Some(Ok(match path {
+        "/api/managedTools" if state.starts_with("dictation") => managed_hex(params),
         "/api/readDictateSettings" | "/api/setDictateSettings" | "/api/deleteOldSpeechModels" => {
             dictate_settings(state)
         }

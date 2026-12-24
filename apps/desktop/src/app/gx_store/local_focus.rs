@@ -5,6 +5,7 @@
 
 use std::time::Instant;
 
+use ghostex_gx_core::flow_lanes::FlowMark;
 use ghostex_gx_core::{ActiveGroup, Event, IgnoredReason, Intent, ProjectKey, SessionKey};
 
 use super::host::{GxStoreHost, now_ms};
@@ -283,6 +284,11 @@ impl GhostexGpuiApp {
         local_runtime_missing: bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        // The panes behind Ghostex Flow select on their own (an attach that lands late); the focus
+        // there is the focused island's.
+        if self.islands_on() {
+            return;
+        }
         let session = SessionKey::local(key.project_id.as_str(), key.session_id.as_str());
         let visible = self.gx_store_visible_local_session_keys(key);
         let focus_state = &mut self.sidebar_gxserver_presentation_focus_state;
@@ -614,6 +620,11 @@ impl GhostexGpuiApp {
                 snapshot_focused && browser_holds_shell_focus,
                 snapshot_visible,
             );
+        }
+        // On a web page of Ghostex Flow the chat before it still has the store's focus.
+        if let Some(mark) = &self.gx_store.flow_lanes.sidebar.mark {
+            let marked = matches!(mark, FlowMark::Chat(id) if id == row_id);
+            return (marked, marked);
         }
         let local_row = row_id.starts_with(LOCAL_SESSION_ROW_PREFIX);
         let remote_row = row_id.starts_with(REMOTE_SESSION_ROW_PREFIX);

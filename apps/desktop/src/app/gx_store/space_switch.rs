@@ -104,6 +104,11 @@ impl GhostexGpuiApp {
                 .space_switch_ran("keep", self.gx_store.space_switch);
             return;
         }
+        // Ghostex Flow goes to a lane that is open and opens no chat of its own accord.
+        if self.islands_on() {
+            self.islands_show_space(cx);
+            return;
+        }
         let plan = {
             let store = &self.gx_store;
             let recent = store
@@ -172,7 +177,7 @@ impl GhostexGpuiApp {
 /// Read here rather than carried on [`ghostex_gx_core::SidebarSettings`] because nothing else in
 /// the list depends on it and a Space switch is a gesture, not a redraw: one settings read per
 /// click costs nothing and keeps the value with the one decision it makes.
-fn space_switch_restores() -> bool {
+pub(crate) fn space_switch_restores() -> bool {
     crate::shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get("sidebarSpaceSwitchBehavior")

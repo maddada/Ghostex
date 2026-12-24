@@ -470,11 +470,7 @@ pub fn dismissal_name(state: &ChatState, id: &str) -> String {
                 .records()
                 .iter()
                 .find(|entry| entry.id == id)
-                .map(|entry| {
-                    let seen_only =
-                        entry.kind == "page" && (entry.awaits_seen || entry.tags.is_empty());
-                    (entry.tags.clone(), entry.title.clone(), seen_only)
-                })
+                .map(|entry| (entry.tags.clone(), entry.title.clone(), entry.seen_only()))
         })
         .unwrap_or_default();
     let title = title
@@ -572,6 +568,20 @@ pub fn mark_answered(state: &mut ChatState, id: &str) -> Vec<Effect> {
 /// Only a page still waiting to be seen is cleared: one that asks questions keeps waiting for its
 /// answers.
 pub fn mark_seen(state: &mut ChatState, ids: &[&str]) -> (Vec<Effect>, Vec<(String, String)>) {
+    clear_pages(state, ids, true)
+}
+
+/// [`mark_seen`] for pages the user approved: the agent hears of them from the approval itself
+/// (`extras::inbox_review`), so no name is recorded.
+pub fn mark_approved(state: &mut ChatState, ids: &[&str]) -> (Vec<Effect>, Vec<(String, String)>) {
+    clear_pages(state, ids, false)
+}
+
+fn clear_pages(
+    state: &mut ChatState,
+    ids: &[&str],
+    tell: bool,
+) -> (Vec<Effect>, Vec<(String, String)>) {
     let unseen: Vec<String> = crate::questions::open_questions::all_waiting(state)
         .into_iter()
         .filter(|asker| asker.seen_only)
@@ -584,7 +594,11 @@ pub fn mark_seen(state: &mut ChatState, ids: &[&str]) -> (Vec<Effect>, Vec<(Stri
     let mut effects = Vec::new();
     let mut cleared = Vec::new();
     for id in unseen {
-        let name = dismissal_name(state, &id);
+        let name = if tell {
+            dismissal_name(state, &id)
+        } else {
+            String::new()
+        };
         let sent = remove_naming(state, &id, Some(name.clone()));
         if !sent.is_empty() {
             effects.extend(sent);
@@ -640,6 +654,7 @@ pub fn mark_unread(state: &mut ChatState, id: &str) -> Vec<Effect> {
             .opening
             .retain(|known, _| !known.eq_ignore_ascii_case(id));
         let request_id = state.core.allocate_request_id();
+        crate::extras::inbox_review::note_unopened(state, id);
         state.questions.later.unopening.insert(lower, request_id);
         state.core.request_publish();
         effects.push(Effect::SendRpc {
@@ -727,6 +742,7 @@ pub fn seen_on_open(state: &mut ChatState, target: &str) -> Vec<Effect> {
             .unopening
             .remove(&id.to_ascii_lowercase());
         state.questions.later.opening.insert(id.clone(), request_id);
+        crate::extras::inbox_review::note_page_opened(state, &id);
         effects.push(Effect::SendRpc {
             request_id,
             method: ChatRpcMethod::AnswerSessionChatPrompt,

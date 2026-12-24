@@ -363,6 +363,9 @@ struct ClaudeState {
     live_tool_detail: Option<String>,
     live_tool_started_at: Option<String>,
     usage_used_tokens: Option<u64>,
+    /// A resumed chat's size at its last reply, shown until Claude reports one (claude_last_size.rs).
+    /// It decides nothing in here: it is what the chat had, not a reading of this process.
+    resumed_size: Option<u64>,
     usage_window_size: Option<u64>,
     last_event_at_ms: i64,
     child_pid: u32,
@@ -444,6 +447,7 @@ impl ClaudeState {
             live_tool_detail: None,
             live_tool_started_at: None,
             usage_used_tokens: None,
+            resumed_size: None,
             usage_window_size: Some(initial_window),
             last_event_at_ms: now_ms(),
             child_pid: 0,
@@ -510,12 +514,17 @@ impl ClaudeState {
     }
 
     fn context_usage_json(&self) -> Value {
-        let Some(used) = self.usage_used_tokens.filter(|u| *u > 0) else {
-            return Value::Null;
+        let (used, window) = match (self.usage_used_tokens.filter(|u| *u > 0), self.resumed_size) {
+            (Some(used), _) => (used, self.usage_window_size),
+            (None, Some(used)) => (
+                used,
+                super::claude_last_size::window_for(used, self.current_model.as_deref()),
+            ),
+            (None, None) => return Value::Null,
         };
         let mut obj = Map::new();
         obj.insert("usedTokens".to_string(), json!(used));
-        if let Some(size) = self.usage_window_size.filter(|s| *s > 0) {
+        if let Some(size) = window.filter(|s| *s > 0) {
             obj.insert("windowSize".to_string(), json!(size));
             let pct = ((used as f64 / size as f64) * 100.0)
                 .round()
@@ -751,7 +760,7 @@ fn claude_result_is_interrupted(
 /// What a Claude `result`'s `terminal_reason` means when the turn ended without finishing, or
 /// `None` for a normal end (`completed`, the abort reasons, or a reason this build does not know).
 fn claude_terminal_reason_error(reason: &str) -> Option<&'static str> {
-    const CONTEXT_FULL: &str = "Claude stopped: the conversation no longer fits the model's context window. Run /compact or start a new chat.";
+    const CONTEXT_FULL: &str = "This chat is full. Compact it or start a new chat to keep going.";
     Some(match reason {
         "api_error" => "Claude gave up after repeated API errors.",
         "malformed_tool_use_exhausted" => "Claude gave up after repeated malformed tool calls.",
@@ -765,7 +774,7 @@ fn claude_terminal_reason_error(reason: &str) -> Option<&'static str> {
         "turn_setup_failed" => "Claude could not start the turn.",
         "blocking_limit" | "prompt_too_long" => CONTEXT_FULL,
         "rapid_refill_breaker" => {
-            "Claude stopped: the context filled up again too quickly after compacting."
+            "This chat got long again right after compacting. Start a new chat to keep going."
         }
         "image_error" => "Claude stopped: an image in the conversation could not be processed.",
         "model_error" => "Claude stopped: the model returned an error.",
@@ -1363,7 +1372,7 @@ fn spawn_and_init_claude(
     let ClaudeLaunch {
         acp_envs,
         prog,
-        argv,
+        mut argv,
         prompt_suggestions,
         suggestions_on,
         explicit_approval_level,
@@ -1380,14 +1389,18 @@ fn spawn_and_init_claude(
         state,
     )?;
 
-    // Background shells and agents end with the Claude that ran them.
-    state
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .background
-        .running_tasks = 0;
+    let quick_compact_folder = {
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        let rewound = s.resume_session_at.is_some() || s.fresh_session_id.is_some();
+        // Background shells and agents end with the Claude that ran them.
+        s.background.starting(rewound);
+        background::add_plugin(&mut s.background, &prog, &mut argv)
+    };
 
     let mut command = Command::new(&prog);
+    if let Some(folder) = &quick_compact_folder {
+        command.env(super::claude_in_place_compaction::FOLDER_ENV, folder);
+    }
     // A resumed session's first request otherwise goes out before its MCP servers connect, and
     // Claude Code tells the agent they disconnected. A value the user or the command set wins.
     let resuming = resume_session_id.is_some_and(|id| !id.trim().is_empty());
@@ -1460,6 +1473,7 @@ fn spawn_and_init_claude(
         let turn_notify_out = turn_notify.clone();
         let act_out = activity.clone();
         let mode_lock_out = mode_sync_lock.clone();
+        let target_out = record_target.cloned();
         let grants_out = state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -1488,6 +1502,7 @@ fn spawn_and_init_claude(
                         return;
                     };
                     t_out.spool_event(&msg);
+                    super::screen_input::watch(&msg);
                     if gen_out.load(Ordering::Acquire) != my_gen {
                         return;
                     }
@@ -1849,6 +1864,32 @@ fn spawn_and_init_claude(
                                 let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
                                 s.compacting = false;
                                 s.compacting_started_at = None;
+                                // A subagent's own compaction names the call that started it.
+                                if msg.get("parent_tool_use_id").is_none_or(Value::is_null) {
+                                    s.resumed_size = None;
+                                    let used = s.usage_used_tokens;
+                                    background::report_compaction(
+                                        s.background.compacted(used),
+                                        &msg["compact_metadata"],
+                                        target_out.as_ref(),
+                                        msg.get("uuid").and_then(Value::as_str),
+                                    );
+                                }
+                            } else if let Some(change) = msg.as_object().and_then(
+                                crate::session_chat_claude_model_change::claude_model_change,
+                            ) {
+                                // Claude moved the chat to another model after a refusal: the chat
+                                // box names it now, not only once a reply from it has landed.
+                                let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                let model = crate::agent_model_catalog::preserve_claude_1m_context(
+                                    s.current_model.as_deref(),
+                                    &change.to,
+                                    s.usage_window_size,
+                                );
+                                if s.current_model.as_deref() != Some(model.as_str()) {
+                                    s.current_model = Some(model);
+                                    super::options_changed::notify();
+                                }
                             } else if subtype == Some("background_tasks_changed") {
                                 let running = msg
                                     .get("tasks")
@@ -2775,10 +2816,11 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             .as_deref()
             .filter(|s| !s.is_empty())
         {
-            state
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .native_session_id = Some(resume_id.to_string());
+            let resumed_size = transcript_path_for_session("claude", resume_id)
+                .and_then(|transcript| super::claude_last_size::last_size(&transcript));
+            let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+            state.native_session_id = Some(resume_id.to_string());
+            state.resumed_size = resumed_size;
         }
     }
     let activity = ClaudeActivityReporter::start(endpoint.clone(), state.clone());

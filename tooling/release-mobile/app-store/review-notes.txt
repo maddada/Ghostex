@@ -29,5 +29,8 @@ Camera: scanning the pairing QR code shown on the user's computer, and attaching
 Microphone and speech recognition: the voice agent and dictation.
 Local network: connecting to the user's own computer.
 
+SCREEN RECORDING
+Broadcast mode (Settings > Privacy & Analytics) hides keys, passwords, emails, addresses and names while the user streams or records. It is off by default and turns on when iOS reports that the screen is being recorded or mirrored (UIScreen.isCaptured). The app does not record or capture the screen, does not block recording, and sends nothing about it to Ghostex's servers. With settings sync on, the user's own computers turn Broadcast mode on too.
+
 ENCRYPTION
 The app uses standard encryption only (TLS, SSH, and WireGuard via OpenSSL). ITSAppUsesNonExemptEncryption is false.

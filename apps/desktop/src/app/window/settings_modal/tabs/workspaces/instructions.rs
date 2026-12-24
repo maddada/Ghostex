@@ -22,6 +22,8 @@ pub(crate) struct WorkspaceInstructionsState {
     pub(crate) loaded: bool,
     pub(crate) loading: bool,
     pub(crate) saving: bool,
+    /// The last read failed; the row says so instead of showing an empty box.
+    pub(crate) load_failed: bool,
 }
 
 impl WorkspacesTab {
@@ -37,9 +39,16 @@ impl WorkspacesTab {
             RPC_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
-                    if let Ok(result) = result
-                        && let Some(map) = result.get("workspaces").and_then(Value::as_object)
-                    {
+                    let result = match result {
+                        Ok(result) => result,
+                        Err(_) => {
+                            page.instructions_failed = true;
+                            cx.notify();
+                            return;
+                        }
+                    };
+                    page.instructions_failed = false;
+                    if let Some(map) = result.get("workspaces").and_then(Value::as_object) {
                         for (workspace_id, entry) in map {
                             let content = text(entry, "content");
                             let path = text(entry, "path");
@@ -55,6 +64,7 @@ impl WorkspacesTab {
                             state.truncated = truncated;
                             state.loaded = true;
                             state.loading = false;
+                            state.load_failed = false;
                             // Refresh the visible textarea if the user has not edited away from
                             // the previous saved text.
                             let has_unsaved = page
@@ -100,18 +110,13 @@ impl WorkspacesTab {
                             state.truncated =
                                 entry.get("truncated").and_then(Value::as_bool) == Some(true);
                             state.loaded = true;
+                            state.load_failed = false;
                             let input_id = instructions_input_id(&workspace_id);
                             page.drafts.remove(&input_id);
                             page.fields.textareas.remove(&input_id);
                         }
-                        Err(error) => {
-                            page.toast(
-                                "error",
-                                "Couldn't reload workspace instructions",
-                                &error,
-                                cx,
-                            );
-                        }
+                        // The row under the box says it, with what to do.
+                        Err(_) => state.load_failed = true,
                     }
                     cx.notify();
                 });
@@ -207,6 +212,10 @@ impl WorkspacesTab {
             cx,
         );
         let changed = self.draft_changed(&input_id, &state.content);
+        // Until the file was read in full, what this box holds is not the file: saving it would
+        // replace the user's instructions with an empty or cut copy.
+        let load_failed = state.load_failed || (self.instructions_failed && !state.loaded);
+        let locked = !state.loaded || state.truncated;
         let too_long = shown.len() > MAX_WORKSPACE_INSTRUCTIONS_BYTES;
         let save_workspace = workspace_id.to_string();
         let save_id = input_id.clone();
@@ -219,10 +228,18 @@ impl WorkspacesTab {
             "Saving...".to_string()
         } else if state.loading {
             "Reloading from file...".to_string()
+        } else if load_failed {
+            ghostex_i18n::tr("Couldn't read the instructions. Press Reload to try again.")
+                .to_string()
+        } else if !state.loaded {
+            "Loading...".to_string()
+        } else if state.truncated {
+            ghostex_i18n::tr(
+                "The file is over 32 KB, so only its start shows. Use Open file to change it.",
+            )
+            .to_string()
         } else if too_long {
             "At most 32 KB.".to_string()
-        } else if state.truncated && !changed {
-            "File exceeds 32 KB · showing the first 32 KB".to_string()
         } else if changed {
             "Unsaved changes".to_string()
         } else if !state.content.trim().is_empty() {
@@ -246,7 +263,7 @@ impl WorkspacesTab {
                         &input,
                         126.0,
                         true,
-                        state.saving,
+                        state.saving || locked,
                         window,
                         cx,
                     )),
@@ -270,7 +287,7 @@ impl WorkspacesTab {
                                 "Save instructions",
                                 None,
                                 ButtonVariant::Outline,
-                                state.saving || !changed || too_long,
+                                state.saving || !changed || too_long || locked,
                                 too_long.then(|| SharedString::from("At most 32 KB.")),
                                 move |page: &mut Self, _window, cx| {
                                     let typed = page.draft(&save_id);
@@ -310,7 +327,7 @@ impl WorkspacesTab {
                                 Some("modals/settings/file-text.svg"),
                                 ButtonVariant::Outline,
                                 !can_open_file,
-                                (!can_open_file).then(|| {
+                                (!can_open_file && !locked).then(|| {
                                     SharedString::from(
                                         "Save instructions first to create the file.",
                                     )
@@ -351,7 +368,11 @@ impl WorkspacesTab {
                     .child(
                         div()
                             .text_size(px(11.5))
-                            .text_color(hsla(if too_long { p.destructive } else { p.muted }))
+                            .text_color(hsla(if too_long || load_failed {
+                                p.destructive
+                            } else {
+                                p.muted
+                            }))
                             .child(status_label),
                     ),
             )

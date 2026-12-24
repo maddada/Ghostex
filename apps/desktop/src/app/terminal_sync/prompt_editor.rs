@@ -34,7 +34,8 @@ impl GhostexGpuiApp {
         shell_session_id: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(key) = self.local_workspace_key_for_shell_session(shell_session_id) else {
+        let key = self.workspace_terminal_key_for_shell_session(shell_session_id);
+        let Some(key) = key.as_ref().and_then(|key| key.as_local()) else {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Stash Prompt unavailable",
@@ -48,8 +49,7 @@ impl GhostexGpuiApp {
             return;
         }
         if let Some(view) = self
-            .agents_gpui_engine_terminals
-            .get(&shell_session_id)
+            .agents_terminal_record(shell_session_id)
             .map(|record| record.view.clone())
         {
             view.update(cx, |view, cx| view.send_text_input("\u{7}", cx));
@@ -131,7 +131,10 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if let GpuiEngineTerminalEventTarget::Agents(shell_session_id) = target
-            && self.agents_session_chat_transcript_agent(shell_session_id) == Some("grok")
+            && self
+                .agents_session_chat_transcript_agent(shell_session_id)
+                .or_else(|| self.island_chat_agent(shell_session_id))
+                == Some("grok")
         {
             self.send_grok_prompt_editor_command_to_gpui_engine_terminal(
                 shell_session_id,
@@ -142,7 +145,7 @@ impl GhostexGpuiApp {
         }
         let Some((viewer_lease, originating_view_id)) = (match target {
             GpuiEngineTerminalEventTarget::Agents(session_id) => {
-                self.agents_gpui_engine_terminals.get(&session_id)
+                self.agents_terminal_record(session_id)
             }
             GpuiEngineTerminalEventTarget::Command(session_id) => {
                 self.command_gpui_engine_terminals.get(&session_id)
@@ -249,8 +252,7 @@ impl GhostexGpuiApp {
                         level: GpuiAppToastLevel::Warning,
                         title: "Ghostex prompt editor unavailable".to_string(),
                         description: Some(
-                            "The Ghostex Editor helper is missing from this build, so Ctrl+G opens the machine editor instead. Set GHOSTEX_EDITOR_APP or reinstall Ghostex."
-                                .to_string(),
+                            crate::hotkey_label::text_with_key_icons("The Ghostex Editor helper is missing from this build, so Ctrl+G opens the machine editor instead. Set GHOSTEX_EDITOR_APP or reinstall Ghostex."),
                         ),
                         loading: false,
                         persistent: false,
@@ -293,9 +295,7 @@ impl GhostexGpuiApp {
                 runtime_session_id,
             } => {
                 let record = match target {
-                    GpuiEngineTerminalEventTarget::Agents(id) => {
-                        self.agents_gpui_engine_terminals.get(&id)
-                    }
+                    GpuiEngineTerminalEventTarget::Agents(id) => self.agents_terminal_record(id),
                     GpuiEngineTerminalEventTarget::Command(id) => {
                         self.command_gpui_engine_terminals.get(&id)
                     }
@@ -504,14 +504,13 @@ impl GhostexGpuiApp {
     ) -> Option<String> {
         let key = match target {
             GpuiEngineTerminalEventTarget::Agents(shell_session_id) => self
-                .local_workspace_session_mappings
-                .iter()
-                .find_map(|(key, mapped_session_id)| {
-                    (*mapped_session_id == shell_session_id).then_some(key)
-                }),
-            GpuiEngineTerminalEventTarget::Command(session_id) => {
-                self.command_gxserver_session_mappings.get(&session_id)
-            }
+                .workspace_terminal_key_for_shell_session(shell_session_id)?
+                .as_local()
+                .cloned(),
+            GpuiEngineTerminalEventTarget::Command(session_id) => self
+                .command_gxserver_session_mappings
+                .get(&session_id)
+                .cloned(),
         }?;
         Some(format!("{}:{}", key.project_id, key.session_id))
     }
@@ -524,7 +523,7 @@ impl GhostexGpuiApp {
     ) {
         let record = match target {
             GpuiEngineTerminalEventTarget::Agents(session_id) => {
-                self.agents_gpui_engine_terminals.get(&session_id)
+                self.agents_terminal_record(session_id)
             }
             GpuiEngineTerminalEventTarget::Command(session_id) => {
                 self.command_gpui_engine_terminals.get(&session_id)
@@ -548,8 +547,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(view) = self
-            .agents_gpui_engine_terminals
-            .get(&shell_session_id)
+            .agents_terminal_record(shell_session_id)
             .filter(|record| record.runtime_session_id == runtime_session_id)
             .map(|record| record.view.clone())
         else {

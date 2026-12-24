@@ -397,6 +397,15 @@ fn acp_terminal_notice(
                     crate::acp::startup_error::signed_out_title(agent_label),
                     crate::acp::startup_error::signed_out_detail(agent_label),
                 )
+            } else if crate::accounts::api_errors::is_network_outage_error(message)
+                || crate::accounts::api_errors::is_network_outage_error(&lower_code)
+            {
+                (
+                    crate::session_chat_notice::SESSION_CHAT_NOTICE_STREAM_ERROR,
+                    format!("{agent_label} could not reach the API"),
+                    "Temporary network or DNS error. Ghostex will back off retries automatically."
+                        .to_string(),
+                )
             } else {
                 (
                     crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_ERROR,
@@ -496,11 +505,11 @@ fn acp_terminal_notice(
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| acp_family_for_session(None, session));
-    // Antigravity ends a turn Google refused with "verify this account" like any other; its
-    // session database says so (session_chat_antigravity_turn_error.rs).
+    // Antigravity ends a turn that hit a usage limit, or that Google refused with "verify this
+    // account", like any other; its session database says so (session_chat_antigravity_turn_error.rs).
     if crate::acp::canonical_native_family(&family) == Some("antigravity") {
         if let Some(notice) =
-            session.and_then(crate::session_chat_antigravity_turn_error::verification_notice)
+            session.and_then(crate::session_chat_antigravity_turn_error::failed_turn_notice)
         {
             return Some(notice);
         }
@@ -1353,7 +1362,20 @@ pub fn detect_session_chat_terminal_state(
                 ),
                 _ => None,
             };
+            // The host reports the chat's size itself once its channel is up (acp/driver_claude.rs).
+            let context_usage = (family == "claude")
+                .then(|| {
+                    let runtime = |key: &str| session["runtimeSettings"][key].as_str();
+                    super::selection_sources::claude_last_context_usage(
+                        runtime("agentSessionId"),
+                        runtime("agentSessionPath"),
+                        launch_model.as_deref(),
+                        None,
+                    )
+                })
+                .flatten();
             let selection = SessionChatDetectedSelection {
+                context_usage,
                 model,
                 effort,
                 mode: stored_level.map(|level| SessionChatDetectedChoice {

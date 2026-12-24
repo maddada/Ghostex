@@ -56,7 +56,7 @@ fn published_links() -> &'static Mutex<HashMap<(String, String), String>> {
 ///
 /// CDXC:SessionLinks 2026-12-16 WHY:
 /// Issue #1696: a thread worked on branch X in its project's main folder and opened MR !1632; after the merge a new session in that folder switched to branch Y, and it and the project's coordinator both kept showing !1632 under Merged / Closed. An earlier branch's PR was kept for any session that was the only open one in its folder at some pass, so whichever session sat alone in the shared main folder while it was on X collected X's MR for good. The guide promises earlier branches' PRs only "when it has a worktree of its own", so only a worktree keeps them, and a session in the project's main folder drops the ones it collected (`forget_earlier_branch_links`).
-fn has_own_checkout(project: &Value, cwd: &str) -> bool {
+pub(super) fn has_own_checkout(project: &Value, cwd: &str) -> bool {
     let is_worktree_project = project
         .get("worktree")
         .and_then(|worktree| worktree.get("parentProjectId"))
@@ -601,6 +601,14 @@ fn refresh_link_caches(
             (!finished).then(|| github_read_max_age(pull_request, true, false)),
         );
     }
+    // What waits in the Inbox's Review until it is merged (session_needs_you/review.rs).
+    for url in crate::session_needs_you::watched_review_pull_requests() {
+        let finished = cached_work_pull_request("", &url)
+            .is_some_and(|info| info.state.disposition() == PullRequestDisposition::Finished);
+        if let Some(read) = GithubRead::of_url(&url, true).filter(|_| !finished) {
+            want(read, Some(github_read_max_age(true, false, false)));
+        }
+    }
     for (fingerprint, identifiers) in &linear {
         if linear_budget == 0 {
             break;
@@ -656,6 +664,7 @@ fn refresh_link_caches(
         crate::session_links::note_cli_unavailable(&links);
     }
     log_session_link_reads(state, reads.len(), due_before, due.len(), calls);
+    crate::session_needs_you::settle_review_pull_requests(state);
     if !gitlab_due.is_empty() {
         if glab_cli_is_available() {
             refresh_gitlab_merge_requests(&gitlab_due, MAX_GLAB_READS_PER_PASS);

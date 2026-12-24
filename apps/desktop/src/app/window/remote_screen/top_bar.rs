@@ -7,6 +7,8 @@
 //! cover the screen" and picked the window's top bar for it, with the displays, files and full
 //! screen buttons that floated over the screen moved there too. From a page of ideas for the bar
 //! they then picked the connection's delay, a screenshot, view only, a keys menu and actual size.
+//! View only went on 2026-12-23: "can we remove "view only" I don't think we need it. I own all the
+//! devices in my mesh. so this is a weird limitation?" (Q2384, server/src/remote_screen/approvals.rs).
 //! In full screen the bar hides, and comes back over the screen while the mouse is at the top edge.
 //!
 //! CDXC:RemoteScreen 2026-12-18 DECISION: the user, of the Keys menu with a notice strip shown:
@@ -54,7 +56,7 @@ pub(super) struct ScreenInfo {
     pub(super) connected: bool,
     /// `linux`, `macos` or `windows`.
     pub(super) os: String,
-    /// That computer lets its viewers only watch.
+    /// That computer can only be watched: a Mac without the permission for control.
     pub(super) read_only: bool,
     pub(super) displays: Vec<(u64, String)>,
     pub(super) display: u64,
@@ -114,7 +116,6 @@ pub(super) enum ScreenCommand {
         volume: u32,
         settled: bool,
     },
-    ViewOnly(bool),
     ActualSize(bool),
     Display(u64),
     /// Press these in order and let them go in reverse.
@@ -127,7 +128,6 @@ impl ScreenCommand {
     pub(super) fn for_page(&self) -> Value {
         match self {
             Self::Sound { on, volume, .. } => json!({ "t": "sound", "on": on, "volume": volume }),
-            Self::ViewOnly(on) => json!({ "t": "viewOnly", "on": on }),
             Self::ActualSize(on) => json!({ "t": "actualSize", "on": on }),
             Self::Display(id) => json!({ "t": "display", "id": id }),
             Self::Keys(keys) => json!({ "t": "keys", "keys": keys }),
@@ -181,7 +181,11 @@ struct MenuRow {
 /// words, apps/desktop/src/app/window/settings_modal/tabs/remote/remote_screen.rs).
 const QUALITIES: [(&str, &str, &str); 3] = [
     ("sharp", "Sharp", "Readable text, up to 15 frames a second"),
-    ("balanced", "Balanced", "Up to 30 frames a second"),
+    (
+        "balanced",
+        "Balanced",
+        "Up to 60 frames a second, 30 on a slow connection",
+    ),
     (
         "smooth",
         "Smooth",
@@ -206,7 +210,6 @@ pub(super) struct ScreenBar {
     /// The computer has stopped answering.
     silent: bool,
     pub(super) sound: SoundControl,
-    view_only: bool,
     actual_size: bool,
     files_open: bool,
     taking_screenshot: bool,
@@ -239,7 +242,6 @@ impl ScreenBar {
             delays: Vec::new(),
             silent: false,
             sound: SoundControl::new(cx),
-            view_only: false,
             actual_size: false,
             files_open: false,
             taking_screenshot: false,
@@ -407,7 +409,11 @@ impl ScreenBar {
             MenuKind::Keys => key_rows(&info.os)
                 .iter()
                 .map(|(label, detail, keys)| MenuRow {
-                    label: (*label).into(),
+                    label: if label.contains('+') {
+                        crate::hotkey_label::hotkey_chord_label(label, info.os == "macos").into()
+                    } else {
+                        (*label).into()
+                    },
                     detail: (*detail).into(),
                     checked: false,
                     pick: MenuPick::Command(ScreenCommand::Keys(keys)),
@@ -442,7 +448,8 @@ impl ScreenBar {
                 .map(|(id, row)| {
                     json!({
                         "id": id,
-                        "label": row.label.as_str(),
+                        // The viewer's page has no key font.
+                        "label": ghostex_settings_catalog::key_icons::key_words(&row.label),
                         "detail": row.detail.as_str(),
                         "checked": row.checked,
                     })
@@ -707,32 +714,7 @@ impl ScreenBar {
         );
         let info = self.info.as_ref().filter(|info| info.connected);
         if let Some(info) = info {
-            let watching = self.view_only || info.read_only;
-            controls.push(
-                self.button(
-                    "remote-screen-view-only",
-                    "titlebar/eye.svg",
-                    if info.read_only {
-                        "That computer lets you only watch"
-                    } else if watching {
-                        "Control the computer again"
-                    } else {
-                        "View only"
-                    },
-                    watching,
-                    cx,
-                    |bar, _, cx| {
-                        if bar.info.as_ref().is_some_and(|info| info.read_only) {
-                            return;
-                        }
-                        bar.view_only = !bar.view_only;
-                        bar.hint = None;
-                        cx.emit(BarEvent::Command(ScreenCommand::ViewOnly(bar.view_only)));
-                    },
-                )
-                .into_any_element(),
-            );
-            if !watching {
+            if !info.read_only {
                 controls.push(self.menu_button(
                     "remote-screen-keys",
                     "titlebar/keyboard.svg",

@@ -1,0 +1,409 @@
+//! `/api/readInbox` and `/api/updateInbox`: the Inbox of every project on this computer
+//! (`crate::inbox_list`), and what a click on it does.
+//!
+//! An answer waits out its Undo here, not in the client, so closing the app never loses it. When it
+//! goes out, the session's chat is read again and the row must still offer what it offered when it
+//! was shown; then the chat's own rules run the command (`headless.rs` in gx-chat-core) and every
+//! call it makes goes through the whole gate again (`handle_http_request_inner`) with the headers
+//! the click came with, so the Inbox lets nobody do anything they could not do in the chat.
+//!
+//! CDXC:Inbox 2026-12-23 WHY:
+//! A row names an approval only by its id, and a session can ask for something else under the
+//! pointer. `offer` is a print of the words and answers the reader saw, checked before the wait and
+//! again after it, so Allow never lands on another command.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+use axum::{
+    body::to_bytes,
+    http::{HeaderMap, StatusCode},
+};
+use ghostex_gx_chat_core::{headless, RpcOutcome};
+use serde_json::{json, Value};
+
+use crate::inbox_list::{self, Answering, INBOX_READ_ENDPOINT, INBOX_UPDATE_ENDPOINT};
+use crate::protocol::{rpc_error, rpc_success_of};
+use crate::security::Principal;
+
+use super::{routed_json, AppState, RoutedResponse};
+
+const MAX_WAIT: Duration = Duration::from_secs(30);
+/// How many calls one command may lead to.
+const MAX_CALLS: usize = 8;
+/// When an answered row's chat is looked at again (about nine seconds in all).
+const SETTLES_MS: [u64; 5] = [300, 600, 1_200, 2_400, 4_800];
+const CHANGED: &str = "This changed since you saw it. Look at it again.";
+const FAILED: &str = "Your answer didn't go through. Try again.";
+
+/// How long an answer that was undone or went out is remembered, for a call that comes late.
+const REMEMBERED_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// An answer that can be undone, by the id the client gave it.
+enum Undoable {
+    /// Being checked, or waiting out its Undo: whoever takes the mark, Undo or the wait running
+    /// out, decides.
+    Waiting(Answering),
+    Undone(Instant),
+    Sent(Instant),
+}
+
+/// CDXC:Inbox 2026-12-24 WHY: the client offers Undo at the click, and each call travels on its
+/// own. An Undo that got here before its answer, or while the answer's chat was still being read,
+/// used to find nothing, say "Too late", and the answer went out five seconds later all the same.
+/// So an answer is known from its first moment, and an Undo for one not here yet is kept for it.
+fn undoable() -> std::sync::MutexGuard<'static, HashMap<String, Undoable>> {
+    static UNDOABLE: OnceLock<Mutex<HashMap<String, Undoable>>> = OnceLock::new();
+    let mut undoable = UNDOABLE
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|held| held.into_inner());
+    undoable.retain(|_, answer| match answer {
+        Undoable::Waiting(_) => true,
+        Undoable::Undone(at) | Undoable::Sent(at) => at.elapsed() < REMEMBERED_FOR,
+    });
+    undoable
+}
+
+/// Undo: `false` when the answer went out already.
+fn undo(answer_id: &str) -> bool {
+    if answer_id.is_empty() {
+        return false;
+    }
+    let mut undoable = undoable();
+    if matches!(undoable.get(answer_id), Some(Undoable::Sent(_))) {
+        return false;
+    }
+    let taken = undoable.insert(answer_id.to_string(), Undoable::Undone(Instant::now()));
+    drop(undoable);
+    // Its mark goes before the list is made again, so its row is back in it.
+    drop(taken);
+    true
+}
+
+/// The mark of an answer whose wait is over, which goes out now; `None` when it was undone.
+fn take_to_send(answer_id: &str) -> Option<Answering> {
+    let mut undoable = undoable();
+    if !matches!(undoable.get(answer_id), Some(Undoable::Waiting(_))) {
+        return None;
+    }
+    match undoable.insert(answer_id.to_string(), Undoable::Sent(Instant::now())) {
+        Some(Undoable::Waiting(mark)) => Some(mark),
+        _ => None,
+    }
+}
+
+/// The mark of an answer that was refused before it could wait, forgotten so it can be given again;
+/// `None` when it was undone.
+fn take_refused(answer_id: &str) -> Option<Answering> {
+    let mut undoable = undoable();
+    if !matches!(undoable.get(answer_id), Some(Undoable::Waiting(_))) {
+        return None;
+    }
+    match undoable.remove(answer_id) {
+        Some(Undoable::Waiting(mark)) => Some(mark),
+        _ => None,
+    }
+}
+
+struct Answer {
+    project_id: String,
+    session_id: String,
+    item: String,
+    offer: String,
+    command: Value,
+}
+
+pub(super) async fn route(
+    state: &Arc<AppState>,
+    caller: &Principal,
+    headers: &HeaderMap,
+    path: &str,
+    request_id: &str,
+    body_json: &Value,
+) -> Option<RoutedResponse> {
+    if !matches!(path, INBOX_READ_ENDPOINT | INBOX_UPDATE_ENDPOINT) {
+        return None;
+    }
+    let refuse = |status: StatusCode, code: &str, message: &str| {
+        routed_json(
+            Some(path.to_string()),
+            status,
+            rpc_error(code, message, Some(request_id.to_string())),
+        )
+    };
+    if !caller.is_owner_device() {
+        return Some(refuse(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only your own devices can open the Inbox.",
+        ));
+    }
+    // On a task of its own: an answer reads its chat and goes through the whole gate again, which
+    // is more than is left of the stack this deep inside a request.
+    let (state, headers, body_json) = (state.clone(), headers.clone(), body_json.clone());
+    let read = path == INBOX_READ_ENDPOINT;
+    let result = tokio::spawn(async move {
+        if read {
+            inbox_list::wanted(&state).await
+        } else {
+            update(&state, &headers, &body_json).await
+        }
+    })
+    .await
+    .unwrap_or_else(|_| Err(FAILED.to_string()));
+    Some(match result {
+        Ok(result) => routed_json(
+            Some(path.to_string()),
+            StatusCode::OK,
+            rpc_success_of(request_id.to_string(), result),
+        ),
+        Err(message) => refuse(StatusCode::CONFLICT, "inboxRefused", &message),
+    })
+}
+
+fn text(params: &Value, name: &str) -> String {
+    params[name].as_str().unwrap_or_default().to_string()
+}
+
+/// `{op: "mute", projectId, muted}`, `{op: "projects", leftOut: {id: bool}}`, `{op: "answer",
+/// projectId, sessionId, item, offer, command, answerId, waitMs}` and `{op: "undo", answerId}`;
+/// each gives the list as it is then.
+async fn update(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    body_json: &Value,
+) -> Result<Value, String> {
+    let params = &body_json["params"];
+    let kept = |result: std::io::Result<()>| {
+        result.map_err(|error| format!("Your choice could not be saved: {error}"))
+    };
+    match text(params, "op").as_str() {
+        "mute" => kept(inbox_list::set_muted(
+            &state.paths,
+            &text(params, "projectId"),
+            params["muted"] == true,
+        ))?,
+        "projects" => {
+            let left_out: Vec<(String, bool)> = params["leftOut"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(id, held)| (id.clone(), *held == true))
+                .collect();
+            kept(inbox_list::set_left_out(&state.paths, &left_out))?;
+        }
+        "undo" => {
+            if !undo(&text(params, "answerId")) {
+                return Err("Too late to undo. Your answer was already sent.".to_string());
+            }
+        }
+        "answer" => {
+            return answer(state, headers, body_json, params).await;
+        }
+        _ => return Err("The Inbox doesn't know this request.".to_string()),
+    }
+    inbox_list::refresh(state).await
+}
+
+async fn answer(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    body_json: &Value,
+    params: &Value,
+) -> Result<Value, String> {
+    let answer = Answer {
+        project_id: text(params, "projectId"),
+        session_id: text(params, "sessionId"),
+        item: text(params, "item"),
+        offer: text(params, "offer"),
+        command: params["command"].clone(),
+    };
+    let answer_id = text(params, "answerId");
+    let wait = Duration::from_millis(params["waitMs"].as_u64().unwrap_or(0)).min(MAX_WAIT);
+    let mark = || {
+        inbox_list::mark_answered(&answer.project_id, &answer.session_id, &answer.item)
+            .ok_or("This is already answered.")
+    };
+    if wait.is_zero() || answer_id.is_empty() {
+        let mark = mark()?;
+        checked_chat(state, &answer).await?;
+        send(state, headers, body_json, &answer).await?;
+        tokio::spawn(let_go(state.clone(), answer, mark));
+        return inbox_list::refresh(state).await;
+    }
+    let undone = {
+        let mut undoable = undoable();
+        match undoable.get(&answer_id) {
+            Some(Undoable::Undone(_)) => true,
+            Some(_) => return Err("This is already answered.".to_string()),
+            None => {
+                undoable.insert(answer_id.clone(), Undoable::Waiting(mark()?));
+                false
+            }
+        }
+    };
+    if undone {
+        return inbox_list::refresh(state).await;
+    }
+    // Refused now, while the reader looks at it, rather than after the wait.
+    if let Err(words) = checked_chat(state, &answer).await {
+        // An answer undone meanwhile has nothing left to refuse.
+        let Some(mark) = take_refused(&answer_id) else {
+            return inbox_list::refresh(state).await;
+        };
+        drop(mark);
+        return Err(words);
+    }
+    let (state_later, headers, body_json) = (state.clone(), headers.clone(), body_json.clone());
+    tokio::spawn(async move {
+        let state = state_later;
+        tokio::time::sleep(wait).await;
+        let Some(mark) = take_to_send(&answer_id) else {
+            return;
+        };
+        match send(&state, &headers, &body_json, &answer).await {
+            Ok(()) => let_go(state, answer, mark).await,
+            Err(words) => {
+                inbox_list::note_refusal(&mark, &words);
+                drop(mark);
+                let _ = inbox_list::refresh(&state).await;
+            }
+        }
+    });
+    inbox_list::refresh(state).await
+}
+
+/// Keeps an answered row out of the list until its chat no longer offers what was answered: an
+/// approval stays open there until its agent has taken the answer, and the row would come back for
+/// that moment.
+async fn let_go(state: Arc<AppState>, answer: Answer, mark: Answering) {
+    for wait in SETTLES_MS {
+        if checked_chat(&state, &answer).await.is_err() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+    }
+    drop(mark);
+    let _ = inbox_list::refresh(&state).await;
+}
+
+/// The session's chat, when the row still offers this answer.
+async fn checked_chat(
+    state: &AppState,
+    answer: &Answer,
+) -> Result<Box<headless::HeadlessChat>, String> {
+    let chat = inbox_list::chat_of(state, &answer.project_id, &answer.session_id)
+        .await
+        .ok_or("This chat could not be read. Open it and answer there.")?;
+    let (chat, items) = apart(chat, |chat| chat.items().unwrap_or_default()).await?;
+    let item = ["pings", "finished", "snoozed"]
+        .iter()
+        .flat_map(|field| items[*field].as_array().into_iter().flatten())
+        .find(|item| item["id"] == answer.item.as_str())
+        .ok_or("This is already answered.")?;
+    if inbox_list::offer_print(item) != answer.offer || !headless::offers(item, &answer.command) {
+        return Err(CHANGED.to_string());
+    }
+    Ok(chat)
+}
+
+/// The chat's rules, run off the async workers: they work through the whole chat.
+async fn apart<T: Send + 'static>(
+    mut chat: Box<headless::HeadlessChat>,
+    run: impl FnOnce(&mut headless::HeadlessChat) -> T + Send + 'static,
+) -> Result<(Box<headless::HeadlessChat>, T), String> {
+    tokio::task::spawn_blocking(move || {
+        let answer = run(&mut chat);
+        (chat, answer)
+    })
+    .await
+    .map_err(|_| FAILED.to_string())
+}
+
+async fn send(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    body_json: &Value,
+    answer: &Answer,
+) -> Result<(), String> {
+    let chat = checked_chat(state, answer).await?;
+    let command = answer.command.clone();
+    let (mut chat, calls) = apart(chat, move |chat| chat.run(&command)).await?;
+    let mut calls: std::collections::VecDeque<headless::Call> = calls.into();
+    if calls.is_empty() {
+        return Err(chat.refusal().unwrap_or(FAILED).to_string());
+    }
+    let mut made = 0;
+    let mut failed = None;
+    while let Some(call) = calls.pop_front() {
+        made += 1;
+        if made > MAX_CALLS {
+            break;
+        }
+        let outcome = carry_out(state, headers, body_json, answer, &call).await;
+        if let RpcOutcome::Err { message, .. } = &outcome {
+            failed = Some(message.clone());
+        }
+        let id = call.id;
+        let (settled, next) = apart(chat, move |chat| chat.settle(id, outcome)).await?;
+        chat = settled;
+        calls.extend(next);
+    }
+    match (chat.refusal(), failed) {
+        (Some(words), _) => Err(words.to_string()),
+        (None, Some(words)) if !words.trim().is_empty() => Err(words),
+        (None, Some(_)) => Err(FAILED.to_string()),
+        (None, None) => Ok(()),
+    }
+}
+
+async fn carry_out(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    body_json: &Value,
+    answer: &Answer,
+    call: &headless::Call,
+) -> RpcOutcome {
+    let refused = |code: Option<String>, message: String| RpcOutcome::Err {
+        code,
+        message,
+        endpoint: Some(format!("/api/{}", call.method)),
+    };
+    let mut params = call.params.as_object().cloned().unwrap_or_default();
+    // As a chat's own host stamps them on every call.
+    params.insert("projectId".to_string(), json!(answer.project_id));
+    params.insert("sessionId".to_string(), json!(answer.session_id));
+    let Some(request) = super::held_answers::request_for(headers, &call.method, body_json, params)
+    else {
+        return refused(None, FAILED.to_string());
+    };
+    let gate = super::http_dispatch::handle_http_request_inner(state.clone(), request);
+    // On a task of its own, as any request is: this one is already inside another.
+    let response = match tokio::spawn(gate).await {
+        Ok(Ok(response)) => response,
+        Ok(Err(never)) => match never {},
+        Err(_) => return refused(None, FAILED.to_string()),
+    };
+    let ok = response.status().is_success();
+    let body: Value = to_bytes(response.into_body(), 64 * 1024 * 1024)
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    if ok {
+        return RpcOutcome::Ok {
+            result: body["result"].clone(),
+        };
+    }
+    let field = |name: &str| {
+        body[name]
+            .as_str()
+            .or_else(|| body["error"][name].as_str())
+            .map(str::to_string)
+    };
+    refused(field("code"), field("message").unwrap_or_default())
+}

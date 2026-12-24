@@ -157,17 +157,13 @@ impl GhostexGpuiApp {
         if self.floating_sidebar_shown() {
             return;
         }
-        let opens_card = self
-            .native_sidebar
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| {
-                snapshot.groups.iter().any(|group| {
-                    group.sessions.iter().any(|session| {
-                        session.session_id == id && self.session_opens_links_card(session)
-                    })
+        let opens_card = self.native_sidebar.listed().is_some_and(|snapshot| {
+            snapshot.groups.iter().any(|group| {
+                group.sessions.iter().any(|session| {
+                    session.session_id == id && self.session_opens_links_card(session)
                 })
-            });
+            })
+        });
         if opens_card {
             self.open_session_links_card_after_delay(id, cx);
         }

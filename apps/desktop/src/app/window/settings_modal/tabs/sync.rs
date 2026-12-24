@@ -528,7 +528,11 @@ impl Render for SyncTab {
                 cx,
             )));
         } else if let Some(error) = self.error.clone() {
-            blocks.push(PageBlock::plain(static_note(&p, error, true)));
+            blocks.push(PageBlock::plain(static_note(
+                &p,
+                ghostex_i18n::tr_sent(&error),
+                true,
+            )));
         }
         // What follows needs the service to save: dimmed while it does not answer.
         let first_control_block = blocks.len();
@@ -617,7 +621,7 @@ fn describe(prefix: &str) -> &'static str {
             "Completion and copy sounds, attention notifications and the finished-work border."
         }
         "keybindings" => {
-            "Keyboard shortcuts, between computers on the same system (a Mac with a Mac, Windows with Windows)."
+            "Keyboard shortcuts and the keys you hold to swipe, between computers on the same system (a Mac with a Mac, Windows with Windows)."
         }
         "coordinator" => "Coordinator settings and your playbook overrides.",
         "autopilot" => {

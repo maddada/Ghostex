@@ -604,6 +604,119 @@ pub(crate) fn work_area_frame_glass_gutter(
     .size_full()
 }
 
+/// The cards that lie on `work_area_frame_glass_ground`, each with its radius, as their owner last
+/// laid them out.
+#[cfg(not(ghostex_web))]
+pub(crate) type GroundCards = std::rc::Rc<RefCell<Vec<(Bounds<Pixels>, Pixels)>>>;
+
+/// A zero-paint box that adds itself to `cards`: put it where a card is, not inside its border.
+#[cfg(not(ghostex_web))]
+pub(crate) fn work_area_ground_card(cards: GroundCards, radius: Pixels) -> impl IntoElement {
+    canvas(
+        move |bounds, _, _| cards.borrow_mut().push((bounds, radius)),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
+/// The ground as rectangles that do not overlap: `bounds` right of `left`, and all of it above
+/// `top`, but for the `cards`, which are cut off at `top`.
+#[cfg(not(ghostex_web))]
+fn glass_ground_rects(
+    bounds: Bounds<Pixels>,
+    left: Pixels,
+    top: Pixels,
+    cards: &[(Bounds<Pixels>, Pixels)],
+) -> Vec<Bounds<Pixels>> {
+    let mut edges = vec![bounds.top(), top, bounds.bottom()];
+    edges.extend(
+        cards
+            .iter()
+            .flat_map(|(card, _)| [card.top(), card.bottom()]),
+    );
+    edges.retain(|y| *y >= bounds.top() && *y <= bounds.bottom());
+    edges.sort_by(|a, b| a.as_f32().total_cmp(&b.as_f32()));
+    edges.dedup();
+    let mut rects = Vec::new();
+    for band in edges.windows(2) {
+        let (from, to) = (band[0], band[1]);
+        let mut inside: Vec<_> = cards
+            .iter()
+            .filter(|(card, _)| card.top().max(top) <= from && card.bottom() >= to)
+            .map(|(card, _)| (card.left(), card.right()))
+            .collect();
+        inside.sort_by(|a, b| a.0.as_f32().total_cmp(&b.0.as_f32()));
+        inside.push((bounds.right(), bounds.right()));
+        let mut x = if from < top { bounds.left() } else { left };
+        for (card_left, card_right) in inside {
+            let end = card_left.min(bounds.right());
+            if end > x {
+                rects.push(Bounds::from_corners(point(x, from), point(end, to)));
+            }
+            x = x.max(card_right);
+        }
+    }
+    rects
+}
+
+/// The sidebar's tint under a work area with no card of its own: the strip above the sidebar, then
+/// everything right of it but the `cards` (Flow's islands), which tint themselves. `beside_rail` is
+/// the rail's width while nothing is between the two.
+///
+/// CDXC:Islands 2026-12-24 WHY: this tinted the ground under the islands too, and an island's own tint on top of it hid the artwork or the desktop behind its chat almost completely (user: "the bg of the chat transcript isn't transparent it looks like. this has to match how it was in classic layout"). The cards are left out for the reason the gutter is a ring (CDXC:Workarea 2026-11-05 above). They are read in paint, after every card is laid out, and kept for the frames in which the cached strip is not. Rectangles and not one path with holes like the gutter: where two islands overlap, as while one is dragged, such a path is filled again.
+#[cfg(not(ghostex_web))]
+pub(crate) fn work_area_frame_glass_ground(
+    beside_rail: Option<f32>,
+    cards: GroundCards,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _cx| {
+            if !window_glass_active() {
+                return;
+            }
+            let win_key = window_key(window);
+            let divider =
+                SIDEBAR_DIVIDER_BOUNDS.with(|dividers| dividers.borrow_mut().remove(&win_key));
+            let (left, top) = match (beside_rail, divider) {
+                (None, Some(divider)) => (divider.left(), divider.top()),
+                (rail, _) => (
+                    bounds.left() + px(rail.unwrap_or_default()),
+                    bounds.top() + px(WORK_AREA_FRAME_MARGIN),
+                ),
+            };
+            let cards = cards.borrow();
+            let tint = sidebar_glass_tint();
+            for rect in glass_ground_rects(bounds, left, top, &cards) {
+                window.paint_quad(gpui::fill(rect, tint));
+            }
+            // What a card's rounded corners leave free: the inner edge of a border around the
+            // card has the card's shape, and the mask leaves only the corners of the border.
+            let below = Bounds::from_corners(point(bounds.left(), top), bounds.bottom_right());
+            for (card, radius) in cards.iter() {
+                let corners = gpui::ContentMask {
+                    bounds: card.intersect(&below),
+                };
+                window.with_content_mask(Some(corners), |window| {
+                    window.paint_quad(gpui::quad(
+                        card.dilate(*radius),
+                        *radius * 2.0,
+                        gpui::transparent_black(),
+                        *radius,
+                        tint,
+                        gpui::BorderStyle::Solid,
+                    ));
+                });
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 /// A zero-paint child of the docked sidebar's divider that records the divider's laid-out bounds
 /// for the glass gutter this frame (see `work_area_frame_glass_gutter`). The divider comes before
 /// the gutter in the body row, so its prepaint runs before the gutter paints.
@@ -688,4 +801,57 @@ pub(crate) fn forget_work_area_frame_window(window_id: gpui::WindowId) {
     NOTCHED_FILL_PATHS.with(|cache| cache.borrow_mut().remove(&key));
     NOTCH_OVERLAY_PATHS.with(|cache| cache.borrow_mut().remove(&key));
     NOTCH_BAND_SPACER_PATHS.with(|cache| cache.borrow_mut().remove(&key));
+}
+
+#[cfg(all(test, not(ghostex_web)))]
+mod glass_ground_tests {
+    use super::*;
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), gpui::size(px(w), px(h)))
+    }
+
+    #[test]
+    fn the_ground_is_not_tinted_under_the_cards() {
+        let radius = px(12.0);
+        let cards = [
+            (rect(210.0, 0.0, 300.0, 594.0), radius),
+            // Two in a column, the lower one under a dragged card, and one past the window's edge.
+            (rect(516.0, 0.0, 200.0, 290.0), radius),
+            (rect(516.0, 296.0, 200.0, 298.0), radius),
+            (rect(600.0, 400.0, 200.0, 100.0), radius),
+            (rect(806.0, 0.0, 700.0, 594.0), radius),
+            // On its way out over the top, as while the lanes slide.
+            (rect(720.0, -100.0, 80.0, 300.0), radius),
+        ];
+        let rects = glass_ground_rects(rect(0.0, 0.0, 1000.0, 600.0), px(200.0), px(6.0), &cards);
+        let tints = |x: f32, y: f32| {
+            let at = point(px(x), px(y));
+            rects.iter().filter(|rect| rect.contains(&at)).count()
+        };
+        for (x, y) in [
+            (351.0, 301.0),
+            (401.0, 591.0),
+            (601.0, 101.0),
+            (650.0, 450.0),
+            (750.0, 450.0),
+            (750.0, 100.0),
+            (997.0, 303.0),
+        ] {
+            assert_eq!(tints(x, y), 0, "under a card at {x},{y}");
+        }
+        for (x, y) in [
+            (101.0, 3.0),
+            (750.0, 3.0),
+            (204.0, 301.0),
+            (513.0, 303.0),
+            (603.0, 293.0),
+            (750.0, 300.0),
+            (603.0, 597.0),
+            (999.0, 597.0),
+        ] {
+            assert_eq!(tints(x, y), 1, "on the ground at {x},{y}");
+        }
+        assert_eq!(tints(101.0, 301.0), 0, "the sidebar tints itself");
+    }
 }

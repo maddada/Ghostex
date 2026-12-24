@@ -153,6 +153,10 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
         }
         body_unscaled += wrapped_lines(&detail_body, 6.8, body_col) * PROSE_LINE_HEIGHT;
     }
+    let what = text(&row["review"], "what");
+    if !what.is_empty() {
+        body_unscaled += 12.0 + (1.0 + wrapped_lines(&what, 6.8, body_col)) * PROSE_LINE_HEIGHT;
+    }
     for line in row["detail"]
         .as_array()
         .into_iter()
@@ -450,9 +454,9 @@ impl NativeChatView {
             .cloned()
     }
 
-    /// First open ask row in `workDock.rows` that carries details to show when a notification
-    /// opens this session (`request_open_first_ask_details`).
-    fn first_ask_details_key(&self) -> Option<String> {
+    /// The open ask row in `workDock.rows` whose details show when a notification or the Inbox
+    /// opens this session (`request_open_ask_details`): `item`, or without one the first with any.
+    fn ask_details_key(&self, item: Option<&str>) -> Option<String> {
         self.snapshot["workDock"]["rows"]
             .as_array()
             .into_iter()
@@ -461,22 +465,28 @@ impl NativeChatView {
                 matches!(row["kind"].as_str(), Some("ask" | "question"))
                     && (row["details"] == true || !text(row, "body").trim().is_empty())
                     && row["settled"] != true
+                    && item.is_none_or(|item| row["key"] == item)
             })
             .and_then(|row| row["key"].as_str().map(str::to_string))
     }
 
     /// Opens the first open ask's details panel right away when its dock row is already loaded,
     /// or arms a short-lived pending request so it opens as soon as the session's snapshot arrives
-    /// (called when clicking a desktop notification for a session that needs input).
-    pub(crate) fn request_open_first_ask_details(&mut self, cx: &mut Context<Self>) {
+    /// (called when clicking a desktop notification for a session that needs input). The Inbox of
+    /// every project names the `item` that was clicked: only that one opens, if it has details.
+    pub(crate) fn request_open_ask_details(
+        &mut self,
+        item: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if self.board.dock_modal.is_some() {
             return;
         }
-        if let Some(key) = self.first_ask_details_key() {
+        if let Some(key) = self.ask_details_key(item.as_deref()) {
             self.board.pending_open_ask_details = None;
             self.open_dock_ask_modal_cx(&key, cx);
         } else {
-            self.board.pending_open_ask_details = Some(web_time::Instant::now());
+            self.board.pending_open_ask_details = Some((web_time::Instant::now(), item));
         }
     }
 
@@ -487,10 +497,10 @@ impl NativeChatView {
     /// "Withdrawn". A row that left for another reason (snoozed elsewhere, a refresh) closes it
     /// quietly.
     pub(super) fn sync_dock_ask_modal(&mut self, cx: &mut Context<Self>) {
-        if let Some(at) = self.board.pending_open_ask_details {
+        if let Some((at, item)) = self.board.pending_open_ask_details.clone() {
             if at.elapsed().as_secs() > 8 || self.board.dock_modal.is_some() {
                 self.board.pending_open_ask_details = None;
-            } else if let Some(key) = self.first_ask_details_key()
+            } else if let Some(key) = self.ask_details_key(item.as_deref())
                 && crate::app::window_activation::may_take_keyboard(cx)
             {
                 self.board.pending_open_ask_details = None;

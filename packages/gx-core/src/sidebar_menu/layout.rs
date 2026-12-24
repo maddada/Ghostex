@@ -182,7 +182,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     ),
     keyed(row("note", "Note", "note"), "sessionNote"),
     row("closeAfterDone", "Close After Done", "clock"),
-    row("export", "Handoff / Export", "file-export"),
+    row("export", "Export", "file-export"),
     row("linkTo", "Link to", "link"),
     row("branches", "Branches", "git-branch"),
     row("makeCoordinator", "Make Coordinator", "users-group"),
@@ -543,8 +543,9 @@ pub fn tidy_separators<T>(items: Vec<T>, is_separator: impl Fn(&T) -> bool) -> V
 }
 
 /// The project menu a spot shows (CDXC:ContextMenus 2026-11-20, Q4313 A): its tiles, Copy ›,
-/// Organise ›, Hide, More ›, then the two Close rows. The phone has no Rename Project, Add
-/// Worktree, Hide or Close Project of its own, and adds its own rows to More.
+/// Organise ›, Hide, More ›, then the two Close rows. The phone has no Add Worktree or
+/// Hide of its own, has Rename Project as a plain row, and adds its own rows to More. Its Close Project parks the project
+/// in Recent Projects as the desktop's does, so it takes the same last place.
 ///
 /// CDXC:ContextMenus 2026-12-06 DECISION:
 /// User, about the phone's project menu opening on a big New Terminal tile: "Wtf is this very ugly
@@ -583,6 +584,7 @@ pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
         ],
         ProjectMenuSpot::Phone => vec![
             Row("projectActions"),
+            Row("renameProject"),
             Submenu("copy", nodes(&["copyPath"])),
             Row("projectFolders"),
             Submenu("organise", nodes(&["projectGroup"])),
@@ -598,6 +600,7 @@ pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
             ])),
             Separator,
             Row("closeInactive"),
+            Row("closeProject"),
         ],
     }
 }
@@ -897,6 +900,7 @@ mod project_layout_tests {
             filled(ProjectMenuSpot::Phone, &every),
             [
                 "Actions…",
+                "Rename Project",
                 "Copy Path",
                 "Folders",
                 "Project Group",
@@ -904,6 +908,7 @@ mod project_layout_tests {
                 "More › (Details, Move Project Up, Move Project Down, Refresh Sessions, -, Sleep Inactive, Full Reload)",
                 "-",
                 "Close Inactive",
+                "Close Project",
             ]
         );
     }

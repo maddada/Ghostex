@@ -1,11 +1,17 @@
 //! CDXC:RemoteScreen 2026-12-20 DECISION: "had to disconnect ... then do accessibility".
 //! Keep the approved viewer's ticket while macOS changes grants. The viewer retries its
 //! socket every second. Only start a fresh capture for a viewer that is still there.
+use std::time::{Duration, Instant};
+
+use ghostex_gx_protocol::remote_screen::RemoteScreenStopReason;
+
 use super::*;
-use crate::remote_screen::{
-    diagnose::{Problem, NEEDS_ACCESSIBILITY, NEEDS_SCREEN_RECORDING},
-    gate,
-    permissions::Permissions,
+use crate::{
+    paths::GxserverPaths,
+    remote_screen::{
+        diagnose::{Problem, NEEDS_ACCESSIBILITY, NEEDS_SCREEN_RECORDING},
+        permissions::Permissions,
+    },
 };
 
 const VIEWER_TIMEOUT: Duration = Duration::from_secs(30);
@@ -20,58 +26,65 @@ fn notice(now: Permissions) -> Option<&'static str> {
 
 impl RunningHelper {
     fn permission_notice(&self) -> Option<&'static str> {
-        self.info
-            .problems
+        self.problems
             .iter()
             .find(|p| matches!(p.code, NEEDS_SCREEN_RECORDING | NEEDS_ACCESSIBILITY))
             .map(|p| p.code)
     }
 
     pub(super) fn update_notice(&mut self, now: Permissions) {
-        self.info
-            .problems
+        self.problems
             .retain(|p| !matches!(p.code, NEEDS_SCREEN_RECORDING | NEEDS_ACCESSIBILITY));
         let Some(code) = notice(now) else { return };
         let name = crate::connected_computers::this_computer_name();
+        let rows = ghostex_gx_protocol::remote_screen::macos_privacy_names(
+            crate::remote_screen::gate::macos_major(),
+        );
         let (title, pane) = if now.screen_recording {
             (
                 format!("You can watch {name} but not control it."),
-                "Accessibility",
+                rows.accessibility,
             )
         } else {
-            (
-                format!("Waiting for {name}"),
-                "Screen & System Audio Recording",
-            )
+            (format!("Waiting for {name}"), rows.screen_recording)
         };
-        self.info.problems.insert(0, Problem {
+        self.problems.insert(0, Problem {
             code, blocking: false, title,
-            steps: format!("On {name}, drag GhostexScreen into {pane}. Reopen the guide in Ghostex Settings > Devices > Remote screen. This screen resumes automatically."),
-            details: String::new()
+            steps: format!("On {name}, drag GhostexScreen into {pane}. Reopen the guide in Ghostex there: Settings > macOS Permissions, Allow beside Remote screen. This screen resumes automatically."),
+            details: String::new(), tries: Vec::new(), picture_format: None,
         });
     }
 }
 
 /// The loading page and the socket both come through the ticket-protected proxy.
 pub(crate) fn waiting(ticket: &str) -> bool {
-    let mut guard = running();
+    let mut guard = lock_live_session();
     let Some(session) = guard
         .as_mut()
-        .filter(|s| s.matches(ticket) && s.capture.is_none())
+        .filter(|s| s.capture.is_none() && s.has_ticket(ticket))
     else {
         return false;
     };
-    session.last_viewer = Instant::now();
+    let now = Instant::now();
+    session.last_viewer = now;
     session.viewer_waiting = true;
+    if let Some(lease) = session.leases.iter_mut().find(|l| l.matches_ticket(ticket)) {
+        lease.last_activity = now;
+        lease.last_activity_ms = now_ms();
+    }
     true
 }
 
 /// Returns (publish changed status, open the guide on the Mac).
-pub(crate) async fn refresh(paths: &GxserverPaths, ticket: &str, now: Permissions) -> (bool, bool) {
+pub(crate) async fn refresh(
+    paths: &GxserverPaths,
+    session_id: u64,
+    now: Permissions,
+) -> (bool, bool) {
     let _starting = STARTING.lock().await;
     let (options, guide) = {
         let mut guard = running();
-        let Some(s) = guard.as_mut().filter(|s| s.matches(ticket)) else {
+        let Some(s) = guard.as_mut().filter(|s| s.session_id == session_id) else {
             return (false, false);
         };
         let changed = s.permission_notice() != notice(now);
@@ -86,60 +99,97 @@ pub(crate) async fn refresh(paths: &GxserverPaths, ticket: &str, now: Permission
             s.last_viewer = Instant::now();
             s.viewer_waiting = false;
         }
-        if let Some(capture) = &mut s.capture {
-            if !matches!(capture.child.try_wait(), Ok(None)) {
-                *guard = None;
+        if s.capture.is_some() {
+            if s.capture_exited() {
+                super::idle_lock::end_session(&mut guard);
+                drop(guard);
+                record_stop(RemoteScreenStopReason::HelperExited);
                 return (true, false);
             }
             return (changed, guide);
         }
-        if s.last_viewer.elapsed() > VIEWER_TIMEOUT || !gate::remote_screen_enabled(paths) {
-            *guard = None;
+        let sharing_ended = !matches!(
+            super::super::approvals::evaluate_live_sharing(paths, Some(s.sharing_epoch)),
+            super::super::approvals::LiveSharingVerdict::Allowed(_)
+        );
+        if s.last_viewer.elapsed() > VIEWER_TIMEOUT || sharing_ended {
+            let reason = if sharing_ended {
+                RemoteScreenStopReason::SharingDisabled
+            } else {
+                RemoteScreenStopReason::PermissionRevoked
+            };
+            if sharing_ended {
+                *guard = None;
+            } else {
+                super::idle_lock::end_session(&mut guard);
+            }
+            drop(guard);
+            record_stop(reason);
             return (true, false);
         }
         if !now.screen_recording || !s.viewer_waiting {
             return (changed, guide);
         }
-        (
-            StartOptions {
-                view_only: s.info.view_only,
-                file_transfers: gate::remote_screen_file_transfer_enabled(paths),
-                sound: gate::remote_screen_sound_enabled(paths),
-                display: s.info.display.clone(),
-                max_pixels: s.info.max_pixels,
-                viewer_device_id: s.info.viewer_device_id.clone(),
-                viewer_name: s.info.viewer_name.clone(),
-            },
-            guide,
-        )
+        let spec = LaunchSpec::from_scope(
+            paths,
+            s.capture_scope(),
+            s.leases.first().map(|l| l.device_name.clone()),
+            true,
+        );
+        (spec, guide)
     };
-    let answer = launch(paths, &options).await;
-    let mut guard = running();
-    // Stop, revoke and disable can all race launch. Dropping the unclaimed capture
-    // kills only that child, and never resurrects a cancelled ticket.
-    if let Some(s) = guard.as_mut().filter(|s| s.matches(ticket)) {
-        match answer {
-            Ok((capture, problems)) if gate::remote_screen_enabled(paths) => {
-                s.capture = Some(capture);
-                s.info.problems = problems;
-                s.update_notice(now);
-            }
-            error => {
-                if let Err(err) = error {
-                    trail(&format!("could not resume screen: {err:?}"));
+    let answer = launch(paths, &options, false).await;
+    let mut stop_reason = None;
+    {
+        let mut guard = running();
+        // Stop, revoke and disable can all race launch. Dropping the unclaimed capture
+        // kills only that child, and never resurrects a cancelled session.
+        if let Some(s) = guard.as_mut().filter(|s| s.session_id == session_id) {
+            match answer {
+                Ok((capture, problems))
+                    if matches!(
+                        super::super::approvals::evaluate_live_sharing(
+                            paths,
+                            Some(s.sharing_epoch)
+                        ),
+                        super::super::approvals::LiveSharingVerdict::Allowed(_)
+                    ) =>
+                {
+                    s.capture = Some(capture);
+                    s.capture_read_only = false;
+                    s.problems = problems;
+                    s.update_notice(now);
+                    let resumed = Instant::now();
+                    let ts = now_ms();
+                    for lease in &mut s.leases {
+                        lease.last_activity = resumed;
+                        lease.last_activity_ms = ts;
+                    }
+                    s.broadcast_signals();
                 }
-                *guard = None;
+                error => {
+                    if let Err(err) = error {
+                        trail(&format!("could not resume screen: {err:?}"));
+                    }
+                    super::idle_lock::end_session(&mut guard);
+                    stop_reason = Some(RemoteScreenStopReason::HelperExited);
+                }
             }
         }
     }
-    drop(guard);
+    if let Some(reason) = stop_reason {
+        record_stop(reason);
+    }
     sync_sound(paths);
     sync_quality(paths);
+    sync_mic_off_thread(paths).await;
     (true, guide)
 }
 
 #[cfg(test)]
 mod tests {
+    use tokio::sync::watch;
+
     use super::*;
 
     fn grants(screen_recording: bool, accessibility: bool) -> Permissions {
@@ -164,20 +214,50 @@ mod tests {
 
     #[test]
     fn revoke_and_restore_on_one_ticket() {
+        let (signal_tx, _) = watch::channel(LeaseSignal {
+            active: true,
+            clipboard_enabled: false,
+            file_transfer_enabled: true,
+            sound_enabled: true,
+            mic_enabled: false,
+            window_scope_locked: false,
+        });
         let mut session = RunningHelper {
+            session_id: 1,
+            sharing_epoch: 0,
+            paths: crate::paths::get_gxserver_paths(Some(std::env::temp_dir())),
             capture: None,
+            capture_read_only: false,
             last_viewer: Instant::now(),
             viewer_waiting: false,
-            info: ScreenSessionInfo {
+            started_at_ms: 1,
+            display: None,
+            max_pixels: Some(1080),
+            scope: None,
+            window_id: None,
+            window_scope_locked: false,
+            problems: vec![],
+            leases: vec![ViewerLease {
+                lease_id: "l1".into(),
                 ticket: "approved".into(),
-                view_only: false,
+                device_id: None,
+                device_name: "Phone".into(),
+                is_device_principal: true,
+                knows_clipboard_switch: true,
+                heartbeats: true,
                 started_at_ms: 1,
-                display: None,
-                max_pixels: Some(1080),
-                viewer_device_id: None,
-                viewer_name: None,
-                problems: vec![],
-            },
+                last_activity: Instant::now(),
+                last_activity_ms: 1,
+                signal_tx,
+            }],
+            had_viewer: true,
+            agent_last_used: None,
+            preserve_session_state: false,
+            clipboard_setting: None,
+            file_transfers_enabled: true,
+            sound_enabled: true,
+            mic_enabled: false,
+            idle_timeout: Duration::from_secs(90),
         };
         for (screen, input, expected) in [
             (true, true, None),
@@ -188,106 +268,225 @@ mod tests {
         ] {
             session.update_notice(grants(screen, input));
             assert_eq!(session.permission_notice(), expected);
-            assert!(session.matches("approved"));
-            assert!(!session.matches("another"));
-            assert_eq!(session.info.problems.len(), usize::from(expected.is_some()));
+            assert!(session.has_ticket("approved"));
+            assert!(!session.has_ticket("another"));
+            assert_eq!(session.problems.len(), usize::from(expected.is_some()));
         }
     }
-}
 
-// Real process lifecycle with a loopback health responder in place of a signed capture app.
-// Set the override only in a private test process so no parallel test can reach the stub.
-#[cfg(all(test, target_os = "macos"))]
-#[tokio::test]
-async fn resume_only_the_approved_viewer() {
-    use std::os::unix::fs::PermissionsExt;
-    let temp = tempfile::tempdir().unwrap();
-    let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_owned()));
-    if std::env::var_os("GX_TEST_SCREEN_CHILD").is_none() {
-        let stub = temp.path().join("fake-screen");
-        std::fs::write(
-            &stub,
-            r#"#!/usr/bin/python3
+    // Real process lifecycle with a loopback health responder in place of a signed capture app.
+    // Set the override only in a private test process so no parallel test can reach the stub.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn resume_only_the_approved_viewer() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_owned()));
+        if std::env::var_os("GX_TEST_SCREEN_CHILD").is_none() {
+            let stub = temp.path().join("fake-screen");
+            std::fs::write(
+                &stub,
+                r#"#!/usr/bin/python3
 import http.server, sys
 port = int(next(a.split('=')[1] for a in sys.argv if a.startswith('--port=')))
 http.server.HTTPServer(('127.0.0.1',port),type('Health',(http.server.BaseHTTPRequestHandler,),{
     'do_GET': lambda s: (s.send_response(200), s.end_headers())
 })).serve_forever()
 "#,
+            )
+            .unwrap();
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .env("GHOSTEX_HOME", temp.path())
+                .env(HELPER_PATH_VARIABLE, &stub)
+                .env("GX_TEST_SCREEN_CHILD", "1")
+                .arg("--exact")
+                .arg("remote_screen::helper::recovery::tests::resume_only_the_approved_viewer")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && stdout.contains("1 passed"),
+                "child recovery test did not run/pass:\nstdout:\n{stdout}\nstderr:\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        }
+        std::fs::create_dir_all(&paths.app_config_dir).unwrap();
+        std::fs::write(
+            crate::shared_settings_file::shared_settings_path(&paths),
+            r#"{"remoteScreenEnabled":true}"#,
         )
         .unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(std::process::Command::new(std::env::current_exe().unwrap())
-            .env("GHOSTEX_HOME", temp.path())
-            .env(HELPER_PATH_VARIABLE, &stub)
-            .env("GX_TEST_SCREEN_CHILD", "1")
-            .arg("--exact")
-            .arg("remote_screen::helper::recovery::resume_only_the_approved_viewer")
-            .status()
-            .unwrap()
-            .success());
-        return;
+        let mut now = Permissions {
+            screen_recording: false,
+            accessibility: false,
+        };
+        let info = start_viewer(
+            &paths,
+            StartOptions {
+                is_device_principal: true,
+                file_transfers: false,
+                sound: false,
+                clipboard_setting: Some(false),
+                mic: false,
+                idle_timeout: Duration::from_secs(90),
+                display: None,
+                window_id: None,
+                lock_window_scope: false,
+                max_pixels: Some(1080),
+                viewer_device_id: Some("phone".into()),
+                viewer_name: None,
+                replace_lease_id: None,
+                knows_clipboard_switch: true,
+                revoke_count: revoke_count(),
+            },
+            Some(now),
+            0,
+        )
+        .await
+        .unwrap();
+        let ticket = &info.ticket;
+        let session_id = current().unwrap().session_id;
+        assert!(active_target().is_none());
+        assert!(!waiting("wrong ticket"));
+        assert!(waiting(ticket));
+        now.screen_recording = true;
+        refresh(&paths, session_id, now).await;
+        assert!(resolve_ticket(ticket).is_some());
+        let pid = || {
+            running()
+                .as_ref()
+                .unwrap()
+                .capture
+                .as_ref()
+                .unwrap()
+                .child
+                .as_ref()
+                .unwrap()
+                .id()
+        };
+        let first = pid();
+        now.accessibility = true;
+        refresh(&paths, session_id, now).await;
+        assert_eq!(pid(), first);
+        assert!(current().unwrap().problems.is_empty());
+        now.accessibility = false;
+        assert_eq!(refresh(&paths, session_id, now).await, (true, true));
+        assert_eq!(pid(), first);
+        now.screen_recording = false;
+        assert_eq!(refresh(&paths, session_id, now).await, (true, true));
+        assert!(active_target().is_none());
+        assert!(waiting(ticket));
+        now.screen_recording = true;
+        refresh(&paths, session_id, now).await;
+        assert_ne!(pid(), first);
+        assert_eq!(current().unwrap().started_at_ms, info.started_at_ms);
+        assert!(stop());
+        assert!(!waiting(ticket));
+        refresh(&paths, session_id, now).await;
+        assert!(current().is_none());
     }
-    std::fs::create_dir_all(&paths.app_config_dir).unwrap();
-    std::fs::write(
-        crate::shared_settings_file::shared_settings_path(&paths),
-        r#"{"remoteScreenEnabled":true}"#,
-    )
-    .unwrap();
-    let mut now = Permissions {
-        screen_recording: false,
-        accessibility: false,
-    };
-    let info = start_viewer(
-        &paths,
-        StartOptions {
-            view_only: false,
-            file_transfers: false,
-            sound: false,
-            display: None,
-            max_pixels: Some(1080),
-            viewer_device_id: Some("phone".into()),
-            viewer_name: None,
-        },
-        Some(now),
-    )
-    .await
-    .unwrap();
-    let ticket = &info.ticket;
-    assert!(active_target().is_none());
-    assert!(!waiting("wrong ticket"));
-    assert!(waiting(ticket));
-    now.screen_recording = true;
-    refresh(&paths, ticket, now).await;
-    assert!(target_for_ticket(ticket).is_some());
-    let pid = || {
-        running()
-            .as_ref()
-            .unwrap()
-            .capture
-            .as_ref()
-            .unwrap()
-            .child
-            .id()
-    };
-    let first = pid();
-    now.accessibility = true;
-    refresh(&paths, ticket, now).await;
-    assert_eq!(pid(), first);
-    assert!(current().unwrap().problems.is_empty());
-    now.accessibility = false;
-    assert_eq!(refresh(&paths, ticket, now).await, (true, true));
-    assert_eq!(pid(), first);
-    now.screen_recording = false;
-    assert_eq!(refresh(&paths, ticket, now).await, (true, true));
-    assert!(active_target().is_none());
-    assert!(waiting(ticket));
-    now.screen_recording = true;
-    refresh(&paths, ticket, now).await;
-    assert_ne!(pid(), first);
-    assert_eq!(current().unwrap().started_at_ms, info.started_at_ms);
-    assert!(stop());
-    assert!(!waiting(ticket));
-    refresh(&paths, ticket, now).await;
-    assert!(current().is_none());
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn recovery_tolerates_brief_unreadable_settings_and_stops_after_grace_or_off() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if std::env::var_os("GX_TEST_RECOVERY_UNREADABLE_CHILD").is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .env("GX_TEST_RECOVERY_UNREADABLE_CHILD", "1")
+                .arg("--exact")
+                .arg("remote_screen::helper::recovery::tests::recovery_tolerates_brief_unreadable_settings_and_stops_after_grace_or_off")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && stdout.contains("1 passed"),
+                "child recovery test did not run/pass:\nstdout:\n{stdout}\nstderr:\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_owned()));
+        std::fs::create_dir_all(&paths.app_config_dir).unwrap();
+        std::fs::create_dir_all(&paths.app_state_dir).unwrap();
+        let settings_path = crate::shared_settings_file::shared_settings_path(&paths);
+        let offs_path = paths
+            .app_config_dir
+            .join("native-sidebar-settings.json.offs");
+        ghostex_paths::settings_file::save(&settings_path, br#"{"remoteScreenEnabled":true}"#)
+            .unwrap();
+        ghostex_paths::settings_file::save(&settings_path, br#"{"remoteScreenEnabled":false}"#)
+            .unwrap();
+        ghostex_paths::settings_file::save(&settings_path, br#"{"remoteScreenEnabled":true}"#)
+            .unwrap();
+
+        let denied = Permissions {
+            screen_recording: false,
+            accessibility: false,
+        };
+        let _join = start_viewer(
+            &paths,
+            StartOptions {
+                is_device_principal: true,
+                file_transfers: false,
+                sound: false,
+                clipboard_setting: Some(false),
+                mic: false,
+                idle_timeout: Duration::from_secs(90),
+                display: None,
+                window_id: None,
+                lock_window_scope: false,
+                max_pixels: Some(1080),
+                viewer_device_id: Some("phone".into()),
+                viewer_name: None,
+                replace_lease_id: None,
+                knows_clipboard_switch: true,
+                revoke_count: revoke_count(),
+            },
+            Some(denied),
+            1,
+        )
+        .await
+        .unwrap();
+        let session_id = current().unwrap().session_id;
+
+        // 1. Brief refused settings read while sharing is on -> waiting recovery session stays alive.
+        std::fs::set_permissions(&settings_path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        refresh(&paths, session_id, denied).await;
+        assert!(
+            running().is_some(),
+            "brief unreadable settings must not kill waiting recovery session"
+        );
+        std::fs::set_permissions(&settings_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        // 2. Brief refused `.offs` read while sharing is on -> waiting recovery session stays alive.
+        std::fs::set_permissions(&offs_path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        refresh(&paths, session_id, denied).await;
+        assert!(
+            running().is_some(),
+            "brief unreadable .offs must not kill waiting recovery session"
+        );
+
+        // 3. Once unreadable streak reaches the 10 s grace limit -> recovery ends the session.
+        std::fs::set_permissions(&settings_path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        crate::remote_screen::approvals::backdate_unreadable_streak_for_test(
+            &paths,
+            crate::remote_screen::approvals::UNREADABLE_SHARING_GRACE,
+        );
+        refresh(&paths, session_id, denied).await;
+        std::fs::set_permissions(&settings_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(&offs_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(
+            running().is_none(),
+            "recovery must stop session once unreadable grace expires"
+        );
+        assert_eq!(
+            last_stop().map(|(reason, _)| reason),
+            Some(RemoteScreenStopReason::SharingDisabled)
+        );
+    }
 }

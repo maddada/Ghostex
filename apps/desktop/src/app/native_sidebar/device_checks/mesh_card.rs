@@ -15,6 +15,7 @@ use crate::app::window::native_modal_kit::{
     RowSwitchA11y, RowToggle, SwitchOff, SwitchRowExt as _, SwitchShape, bind_press, draw_switch,
     switch_row_wash,
 };
+use crate::app::window::settings_modal::tabs::remote::YOUR_COMPUTERS;
 use ghostex_pair_route::mesh::{Access, Listed, NEW_MEMBER_ACCESS_ON};
 
 /// Everything about safety that the list itself doesn't say.
@@ -322,6 +323,7 @@ impl GhostexGpuiApp {
         let (id, name) = (member.id.clone(), member.member.end.name.clone());
         let my_name = shown.me().map_or("", |m| m.member.end.name.as_str());
         let me = shown.me().is_some_and(|m| m.id == id);
+        let server = member.member.end.server_id.as_str();
         let on = member.access == Access::On;
         let may_change = shown.may_change();
         let line = if me {
@@ -391,16 +393,18 @@ impl GhostexGpuiApp {
                 cx,
             );
         }
-        row_frame().child(
-            row.child(name_and_status(&name, line, quiet_ink(), false))
-                .child(Self::agent_switch(on, locked))
-                .child(self.dots_menu(
-                    format!("member-{id}"),
-                    format!("More for {name}"),
-                    rows,
-                    cx,
-                )),
-        )
+        row_frame()
+            .child(
+                row.child(self.name_and_use(c, Some(server), &name, line, cx))
+                    .child(Self::agent_switch(on, locked))
+                    .child(self.dots_menu(
+                        format!("member-{id}"),
+                        format!("More for {name}"),
+                        rows,
+                        cx,
+                    )),
+            )
+            .children(self.readings(c, Some(server)))
     }
 
     /// The menu rows that need a saved connection: the screen and the connections.
@@ -462,6 +466,7 @@ impl GhostexGpuiApp {
             .map(|_| self.info_note("about-mesh", "About Agent access and your mesh", ABOUT, cx));
         let mut card = v_flex()
             .id("your-computers")
+            .relative()
             .w_full()
             .flex_none()
             .rounded(px(12.))
@@ -566,7 +571,7 @@ impl GhostexGpuiApp {
                     .map_or("Not checked yet", |row| state_label(row, c.stale).0)
                     .to_owned()
             } else if old {
-                "Needs a Ghostex update".to_owned()
+                super::computer_use::NEEDS_UPDATE.to_owned()
             } else {
                 add = new.filter(|_| may_add);
                 "Not in your mesh".to_owned()
@@ -585,18 +590,19 @@ impl GhostexGpuiApp {
                 ),
             };
             card = card.child(
-                row_frame().child(
-                    row_body(gpui::ElementId::Name(
-                        format!("saved-computer-{}", computer.id).into(),
-                    ))
-                    .child(name_and_status(
-                        &computer.name,
-                        line,
-                        quiet_ink(),
-                        block.is_some(),
-                    ))
-                    .child(right),
-                ),
+                row_frame()
+                    .child(
+                        row_body(gpui::ElementId::Name(
+                            format!("saved-computer-{}", computer.id).into(),
+                        ))
+                        .child(if block.is_some() {
+                            name_and_status(&computer.name, line, quiet_ink(), true)
+                        } else {
+                            self.name_and_use(c, server.as_deref(), &computer.name, line, cx)
+                        })
+                        .child(right),
+                    )
+                    .children(self.readings(c, server.as_deref())),
             );
         }
         // Computers to add or removed ones without a saved connection here.
@@ -629,13 +635,15 @@ impl GhostexGpuiApp {
                 card = card.child(gone(server, text(block, "name"), line, row, cx));
             }
         }
-        card.into_any_element()
+        let (flashed, count) = c.search_flash;
+        card.children((flashed == Some(YOUR_COMPUTERS)).then(|| controls::search_flash(count)))
+            .into_any_element()
     }
 }
 
 fn joins_line(old: bool) -> String {
     if old {
-        "Needs a Ghostex update".into()
+        super::computer_use::NEEDS_UPDATE.into()
     } else {
         "Joins when it’s back".into()
     }

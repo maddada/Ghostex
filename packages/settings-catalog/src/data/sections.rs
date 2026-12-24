@@ -78,6 +78,8 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
             "ids",
             J::Arr(&[
                 J::Str("focusChatComposer"),
+                J::Str("unsendMessage"),
+                J::Str("sendWaitingNow"),
                 J::Str("replyAddToPrompt"),
                 J::Str("replySend"),
                 J::Str("focusSessionInbox"),
@@ -88,12 +90,17 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
                 J::Str("inboxReply"),
                 J::Str("inboxOpenLink"),
                 J::Str("inboxMarkRead"),
+                J::Str("openCatchUp"),
                 J::Str("catchUpLater"),
                 J::Str("catchUpRead"),
                 J::Str("catchUpOpenLink"),
                 J::Str("catchUpReply"),
                 J::Str("catchUpDetails"),
                 J::Str("catchUpUndo"),
+                J::Str("catchUpAnswer1"),
+                J::Str("catchUpAnswer2"),
+                J::Str("catchUpAnswer3"),
+                J::Str("catchUpAnswer4"),
                 J::Str("copyLastChatCodeBlock"),
                 J::Str("copyLastChatReply"),
                 J::Str("toggleChatSummaryMode"),
@@ -256,6 +263,12 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
                 J::Str("focusLeft"),
             ]),
         ),
+    ]),
+    // Its rows are settings, not hotkeys, so no ids (swipe_keys.rs).
+    J::Obj(&[
+        ("id", J::Str(crate::swipe_keys::SECTION_ID)),
+        ("title", J::Str(crate::swipe_keys::SECTION_TITLE)),
+        ("ids", J::Arr(&[])),
     ]),
     J::Obj(&[
         ("id", J::Str("projects")),
@@ -427,6 +440,8 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "newChatTipsReset",
             "chatSendOnPick",
             "chatAnswersWaitForIdle",
+            "chatUnsend",
+            "chatUnsendSeconds",
             "chatQueueWhileWorking",
             "chatPageOpenTarget",
             "chatInboxReplyArrow",
@@ -438,7 +453,6 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "chatBox",
         &[
-            "chatComposerModePicker",
             "chatComposerTerminalButton",
             "chatComposerContextRing",
             "chatComposerMaximize",
@@ -1012,6 +1026,8 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "newChatTipsReset",
             "chatSendOnPick",
             "chatAnswersWaitForIdle",
+            "chatUnsend",
+            "chatUnsendSeconds",
             "chatQueueWhileWorking",
             "chatPageOpenTarget",
             "chatInboxReplyArrow",
@@ -1023,7 +1039,6 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "chatBox",
         &[
-            "chatComposerModePicker",
             "chatComposerTerminalButton",
             "chatComposerContextRing",
             "chatComposerMaximize",

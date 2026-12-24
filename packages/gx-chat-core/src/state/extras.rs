@@ -42,6 +42,8 @@ pub struct ExtrasState {
     pub session_details: crate::extras::session_details::SessionDetailsState,
     /// The where pill at the left of the pill strip (`extras/where_pill.rs`).
     pub where_pill: crate::extras::where_pill::WherePillState,
+    /// The chat on its way to another project or computer.
+    pub chat_move: crate::extras::chat_move::ChatMoveState,
     /// The Boosts: edited prompts, the one-time hint and the prompt editor (`extras/boosts.rs`).
     pub boosts: crate::extras::boosts::BoostsState,
     /// Script extensions' chat actions and slots, the click in flight and its Undo
@@ -128,6 +130,8 @@ pub struct PanelsState {
     pub being_built: crate::extras::being_built::BeingBuiltState,
     /// What this chat did to the Inbox's Statuses section (`extras::inbox_statuses`).
     pub inbox_statuses: crate::extras::inbox_statuses::StatusesState,
+    /// What this chat did in the Inbox's Review section (`extras::inbox_review`).
+    pub inbox_review: crate::extras::inbox_review::ReviewState,
     /// What this chat did to the Inbox's Pings header (`extras::inbox_pings`).
     pub inbox_pings: crate::extras::inbox_pings::PingsState,
     /// The Inbox's Catch up run, while open (`extras::inbox_catch_up`).
@@ -190,11 +194,14 @@ pub struct PanelsState {
     pub board_answer_calls: std::collections::BTreeMap<u64, serde_json::Value>,
     /// Board answer calls gxserver never answered, waiting to go again: the card's key, the
     /// answer, the message, whether it is a Reply, whether it is the message (else the record),
-    /// and the call's parameters.
-    pub board_answer_waiting: Vec<(String, String, String, bool, bool, serde_json::Value)>,
-    /// Each page's questions answered in the reader's draft and asked, `(answered, total)`, by page
-    /// id, as its gxserver last said (`extras::work_cards::load_page_counts`).
-    pub page_question_counts: std::collections::BTreeMap<String, (u64, u64)>,
+    /// the call's parameters, and the RPC id it went under.
+    pub board_answer_waiting: Vec<(String, String, String, bool, bool, serde_json::Value, u64)>,
+    /// The records of [`Self::board_answer_requests`] that are repeats of one gxserver never
+    /// answered, which it may have taken all the same.
+    pub board_answer_resent: std::collections::BTreeSet<u64>,
+    /// Each page's questions answered in the reader's draft, asked, and sent on their own ("Send
+    /// this one"), `(answered, total, sent)`, by page id, as its gxserver last said (`extras::work_cards::load_page_counts`).
+    pub page_question_counts: std::collections::BTreeMap<String, (u64, u64, u64)>,
     /// Pages whose gxserver explicitly reported `answered: true` on `readVisualPageSource`,
     /// lowercased by page id, so a remote or compacted chat clears them from Needs you right away.
     pub answered_page_ids: std::collections::BTreeSet<String>,
@@ -265,6 +272,7 @@ impl Default for PanelsState {
             board_toggled: Default::default(),
             being_built: Default::default(),
             inbox_statuses: Default::default(),
+            inbox_review: Default::default(),
             inbox_pings: Default::default(),
             inbox_catch_up: Default::default(),
             work_snoozed: Default::default(),
@@ -285,6 +293,7 @@ impl Default for PanelsState {
             board_answer_generation: 0,
             board_answer_calls: Default::default(),
             board_answer_waiting: Default::default(),
+            board_answer_resent: Default::default(),
             page_question_counts: Default::default(),
             answered_page_ids: Default::default(),
             page_count_requests: Default::default(),
@@ -348,6 +357,11 @@ pub struct PendingPageUpdate {
     pub target_state: String,
     pub computer_name: Option<String>,
     pub requested_at_ms: i64,
+    /// Asked on the open page (`pageChangePending`), which every open chat of its computer hears
+    /// of: it shows only in the chats that have the page.
+    pub from_page: bool,
+    /// Still on its way from the app that took it from the page.
+    pub in_flight: bool,
 }
 
 /// An optimistic Snooze or Unsnooze on a work ask or to-do (no fixed-duration timers).
@@ -372,6 +386,13 @@ pub struct WorkSnoozeEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingBoardChange {
     Generic,
+    /// Review's calls (`extras::inbox_review`).
+    Approve,
+    UndoApprove,
+    ReviewOpened,
+    NothingToCheck {
+        id_lower: String,
+    },
     MarkNoteSeen {
         key: String,
         id_lower: String,
@@ -465,6 +486,8 @@ pub struct MarkAllReadUndo {
     pub status_ids: Vec<String>,
     /// Pings marked read (extras/inbox_pings.rs), made unread again by Undo.
     pub ping_keys: Vec<String>,
+    /// The approval this press sent, taken back by Undo (`extras::inbox_review`); "" for none.
+    pub approval: String,
     /// What the toast says ("Marked 2 pages seen").
     pub label: String,
     pub expires_at_ms: i64,

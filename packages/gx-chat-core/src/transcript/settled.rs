@@ -22,7 +22,7 @@
 //!    turn before it in every pass, and that no marker before it merges into; an active chunk ends
 //!    before an assistant or reasoning row with prose, which no tool row folds past, and no prompt
 //!    or wake after it restarts the response. No `/btw` question or redone form pairs across the
-//!    seam, and no id is on both sides.
+//!    seam, no result joins a call across it (`late_results.rs`), and no id is on both sides.
 //!  * The rows: a settled turn is built again when a row of it drawn as a placeholder is projected
 //!    now or falls in the eager tail, when its Q-tags read new states, when its loaded work
 //!    changed, when a name or delivery its agent-message cards looked up reads differently, and
@@ -82,8 +82,6 @@ struct SettledKey {
     /// Sent quote pills turned back into their plain quotes (Expand text, `quote_pills.rs`); the
     /// list only grows, so its length tells a change.
     expanded_quotes: usize,
-    /// A coordinator's chat leaves Ghostex's own prompts out (`internal_wake.rs`).
-    coordinator: bool,
 }
 
 /// What one row tells the question scans (`scope`'s askers, `questionForms`, `pageAnswers`).
@@ -136,6 +134,8 @@ struct Chunk {
     added_ids: Vec<String>,
     /// Its reasoning rows, and the thinking card each was drawn with (`Some(live)`) or without.
     thinking: Vec<(String, Option<bool>)>,
+    /// Its calls without a result, which a later row can still bring (`late_results.rs`).
+    open_calls: Vec<String>,
     /// Its folded `/btw` rows, which the side-question card above the composer can hide.
     side_rows: Vec<ChatRow>,
     /// Where its render items, summary turns and rows start in the whole list.
@@ -176,6 +176,7 @@ type NamesRead = (
     u64,
     Option<serde_json::Value>,
     Option<serde_json::Value>,
+    u64,
     LearnedNames,
 );
 
@@ -284,14 +285,14 @@ fn order_is_ambiguous<'a>(sorted: impl Iterator<Item = &'a ChatMessage>) -> bool
 /// Whether a row can start a settled turn, or the stretch after the prefix: an accepted user
 /// prompt from the transcript, which ends the turn before it in every pass, that no marker before
 /// it merges into. In summary mode a message from another agent opens no turn there
-/// (`turns::is_agent_conversation`), nor does Ghostex's own prompt in a coordinator's chat, so they start no settled turn either; nor, under Agent work
+/// (`turns::is_agent_conversation`), nor does Ghostex's own prompt, so they start no settled turn either; nor, under Agent work
 /// Reduced and Quiet (`grouped`), does a subagent's report, whose turn folds into the line of the
 /// message before it (`turns::report_lands_mid_response`).
-fn opens_turn(message: &ChatMessage, summary: bool, grouped: bool, coordinator: bool) -> bool {
+fn opens_turn(message: &ChatMessage, summary: bool, grouped: bool) -> bool {
     use crate::transcript::noise::{is_hidden_message, suppressed_turn_label};
     !(summary
         && (crate::transcript::turns::is_agent_conversation(message)
-            || (coordinator && crate::transcript::internal_wake::is_system_prompt(message))))
+            || crate::transcript::internal_wake::is_system_prompt(message)))
         && !(grouped && crate::transcript::turns::is_subagent_report(message))
         && message.role == ChatRole::User
         && message.source == ChatSource::Transcript
@@ -319,7 +320,7 @@ fn opens_active_stretch(message: &ChatMessage) -> bool {
 fn restarts_response(projection: &TranscriptProjection) -> bool {
     use crate::transcript::noise::suppressed_turn_label;
     let rendered = &projection.rendered;
-    let mid_response = crate::transcript::turns::mid_response_rows(&projection.normalized);
+    let mid_response = &projection.mid_response;
     (1..rendered.len()).any(|at| {
         let row = &rendered[at];
         (row.role == ChatRole::User
@@ -346,9 +347,9 @@ fn asks_resend(rows: &[ChatRow]) -> bool {
 /// it sorts strictly after the row before it (two prompts delivered in the same millisecond do
 /// not), it has a byte offset (a row without one folds into a deferred turn before it), and it
 /// splits no `/btw` question from its answer and no two rows sharing an id.
-fn seams(rows: &[ChatRow], summary: bool, grouped: bool, coordinator: bool) -> Vec<usize> {
+fn seams(rows: &[ChatRow], summary: bool, grouped: bool) -> Vec<usize> {
     let mut seams = cuts(rows, |row| {
-        opens_turn(row, summary, grouped, coordinator) && row.byte_offset.is_some()
+        opens_turn(row, summary, grouped) && row.byte_offset.is_some()
     });
     // A message that reached the agent mid-response belongs to the turn before it
     // (`turns::mid_response_rows`), so a chunk never ends there.
@@ -364,7 +365,8 @@ fn active_seams(rows: &[ChatRow]) -> Vec<usize> {
 }
 
 /// Every row after the first of `rows` that `opens`, sorts strictly after the row before it, and
-/// splits no `/btw` question from its answer and no two rows sharing an id.
+/// splits no `/btw` question from its answer, no call from its result and no two rows sharing an
+/// id.
 fn cuts(rows: &[ChatRow], opens: impl Fn(&ChatMessage) -> bool) -> Vec<usize> {
     let mut seams: Vec<usize> = (1..rows.len())
         .filter(|at| {
@@ -387,6 +389,12 @@ fn cuts(rows: &[ChatRow], opens: impl Fn(&ChatMessage) -> bool) -> Vec<usize> {
             }
         }
     }
+    // A call and a result other rows came between are one row (`late_results.rs`).
+    joined.extend(
+        crate::transcript::late_results::late_results(rows)
+            .iter()
+            .map(|late| (late.call_row, late.result_row)),
+    );
     seams.retain(|seam| !joined.iter().any(|(from, to)| from < seam && seam <= to));
     seams
 }
@@ -515,7 +523,6 @@ impl SettledPrefix {
             hidden_work: view.hidden_work(),
             picture_digests_revision: view.picture_digests_revision,
             expanded_quotes: view.expanded_quotes.len(),
-            coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
         }
     }
 
@@ -549,7 +556,7 @@ impl SettledPrefix {
     }
 
     /// Whether `rest` (sorted, the rows right after the prefix) can follow it: the sort, the seam,
-    /// the `/btw` pairs and the ids. An empty prefix reaches into nothing.
+    /// the calls still open, the `/btw` pairs and the ids. An empty prefix reaches into nothing.
     fn can_follow(&self, rest: &[ChatRow]) -> bool {
         let Some(first) = rest.first() else {
             return false;
@@ -567,10 +574,17 @@ impl SettledPrefix {
                 first,
                 self.key.summary,
                 self.key.grouped_work && !self.key.summary,
-                self.key.coordinator,
             ) && !(self.last_opener_deferred && first.byte_offset.is_none())
         };
         if order_key(first) <= self.order_max || !opens {
+            return false;
+        }
+        let open: Vec<&str> = self
+            .chunks
+            .iter()
+            .flat_map(|chunk| chunk.open_calls.iter().map(String::as_str))
+            .collect();
+        if crate::transcript::late_results::answers_earlier_call(rest, &open) {
             return false;
         }
         rest.iter().all(|message| {
@@ -633,7 +647,7 @@ impl SettledPrefix {
         let used = std::mem::take(&mut builder.used);
         let (last_queued, off_cache) = (builder.last_queued, builder.off_cache);
         drop(builder);
-        drop_hidden_rows(&mut items, projection, scope.coordinator);
+        drop_hidden_rows(&mut items, projection);
         // Before the hide, as the rows after the prefix are read (`build_after`).
         let learned = learn_names(&items);
         hide_running_work(&mut items, scope, projection);
@@ -653,6 +667,7 @@ impl SettledPrefix {
                 .filter(|message| message.role == ChatRole::Reasoning)
                 .map(|message| (message.id.clone(), running.card(&message.id)))
                 .collect(),
+            open_calls: crate::transcript::late_results::unanswered_calls(&projection.normalized),
             side_rows: projection
                 .normalized
                 .iter()
@@ -922,7 +937,6 @@ impl SettledPrefix {
             chunk.active,
             &self.redone,
             self.key.grouped_work && !self.key.summary,
-            self.key.coordinator,
         );
         if own_redone
             .iter()
@@ -1041,6 +1055,7 @@ impl SettledPrefix {
             scope.session_directory_revision,
             scope.agent_fleet.cloned(),
             scope.agent_message_deliveries.cloned(),
+            scope.sent_texts_revision,
             tail_learned.clone(),
         );
         if rebuilt_names || self.checked_names.as_ref() != Some(&read) {
@@ -1048,7 +1063,7 @@ impl SettledPrefix {
             let check = NameCheck::new(
                 scope.agent_fleet,
                 &layers,
-                scope.agent_message_deliveries,
+                scope.sent_facts(),
                 scope.session_directory,
             );
             let stale: Vec<usize> = self
@@ -1083,12 +1098,7 @@ impl SettledPrefix {
             .any(|built| built.chunk.used != self.chunks[built.index].used);
         let recipients = RecipientDirectory::new(scope.agent_fleet, scope.session_directory);
         for mut built in fresh {
-            built.chunk.lookups = recipients.resolve(
-                &mut built.items,
-                scope.agent_message_deliveries,
-                &layers,
-                true,
-            );
+            built.chunk.lookups = recipients.resolve(&mut built.items, scope.sent_facts(), &layers);
             built.chunk.items = Arc::new(built.items);
             self.chunks[built.index] = built.chunk;
         }
@@ -1120,19 +1130,13 @@ impl SettledPrefix {
         }
         // The stretch after the prefix starts at the newest seam; with none (no turn closed yet) the
         // prefix starts empty, and the running turn's rows can still join it.
-        let mut cuts = seams(&sorted, summary, grouped, scope.coordinator);
+        let mut cuts = seams(&sorted, summary, grouped);
         let seam = cuts.pop().unwrap_or(0);
         let normalized = normalize_chat_transcript(&sorted[..seam]);
         let redone = redone_forms(&normalized);
         let question = scope.live_side_question.as_deref();
-        let (rest, rest_redone, rest_hides) = project_chat_segment_with(
-            &sorted[seam..],
-            scope.working,
-            &redone,
-            question,
-            grouped,
-            scope.coordinator,
-        );
+        let (rest, rest_redone, rest_hides) =
+            project_chat_segment_with(&sorted[seam..], scope.working, &redone, question, grouped);
         // A stretch that redoes a form, or a side-question card whose row is in the prefix, makes
         // every pass on the prefix fall back (`build_after`), so it is not settled at all.
         let prefix_asks = question.is_some_and(|question| {
@@ -1181,13 +1185,8 @@ impl SettledPrefix {
             if end == 0 {
                 break;
             }
-            let (projection, own_redone) = project_chat_segment(
-                &sorted[start..end],
-                false,
-                &settled.redone,
-                grouped,
-                scope.coordinator,
-            );
+            let (projection, own_redone) =
+                project_chat_segment(&sorted[start..end], false, &settled.redone, grouped);
             if own_redone
                 .iter()
                 .any(|redone| !settled.redone.contains(redone))
@@ -1319,6 +1318,8 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         question_tags,
         askers,
         agent_message_deliveries: state.session.agent_message_deliveries.as_ref(),
+        sent_texts: Some(&view.sent_texts.found),
+        sent_texts_revision: view.sent_texts.revision,
         backfilled: &view.backfilled,
         question_forms: std::cell::OnceCell::from(scans.marked_forms()),
         tool_cards: view.effective_tool_cards(),

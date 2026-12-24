@@ -18,6 +18,7 @@
 
 use std::time::Duration;
 
+use ghostex_gx_core::protocol::SessionKind;
 use ghostex_gx_core::{
     ActiveGroup, CloseAnswer, CloseFollowUp, CloseRequest, Event, FocusOptions, ForkFollowUp,
     ForkRequest, Intent, LifecycleAnswer, LifecycleCall, LifecycleFollowUp, LifecycleRequest,
@@ -89,6 +90,24 @@ pub(crate) struct SidebarLifecycleCounters {
     pub(crate) remounts: u64,
 }
 
+/// The sidebar action a failure toast names.
+#[derive(Clone, Copy)]
+pub(super) enum FailedStep {
+    Sleep,
+    Wake,
+    Close,
+    Reload,
+}
+
+/// Keeps what a failed call said in the support log; the toasts say it in plain words.
+pub(super) fn log_failed_call(path: &str, error: &str) {
+    crate::support_logs::append_always(
+        crate::support_logs::GpuiSupportLog::SidebarRefresh,
+        "sidebarActionFailed",
+        serde_json::json!({ "path": path, "error": error }),
+    );
+}
+
 impl GhostexGpuiApp {
     /// Answers a `setSessionSleeping` command in Rust when the store owns it. Returns whether it
     /// did, in which case the command must NOT also be sent to the old runtime, which would call
@@ -113,11 +132,59 @@ impl GhostexGpuiApp {
         }
         match self.gx_store_start_lifecycle(message, cx) {
             Some(task) => {
-                task.detach();
+                let step = match message.get("sleeping").and_then(Value::as_bool) {
+                    Some(true) => FailedStep::Sleep,
+                    _ => FailedStep::Wake,
+                };
+                let session = message
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .and_then(SessionKey::parse_sidebar_session_id);
+                cx.spawn(async move |this, cx| {
+                    if task.await == LifecycleAnswer::Failed {
+                        let _ = this.update(cx, |this, cx| {
+                            this.gx_store_show_lifecycle_failure(step, session.as_ref(), cx);
+                        });
+                    }
+                })
+                .detach();
                 true
             }
             None => false,
         }
+    }
+
+    pub(super) fn gx_store_show_lifecycle_failure(
+        &mut self,
+        step: FailedStep,
+        session: Option<&SessionKey>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let terminal = session
+            .and_then(|key| self.gx_store.core.presentation().session(key))
+            .is_some_and(|row| row.kind == SessionKind::Terminal);
+        let title = match (step, terminal) {
+            (FailedStep::Sleep, false) => ghostex_i18n::tr("Couldn't put the chat to sleep"),
+            (FailedStep::Sleep, true) => ghostex_i18n::tr("Couldn't put the terminal to sleep"),
+            (FailedStep::Wake, false) => ghostex_i18n::tr("Couldn't wake the chat"),
+            (FailedStep::Wake, true) => ghostex_i18n::tr("Couldn't wake the terminal"),
+            (FailedStep::Close, false) => ghostex_i18n::tr("Couldn't close the chat"),
+            (FailedStep::Close, true) => ghostex_i18n::tr("Couldn't close the terminal"),
+            (FailedStep::Reload, false) => ghostex_i18n::tr("Couldn't reload the chat"),
+            (FailedStep::Reload, true) => ghostex_i18n::tr("Couldn't reload the terminal"),
+        };
+        let description = match step {
+            FailedStep::Close => ghostex_i18n::tr(
+                "It's back in the sidebar. Try again, or restart Ghostex if it keeps happening.",
+            ),
+            FailedStep::Reload => ghostex_i18n::tr(
+                "It may be asleep now. Click it in the sidebar to wake it, then try again.",
+            ),
+            FailedStep::Sleep | FailedStep::Wake => {
+                ghostex_i18n::tr("Try again. If it keeps happening, restart Ghostex.")
+            }
+        };
+        self.dispatch_gpui_app_modal_toast("error", title, description, cx);
     }
 
     /// The same sleep or wake, as a task the caller can WAIT for, which resolves to the answer.
@@ -383,6 +450,9 @@ impl GhostexGpuiApp {
                 (CloseAnswer::Failed, true) => CloseAnswer::NeverAnswered,
                 (answer, _) => answer,
             };
+            if let Err(error) = &result {
+                log_failed_call(path, error);
+            }
             let _ = this.update(cx, |this, cx| {
                 if answer == CloseAnswer::Accepted && restorable {
                     this.gx_store_record_closed_session(request.session.clone());
@@ -406,6 +476,10 @@ impl GhostexGpuiApp {
             _ => self.gx_store.sidebar_lifecycle.closes_restored += 1,
         }
         self.gx_store_run_close_follow_ups(apply_close_answer(request, answer), cx);
+        if answer != CloseAnswer::Accepted {
+            // The row came back; without a word that looks like a click that did nothing.
+            self.gx_store_show_lifecycle_failure(FailedStep::Close, Some(&request.session), cx);
+        }
         self.gx_store.diagnostics.sidebar_close_ran(
             answer.as_str(),
             round_trip_ms,
@@ -457,7 +531,7 @@ impl GhostexGpuiApp {
             }
         }
         if let Some(session) = focus_target {
-            self.gx_store_focus_local_workspace_session(&session, cx);
+            self.gx_store_focus_replacement_session(&session, cx);
         }
     }
 
@@ -470,6 +544,9 @@ impl GhostexGpuiApp {
         round_trip_ms: u64,
         cx: &mut gpui::Context<Self>,
     ) -> LifecycleAnswer {
+        if let Err(error) = &result {
+            log_failed_call(request.rpc_path, error);
+        }
         let answer = LifecycleAnswer::read(result.as_ref().map_err(String::as_str));
         match answer {
             LifecycleAnswer::Accepted => self.gx_store.sidebar_lifecycle.accepted += 1,
@@ -515,7 +592,11 @@ impl GhostexGpuiApp {
             self.gx_store_update_sidebar_list(cx);
         }
         if let Some((session, options)) = focus_target {
-            self.gx_store_select_local_workspace_session(&session, None, options, cx);
+            if session == request.session {
+                self.gx_store_select_local_workspace_session(&session, None, options, cx);
+            } else {
+                self.gx_store_focus_replacement_session(&session, cx);
+            }
         }
         self.gx_store.diagnostics.sidebar_lifecycle_ran(
             request,
@@ -526,15 +607,29 @@ impl GhostexGpuiApp {
         answer
     }
 
-    /// `focusLocalWorkspaceSession` with no options, which is what most of these paths send: the
-    /// ordinary selection, never a remount and never a wake intent, because whatever wake was
-    /// needed has already happened.
-    fn gx_store_focus_local_workspace_session(
+    /// Whether the session picked to follow a closed or sleeping one, or a closed project, is
+    /// selected.
+    ///
+    /// CDXC:Islands 2026-12-23 WHY:
+    /// Not in Ghostex Flow. The strip goes to its own next island when one closes and stays where it is when one sleeps; selecting the sidebar's neighbour opened a chat nobody asked for.
+    pub(super) fn gx_store_close_goes_on_elsewhere(&self) -> bool {
+        #[cfg(not(ghostex_web))]
+        return !self.islands_on();
+        #[cfg(ghostex_web)]
+        true
+    }
+
+    /// Hands the focus of a session that closed or went to sleep to the one picked to follow it:
+    /// the ordinary selection, never a remount and never a wake intent.
+    pub(super) fn gx_store_focus_replacement_session(
         &mut self,
         session: &SessionKey,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.gx_store_select_local_workspace_session(session, None, FocusOptions::default(), cx);
+        if self.gx_store_close_goes_on_elsewhere() {
+            let options = FocusOptions::default();
+            self.gx_store_select_local_workspace_session(session, None, options, cx);
+        }
     }
 
     /// The same selection with a placement target, which is what a fork sends: the new pane is
@@ -550,6 +645,10 @@ impl GhostexGpuiApp {
         placement_target: Option<&SessionKey>,
         cx: &mut gpui::Context<Self>,
     ) {
+        #[cfg(not(ghostex_web))]
+        if let Some(source) = placement_target {
+            self.gx_store_flow_chat_forked(source, session);
+        }
         self.swap_agents_workspace_to_project_id(Some(session.project_id.clone()), cx);
         // The store's focus takes the fork (held until its row arrives), so no publish before the
         // attach returns pulls the workspace back to the source's project (focus_publish.rs).

@@ -103,7 +103,7 @@ pub fn seed(state: &mut ChatState, initial: Option<&Value>) {
             }
         }
         if let Some(non_cli) = initial_non_cli_mode.as_ref().and_then(Value::as_bool) {
-            state.session.non_cli_mode = non_cli;
+            state.session.non_cli_mode = Some(non_cli);
         }
     }
     if !heard || state.session.selected_options.is_none() {

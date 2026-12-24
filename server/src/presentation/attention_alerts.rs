@@ -122,6 +122,10 @@ pub(crate) fn attention_state_alerts_for(
 
 /// Stamps `attention.alerts` on one presentation session, once its coordinator fields are in.
 pub(crate) fn insert_attention_alerts(session: &mut Value, is_background: bool) {
+    if session.get("isFlowChat").and_then(Value::as_bool) == Some(true) {
+        keep_flow_chat_quiet(session);
+        return;
+    }
     let text = |key: &str| session.get(key).and_then(Value::as_str).map(str::to_string);
     let role = if is_background {
         AlertRole::Background
@@ -166,6 +170,24 @@ pub(crate) fn insert_attention_alerts(session: &mut Value, is_background: bool) 
         &session_id,
     );
     attention["alerts"] = Value::Bool(alerts);
+}
+
+/// The chat with Flow keeps its dot in Ghostex Flow and alerts nowhere (`flow_agent::is_flow_chat`).
+fn keep_flow_chat_quiet(session: &mut Value) {
+    for (state, handled_by) in [
+        ("stuckSince", "stuckHandledBy"),
+        ("blockedSince", "blockedAlertedBy"),
+    ] {
+        if session.get(state).is_some() {
+            session[handled_by] = Value::String("flow".to_string());
+        }
+    }
+    if let Some(attention) = session
+        .get_mut("attention")
+        .filter(|value| value.is_object())
+    {
+        attention["alerts"] = Value::Bool(false);
+    }
 }
 
 /// Who handles a coordinator's thread's red dot: its coordinator, while Workers is not Sound
@@ -277,6 +299,11 @@ pub(crate) fn blocked_state(session: &Value) -> Option<(String, String)> {
     // A session blocked on a non-account-switched quota limit (Antigravity CLI, Q4461): keeps its
     // red dot until the user clicks Wait for reset or Dismiss, or a real reply clears it.
     if let Some(blocked) = crate::accounts::quota_wait::blocked_state(session) {
+        return Some(blocked);
+    }
+    // A chat that moved to another account and did not carry on; ahead of the Stop check, because a
+    // switch that failed turns automatic recovery off too.
+    if let Some(blocked) = crate::accounts::carry_on::blocked_state(session) {
         return Some(blocked);
     }
     let runtime = session.get("runtimeSettings")?;

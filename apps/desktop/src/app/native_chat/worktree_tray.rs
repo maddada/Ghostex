@@ -206,6 +206,20 @@ impl NativeChatView {
         cx.notify();
     }
 
+    /// Tells the chat core when the draft's Coordinator switch moved, so the Reasoning list dims
+    /// the levels a coordinator can't run on at once (gx-chat-core menus/draft_coordinator.rs).
+    /// Checked on every frame because the switch also turns on with the chat (New coordinator) and
+    /// a new session's core has heard nothing yet. Send turns the switch off here while the chat
+    /// becomes a coordinator, which the core is not told, so nothing lights up in between.
+    pub(super) fn sync_draft_coordinator(&mut self, cx: &mut Context<Self>) {
+        let on = self.draft_coordinator_mode;
+        if self.draft_coordinator_sent == Some(on) || (!on && !self.draft_toggle_pills_shown()) {
+            return;
+        }
+        self.draft_coordinator_sent = Some(on);
+        self.invoke(json!({ "type": "setDraftCoordinator", "on": on }), cx);
+    }
+
     /// The setup bar's parts in two groups:
     /// - Row 0: place and where (`project`, `computer`, `where`, `branch/detail`)
     /// - Row 1: empty since the agent chip left the bar (below)
@@ -216,9 +230,9 @@ impl NativeChatView {
     /// the chat box's own model pill (`option_pills.rs`).
     fn tray_parts(&self, tray: &Value, cx: &Context<Self>) -> [Vec<Part>; 2] {
         let mut place = Vec::new();
-        let no_project = self.draft_is_no_project(cx);
-        if no_project {
-            // In "No project" mode, hide Project, Where and Branch/Worktree; keep only the machine picker.
+        if self.config.in_flow || self.draft_is_no_project(cx) {
+            // Without a project, or with the folder out of sight, hide Project, Where and
+            // Branch/Worktree; keep only the machine picker.
             if let Some((label, local, pickable)) = self.draft_machine_part(cx) {
                 place.push(Part {
                     id: "chat-draft-machine",
@@ -432,7 +446,10 @@ impl NativeChatView {
             .cloned()
         {
             self.open_tray_part(&part.action, part.bounds.get(), window, cx);
-        } else if action_id == "newChatPickProject" && self.draft_is_no_project(cx) {
+        } else if action_id == "newChatPickProject"
+            && !self.config.in_flow
+            && self.draft_is_no_project(cx)
+        {
             self.toggle_draft_place_picker(false, window, cx);
         }
     }

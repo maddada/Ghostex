@@ -226,6 +226,30 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         // Removing a failed message also closes the notice that stood for it, which its card
         // replaced, so the notice cannot come back once the message is gone (and gxserver drops
         // the sidebar's dot and the notification with it).
+        ActionKind::Unsend => crate::composer::unsend::unsend(
+            state,
+            context,
+            action.param("messageId").and_then(Value::as_str),
+        ),
+        ActionKind::SendWaitingNow if action.param("appLeft") == Some(&Value::Bool(true)) => {
+            crate::composer::unsend::send_uncopied(state, context)
+        }
+        ActionKind::SendWaitingNow => crate::composer::unsend::send_now(
+            state,
+            context,
+            action.param("messageId").and_then(Value::as_str),
+        ),
+        // A row of the queue strip that has not left yet: Edit is its Unsend.
+        ActionKind::RemoveQueue
+            if crate::composer::unsend::is_waiting_row(string_param(action, "promptId")) =>
+        {
+            let row = string_param(action, "promptId").to_string();
+            if action.param("edit") == Some(&Value::Bool(true)) {
+                crate::composer::unsend::unsend(state, context, Some(&row))
+            } else {
+                crate::composer::unsend::remove(state, &row)
+            }
+        }
         ActionKind::RemoveQueue => {
             let prompt_id = string_param(action, "promptId").to_string();
             let mut effects = remove_queue(state, action);
@@ -242,6 +266,15 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         | ActionKind::FirstMessageToggle
         | ActionKind::FirstMessageConfirmModel => {
             crate::composer::first_message::act(state, action)
+        }
+        ActionKind::SendQueue
+            if crate::composer::unsend::is_waiting_row(string_param(action, "promptId")) =>
+        {
+            crate::composer::unsend::send_now(
+                state,
+                context,
+                Some(string_param(action, "promptId")),
+            )
         }
         ActionKind::SendQueue => queue_rpc(
             state,
@@ -651,6 +684,26 @@ fn submit(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> 
         return Vec::new();
     }
     state.composer.submissions_received += 1;
+    if crate::composer::page_box::is_page_box(state) {
+        let version = draft_version(action);
+        return crate::composer::page_box::submit(state, context, action, version, named);
+    }
+    // A message from a chat box that offers Unsend waits first (unsend.rs).
+    if let Some(effects) =
+        crate::composer::unsend::intercept(state, context, action, named.as_deref())
+    {
+        return effects;
+    }
+    submit_now(state, action, context, named)
+}
+
+/// [`submit`] once the message goes: at Enter, or when its Unsend has run out.
+pub(super) fn submit_now(
+    state: &mut ChatState,
+    action: &UserAction,
+    context: &ChatContext,
+    named: Option<String>,
+) -> Vec<Effect> {
     let image_paths: Vec<String> = action
         .param("imagePaths")
         .and_then(Value::as_array)

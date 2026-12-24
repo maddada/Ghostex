@@ -60,13 +60,14 @@ impl GhostexGpuiApp {
         // Every local row drags: a drop on an Agents pane splits it (session_pane_placement.rs),
         // and the reorder drop line still shows only when the sort mode allows a reorder.
         // CDXC:Sidebar 2026-11-13 WHY:
-        // User, of a project whose sessions run on another computer: "I can't drag to move a session between different sections for this project (can't reorder pinned sessions too)". Another machine's session (its project's own group, or a row of a merged project, `machineName`) takes the sidebar drops its own machine can perform: moving between Pinned, Sessions and Parked (pin and park calls go to that machine) and a place among the Pinned rows (`sidebarOrder`, gx-core sidebar_drag/session_drop.rs). Every other drop of it is refused by the store's plan (a remote row is never moved into another group or project, sidebar_drag/session_move.rs and session_handoff.rs), so it draws no line there.
-        let unified = place == SessionRowPlace::UnifiedThread;
+        // User, of a project whose sessions run on another computer: "I can't drag to move a session between different sections for this project (can't reorder pinned sessions too)". Another machine's session (its project's own group, or a row of a merged project, `machineName`) takes the sidebar drops its own machine can perform: moving between Pinned, Sessions and Parked (pin and park calls go to that machine) and a place among the Pinned rows (`sidebarOrder`, gx-core sidebar_drag/session_drop.rs). Where it stands in the list (with another project, or on a line of its own) is this app's to keep, so it goes there too (session_place.rs). Every other drop of it is refused by the store's plan (a remote row is never moved into another session group, sidebar_drag/session_move.rs and session_handoff.rs), so it draws no line there.
+        let unified = place != SessionRowPlace::ProjectList;
+        let out_of_reach = group.is_out_of_reach(session);
         let reorders =
-            place == SessionRowPlace::ProjectList && !session.is_browser() && !group.is_stale;
+            place != SessionRowPlace::UnifiedThread && !session.is_browser() && !out_of_reach;
         // CDXC:RemoteMachines 2026-11-09 DECISION:
         // User: "i can't drag sessions from the sidebar onto the main work area to split it if they are remote machine projects pls fix". A session of another machine's project (its own group, as the Separate-by-machine tabs draw it, or a merged project's row) drags onto the Agents panes like a local one, pinned or not, coordinator or plain session; the sidebar still takes no drop of a row that `reorders` refuses, so it moves nowhere in this computer's list.
-        let can_drag = !session.is_browser() && !group.is_stale;
+        let can_drag = !session.is_browser() && !out_of_reach;
         let dragged = SidebarDrag {
             kind: "session",
             preview: super::drag::SidebarDragPreview::Row(super::row_drag::RowDragPreview {
@@ -81,6 +82,7 @@ impl GhostexGpuiApp {
             title: session.title().to_owned(),
             scale: appearance.scale,
             refused: Default::default(),
+            hint: Default::default(),
             panes_only: !reorders,
         };
         let selected = session
@@ -153,7 +155,7 @@ impl GhostexGpuiApp {
             || machine_fold_lead
                 .as_ref()
                 .is_some_and(|(_, _, _, contains_active)| *contains_active);
-        let stale = group.is_stale && !session.is_browser();
+        let stale = out_of_reach && !session.is_browser();
         // A coordinator's thread drawn here from another computer (`computerName`, threads.rs).
         let borrowed_thread = session.details.get("computerName").is_some();
         let sleeping = session.lifecycle_state.as_deref() == Some("sleeping");
@@ -612,6 +614,7 @@ impl GhostexGpuiApp {
                     // The page Claude's sidebar button opened over the sessions closes first, so the
                     // session shows (CDXC:Extensions 2026-10-25 in app/claude_web/header_buttons.rs).
                     if mode == "focus" { app.close_sidebar_extension_view(window, cx); }
+                    if mode == "focus" && modifiers.alt && app.open_session_popup_beside_lanes(&session_id, cx) { return; }
                     app.dispatch_native_sidebar_ui(json!({"type": "selectSession", "sessionId": session_id, "mode": mode}), cx);
                     if mode == "focus" {
                         let is_pending = ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
@@ -630,7 +633,8 @@ impl GhostexGpuiApp {
                 .on_mouse_down(MouseButton::Right, cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     if !selected { app.dispatch_native_sidebar_ui(json!({"type": "selectSession", "mode": "clear", "sessionId": context_id}), cx); }
-                    Self::show_native_sidebar_context_menu(context_session.details.get("menu").unwrap_or(&Value::Null), app.native_sidebar.session_card_bounds.get(&context_id).copied(), event.position, scale, window, cx);
+                    let menu = context_session.details.get("menu").unwrap_or(&Value::Null);
+                    Self::show_native_sidebar_context_menu(menu, app.native_sidebar.session_card_bounds.get(&context_id).copied(), event.position, scale, window, cx);
                 }))
                 .map(|row| self.sidebar_focus_stop(row, super::focus_order::session_stop_key(&session.session_id), super::focus_order::SidebarStopPlace::List, appearance, cx)))
             .into_any_element()

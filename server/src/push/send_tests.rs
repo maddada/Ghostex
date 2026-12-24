@@ -184,6 +184,7 @@ fn alert_event(
         worker: false,
         open_session_id: None,
         url: None,
+        screen_target: None,
     }
 }
 
@@ -860,4 +861,65 @@ async fn push_send_queue_pressure_and_shutdown_are_bounded() {
     // The queued alerts were dropped, not sent.
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(h.sends().len(), 1);
+}
+
+#[test]
+fn alert_message_includes_additive_screen_target_and_redacts_app_name_in_broadcast() {
+    use crate::notification_feed::screen_target::PushScreenTarget;
+    use crate::push::message::alert_message;
+
+    let mut event = alert_event(AlertKind::Approval, "s-win", "nf-win", T0);
+    event.screen_target = Some(PushScreenTarget {
+        reason: "waitingWindow".to_string(),
+        window_id: Some(4242),
+        display_id: Some(1),
+        app_name: Some("Installer".to_string()),
+        mode: Some("windowOnly".to_string()),
+        has_typed_approval: true,
+    });
+
+    let normal: Value = serde_json::from_str(
+        &alert_message(
+            TOKEN_P,
+            "computer-P",
+            &event,
+            false,
+            false,
+            false,
+            Some("default"),
+            None,
+            AlertKind::Approval,
+            3600,
+        )
+        .expect("normal message"),
+    )
+    .expect("json");
+    assert_eq!(normal["data"]["screenTarget"]["reason"], "waitingWindow");
+    assert_eq!(normal["data"]["screenTarget"]["windowId"], 4242);
+    assert_eq!(normal["data"]["screenTarget"]["displayId"], 1);
+    assert_eq!(normal["data"]["screenTarget"]["appName"], "Installer");
+    assert_eq!(normal["data"]["screenTarget"]["mode"], "windowOnly");
+    assert_eq!(normal["data"]["screenTarget"]["hasTypedApproval"], true);
+
+    let broadcast: Value = serde_json::from_str(
+        &alert_message(
+            TOKEN_P,
+            "computer-P",
+            &event,
+            false,
+            false,
+            true,
+            Some("default"),
+            None,
+            AlertKind::Approval,
+            3600,
+        )
+        .expect("broadcast message"),
+    )
+    .expect("json");
+    assert_eq!(broadcast["data"]["screenTarget"]["windowId"], 4242);
+    assert!(
+        broadcast["data"]["screenTarget"].get("appName").is_none(),
+        "broadcast mode must not leak app name"
+    );
 }

@@ -257,6 +257,7 @@ pub const CATALOG: &[CatalogStore] = &[
         Records,
     ),
     store("drafts", "ghostex.sessionChat.draft.", true, Records),
+    store("unsend", "ghostex.sessionChat.unsend.", true, Records),
     store("recovery", "ghostex.sessionChat.recovery.", true, Records),
     store(
         "recoveryDismissed",

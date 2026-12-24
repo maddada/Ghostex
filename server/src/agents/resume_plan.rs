@@ -605,6 +605,7 @@ fn resume_input_for(
     let runtime_command = runtime_command.map(|command| {
         let command = crate::connectors::with_project_cli_env_for_resume(
             project,
+            session,
             agent_id.as_deref(),
             command,
         );
@@ -815,7 +816,9 @@ fn resume_input_for(
                 crate::acp::spec::AcpLaunchProfile {
                     account_wrapper,
                     hub_id: crate::accounts::hub::launch::session_hub_id(&runtime_settings),
-                    connector_envs: crate::connectors::project_cli_env_for_acp_resume(project),
+                    connector_envs: crate::connectors::project_cli_env_for_acp_resume(
+                        project, session,
+                    ),
                     append_system_prompt_file,
                     developer_instructions,
                     full_gbot_connectors: full_gbot,
@@ -2324,8 +2327,8 @@ pub(crate) fn get_uuid_from_text(value: &str) -> Option<String> {
     let text = value.as_bytes();
     for start in 0..text.len().saturating_sub(35) {
         let end = start + 36;
-        let candidate = &value[start..end];
-        if is_uuid(candidate) {
+        // `None` where a character of the text (a title in an error line) spans either end.
+        if let Some(candidate) = value.get(start..end).filter(|text| is_uuid(text)) {
             return Some(candidate.to_ascii_lowercase());
         }
     }
