@@ -34,6 +34,8 @@ mod go_back;
 mod release_notes;
 pub(super) mod switch;
 
+pub(super) use card::spinner;
+
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::fields::FieldStates;

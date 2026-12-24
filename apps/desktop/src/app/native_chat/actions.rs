@@ -215,7 +215,7 @@ impl NativeChatView {
 
     /// The chat box ⋯: the one session menu (gx-core sidebar_menu/layout.rs) as the chat box fills
     /// it. The shared rows the chat core has no action for (Coordinator, Mark Thread Done, Copy,
-    /// Tag As, Close After Done, Handoff / Export, Link to, Make Coordinator, Postpone By, Close)
+    /// Tag As, Close After Done, Export, Link to, Make Coordinator, Postpone By, Close)
     /// are the sidebar menu's own rows for this session, read from the store, so both menus run
     /// the same commands; the store is read after this click, never while the app is mid-update.
     pub(crate) fn show_actions(

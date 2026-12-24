@@ -690,6 +690,7 @@ impl GhostexGpuiApp {
             this.refresh_extensions_in_background(cx);
             this.start_titlebar_account_polling(cx);
             this.start_computer_load_polling(cx);
+            this.start_mac_permissions_watch(lead, cx);
             // Actions still on their way to gxserver, and their sidebar rows (app/pending_actions.rs).
             crate::app::pending_actions::attach(cx.weak_entity(), cx);
             this.refresh_gpui_command_close_after_done_timers(cx);

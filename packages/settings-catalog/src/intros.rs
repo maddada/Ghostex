@@ -20,6 +20,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("sizeZoom", "How big the sidebar, chat, Files and terminal text are drawn, and the sidebar's and Commands pane's sizes."),
     ("windowLayout", "The window's frame, its buttons, the outline of the active pane, and how panels open and dock."),
     ("broadcastMode", "Hide what is private on screen while you stream, record or take screenshots."),
+    ("macPermissions", "What macOS lets Ghostex do on this Mac."),
     ("notifications", "Sounds and alerts when an agent finishes or needs you."),
     ("tools", "Where files, links and dev servers open: in Ghostex, your browser or your editor."),
     ("grokWeb", "The Grok Bot view: the page it opens on and the Grok Bot logins its bar switches between."),

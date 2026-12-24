@@ -1839,7 +1839,7 @@ where they are while you open, change and close views.
   Park in the sidebar; the chat box's folded controls, View and Stop Reading in
   a chat), then Coordinator, Mark Thread Done, Copy and Tag As. **More** holds
   Sleep, Fork, Bring Back to Parent, Full Reload, Switch Account, Delayed Send and Note, then Close
-  After Done, Handoff / Export, Link to, Branches, Make Coordinator and
+  After Done, Export, Link to, Branches, Make Coordinator and
   Postpone By, then the place's rarer rows (Move to Group, Sleep Below and
   Close Below in the sidebar; Stash Prompt, Skills, Context window and Options
   in the chat box). Close is last. A row shows only where it applies, such as
@@ -2188,7 +2188,7 @@ instead of waiting in vain (exit 1 still means it was not cleared). It is refuse
 with nothing typed, while the session works, waits on you (a permission prompt, a
 question, a Needs you to-do), has queued messages or unsent text in its input box.
 You and any agent on this computer can clear any session (an agent not its own),
-and each clear is in the activity log (Settings > Permissions) with who did it. A
+and each clear is in the activity log (Settings > Agent Permissions) with who did it. A
 message one agent sends another is still never run as a command.
 `ghostex compact-command <session>` compacts a Claude Code or Codex session's
 conversation the same way (it types the agent's own `/compact`), then waits for the
@@ -2437,64 +2437,51 @@ names it and says to change its background model in Settings on that computer
   selected agent has remained idle for 10 seconds and restarts that wait if it
   resumes work. Close After Done (also off until you turn it on in Settings >
   Extensions) closes a session once its agent finishes.
-- Handoff / Export (a session's right-click menu, or picking
-  another agent's model in the model picker) writes the conversation to a
-  Markdown file and offers two choices. **Handoff to an agent** starts a new
-  session. Its chat box starts with a line saying which session and project it
-  continues from, then a link to that file, with the cursor two lines below the
-  link; nothing is sent, so you write the first message, and the old session keeps
-  running. Pick the agent under Continue with. Destination says where the session
-  goes: this project on the same computer until you choose **Change…**, which opens
-  Computer and Project. The session's own computer comes first, starting on this
-  project, with every other connected computer after it. On another computer the
-  project with the same Git repository is picked for you, and every other project
-  there is listed too. If that computer doesn't have the repository yet, Clone it
-  there opens Add Project on that computer with the repository already filled in,
-  so you only pick the folder; once it is cloned, Handoff / Export comes back with
-  the new project picked. When two checkouts of the repository are on different
-  branches, the dialog says so: only the conversation moves, the branch over there
-  is not switched. Files the conversation points at outside the project (pasted
-  images and attachments, and files the old agent saved in its own folders or in
-  temporary folders) are copied next to the transcript, and on another computer
-  carried there with it, so the new session can open them; the file lists them
-  under Files from this conversation. Files in the project, folders, and anything
-  that looks like a key or password are never copied. It works in every direction, from this computer to a remote one,
-  back, and between two remote ones. The button says where it goes: Handoff to the
-  agent's name for this project, or Handoff to the project's name, with the computer
-  when it's another one. **Use this project** goes back. **Handoff to MD** only
-  saves the file and copies its path. Include, closed at first and with everything
-  off, chooses what else the file holds: Commands & output, File changes and
-  Reasoning. Handoff / Export remembers the card, Include, the agent you picked and
-  the destination for next time. A remembered destination opens showing where it
-  goes; one that's gone, or is the project you're handing off from, goes back to
-  this project. Picking another agent's model in the model picker always starts
-  from this project on that model's agent, and only in a session that has a
-  conversation: one with none yet just switches to that agent. Handing off a coordinator starts the
-  new session as a coordinator with the same Goal and Standing instructions, on
-  whichever agent you pick.
+- One chat, whichever agent, project or computer it is on. The chat keeps its row,
+  title, pin, tag, links and unsent text, and queued messages go to the agent that
+  takes over. A line in the chat shows each change, like "Switched from Claude to
+  Codex" or "Moved from laptop to studio", and everything above it stays readable.
+  - **Another agent**: pick one of its models in the model list. When the agent is
+    idle that is one click; while it is working Ghostex asks first (**Stop and
+    switch**). The new agent gets the conversation with your next message: the last
+    20 turns, and a file with the rest that it can open. Switching back continues
+    the first agent's own conversation, with only what it missed. If the new agent
+    can't start or isn't signed in, the chat stays with the one it had and a card
+    says why.
+  - **Another project or computer**: click the pill above the chat box that names
+    the project and branch, then the project or the computer at the top of its card,
+    and pick where the chat goes. Its pictures and files outside the project go
+    along to another computer. The code doesn't: changes you haven't pushed stay
+    where they are, and Ghostex asks first when the branch over there is a different
+    one. The chat leaves the first computer's list; with the same project shown once
+    for all your computers, its row stays in place. Links to it open it where it is
+    now. Both computers need this version of Ghostex.
+  - Coordinators and their threads, GBots and chats in a box stay with their agent
+    and place; their model list shows only their own agent's models. A message from
+    before a change can't be edited or rewound, but you can fork from it.
+  - From the command line: `ghostex switch-chat-agent <chat> --agent-id <agent>` and
+    `ghostex move-session-to-project <chat> --to <project>`.
+- Export (a session's right-click menu > More) saves the conversation to a Markdown
+  file and shows its path to copy. Include, closed at first and with everything off,
+  chooses what else the file holds: Commands & output, File changes and Reasoning.
+  Files the conversation points at outside the project (pasted images and
+  attachments) are copied next to it; anything that looks like a key or password
+  never is.
   Include also holds History. At first the file keeps the last 20 turns, a turn
   being your message and everything up to your next one, and the slider picks 1,
   2, 3, 5, 10, 20, 50 or 100 of them. The top of the file then lists what you
   asked in the older turns, one line each. Turn on **Whole conversation** to keep
   all of it. Under the slider the dialog says what that comes to, like "10 of 120
   turns · about 9k tokens (the whole is 87k)", and the Include heading sums it up,
-  like "Last 10 turns · Messages only". History is remembered with the rest, and
-  dragging a session onto another project uses it too. On a computer running a
-  Ghostex from before History, it is hidden and the whole conversation goes.
-- Drag a session onto another project in the Project sidebar to hand it over
-  there: a session can't change project, so this starts a new session in that
-  project with the conversation attached, the same way Handoff / Export does. The
-  project's header lights up while you drag (or the session group's, and the new
-  session joins that group), and letting go opens a message, **Handoff to**
-  followed by the project's name. Pick the agent under Continue with. **Close
-  source session**, on by default, closes the old session once the new one has
-  started; turn it off to keep it. If the agent is still working, the message says
-  so and handing off stops its turn first; if it can't be stopped, nothing is
-  handed over and a message says why. A draft, a terminal, a browser tab, a
-  coordinator and its threads can't be handed over, so they light nothing. Only
-  the row you drag hands over, also when several are selected. In the Unified
-  sidebar, or for a project on another computer or in another Space, use Handoff /
-  Export from the session's menu.
+  like "Last 10 turns · Messages only". Export remembers all of this for next time.
+  On a computer running a Ghostex from before History, it is hidden and the file has
+  the whole conversation.
+- Drag a session onto another project in the Project sidebar to move the chat there.
+  The project's header lights up while you drag (or the session group's, and the chat
+  joins that group). If the agent is still working, Ghostex asks before it stops it. A
+  draft, a terminal, a browser tab, a coordinator and its threads can't be dragged
+  there, so they light nothing. Only the row you drag moves, also when several are
+  selected.
 
 Related settings: `autoSleep*`, `keepViewsLoaded`, `clickToWakeSleepingSessions`,
 `dimSleepingSessions`, `dimInactiveProjects`, `wakeSleepingSessionsOnSelect`,
@@ -3134,7 +3121,7 @@ chat as a one-line Plan card: click it to read the whole plan, or use its Copy
 and Save to Markdown buttons to keep it. While Claude waits for your answer, the
 Ready to code? card below it shows only the choices. In Terminal-based sessions, Claude can
 only use Full permissions when it was started with it allowed (Skip permissions in
-Settings > Permissions does that for new chats). For a chat started
+Settings > Agent Permissions does that for new chats). For a chat started
 without it, the Mode menu greys Full permissions out and shows a Restart in Full
 permissions when idle switch under it: turn it on and Ghostex restarts Claude in
 Full permissions as soon as it has finished what it is doing (at once if it is
@@ -3610,7 +3597,9 @@ cards you have not sent, and the page keeps its one row in the Inbox ("1 of 22 s
 can paste a picture (a screenshot or a copied image) into any note or text
 box, in a Ghostex form or page: it shows as an Image #1 pill (as a
 thumbnail you can remove in a page's "Anything else?" box) and goes to the
-agent with your answers, so it can open it. Send (or Ctrl+Enter, Cmd+Enter
+agent with your answers, so it can open it. On a Live page the box you are
+typing in also has a paperclip, next to its microphone: it opens your computer's or
+phone's own picker, and each picture you choose goes in where the cursor is. Send (or Ctrl+Enter, Cmd+Enter
 on macOS, from anywhere in the form or page) delivers your answers to the agent
 as a message; the chat shows them as a card, and the form then reads Answered.
 Answers from Ghostex forms and Live pages send like normal chat messages; a busy
@@ -4015,7 +4004,7 @@ folder the way it does when you answer in its own prompt, which Terminal view
 still shows as it is. Older Claude Code builds' "Do you trust the files in this
 folder?" screen has no safe automatic answer, so that card asks you to answer in
 the terminal.
-**Trust project and worktree folders** in Settings > Permissions > Everyday
+**Trust project and worktree folders** in Settings > Agent Permissions > Everyday
 auto-approvals (`trustProjectFoldersAutomatically`) is on with the Ask for risky
 things and Skip permissions levels and off with Ask for everything. Turned on, Ghostex marks
 each project and worktree folder trusted the way the agent would if you answered
@@ -4517,15 +4506,12 @@ keeps itself, the button is dimmed. The OpenCode tab is there in every
 thread and lists the models of the providers you set up in OpenCode; an OpenCode
 thread lists the ones its own folder can use. Click a row's star to keep that
 model on the Favorites tab; hover the info icon that appears on a row to read
-what that model is for. In a session that has started, another agent's tab
-shows a small handoff badge: picking one of its models hands the conversation
-off to that agent instead of changing this session's model. In a session with
-no conversation yet (a new thread you have not sent anything in, a coordinator
-before you click Start, or a session whose agent has not had a message) there is
-no badge and no handoff: the session itself switches to that agent and model,
-keeping its place, its title, what you typed in the chat box and a coordinator's
-waiting first message, and an OpenCode model becomes the session's model as soon
-as OpenCode is up. To change a
+what that model is for. Another agent's tab
+works the same: picking one of its models switches this chat to that agent, in the
+same place and with its conversation (One chat, under Sessions). In a session with
+no conversation yet, what you typed in the chat box and a coordinator's waiting first
+message stay, and an OpenCode model becomes the session's model as soon as OpenCode
+is up. To change a
 session's Claude or Codex account, use More actions > More > Switch Account.
 
 The Model & Effort Picker shortcut (Option+P by default on macOS) opens the same
@@ -4619,17 +4605,11 @@ OMP chat it applies to this session only; in an Empryo chat it saves the model a
 Empryo's default and sets the level for that tab).
 Tap the info icon on the highlighted model to read what it is for. The bottom
 buttons work as on the computer; long-press one (Claude only) to apply the change
-to this session alone. In a session that has started, the other agents' tabs carry the
-same handoff badge, and the button there reads Hand off to and the agent's name.
+to this session alone. Another agent's tab switches the chat to that agent, as on the
+computer.
 When a model change holds messages, the phone shows a card above the chat box
 with how many are waiting, why, and what releases them. **Pick model** opens the
 same model sheet; **Details** shows the diagnostic behind the plain explanation.
-
-Picking a model from another agent's tab does not change the running session,
-which cannot switch agents. It opens Handoff / Export on Handoff to an agent with
-that agent already selected; confirm it and the new session starts on the model
-and reasoning level you picked (Claude and Codex; for other agents choose the
-model in the new session). You can still choose a different agent in the dialog.
 
 In terminal view, an agent terminal's bottom bar shows the same model pill after
 the session id; click it or press Option+P to open the same picker there, and
@@ -5574,7 +5554,7 @@ Code's Auto, Accept edits or Bypass permissions, or Codex's Approve for me or Fu
 permissions, become the Native chat's Auto, Auto-edits or Full permissions. A chat in
 Manual or Plan starts in its usual Native mode.
 A Native chat with no mode picked in its Mode menu follows the permission level
-(Settings > Permissions, or its project's own level): Ask for everything is Ask, Ask
+(Settings > Agent Permissions, or its project's own level): Ask for everything is Ask, Ask
 for risky things is Auto, Skip permissions is Full permissions. The agent's
 Permission mode in Settings > Agents and a bypass flag in the agent's command
 (Claude's `--dangerously-skip-permissions`, Codex's
@@ -5606,7 +5586,7 @@ refused (a whole home, system or project folder stays refused). Autopilot answer
 for a removal that Claude's safety check or Ghostex called dangerous (its note starts
 with "This removal was flagged as dangerous.") is never approved by its rules; it waits
 for you, or goes to Autopilot's supervisor first.
-Skip permissions (Settings > Permissions) also makes Native chats in Full permissions
+Skip permissions (Settings > Agent Permissions) also makes Native chats in Full permissions
 never stop for a card (**Never stop for approvals** on your phone's page for that
 computer is the same switch). Every command and edit then runs right away, as in
 Terminal-based chats: your Claude ask rules, Claude's own safety checks and Codex's
@@ -5646,7 +5626,7 @@ command, set its Works like to Plain command.
 
 Prompt history search (**Find**, `ghostex f`) indexes both your prompts and each
 agent turn's closing answer in a rebuildable local SQLite FTS5 store, with a
-scope toggle for **All**, **Prompts**, or **Answers**. Session Handoff / Export
+scope toggle for **All**, **Prompts**, or **Answers**. Export
 also offers a **Final answers only** toggle (and `preset: "prompts_and_answers"`
 plus `/api/handoffToExistingSession` delta handovers tracked in
 `session_handovers`) for compact transfers between Terminal-based and Native
@@ -5742,7 +5722,7 @@ Agents with that computer picked. From a terminal, `ghostex agent-hooks status`,
 `ghostex agent-hooks install <agent>` (or `--all`) and `ghostex agent-hooks
 uninstall <agent>` (or `--all`) do what the Session resume hooks card does; add
 `--computer <name>` to run them on a connected computer.
-The permission level (Settings > Permissions) is a
+The permission level (Settings > Agent Permissions) is a
 per-machine default with per-agent (an agent's Permission mode, including Auto for
 Claude Code, Codex and Antigravity) and per-project overrides. Actions (Settings > Actions)
 are saved terminal commands or browser URLs shown on project headers and in
@@ -7068,13 +7048,9 @@ it by the old ref still reach it, and `ghostex` commands find it by either ref.
 
 **Move to project**: a chat in No project can move into one of your projects
 on the same computer: right-click it in the sidebar (on the phone, long press)
-and pick **Move to project**, then the project. It moves at once, with no
-confirm, and opens in that project's folder under a new session ref. Claude Code and
-Codex take the conversation with them. Other agents get a handover: Ghostex
-writes the conversation (your messages and the agent's final replies, without
-tool calls) to a Markdown file, starts a new chat of the same agent in the
-project with that file's link in its message box, and closes the old chat (it
-stays in No project's History). Files the chat made stay where they are in
+and pick **Move to project**, then the project. It moves at once and opens in that
+project's folder under a new session ref, as the same chat: a line says it moved, and
+everything above it stays. Files the chat made stay where they are in
 your home folder; nothing is copied.
 
 From the command line: `ghostex create-agent <agent> --no-project` starts a
@@ -7086,11 +7062,11 @@ moves a chat out of No project. `ghostex settings set noProjectChatsFolder
 ~/Scratch` sets the folder new No project chats start in (`""` puts back the
 home folder).
 
-## Permissions (how agents ask before acting)
+## Agent Permissions (how agents ask before acting)
 
 Every agent on a computer asks before acting at one **permission level**, picked
 in the setup flow's Permissions step and changed anytime in **Settings >
-Permissions** (under Agents). With another computer connected, the "Editing settings for" picker at the
+Agent Permissions** (under Agents). With another computer connected, the "Editing settings for" picker at the
 top shows that computer's level, Delete commands and Everyday auto-approvals:
 you can lower its level from here, and raise it only on that computer or its
 paired phone, after Touch ID, Windows Hello or Face ID there. Its project
@@ -7160,7 +7136,7 @@ GitHub commands. Changing one of these switches so it no longer matches the leve
 shows **Custom** beside the heading. A computer updated from before levels gets
 the level its Agent approvals switch meant (Full permissions is Skip
 permissions, Keep default is Ask for everything) and keeps every other switch as
-it was. On the phone, **Settings › Permissions** shows the same three levels for
+it was. On the phone, **Settings › Agent Permissions** shows the same three levels for
 the computer picked at the top. For a separate server running without the app
 in WSL, pair the phone directly with that server and pick it here. Give it
 a distinct name on the phone if it shares the Windows computer's name.
@@ -7183,7 +7159,7 @@ terminal outside Ghostex. Only you turn it on or put a project or a session in
 it; an agent that tries is refused, and can only turn it off or take one out. The
 page is an On/Off switch for when you go to sleep or step away, Which sessions,
 When it asks a question, the limit resets, the supervisor and What it did; what
-agents may do without asking is on Settings > Permissions. With another computer connected, the "Editing settings
+agents may do without asking is on Settings > Agent Permissions. With another computer connected, the "Editing settings
 for" picker at the top shows and changes that computer's Autopilot. While it is on, Ghostex
 looks at every session it covers as soon as an agent finishes a turn, and sweeps
 all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
@@ -7211,7 +7187,7 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   alike. Live pages have their own setting with the same choices, **When it shows
   a Live page** (**Wait for me** by default).
 - **Answers approval cards** only where it was set to on an older Ghostex or
-  on the phone's Autopilot page (the computer's Settings > Permissions now sets
+  on the phone's Autopilot page (the computer's Settings > Agent Permissions now sets
   what agents may do without asking), as **When it asks permission** says: **Wait for me** (only your click
   answers them), **Safe steps** (approves reads, builds, tests, edits and local
   commits inside the project, and a chained or piped command only when every
@@ -7273,7 +7249,7 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   in the activity log and the bell. Only you turn it on (here, on the phone or in
   your own terminal outside Ghostex); an agent that tries is refused.
 
-**Hard limits it may cross** (on the computer in Settings > Permissions >
+**Hard limits it may cross** (on the computer in Settings > Agent Permissions >
 Protected folders and extra guardrails; on the phone with **All but limits**), each a switch
 off until you turn it on: push a branch, finish a release you asked for, push
 main, merge pull requests, delete outside the project, change files outside the
@@ -8068,7 +8044,7 @@ without showing it, then sends the test note.
 
 The bot passes your answers on with `ghostex agents send --as-user <ref>`:
 the message arrives in the agent's chat as yours, labelled "Sent via Grok Bot"
-(from your own terminal, "Sent from the terminal"), and Settings > Permissions'
+(from your own terminal, "Sent from the terminal"), and Settings > Agent Permissions'
 log records it once the message went through. `--as-user` is refused inside a
 Ghostex session (on a Mac, also from a command an agent started there and then
 detached), and Ghostex never labels a message sent with an agent's own session
@@ -8472,6 +8448,14 @@ something it asks first (on Linux and Windows the question shows in the panel
 with Allow and Don't allow). On Windows it types one character at a time and
 pauses if you use the keyboard or mouse or another window comes to the front. Stop ends what it is doing; the X turns it off.
 
+If this computer has the Cua driver (the tool your agents use to control apps
+and browsers) and it is out of date, Freefall says so once in its panel, in
+Settings > Extensions > Freefall and on your phone. Update gets the new version
+from its official source and checks the download; it interrupts agents that are
+using the driver at that moment. Not now puts the notice away for at least two
+weeks, until a newer version is out. Without a Cua driver, or with a current
+one, nothing shows.
+
 Settings > Extensions > Freefall picks how it starts (Live or Ask), the live voice model, the
 model that works out the steps (or your own with Custom), the quick checks
 model, how it acts, Allow Drive, and an app to keep it to (not on Linux yet). Its API keys are
@@ -8501,7 +8485,7 @@ Answer "can my computers share projects, move a conversation to another
 computer, or let agents talk to each other?" from here. The short answer is
 yes to all three: a coordinator's threads can run on another computer and
 report back, any agent can message sessions on another computer, a
-conversation can be handed over to another computer, and every computer's
+chat can move to another computer, and every computer's
 projects share one sidebar. Add each computer in Settings > Devices on the
 computer whose sidebar should show it (From another computer below); for
 agents, a connection from either side is enough.
@@ -8553,19 +8537,13 @@ agents, a connection from either side is enough.
   (Settings > Devices, the machine's Edit dialog, Advanced; on by default).
   Agents there can start, message, read, sleep, wake and close sessions,
   nothing else.
-- **Hand a conversation over to another computer (yes)**: right-click the
-  session > Handoff / Export > Handoff to an agent, then Destination >
-  Change… and pick the computer and project (the project with
-  the same repository there is picked for you; Clone it there adds it when
-  it's missing). Pick the agent under Continue with. Ghostex starts a new
-  session there with the conversation attached as a file (the last 20 turns
-  at first; turn on Whole conversation under Include for all of it), and
-  carries over the pictures and files the conversation used outside the
-  project. Write the first message there yourself. Only the conversation
-  moves: the old session keeps running until you close it, and the code
-  changes don't travel, so commit and push them (or pull them on the other
-  computer) first. It works from this computer to a remote one, back, and
-  between two remote ones. Ghostex doesn't move a session by itself when a
+- **Move a chat to another computer (yes)**: click the pill above the chat box
+  that names the project and branch, then the computer at the top of its card, and
+  pick the other one. The same chat goes on there, with its history, title, unsent
+  text, pictures and files. The code changes don't travel, so commit and push them
+  (or pull them on the other computer) first. It works from this computer to a
+  remote one, back, and between two remote ones, when both run this version of
+  Ghostex and the other one has the project. Ghostex doesn't move a session by itself when a
   computer runs low on memory or disk; the Memory guard only acts on that
   computer's own sessions. Low memory and disk warnings are off by default:
   turn them on per computer under Settings > Extensions > Staff picks (or Beta) > Low
@@ -8698,7 +8676,7 @@ agents, a connection from either side is enough.
   Devices at the top of the device list; phones already paired can approve too.
   After three tries in 15 minutes, or three refusals, the computer takes no new
   ones for 15 minutes ("Too many pairing attempts"): wait, then try again.
-  Approve is one click unless Settings > Permissions' Approve with is set to
+  Approve is one click unless Settings > Agent Permissions' Approve with is set to
   Touch ID or password. When it works, the phone opens your sessions
   with "Connected to" the computer on top. When it doesn't, the phone stays on
   a screen that says why (nobody approved in time, the code was used up, the
@@ -8896,7 +8874,7 @@ agents, a connection from either side is enough.
   wants to connect. PIN: K7M4" (three words when B runs an older Ghostex).
   While A has neither the Ghostex app nor a paired phone, it asks "Does this
   PIN match the other computer? Approve it? [y/N]"; if it is the same on both,
-  type y (n turns it down); with Settings > Permissions >
+  type y (n turns it down); with Settings > Agent Permissions >
   Approve with set to Touch ID or password, y first asks Touch ID,
   Windows Hello or the system password on A (on a Linux server with no screen
   or polkit agent it can't, says so, and leaves the request waiting). Once A has an owner (the
@@ -9604,6 +9582,16 @@ notification (on a Mac; That window by default, or Whole screen), Lock this
 computer when sharing ends (off by default) and the devices you always allow,
 each with Remove. Those rows hide while Remote screen is off.
 
+If scrolling goes the wrong way on a computer you view, turn on Reverse mouse
+scrolling or Reverse trackpad scrolling in Settings > Devices > Remote screen on
+the computer you view from (`remoteScreenReverseMouseScroll`,
+`remoteScreenReverseTrackpadScroll`; both off by default, and there also while
+Allow remote screen is off). They change only what is sent to the other
+computer, never scrolling in Ghostex. A Magic Mouse counts as a trackpad. From
+a Mac or Windows, the computer you view needs this version of Ghostex too. The
+phone has the same two switches, for a mouse or trackpad connected to it, in an
+open screen's settings.
+
 You don't have to be at a computer to turn its Remote screen on. While another
 of your computers is connected and has Remote screen off, its card in
 Settings > Devices and its dialog there show Turn on (Turn on Remote
@@ -9703,7 +9691,8 @@ control. The guide skips permissions already on and opens the next list
 automatically. If a switch looks on after an update but the guide still asks,
 select the old GhostexScreen entry, click minus and drag in the new icon.
 Leave the viewer open while you do this. It resumes automatically. Reopen the
-guide in Ghostex under Settings > Devices > Remote screen > Set up permissions.
+guide in Ghostex on that Mac: Settings > macOS Permissions, Allow beside Remote
+screen.
 On macOS 15 and later, macOS asks at the Mac about once a month whether
 GhostexScreen may keep recording the screen; nobody far away can answer it, so
 if a screen opened from another room shows no picture, someone at the Mac has
@@ -9955,7 +9944,7 @@ terminal in any terminal; the ids are the box's own, from `ghostex cloud show`),
 
 Ghostex Collab shares one chat with someone through a link that opens it in their browser: no app, no account. Collab is an extension: the Ghostex you download doesn't contain it until you install it. Install it in Settings > Extensions (Built-in, Sharing, Collab, Install); installing downloads the Collab component. Until then, Share in the ⋯ menu of a chat's header (pin it there to keep it in the header; on the phone, the Share pill) opens a popover that says Collab isn't installed, with Install right there: it shows the download's progress and then Ready to share. Don't show Share in that popover hides Share until you install Collab (Settings > Extensions, Collab, Show Share in chats brings it back). Settings > Shared Chats appears once it is installed. Uninstall, in Settings > Extensions or Settings > Shared Chats, never asks: it ends every share and removes Collab from the computer. When an app update brings a newer Collab, Settings > Updates and the Updates menu offer it. Then choose Share in the ⋯ menu of a chat's header (on the phone, the Share pill above the chat box) and press Create link: the popover's band turns to Live and shows the link (`https://share.ghostex.dev/s/…/#…`) and an eight-digit code to give with it, each with Copy. Before Create link, the Link lasts chip picks how long this link lives (and becomes the default for new links). The person who opens the link types their name and the code, and then follows the chat live (the agent's replies, tool rows and cards as you see them) and can write in it and paste pictures; everyone in the chat sees who is watching and who is typing. You get a notification when someone joins, and the popover lists who is watching, with Remove.
 
-Your own Create link, Show (to see a link and code again later) and turning on Send for a chat just happen. When an agent asks for one of these, an Approve card shows first, on your computer and your phone, and nothing happens until you click Approve (with Settings > Permissions' switch on, Touch ID, Windows Hello or your password first). Each guest message in Ask me waits for your Send. Turning Collab off, Stop sharing, Remove and Decline never ask.
+Your own Create link, Show (to see a link and code again later) and turning on Send for a chat just happen. When an agent asks for one of these, an Approve card shows first, on your computer and your phone, and nothing happens until you click Approve (with Settings > Agent Permissions' switch on, Touch ID, Windows Hello or your password first). Each guest message in Ask me waits for your Send. Turning Collab off, Stop sharing, Remove and Decline never ask.
 
 What their message does is up to you, per chat, under Guest messages in the Share popover: Ask me (the default) holds it as a "Message from <name>" row in the list above your chat box, with their whole message as plain text (Show N more lines for a long one), Decline, Edit (puts it in your chat box to change and send yourself) and Send (click the row for its pictures and any form answers); while they type, "<name> is typing…" shows inside your chat box; Send, turned on for one chat, passes their messages straight to the agent; View only turns their chat box off. A guest's message always reaches the agent labelled with their name. A guest can answer the agent's questions (its forms, quick picks and Live pages); their answers go to the chat the same way their messages do, so under Ask me they wait for you too. A guest can never answer permission prompts, stop the agent, change its model, or see any other chat, file, terminal or setting: Ghostex only lets their link reach that one chat, and only the pictures, pages and HTML files that chat shows or that they sent themselves; any other file stays on your computer.
 
@@ -9975,25 +9964,33 @@ To share a local server port, open **Dev servers** on desktop (or **Pages & port
 
 Ghostex Apps lets you ask an agent for an app, a dashboard, a tracker or a presentation you will keep: the agent builds it as one HTML file, with an icon it draws, and the chat shows it as a card that opens it like a Live page. Unlike a Live page, an app keeps its address and its saved data when the agent updates it (the agent publishes the same file again and you get its newest version), and it is never deleted on its own. It is a Beta built-in extension, off by default: turn it on in Settings > Extensions (Built-in, Ghostex Apps). Only you can turn it on, and while it is off agents are not told about it, `ghostex app` only says it is off, and apps don't open; your apps and their data are kept. An app starts like a web page: it can show things and keep its own data on your computer, and nothing else. Anything more, such as sending a message to the chat that made it, it has to name in its file, and it can only use it once you allow it. Agents read how to build one with `ghostex app guide`, publish with `ghostex app show <app.html>`, and list them with `ghostex app list`. Settings key: `ghostexAppsEnabled`.
 
-## Activity log (Settings > Permissions)
+## Activity log (Settings > Agent Permissions)
 
-Ghostex keeps an activity log of every sensitive action on your computer: pairing a phone (and failed pairing attempts), showing a pairing code, Easy Connect changes (on or off, its allow-list, ports and relay), sharing a chat in Collab or changing how a share works, letting a connected computer's agents in, Autopilot answering an approval or being allowed to do more, adding a GBot, turning a GBot's Bot API on or off or giving it a new key, and a playbook, skill or agent command arriving by settings sync. Each entry says what happened, who asked (this computer's app or an agent, naming the session it says it runs in, a paired phone, another computer, Autopilot), when, and how it ended. An approval request also gets a line for how it ended: approved (and whether in the Ghostex app, on a paired phone or with the CLI), expired, replaced by a newer request, or withdrawn because the session that asked was closed; these lines stay in the log and don't ring the bell. Each one also shows in the notification bell and as a notification on your paired phones, so you see it when it happens; clicking it opens Settings > Permissions.
+Ghostex keeps an activity log of every sensitive action on your computer: pairing a phone (and failed pairing attempts), showing a pairing code, Easy Connect changes (on or off, its allow-list, ports and relay), sharing a chat in Collab or changing how a share works, letting a connected computer's agents in, Autopilot answering an approval or being allowed to do more, adding a GBot, turning a GBot's Bot API on or off or giving it a new key, and a playbook, skill or agent command arriving by settings sync. Each entry says what happened, who asked (this computer's app or an agent, naming the session it says it runs in, a paired phone, another computer, Autopilot), when, and how it ended. An approval request also gets a line for how it ended: approved (and whether in the Ghostex app, on a paired phone or with the CLI), expired, replaced by a newer request, or withdrawn because the session that asked was closed; these lines stay in the log and don't ring the bell. Each one also shows in the notification bell and as a notification on your paired phones, so you see it when it happens; clicking it opens Settings > Agent Permissions.
 
-Below what agents may do, Settings > Permissions has the approval parts (they were a Security page before; `ghostex settings open --tab security` still opens them). Approvals for this computer: Approve with, One click or Touch ID or password (see Approvals below). What still asks: the short list of what asks for an Approve on this computer, with the line that everything else works without asking and your own clicks never ask. Ghostex in permission prompts (macOS and Windows, see below). Activity log: an "Activity log" row that says how many entries there are and whether the log is intact; Open log shows the log, newest first, in a window over the page, and a Check this was you row in the bell opens it there. Every entry is chained to the one before it, so if something edits or removes an entry after Ghostex wrote it, the page says "The activity log was changed" and where, under the row. `ghostex security log` shows the same list in a terminal (`--last <n>`, `--json`) and exits with code 2 when the log was changed.
+Below what agents may do, Settings > Agent Permissions has the approval parts (they were a Security page before; `ghostex settings open --tab security` still opens them). Approvals for this computer: Approve with, One click or Touch ID or password (see Approvals below). What still asks: the short list of what asks for an Approve on this computer, with the line that everything else works without asking and your own clicks never ask. Ghostex in permission prompts (macOS and Windows, see below). Activity log: an "Activity log" row that says how many entries there are and whether the log is intact; Open log shows the log, newest first, in a window over the page, and a Check this was you row in the bell opens it there. Every entry is chained to the one before it, so if something edits or removes an entry after Ghostex wrote it, the page says "The activity log was changed" and where, under the row. `ghostex security log` shows the same list in a terminal (`--last <n>`, `--json`) and exits with code 2 when the log was changed.
 
 Settings that are account or pairing state, or hold a key or token (the Devices and Accounts pages), aren't written through `ghostex settings`: change them in Settings. Easy Connect serves only SSH and Ghostex itself, never other ports. Private file links never open keys (such as `~/.ssh`), Ghostex's own data, or a project's hidden files like `.env`.
 
 After updating to 11.1, Ghostex shows a one-time notice: Ghostex went through a big security audit and every phone and computer now gets its own key, so each one pairs once. The notice lists your devices, one row each, with a status (Needs pairing, Waiting for you, Paired, Nothing to do); click one to pair it. A phone on Easy Connect: its page shows the Easy Connect code (scan it, or Copy Easy Connect code and paste it on the phone), then the phone's 4-character PIN to approve (three words on a phone app that doesn't show a PIN yet). A phone that signs in over Tailscale, your network or SSH: open Ghostex on it, then approve its PIN or words. A computer on Easy Connect: on that computer open Settings > Devices > Easy Connect > Show QR > Copy Easy Connect code, paste it on the computer's page here, and approve it there when its PIN matches. Computers you reach over SSH need nothing. Remind me later brings the notice back tomorrow (twice at most); Settings > Devices keeps a Pair again line, counting only devices that still need pairing again, until every one is done. An old pairing that needs nothing (never used, an older pairing of the same phone, or a phone that now signs in over Tailscale or SSH) shows Not needed and isn't counted; Forget on its row (then Forget again to confirm) takes it off the notice without unpairing anything. Phones you already removed don't show at all.
 
+## macOS Permissions (screen recording, microphone, folders and the rest)
+
+On a Mac, **Settings > macOS Permissions** (the first page under System; `ghostex settings open --tab macPermissions`) is the one place for everything macOS has to allow before Ghostex can do it. The rows are named by what they are for: **Screenshots** (Capture, and agents that look at the screen), **Remote screen**, **Computer Use**, **SpaceO** and **Freefall** under Screen and apps, **Microphone** (Dictation and Voice Agent) and **Notifications** under Voice and alerts, and **All your folders** (Full Disk Access, optional) and **Start with this Mac** under Files and startup. Only what you use is listed: Remote screen shows while Remote screen is on, Computer Use and SpaceO once they are installed, Freefall while its extension is on. Each row says Allowed, Not allowed, Needs restart or Out of date, and the page keeps itself up to date while it is open.
+
+**Allow** beside a row opens the right list in System Settings with a small Ghostex window beside it: drag the icon from that window into the list, or switch the app on if it is already there. When it works the window shows a green tick. **Allow all** does everything that is missing, one after the other, and Ghostex restarts once at the end if macOS needs that (your agents keep working). If macOS asks to quit Ghostex in between, choose Later. macOS lists Remote screen as GhostexScreen, Computer Use as Cua Driver and SpaceO as spaceo, apart from Ghostex, so one can be on while Ghostex itself is missing: that is why screenshots can fail while Remote screen works. Click a row to see its lists and the name macOS uses, and **Show in System Settings** opens them. Out of date means macOS still lists an older copy of the app: Allow shows how to remove that entry and add the new one.
+
+Using something macOS blocks (Capture, Dictation, Voice Agent, Freefall) offers **Allow** right there. If a permission that was on goes away, Ghostex says so once in a small notice with Turn back on. With more than one Mac connected, the picker at the top shows another Mac's list; its permissions can only be allowed at that Mac. On the phone, a Mac's settings show the same list, to read. "macOS asks for these when they come up" at the bottom lists the ones macOS asks for by itself the first time (Camera, Bluetooth, Local Network, Automation, App Management). An agent can't switch these on for you: only you can, in System Settings.
+
 ## Ghostex in permission prompts (Ghostex Server, Ghostex Sessions)
 
 macOS and Windows ask about two of Ghostex's helpers by name. **Ghostex Server** is Ghostex's background service: it opens your project folders and serves your phone and other computers, so macOS may ask whether it can read Documents, Desktop or Downloads or reach your local network, and Windows Firewall may ask to let it accept connections. **Ghostex Sessions** keeps your terminals and agents running, even while the app is closed. On a Mac, anything run in a session (an agent, a script, a browser) asks through it, so macOS names Ghostex Sessions when that program wants a folder, the local network, another app (App Management) or anything else; allow it when you expect that program to need it. Both are signed by Ghostex's developer and show the Ghostex icon on a Mac. On Windows they are gxserver.exe and wmx.exe, described as Ghostex Server and Ghostex Sessions; ghostex.exe, the command line, is the same program as gxserver.exe.
 
-Rows named zmx or gxserver in System Settings > Privacy & Security are left over from Ghostex before 10.46, when the helpers became these two apps; they can be removed. Keep Awake (closed lid) and Remote Login (pairing over SSH) ask for an administrator password in a dialog that names Ghostex, with a line saying what it is for. Settings > Permissions has the same explanation under Ghostex in permission prompts.
+Rows named zmx or gxserver in System Settings > Privacy & Security are left over from Ghostex before 10.46, when the helpers became these two apps; they can be removed. Keep Awake (closed lid) and Remote Login (pairing over SSH) ask for an administrator password in a dialog that names Ghostex, with a line saying what it is for. Settings > Agent Permissions has the same explanation under Ghostex in permission prompts.
 
 ## Approvals (only at the door)
 
-Ghostex asks only when something could let someone new in, and then with one Approve / Deny card: a new phone or computer asking to pair (compare the 4-character PIN it shows, or three words on a phone app that doesn't show a PIN yet), each message a Collab guest sends in Ask me mode, and, when an agent asks, turning on Easy Connect (once), letting a device into it, making a Collab share or showing its link again, and turning on Send for a share. Your own clicks in Ghostex never ask. Everything else just works, for you and your agents: connecting your computers, every setting, GBots, Autopilot, Cloud Boxes, teams, extensions, secret providers and starting an agent with Full permissions. Agents can't approve a card or answer a secret request. The card opens in the middle of the Ghostex window on your computer, saying who asked and on which computer. It works from the keyboard: it opens with Deny selected and Tab and Shift+Tab move between Deny and Approve; Enter or Space presses Deny when it is selected but never approves, and only Cmd+Enter (Ctrl+Enter on Windows and Linux) or a click on Approve approves. Escape denies a card with a PIN or words to compare (a phone or computer asking to pair or link); on any other card Escape, Close or the corner X put it aside behind an "Approvals waiting" pill in the work area header. A card from a computer you added under Settings > Devices can be approved right where you are. On the phone, open the computer in Devices, then Approvals. When a phone or computer asks to pair with a computer, or another computer asks to link its agents with it (`ghostex computers add`), the phones paired with that computer also get a notification in fixed words that name only that computer ("A device asks to pair with M7-Desktop" or "A computer asks to link with M7-Desktop", then "Waiting for your approval"), never the asking device's own name, PIN or words; a phone pairing over SSH sends none; tapping it opens that computer's Approvals on the phone, where you compare the PIN or words and approve, and the notification itself never approves. A computer that asks to link back waits on its own Approvals, so approve that one on a phone or Ghostex app that owns it. Approve is one click; to require Touch ID or your Mac password (Windows Hello or your Windows password, your password on Linux, Face ID or your fingerprint on the phone) first, set Settings > Permissions > Approve with to Touch ID or password (Windows Hello or password on Windows, Password on Linux; on the phone: "Require Face ID to approve" on the computer's page under Machines); it applies to every device that approves for that computer. A request waits 10 minutes, also across a restart of Ghostex or the computer's gxserver, and an approval is good for that one change only. When the same phone or agent asks again for the same thing, the newer request replaces the waiting one and its card shows instead (check its PIN or words, then approve); a card whose request ran out of time says so ("This request expired. Ask again from the phone.").
+Ghostex asks only when something could let someone new in, and then with one Approve / Deny card: a new phone or computer asking to pair (compare the 4-character PIN it shows, or three words on a phone app that doesn't show a PIN yet), each message a Collab guest sends in Ask me mode, and, when an agent asks, turning on Easy Connect (once), letting a device into it, making a Collab share or showing its link again, and turning on Send for a share. Your own clicks in Ghostex never ask. Everything else just works, for you and your agents: connecting your computers, every setting, GBots, Autopilot, Cloud Boxes, teams, extensions, secret providers and starting an agent with Full permissions. Agents can't approve a card or answer a secret request. The card opens in the middle of the Ghostex window on your computer, saying who asked and on which computer. It works from the keyboard: it opens with Deny selected and Tab and Shift+Tab move between Deny and Approve; Enter or Space presses Deny when it is selected but never approves, and only Cmd+Enter (Ctrl+Enter on Windows and Linux) or a click on Approve approves. Escape denies a card with a PIN or words to compare (a phone or computer asking to pair or link); on any other card Escape, Close or the corner X put it aside behind an "Approvals waiting" pill in the work area header. A card from a computer you added under Settings > Devices can be approved right where you are. On the phone, open the computer in Devices, then Approvals. When a phone or computer asks to pair with a computer, or another computer asks to link its agents with it (`ghostex computers add`), the phones paired with that computer also get a notification in fixed words that name only that computer ("A device asks to pair with M7-Desktop" or "A computer asks to link with M7-Desktop", then "Waiting for your approval"), never the asking device's own name, PIN or words; a phone pairing over SSH sends none; tapping it opens that computer's Approvals on the phone, where you compare the PIN or words and approve, and the notification itself never approves. A computer that asks to link back waits on its own Approvals, so approve that one on a phone or Ghostex app that owns it. Approve is one click; to require Touch ID or your Mac password (Windows Hello or your Windows password, your password on Linux, Face ID or your fingerprint on the phone) first, set Settings > Agent Permissions > Approve with to Touch ID or password (Windows Hello or password on Windows, Password on Linux; on the phone: "Require Face ID to approve" on the computer's page under Machines); it applies to every device that approves for that computer. A request waits 10 minutes, also across a restart of Ghostex or the computer's gxserver, and an approval is good for that one change only. When the same phone or agent asks again for the same thing, the newer request replaces the waiting one and its card shows instead (check its PIN or words, then approve); a card whose request ran out of time says so ("This request expired. Ask again from the phone.").
 
 Older Ghostex apps and phones keep working with a computer on this version: their Touch ID or Face ID approvals count as a plain Approve. A computer still on an older Ghostex keeps asking for Touch ID or Face ID to approve, as before.
 
@@ -10068,11 +10065,11 @@ Ghostex tells you when an agent needs you: a completion sound when a session
 finishes, an attention state on the session card, system notifications
 (macOS banners, Windows toasts, and Linux desktop notifications; clicking one on
 macOS or Windows opens the session), the tray icon with the number of agents
-working (see Tray icon below), and terminal bell detection. On iPhone, paired computers can also send
-push notifications through the Expo Push Service while Ghostex is in the
-background or closed (see the phone notification settings below); on Android,
-push notifications are not available yet, and an ongoing notification lists your
-sessions while the app is open.
+working (see Tray icon below), and terminal bell detection. On iPhone and
+Android, paired computers can also send push notifications through the Expo Push
+Service while Ghostex is in the background or closed (see the phone notification
+settings below); on Android an ongoing notification also lists your sessions
+while the app runs.
 Claude progress updates do not trigger completion notifications while Claude
 reports background work still running. Completion notifications arrive when
 Claude finishes after that work completes; requests for your input or permission
@@ -10202,7 +10199,7 @@ back, and a line names that computer. iPhone and Android show the same list. On
 Android the ongoing notification lists your sessions that need you first, then
 done and failed, then working ones, and tapping a row there opens the session.
 
-The iPhone's **Settings > Notifications** has a master Notifications switch
+The phone's **Settings > Notifications** has a master Notifications switch
 and, under **What notifies you**, a choice of **Sound**, **Silent** (shown
 without a sound) or **Off** for each kind:
 
@@ -10241,15 +10238,18 @@ An agent starting or working never notifies, and the session you are looking at
 makes no alert or attention sound in the running app; it still shows in the bell
 while it needs you. The notices of one session stack together, and several close
 together play one sound (a notice within 30 seconds of the last one comes
-without it). For quiet hours, use an iOS Focus (iOS Settings > Focus). **Send a
+without it). For quiet hours, use an iOS Focus (iOS Settings > Focus) or, on
+Android, Do Not Disturb. **Send a
 test notification** shows a notice 5 seconds later, so you can leave Ghostex or
 lock the phone to see and hear it. Settings from before 11.4.0 keep a kind you
-had switched off as Off and take the defaults for the rest. The first answered
-iOS permission prompt turns notifications on if allowed and leaves them off if
-denied; after a denial, **Open iOS Settings** leads to the system controls.
+had switched off as Off and take the defaults for the rest. Once a computer is
+paired, the phone asks one time whether to turn notifications on; allowing the
+system's prompt turns them on, and **Not now** or a denial leaves them off. After
+a denial, **Open iOS Settings** (**Open Android Settings**) leads to the system
+controls.
 **Attention notification sound** and **Alert me for** stay under Sound.
 An alert names the session, or with **Show session names** off (Settings > Live
-Activity) the agent and project, such as **Codex · My project**, with
+Activity on iPhone, Settings > Notifications on Android) the agent and project, such as **Codex · My project**, with
 **Finished**, **Waiting for approval**, **Waiting for you**, **Has a question**, **Ended with an error** or
 **Reported to its coordinator** under it, never prompt or reply text. Stopping
 an agent yourself does not send an error alert. Alerts and the attention sound
@@ -10258,9 +10258,9 @@ push, notifications arrive only while iOS lets Ghostex run, not once it pauses
 the app; opening the app shows in the bell what needs you, what finished and
 what failed, without a burst of old alerts.
 
-A computer that supports push and has accepted this iPhone can also notify
-while Ghostex is closed or paused, through the Expo Push Service. iOS decides
-when to deliver a push, so it can be late or missing. With Ghostex 11.4.0 on the
+A computer that supports push and has accepted this phone can also notify
+while Ghostex is closed or paused, through the Expo Push Service. The phone's
+system decides when to deliver a push, so it can be late or missing. With Ghostex 11.4.0 on the
 computer the same choices apply to pushes: a kind that is Off is not sent, a
 Silent one comes without a sound, and Workers notices come only if you chose
 them, but a computer without the three choices pushes approvals, questions and
@@ -10269,7 +10269,14 @@ Finished, Waiting for you and Ended with an error as before. An unreachable
 computer keeps your previous choices until it accepts them on a later
 connection, for example when you open Ghostex again. Tap an
 alert to open its session; a question goes to its question card when Chat is
-available. Notifications on Android are not available yet.
+available. Removing the computer from the phone stops its alerts.
+
+Alerts on Android need Google Play services, and work without them only while
+Ghostex runs. Each session has one alert, which the next one replaces. Android's
+own settings for Ghostex list them as **Agent finished**, **Agent needs you** and
+**Silent alerts**; a computer whose Ghostex is older sends all of its alerts as
+**Alerts from an older Ghostex**, with Android's standard sound, also for a kind
+set to Silent.
 
 The iPhone's **Settings > Live Activity > Show Live Activity** controls one
 card on the Lock Screen and the counts in the Dynamic Island. It starts with
@@ -10539,8 +10546,7 @@ the work area header shows it ("Cloning 14%", the full line on hover), and a
 click opens the list of running jobs with each one's progress and Cancel. The
 project shows in the sidebar when the clone finishes, with a short "Repository
 cloned" message; a clone that fails stays in that list with the reason, Retry
-and a close button. (A clone started from Handoff / Export still runs in the
-dialog, which waits for it.)
+and a close button.
 
 Project headers show the branch and diff stats; the header’s Commit (Git) menu offers
 Commit, Push, Create PR (or View PR), Sync with Main (in a worktree), Multicommit &
@@ -11449,14 +11455,15 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   update and allow the tools that let agents use the apps on your computer
   (`ghostex settings open --tab computerUse`). Its Computer use on your
   screen section holds everything for Fast Computer Use, Trycua's open-source driver (the `trycua/cua` link next to its
-  name opens the project on GitHub): its install row, then its permissions.
+  name opens the project on GitHub), with its install row.
   Installing it also installs Trycua's cua-driver skill (`cua-driver skills
   install`), which agents read for pages in Chrome, Edge or an Electron app
   and for desktop apps (type `/cua-driver`); if that skill is missing, the row
   shows an Install skill button. Ghostex installs it without adding it to
   Claude Code's, Codex's or Cursor's own settings as a tool server, so a new
   chat never starts it by itself. On a Mac, Install opens Cua Driver's own
-  setup window next, where you allow Accessibility and Screen Recording. No keyword starts it on its own: in a chat,
+  setup window next, where you allow Accessibility and Screen Recording; Settings > macOS
+  Permissions (below) shows whether it is allowed and allows it later. No keyword starts it on its own: in a chat,
   add the Computer use Boost to the message (or type * and pick it), then say
   what to do; the info icon beside the row's name opens a popup that says
   this too. It reads the screen, often with a
@@ -11479,13 +11486,9 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Screen Recording permissions. Hover them to see the installed and latest
   versions.
   On an Apple Silicon Mac with macOS 14 or later, the Computer use on a hidden
-  screen section holds SpaceO and its permissions.
-  If Fast Computer Use isn't listed in macOS permissions, click + and add
-  /Applications/CuaDriver.app. During a Grant it restarts by itself once macOS
-  has both permissions, and its Needs restart row has a Restart Cua Driver
-  button, which ends what agents are doing with it right then. If it is
-  already on but the row stays Not granted, the entry is out of date: select
-  it, remove it with the minus button, and click Grant again.
+  screen section holds SpaceO. Under both, one macOS permissions line says
+  whether macOS lets them see the screen, click and type, and its Open button
+  goes to Settings > macOS Permissions.
 - Settings > Browser Use (right after Integrations) is about how agents use
   websites (`ghostex settings open --tab browserUse`). Its Your own Chrome
   section shows whether OpenCode Browse (below) is set up on this computer:
@@ -11832,7 +11835,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   also close the sheet and continue without granting every permission.
   Under the cards, How agents ask lets you choose
   Ask for everything, Ask for risky things (recommended) or Skip permissions,
-  the same choice as Settings > Permissions. Bring your chats to Ghostex:
+  the same choice as Settings > Agent Permissions. Bring your chats to Ghostex:
   switch on the apps whose chats you want (Claude Code, the Claude desktop app,
   T3 Code, and the ChatGPT and Codex apps), pick Last 7 days, Last 30 days or
   All time, and Import brings them in from every account signed in on this
@@ -11951,13 +11954,17 @@ is the window you know, and **Flow (beta)** is the new one. Switching between th
 changes nothing in either, and each window remembers what was open in it.
 
 Lanes in the sidebar: Flow lists the lanes of the Space you picked, the same Spaces as in
-Classic, each with its chats under it, pinned ones first. They come in the order Classic has their
+Classic, each with its chats under it. They come in the order Classic has their
 projects until you drag one. A lane's row is its coordinator, with the crown, and a
 click on it goes to the lane and opens the coordinator. A lane without one opens an empty
 chat, and your first message there starts its coordinator. Point at the crown and click the
 arrow to fold a lane; folded, it shows the most urgent state of its chats and the mark of an
-unsent message. When two lanes have the same name, rest the pointer on one to see its folder. A lane with many chats keeps
-the resting ones behind a row at its end, and a chat you park or snooze goes there at once; the row
+unsent message. When two lanes have the same name, rest the pointer on one to see its folder.
+An open lane has its pinned chats under **Pinned** and the others under **Chats**. The threads its
+coordinator started are under **Threads** on top, folded until you click it, with how many work or
+wait for you; the older ones are behind a row at its end, as in Classic. A lane with nothing pinned
+and no threads lists its chats without headings. A lane with many chats keeps
+the resting ones behind a row at the end of Chats, and a chat you park or snooze goes there at once; the row
 says how many older, parked and snoozed chats it holds.
 **Ungrouped** is always last and holds the chats in no lane: **Recent** has the ones that
 run or wait for you and the new ones you have not written in yet, **More chats** all the others,

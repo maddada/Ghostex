@@ -390,6 +390,36 @@ pub fn model_menu_traits(
     traits.into_iter().map(as_button).collect()
 }
 
+/// The pill while a switch runs: the model and level picked for the agent that takes over.
+pub fn taking_over_pill_labels(
+    entries: &ModelMenuEntries,
+    next: &crate::menus::picker::projection::TakingOver,
+    catalog: &AgentModelCatalog,
+) -> Value {
+    let model = next.model.as_deref();
+    let mut pill = model_menu_pill_labels(
+        entries,
+        next.provider.map(|provider| provider.as_str()),
+        model,
+        model.or(Some(&next.name)),
+        &[],
+        catalog,
+    );
+    let effort = next
+        .effort
+        .as_deref()
+        .filter(|effort| !effort.is_empty())
+        .map(|effort| catalog.effort_label(effort));
+    if let (Some(effort), true) = (effort, pill["suffix"].is_null()) {
+        pill["tooltip"] = json!(format!(
+            "{} \u{b7} {effort}",
+            pill["label"].as_str().unwrap_or_default()
+        ));
+        pill["suffix"] = json!(effort);
+    }
+    pill
+}
+
 /// `modelMenuPillLabels`: the model's name, then the footer values that are set, as "High · 200K".
 ///
 /// CDXC:SessionChat 2026-09-27 DECISION:
