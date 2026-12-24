@@ -23,6 +23,7 @@ use super::flow_agent::FlowFindsHost;
 use super::flow_new_chats::FlowNewChatsHost;
 use super::flow_sidebar::FlowSidebarHost;
 use super::host::now_ms;
+use super::lane_list::LaneListHost;
 use super::rpc::gx_rpc;
 use super::unified_sidebar::unified_machines;
 use crate::GhostexGpuiApp;
@@ -52,13 +53,14 @@ pub(crate) struct FlowLanesHost {
     /// Or only the web pages that have a row.
     pub(super) held_pages: bool,
     pub(super) sidebar: FlowSidebarHost,
+    pub(super) drawn: LaneListHost,
     pub(super) new_chats: FlowNewChatsHost,
     pub(super) finds: FlowFindsHost,
     /// The chat with Flow this window opened last.
     pub(super) agent_chat: Option<SessionKey>,
 }
 
-/// A chat's id in the list and the lane it is in; `None` in Ungrouped, and for the chats with Flow.
+/// A chat's id in the list and the lane it is in; `None` at Home.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FlowPlace {
     pub(crate) chat: String,
@@ -80,8 +82,9 @@ impl GhostexGpuiApp {
     /// when the list has none.
     pub(crate) fn gx_store_flow_lane_now(&self, lane: &str) -> Option<String> {
         let host = &self.gx_store.flow_lanes;
-        let now = host.document.as_ref()?.resolve(lane);
-        Some(host.list.as_ref()?.lane(now)?.id.clone())
+        let list = host.list.as_ref()?;
+        let now = host.document.as_ref()?.resolve_in(lane, &list.groups);
+        Some(list.lane(now)?.id.clone())
     }
 
     /// What the Space of `lane` holds; `None` for a lane outside every Space.
@@ -187,6 +190,12 @@ impl GhostexGpuiApp {
         id: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
+        if !self.gx_store.flow_lanes.running {
+            if let Some(id) = id {
+                self.gx_store_undo_chat_place(id, cx);
+            }
+            return;
+        }
         let undo = id.map_or(json!(true), |id| json!(id));
         self.gx_store_send_flow_change(json!({ "undo": undo }), None, cx);
     }
@@ -256,7 +265,7 @@ impl GhostexGpuiApp {
     /// they changed (here, in the CLI, or on another computer).
     pub(super) fn gx_store_refresh_flow_lanes(&mut self, cx: &mut gpui::Context<Self>) {
         if !self.gx_store.flow_lanes.running {
-            self.gx_store_read_sign_ins(cx);
+            self.gx_store_read_chat_places(cx);
             return;
         }
         let request = self.gx_store.flow_lanes.next_request();
@@ -311,10 +320,11 @@ impl GhostexGpuiApp {
                     request: host.request + 1,
                     // The chats still empty are where they were when Flow comes back.
                     new_chats: host.new_chats,
-                    sidebar: host.sidebar.while_in_classic(),
                     ..FlowLanesHost::default()
                 };
                 self.gx_store.unified_sidebar.forget_lanes();
+                // Classic's list has the chats where they were here from its first frame.
+                self.gx_store_set_chat_places(host.document, cx);
             }
             return false;
         }
@@ -323,7 +333,9 @@ impl GhostexGpuiApp {
             self.gx_store.flow_lanes.running = true;
             self.native_sidebar.unified = None;
             self.gx_store_start_flow_sidebar();
+            self.gx_store_build_flow_rows(cx);
             self.gx_store_refresh_flow_lanes(cx);
+            self.gx_store_set_chat_places(None, cx);
         }
         // Without the HUD no row can be drawn, and the lists would miss this change: they start
         // over once it is back, as the Unified sidebar's do.
@@ -505,10 +517,13 @@ impl FlowLanesHost {
     }
 }
 
-/// The Spaces the list shows, as saved facts name them.
+/// The Spaces the list shows, as saved facts name them. Home has accounts and apps like the others.
 fn known_spaces(list: &FlowList) -> Vec<FlowSpaceRef> {
     let spaces = list.spaces.iter().map(|at| at.space.clone());
-    spaces.filter(|space| !space.id.is_empty()).collect()
+    let spaces = spaces.filter(|space| !space.id.is_empty());
+    std::iter::once(FlowSpaceRef::home())
+        .chain(spaces)
+        .collect()
 }
 
 /// What Flow filed by itself in the last minute, the last one first, when `read` has news of it.

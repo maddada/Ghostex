@@ -2,7 +2,9 @@
 //! projects are in Classic, so the dots and the open chat are counted by lane.
 
 use crate::presentation_store::PresentationStore;
-use crate::sidebar_view::{MachineSummary, SidebarInputs, ACTIVE_SPACE_ID, OTHER_SPACE_ID};
+use crate::sidebar_view::{
+    MachineSummary, SidebarInputs, ACTIVE_SPACE_ID, HOME_SPACE_ID, OTHER_SPACE_ID,
+};
 use crate::unified_sidebar::{picked_space_scope, space_row_spaces};
 
 use super::list::{FlowChat, FlowList};
@@ -17,8 +19,8 @@ pub struct FlowTile {
     pub holds_focus: bool,
 }
 
-/// The tiles that have lanes, and the Active projects star, which counts every lane. The ungrouped
-/// chats are in every Space, so only on the star.
+/// The tiles that have lanes, and the Active projects star, which counts every lane. The chats
+/// without a lane are Home's.
 pub fn flow_tiles(
     store: &PresentationStore,
     list_inputs: &SidebarInputs,
@@ -57,8 +59,18 @@ pub fn flow_tiles(
             }
         }
     }
-    for chat in list.recent.iter().chain(&list.more) {
+    let mut home = FlowTile {
+        id: HOME_SPACE_ID.to_string(),
+        ..FlowTile::default()
+    };
+    let loose = list.flow.iter().chain(&list.ghostex_ai);
+    for chat in loose.chain(&list.recent).chain(&list.more) {
+        count(&mut home, chat);
         count(&mut star, chat);
+    }
+    tiles.push(home);
+    if matches!(mark, Some(FlowMark::Page | FlowMark::Chat(_))) {
+        marked = Some(tiles.len() - 1);
     }
     if mark.is_some() {
         for (at, tile) in tiles.iter_mut().enumerate() {

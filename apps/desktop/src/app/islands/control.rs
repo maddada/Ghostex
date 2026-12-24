@@ -12,7 +12,8 @@
 //!                                     island MoveToLane 2, MoveToNewLane, Ungroup
 //! {"key":"cmd-alt-right"}             a key press
 //! {"type":"hello"}                    text into whatever has the keyboard
-//! {"move":{"x":1,"y":2}}  {"click":{"x":1,"y":2,"count":1,"right":false,"alt":false}}
+//! {"move":{"x":1,"y":2}}  {"click":{"x":1,"y":2,"count":1,"right":false,"alt":false}}   "cmd" and
+//!                                     "shift" too, which select rows
 //! {"in_popup":{"click":{"x":1,"y":2}}}   a press or gesture in the popup opened last
 //! {"ask_docs":"how do I ..."}        opens the Docs window and asks there
 //! {"drag":{"x":1,"y":2,"to_x":3,"to_y":4,"ms":400,"hold":false}}   hold: do not let go
@@ -70,6 +71,10 @@ struct Click {
     right: bool,
     #[serde(default)]
     alt: bool,
+    #[serde(default)]
+    cmd: bool,
+    #[serde(default)]
+    shift: bool,
 }
 
 #[derive(Deserialize)]
@@ -292,6 +297,15 @@ fn up(at: At, button: MouseButton, click_count: usize, alt: bool) -> PlatformInp
     })
 }
 
+fn holding(mut event: PlatformInput, held: Modifiers) -> PlatformInput {
+    match &mut event {
+        PlatformInput::MouseDown(event) => event.modifiers = held,
+        PlatformInput::MouseUp(event) => event.modifiers = held,
+        _ => {}
+    }
+    event
+}
+
 fn scrolled(at: At, dx: f32, dy: f32, touch_phase: TouchPhase) -> PlatformInput {
     PlatformInput::Scroll(ScrollEvent {
         position: point(px(at.x), px(at.y)),
@@ -321,7 +335,15 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
             count,
             right,
             alt,
+            cmd,
+            shift,
         }) => {
+            let held = Modifiers {
+                alt,
+                platform: cmd,
+                shift,
+                ..Modifiers::default()
+            };
             let at = At { x, y };
             let button = if right {
                 MouseButton::Right
@@ -330,8 +352,8 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
             };
             let mut events = vec![(0.0, moved(at, false))];
             for n in 1..=count.unwrap_or(1) {
-                events.push((30.0, down(at, button, n, alt)));
-                events.push((30.0, up(at, button, n, alt)));
+                events.push((30.0, holding(down(at, button, n, alt), held)));
+                events.push((30.0, holding(up(at, button, n, alt), held)));
             }
             events
         }

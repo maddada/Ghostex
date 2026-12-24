@@ -4,12 +4,15 @@
 //! store when it is made, and every menu is built from the view it was made for, so a menu can
 //! never be older than the row it belongs to.
 
+use crate::selectors::QUICK_AUTOMATIONS_PROJECT_ID;
+use ghostex_gx_protocol::PresentationProject;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::core::Core;
-use crate::keys::{parse_workspace_subgroup_id, MachineId, SessionKey};
+use crate::keys::{parse_workspace_subgroup_id, MachineId, ProjectKey, SessionKey};
 use crate::sidebar_view::collections::CollectionsState;
+use crate::sidebar_view::home_space::without_home_only;
 use crate::sidebar_view::machine_spaces::spaces_enabled_on;
 use crate::sidebar_view::spaces::SpacesState;
 use crate::sidebar_view::tags::TagCatalog;
@@ -51,6 +54,7 @@ impl FocusedSessionMenuAction {
 /// Builds the menus of one drawn list. Holds no state of its own: everything is derived from the
 /// store and the list it was made for, so a menu can never be older than the row it belongs to.
 pub struct SidebarMenus<'a> {
+    core: &'a Core,
     view: &'a SidebarView,
     inputs: &'a SidebarInputs,
     host: &'a MenuHost,
@@ -97,7 +101,7 @@ pub struct SidebarMenus<'a> {
 
 impl<'a> SidebarMenus<'a> {
     pub fn new(
-        core: &Core,
+        core: &'a Core,
         view: &'a SidebarView,
         inputs: &'a SidebarInputs,
         host: &'a MenuHost,
@@ -111,6 +115,7 @@ impl<'a> SidebarMenus<'a> {
         let store = core.presentation();
         let side_state = store.machine(&machine).map(|entry| entry.side_state());
         Self {
+            core,
             view,
             inputs,
             host,
@@ -143,7 +148,8 @@ impl<'a> SidebarMenus<'a> {
             spaces: spaces_enabled_on(store, inputs, &machine)
                 .then(|| crate::sidebar_view::window_spaces(store, inputs, &machine))
                 .flatten()
-                .map(|spaces| SpacesState::from_wire(&spaces)),
+                .map(|spaces| SpacesState::from_wire(&spaces))
+                .map(|spaces| without_home_only(store, inputs, &machine, spaces)),
             workspaces: crate::sidebar_view::window_workspace(store, inputs, &machine)
                 .map(|workspace| workspace.state.clone()),
             window_workspace_id: crate::sidebar_view::window_workspace(store, inputs, &machine)
@@ -554,6 +560,12 @@ impl<'a> SidebarMenus<'a> {
     /// A project header's context menu, with the buttons the header no longer draws (layout.rs
     /// `project_menu_layout`).
     pub fn project_menu(&self, group: &GroupView) -> Vec<MenuItem> {
+        // A chat's own line has the menu of that chat.
+        if let Some(lane) = &group.core.lane {
+            let lead = lane.lead.as_ref();
+            let menu = lead.map(|lead| session::lazy_menu(&lead.row.sidebar_session_id, None));
+            return menu.unwrap_or_default();
+        }
         let menu_group = self.menu_group(group);
         // The worktrees whose sessions this project lists (`sidebar_view/worktree_fold.rs`) have
         // no header of their own, so their Delete Worktree is here, as on a Unified repository.
@@ -626,6 +638,9 @@ impl<'a> SidebarMenus<'a> {
     /// CDXC:Sidebar 2026-10-08 DECISION:
     /// User (for the phone, applied to the desktop header too): keep only the agent picker and New agent on the project row and move the other buttons into the 3-dots menu. The ⋯ button opens the same menu as a right click.
     pub fn header_actions(&self, group: &GroupView) -> Vec<MenuItem> {
+        if group.core.lane.is_some() {
+            return Vec::new();
+        }
         let menu_group = self.action_menu_group(group);
         let mut actions =
             header::project_header_actions(&menu_group, &self.inputs.settings, self.host);
@@ -699,6 +714,15 @@ impl<'a> SidebarMenus<'a> {
 
     /// The sidebar's own "more" menu.
     pub fn more_menu(&self) -> Vec<MenuItem> {
+        self.more_menu_over(false)
+    }
+
+    /// That menu while the sidebar lists Ghostex Flow's lanes.
+    pub fn lanes_more_menu(&self) -> Vec<MenuItem> {
+        self.more_menu_over(true)
+    }
+
+    fn more_menu_over(&self, lanes: bool) -> Vec<MenuItem> {
         let drawn = crate::sidebar_view::toggle_all_project_ids(
             self.view.groups.iter().map(|group| &group.core.group_id),
         );
@@ -711,6 +735,7 @@ impl<'a> SidebarMenus<'a> {
             drawn_project_group_ids: &drawn,
             // Asked of the registry, not the drawn rows: another ticked filter may be hiding them.
             cloud_box_rows: self.has_cloud_boxes,
+            lanes,
         })
     }
 
@@ -745,9 +770,9 @@ impl<'a> SidebarMenus<'a> {
         current: &GroupView,
         row: &SessionRow,
     ) -> Option<session::SessionGroupMoves> {
-        // Move to project's list stands on its own: a No project row offers it even where Move to
-        // Group has nothing to offer.
-        let projects = self.no_project_moves(current, row);
+        // Move to project's list stands on its own: a row offers it even where Move to Group has
+        // nothing to offer.
+        let projects = self.project_moves(row);
         let only_projects = |projects: Vec<(String, String)>| {
             (!projects.is_empty()).then(|| session::SessionGroupMoves {
                 project_list_id: current.core.group_id.clone(),
@@ -784,84 +809,80 @@ impl<'a> SidebarMenus<'a> {
         })
     }
 
-    /// Where Move to project can take a chat of `current`: the projects of the chat's own computer
-    /// in the list, without No project, Ghostex AI (the home), bots, GBots and worktrees, as that
-    /// computer's own project ids. Empty unless `current` is a No project.
+    /// Where Move to project can take this chat: the projects of its own computer, whichever Space
+    /// they are in, without the one it is in, No project, Ghostex AI (the home), bots, GBots,
+    /// worktrees and hidden ones, as that computer's own project ids. A session without a
+    /// conversation to carry has none, and a coordinator and its threads belong to their tree.
     ///
     /// CDXC:Projects 2026-12-01 WHY: the one No project group (merged.rs `is_one_no_project_entry`)
     /// lists every computer's chats under this computer's group, so the computer is the row's, not
-    /// the group's; a project the list merged from several computers is offered by its copy on that
-    /// computer (`SidebarView::project_copies`).
-    fn no_project_moves(&self, current: &GroupView, row: &SessionRow) -> Vec<(String, String)> {
-        let is_no_project = current
-            .core
-            .project_context
-            .as_ref()
-            .is_some_and(|project| project.is_no_project);
-        if !is_no_project {
-            return Vec::new();
-        }
-        let machine_of = |group: &GroupView| -> String {
-            group
-                .core
-                .remote_machine
-                .as_ref()
-                .map_or(LOCAL_MACHINE_ID, |remote| remote.machine_id.as_str())
-                .to_string()
-        };
-        let machine = row.key.as_ref().map_or_else(
-            || machine_of(current),
-            |key| {
-                key.machine
-                    .remote_id()
-                    .unwrap_or(LOCAL_MACHINE_ID)
-                    .to_string()
-            },
-        );
-        let mut projects: Vec<(String, String)> = self
-            .view
-            .groups
-            .iter()
-            .filter_map(|group| {
-                let project = group.core.project_context.as_ref()?;
-                let own = !project.is_no_project
-                    && !project.is_home
+    /// the group's.
+    /// CDXC:Projects 2026-12-24 WHY: they are read from the store and not from the drawn list, which holds the picked Space alone, and at Home that is no project at all.
+    fn project_moves(&self, row: &SessionRow) -> Vec<(String, String)> {
+        let targets = || {
+            let key = row.key.as_ref()?;
+            let store = self.core.presentation();
+            let loaded = store.loaded(&key.machine)?;
+            let from = loaded.project(&key.project_id)?;
+            let takes_part = |project: &PresentationProject| {
+                !project.is_home
+                    && !project.is_help_home
+                    && !project.autopilot_supervisor_project
                     && project.bot_profile.is_none()
-                    && project.gbot.is_none()
-                    && project.worktree.is_none();
-                if !own {
+                    && project.gbots_bot.is_none()
+                    && project.project_id != QUICK_AUTOMATIONS_PROJECT_ID
+            };
+            if !from.is_no_project {
+                let session = store.session(key)?;
+                let is_chat = session.agent_id.as_deref();
+                let is_chat = is_chat.is_some_and(|agent| !agent.trim().is_empty());
+                let in_a_tree = session.coordinator_role.as_deref() == Some("coordinator")
+                    || session.coordinator_session_id.is_some();
+                if !takes_part(from) || !is_chat || session.is_draft || in_a_tree {
                     return None;
                 }
-                let project_id = if machine_of(group) == machine {
-                    // A connected computer's project is named by its id on that computer.
-                    match &group.core.remote_machine {
-                        Some(remote) => remote.project_id.clone()?,
-                        None => project.project_id.clone(),
-                    }
-                } else {
-                    self.view
-                        .project_copies(&group.core.group_id)?
-                        .iter()
-                        .find(|copy| copy.machine_id == machine)?
-                        .project_id
-                        .clone()
+            }
+            let workspace = self.window_workspace_id.as_ref();
+            let workspace = workspace.filter(|_| key.machine.is_local());
+            let listed = |project: &&PresentationProject| {
+                let own = ProjectKey {
+                    machine: key.machine.clone(),
+                    project_id: project.project_id.clone(),
                 };
-                Some((project_id, group.core.title.clone()))
-            })
-            .collect();
-        projects.dedup_by(|a, b| a.0 == b.0);
-        projects
+                let of_workspace = self.project_workspaces.get(&project.project_id);
+                takes_part(project)
+                    && !project.is_no_project
+                    && project.worktree.is_none()
+                    && project.project_id != key.project_id
+                    && workspace.is_none_or(|open| of_workspace.is_none_or(|own| own == open))
+                    && !(self.inputs.ui.hidden_items.group_ids).contains(&own.to_sidebar_group_id())
+            };
+            let projects = loaded.projects().iter().filter(listed);
+            Some(
+                projects
+                    .map(|project| (project.project_id.clone(), project.title.clone()))
+                    .collect(),
+            )
+        };
+        targets().unwrap_or_default()
     }
 
     fn find_row(&self, sidebar_session_id: &str) -> Option<(&'a GroupView, &'a SessionView)> {
         self.view.groups.iter().find_map(|group| {
-            group
-                .core
-                .sessions
-                .iter()
+            // A chat's own line has that chat in its header.
+            let lead = group.core.lane.iter().flat_map(|lane| &lane.lead);
+            (group.core.sessions.iter())
+                .chain(lead)
                 .find(|session| session.row.sidebar_session_id == sidebar_session_id)
                 .map(|session| (group, session))
         })
+    }
+
+    /// [`Self::rows_below`] for a menu that another list builds (`with_rows_below`).
+    pub fn rows_drawn_below(&self, sidebar_session_id: &str) -> Option<Vec<Arc<SessionRow>>> {
+        let (group, session) = self.find_row(sidebar_session_id)?;
+        let below = self.rows_below(group, &session.row).into_iter();
+        Some(below.map(|session| session.row.clone()).collect())
     }
 
     /// The rows drawn under this one in its group, which is what Sleep Below and Close Below
