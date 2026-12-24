@@ -267,6 +267,12 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
     // One wording for a message that did not go out, on every card (composer/delivery_card.rs).
     if notice.send_failure.is_some() {
         object.insert("title".to_string(), json!("Not sent"));
+        if let Some(reason) = raw.get("detail").and_then(Value::as_str) {
+            object.insert(
+                "detail".to_string(),
+                json!(crate::composer::delivery_words::note_words(reason)),
+            );
+        }
     }
     object.insert(
         "collapsedChoiceCount".to_string(),

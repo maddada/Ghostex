@@ -62,6 +62,7 @@ impl GhostexGpuiApp {
         let Some(snapshot) = self.native_sidebar.snapshot.clone() else {
             return div().size_full().into_any_element();
         };
+        let bare = std::mem::take(&mut self.native_sidebar.bare);
         self.native_sidebar.focus_stops.begin_frame();
         let entry_handle = self.native_sidebar.focus_stops.entry_handle(cx);
         // The list keeps showing the outgoing Space while its exit fade runs; the selector row above it already shows the new one.
@@ -155,6 +156,10 @@ impl GhostexGpuiApp {
         };
         #[cfg(ghostex_web)]
         let own_header = unified_header;
+        #[cfg(not(ghostex_web))]
+        let new_lane_box = self.render_flow_new_lane_place(&appearance, window, cx);
+        #[cfg(ghostex_web)]
+        let new_lane_box: Option<AnyElement> = None;
         let classic = unified.is_none();
         let list_insets = native_sidebar_list_insets(
             self.native_sidebar_side_insets(appearance.scale),
@@ -321,15 +326,24 @@ impl GhostexGpuiApp {
             }))
             .size_full()
             .min_h_0()
-            .bg(crate::app::helpers::sidebar_chrome_fill(
-                appearance.glass,
-                180.0,
-            ))
+            .when(!bare, |sidebar| {
+                sidebar.bg(crate::app::helpers::sidebar_chrome_fill(
+                    appearance.glass,
+                    180.0,
+                ))
+            })
             .text_color(appearance.foreground)
             .text_size(px(super::appearance::SIDEBAR_TEXT_SIZE * appearance.scale))
             .font_family(crate::ui_fonts::UI_FONT)
             .font_weight(FontWeight::LIGHT)
-            .child(self.render_native_sidebar_navigation(&appearance, cx))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .flex_shrink_0()
+                    .child(self.render_native_sidebar_navigation(&appearance, cx))
+                    .children(new_lane_box),
+            )
             .child(v_flex().flex_none().w_full().child(match own_header {
                 Some(header) => header,
                 None => self.render_native_sidebar_selectors(&snapshot, &appearance, window, cx),

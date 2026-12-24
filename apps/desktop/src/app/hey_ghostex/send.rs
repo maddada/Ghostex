@@ -155,7 +155,10 @@ impl GhostexGpuiApp {
         let places: Vec<(u32, usize)> = talk
             .circles
             .iter()
-            .map(|circle| (circle.number, circle.after))
+            .map(|circle| {
+                let after = circle.said.count_in(&said).unwrap_or(circle.after);
+                (circle.number, after)
+            })
             .collect();
         let mut message = words::with_circles(&said, &places);
         let front = if talk.front.is_empty() {
@@ -343,7 +346,7 @@ impl GhostexGpuiApp {
         self.show_hey_ghostex_card(cx);
     }
 
-    /// Undo and ✕: the message is not sent after all.
+    /// Undo, ✕, a pause and turning it off: the message is not sent after all.
     pub(super) fn forget_hey_ghostex_message(&mut self) {
         let undone = matches!(
             self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage),
@@ -355,11 +358,17 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Ghostex quit within the ten seconds: the message goes out now.
+    /// Ghostex quit within the ten seconds: the message goes out now. Not while Hey Ghostex is paused
+    /// or off: then it was stopped, not cut off by the quit (`sync_hey_ghostex`).
     pub(super) fn send_hey_ghostex_left_over(&mut self, cx: &mut Context<Self>) {
         let Some(message) = self.hey_ghostex.saved.waiting.clone() else {
             return;
         };
+        if self.hey_ghostex.saved.paused || !self.hey_ghostex.on {
+            self.hey_ghostex.saved.waiting = None;
+            self.hey_ghostex.saved.save();
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let mut problem = String::new();
             for _ in 0..LEFT_OVER_TRIES {

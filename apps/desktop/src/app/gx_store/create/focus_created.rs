@@ -153,10 +153,10 @@ impl GhostexGpuiApp {
         if shows_project {
             self.swap_agents_workspace_to_project_id(Some(key.project_id.clone()), cx);
         }
-        self.gx_store_select_opened_session(
-            &ghostex_gx_core::SessionKey::local(key.project_id.as_str(), key.session_id.as_str()),
-            cx,
-        );
+        let session =
+            ghostex_gx_core::SessionKey::local(key.project_id.as_str(), key.session_id.as_str());
+        self.gx_store.unified_sidebar.note_new_session(&session);
+        self.gx_store_select_opened_session(&session, cx);
     }
 
     /// Whether this attach belongs to a session a create here just made.

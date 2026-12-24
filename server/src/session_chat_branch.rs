@@ -20,6 +20,10 @@ them:
      resume boundaries that break the chain without ever producing two prompts
      on one parent. This subsumes the older no-descendants rule
      (CDXC:SessionChat 2026-08-18), whose subtree is empty by construction.
+     A `SessionStart` hook's row between P and N does not count: Claude Code
+     writes one when it is resumed (seen on 2.1.358, 2026-12-24), so after a
+     rewind that restarts Claude the next prompt hangs off that row and the
+     rewound messages came back.
   2. Explicit leaf markers. Claude's own resume loader treats a
      `{"type":"last-prompt","leafUuid":…,"explicit":true}` row as the active
      leaf when nothing was written after it, so every tree row between that
@@ -171,6 +175,9 @@ pub(crate) struct ActiveBranchScan {
     cutoff_resolved_at: Option<u64>,
     tree_rows_seen: u64,
     pending_retired: bool,
+    /// The row that tells whether the pending rewind took, while the prompt that retired it hangs
+    /// off a row not reached yet.
+    proof_at: Option<String>,
     overscan_from: Option<u64>,
 }
 
@@ -212,6 +219,7 @@ impl ActiveBranchScan {
             cutoff_resolved_at: None,
             tree_rows_seen: 0,
             pending_retired: false,
+            proof_at: None,
             overscan_from: None,
         }
     }
@@ -264,18 +272,19 @@ impl ActiveBranchScan {
         if is_prompt {
             self.retire_pending_rewind(offset, lineage);
         }
+        // Prompts sent after an earlier restart, once a newer prompt went back to before it.
+        let restart_rewound = !is_prompt && self.pass_start_hook(offset, lineage);
         if let Some(verdict) = self.cutoff_verdict(offset, lineage) {
             return verdict;
+        }
+        if restart_rewound {
+            return self.drop_subtree(&lineage.id);
         }
         if is_prompt {
             if let Some(parent_id) = lineage.parent_id.clone() {
                 self.prompt_parent_rows.push((offset, parent_id.clone()));
                 if self.prompt_parents.contains(&parent_id) {
-                    let offsets = self.subtree_offsets(&lineage.id);
-                    let dropped: HashSet<u64> = offsets.iter().copied().collect();
-                    self.kept_tree_rows
-                        .retain(|(offset, _)| !dropped.contains(offset));
-                    return BranchVerdict::DropSubtree { offsets };
+                    return self.drop_subtree(&lineage.id);
                 }
                 if !self.row_offset.contains_key(&parent_id) {
                     self.unresolved.insert(parent_id.clone());
@@ -321,8 +330,49 @@ impl ActiveBranchScan {
         let proven = lineage.parent_id.as_deref() == cutoff.leaf.as_deref();
         clear_session_chat_pending_rewind(&self.file_path);
         if !proven {
-            self.cutoff = None;
+            self.proof_at.clone_from(&lineage.parent_id);
+            if self.proof_at.is_none() {
+                self.cutoff = None;
+            }
         }
+    }
+
+    fn drop_subtree(&mut self, root: &str) -> BranchVerdict {
+        let offsets = self.subtree_offsets(root);
+        let dropped: HashSet<u64> = offsets.iter().copied().collect();
+        self.kept_tree_rows
+            .retain(|(offset, _)| !dropped.contains(offset));
+        BranchVerdict::DropSubtree { offsets }
+    }
+
+    /// A prompt that hangs off a start hook's row hangs off what that row hangs off, for rule 1 and
+    /// for a pending rewind's proof. `true` when a newer prompt already hangs there, so the prompts
+    /// under this row were rewound.
+    fn pass_start_hook(&mut self, offset: u64, lineage: &TranscriptLineage) -> bool {
+        let parent = lineage.parent_id.as_ref().filter(|_| lineage.start_hook);
+        if self.proof_at.as_deref() == Some(lineage.id.as_str()) {
+            let leaf = self
+                .cutoff
+                .as_ref()
+                .and_then(|cutoff| cutoff.leaf.as_deref());
+            let proven = lineage.start_hook && lineage.parent_id.as_deref() == leaf;
+            self.proof_at = parent.filter(|_| !proven).cloned();
+            if !proven && self.proof_at.is_none() {
+                self.cutoff = None;
+            }
+        }
+        let Some(parent_id) = parent.filter(|_| self.prompt_parents.contains(&lineage.id)) else {
+            return false;
+        };
+        self.prompt_parent_rows.push((offset, parent_id.clone()));
+        if self.prompt_parents.contains(parent_id) {
+            return true;
+        }
+        if !self.row_offset.contains_key(parent_id) {
+            self.unresolved.insert(parent_id.clone());
+        }
+        self.prompt_parents.insert(parent_id.clone());
+        false
     }
 
     /// Rules 2 and 3 share the same cutoff shape: below it, every tree row is
@@ -542,6 +592,8 @@ struct BoundaryScan {
     head: Vec<u8>,
     ids_seen: HashSet<String>,
     prompt_parents: HashSet<String>,
+    /// The start hooks' rows seen, each with its parent.
+    start_hooks: HashMap<String, Option<String>>,
     marker_in_force: Option<TranscriptLeafMarker>,
     pending: Option<BranchCutoff>,
     pending_retired: bool,
@@ -580,7 +632,19 @@ fn line_fact(
         id: row.id.into_boxed_str(),
         parent: row.parent_id.map(String::into_boxed_str),
         prompt,
+        start_hook: row.start_hook,
     }
+}
+
+/// `parent` and, while it is a start hook's row in `start_hooks`, what that row hangs off.
+fn hangs_off(parent: Option<&str>, start_hooks: &HashMap<String, Option<String>>) -> Vec<String> {
+    let mut rows = Vec::new();
+    let mut at = parent.map(str::to_string);
+    while let Some(id) = at.filter(|id| !rows.contains(id)) {
+        at = start_hooks.get(&id).cloned().flatten();
+        rows.push(id);
+    }
+    rows
 }
 
 /// The kept line records of the transcript a pass reads, and the lines it reads into them.
@@ -647,6 +711,7 @@ impl BoundaryScan {
             head: Vec::new(),
             ids_seen: HashSet::new(),
             prompt_parents: HashSet::new(),
+            start_hooks: HashMap::new(),
             marker_in_force: None,
             pending,
             pending_retired: false,
@@ -669,27 +734,41 @@ impl BoundaryScan {
 
     /// One line's part in the pass, read before or now (`session_chat_branch_facts`).
     fn apply_fact(&mut self, line_offset: u64, fact: &LineFact) {
-        let (id, parent_id, prompt) = match fact {
+        let (id, parent_id, prompt, start_hook) = match fact {
             LineFact::Skip | LineFact::Queue => return,
             LineFact::Marker(marker) => {
                 self.marker_in_force = Some(marker.clone());
                 return;
             }
-            LineFact::Tree { id, parent, prompt } => (id, parent, *prompt),
+            LineFact::Tree {
+                id,
+                parent,
+                prompt,
+                start_hook,
+            } => (id, parent, *prompt, *start_hook),
         };
         self.marker_in_force = None;
         self.ids_seen.insert(id.to_string());
+        if start_hook {
+            self.start_hooks
+                .insert(id.to_string(), parent_id.as_deref().map(str::to_string));
+        }
         if !prompt {
             return;
         }
-        if let Some(parent_id) = parent_id {
-            self.prompt_parents.insert(parent_id.to_string());
-        }
+        let parents = hangs_off(parent_id.as_deref(), &self.start_hooks);
+        self.prompt_parents.extend(parents.iter().cloned());
         if let Some(cutoff) = self.pending.as_ref() {
             if !self.pending_retired && cutoff.pending_from.is_some_and(|from| line_offset >= from)
             {
                 self.pending_retired = true;
-                if parent_id.as_deref() != cutoff.leaf.as_deref() {
+                let proven = match &cutoff.leaf {
+                    Some(leaf) => parents.contains(leaf),
+                    None => parents
+                        .iter()
+                        .all(|parent| self.start_hooks.contains_key(parent)),
+                };
+                if !proven {
                     self.pending = None;
                 }
             }
@@ -736,8 +815,15 @@ impl BoundaryScan {
         };
         let mut ids_seen = later.ids_seen;
         ids_seen.extend(self.ids_seen);
-        let mut prompt_parents = later.prompt_parents;
+        // A later prompt may hang off a start hook's row that this pass saw.
+        let mut prompt_parents: HashSet<String> = later
+            .prompt_parents
+            .iter()
+            .flat_map(|parent| hangs_off(Some(parent), &self.start_hooks))
+            .collect();
         prompt_parents.extend(self.prompt_parents);
+        let mut start_hooks = later.start_hooks;
+        start_hooks.extend(self.start_hooks);
         let mut head = self.head;
         let room = BOUNDARY_SCAN_TAIL_BYTES.saturating_sub(head.len());
         head.extend_from_slice(&later.head[..later.head.len().min(room)]);
@@ -751,6 +837,7 @@ impl BoundaryScan {
             head,
             ids_seen,
             prompt_parents,
+            start_hooks,
             marker_in_force,
             pending,
             pending_retired,

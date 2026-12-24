@@ -339,7 +339,7 @@ fn lede(reply: &str) -> Option<String> {
 }
 
 /// The text up to and including the first sentence end (". ", "! ", "? ").
-fn first_sentence(text: &str) -> &str {
+pub(super) fn first_sentence(text: &str) -> &str {
     let bytes = text.as_bytes();
     for (at, _) in text.match_indices(['.', '!', '?']) {
         let next = bytes.get(at + 1).copied();
@@ -352,7 +352,7 @@ fn first_sentence(text: &str) -> &str {
 }
 
 /// `text` cut to at most `max` characters at a word boundary, with an ellipsis.
-fn cut_at_word(text: &str, max: usize) -> String {
+pub(super) fn cut_at_word(text: &str, max: usize) -> String {
     let end = text
         .char_indices()
         .nth(max.saturating_sub(1))
@@ -621,7 +621,7 @@ fn whats_left_point(item: &str) -> Option<String> {
 }
 
 /// `Label` from an item that starts with `**Label:**` (or `**Label**:`).
-fn bold_label(item: &str) -> Option<String> {
+pub(super) fn bold_label(item: &str) -> Option<String> {
     let rest = item.trim().strip_prefix("**")?;
     let end = rest.find("**")?;
     let label = rest[..end].trim().trim_end_matches(':').trim();
@@ -629,7 +629,7 @@ fn bold_label(item: &str) -> Option<String> {
 }
 
 /// The text of a list item line (`- x`, `* x`, `+ x`, `1. x`).
-fn list_item(line: &str) -> Option<&str> {
+pub(super) fn list_item(line: &str) -> Option<&str> {
     let line = line.trim_start();
     for marker in ["- ", "* ", "+ "] {
         if let Some(rest) = line.strip_prefix(marker) {
@@ -651,7 +651,7 @@ fn list_item(line: &str) -> Option<&str> {
 /// The handover section a line names on its own ("✅ **Done:**", "## Needs you", "🔄 **In
 /// progress (W108):**"), in lower case. A heading with a different name counts by its marker
 /// ("⚠️ **Attention:**" is Read this).
-fn section_label(line: &str) -> Option<String> {
+pub(super) fn section_label(line: &str) -> Option<String> {
     let cleaned = clean_line(line.trim_start_matches('#')).to_ascii_lowercase();
     // A work item tag after the label: "In progress (W108)".
     let named = match cleaned.rsplit_once(" (") {
@@ -703,7 +703,7 @@ fn handover_label(label: &str) -> bool {
 
 /// A line's words when the line is a heading on its own: a Markdown heading ("## Findings") or a
 /// line that is all bold ("📦 **The meeting:**").
-fn heading_text(line: &str) -> Option<String> {
+pub(super) fn heading_text(line: &str) -> Option<String> {
     let line = line.trim();
     let hashes = line.chars().take_while(|c| *c == '#').count();
     let markdown_heading =
@@ -787,7 +787,7 @@ fn opens_a_quote(c: char) -> bool {
 }
 
 /// Text without Markdown links, bold or code marks or leading emoji, its spaces collapsed.
-fn plain_words(raw: &str) -> String {
+pub(super) fn plain_words(raw: &str) -> String {
     let mut text = raw
         .trim()
         .trim_start_matches(|c: char| {

@@ -228,18 +228,27 @@ fn note_links(file: &LinksFile) {
 }
 
 /// The links this computer keeps. A missing file reads as none; an unreadable one reads as none
-/// too, and is kept as it is (`update` won't write over it).
+/// too, and is kept as it is (`update` won't write over it). Whatever ends a link because it is
+/// not in the file must use [`read_checked`] instead.
 pub fn read(paths: &GxserverPaths) -> LinksFile {
     let _guard = file_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let file = read_unlocked(paths).unwrap_or_default();
-    note_links(&file);
-    file
+    match read_unlocked(paths) {
+        Ok(file) => {
+            note_links(&file);
+            file
+        }
+        // Links may be in there: the dialer keeps looking until the file can be read again.
+        Err(_) => {
+            HAS_LINKS.store(true, std::sync::atomic::Ordering::SeqCst);
+            LinksFile::default()
+        }
+    }
 }
 
-/// Diagnostics must distinguish an unreadable file from an empty inventory,
-/// without updating the dialer's links hint.
+/// Like [`read`], but an unreadable file is an error, not "no links" (diagnostics, the dialer's
+/// sweep and the answer to an ask need the difference). Leaves the dialer's links hint alone.
 pub(crate) fn read_checked(paths: &GxserverPaths) -> Result<LinksFile, String> {
     let _guard = file_lock().lock().unwrap_or_else(|e| e.into_inner());
     read_unlocked(paths)
@@ -490,18 +499,19 @@ fn live_device_ids(db: &Connection) -> Option<BTreeSet<String>> {
 }
 
 /// The paired-device row this computer pinned for `device_public_key` (a server link's own row,
-/// never another pairing of the same computer, review of #674 finding 1), with its pin.
+/// never another pairing of the same computer, review of #674 finding 1), with its pin. `Err`
+/// when the links couldn't be read.
 pub fn pinned_row_for_key(
     paths: &GxserverPaths,
     device_public_key: &str,
-) -> Option<(String, DoorPin)> {
+) -> Result<Option<(String, DoorPin)>, String> {
     if device_public_key.is_empty() {
-        return None;
+        return Ok(None);
     }
-    read(paths)
+    Ok(read_checked(paths)?
         .door
         .into_iter()
-        .find(|(_, pin)| pin.device_public_key == device_public_key)
+        .find(|(_, pin)| pin.device_public_key == device_public_key))
 }
 
 /// The paired rows that are server links' own rows.
@@ -786,7 +796,17 @@ pub fn answer_ask(context: &DoorContext<'_>, ask: ServerLinkAsk) -> Result<Value
     };
     // The row this computer pinned for that key, never another pairing of the same computer
     // (review of #674, finding 1).
-    let pinned = pinned_row_for_key(context.paths, &ask.device_key);
+    /*
+    CDXC:ServerLinks 2026-12-24 WHY:
+    `NOT_PAIRED` makes the asking computer delete its link, its key and its paired row for good, so it is only said when the file was read and has no such pin. One failed read of server-links.json (out of file descriptors, locked by another program on Windows) used to read as "no links" and ended links that were fine. "internal" ends nothing: the other computer, on any release, asks again later.
+    */
+    let pinned = pinned_row_for_key(context.paths, &ask.device_key).map_err(|_| {
+        refusal(
+            500,
+            "internal",
+            "This computer couldn't read its server links just now. It is asked again soon.",
+        )
+    })?;
     let device = match &pinned {
         Some((device_id, _)) => RemotePairingRepository::new(context.db)
             .find_device(device_id)
@@ -858,6 +878,9 @@ pub fn answer_ask(context: &DoorContext<'_>, ask: ServerLinkAsk) -> Result<Value
             "[gxserver] server link: couldn't note {} as seen ({error:#})",
             device.name
         );
+    }
+    if ask.op != "unlink" {
+        super::server_link_dialer::heard_from(&pin.server_id, ask.op == "grant" && ask.rotate);
     }
     let this = crate::connected_computers::this_computer_name();
     match ask.op.as_str() {

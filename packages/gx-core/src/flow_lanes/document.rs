@@ -38,7 +38,7 @@ use super::keys::{
     FLOW_UNGROUPED, HIDDEN, HOLDS, INTO, MADE, NAME, OWN, PLACE, PROJECT, SPACE, SUGGESTED,
     SUGGESTER,
 };
-use super::project_groups::{is_group_lane_id, FlowGroups};
+use super::project_groups::is_group_lane_id;
 use crate::sidebar_view::{HOME_SPACE_ID, HOME_SPACE_LABEL};
 
 /// Lane names are one line.
@@ -146,41 +146,11 @@ impl FlowDocument {
     ///
     /// CDXC:Islands 2026-12-23 WHY:
     /// Two computers that merge A into B and B into A apart end up, once synced, with a ring no lane leads out of. The lowest id of the ring then is the lane, so every computer draws the same one; the next merge into it removes the ring.
-    ///
-    /// Without the Groups of today's projects: [`FlowDocument::resolve_in`] knows those too.
     pub fn resolve<'a>(&'a self, lane: &'a str) -> &'a str {
-        self.follow(lane, |_| None, |next| self.can_exist(next))
-    }
-
-    /// [`FlowDocument::resolve`], where a project in a Group is in the Group's lane, and a Group
-    /// that is gone is no lane.
-    pub fn resolve_in<'a>(&'a self, lane: &'a str, groups: &'a FlowGroups) -> &'a str {
-        let group_of = |at: &str| {
-            let project = founder_of(at)?;
-            // A lane named after a project that was taken out of it stays with the ones left behind.
-            let own = super::keys::project_lane_id(project);
-            let in_it = self.text(PROJECT, project).unwrap_or(&own) == at;
-            groups.lane_of(project).filter(|_| in_it)
-        };
-        let is_lane = |next: &str| match is_group_lane_id(next) {
-            true => groups.has(next),
-            false => self.can_exist(next),
-        };
-        self.follow(lane, group_of, is_lane)
-    }
-
-    fn follow<'a>(
-        &'a self,
-        lane: &'a str,
-        group_of: impl Fn(&str) -> Option<&'a str>,
-        is_lane: impl Fn(&str) -> bool,
-    ) -> &'a str {
         let mut at = lane;
         let mut seen: Vec<&str> = Vec::new();
         // A lane merged into one deleted meanwhile on another computer stands on its own again.
-        while let Some(next) =
-            group_of(at).or_else(|| self.text(INTO, at).filter(|next| is_lane(next)))
-        {
+        while let Some(next) = self.text(INTO, at).filter(|next| self.can_hold(next)) {
             if let Some(start) = seen.iter().position(|known| *known == at) {
                 return seen[start..].iter().min().copied().unwrap_or(at);
             }
@@ -195,31 +165,14 @@ impl FlowDocument {
         let own = super::keys::project_lane_id(project_key);
         let lane = self
             .text(PROJECT, project_key)
-            .filter(|lane| self.can_exist(lane))
+            .filter(|lane| self.can_hold(lane))
             .unwrap_or(&own);
         self.resolve(lane).to_string()
     }
 
-    /// The same with the Groups of today's projects.
-    pub(super) fn lane_of_project_in(&self, project_key: &str, groups: &FlowGroups) -> String {
-        if let Some(group) = groups.lane_of(project_key) {
-            return self.resolve_in(group, groups).to_string();
-        }
-        let own = super::keys::project_lane_id(project_key);
-        let lane = self
-            .text(PROJECT, project_key)
-            .filter(|lane| match is_group_lane_id(lane) {
-                true => groups.has(lane),
-                false => self.can_exist(lane),
-            })
-            .unwrap_or(&own);
-        self.resolve_in(lane, groups).to_string()
-    }
-
-    /// Whether a lane id names a lane at all: a project's, a Group's, or a made one not deleted
-    /// since.
-    pub(super) fn can_exist(&self, lane: &str) -> bool {
-        founder_of(lane).is_some() || is_group_lane_id(lane) || self.get(MADE, lane).is_some()
+    /// Whether a lane id names a lane: a project's, or a made one not deleted since.
+    pub(super) fn can_hold(&self, lane: &str) -> bool {
+        founder_of(lane).is_some() || self.get(MADE, lane).is_some() && !is_group_lane_id(lane)
     }
 
     /// Every project the document names.

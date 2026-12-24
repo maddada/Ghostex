@@ -4,6 +4,7 @@
 use super::super::resources_style::{RESOURCE_CONTROL_RADIUS, RESOURCE_PANEL_RADIUS};
 use super::panel::{AccountUsagePanel, SECTION_GAP};
 use super::{data::*, style::*};
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use crate::*;
 use gpui::SharedString;
 use serde_json::Value;
@@ -151,9 +152,24 @@ fn device_icon(name: &str) -> &'static str {
         .iter()
         .any(|word| name.contains(word))
     {
-        "titlebar/device-laptop.svg"
+        "titlebar/computers/device-laptop.svg"
     } else {
-        "titlebar/device-desktop.svg"
+        "titlebar/computers/device-desktop.svg"
+    }
+}
+
+/// The computer's own icon with its letters, or the picture its name suggests while that is not
+/// known.
+fn row_icon(row: &ComputerRow) -> ComputerGlyph {
+    let machine = row
+        .machine
+        .as_deref()
+        .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID);
+    let icon = crate::app::gx_chat::session_directory::machine_icon(machine);
+    if icon == ComputerGlyph::PLAIN {
+        ComputerGlyph::bare(device_icon(&row.name))
+    } else {
+        icon
     }
 }
 
@@ -297,7 +313,7 @@ impl AccountUsagePanel {
             .gap(px(8.0))
             .rounded(px(RESOURCE_CONTROL_RADIUS))
             .hover(|this| this.bg(chrome_ink().opacity(0.06)))
-            .child(titlebar_svg_icon(device_icon(&row.name), 13.0, p.muted))
+            .child(row_icon(&row).element(13.0, 1.0, p.muted.into()))
             .child(name);
         line = match row.state {
             ComputerState::SignedOut => {

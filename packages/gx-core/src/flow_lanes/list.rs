@@ -9,7 +9,6 @@ use crate::unified_sidebar::UnifiedStatus;
 
 use super::document::FlowSpaceRef;
 use super::edits::{FlowChatMove, FlowEdit, FlowNames};
-use super::project_groups::{FlowGroups, FlowProjectGroup};
 
 /// A project of one computer, in the order Ghostex Classic lists it (this computer's first).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -22,8 +21,10 @@ pub struct FlowProjectInput {
     pub label: String,
     /// The Space its computer files it in.
     pub space: Option<FlowSpaceRef>,
-    /// The Group its computer has it in, which is one lane (`project_groups.rs`).
-    pub group: Option<FlowProjectGroup>,
+    /// What the Group its computer has it in is called among the lanes (`project_groups.rs`).
+    pub group: Option<String>,
+    /// Its computer is not connected, and this is what it said last.
+    pub out_of_reach: bool,
 }
 
 /// A chat Ghostex Classic lists.
@@ -89,11 +90,11 @@ pub struct FlowList {
     /// when there are any.
     pub spaces: Vec<FlowSpace>,
     /// Chats without a lane that run or wait for the user, the pinned ones and then the last one
-    /// back first. One nothing was sent in yet waits for its first message, so a new chat is here
-    /// and not in the fold below.
+    /// back first, and all the others. One nothing was sent in yet waits for its first message, so
+    /// a new chat is among the first.
     ///
-    /// CDXC:Islands 2026-12-23 DECISION:
-    /// User (Q15): "split ungrouped into 2, recent and more chats", where Recent holds the ones their pick A showed (running or waiting for you) and More chats all the others.
+    /// CDXC:Islands 2026-12-24 DECISION:
+    /// User ticked "Home hides your chats": the sidebar lists them all together, under the headings Ghostex Classic has. This supersedes their Q15 of 2026-12-23, "split ungrouped into 2, recent and more chats"; `ghostex lanes` still prints the two apart.
     pub recent: Vec<FlowChat>,
     pub more: Vec<FlowChat>,
     /// Each computer's Ghostex AI, listed over the other chats without a lane.
@@ -102,8 +103,6 @@ pub struct FlowList {
     pub flow: Option<FlowChat>,
     /// The ones before it, the last one used first.
     pub flow_earlier: Vec<FlowChat>,
-    /// Which lanes are Groups of today's projects, for [`super::FlowDocument::resolve_in`].
-    pub groups: FlowGroups,
     pub deadline_ms: Option<u64>,
 }
 
@@ -119,10 +118,8 @@ pub struct FlowLane {
     pub name: String,
     /// Someone named it; otherwise it has its project's name.
     pub named: bool,
-    /// Made from nothing rather than out of a project or a Group.
+    /// Made from nothing rather than out of a project.
     pub made: bool,
-    /// It is a Group of Ghostex Classic, whose name it has while nobody named it.
-    pub group: bool,
     /// It is one chat's own (`own_lanes.rs`): that chat is its coordinator.
     pub own: bool,
     pub projects: Vec<FlowLaneProject>,
@@ -148,6 +145,28 @@ impl FlowLane {
         self.own && lead.is_some_and(|lead| lead.id == chat)
     }
 
+    /// Whether its header is of a chat, or else of projects, on a computer that is not connected.
+    pub fn is_out_of_reach(&self) -> bool {
+        match &self.coordinator {
+            Some(lead) => lead.is_out_of_reach(),
+            None => !self.projects.is_empty() && !self.has_project_in_reach(),
+        }
+    }
+
+    /// Whether a chat can be started in it now.
+    pub fn can_start_chat(&self) -> bool {
+        if !self.projects.is_empty() {
+            return self.has_project_in_reach();
+        }
+        let lead = self.coordinator.as_ref().filter(|_| self.own);
+        !lead.is_some_and(FlowChat::is_out_of_reach)
+    }
+
+    fn has_project_in_reach(&self) -> bool {
+        let mut copies = self.projects.iter().flat_map(|project| &project.copies);
+        copies.any(|copy| !copy.out_of_reach)
+    }
+
     /// How many chats it holds. The threads of a coordinator go with it, as in its row's fold.
     pub(super) fn chat_count(&self) -> usize {
         self.coordinator.iter().len() + self.chats.len()
@@ -166,6 +185,7 @@ pub struct FlowLaneProject {
 pub struct FlowCopy {
     pub server_id: String,
     pub project_id: String,
+    pub out_of_reach: bool,
 }
 
 /// How many of a lane's chats show each status, its coordinator among them.
@@ -232,6 +252,12 @@ pub struct FlowChat {
 }
 
 impl FlowChat {
+    /// Whether its computer is not connected.
+    pub fn is_out_of_reach(&self) -> bool {
+        let row = self.row.as_deref();
+        row.is_some_and(|row| row.is_out_of_reach == Some(true))
+    }
+
     /// Pinned, and not put away.
     pub(super) fn is_pinned(&self) -> bool {
         !self.resting && self.row.as_deref().is_some_and(|row| row.is_pinned)

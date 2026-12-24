@@ -711,6 +711,9 @@ pub struct TranscriptLineage {
     /// Set only on an explicit `last-prompt` row, which carries no `uuid` and
     /// is never part of the tree itself.
     pub leaf_marker: Option<TranscriptLeafMarker>,
+    /// A `SessionStart` hook's row, which a resumed Claude writes between the row it resumed at and
+    /// the next prompt.
+    pub start_hook: bool,
 }
 
 /// `(line, fallback_id)` — queue rows carry no `uuid`, so they are identified

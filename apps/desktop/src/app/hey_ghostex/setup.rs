@@ -29,6 +29,8 @@ const SHARE: f32 = 0.7;
 /// Below this other words wake it too often.
 const LOWEST: f32 = 0.2;
 const LOOK_AGAIN: Duration = Duration::from_millis(500);
+/// Even a quiet room is louder than this in a microphone that works.
+const SILENCE: u32 = 8;
 /// Nothing heard for this long: the dialog says what to try.
 const HINT_AFTER: Duration = Duration::from_secs(9);
 const ASK_TIMEOUT: Duration = Duration::from_secs(15);
@@ -148,7 +150,11 @@ impl GhostexGpuiApp {
     /// False once the dialog is gone.
     fn look_at_hey_ghostex_setup(&mut self, cx: &mut Context<Self>) -> bool {
         let gone = self.native_app_modal_kind() != Some(KIND);
-        let problem = self.hey_ghostex.problem.is_some();
+        let deaf = self.hey_ghostex.deaf;
+        let (microphone, silent) = match &self.hey_ghostex.listening {
+            Some(listening) => (listening.microphone(), listening.loudest() <= SILENCE),
+            None => (None, false),
+        };
         let Some(setup) = self.hey_ghostex.setup.as_ref() else {
             return false;
         };
@@ -165,14 +171,40 @@ impl GhostexGpuiApp {
                     self.show_hey_ghostex_setup(say(0, None), cx);
                 }
             }
-            HeyGhostexSetupStep::Say { .. } if problem => {
+            HeyGhostexSetupStep::Say { .. } if deaf => {
                 self.hey_ghostex.listening = None;
-                self.set_hey_ghostex_setup_step(microphone_off(), cx);
+                let refused = microphones::access() != MicrophoneAccess::Allowed;
+                let step = if refused || cfg!(target_os = "linux") {
+                    microphone_off()
+                } else {
+                    microphone_fails(
+                        "{microphone} doesn't start or keeps stopping. Choose another one, then turn this on again.",
+                        microphone,
+                    )
+                };
+                self.set_hey_ghostex_setup_step(step, cx);
+            }
+            HeyGhostexSetupStep::Say { hint: None, .. } if silent && waited >= HINT_AFTER => {
+                self.hey_ghostex.listening = None;
+                let step = microphone_fails(
+                    "{microphone} sends only silence. Unmute it or choose another one, then turn this on again.",
+                    microphone,
+                );
+                self.set_hey_ghostex_setup_step(step, cx);
             }
             HeyGhostexSetupStep::Say {
                 heard, hint: None, ..
             } if waited >= HINT_AFTER => {
-                let step = say(*heard, Some("I can't hear it yet. Say it a little louder."));
+                let hint = match &microphone {
+                    Some(name) => ghostex_i18n::tr_args(
+                        "I can't hear it yet. Say it a little louder, close to {microphone}.",
+                        &[("microphone", name)],
+                    ),
+                    None => {
+                        ghostex_i18n::tr("I can't hear it yet. Say it a little louder.").to_string()
+                    }
+                };
+                let step = say(*heard, Some(hint));
                 self.set_hey_ghostex_setup_step(step, cx);
             }
             HeyGhostexSetupStep::Screen if grab::screen_access(false) => {
@@ -284,6 +316,10 @@ impl GhostexGpuiApp {
             }
             HeyGhostexSetupCommand::TryMicrophone => self.show_hey_ghostex_setup(say(0, None), cx),
             HeyGhostexSetupCommand::OpenMicrophoneSettings => open_microphone_settings(cx),
+            HeyGhostexSetupCommand::ChooseMicrophone => {
+                self.end_hey_ghostex_setup(cx);
+                self.open_gpui_settings_tab_from_new_thread_picker("dictation", cx);
+            }
             HeyGhostexSetupCommand::AllowScreen => {
                 self.allow_mac_permission_here(MacPermissionId::Screenshots, cx)
             }
@@ -292,11 +328,18 @@ impl GhostexGpuiApp {
     }
 }
 
-fn say(heard: usize, hint: Option<&'static str>) -> HeyGhostexSetupStep {
+fn say(heard: usize, hint: Option<String>) -> HeyGhostexSetupStep {
     HeyGhostexSetupStep::Say {
         heard,
         of: TRIES,
         hint,
+    }
+}
+
+fn microphone_fails(sentence: &'static str, microphone: Option<String>) -> HeyGhostexSetupStep {
+    let microphone = microphone.unwrap_or_else(|| ghostex_i18n::tr("Your microphone").to_string());
+    HeyGhostexSetupStep::MicrophoneFails {
+        sentence: ghostex_i18n::tr_args(sentence, &[("microphone", &microphone)]),
     }
 }
 

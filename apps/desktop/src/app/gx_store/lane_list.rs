@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ghostex_gx_core::flow_lanes::{flow_lane_of_group, flow_lane_projects};
+use ghostex_gx_core::flow_lanes::{FlowLane, flow_lane_of_group, flow_lane_projects};
 use ghostex_gx_core::{
     GroupCore, GroupView, LaneGroups, RowNesting, SessionView, SidebarInputs, SidebarMenus,
     menu_to_json,
@@ -50,12 +50,15 @@ struct Marks {
     visible: bool,
     /// Its computer is out of reach.
     stale: bool,
+    /// It is in a lane, rather than one of the chats without one.
+    in_lane: bool,
 }
 
 struct DrawnLane {
     core: Arc<GroupCore>,
     /// The buttons of its project's header, which its own start with.
     project: Option<Arc<Vec<Value>>>,
+    can_start: bool,
     group: NativeSidebarGroup,
 }
 
@@ -67,6 +70,7 @@ impl LaneListHost {
         &mut self,
         lists: &UnifiedSidebarHost,
         chat: &SessionView,
+        in_lane: bool,
     ) -> Option<Arc<NativeSidebarSession>> {
         let row = &chat.row;
         let (base, project) = lists.drawn_row(row)?;
@@ -75,6 +79,7 @@ impl LaneListHost {
             focused: chat.is_focused,
             visible: chat.is_visible,
             stale: project.is_stale,
+            in_lane,
         };
         if let Some(known) = self.rows.get_mut(&row.sidebar_session_id)
             && Arc::ptr_eq(&known.base, &base)
@@ -88,6 +93,10 @@ impl LaneListHost {
         let mut session = (*with_own_nesting(&base, row, &chat.nesting, None)).clone();
         for folder in ["worktree", "threadProject", "machineFold", "threadOf"] {
             session.details.remove(folder);
+        }
+        // CDXC:Coordinators 2026-12-24 DECISION: User ticked "Two gold crowns in one lane": a coordinator listed in a lane has the white crown, also when it is the main one of its project, since the coordinator that counts there is the one the lane's own row stands for. Ghostex Classic keeps the gold of 2026-11-12 (native_sidebar/threads.rs).
+        if in_lane {
+            session.details.remove("isMainCoordinator");
         }
         if let Some(project) = &row.thread_project {
             session
@@ -118,6 +127,7 @@ impl GhostexGpuiApp {
         let list = &mut self.gx_store.sidebar_list;
         list.update_lanes(Some(lanes), now_ms());
         self.gx_store_draw_lanes(cx);
+        self.gx_store_update_narrow_column(&Default::default(), cx);
     }
 
     /// Brings what the sidebar draws of the lanes up to date, and returns how many of them changed.
@@ -142,13 +152,14 @@ impl GhostexGpuiApp {
         let mut known_lanes = std::mem::take(&mut host.lanes);
         for group in &view.groups {
             let core = &group.core;
+            let lane = flow_lane_of_group(&core.group_id);
             let chats = core.sessions.iter();
             let sessions: Vec<_> = chats
-                .filter_map(|chat| host.row(&store.unified_sidebar, chat))
+                .filter_map(|chat| host.row(&store.unified_sidebar, chat, lane.is_some()))
                 .collect();
-            let lane = flow_lane_of_group(&core.group_id);
+            let lane = lane.and_then(|lane| list?.lane(lane));
+            let can_start = lane.is_none_or(FlowLane::can_start_chat);
             let project = lane
-                .and_then(|lane| list?.lane(lane))
                 .and_then(|lane| {
                     let projects = flow_lane_projects(store.core.presentation(), lane);
                     projects.into_iter().next()
@@ -158,20 +169,26 @@ impl GhostexGpuiApp {
                     Some(store.unified_sidebar.group(&group)?.header_actions.clone())
                 });
             let known = known_lanes.remove(&core.group_id);
-            let known = known.filter(|known| known.is(group, &sessions, project.as_ref()));
+            let known = known.filter(|known| {
+                known.can_start == can_start && known.is(group, &sessions, project.as_ref())
+            });
             let drawn = known.unwrap_or_else(|| {
                 changed += 1;
                 let menus = menus.get_or_insert_with(|| {
                     SidebarMenus::new(&store.core, view, inputs, &menu_host, now_ms())
                 });
                 let project_actions = project.as_deref().map(Vec::as_slice);
-                let actions =
-                    lane_header_actions(&core.group_id, project_actions.unwrap_or_default());
+                let actions = lane_header_actions(
+                    &core.group_id,
+                    project_actions.unwrap_or_default(),
+                    can_start,
+                );
                 // The menu is made as it opens: it says what the lane can do at that moment.
                 let menu = Arc::new(Value::Null);
                 DrawnLane {
                     core: core.clone(),
                     project,
+                    can_start,
                     group: group_element(group, menus, sessions, (menu, Arc::new(actions))),
                 }
             });

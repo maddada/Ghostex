@@ -152,6 +152,7 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
         _ => Vec::new(),
     };
     effects.extend(sync(state));
+    crate::questions::press_guard::settle(state, context);
     crate::questions::unreachable_retry::stamp_answer_send(state, context, &mut effects);
     effects.extend(crate::questions::unreachable_retry::settle(state, context));
     effects

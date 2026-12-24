@@ -10,8 +10,10 @@
 //!
 //! SEE-ALSO: packages/gx-core/src/flow_lanes/groups.rs (which lanes and chats), apps/desktop/src/app/gx_store/flow_sidebar.rs (the host).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
+
+use crate::flow_lanes::LaneTile;
 
 use super::groups::{build_group, FocusKey, GroupBuild, GroupKind, GroupPlan, RowRef};
 use super::inputs::{SectionId, SidebarInputs};
@@ -51,12 +53,16 @@ pub struct LaneGroup {
 pub struct LanePlan {
     /// The chat its header stands for (a sidebar session id).
     pub lead: Option<String>,
-    /// For the chats without a lane: the ones listed under Recent chats. The others are More chats.
-    pub recent: Option<BTreeSet<String>>,
+    /// What stands in front of its name; only a lane has one.
+    pub tile: Option<LaneTile>,
+    /// The chats without a lane.
+    pub no_lane: bool,
     /// Web pages without a lane, which come after the chats.
     pub pages: Vec<LanePage>,
     /// The user hid it, and it is listed because Show Hidden is on.
     pub hidden: bool,
+    /// What its header stands for is on a computer that is not connected.
+    pub out_of_reach: bool,
     /// Ghostex AI, with a row for each computer.
     pub home: bool,
     /// A chat on a line of its own among Ghostex Classic's projects (`placed_chats.rs`).
@@ -244,7 +250,7 @@ fn plan(group: &LaneGroup) -> GroupPlan {
         rows: group.rows.iter().map(row).collect(),
         project: None,
         remote_machine: None,
-        is_stale: false,
+        is_stale: group.plan.out_of_reach,
         machine_names: Vec::new(),
         action_target: None,
         folded_worktrees: Vec::new(),
@@ -265,25 +271,6 @@ impl LanePlan {
         sessions: &mut Vec<SessionView>,
         sections: &mut Vec<SectionId>,
     ) -> Option<SessionView> {
-        if let Some(recent) = &self.recent {
-            // A thread goes with the chat it is under.
-            let mut under = SectionId::More;
-            for (session, section) in sessions.iter().zip(sections.iter_mut()) {
-                if !matches!(
-                    section,
-                    SectionId::Drafts | SectionId::Working | SectionId::Sessions
-                ) {
-                    continue;
-                }
-                if session.nesting.depth == 0 {
-                    under = match recent.contains(&session.row.sidebar_session_id) {
-                        true => SectionId::Recent,
-                        false => SectionId::More,
-                    };
-                }
-                *section = under;
-            }
-        }
         let lead = self.lead.as_deref()?;
         let at = sessions
             .iter()
@@ -360,7 +347,7 @@ impl LanePlan {
 }
 
 /// The dots of a folded lane, one at most: what waits for the user first, then what runs.
-fn status_of<'a>(rows: impl Iterator<Item = &'a SessionView>) -> FoldedStatus {
+pub(super) fn status_of<'a>(rows: impl Iterator<Item = &'a SessionView>) -> FoldedStatus {
     let mut all = FoldedStatus::default();
     for row in rows.map(|session| &session.row) {
         let mut own = FoldedStatus::default();
