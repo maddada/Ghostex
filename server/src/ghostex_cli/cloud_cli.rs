@@ -13,11 +13,11 @@ use ghostex_gx_protocol::cloud_box::{setting_keys, CLOUD_BOXES_ROUTE};
 use serde_json::{json, Map, Value};
 
 const HELP: &str =
-    "Run agent sessions on Cloud Boxes (Instabox, Boat, or the Local Docker provider).
+    "Run agent sessions on Cloud Boxes (Instabox, Boat, Agent 37, or the Local Docker provider).
 
 USAGE
   ghostex cloud providers [--json]
-  ghostex cloud connect <instabox|boat> [--key <api-key>] [--email <email>] [--no-browser] [--json]
+  ghostex cloud connect <instabox|boat|agent37> [--key-stdin | --key <api-key>] [--email <email>] [--no-browser] [--json]
   ghostex cloud disconnect <provider> [--json]
   ghostex cloud sizes [--provider <provider>] [--json]
   ghostex cloud list [--project <project-id>] [--all] [--json]
@@ -49,7 +49,8 @@ USAGE
 
 EXAMPLES
   ghostex cloud connect instabox
-  ghostex cloud connect boat --key boat_…
+  ghostex cloud connect boat --key-stdin < boat.key
+  ghostex cloud connect agent37 --key-stdin < agent37.key
   ghostex cloud create --project P1 --wait
   ghostex cloud list
 ";
@@ -90,7 +91,28 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         }
         "connect" => {
             params.insert("provider".into(), json!(arg(1, "a provider")?));
-            if let Some(key) = flags.string_value("key") {
+            let key = if flags.contains("keyStdin") {
+                use std::io::IsTerminal;
+                if flags.contains("tokenStdin")
+                    || flags.contains("key")
+                    || std::io::stdin().is_terminal()
+                {
+                    return Err(CliError::Other(
+                        "Pipe a key into --key-stdin without --key or --token-stdin.".into(),
+                    ));
+                }
+                let mut input = String::new();
+                std::io::stdin()
+                    .read_line(&mut input)
+                    .map_err(|_| CliError::Other("Couldn't read the API key.".into()))?;
+                if input.trim().is_empty() {
+                    return Err(CliError::Other("The API key is empty.".into()));
+                }
+                Some(input.trim().to_string())
+            } else {
+                flags.string_value("key").map(str::to_owned)
+            };
+            if let Some(key) = key {
                 params.insert("key".into(), json!(key));
                 params.insert("method".into(), json!("key"));
             }
@@ -390,9 +412,13 @@ fn print_spend(result: &Value) {
         .flatten()
         .map(|line| {
             format!(
-                "{} ${:.2}",
+                "{} ${:.2}{}",
                 text(line, "provider"),
-                line["usd"].as_f64().unwrap_or_default()
+                line["usd"].as_f64().unwrap_or_default(),
+                line["todayUsd"]
+                    .as_f64()
+                    .map(|usd| format!(" (${usd:.2} today UTC)"))
+                    .unwrap_or_default()
             )
         })
         .collect();

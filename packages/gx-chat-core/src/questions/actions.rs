@@ -635,6 +635,9 @@ fn answer_prompt(state: &mut ChatState, answer: &Value) -> Vec<Effect> {
     {
         state.questions.answered_notice_key = state.questions.active_notice_key.clone();
     }
+    if kind == "question" {
+        crate::questions::model_switch::note_answer(state);
+    }
     let restore_dismissed =
         matches!(kind.as_str(), "question" | "approval").then(|| dismiss_answered_prompt(state));
     let answer = with_shown_approval(state, &kind, answer);
@@ -782,6 +785,7 @@ pub(crate) fn advance(state: &mut ChatState, prompt: &InteractivePrompt) -> Vec<
             Value::Object(selection)
         })
         .collect();
+    crate::questions::model_switch::note_answer(state);
     state.questions.answering = true;
     // `answering = true; publish(chat)` before the answer goes out.
     state.core.request_publish();

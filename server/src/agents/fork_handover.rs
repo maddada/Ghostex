@@ -65,9 +65,7 @@ pub(crate) fn fork_session_at_message_via_handover(
     let transcript_agent = session_chat_agent_for_session(source_session);
     let agent_session_id = read_runtime_text(source_session, "agentSessionId");
     let agent_session_path = read_runtime_text(source_session, "agentSessionPath");
-    let source_title = read_text_value(source_session, "title")
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| "Terminal Session".to_string());
+    let source_title = chat_title(source_session);
     let project_title = read_text_value(project, "name").unwrap_or_default();
 
     let joined = crate::joined_chat::fork_at::seed(
@@ -128,7 +126,143 @@ pub(crate) fn fork_session_at_message_via_handover(
             }
         }
     };
+    start_linked_chat(
+        repository,
+        lifecycle,
+        db,
+        context,
+        project,
+        source_session,
+        settings,
+        Some(message_id),
+        seed,
+        joined,
+    )
+}
 
+/// A new chat right below `lifecycle`'s chat, with `draft` waiting in its box (empty: nothing):
+/// same project, account, model, effort and approval level, and linked to it. What Continue in a
+/// new chat opens after a safety check stopped Claude (model_switch_question/handover.rs).
+pub(crate) fn continue_in_new_chat(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+    db: &Connection,
+    context: &ZmxServerContext,
+    draft: &str,
+) -> Result<AgentEndpointOutput, AgentEndpointError> {
+    let project = require_project(repository, &lifecycle.project_id)?;
+    let source_session = require_session(repository, lifecycle)?;
+    if let Some(reason) = crate::accounts::test_server_home::session_start_refusal(
+        &crate::paths::get_gxserver_paths(None),
+        &source_session,
+    ) {
+        return Err(DomainStateError::bad_request(reason).into());
+    }
+    let settings = read_agent_settings(db)?;
+    let seed = Seed {
+        draft: (!draft.trim().is_empty()).then(|| draft.to_string()),
+        export_path: None,
+        model: None,
+        base_turns: 0,
+        turns: 0,
+        kept_turns: 0,
+    };
+    start_linked_chat(
+        repository,
+        lifecycle,
+        db,
+        context,
+        &project,
+        &source_session,
+        &settings,
+        None,
+        seed,
+        None,
+    )
+}
+
+fn chat_title(session: &Value) -> String {
+    read_text_value(session, "title")
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "Terminal Session".to_string())
+}
+
+/// `<name> (2)`, or the next number of a name that has one.
+fn next_title(title: &str) -> String {
+    let numbered = title
+        .trim_end()
+        .strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+        .and_then(|(name, number)| Some((name, number.parse::<u32>().ok()?)));
+    match numbered {
+        Some((name, number)) => format!("{name} ({})", number.saturating_add(1)),
+        None => format!("{} (2)", title.trim_end()),
+    }
+}
+
+/// What a chat opened by [`continue_in_new_chat`] has that a fork from a message has not.
+///
+/// CDXC:Sidebar 2026-12-24 DECISION:
+/// User (safety check card, model-handover page): "this case we do new thread next to the one that got blocked"; the approved page shows it right below the old chat, as `<name> (2)`. So it takes the old chat's place in the Manual order, a moment older, and `sidebarOrderAt` keeps its first message from lifting it to the top (an exception to CDXC:Sidebar 2026-12-22 in domain/repository/session_manual_order.rs).
+fn place_below(normalized: &mut Map<String, Value>, source_session: &Value) {
+    use crate::domain::repository::SIDEBAR_ORDER_AT_KEY;
+    normalized.insert(
+        "title".to_string(),
+        json!(next_title(&chat_title(source_session))),
+    );
+    let source_runtime = source_session.get("runtimeSettings");
+    let source_at = source_runtime
+        .and_then(|runtime| runtime.get(SIDEBAR_ORDER_AT_KEY))
+        .or_else(|| source_session.get("createdAt"))
+        .and_then(Value::as_str)
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
+    let pinned = source_session.get("isPinned").and_then(Value::as_bool) == Some(true);
+    if let Some(order) = source_session.get("sidebarOrder").filter(|_| !pinned) {
+        normalized.insert("sidebarOrder".to_string(), order.clone());
+    }
+    let Some(runtime) = normalized
+        .get_mut("runtimeSettings")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    if let Some(at) = source_at.filter(|_| !pinned) {
+        let below = at.with_timezone(&chrono::Utc) - chrono::Duration::milliseconds(1);
+        runtime.insert(
+            SIDEBAR_ORDER_AT_KEY.to_string(),
+            json!(below.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        );
+    }
+    runtime.remove("forkFirstPromptAutoTitlePending");
+    runtime.insert("titleSource".to_string(), json!("user"));
+    for key in [
+        crate::acp::SESSION_ACP_APPROVAL_LEVEL_KEY,
+        crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY,
+        crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,
+    ] {
+        if let Some(value) = source_runtime.and_then(|source| source.get(key)) {
+            runtime.insert(key.to_string(), value.clone());
+        }
+    }
+}
+
+/// Starts a new chat with the agent of `source_session`, linked to it and holding `seed`:
+/// a fork from `message_id`, or without one a fresh chat placed right below it.
+#[allow(clippy::too_many_arguments)]
+fn start_linked_chat(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+    db: &Connection,
+    context: &ZmxServerContext,
+    project: &Value,
+    source_session: &Value,
+    settings: &Map<String, Value>,
+    message_id: Option<&str>,
+    seed: Seed,
+    joined: Option<crate::joined_chat::fork_at::ForkSeed>,
+) -> Result<AgentEndpointOutput, AgentEndpointError> {
+    let transcript_agent = session_chat_agent_for_session(source_session);
+    let source_title = chat_title(source_session);
     let resume_plan = build_agent_resume_plan(project, source_session, settings);
     let agent_id = read_text_value(source_session, "agentId")
         .or_else(|| read_runtime_text(source_session, "launchAgentId"))
@@ -210,7 +344,9 @@ pub(crate) fn fork_session_at_message_via_handover(
             "forkedFromSessionId".to_string(),
             json!(lifecycle.session_id),
         );
-        runtime.insert("forkedAtMessageId".to_string(), json!(message_id));
+        if let Some(message_id) = message_id {
+            runtime.insert("forkedAtMessageId".to_string(), json!(message_id));
+        }
         seed.write_to(runtime);
         if let Some(joined) = &joined {
             joined.joined.write_to(runtime);
@@ -220,6 +356,10 @@ pub(crate) fn fork_session_at_message_via_handover(
             "gxserverForkInitialRenameStatus".to_string(),
             json!("applied"),
         );
+    }
+
+    if message_id.is_none() {
+        place_below(&mut normalized, source_session);
     }
 
     let created_session = repository.create_session(&normalized, false)?;
@@ -238,8 +378,16 @@ pub(crate) fn fork_session_at_message_via_handover(
             to_session_id: &session_id,
             from_agent: agent_label,
             to_agent: agent_label,
-            mode: "fork_at_message",
-            preset: "prompts_and_answers",
+            mode: if message_id.is_some() {
+                "fork_at_message"
+            } else {
+                "safety_stop"
+            },
+            preset: if message_id.is_some() {
+                "prompts_and_answers"
+            } else {
+                "summary"
+            },
             from_turn_count: seed.turns,
             exported_turns: seed.kept_turns,
             export_path: seed.export_path.as_deref(),
@@ -289,7 +437,7 @@ fn build_handover_fork_create_params(
     agent_id: &str,
     cwd: Option<&str>,
     source_title: &str,
-    message_id: &str,
+    message_id: Option<&str>,
     seed: &Seed,
     source_runtime: Option<&Map<String, Value>>,
     is_acp_source: bool,
@@ -299,7 +447,9 @@ fn build_handover_fork_create_params(
         runtime.insert(FIRST_USER_INPUT_DRAFT_KEY.to_string(), json!(draft));
     }
     runtime.insert("forkedFromSessionId".to_string(), json!(source_session_id));
-    runtime.insert("forkedAtMessageId".to_string(), json!(message_id));
+    if let Some(message_id) = message_id {
+        runtime.insert("forkedAtMessageId".to_string(), json!(message_id));
+    }
     seed.write_to(&mut runtime);
     runtime.insert("forkFirstPromptAutoTitlePending".to_string(), json!(true));
     runtime.insert("titleSource".to_string(), json!("placeholder"));

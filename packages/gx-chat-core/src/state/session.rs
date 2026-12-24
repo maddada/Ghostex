@@ -152,6 +152,8 @@ pub struct SessionState {
     pub app_commands: Vec<Value>,
     /// The prompt the agent handed back after an Escape. Unchanged on omission.
     pub returned_prompt: Option<Value>,
+    /// The new chat a safety check card opened (`questions::model_switch::open_new_chat`).
+    pub opened_chat: Option<Value>,
     /// A coordinator's threads (`{ threads }`); present only for a coordinator.
     /// Unchanged on omission.
     pub coordinator_threads: crate::state::Stamped<Option<crate::document::SharedValue>>,
@@ -316,6 +318,7 @@ impl Default for SessionState {
             workflows: None,
             app_commands: Vec::new(),
             returned_prompt: None,
+            opened_chat: None,
             coordinator_threads: Default::default(),
             coordinator_threads_wire: None,
             side_chats: None,

@@ -475,6 +475,72 @@ pub(crate) fn quote_prompt_argument(prompt: &str) -> String {
     }
 }
 
+/// What a one-shot agent command printed.
+pub(crate) struct OneShotOutput {
+    pub(crate) success: bool,
+    pub(crate) code: Option<i32>,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+}
+
+pub(crate) enum OneShotError {
+    NotStarted,
+    TimedOut,
+    Lost(std::io::Error),
+}
+
+/// Runs a one-shot agent command, with its prompt on stdin, for at most `limit`.
+pub(crate) async fn run_one_shot(
+    paths: &GxserverPaths,
+    cwd: Option<&str>,
+    shell_command: &str,
+    stdin: Option<String>,
+    limit: Duration,
+) -> Result<OneShotOutput, OneShotError> {
+    let shell = crate::platform::shell::command_shell();
+    let (shell_args, stdout_marker) = shell.interactive_command_output_args(shell_command);
+    let mut child = tokio::process::Command::new(&shell.executable);
+    crate::platform::process::NoConsoleWindow::no_console_window(&mut child);
+    child.args(shell_args);
+    let home = paths.home_dir.to_string_lossy().to_string();
+    child.current_dir(
+        cwd.filter(|cwd| std::path::Path::new(cwd).is_dir())
+            .unwrap_or(home.as_str()),
+    );
+    child.envs(internal_prompt_generation_environment(&paths.home_dir));
+    child.stdin(if stdin.is_some() {
+        std::process::Stdio::piped()
+    } else {
+        std::process::Stdio::null()
+    });
+    child.stdout(std::process::Stdio::piped());
+    child.stderr(std::process::Stdio::piped());
+    child.kill_on_drop(true);
+    let mut process = child.spawn().map_err(|_| OneShotError::NotStarted)?;
+    let run = async {
+        if let (Some(prompt), Some(mut pipe)) = (stdin, process.stdin.take()) {
+            // A CLI that exits before reading its prompt closes the pipe; its exit status says why.
+            let _ = pipe.write_all(prompt.as_bytes()).await;
+            drop(pipe);
+        }
+        process.wait_with_output().await
+    };
+    let output = tokio::time::timeout(limit, run)
+        .await
+        .map_err(|_| OneShotError::TimedOut)?
+        .map_err(OneShotError::Lost)?;
+    Ok(OneShotOutput {
+        success: output.status.success(),
+        code: output.status.code(),
+        // See CDXC:SessionTitles 2026-12-08 on `interactive_command_output_args` and `strip_terminal_escapes`.
+        stdout: crate::platform::shell::extract_interactive_command_stdout(
+            &String::from_utf8_lossy(&output.stdout),
+            &stdout_marker,
+        ),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
+}
+
 /// Runs a Quick tasks command and returns what it printed. `feature` names what asked, for the
 /// message when the agent isn't installed (script extensions' `ctx.ai.quick` runs here too).
 pub(crate) async fn run_agent(
@@ -486,27 +552,6 @@ pub(crate) async fn run_agent(
     command: &str,
     feature: &str,
 ) -> Result<String, DomainStateError> {
-    let shell = crate::platform::shell::command_shell();
-    let (shell_args, stdout_marker) = shell.interactive_command_output_args(shell_command);
-    let mut child = tokio::process::Command::new(&shell.executable);
-    crate::platform::process::NoConsoleWindow::no_console_window(&mut child);
-    child.args(shell_args);
-    let home = state.paths.home_dir.to_string_lossy().to_string();
-    child.current_dir(
-        cwd.filter(|cwd| std::path::Path::new(cwd).is_dir())
-            .unwrap_or(home.as_str()),
-    );
-    child.envs(internal_prompt_generation_environment(
-        &state.paths.home_dir,
-    ));
-    child.stdin(if stdin.is_some() {
-        std::process::Stdio::piped()
-    } else {
-        std::process::Stdio::null()
-    });
-    child.stdout(std::process::Stdio::piped());
-    child.stderr(std::process::Stdio::piped());
-    child.kill_on_drop(true);
     let binary = command
         .split_whitespace()
         .next()
@@ -518,41 +563,22 @@ pub(crate) async fn run_agent(
             format!("{feature} uses {label} (`{binary}`), which isn't installed on this computer. Install it, or pick another Background model in Settings > Background model."),
         )
     };
-    let mut process = child.spawn().map_err(|_| {
-        let err = missing();
-        crate::server::title_generation::record_background_model_error(
-            &state.paths,
-            feature,
-            label,
-            &err.message,
-        );
-        err
-    })?;
-    if let (Some(prompt), Some(mut pipe)) = (stdin, process.stdin.take()) {
-        // A CLI that exits before reading its prompt closes the pipe; its exit status says why.
-        let _ = pipe.write_all(prompt.as_bytes()).await;
-        drop(pipe);
-    }
-    let output = tokio::time::timeout(GENERATION_TIMEOUT, process.wait_with_output())
+    let output = run_one_shot(&state.paths, cwd, shell_command, stdin, GENERATION_TIMEOUT)
         .await
-        .map_err(|_| {
-            let err = failure(
-                "timeout",
-                format!(
-                    "{label} took longer than {} seconds. Try again.",
-                    GENERATION_TIMEOUT.as_secs()
-                ),
-            );
-            crate::server::title_generation::record_background_model_error(
-                &state.paths,
-                feature,
-                label,
-                &err.message,
-            );
-            err
-        })?
         .map_err(|error| {
-            let err = failure("failed", format!("{label} could not run: {error}"));
+            let err = match error {
+                OneShotError::NotStarted => missing(),
+                OneShotError::TimedOut => failure(
+                    "timeout",
+                    format!(
+                        "{label} took longer than {} seconds. Try again.",
+                        GENERATION_TIMEOUT.as_secs()
+                    ),
+                ),
+                OneShotError::Lost(error) => {
+                    failure("failed", format!("{label} could not run: {error}"))
+                }
+            };
             crate::server::title_generation::record_background_model_error(
                 &state.paths,
                 feature,
@@ -561,19 +587,15 @@ pub(crate) async fn run_agent(
             );
             err
         })?;
-    if output.status.success() {
+    if output.success {
         crate::server::title_generation::record_background_model_success(
             &state.paths,
             feature,
             label,
         );
-        // See CDXC:SessionTitles 2026-12-08 on `interactive_command_output_args` and `strip_terminal_escapes`.
-        return Ok(crate::platform::shell::extract_interactive_command_stdout(
-            &String::from_utf8_lossy(&output.stdout),
-            &stdout_marker,
-        ));
+        return Ok(output.stdout);
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr;
     let lowered = stderr.to_lowercase();
     if [
         "is not recognized",
@@ -600,7 +622,7 @@ pub(crate) async fn run_agent(
         .filter(|line| !line.is_empty())
         .next_back()
         .map(|line| line.chars().take(200).collect::<String>())
-        .unwrap_or_else(|| format!("exit code {:?}", output.status.code()));
+        .unwrap_or_else(|| format!("exit code {:?}", output.code));
     let err = failure(
         "agentUnavailable",
         format!("{label} couldn't finish {feature}: {reason}"),
@@ -615,7 +637,7 @@ pub(crate) async fn run_agent(
 }
 
 /// The agent's answer without a wrapping code fence or stray whitespace.
-fn clean_summary(output: &str) -> String {
+pub(crate) fn clean_summary(output: &str) -> String {
     let trimmed = output.trim();
     let unfenced = trimmed
         .strip_prefix("```markdown")

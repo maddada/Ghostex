@@ -10,12 +10,27 @@
 use crate::{language, tr, tr_args, Language};
 
 const SENT: &[&str] = &[
+    "A biology safety check stopped the reply. Pick your old model in the chat box to go back.",
+    "A biology safety check stopped {model}'s reply. Pick {same} in the chat box to go back.",
+    "A cybersecurity safety check stopped the reply. Pick your old model in the chat box to go back.",
+    "A cybersecurity safety check stopped {model}'s reply. Pick {same} in the chat box to go back.",
+    "A new chat opens when it is ready. This can take a few minutes.",
+    "A safety check stopped a helper",
+    "A safety check stopped it as well. Try again, or open a new chat with an empty box.",
+    "A safety check stopped the reply",
+    "A safety check stopped the reply. Pick your old model in the chat box to go back.",
+    "A safety check stopped {model}",
+    "A safety check stopped {model}'s reply. Pick {same} in the chat box to go back.",
     "Agents can only read through this workspace's connectors for now, and the damaged file is kept as {file}. Set the rules again in Settings > Connectors.",
     "Agents can only read through this workspace's connectors until it can. Check that you can open {path}.",
     "Autopilot is off, on its strictest settings, and the damaged file is kept as {file}. Set it up again in Settings > Autopilot.",
     "Autopilot stays off until it can. Check that you can open {path}.",
     "Autopilot's settings file was damaged",
+    "Change your message and send it again. If it is stopped again, start a new chat.",
+    "Claude switched to {model}",
+    "Codex used another model",
     "Connector rules file was damaged",
+    "Continue in a new chat",
     "Could not keep a copy of the message's picture.",
     "Couldn't apply the permission level everywhere",
     "Couldn't bring this chat's work along, so it wasn't restored. Try again, or restart Ghostex if it keeps happening.",
@@ -39,9 +54,12 @@ const SENT: &[&str] = &[
     "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.",
     "Ghostex uses the last saved rules until it can. Check that you can open {path}.",
     "Ghostex uses your last saved settings until it can. Check that you can open {path}.",
+    "Its part of the work may be missing. Check the answer before you use it.",
     "Kept your lower permission level",
     "Nothing was lost. Press Try Again, or restart Ghostex if it keeps happening.",
     "On Windows, the Bot API works only with a GBot on Claude Code. Change the agent {name} runs on in its Profile, then try again.",
+    "Open an empty chat",
+    "Something earlier in this chat may be the reason. A new chat starts without it.",
     "The Bot API works only with a GBot on Claude Code or Codex. Change the agent {name} runs on in its Profile, then try again.",
     "The agent's terminal could not be reached, so nothing was typed.",
     "The chat changed while your message was going out, so nothing was sent. Send it again.",
@@ -49,14 +67,27 @@ const SENT: &[&str] = &[
     "The file is over 32 KB, so saving here would cut it. Use Open file to change it.",
     "The first message to a box cannot carry images. Send the text first, then attach images once the box is running.",
     "The last saved rules are back, and the damaged file is kept as {file}. Check them in Settings > Connectors.",
+    "The last step was taken back. Everything before it is still there.",
     "The lower level is saved but isn't in effect everywhere yet. Ghostex keeps trying, or restart Ghostex to apply it.",
+    "The summary didn't work",
+    "The summary was stopped too",
+    "This can happen with harmless work. Send a new message, or choose another way.",
     "This file is a link to a place outside the project, or to a file that is gone. Change the real file instead, or replace the link.",
     "This message is too long to send at once. Split it into smaller parts, or attach it as a file.",
+    "This reply came from {model}, because a safety check flagged your message.",
+    "This reply came from {model}.",
     "To sign in, press the sign-in button on the card above the chat box.",
+    "Try again",
+    "Try again, or open a new chat with an empty box.",
     "Update Ghostex there to see if it's in use",
+    "Writing the summary…",
     "Your last saved settings are back, and the damaged file is kept as {file}. Check them in Settings > Autopilot.",
+    "Your message is back in the chat box. Change it and send it again, or choose another way.",
+    "Your organization doesn't allow the model you picked.",
+    "Your organization doesn't allow {model}.",
     "{computer} was offline for a day.",
     "{count} messages are already waiting. Wait for some to go out, or remove one.",
+    "{model} was stopped again",
     "{path} is damaged, and Ghostex couldn't set it aside. Move the file somewhere else, then try again.",
     "{path} is damaged, so the skill is still on for Claude. Repair or remove the file, then try again.",
 ];
@@ -69,8 +100,11 @@ pub fn tr_sent(message: &str) -> String {
     if SENT.contains(&message) {
         return tr(message).to_owned();
     }
+    // The longest: "A safety check stopped {model}" also fits what a longer sentence says.
     SENT.iter()
-        .find_map(|sentence| Some(tr_args(sentence, &filled_in(sentence, message)?)))
+        .filter_map(|sentence| Some((sentence, filled_in(sentence, message)?)))
+        .max_by_key(|(sentence, _)| sentence.len())
+        .map(|(sentence, filled)| tr_args(sentence, &filled))
         .unwrap_or_else(|| message.to_owned())
 }
 

@@ -682,7 +682,11 @@ impl SessionChatTerminalNotice {
     /// leaves to the terminal is one too.
     pub fn is_screen_approval(&self) -> bool {
         !self.auto_trust
-            && (self.kind == SESSION_CHAT_NOTICE_PERMISSION_PROMPT && self.blocks_input
+            && ((self.kind == SESSION_CHAT_NOTICE_PERMISSION_PROMPT
+                // A safety check stopped Claude in a terminal: the user asked for the red dot on
+                // it too (CDXC:SessionChat 2026-12-24 DECISION in model_switch_question.rs).
+                || self.kind == SESSION_CHAT_NOTICE_SESSION_PAUSED_PROMPT)
+                && self.blocks_input
                 || self.kind == SESSION_CHAT_NOTICE_OMP_INPUT_BLOCKED
                     && self.is_permission_request())
     }

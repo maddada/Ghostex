@@ -7,6 +7,7 @@ open_string_enum! {
     CloudProviderId {
         Instabox => "instabox",
         Boat => "boat",
+        Agent37 => "agent37",
         Local => "local",
     }
 }
@@ -17,6 +18,7 @@ impl CloudProviderId {
         match self {
             Self::Instabox => "Instabox",
             Self::Boat => "Boat",
+            Self::Agent37 => "Agent 37",
             Self::Local => "Local (Docker)",
             Self::Other(value) => value.as_str(),
         }

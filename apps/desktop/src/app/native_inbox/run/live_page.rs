@@ -30,6 +30,19 @@ use crate::app::window::visual_page_modal::{
 const RELOAD: &str =
     "try{window.ghostex&&ghostex.__flush&&ghostex.__flush();}finally{location.reload();}";
 
+/// Says when the page stands still again after it was scrolled or used, for the picture that rides
+/// out with its card (`carry_page_out` in native_chat/inbox_catch_up/look.rs).
+const PAGE_RESTS_SCRIPT: &str = r#";(() => {
+  if (window !== window.top) return;
+  let soon = 0;
+  const later = () => {
+    clearTimeout(soon);
+    soon = setTimeout(() => window.__ghostexPageBridge?.('{"type":"pageRests"}'), 150);
+  };
+  for (const kind of ['scroll', 'click', 'input', 'transitionend'])
+    addEventListener(kind, later, { capture: true, passive: true });
+})();"#;
+
 /// The page on screen, shared with the browser's own handlers.
 #[derive(Default)]
 struct Shown {
@@ -301,8 +314,11 @@ impl InboxPage {
         CefSurface::hold_until_first_paint(&surface, cx);
         let callbacks = find_callbacks(cx);
         surface.read(cx).set_find_callbacks(Some(callbacks));
-        if let Some(mut bridge) = CefSurface::install_page_bridge(&surface, PAGE_SUBMIT_SCRIPT, cx)
-        {
+        if let Some(mut bridge) = CefSurface::install_page_bridge(
+            &surface,
+            &format!("{PAGE_SUBMIT_SCRIPT}{PAGE_RESTS_SCRIPT}"),
+            cx,
+        ) {
             self.run_view.live._bridge = Some(cx.spawn(async move |this, cx| {
                 while let Some(said) = bridge.next().await {
                     let Ok(said) = serde_json::from_str::<Value>(&said) else {
@@ -332,6 +348,14 @@ impl InboxPage {
     fn live_page_said(&mut self, said: &Value, cx: &mut Context<Self>) {
         use crate::app::pending_actions;
         let live = &self.run_view.live;
+        if said["type"] == "pageRests" {
+            if let Some(surface) = live.surface.clone() {
+                surface.update(cx, |surface, cx| {
+                    surface.take_picture_if_due(std::time::Duration::ZERO, cx)
+                });
+            }
+            return;
+        }
         let for_box = crate::app::page_change_box::is_change_box_message(said);
         if !for_box && !pending_actions::is_page_hand_off(said) {
             return;

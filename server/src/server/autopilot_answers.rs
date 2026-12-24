@@ -1065,6 +1065,19 @@ pub(super) fn decide_prompt(
 
     // A stored prompt: an agent's question, a Connectors card, or a hook permission card.
     if let Some(prompt) = stored.as_deref().and_then(parse_stored_session_chat_prompt) {
+        // Which model goes on after a safety check is the user's choice alone
+        // (CDXC:SessionChat 2026-12-24 DECISION in server/src/model_switch_question.rs).
+        if crate::model_switch_question::is_model_switch_question(&prompt) {
+            return decision(
+                "question",
+                "A safety check stopped Claude, and it asks whether another model may carry on."
+                    .to_string(),
+                PromptAct::Leave {
+                    note: "A safety check stopped Claude. You decide whether another model carries on."
+                        .to_string(),
+                },
+            );
+        }
         match prompt {
             SessionChatInteractivePrompt::Question {
                 questions,

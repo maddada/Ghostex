@@ -960,7 +960,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "cloud providers | connect | list | create | resume | stop | delete | spend | cap [--json]",
-            "Run agent sessions on Cloud Boxes: connect Instabox or Boat, start, wake, stop and delete boxes, and see this month's spend (ghostex cloud --help)",
+            "Run agent sessions on Cloud Boxes: connect Instabox, Boat or Agent 37, start, wake, stop and delete boxes, and see this month's spend (ghostex cloud --help)",
         ),
         format_help_command(
             "gbots --help",

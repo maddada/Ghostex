@@ -1823,7 +1823,8 @@ where they are while you open, change and close views.
 - Panel animations: showing or hiding the sidebar, the side panel, the Agents Panel
   and the bottom or right command pane slides it open or closed; the side panel and a
   right-docked pane slide in from the window's right edge, and the command pane's
-  terminals fade in as it finishes opening. Animations (Settings > Window & Layout > Panels, a page Settings shows when Experience is
+  terminals fade in as it finishes opening. In the full screen Inbox, the list
+  and the item beside it move the same way. Animations (Settings > Window & Layout > Panels, a page Settings shows when Experience is
   Advanced) sets the speed: Off, Slow, Normal (the default) or Fast. With Reduce Motion turned on in your computer's
   settings, panels always open and close instantly (`panelAnimationSpeed`).
 - Pane width: agent panes have a minimum resize width of 388px, and so does the
@@ -1985,6 +1986,24 @@ where they are while you open, change and close views.
   also shows a "Model change failed" row in the list above the chat box; click it
   for the agent's diagnostic, including the model and thinking level you picked.
   Pick model opens the model menu.
+- "A safety check stopped Claude" (with whichever model it was) in a chat means Claude's
+  own safety check stopped its reply, and nothing goes on until you choose. The session
+  shows a red dot and you get a notification, on the phone too. Only you can answer:
+  Autopilot and coordinators never pick for you. Your last message is back in the chat
+  box, with its pictures and files and anything you had already typed there, so you can
+  change it and send it again. If Claude had already done part of the work, only the
+  step that was stopped is taken out, and files it changed stay as they are.
+  **Continue in a new chat** writes a summary of the chat without the part that was
+  stopped and puts it in the box of a new chat right below this one; read it, then
+  send it. It uses a little of your Claude limit. **Use Opus 4.8** goes on in the same
+  chat with that other model. A chat that runs in a terminal has only Claude's own two
+  choices, on its card and in the terminal: the other model, or edit your message
+  there. If you turned on "Switch automatically" in Claude Code itself, Claude switches
+  without asking. A subagent can't ask: it stops, Claude goes on without it, and the
+  chat says "A safety check stopped a helper".
+- "Claude switched to Sonnet 5.6" with "Your organization doesn't allow Opus 5.6." under it
+  (with whichever models they are) means your organization's Claude settings don't allow
+  the model you picked, so Claude uses another one. Only your administrator can change that.
 - "Claude switched to Opus 4.8" in a chat (with whichever model it was) means Claude Code
   moved the chat to another model by itself, after its safety check stopped a reply. The
   line under it says why. The chat stays on that model; pick the old one again in the
@@ -5190,7 +5209,10 @@ getting past the error, or retrying is switched off while the error stands, the
 bell gets one Failed notification for that error, and only one even if the agent
 reported the same error itself, until you send the agent a new message (from the
 chat, or by typing it in the agent's terminal) or it works normally for a minute;
-Ghostex's own retry messages do not count as new. When Ghostex moves the session
+Ghostex's own retry messages do not count as new. "A safety check stopped the reply" is
+another card: Claude would not answer that message, and trying it again unchanged does not
+help. Change the message and send it again, or start a new chat; Claude's own words are
+under Details. When Ghostex moves the session
 to another account by itself, that is still the same error; picking another
 account yourself starts over. A usage limit and Stop retrying never send one.
 A sleeping session whose account is already at its limit wakes on another
@@ -5637,6 +5659,8 @@ outside the sandbox, once Codex trusts the project.
 When an MCP server fails to start, one of your hooks stops a reply, or Auto mode's
 reviewer denies a command, a Native Codex chat shows a card that says so, with the
 server's error, the hook's reason or the reviewer's words under Details.
+"Codex used another model" means Codex itself had another model write that reply, because a
+safety check flagged your message; the card goes when you send the next one.
 When Codex cannot report its sandbox settings for one of these chats, the chat starts
 read-only and a card says so; Mode in the model list changes it. The same happens when a
 permission profile of your own has a writable folder that Ghostex cannot keep in place
@@ -10007,8 +10031,8 @@ CLI: `ghostex create-agent claude-cloud --project-id <id> --prompt "<task>"`,
 
 ## Cloud Boxes (sessions on a machine in the cloud)
 
-A Cloud Box is a Linux machine on your own Instabox (instabox.sh) or Boat
-(boat.dev) account that runs a Ghostex session: the agent works there, not on
+A Cloud Box is a Linux machine on your own Instabox (instabox.sh), Boat
+(boat.dev) or Agent 37 (agent37.com) account that runs a Ghostex session: the agent works there, not on
 this computer, and keeps working when this computer sleeps. Ghostex never
 bills; your provider account does. Cloud Boxes is a built-in extension, off by
 default (Settings > Extensions > Staff picks, `cloudBoxesEnabled`); it stays on
@@ -10021,7 +10045,13 @@ choice in a new chat's setup bar shows once you've connected a provider
 - **Connect a provider**: Settings > Cloud Boxes > Providers. Instabox's
   Connect signs in in your browser. Boat's Connect asks for your Boat email,
   opens Boat's page and shows a 6-digit code to type there. Paste Key takes an
-  API key instead. Free plans and trials work; Settings shows their limits
+  API key instead. For Agent 37, click Paste Key and save the API key from
+  your Agent 37 dashboard. Pick Agent 37 and a size under Cloud Box in a new
+  chat. Running boxes share 32 GB of memory before the first top-up. If you
+  hit that limit, stop another box or pick a smaller size. Agent 37 charges
+  for disk even while stopped. Delete the box to end charges. Spending shows
+  the whole workspace for today (UTC) and this month. Compute can take up
+  to two hours to appear. Free plans and trials work; Settings shows their limits
   (Instabox free: one box at a time, and a paused or stopped one counts, so
   delete it in Your boxes to start another; a box that failed before Instabox
   made it doesn't count. Boat trial: boxes stop after 2 hours). When Instabox
@@ -10072,7 +10102,7 @@ choice in a new chat's setup bar shows once you've connected a provider
 - **Cost and stopping**: Settings > Cloud Boxes shows this month's spend per
   provider and in total. The Monthly cap warns at 80% and starts no new box at
   100%; running boxes keep running. A box with no agent working and no
-  terminal open pauses (Instabox) or stops (Boat) after 15 minutes; opening its
+  terminal open pauses (Instabox or Agent 37) or stops (Boat) after 15 minutes; opening its
   session shows the last transcript without waking it, and sending a message
   wakes it. When every session on a box is archived it stops, and is deleted
   after 7 days unless it has unpushed work. Your boxes lists every box with

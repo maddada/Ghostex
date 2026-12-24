@@ -715,7 +715,16 @@ async fn send_message_attempt(
     the user, across CLI and Native (ACP) sessions alike.
     */
     if !interrupt && crate::presentation::effective_lifecycle_state(&target.session) == "running" {
-        if let Some(reason) = session_prompt_open(state, &target).await {
+        // After a safety check stop the user's own message is their answer to the card
+        // (model_switch_question/take_back.rs), so it doesn't wait for one.
+        let answers_card = draft_version.is_some()
+            && crate::model_switch_question::open_card(&target.session).is_some();
+        let prompt_open = if answers_card {
+            None
+        } else {
+            session_prompt_open(state, &target).await
+        };
+        if let Some(reason) = prompt_open {
             crate::session_chat_send_diagnostics::record_send_recovery(
                 state,
                 "sessionChatSendHeldForQuestion",
@@ -1242,6 +1251,17 @@ pub(crate) async fn handle_interrupt_session_chat_http(
         }
         let antigravity_was_active = antigravity_turn_active(&target.session);
         record_session_chat_interrupt(state, &target, &request_id);
+        // Stop on a safety check's card also takes what was stopped out of the chat.
+        if crate::model_switch_question::open_card(&target.session).is_some() {
+            return match crate::model_switch_question::take_back::go_back(state, &target).await {
+                Ok(()) => routed_json(
+                    Some(endpoint_path),
+                    StatusCode::OK,
+                    rpc_success(request_id, json!({ "interrupted": true })),
+                ),
+                Err(error) => domain_error_response(endpoint_path, request_id, error),
+            };
+        }
         return match crate::acp::channel::abort(&target.project_id, &target.session_id).await {
             Ok(()) => {
                 if antigravity_was_active {

@@ -22,16 +22,19 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use ghostex_gx_core::{InboxMark, InboxPart, InboxRun, InboxRunPhase, InboxStepId};
+use ghostex_islands_core::spring::Spring;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, Entity, IntoElement as _, KeyDownEvent, ParentElement as _, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, relative,
+    AnyElement, Context, Entity, InteractiveElement as _, IntoElement as _, KeyDownEvent,
+    ParentElement as _, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, px, relative,
 };
 use gpui_component::input::TextareaState;
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 use web_time::{Duration, Instant};
 
+use super::motion::{Side, SplitFrame, finished_name, row_name};
 use super::page::InboxPage;
 use super::parts::at;
 use super::rows::text;
@@ -40,11 +43,14 @@ use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_chat::keyboard::matches_configured_inbox_hotkey as bound;
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_sidebar::menus::MenuOwner;
+use crate::app::panel_motion::{panel_motion_duration, panel_spring};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla};
 
 /// The list beside an item, and on a page narrower than `NARROW`.
 const LIST_WIDTH: f32 = 336.0;
 const LIST_WIDTH_NARROW: f32 = 290.0;
+/// What of the list beside an item is not a row's title: the icon before it, the time after it.
+const BESIDE_TITLE: f32 = 90.0;
 const NARROW: f32 = 920.0;
 /// A page narrower than this has no room for a list beside the item.
 const NO_LIST: f32 = 640.0;
@@ -69,8 +75,6 @@ pub(in crate::app::native_inbox) struct RunView {
     /// What was drawn beside the list last, and when it came.
     shown: Option<(InboxRunPhase, Option<InboxStepId>)>,
     came: Option<Instant>,
-    /// When the run came on screen: its list moves in from the page's whole width.
-    began: Option<Instant>,
     reply: Option<ReplyBox>,
     /// The words of a reply that was put aside, by its item.
     drafts: HashMap<String, String>,
@@ -81,6 +85,9 @@ pub(in crate::app::native_inbox) struct RunView {
     list_scroll: ScrollHandle,
     /// The list still has to be scrolled to the row that is open.
     reveal: Rc<Cell<bool>>,
+    /// Where it scrolls to for that, and the glide it is on with when that last moved.
+    scroll_to: Rc<Cell<Option<f32>>>,
+    scrolling: Option<(Spring, Instant)>,
     live: live_page::LivePage,
 }
 
@@ -106,15 +113,69 @@ impl InboxPage {
             .is_some_and(|came| came.elapsed() < SETTLE)
     }
 
-    /// The list and what is beside it.
+    /// Where the list and the item stand this frame, on their way or at rest.
+    pub(super) fn step_split(
+        &mut self,
+        run: Option<&Rc<InboxRun>>,
+        cx: &mut Context<Self>,
+    ) -> SplitFrame {
+        // In the window's own points, as everything of the move is.
+        let page = (self.page_bounds.get()).map(|bounds| f32::from(bounds.size.width));
+        let list = if self.has_run_list() {
+            f32::from(at(self.run_list_width() * self.look().list_share()))
+        } else {
+            0.0
+        };
+        self.split.title = at(self.run_list_width() - BESIDE_TITLE);
+        let split = self.split.sample(
+            run,
+            page.map_or(0.0, |page| (page - list).max(0.0)),
+            cx.reduce_motion() || panel_motion_duration().is_zero() || page.is_none(),
+            [&self.scroll, &self.run_view.list_scroll],
+            Instant::now(),
+        );
+        let leaves = run.is_none() && split.moving();
+        self.look_mut().stand_aside(px(split.aside()), leaves);
+        if split.turned {
+            let drawn = run.or(self.split.leaving());
+            let rows = drawn.and_then(|run| run.current().cloned().zip(run.step()));
+            let rows = rows.map_or(Vec::new(), |(on, step)| {
+                let row = match on {
+                    InboxStepId::One(key) => row_name(&key),
+                    InboxStepId::Finished(project) => finished_name(&project),
+                };
+                // Several finished rows of a project are one line in one of the lists.
+                let folded = (step.entries.iter())
+                    .find(|entry| entry.part == InboxPart::Finished)
+                    .map(|entry| finished_name(&entry.project));
+                [Some(row), folded].into_iter().flatten().collect()
+            });
+            self.split.hold(rows);
+        }
+        split
+    }
+
+    /// The list and what is beside it. `leaving` while they make room for the list `alone`, which
+    /// is drawn too as long as they move.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_run(
         &mut self,
         run: &Rc<InboxRun>,
+        leaving: bool,
+        split: &SplitFrame,
+        alone: Option<AnyElement>,
         p: &ModalPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.note_run_step(run, window, cx);
+        if !leaving {
+            self.note_run_step(run, window, cx);
+        }
+        if split.turned && !leaving {
+            // Its row keeps its place on screen instead.
+            self.run_view.reveal.set(false);
+        }
+        let scrolls = self.scroll_run_list(cx);
         let shows_page = run.phase == InboxRunPhase::Item
             && run.step().is_some_and(|step| {
                 step.entries.len() == 1 && step.entries[0].row["page"].is_object()
@@ -143,8 +204,22 @@ impl InboxPage {
                 .flex_shrink_0()
                 .h_full()
                 .ml(at(-self.run_list_width() * (1.0 - share)))
-                .child(self.render_run_list(run, p, cx))
+                .when(split.moving(), |list| list.w_full())
+                .child(self.render_run_list(run, split, p, cx))
         });
+        let pane = v_flex().min_w_0().h_full().pt(at(8.0)).child(pane);
+        let sides = h_flex()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .items_stretch()
+            .overflow_hidden();
+        let sides = if split.moving() {
+            self.moving_sides(sides, leaving, split, alone, list, pane)
+        } else {
+            sides.children(list).child(pane.flex_1())
+        };
         v_flex()
             .flex_1()
             .min_h_0()
@@ -156,22 +231,94 @@ impl InboxPage {
                         div()
                             .h_full()
                             .w(relative(run.progress()))
+                            .when(split.moving(), |line| line.opacity(split.pane.opened))
                             .bg(hsla(p.foreground)),
                     )
                 },
             ))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .items_stretch()
-                    .overflow_hidden()
-                    .children(list)
-                    .child(v_flex().flex_1().min_w_0().h_full().pt(at(8.0)).child(pane)),
-            )
-            .children(self.catch_up_pulse())
+            .child(sides)
+            .children(self.catch_up_pulse(split.moving() || scrolls))
             .into_any_element()
+    }
+
+    /// Both lists up to the edge they share with the item, which moves in or out with it. A press
+    /// reaches the list that is seen, which is the last one here.
+    fn moving_sides(
+        &self,
+        sides: gpui::Div,
+        leaving: bool,
+        split: &SplitFrame,
+        alone: Option<AnyElement>,
+        beside: Option<gpui::Div>,
+        pane: gpui::Div,
+    ) -> gpui::Div {
+        let edge = (at(self.page_width()) - px(split.pane.extent)).max(px(0.0));
+        let pressed = split.pressed();
+        let layer = |list: AnyElement, side: Side| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .h_full()
+                .w(edge)
+                .overflow_hidden()
+                .opacity(split.shows(side))
+                .when(side == pressed, |layer| layer.occlude())
+                .child(list)
+        };
+        let beside = beside.map(|list| list.into_any_element());
+        let alone = alone.map(|list| layer(list, Side::Alone));
+        let beside = beside.map(|list| layer(list, Side::Beside));
+        let (under, over) = match pressed {
+            Side::Beside => (alone, beside),
+            Side::Alone => (beside, alone),
+        };
+        sides.children(under).children(over).child(
+            div()
+                .absolute()
+                .top_0()
+                .left(edge)
+                .h_full()
+                .w(px(split.pane.content_extent))
+                .child(pane.size_full())
+                .when(leaving, |pane| {
+                    pane.child(div().absolute().inset_0().occlude())
+                }),
+        )
+    }
+
+    /// Moves the list on to the row that is open. Whether it still has a way to go.
+    fn scroll_run_list(&mut self, cx: &mut Context<Self>) -> bool {
+        let view = &mut self.run_view;
+        let scroll = &view.list_scroll;
+        let now = Instant::now();
+        let to = view.scroll_to.take();
+        if to.is_none() && view.scrolling.is_none() {
+            return false;
+        }
+        let mut offset = scroll.offset();
+        if let Some(to) = to {
+            let mut spring = Spring::new(f32::from(offset.y), panel_spring());
+            spring.to(to);
+            view.scrolling = Some((spring, now));
+        }
+        let Some((mut spring, last)) = view.scrolling.take() else {
+            return false;
+        };
+        // The reader scrolls it: it is theirs.
+        if (f32::from(offset.y) - spring.value).abs() > 0.5 {
+            return false;
+        }
+        if cx.reduce_motion() || panel_motion_duration().is_zero() {
+            spring.snap(spring.target);
+        } else {
+            spring.step(now.saturating_duration_since(last).as_secs_f32().min(0.05));
+        }
+        offset.y = px(spring.value);
+        scroll.set_offset(offset);
+        let more = !spring.settled();
+        view.scrolling = more.then_some((spring, now));
+        more
     }
 
     /// Another item, the start or the end came on screen: what was open on the last one is put
@@ -182,9 +329,6 @@ impl InboxPage {
             return;
         }
         self.close_run_reply(cx);
-        if self.run_view.shown.is_none() {
-            self.run_view.began = Some(Instant::now());
-        }
         self.run_view.shown = now;
         self.run_view.came = Some(Instant::now());
         self.run_view.ticks.clear();
@@ -212,15 +356,22 @@ impl InboxPage {
         }
     }
 
-    /// The run is over or was stopped.
-    pub(super) fn note_no_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.run_view.shown.is_none() {
-            return;
+    /// The run is over or was stopped: the keys are the list's again at once, and what was beside
+    /// it is put away when it is `gone` from the screen.
+    pub(super) fn note_no_run(&mut self, gone: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.run_view.shown.take().is_some() {
+            self.close_run_reply(cx);
+            self.take_keyboard_after_draw(window, cx);
         }
-        self.close_run_reply(cx);
-        self.hide_live_page(cx);
-        self.run_view = RunView::default();
-        self.take_keyboard_after_draw(window, cx);
+        if gone && self.run_view.came.is_some() {
+            self.hide_live_page(cx);
+            self.run_view = RunView::default();
+        }
+    }
+
+    /// The run on screen, also while its item leaves.
+    fn run_drawn(&self, cx: &gpui::App) -> Option<Rc<InboxRun>> {
+        self.run(cx).or_else(|| self.split.leaving().cloned())
     }
 
     /// The page stays, but its window shows something else now. The next draw brings its Live page
