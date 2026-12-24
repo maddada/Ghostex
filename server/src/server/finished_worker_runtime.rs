@@ -1,0 +1,453 @@
+//! Closes a coordinator's finished workers by themselves: two hours after a worker was marked done
+//! and nothing happened in it since, what it still needs from the user goes to the Inbox, then its
+//! session closes. The rules, and the user's decision, are in coordinators/finished_workers.rs.
+//!
+//! CDXC:Coordinators 2026-12-24 WHY:
+//! gxserver keeps the clock, so workers close with the app closed. A worker on another computer is
+//! read, checked and closed by that computer's gxserver (`/api/finishedWorkers`), which alone can see
+//! its folders and transcript; one that is too old to answer keeps its workers open. The Inbox
+//! question is stored before the close, so a crash between the two never loses it, and `askedFor`
+//! keeps the next pass from asking twice.
+//! SEE-ALSO: server/src/server/session_keep_open.rs (what keeps a worker open),
+//! server/src/server/subworker_runtime.rs (a worker's own subworkers, which close under their rule).
+
+use super::*;
+
+use std::collections::HashMap;
+
+use crate::coordinators::{
+    self, FinishedMark, FinishedWorker, FinishedWorkerKey, OpenPoint, SessionKey, WorkThread,
+    FINISHED_WORKERS_ENDPOINT,
+};
+use crate::ids::create_global_session_ref;
+use crate::security::Principal;
+
+const TICK: Duration = Duration::from_secs(60);
+/// After a start, sessions, hooks and other computers settle first.
+const FIRST_TICK_AFTER: Duration = Duration::from_secs(120);
+/// A worker that must stay is looked at again after this; one with unmerged work, which asks GitHub,
+/// after the longer time.
+const RETRY_MS: i64 = 5 * 60_000;
+const UNMERGED_RETRY_MS: i64 = 30 * 60_000;
+
+type RetryAt = HashMap<FinishedWorkerKey, i64>;
+
+/// What one worker's look came to.
+enum Look {
+    /// Closed, now or before.
+    Closed,
+    NotYet,
+    /// It must stay open for now, and why.
+    Kept(String),
+    /// It may close once these are in the Inbox.
+    Ready(Vec<OpenPoint>),
+}
+
+pub(crate) fn start_finished_worker_runtime(state: Arc<AppState>) {
+    // Apart, so a computer that answers slowly never holds up the ones here.
+    for remote in [false, true] {
+        let state = state.clone();
+        let retry_at = Arc::new(Mutex::new(RetryAt::new()));
+        let mut shutdown = state.shutdown_tx.subscribe();
+        tokio::spawn(async move {
+            let mut wait = FIRST_TICK_AFTER;
+            loop {
+                tokio::select! {
+                    _ = shutdown.recv() => break,
+                    _ = tokio::time::sleep(wait) => {}
+                }
+                wait = TICK;
+                let (state, retry_at) = (state.clone(), retry_at.clone());
+                let _ = tokio::task::spawn_blocking(move || {
+                    let mut retry_at = retry_at
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    tick(&state, &mut retry_at, remote)
+                })
+                .await;
+            }
+        });
+    }
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+fn tick(state: &AppState, retry_at: &mut RetryAt, remote: bool) -> Option<()> {
+    let db = open_gxserver_database(&state.paths).ok()?;
+    if !coordinators::closes_finished_workers(&state.paths) {
+        return coordinators::forget_finished_since(&db).ok();
+    }
+    let since = coordinators::finished_since(&db).ok()?;
+    let workers = coordinators::list_finished_workers(&db, &since).ok()?;
+    retry_at.retain(|key, _| workers.iter().any(|worker| worker.key == *key));
+    for worker in workers.iter().filter(|worker| worker.is_remote() == remote) {
+        if retry_at.get(&worker.key).is_some_and(|at| now_ms() < *at) {
+            continue;
+        }
+        let look = match remote {
+            true if !worker.is_due(None, now_ms()) => continue,
+            true => ask_computer(worker, false),
+            false => look_at(state, &db, &worker.session_key(), Some(worker)),
+        };
+        let look = match look {
+            Look::Ready(points) => settle(state, &db, worker, points),
+            other => other,
+        };
+        match look {
+            Look::Closed => {
+                let _ = coordinators::mark_finished_worker(
+                    &db,
+                    &worker.key,
+                    FinishedMark::Closed,
+                    &worker.done_at,
+                );
+            }
+            Look::NotYet | Look::Ready(_) => {}
+            Look::Kept(reason) => {
+                let unmerged = reason == super::session_keep_open::HOLDS_WORK;
+                if unmerged {
+                    tell_unmerged(&db, worker);
+                }
+                let wait = if unmerged {
+                    UNMERGED_RETRY_MS
+                } else {
+                    RETRY_MS
+                };
+                retry_at.insert(worker.key.clone(), now_ms() + wait);
+                log(state, "finishedWorkerKept", worker, Some(reason));
+            }
+        }
+    }
+    Some(())
+}
+
+/// A session on this computer: is it time, may it close, and what does it still need. `worker` is
+/// its record when its coordinator is here too.
+fn look_at(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    key: &SessionKey,
+    worker: Option<&FinishedWorker>,
+) -> Look {
+    let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+    let session = match repository.get_session(&key.0, &key.1) {
+        Err(_) => return Look::Kept("its record can't be read".into()),
+        Ok(None) => return Look::Closed,
+        Ok(Some(session)) => session,
+    };
+    if crate::presentation::effective_lifecycle_state(&session) == "stopped" {
+        return Look::Closed;
+    }
+    let now = now_ms();
+    let last_active = super::session_auto_park::auto_park_activity_ms(
+        &session,
+        &crate::presentation::now_iso(),
+        state.client_presence.session_used_at_ms(&key.0, &key.1),
+    );
+    let due = match worker {
+        Some(worker) => worker.is_due(last_active, now),
+        // Its coordinator's computer counted from the finish.
+        None => last_active.is_none_or(|at| now - at >= coordinators::CLOSE_AFTER_MS),
+    };
+    if !due {
+        return Look::NotYet;
+    }
+    if let Some(reason) = super::session_keep_open::worker_keep_open_reason(db, &repository, key) {
+        return Look::Kept(reason.into());
+    }
+    let Some(report) = crate::notification_feed::body::last_report_markdown(&session) else {
+        return Look::Kept("its last message can't be read".into());
+    };
+    let repo = repository
+        .get_project(&key.0)
+        .ok()
+        .flatten()
+        .and_then(|project| crate::session_links::session_repo(&project, &session));
+    Look::Ready(
+        coordinators::open_points(&report, repo.as_deref())
+            .into_iter()
+            .filter(|point| {
+                !coordinators::is_settled(point, |link| {
+                    super::session_keep_open::link_is_finished(&session, link)
+                })
+            })
+            .collect(),
+    )
+}
+
+/// The coordinator's half: nothing of the worker is still asked, its open points go to the Inbox,
+/// then it closes.
+fn settle(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    worker: &FinishedWorker,
+    points: Vec<OpenPoint>,
+) -> Look {
+    let thread = WorkThread {
+        server_id: worker.key.0.clone(),
+        project_id: worker.key.1.clone(),
+        session_id: worker.key.2.clone(),
+    };
+    let Ok(items) = coordinators::list_work_items(db, &worker.coordinator) else {
+        return Look::Kept("its coordinator's work can't be read".into());
+    };
+    // What it asked itself before it finished; the ones filed below come after.
+    let asks = items
+        .iter()
+        .filter(|item| item.dropped_at.is_none())
+        .flat_map(|item| &item.asks)
+        .any(|ask| {
+            ask.is_open()
+                && ask.asked_at < worker.done_at
+                && ask.from_thread.as_ref() == Some(&thread)
+        });
+    if asks
+        || (!worker.is_remote()
+            && coordinators::unshown_page_title_for_thread(
+                db,
+                &worker.coordinator,
+                &worker.session_key(),
+            )
+            .is_some())
+    {
+        return Look::Kept("a question of it is open".into());
+    }
+    if worker.asked_for.as_deref() != Some(worker.done_at.as_str()) {
+        let since = worker.reported_at.as_deref().unwrap_or(&worker.done_at);
+        let (theirs, points): (Vec<_>, Vec<_>) = points
+            .into_iter()
+            .filter(|point| {
+                !coordinators::is_asked_already(
+                    point,
+                    &items,
+                    |item| item.threads.contains(&thread),
+                    since,
+                )
+            })
+            .partition(|point| point.for_coordinator);
+        if !file_points(state, db, worker, &thread, &points) {
+            return Look::Kept("its open points could not be added to the Inbox".into());
+        }
+        for point in &theirs {
+            coordinators::record_coordinator_digest(
+                db,
+                &worker.coordinator,
+                &format!(
+                    "Finished worker \"{}\" closed. It left this for you: {}",
+                    worker.title, point.detail
+                ),
+            );
+        }
+    }
+    // Picked up again while this ran.
+    if coordinators::done_at_now(db, &worker.key).ok().flatten() != Some(worker.done_at.clone()) {
+        return Look::NotYet;
+    }
+    let closed = match worker.is_remote() {
+        true => matches!(ask_computer(worker, true), Look::Closed),
+        false => {
+            let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+            super::session_keep_open::is_still_quiet(db, &repository, &worker.session_key())
+                && super::session_keep_open::close_by_itself(
+                    state,
+                    &worker.session_key(),
+                    "workerFinished",
+                    &create_global_session_ref(
+                        state.metadata.server_id.as_str(),
+                        &worker.coordinator.0,
+                        &worker.coordinator.1,
+                    ),
+                )
+        }
+    };
+    if !closed {
+        return Look::Kept("it did not close".into());
+    }
+    log(state, "finishedWorkerClosed", worker, None);
+    Look::Closed
+}
+
+/// Puts the points in the coordinator's Inbox and remembers it, all or none. Whether they are there.
+fn file_points(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    worker: &FinishedWorker,
+    thread: &WorkThread,
+    points: &[OpenPoint],
+) -> bool {
+    let answer_goes = if worker.is_remote() {
+        "Your answer goes to its coordinator."
+    } else {
+        "Your answer opens it again."
+    };
+    let file = || -> Result<(), DomainStateError> {
+        let failed = |error: rusqlite::Error| {
+            DomainStateError::corrupt_state(format!("Adding to the Inbox failed: {error}"))
+        };
+        db.execute_batch("SAVEPOINT finished_worker")
+            .map_err(failed)?;
+        for point in points {
+            crate::session_needs_you::add_left_over_ask(
+                db,
+                &worker.coordinator,
+                thread,
+                &worker.title,
+                &point.title,
+                &format!(
+                    "{}\n\nFrom \"{}\", which finished and was closed. {answer_goes}",
+                    point.detail, worker.title
+                ),
+            )?;
+        }
+        coordinators::mark_finished_worker(db, &worker.key, FinishedMark::Asked, &worker.done_at)?;
+        db.execute_batch("RELEASE finished_worker").map_err(failed)
+    };
+    if let Err(error) = file() {
+        let _ = db.execute_batch("ROLLBACK TO finished_worker; RELEASE finished_worker");
+        log(
+            state,
+            "finishedWorkerInboxFailed",
+            worker,
+            Some(error.message),
+        );
+        return false;
+    }
+    if !points.is_empty() {
+        let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+        for (project_id, session_id) in coordinators::refresh_coordinator_panels(db, &repository) {
+            let _ = schedule_presentation_session_delta(
+                state,
+                db,
+                &repository,
+                &project_id,
+                &session_id,
+            );
+            coordinator_runtime::republish_session_chat(state, &project_id, &session_id);
+        }
+    }
+    true
+}
+
+/// Its coordinator hears once, with its next message, what keeps the worker open.
+fn tell_unmerged(db: &rusqlite::Connection, worker: &FinishedWorker) {
+    if worker.held_for.as_deref() == Some(worker.done_at.as_str()) {
+        return;
+    }
+    coordinators::record_coordinator_digest(
+        db,
+        &worker.coordinator,
+        &format!(
+            "Finished worker \"{}\" stays open: it has changes that are not merged or not committed.",
+            worker.title
+        ),
+    );
+    let _ =
+        coordinators::mark_finished_worker(db, &worker.key, FinishedMark::Held, &worker.done_at);
+}
+
+/// Asks the worker's own computer. One that is away, too old or without agent access keeps it.
+fn ask_computer(worker: &FinishedWorker, close: bool) -> Look {
+    let away = || Look::Kept("its computer did not answer".into());
+    let Some(computer) =
+        crate::connected_computers::find(&worker.key.0).filter(|computer| computer.agent_access)
+    else {
+        return away();
+    };
+    let Some(answer) = coordinator_remote_runtime::remote_rpc(
+        &computer,
+        FINISHED_WORKERS_ENDPOINT,
+        json!({ "projectId": worker.key.1, "sessionId": worker.key.2, "close": close }),
+    ) else {
+        return away();
+    };
+    match answer["state"].as_str() {
+        Some("closed") => Look::Closed,
+        Some("notYet") => Look::NotYet,
+        Some("ready") => match serde_json::from_value(answer["points"].clone()) {
+            Ok(points) => Look::Ready(points),
+            Err(_) => away(),
+        },
+        _ => Look::Kept(answer["reason"].as_str().unwrap_or("it stays").to_string()),
+    }
+}
+
+/// `/api/finishedWorkers`: BLOCKING. Looks at a worker here of a coordinator on the calling computer
+/// and, with `close`, closes it when it may.
+pub(super) fn answer_computer(
+    state: &AppState,
+    caller: &Principal,
+    body: &Value,
+) -> Result<Value, DomainStateError> {
+    let params = crate::domain::read_domain_rpc_params(body)?;
+    let text = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let key: SessionKey = (text("projectId"), text("sessionId"));
+    let db = open_gxserver_database(&state.paths)
+        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+    let coordinator = DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .get_session(&key.0, &key.1)?
+        .as_ref()
+        .and_then(coordinators::remote_coordinator_of_session)
+        .filter(|coordinator| {
+            matches!(caller, Principal::Peer { server_id, .. }
+                if coordinator.split(':').next() == Some(server_id.as_str()))
+        })
+        .ok_or_else(|| {
+            DomainStateError::not_found("That session is not a worker of a coordinator there.")
+        })?;
+    let look = match look_at(state, &db, &key, None) {
+        Look::Ready(_) if params.get("close").and_then(Value::as_bool) == Some(true) => {
+            if super::session_keep_open::close_by_itself(
+                state,
+                &key,
+                "workerFinished",
+                &coordinator,
+            ) {
+                Look::Closed
+            } else {
+                Look::Kept("it did not close".into())
+            }
+        }
+        look => look,
+    };
+    Ok(match look {
+        Look::Closed => json!({ "state": "closed" }),
+        Look::NotYet => json!({ "state": "notYet" }),
+        Look::Kept(reason) => json!({ "state": "kept", "reason": reason }),
+        Look::Ready(points) => json!({ "state": "ready", "points": points }),
+    })
+}
+
+fn log(state: &AppState, event: &str, worker: &FinishedWorker, reason: Option<String>) {
+    let entry = crate::logging::GxserverLogInput {
+        level: crate::logging::LogLevel::Info,
+        event: event.to_string(),
+        server_id: Some(state.metadata.server_id.clone()),
+        request_id: None,
+        client: None,
+        duration_ms: None,
+        error: None,
+        details: Some(json!({
+            "serverId": worker.key.0,
+            "projectId": worker.key.1,
+            "sessionId": worker.key.2,
+            "reason": reason,
+        })),
+    };
+    let _ = if event == "finishedWorkerKept" {
+        state.logger.log_routine(
+            crate::logging::DiagnosticLogScenario::ServerLifecycle,
+            entry,
+        )
+    } else {
+        // A chat that closed by itself can always be traced.
+        state.logger.log_record(entry)
+    };
+}

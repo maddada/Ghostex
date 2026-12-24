@@ -195,6 +195,69 @@ pub(crate) fn add_for_thread_with(
     }))
 }
 
+/// Files what a finished worker still needs from the user, before the worker closes by itself
+/// (server/finished_worker_runtime.rs). It goes on the worker's latest line of work, even a finished
+/// one, which is finished again once it is answered; else on a line of its own, named after the
+/// worker. An answer goes to the worker and opens it again; for one on another computer it goes to
+/// the coordinator. Returns the ask's tag.
+pub(crate) fn add_left_over_ask(
+    db: &Connection,
+    coordinator: &SessionKey,
+    worker: &WorkThread,
+    worker_title: &str,
+    title: &str,
+    detail: &str,
+) -> Result<String, DomainStateError> {
+    let threads = crate::coordinators::cached_thread_rows(coordinator);
+    let latest = list_work_items(db, coordinator)?
+        .iter()
+        .filter(|item| item.dropped_at.is_none() && item.threads.contains(worker))
+        .max_by(|left, right| left.updated_at.cmp(&right.updated_at))
+        .map(|item| item.number);
+    let number = match latest {
+        Some(number) => number,
+        None => {
+            let mut params = Map::new();
+            params.insert("op".into(), json!("add"));
+            params.insert(
+                "title".into(),
+                json!(if worker_title.trim().is_empty() {
+                    title
+                } else {
+                    worker_title
+                }),
+            );
+            let (added, _) =
+                handle_work_request(db, coordinator, &threads, &params, 0, &Default::default())?;
+            added["number"].as_i64().unwrap_or_default()
+        }
+    };
+    let ask_floor =
+        crate::session_chat_open_questions::highest_question_tag(&coordinator.0, &coordinator.1)
+            .max(super::api::highest_tag(db, coordinator));
+    let mut params = Map::new();
+    params.insert("op".into(), json!("ask"));
+    params.insert("item".into(), json!(format!("W{number}")));
+    params.insert("text".into(), json!(title));
+    params.insert("detail".into(), json!(detail));
+    params.insert("fromNeedsYou".into(), json!(true));
+    if worker.server_id.is_empty() {
+        params.insert("fromThread".into(), json!(worker));
+    }
+    let chat_tags =
+        crate::session_chat_open_questions::asked_question_tags(&coordinator.0, &coordinator.1);
+    let (item, _) = handle_work_request(db, coordinator, &threads, &params, ask_floor, &chat_tags)?;
+    Ok(item["asks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|ask| ask["open"] == true)
+        .filter_map(|ask| ask["tag"].as_str())
+        .max_by_key(|tag| tag.trim_start_matches('Q').parse::<u64>().unwrap_or(0))
+        .unwrap_or_default()
+        .to_string())
+}
+
 /// The thread's to-dos still open on its coordinator, as `needs-you list` prints them.
 pub(crate) fn list_for_thread(
     db: &Connection,

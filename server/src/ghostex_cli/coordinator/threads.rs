@@ -85,10 +85,11 @@ fn update_remote_thread(
     project_id: &str,
     session_id: &str,
     action: &str,
+    keep_open: bool,
 ) -> CliResult<Value> {
     call_gxserver_rpc(
         "/api/updateRemoteCoordinatorThread",
-        &json!({ "serverId": server_id, "projectId": project_id, "sessionId": session_id, "action": action }),
+        &json!({ "serverId": server_id, "projectId": project_id, "sessionId": session_id, "action": action, "keepOpen": keep_open }),
         &crate::ghostex_cli::args::Flags::default(),
     )
 }
@@ -1118,6 +1119,7 @@ pub(super) fn unlink(parsed: &ParsedArgs) -> CliResult<()> {
             &remote.project_id,
             &remote.session_id,
             "unlink",
+            false,
         )?;
         if parsed.flags.truthy("json") {
             print_json(&result);
@@ -1223,6 +1225,7 @@ pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()>
             &remote.project_id,
             &remote.session_id,
             if resolved { "resolve" } else { "reopen" },
+            resolved && !close_session,
         )?;
         let mut session = json!({ "projectId": remote.project_id, "sessionId": remote.session_id });
         if close_session {

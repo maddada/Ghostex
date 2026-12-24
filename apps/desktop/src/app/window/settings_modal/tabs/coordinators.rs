@@ -735,6 +735,18 @@ impl CoordinatorsTab {
                 cx,
             ));
         }
+        if visible("closeFinishedWorkers") {
+            rows.push(toggle_field(
+                self,
+                p,
+                "closeFinishedWorkers",
+                RowSpec::new("Close finished workers")
+                    .description("A worker's chat closes by itself two hours after it finishes. Anything it still needs from you goes to your Inbox first. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.")
+                    .keyed(&values, "closeFinishedWorkers"),
+                values.bool("closeFinishedWorkers"),
+                cx,
+            ));
+        }
         if visible("orchestratorPlaybook") {
             let summary = ensure_summary_loaded(self, cx);
             let rpc_available = self.rpc_available(cx);

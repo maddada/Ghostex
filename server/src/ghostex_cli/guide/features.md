@@ -6218,7 +6218,15 @@ version of the Projects features in Cursor and Claude Code.
   everything it knew. A message you send it in its chat reopens it the same
   way (typing in its terminal does not). Ask the coordinator to keep a thread open if you want to
   look at it. A done thread kept open stays under its coordinator, drawn as
-  done. You can do it yourself too: right-click a thread and choose
+  done. A finished thread that is still open closes by itself two hours after it was marked
+  done and nothing happened in it since, also with the Ghostex window closed. If its last report
+  still needs something from you (a check, a decision, an approval), that goes to the
+  coordinator's Inbox first, and answering it there opens the thread again; something already
+  settled, such as a pull request that merged since, is not asked. It stays open while it is
+  pinned, has an open question or a running job, has work that is not committed and merged, or
+  was opened again after it closed. Threads finished before this update are left as they are,
+  and chats without a coordinator never close this way. Turn it off with Settings > Coordinators
+  > Close finished workers (`closeFinishedWorkers`). You can do it yourself too: right-click a thread and choose
   **Mark Thread Done** (greyed out while it is working or waiting on you) to
   mark it done and close its session, or **Reopen Thread** on a done thread to
   resume it under its coordinator. On the phone, long-press the thread.
