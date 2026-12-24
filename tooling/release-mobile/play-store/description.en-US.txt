@@ -3,7 +3,7 @@ Ghostex lets you follow and answer the AI coding agents on your computer from yo
 A coding agent is an AI program, such as Claude Code, Codex or OpenCode, that writes and changes code for you. It can work for a long time, then stop to ask you something. With this app you see that, answer, and let it carry on, without going back to your desk.
 
 You need Ghostex on a computer
-This app is a remote control for Ghostex on your Mac, Windows or Linux computer. Install Ghostex there first, from ghostex.dev, and set up at least one agent. The computer has to be on and online. The agents come from other companies, and may need an account with them.
+This app is a remote control for Ghostex on your Mac, Windows or Linux computer. Install Ghostex there first, from ghostex.dev, and set up at least one agent. The computer has to be on and online. The agents come from other companies, and you may need an account with them.
 No computer nearby? Tap "Try demo experience" on the first screen to look around with sample chats.
 
 Follow and answer

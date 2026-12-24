@@ -40,7 +40,7 @@ Play's limits, and the counts for the text in this folder (a trailing newline is
 | --- | ---: | ---: |
 | App name | 25 | 30 |
 | Short description | 69 | 80 |
-| Full description | 2323 | 4000 |
+| Full description | 2327 | 4000 |
 | Release notes (14.1.0) | 416 | 500 |
 
 The name matches the App Store name, `Ghostex: AI Coding Agents`.
