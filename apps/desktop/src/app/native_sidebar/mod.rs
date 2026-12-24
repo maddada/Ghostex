@@ -52,6 +52,8 @@ pub(crate) use menu_state::{SIDEBAR_MENU_ROW_HEIGHT, SIDEBAR_MENU_SEPARATOR_HEIG
 mod feedback_bar;
 pub(crate) mod menus;
 pub(crate) mod model;
+#[cfg(not(ghostex_web))]
+mod narrow_column;
 pub(crate) mod navigation;
 mod new_session_row;
 pub(crate) mod pending_actions;

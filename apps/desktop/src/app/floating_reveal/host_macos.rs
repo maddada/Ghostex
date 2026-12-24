@@ -33,6 +33,7 @@ unsafe extern "C" {
         window_controls: bool,
         radii: *const f64,
         lights_tab: *const f64,
+        closed_width: f64,
     ) -> bool;
     fn GhostexGpuiNativeSidebarRevealLeaving(popup: *mut c_void) -> bool;
     fn GhostexGpuiRevealEdgeSync(root: *mut c_void, visible: bool, x: f64, width: f64);
@@ -177,6 +178,7 @@ impl GhostexGpuiApp {
     ) {
         if let Some(panel) = self.floating_reveal.panel.as_ref() {
             let controls = self.native_window_controls(panel.content);
+            let closed_width = self.floating_reveal_closed_width();
             let visible = unsafe {
                 GhostexGpuiNativeSidebarRevealUpdate(
                     self.parent_ns_view,
@@ -192,6 +194,7 @@ impl GhostexGpuiApp {
                     controls.shown,
                     controls.radii.as_ptr(),
                     controls.lights_tab.as_ptr(),
+                    f64::from(closed_width),
                 )
             };
             if !visible {
@@ -261,6 +264,7 @@ impl GhostexGpuiApp {
                 controls.shown,
                 controls.radii.as_ptr(),
                 controls.lights_tab.as_ptr(),
+                f64::from(self.floating_reveal_closed_width()),
             )
         };
         if !visible {
@@ -289,6 +293,7 @@ impl GhostexGpuiApp {
                 false,
                 std::ptr::null(),
                 std::ptr::null(),
+                0.0,
             );
         }
     }

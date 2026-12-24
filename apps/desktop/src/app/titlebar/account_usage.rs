@@ -613,7 +613,8 @@ pub(crate) const ACCOUNT_USAGE_BADGE_TEXT_SIZE: f32 =
 
 /// A meter's logo under the account's letters, the logo of an account without any (centred in the
 /// same box, so the tiles line up), and the space between the box and what is on the right.
-pub(crate) const ACCOUNT_USAGE_LOGO_SIZE: f32 = 19.2;
+pub(crate) const ACCOUNT_USAGE_LOGO_SIZE: f32 =
+    crate::app::window::native_modal_kit::LETTERED_MARK_SIZE;
 const ACCOUNT_USAGE_PLAIN_LOGO_SIZE: f32 = 14.0;
 pub(crate) const ACCOUNT_USAGE_GAP: f32 = 2.7;
 
@@ -1207,56 +1208,41 @@ impl GhostexGpuiApp {
         let open_background = host.open_background;
         let route = host.route;
 
-        let logo_size = if indicator.is_some() {
-            ACCOUNT_USAGE_LOGO_SIZE
-        } else {
-            ACCOUNT_USAGE_PLAIN_LOGO_SIZE
-        };
-        let logo = div()
-            .relative()
-            .flex_shrink_0()
-            .size(px(ACCOUNT_USAGE_LOGO_SIZE * scale))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
+        let logo = match indicator {
+            Some(letters) => crate::app::window::native_modal_kit::lettered_mark(
+                img(icon_image).size(px(ACCOUNT_USAGE_LOGO_SIZE * scale)),
+                letters,
+                indicator_color.into(),
+                ACCOUNT_INDICATOR_FONT_FAMILY,
+                scale,
+            ),
+            None => div()
+                .relative()
+                .flex_shrink_0()
+                .size(px(ACCOUNT_USAGE_LOGO_SIZE * scale))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(img(icon_image).size(px(ACCOUNT_USAGE_PLAIN_LOGO_SIZE * scale))),
+        }
+        .when(meter.has_reset, |logo| {
+            // Far enough into the corner that its disc clears the second letter.
+            logo.child(
                 div()
                     .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .right(px(-5.0 * scale))
+                    .bottom(px(-3.4 * scale))
+                    .rounded_full()
+                    .bg(ring)
+                    .group_hover(card_group.clone(), move |badge| badge.bg(hover_ring))
                     .child(
-                        img(icon_image)
-                            .size(px(logo_size * scale))
-                            .when(indicator.is_some(), |logo| logo.opacity(0.3)),
+                        svg()
+                            .path("titlebar/rotate-clockwise.svg")
+                            .size(px(9.5 * scale))
+                            .text_color(badge_color),
                     ),
             )
-            .children(indicator.map(|letters| {
-                div()
-                    .relative()
-                    .line_height(px(9.9 * scale))
-                    .text_color(indicator_color)
-                    .child(letters)
-            }))
-            .when(meter.has_reset, |logo| {
-                // Far enough into the corner that its disc clears the second letter.
-                logo.child(
-                    div()
-                        .absolute()
-                        .right(px(-5.0 * scale))
-                        .bottom(px(-3.4 * scale))
-                        .rounded_full()
-                        .bg(ring)
-                        .group_hover(card_group.clone(), move |badge| badge.bg(hover_ring))
-                        .child(
-                            svg()
-                                .path("titlebar/rotate-clockwise.svg")
-                                .size(px(9.5 * scale))
-                                .text_color(badge_color),
-                        ),
-                )
-            });
+        });
         let text_size = px(ACCOUNT_USAGE_BADGE_TEXT_SIZE * scale);
         let fill = match &meter.fill {
             TileFill::Numbers { lines, faded } => v_flex()

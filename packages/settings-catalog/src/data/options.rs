@@ -789,6 +789,11 @@ pub const PINNED_SESSION_ORDER_OPTIONS: &[Opt] = &[
     opt("Most recently updated", "recent"),
 ];
 
+pub const SIDEBAR_WHEN_CLOSED_OPTIONS: &[Opt] = &[
+    opt("Keep a narrow column", "column"),
+    opt("Hide it fully", "hidden"),
+];
+
 /// CDXC:Sidebar 2026-10-30 DECISION:
 /// User: keep today's sidebar exactly as it is and call it "Project sidebar"; the new one is "Unified sidebar". They switch in Settings › Sidebar, and the Project sidebar is the default. On 2026-11-11 the user also asked for it in first-run setup ("add unified sidebar as an optoin"); the onboarding v2 brief (2026-12-09, "only what's needed") removed that Workspace panel, so only Settings › Sidebar switches it now. The default is unchanged.
 pub const SIDEBAR_VIEW_OPTIONS: &[Opt] = &[
