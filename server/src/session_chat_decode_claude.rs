@@ -411,6 +411,7 @@ pub(crate) fn claude_transcript_lineage_record(
             delivered_queue_keys: Vec::new(),
             leaf_marker: None,
             answer: false,
+            start_hook: false,
         });
     }
     if record_type == Some(CLAUDE_LEAF_MARKER_RECORD_TYPE) {
@@ -429,6 +430,7 @@ pub(crate) fn claude_transcript_lineage_record(
             delivered_queue_keys: Vec::new(),
             leaf_marker: Some(leaf_marker),
             answer: false,
+            start_hook: false,
         });
     }
     Some(TranscriptLineage {
@@ -439,6 +441,11 @@ pub(crate) fn claude_transcript_lineage_record(
         delivered_queue_keys: claude_delivered_queue_keys(record),
         leaf_marker: None,
         answer: record_type == Some("assistant"),
+        start_hook: record
+            .get("attachment")
+            .and_then(|attachment| attachment.get("hookEvent"))
+            .and_then(Value::as_str)
+            == Some("SessionStart"),
     })
 }
 
@@ -493,6 +500,14 @@ struct ClaudeLineageFields {
     subtype: Option<Value>,
     #[serde(rename = "logicalParentUuid", default, deserialize_with = "present")]
     logical_parent_uuid: Option<Value>,
+    #[serde(default)]
+    attachment: Option<ClaudeHookFields>,
+}
+
+#[derive(serde::Deserialize)]
+struct ClaudeHookFields {
+    #[serde(rename = "hookEvent", default)]
+    hook_event: Option<Value>,
 }
 
 /// A field that is there, `null` included (a plain `Option` would read `null` as missing).
@@ -533,6 +548,12 @@ pub(crate) fn claude_lineage_fields(line: &str) -> Option<Map<String, Value>> {
         if let Some(value) = value {
             record.insert(key.to_string(), value);
         }
+    }
+    if let Some(event) = fields.attachment.and_then(|hook| hook.hook_event) {
+        record.insert(
+            "attachment".to_string(),
+            serde_json::json!({ "hookEvent": event }),
+        );
     }
     Some(record)
 }
