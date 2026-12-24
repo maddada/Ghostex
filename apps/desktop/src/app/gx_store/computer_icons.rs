@@ -1086,10 +1086,8 @@ mod tests {
         let mut written = machine.clone();
         kept("16").write_to(written.as_object_mut().expect("an object"));
         let normalized =
-            ghostex_gx_core::sidebar_actions::normalize_remote_machine_settings(Some(&json!([
-                written
-            ])));
-        let read = Value::Object(normalized[0].clone());
+            ghostex_gx_core::normalize_remote_machine_settings(Some(&json!([written])));
+        let read = normalized[0].clone();
         assert_eq!(saved_icon_of(&read), kept("16"));
         assert_eq!(read["sshHost"], "mac16");
         SavedComputerIcon::default().write_to(written.as_object_mut().expect("an object"));
