@@ -207,12 +207,22 @@ fn run(state: &Arc<AppState>) {
             Err(error) => {
                 save(state, |job| {
                     job.state = "failed".to_string();
-                    job.message = Some(error.message.clone());
+                    job.message = Some(card_line(&error));
                 });
                 return;
             }
         }
     }
+}
+
+/// What the card "GBots didn't move" says. Ghostex's own faults carry raw text, which goes to the
+/// log; the other computer deletes a GBot only after it landed here, so nothing is lost.
+fn card_line(error: &DomainStateError) -> String {
+    if error.code != "internalError" {
+        return error.message.clone();
+    }
+    eprintln!("[gbots] the move stopped: {}", error.message);
+    "Nothing was lost. Press Try Again, or restart Ghostex if it keeps happening.".to_string()
 }
 
 /// One pass of the move; `true` once every GBot landed.
@@ -293,8 +303,11 @@ fn move_one(
             .as_str()
             .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok())
             .ok_or_else(|| DomainStateError {
-                code: "internalError",
-                message: format!("{path} did not arrive whole from {}.", peer.name),
+                code: "unavailable",
+                message: format!(
+                    "Couldn't copy {path} from {}. Press Try Again to carry on.",
+                    peer.name
+                ),
             })?;
         files.insert((root, path), bytes);
     }
