@@ -12,7 +12,8 @@ const HELP: &str =
 Autopilot keeps sessions going while you are away: it carries on a session that stopped while its
 background job finished or mid-task, interrupts and carries on one stuck on a hung command, reloads
 one that stays frozen, moves one at a usage limit to an account with room, and restarts one whose
-terminal ended. Every decision is logged. Settings > Autopilot has every choice.
+terminal ended. Every decision is logged. The choices are in Settings > Autopilot; GitHub commands,
+allowed folders and read-only threads are in Settings > Agent Permissions.
 
   ghostex autopilot                        Whether it is on, what it covers, and what it did
   ghostex autopilot on | off               Turn it on or off for everything it covers. Only
