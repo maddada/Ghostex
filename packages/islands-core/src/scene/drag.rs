@@ -1,7 +1,7 @@
 //! Dragging islands and tabs, and dragging the gaps between islands.
 
 use super::*;
-use crate::layout::Drop;
+use crate::layout::{Drop, Room};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DragSource {
@@ -49,6 +49,9 @@ pub(crate) enum Resize {
         b: f32,
         room: f32,
         fits: bool,
+        /// Where the strip was, and where it is for the gap to stay under the pointer.
+        home: f32,
+        cam: f32,
     },
     Stack {
         col: usize,
@@ -60,8 +63,22 @@ pub(crate) enum Resize {
     },
 }
 
+impl Resize {
+    /// Where it holds a strip that scrolls.
+    pub(crate) fn cam(self) -> Option<f32> {
+        match self {
+            Resize::Columns {
+                fits: false, cam, ..
+            } => Some(cam),
+            _ => None,
+        }
+    }
+}
+
 const GHOST: Size = Size { w: 268.0, h: 46.0 };
 const START_DISTANCE: f32 = 5.0;
+/// Let go this near a width Ghostex would pick, an island gets that one.
+const NEARLY: f32 = 14.0;
 
 impl Scene {
     /// Call on mouse down over something draggable. Nothing shows until the pointer moves a
@@ -417,6 +434,7 @@ impl Scene {
         let Some(layout) = self.layout_of(lane.id) else {
             return;
         };
+        let cam = self.strips.get(&lane.id).map_or(0.0, |s| s.cam.target);
         let before = lane
             .columns
             .iter()
@@ -437,6 +455,8 @@ impl Scene {
                     b,
                     room,
                     fits: layout.fits,
+                    home: cam,
+                    cam,
                 })
             }
             Edge::Stack { col, above } => {
@@ -459,8 +479,10 @@ impl Scene {
         self.resize_before = before;
     }
 
+    /// CDXC:Islands 2026-12-24 DECISION:
+    /// The user, on a lane that scrolls: "when i grab between that chat and the one on the left and drag then it's not resizing the one i'm focused on to make it bigger, it's jst making the one on the left smaller". So the two islands beside a gap trade width whether or not the lane scrolls and whichever has the focus.
     pub fn resize_move(&mut self, pos: Point) {
-        let v = self.view.w;
+        let limits = Room::of(self.view.w);
         let Some(r) = self.resize else { return };
         let by = match r {
             Resize::Columns { x, .. } => pos.x - x,
@@ -474,6 +496,21 @@ impl Scene {
             return;
         };
         let columns = &mut lane.columns;
+        // Columns that fill the view exactly share it (`lane_layout`). They keep what they got, or
+        // these two would change what the others get.
+        if let Resize::Columns { room, fits, .. } = r
+            && let Some(strip) = self.strips.get(&lane.id)
+            && strip.layout.total <= self.view.w + 0.5
+        {
+            for &(index, _, width) in &strip.layout.columns {
+                let share = if fits {
+                    width / room
+                } else {
+                    limits.share(width)
+                };
+                columns[index].width = Width::Dragged(share);
+            }
+        }
         match r {
             Resize::Columns {
                 left,
@@ -482,16 +519,27 @@ impl Scene {
                 b,
                 room,
                 fits,
+                home,
                 ..
             } => {
-                let least = 300.0_f32.min((a + b) * 0.4);
                 if fits {
+                    let least = 300.0_f32.min((a + b) * 0.4);
                     let na = (a + by).clamp(least, a + b - least);
                     columns[left].width = Width::Dragged(na / room);
                     columns[right].width = Width::Dragged((a + b - na) / room);
                 } else {
-                    let na = (a + by).max(least);
-                    columns[left].width = Width::Dragged(na / v);
+                    // One that is as narrow or as wide as it gets stays so while the other goes on,
+                    // and the strip slides along with the gap.
+                    let (a_min, a_max) = (limits.least.min(a), limits.most.max(a));
+                    let (b_min, b_max) = (limits.least.min(b), limits.most.max(b));
+                    let by = by.clamp(-(a - a_min).max(b_max - b), (a_max - a).max(b - b_min));
+                    let na = (a + by).clamp(a_min, a_max);
+                    let nb = (b - by).clamp(b_min, b_max);
+                    columns[left].width = Width::Dragged(limits.share(na));
+                    columns[right].width = Width::Dragged(limits.share(nb));
+                    if let Some(Resize::Columns { cam, .. }) = &mut self.resize {
+                        *cam = home + na - a - by;
+                    }
                 }
             }
             Resize::Stack {
@@ -514,30 +562,85 @@ impl Scene {
 
     /// Letting go of a gap. One that never moved was a click on the ground.
     pub fn resize_end(&mut self) {
-        if self.resize.take().is_none() {
+        let Some(resize) = self.resize.take() else {
             return;
-        }
+        };
         if !self.resized {
             self.blur();
             return;
         }
-        for c in self
-            .lanes
-            .current_mut()
-            .map_or(&mut [][..], |l| &mut l.columns)
+        if let Resize::Columns {
+            left,
+            right,
+            fits: false,
+            ..
+        } = resize
         {
-            if let Width::Dragged(f) = c.width {
-                c.width = Width::Custom(f);
-            }
+            self.settle_gap(left, right);
         }
         self.relayout(true);
+    }
+
+    /// The last bit of a gap's way in a lane that scrolls, where it was let go.
+    fn settle_gap(&mut self, left: usize, right: usize) {
+        let limits = Room::of(self.view.w);
+        let Some(lane) = self.lanes.current_mut() else {
+            return;
+        };
+        let Some(layout) = self.strips.get(&lane.id).map(|s| &s.layout) else {
+            return;
+        };
+        let at = |i| layout.columns.iter().find(|c| c.0 == i);
+        let (Some(&(_, xa, a)), Some(&(_, _, b))) = (at(left), at(right)) else {
+            return;
+        };
+        let fine = |w: f32| w >= limits.least - 0.1 && w <= limits.most + 0.1;
+        let steps = [limits.to_step(a), -limits.to_step(b)];
+        let near = |d: &f32| d.abs() < NEARLY && fine(a + d) && fine(b - d);
+        let by = steps.into_iter().find(near).unwrap_or(0.0);
+        let (was, mut a, mut b) = (a + b, a + by, b - by);
+        // At one of the lane's ends the strip can't move on, so there these two make room for a
+        // slice of the next island, or leave none of it in view.
+        for &(index, x, w) in &layout.columns {
+            let longer = a + b - was;
+            let shows = match index {
+                _ if index == left => xa + a - layout.max_cam - longer,
+                _ if index == right => self.view.w - xa - a - GAP,
+                _ if index < left => x + w - layout.max_cam - longer,
+                _ => self.view.w - x - longer,
+            };
+            if !(-GAP + 0.1..PEEK - 0.1).contains(&shows) {
+                continue;
+            }
+            let (come, go) = (PEEK - shows, shows + GAP);
+            let options = match index {
+                _ if index == left => [(come, -come), (-go, go)],
+                _ if index == right => [(-come, come), (go, -go)],
+                _ if index < left => [(-come, 0.0), (go, 0.0)],
+                _ => [(0.0, -come), (0.0, go)],
+            };
+            if let Some((da, db)) = options
+                .into_iter()
+                .find(|(da, db)| fine(a + da) && fine(b + db))
+            {
+                (a, b) = (a + da, b + db);
+            }
+        }
+        lane.columns[left].width = Width::Dragged(limits.share(a));
+        lane.columns[right].width = Width::Dragged(limits.share(b));
     }
 
     /// Everything back to the widths and heights from before the gap was taken. Returns whether it
     /// had moved.
     pub fn resize_cancel(&mut self) -> bool {
-        if self.resize.take().is_none() || !self.resized {
+        let Some(resize) = self.resize.take().filter(|_| self.resized) else {
             return false;
+        };
+        if let Resize::Columns { home, .. } = resize
+            && let Some(lane) = self.lanes.current()
+            && let Some(strip) = self.strips.get_mut(&lane.id)
+        {
+            strip.cam.target = home;
         }
         for (id, width, share) in std::mem::take(&mut self.resize_before) {
             if let Some(lane) = self.lanes.current_mut()
