@@ -743,7 +743,7 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
             return;
         }
     };
-    let broadcast =crate::session_chat_notice::screenshot_mode_on_at(&shared.paths);
+    let broadcast = crate::session_chat_notice::screenshot_mode_on_at(&shared.paths);
     let outcome = if let Some(route) = apns {
         let envelope = route
             .pairing_key
