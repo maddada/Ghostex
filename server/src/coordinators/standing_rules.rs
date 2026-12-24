@@ -334,10 +334,14 @@ pub fn active_rules_for_trigger(
 /// Never promotes pending rules to confirmed, and clears stale confirmation card tags on any
 /// unconfirmed rule so a closed session's `Q<n>` tag can never collide with a new card on the
 /// restored session.
-pub fn carry_standing_rules(db: &Connection, from: &SessionKey, to: &SessionKey) {
+pub fn carry_standing_rules(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+) -> Result<(), Error> {
     let mut existing = read_store(db, from);
     if existing.rules.is_empty() {
-        return;
+        return Ok(());
     }
     for rule in &mut existing.rules {
         if !rule.confirmed {
@@ -347,8 +351,9 @@ pub fn carry_standing_rules(db: &Connection, from: &SessionKey, to: &SessionKey)
     }
     let target = read_store(db, to);
     if target.rules.is_empty() {
-        let _ = write_store(db, to, &existing);
+        write_store(db, to, &existing)?;
     }
+    Ok(())
 }
 
 /// Sanitizes a standing rules list submitted inside an agent Control Panel proposal (`op:

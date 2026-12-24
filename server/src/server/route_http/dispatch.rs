@@ -133,6 +133,10 @@ async fn route_http_unboxed(
         .await;
     }
 
+    if method == Method::POST && crate::visual_pages::is_video_check_route(&path) {
+        return crate::visual_pages::check_page_video(state.clone(), path, body).await;
+    }
+
     // `GET /visual/<id>/asset/<hash>` is a picture split out of the page as it is served
     // (assets.rs).
     if method == Method::GET && crate::visual_pages::is_asset_route(&path) {
@@ -803,6 +807,10 @@ async fn route_http_unboxed(
                 );
             }
         }
+    }
+    // Which session on another computer opened this one, only from that computer.
+    if crate::coordinators::SESSION_CREATE_ENDPOINTS.contains(&endpoint.path.as_str()) {
+        crate::agents::subworker_links::clean_create_marks(&caller, &mut body_json);
     }
     // An agent's start passes the user's rule for this computer, and is marked with the computer
     // it came from (free_computers/start.rs, slow.rs).

@@ -1,7 +1,7 @@
 //! The shared-settings save fan-out: Ghostty config, gxserver agent settings, sidebar state messages and live terminal config reloads.
 
 use std::cell::RefCell;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde_json::{Map, Value};
 
@@ -13,6 +13,10 @@ use crate::*;
 /// window/settings_modal/store.rs saves as the reader scrolls and changes pages.
 const SETTINGS_WINDOW_MEMORY_KEYS: &[&str] = &["settingsModalNavigation"];
 
+/// How soon a level that didn't reach gxserver is sent again; each wait doubles.
+const UNSENT_LEVEL_FIRST_RETRY: Duration = Duration::from_secs(3);
+const UNSENT_LEVEL_LONGEST_RETRY: Duration = Duration::from_secs(120);
+
 thread_local! {
     /// The settings the last consumer refresh was given; process-wide, like the settings.
     static LAST_REFRESHED_SETTINGS: RefCell<Option<shared_settings::SharedSidebarSettingsSnapshot>> =
@@ -22,7 +26,7 @@ thread_local! {
 /// Whether `next` differs from `previous` in the Settings window's own memory and in nothing else.
 /// An identical save is not one: a caller may save unchanged settings to have the refresh re-read
 /// something kept outside them (the terminal config an import just wrote).
-fn only_settings_window_memory_changed(
+pub(in crate::app) fn only_settings_window_memory_changed(
     previous: &Map<String, Value>,
     next: &Map<String, Value>,
 ) -> bool {
@@ -76,28 +80,114 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         /*
-        CDXC:AgentProviders 2026-06-24-11:39:
-        GPUI matches macOS for agent launch policy: shared Settings is the local render cache, while local gxserver owns inherited Accept All and Default Prompt Agent behavior for launchers across clients. After a successful Settings save, post the current two gxserver-owned values only when either changed, and keep token/network/parser failures silent so unavailable gxserver never creates fake daemon state or rolls back the saved local cache.
+        CDXC:Permissions 2026-12-24 WHY:
+        After a Settings save the two gxserver-owned values are sent when either changed. A level lowered here stays lowered when the send fails: it is marked as not sent (board_gxserver/unsent_agent_settings.rs), sent again until gxserver has it, and a message says it isn't in effect everywhere yet. Any other failed send leaves gxserver's values, which the next reconciliation brings back here.
         */
         if previous_agent_settings == next_agent_settings {
             return;
         }
 
+        let marked = unsent_level();
+        let unsent = if next_agent_settings.agent_accept_all_enabled {
+            if let Some(marked) = &marked {
+                clear_unsent_level(marked);
+            }
+            None
+        } else if previous_agent_settings.agent_accept_all_enabled {
+            Some(mark_level_unsent())
+        } else {
+            marked
+        };
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let canonical_agent_settings = background
-                .spawn(async move { update_gpui_gxserver_agent_settings(&next_agent_settings) })
-                .await
-                .ok();
-            let Some(canonical_agent_settings) = canonical_agent_settings else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.apply_gpui_gxserver_agent_settings_to_local_settings(
-                    canonical_agent_settings,
-                    cx,
-                );
+            let sent = next_agent_settings.clone();
+            let result = background
+                .spawn(async move { update_gpui_gxserver_agent_settings(&sent) })
+                .await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(canonical_agent_settings) => {
+                    if let Some(unsent) = &unsent {
+                        clear_unsent_level(unsent);
+                    }
+                    // A newer save sends its own.
+                    if shared_settings::shared_sidebar_settings_snapshot().gxserver_agent_settings()
+                        == next_agent_settings
+                    {
+                        this.apply_gpui_gxserver_agent_settings_to_local_settings(
+                            canonical_agent_settings,
+                            cx,
+                        );
+                    }
+                }
+                Err(error) => {
+                    log::error!("Agent settings not sent: {error}");
+                    if unsent.is_some() {
+                        this.say_level_not_everywhere(cx);
+                        this.keep_sending_unsent_level(true, cx);
+                    }
+                }
             });
+        })
+        .detach();
+    }
+
+    fn say_level_not_everywhere(&mut self, cx: &mut gpui::Context<Self>) {
+        self.dispatch_gpui_app_modal_toast(
+            "warning",
+            "Couldn't apply the permission level everywhere",
+            "The lower level is saved but isn't in effect everywhere yet. Ghostex keeps trying, or restart Ghostex to apply it.",
+            cx,
+        );
+    }
+
+    /// Sends a marked level again until its mark is gone. `said`: the person was already told.
+    /// At a start gxserver may still be on its way up, so the first tries say nothing.
+    fn keep_sending_unsent_level(&mut self, said: bool, cx: &mut gpui::Context<Self>) {
+        if self.gxserver_unsent_level_retrying {
+            return;
+        }
+        self.gxserver_unsent_level_retrying = true;
+        let background = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let mut said = said;
+            let mut wait = UNSENT_LEVEL_FIRST_RETRY;
+            loop {
+                cx.background_executor().timer(wait).await;
+                let (result, waiting) = background
+                    .spawn(async move {
+                        // Raised or sent meanwhile: nothing left to do.
+                        if unsent_level().is_none() {
+                            return (None, false);
+                        }
+                        let result = reconcile_gpui_gxserver_agent_settings_with_daemon();
+                        (result.ok().flatten(), unsent_level().is_some())
+                    })
+                    .await;
+                wait = (wait * 2).min(UNSENT_LEVEL_LONGEST_RETRY);
+                let done = this.update(cx, |this, cx| {
+                    if let Some(result) = result {
+                        this.apply_gpui_gxserver_agent_settings_hydration_result(result, cx);
+                    }
+                    // Raised again by a save that sends nothing itself.
+                    let raised = shared_settings::shared_sidebar_settings_snapshot()
+                        .gxserver_agent_settings()
+                        .agent_accept_all_enabled;
+                    if let Some(mark) = unsent_level().filter(|_| raised) {
+                        clear_unsent_level(&mark);
+                    }
+                    if waiting && !said && wait > UNSENT_LEVEL_FIRST_RETRY * 4 {
+                        said = true;
+                        this.say_level_not_everywhere(cx);
+                    }
+                    if !waiting {
+                        this.gxserver_unsent_level_retrying = false;
+                    }
+                    !waiting
+                });
+                if done.unwrap_or(true) {
+                    return;
+                }
+            }
         })
         .detach();
     }
@@ -108,7 +198,7 @@ impl GhostexGpuiApp {
     ) {
         /*
         CDXC:AgentProviders 2026-06-24-12:14:
-        GPUI startup/open-time hydration must match macOS migration semantics for gxserver-owned agent policy. Read `/api/readAgentSettings`; if gxserver has no persisted row, seed it once from current shared Settings, otherwise treat daemon values as canonical and refresh the local render cache through the central settings service without logging tokens, response bodies, paths, commands, or user content.
+        GPUI startup/open-time hydration must match macOS migration semantics for gxserver-owned agent policy. Read `/api/readAgentSettings`; if gxserver has no persisted row, seed it once from current shared Settings, otherwise treat daemon values as canonical and refresh the local render cache through the central settings service without logging tokens, response bodies, paths, commands, or user content. A lower level marked as not sent goes out first (board_gxserver/unsent_agent_settings.rs).
         */
         if self.gxserver_agent_settings_reconciliation_in_flight {
             return;
@@ -117,15 +207,20 @@ impl GhostexGpuiApp {
 
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let hydration_result = background
-                .spawn(async move { reconcile_gpui_gxserver_agent_settings_with_daemon() })
-                .await
-                .ok()
-                .flatten();
+            let (hydration_result, waiting) = background
+                .spawn(async move {
+                    let result = reconcile_gpui_gxserver_agent_settings_with_daemon();
+                    let waiting = result.is_err() && unsent_level().is_some();
+                    (result.ok().flatten(), waiting)
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.gxserver_agent_settings_reconciliation_in_flight = false;
                 if let Some(hydration_result) = hydration_result {
                     this.apply_gpui_gxserver_agent_settings_hydration_result(hydration_result, cx);
+                }
+                if waiting {
+                    this.keep_sending_unsent_level(false, cx);
                 }
             });
         })
@@ -193,10 +288,27 @@ impl GhostexGpuiApp {
         {
             return;
         }
+        // A level lowered while this was read is on its way there with a mark of its own.
+        if hydration_result.canonical_settings.agent_accept_all_enabled
+            && !hydration_result
+                .expected_local_settings
+                .agent_accept_all_enabled
+            && unsent_level().is_some()
+        {
+            return;
+        }
         self.apply_gpui_gxserver_agent_settings_to_local_settings(
             hydration_result.canonical_settings,
             cx,
         );
+        if hydration_result.kept_lower_unsure {
+            self.dispatch_gpui_app_modal_toast(
+                "warning",
+                "Kept your lower permission level",
+                "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.",
+                cx,
+            );
+        }
     }
 
     pub(crate) fn apply_gpui_gxserver_agent_settings_to_local_settings(
@@ -272,7 +384,7 @@ impl GhostexGpuiApp {
     }
 
     /// What one window refreshes after a settings save, in whichever window the save came from.
-    fn refresh_gpui_window_settings_consumers(
+    pub(in crate::app) fn refresh_gpui_window_settings_consumers(
         &mut self,
         settings_snapshot: &shared_settings::SharedSidebarSettingsSnapshot,
         cx: &mut gpui::Context<Self>,
@@ -285,6 +397,7 @@ impl GhostexGpuiApp {
         self.apply_gpui_command_pane_side_from_saved_settings(settings_snapshot);
         if self.is_lead_window() {
             self.ghostex_capture_settings_changed(settings_snapshot, cx);
+            self.hey_ghostex_settings_changed(settings_snapshot, cx);
         }
         // Scrollbars redraws every window, cached chat and Beads views included. Back on System,
         // the computer's answer is read again: it was not followed while Always or While scrolling.

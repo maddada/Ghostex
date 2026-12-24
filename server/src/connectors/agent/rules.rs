@@ -8,10 +8,12 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
 use crate::paths::GxserverPaths;
+use crate::saved_choices::{self, Read};
 
 use super::super::store::file_stem;
 
@@ -83,11 +85,7 @@ fn drop_old_executor_rules_once(paths: &GxserverPaths) {
         let before = rules.tools.len();
         rules.tools.retain(|key, _| !key.starts_with("executor:"));
         if rules.tools.len() != before {
-            let temp = path.with_extension("json.tmp");
-            let written = serde_json::to_vec_pretty(&rules)
-                .ok()
-                .is_some_and(|bytes| fs::write(&temp, bytes).is_ok());
-            if !written || fs::rename(&temp, &path).is_err() {
+            if saved_choices::save(&path, &rules).is_err() {
                 // Tried again at the next read.
                 return;
             }
@@ -99,25 +97,69 @@ fn drop_old_executor_rules_once(paths: &GxserverPaths) {
     let _ = fs::write(&flag, b"");
 }
 
+/// One read or change of a rules file at a time, so two cards answered together both keep their
+/// Always allow.
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub(crate) fn load(paths: &GxserverPaths, workspace: &str) -> WorkspaceRules {
+    let _lock = one_at_a_time();
+    load_locked(paths, workspace).0
+}
+
+/// The rules, and whether they may be saved: not while their file can't be opened. Rules that
+/// can't be read and have no good copy stand at Never.
+fn load_locked(paths: &GxserverPaths, workspace: &str) -> (WorkspaceRules, bool) {
     drop_old_executor_rules_once(paths);
-    fs::read_to_string(rules_path(paths, workspace))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    let path = rules_path(paths, workspace);
+    let never = || WorkspaceRules {
+        default: Some(Rule::Never),
+        tools: BTreeMap::new(),
+    };
+    let notice = format!("connectorRules:{}", file_stem(workspace));
+    match saved_choices::read(&path, never) {
+        Read::Missing => (WorkspaceRules::default(), true),
+        Read::Saved(rules) => (rules, true),
+        Read::Repaired {
+            value,
+            last_save,
+            kept,
+        } => {
+            let kept = saved_choices::file_name(&kept);
+            let body = if last_save {
+                format!("The last saved rules are back, and the damaged file is kept as {kept}. Check them in Settings > Connectors.")
+            } else {
+                format!("Agents can only read through this workspace's connectors for now, and the damaged file is kept as {kept}. Set the rules again in Settings > Connectors.")
+            };
+            saved_choices::tell(paths, &notice, "Connector rules file was damaged", body);
+            (value, true)
+        }
+        Read::Unreadable { value, last_save } => {
+            let until = if last_save {
+                "Ghostex uses the last saved rules until it can."
+            } else {
+                "Agents can only read through this workspace's connectors until it can."
+            };
+            saved_choices::tell_once(
+                paths,
+                &notice,
+                "Couldn't read the connector rules",
+                format!("{until} Check that you can open {}.", path.display()),
+            );
+            (value, false)
+        }
+    }
 }
 
 fn save(paths: &GxserverPaths, workspace: &str, rules: &WorkspaceRules) -> Result<(), String> {
     let path = rules_path(paths, workspace);
-    let write = || -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let temp = path.with_extension("json.tmp");
-        fs::write(&temp, serde_json::to_vec_pretty(rules)?)?;
-        fs::rename(&temp, &path)
-    };
-    write().map_err(|error| format!("Couldn't save the Connectors rules: {error}"))
+    saved_choices::save(&path, rules).map_err(|error| {
+        eprintln!("Could not save {}: {error}", path.display());
+        "Couldn't save the connector rules. Check that your disk isn't full, then try again."
+            .to_string()
+    })
 }
 
 /// A tool as a rule names it. A bare name is read as Composio's (`GMAIL_SEND_EMAIL`) or, with a
@@ -139,10 +181,11 @@ pub(crate) fn rule_key(tool: &str) -> String {
 /// CDXC:Connectors 2026-12-11 WHY:
 /// A server connection's rules name it by its random id, and go when it is removed, so an Always allow given to one server's tool never carries over to another server added later, even under the same name (as security review M4 found for Executor's app names).
 pub(crate) fn forget_with_prefix(paths: &GxserverPaths, workspace: &str, prefix: &str) {
-    let mut rules = load(paths, workspace);
+    let _lock = one_at_a_time();
+    let (mut rules, may_save) = load_locked(paths, workspace);
     let before = rules.tools.len();
     rules.tools.retain(|key, _| !key.starts_with(prefix));
-    if rules.tools.len() != before {
+    if may_save && rules.tools.len() != before {
         let _ = save(paths, workspace, &rules);
     }
 }
@@ -155,7 +198,14 @@ pub(crate) fn set(
     key: Option<&str>,
     rule: Option<Rule>,
 ) -> Result<WorkspaceRules, String> {
-    let mut rules = load(paths, workspace);
+    let _lock = one_at_a_time();
+    let (mut rules, may_save) = load_locked(paths, workspace);
+    if !may_save {
+        return Err(format!(
+            "Couldn't save the connector rules. {}",
+            saved_choices::cannot_open(&rules_path(paths, workspace))
+        ));
+    }
     match (key, rule) {
         (Some(key), Some(rule)) => {
             rules.tools.insert(rule_key(key), rule);

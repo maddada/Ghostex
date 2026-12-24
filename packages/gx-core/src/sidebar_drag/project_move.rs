@@ -27,13 +27,14 @@
 use serde_json::{json, Value};
 
 use crate::core::Core;
-use crate::keys::MachineId;
+use crate::keys::{MachineId, ProjectKey};
 use crate::project_docs::{
     create_collection, keep_spaces_across_collection_edit, move_members_to_space,
     move_projects_to_collection, move_projects_with_worktrees, reorder_collection_projects,
     reorder_spaces, toggle_space_member, CollectionsDocument, DropPosition, SpaceMemberKind,
     SpacesDocument,
 };
+use crate::sidebar_view::home_space::stands_at_home;
 use crate::sidebar_view::machine_spaces::section_spaces_enabled;
 use crate::sidebar_view::spaces::resolve_selected_space;
 use crate::sidebar_view::{SidebarInputs, OTHER_SPACE_ID};
@@ -260,6 +261,9 @@ pub fn plan_project_move(
     // The Space follow-up of a Project Groups edit reads the document WITHOUT the setting's gate:
     // the document outlives the setting, and gxserver carries the same membership either way
     // (`keep_spaces_across_collection_edit`).
+    if moves_what_home_has(core, &machine, command) {
+        return Some(ProjectMovePlan::refused("staysHome"));
+    }
     let plan = match command.get("type").and_then(Value::as_str)? {
         "moveGroup" => plan_move_group(&section, collections, spaces, command),
         "moveSpace" => plan_move_space(spaces, command),
@@ -364,6 +368,19 @@ fn collection_writes(
         writes.push(ProjectWrite::EditSpaces { document });
     }
     writes
+}
+
+/// Whether the command drags what Home has (`sidebar_view/home_space.rs`): Ghostex AI and the chats
+/// without a project have one place, in Home and at the top of every list.
+fn moves_what_home_has(core: &Core, machine: &crate::keys::MachineId, command: &Value) -> bool {
+    let group = ["groupId", "sourceId"]
+        .into_iter()
+        .find_map(|key| command.get(key)?.as_str());
+    group
+        .and_then(ProjectKey::parse_sidebar_group_id)
+        .zip(core.presentation().loaded(machine))
+        .and_then(|(key, loaded)| loaded.project(&key.project_id))
+        .is_some_and(stands_at_home)
 }
 
 /// A project or group dropped onto a Space of another workspace than its own, which this row

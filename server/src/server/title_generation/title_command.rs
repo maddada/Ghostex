@@ -20,10 +20,17 @@ pub(crate) fn build_session_history_title_source(prompts: &[String]) -> Option<S
     let mut recent: Vec<String> = prompts
         .iter()
         .rev()
+        // Ghostex's own instructions never name a chat (gx-chat-core `internal_wake.rs`).
+        .map(|prompt| {
+            ghostex_gx_chat_core::transcript::internal_wake::shown_words(
+                crate::coordinators::strip_agent_message_header(prompt),
+            )
+        })
+        .filter(|prompt| !prompt.trim().is_empty())
         .take(GXSERVER_SESSION_HISTORY_TITLE_SOURCE_MESSAGE_COUNT)
         .map(|prompt| {
             js_string_slice_prefix(
-                crate::coordinators::strip_agent_message_header(prompt),
+                &prompt,
                 GXSERVER_SESSION_HISTORY_TITLE_SOURCE_MESSAGE_MAX_LENGTH,
             )
             .trim()

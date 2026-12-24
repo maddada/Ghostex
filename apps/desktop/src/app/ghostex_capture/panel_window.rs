@@ -387,7 +387,7 @@ impl GhostexGpuiApp {
     }
 
     /// Opens a session in Ghostex, the way a click on its sidebar row does.
-    pub(super) fn open_ghostex_capture_session(
+    pub(crate) fn open_ghostex_capture_session(
         &mut self,
         session: &ghostex_gx_core::SessionKey,
         cx: &mut Context<Self>,

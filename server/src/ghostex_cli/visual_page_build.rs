@@ -232,6 +232,7 @@ pub(crate) fn build_page(spec: &Value, folder: &Path) -> Result<String, String> 
     let Some(sections) = sections else {
         return build_status_page(spec, title);
     };
+    check_picks(sections)?;
     let mut body = String::new();
     let mut asks = false;
     let mut names: Vec<String> = Vec::new();
@@ -376,6 +377,13 @@ fn build_section(
         }
         html.push_str("  </div>\n");
     }
+    if let Some((question, choice)) = section_pick(section) {
+        html = format!(
+            "\n  <section data-question=\"{}\" data-choice=\"{}\">{html}  </section>\n",
+            attr(question),
+            attr(choice)
+        );
+    }
     let Some(question) = text(section, "question") else {
         if section.get("options").is_some() || section.get("choices").is_some() {
             return Err(format!(
@@ -516,6 +524,58 @@ fn build_section(
         "{question_tag}>{note}{choices}\n  </gx-question>\n"
     ));
     Ok((html, true))
+}
+
+/// The question and choice a report section stands for: `"pick": {"question": "merge", "choice":
+/// "merge"}` puts that choice's Pick button on the section, for a question asked further down.
+fn section_pick(section: &Value) -> Option<(&str, &str)> {
+    let pick = section.get("pick")?;
+    Some((text(pick, "question")?, text(pick, "choice")?))
+}
+
+/// Every section `pick` names a question of the page and one of its choices, so no section is left
+/// with a Pick button that does nothing.
+fn check_picks(sections: &[Value]) -> Result<(), String> {
+    for (at, section) in sections.iter().enumerate() {
+        if section.get("pick").is_none() {
+            continue;
+        }
+        let number = at + 1;
+        let Some((question, choice)) = section_pick(section) else {
+            return Err(format!(
+                "The \"pick\" of section {number} needs a \"question\" (its name) and a \"choice\" (its value)."
+            ));
+        };
+        if section.get("question").is_some() {
+            return Err(format!(
+                "Section {number} has both \"pick\" and \"question\": put \"pick\" on the section that shows the choice, and ask the question in a section of its own."
+            ));
+        }
+        let asked = sections.iter().find(|other| {
+            text(other, "name").or_else(|| text(other, "question")) == Some(question)
+        });
+        let Some(asked) = asked else {
+            return Err(format!(
+                "The \"pick\" of section {number} names the question \"{question}\", which no section asks: use that question's \"name\"."
+            ));
+        };
+        let known = ["options", "choices"]
+            .iter()
+            .filter_map(|key| asked.get(*key).and_then(Value::as_array))
+            .flatten()
+            .filter_map(|item| {
+                text(item, "value")
+                    .map(str::to_string)
+                    .or_else(|| text(item, "title").map(slug))
+            })
+            .any(|value| value == choice);
+        if !known {
+            return Err(format!(
+                "The \"pick\" of section {number} names the choice \"{choice}\", which the question \"{question}\" does not list: use that choice's \"value\"."
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A section's working example: `html` (the example's markup) in a `<gx-example>` with its named
@@ -715,4 +775,44 @@ fn esc(text: &str) -> String {
 
 fn attr(text: &str) -> String {
     esc(text).replace('"', "&quot;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn spec(pick: Value) -> Value {
+        json!({
+            "title": "Flow: one background",
+            "sections": [
+                { "heading": "Before", "text": "Two shades." },
+                { "heading": "After", "text": "One shade.", "pick": pick },
+                { "question": "Merge this fix?", "name": "merge",
+                  "choices": [{ "title": "Merge it" }, { "title": "Wait", "value": "wait" }] }
+            ]
+        })
+    }
+
+    #[test]
+    fn a_section_carries_the_pick_of_a_question_asked_below() {
+        let build = |pick| build_page(&spec(pick), Path::new("/"));
+        let page = build(json!({ "question": "merge", "choice": "merge-it" })).unwrap();
+        assert!(page.contains("<section data-question=\"merge\" data-choice=\"merge-it\">\n  <h2>After</h2>\n  <p>One shade.</p>\n  </section>"), "{page}");
+        assert_eq!(page.matches("data-question").count(), 1);
+        for (pick, says) in [
+            (json!("merge"), "needs a \"question\""),
+            (
+                json!({ "question": "ship", "choice": "wait" }),
+                "no section asks",
+            ),
+            (
+                json!({ "question": "merge", "choice": "never" }),
+                "does not list",
+            ),
+        ] {
+            let error = build(pick).unwrap_err();
+            assert!(error.contains(says), "{error}");
+        }
+    }
 }

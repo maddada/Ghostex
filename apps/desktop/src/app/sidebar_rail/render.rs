@@ -999,7 +999,7 @@ impl GhostexGpuiApp {
         } else {
             label.clone()
         };
-        // The chord goes last, where the tooltip draws a trailing "(⌘P)" as key caps.
+        // The chord goes last, where the tooltip draws a trailing "(⌘P)" as its key icons.
         let tooltip = match rail_item_hotkey(&key) {
             Some(hotkey) => titlebar_tooltip_label(&name, hotkey).to_string(),
             None => name,

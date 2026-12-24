@@ -100,19 +100,11 @@ pub struct ScopeFeatures {
     pub work_items: Option<bool>,
     pub inbox_and_pages: Option<bool>,
     pub auto_heal: Option<bool>,
-    /// Experimental: start a fresh backend conversation with a compact handover packet when a
-    /// Coordinator v2 hits its compaction threshold instead of running `/compact` in place.
-    /// Defaults to `false` (Q1117).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fresh_chat_rollover: Option<bool>,
 }
 
 impl ScopeFeatures {
     pub fn is_empty(&self) -> bool {
-        self.work_items.is_none()
-            && self.inbox_and_pages.is_none()
-            && self.auto_heal.is_none()
-            && self.fresh_chat_rollover.is_none()
+        self.work_items.is_none() && self.inbox_and_pages.is_none() && self.auto_heal.is_none()
     }
 }
 
@@ -205,7 +197,6 @@ pub struct ResolvedCustomization {
     pub work_items: bool,
     pub inbox_and_pages: bool,
     pub auto_heal: bool,
-    pub fresh_chat_rollover: bool,
     pub has_explicit_reply_length: bool,
     pub has_explicit_reminders: bool,
     pub has_explicit_block_subagents: bool,
@@ -227,7 +218,6 @@ impl Default for ResolvedCustomization {
             work_items: true,
             inbox_and_pages: true,
             auto_heal: true,
-            fresh_chat_rollover: false,
             has_explicit_reply_length: false,
             has_explicit_reminders: false,
             has_explicit_block_subagents: false,
@@ -348,7 +338,10 @@ pub fn resolve_customization(
     paths: &GxserverPaths,
     project_id: Option<&str>,
 ) -> ResolvedCustomization {
-    let mut store = CustomizationStore::read(db).unwrap_or_default();
+    let saved = CustomizationStore::read(db);
+    // After a failed read the store below is empty; writing it would erase every project's.
+    let may_write = saved.is_ok();
+    let mut store = saved.unwrap_or_default();
     let owner = owner_project(repository, project_id);
 
     // Live-reload any newer edits saved via "Edit as files".
@@ -369,7 +362,7 @@ pub fn resolve_customization(
                 }
             }
         }
-        if dirty {
+        if dirty && may_write {
             let _ = store.write(db);
         }
     }
@@ -479,10 +472,6 @@ pub fn resolve_customization(
             .and_then(|p| p.features.auto_heal)
             .or(global.features.auto_heal)
             .unwrap_or(true),
-        fresh_chat_rollover: project
-            .and_then(|p| p.features.fresh_chat_rollover)
-            .or(global.features.fresh_chat_rollover)
-            .unwrap_or(false),
         has_explicit_reply_length: explicit_reply.is_some(),
         has_explicit_reminders: explicit_reminders.is_some(),
         has_explicit_block_subagents: explicit_subagents.is_some(),
@@ -776,7 +765,6 @@ pub fn customize_view(
             "workItems": resolved.work_items,
             "inboxAndPages": resolved.inbox_and_pages,
             "autoHeal": resolved.auto_heal,
-            "freshChatRollover": resolved.fresh_chat_rollover,
         },
         "files": {
             "dir": files_dir.display().to_string(),
@@ -942,9 +930,6 @@ pub fn apply_customize_update(
         }
         if let Some(v) = features.get("autoHeal") {
             scope.features.auto_heal = v.as_bool();
-        }
-        if let Some(v) = features.get("freshChatRollover") {
-            scope.features.fresh_chat_rollover = v.as_bool();
         }
     }
 

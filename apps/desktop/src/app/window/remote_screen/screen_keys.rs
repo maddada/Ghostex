@@ -18,31 +18,39 @@ const DELETE: u32 = 0xffff;
 const PRINT: u32 = 0xff61;
 const SPACE: u32 = 0x20;
 
-/// The keys as people write them, what they do there, and the keysyms to hold down in order.
+/// The keys (a hotkey, or the words for a key of its own), what they do there, and the keysyms to hold down in order.
 pub(super) type KeyRow = (&'static str, &'static str, &'static [u32]);
 
 pub(super) fn key_rows(os: &str) -> &'static [KeyRow] {
     match os {
         "macos" => &[
-            ("⌘ Tab", "Switch app", &[SUPER, TAB]),
-            ("⌘ Space", "Spotlight", &[SUPER, SPACE]),
-            ("⌃ ↑", "Mission Control", &[CONTROL, UP]),
-            ("⌥ ⌘ Esc", "Force quit", &[ALT, SUPER, ESCAPE]),
-            ("⌃ ⌘ Q", "Lock the screen", &[CONTROL, SUPER, b'q' as u32]),
+            ("cmd+tab", "Switch app", &[SUPER, TAB]),
+            ("cmd+space", "Spotlight", &[SUPER, SPACE]),
+            ("ctrl+up", "Mission Control", &[CONTROL, UP]),
+            ("alt+cmd+escape", "Force quit", &[ALT, SUPER, ESCAPE]),
+            (
+                "ctrl+cmd+q",
+                "Lock the screen",
+                &[CONTROL, SUPER, b'q' as u32],
+            ),
         ],
         "windows" => &[
             ("Windows key", "Start menu", &[SUPER]),
-            ("Alt+Tab", "Switch window", &[ALT, TAB]),
-            ("Windows+D", "Show desktop", &[SUPER, b'd' as u32]),
-            ("Ctrl+Shift+Esc", "Task Manager", &[CONTROL, SHIFT, ESCAPE]),
+            ("alt+tab", "Switch window", &[ALT, TAB]),
+            ("super+d", "Show desktop", &[SUPER, b'd' as u32]),
+            (
+                "ctrl+shift+escape",
+                "Task Manager",
+                &[CONTROL, SHIFT, ESCAPE],
+            ),
             ("Print Screen", "Screenshot there", &[PRINT]),
         ],
         // Which keys lock the screen differs between Linux desktops.
         _ => &[
             ("Super", "", &[SUPER]),
-            ("Alt+Tab", "Switch window", &[ALT, TAB]),
-            ("Super+L", "Locks most desktops", &[SUPER, b'l' as u32]),
-            ("Ctrl+Alt+Del", "", &[CONTROL, ALT, DELETE]),
+            ("alt+tab", "Switch window", &[ALT, TAB]),
+            ("super+l", "Locks most desktops", &[SUPER, b'l' as u32]),
+            ("ctrl+alt+delete", "", &[CONTROL, ALT, DELETE]),
             ("Print Screen", "Screenshot there", &[PRINT]),
         ],
     }

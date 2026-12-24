@@ -14,6 +14,7 @@ editor, board, docs, automations, remote and mobile, notifications
 settings Every setting with its key, type, allowed values, default, and
 the page it lives on (use with `ghostex settings`)
 hotkeys Every shortcut and its default binding
+connectors Connecting Slack, Google, GitHub and other apps
 
 ## The window
 
@@ -26,15 +27,16 @@ hotkeys Every shortcut and its default binding
   **Work** button and **Session Details** button (the context ring), a **⋯** button, and the command terminal and view
   panel toggles. The ⋯ menu holds the header's other controls, in groups split by a
   line (this chat's Share, Popout, and Work or Session Details once unpinned; the project's;
-  Claude, Grok Bot and Voice Call; the panels), each row saying what it is doing now
-  (On, Live, In a call), and ends with **Customize**, which opens
+  Voice Call; the panels), each row saying what it is doing now
+  (Open, Live, In a call), and ends with **Customize**, which opens
   Settings > Extensions on Panels & menus, where Header buttons such as Git actions are
-  turned on or off (Claude, Grok Bot Embed and Voice agent are under Built-in). Point at a row and click
+  turned on or off (Voice agent is under Built-in). Claude and Grok Bot are buttons on the
+  rail, once their extensions are on. Point at a row and click
   its pin to put that control back in the header. Right-click a control in the header
   to unpin it into ⋯ (for Start, Open, Commit and the Voice headset, Unpin from header
   is the last row of the menu the right-click opens). Every control can be pinned or
-  unpinned, the choice stays on this computer, and a control in use (Claude or Grok
-  Bot on, a voice call open, the chat shared) stays in the header until you turn it
+  unpinned, the choice stays on this computer, and a control in use (a voice
+  call open, the chat shared) stays in the header until you turn it
   off. The header covers your sessions only: when a view panel
   is open, the panel's own tabs take the rest of that same row, so the tabs sit
   over the view and the header's buttons over your sessions. Narrow the Agents
@@ -67,9 +69,9 @@ hotkeys Every shortcut and its default binding
   menu, with Cmd+, and Cmd+Shift+P as their hotkeys.
 - **Work area**: your sessions, and the views open beside them. The sessions are
   a grid of panes and tabs; a pane shows a chat or a terminal, and a Terminal-based
-  agent session can show either one for the same conversation. Opening Code, Browser,
+  agent session can show either one for the same conversation. Opening VS Code, Browser,
   Beads, Automate or Files puts it in a panel on the right with a divider you can
-  drag, and your agents keep running on the left. Code, Beads and Automate are off on new
+  drag, and your agents keep running on the left. VS Code, Beads and Automate are off on new
   installs: turn them on in Settings > Extensions. The panel's tab strip shares
   the header's row: several views can be open at once, the **+** opens another,
   and the buttons at its end expand the panel over the Agents Panel or pop it out
@@ -89,7 +91,8 @@ hotkeys Every shortcut and its default binding
   bottom; each opens its page with no list beside it. The groups are **Interface** (Themes, Text &
   Fonts, Size & Zoom, Window & Layout, Sidebar, Sessions, Broadcast Mode), **Working** (Chat, Chat Box, Chat Transcript, Boosts, Terminal,
   Files & Links, Browser, Browser Profiles, Projects), **Input** (Hotkeys, Dictation, Voice Agent), **Agents** (Agents,
-  Background model, Coordinators, Agent Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer Use, Grok Bot), **Connect** / **Connections** (Devices, Sync,
+  Background model, Media Gen, Coordinators, Agent Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer Use, Grok Bot), **Devices** (Overview, Pairing & access,
+  Saved computers, This computer, Tailscale, Remote screen, Advanced), **Connect** / **Connections** (Sync,
   Shared Chats, Share Links), **System** (macOS Permissions on a Mac, Notifications, Power & Sleep) and **Extensions** (the
   Extensions catalog first, followed by each enabled extension's page: Workspaces, Cloud Boxes,
   Connectors, Actions, Open In, Beads, Storage, Grok Bot Embed, Freefall, Default Apps and
@@ -100,9 +103,10 @@ hotkeys Every shortcut and its default binding
   and it opens where you left it next time. It stays open while you work in Ghostex or another
   app, and closes only with its round × or Escape.
 - **Dialogs** such as Quick Access and Add Project open
-  over the middle of the window and stay open when you click somewhere else. Close
-  one with Escape or the round × in its top-right corner, which appears while the
-  pointer is over the dialog.
+  over the middle of the window. Quick Access, the Agents Hub and
+  Rename close when you click somewhere else; most others, such as Add Project, stay open. Close
+  one with Escape or the round × in its top corner (left on macOS, right on Windows and
+  Linux), which appears while the pointer is near the top of the dialog.
 
 ## Key concepts
 
@@ -128,7 +132,7 @@ hotkeys Every shortcut and its default binding
   and reports back when they finish or need you. Start one by turning on the
   Coordinator toggle pill in a new chat's setup bar, or choose Coordinator in a
   project header's chat menu or the sidebar main menu (☰).
-- **Extensions**: optional views and panels (Code, Browser, Beads, Automate,
+- **Extensions**: optional views and panels (VS Code, Browser, Beads, Automate,
   Files, and third-party ones) installed from Settings > Extensions.
 - **gxserver**: the local daemon that owns sessions, projects, settings sync,
   automations, and the HTTP API the `ghostex` CLI, the web app, and the mobile

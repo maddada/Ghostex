@@ -236,8 +236,7 @@ fn describe_counting(
             .map(|t| t.with_timezone(&Utc))
     };
     let full = |d: &'_ DiscoveredAccount| -> Vec<UsageWindow> {
-        d.usage
-            .iter()
+        d.limits()
             .filter(|w| counts(w) && w.used_percent >= 100.)
             .cloned()
             .collect()
@@ -365,8 +364,7 @@ fn describe_counting(
             let room = read.is_some_and(|d| {
                 super::recovery::reading_time(d).is_some()
                     && !d.usage.is_empty()
-                    && d.usage
-                        .iter()
+                    && d.limits()
                         .filter(|w| counts(w))
                         .all(|w| w.used_percent < 100.)
             });

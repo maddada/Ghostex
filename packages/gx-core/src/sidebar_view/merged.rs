@@ -550,6 +550,7 @@ pub(super) fn merge_machines(
                 machine_names: Vec::new(),
                 action_target: None,
                 folded_worktrees: Vec::new(),
+                lane: None,
             });
             for subgroup in &members.subgroups {
                 let rows: Vec<RowRef> = subgroup
@@ -572,6 +573,7 @@ pub(super) fn merge_machines(
                     machine_names: Vec::new(),
                     action_target: None,
                     folded_worktrees: Vec::new(),
+                    lane: None,
                 });
             }
             if let Some(project) = mergeable(GroupKind::Project, Some(project)) {
@@ -760,7 +762,7 @@ fn nest_guest_threads(
         .flat_map(|(index, plan)| {
             plan.rows.iter().filter_map(move |row| {
                 let key = row.row.key.clone()?;
-                (row.row.is_coordinator
+                (row.row.folds_threads()
                     && !key.machine.is_local()
                     && !row.row.coordinator_remote_threads.is_empty())
                 .then(|| (index, key, row.row.coordinator_remote_threads.clone()))
@@ -859,6 +861,15 @@ fn urgency(wait: super::view::NeedsYou) -> u8 {
         super::view::NeedsYou::Question => 2,
         super::view::NeedsYou::Attention => 1,
     }
+}
+
+/// The computers whose projects the one list has, this one first.
+pub(super) fn machines_in_list(
+    store: &PresentationStore,
+    inputs: &SidebarInputs,
+) -> Vec<MachineId> {
+    let others = guests(store, inputs).into_iter().map(|guest| guest.machine);
+    std::iter::once(MachineId::Local).chain(others).collect()
 }
 
 /// The machines besides this computer whose projects the list takes: every machine tab the host
