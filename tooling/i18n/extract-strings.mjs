@@ -7,7 +7,8 @@
 // plain string literal in the code that draws a translated surface: Settings, the native modals,
 // the sidebar's menus, the work area header, the menu bar and the Settings catalog. Literals with
 // `{` (format templates), log and error lines, and lower-case identifiers are left out. A literal
-// passed straight to `tr` or `tr_args` is on the list wherever it is in the app, `{name}` places too.
+// passed straight to `tr` or `tr_args` is on the list wherever it is in the app, `{name}` places too,
+// and so are the sentences gxserver sends finished (packages/i18n/src/sent.rs).
 // packages/i18n/keep-english.json holds the listed words that read the same in every language
 // (product, theme, font and voice names, keys, sample ids), so `--missing` doesn't count them.
 //
@@ -35,6 +36,8 @@ const SOURCES = [
 ];
 /** Where a literal passed straight to `tr` or `tr_args` counts, whatever surface draws it. */
 const CALL_SOURCES = ['apps/desktop/src', 'packages/gx-core/src', 'packages/settings-catalog/src'];
+/** The sentences gxserver sends finished, which the app translates where it draws them (`tr_sent`). */
+const SENT = 'packages/i18n/src/sent.rs';
 /** Folders under the sources that hold no drawn words (the Help's Markdown generator). */
 const SKIP = ['packages/settings-catalog/src/help'];
 /** Drawn words that look like an identifier: the unit after a number box. */
@@ -126,6 +129,8 @@ function extract() {
       }
     }
   }
+  const sent = drawnText(SENT).match(/const SENT[^=]*= &\[([\s\S]*?)\n\];/)[1];
+  for (const match of sent.matchAll(LITERAL)) found.add(unescapeRust(match[1]));
   return [...found].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 

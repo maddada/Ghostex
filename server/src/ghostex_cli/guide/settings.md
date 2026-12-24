@@ -650,6 +650,9 @@ In Codex's row. The switch counts for every Codex account on the computer picked
 - **Session mode** `agentSessionMode` (structured value; change it in Settings, not with `ghostex settings set`): Native is best for most people. Ghostex talks to the agent directly, so it's more stable. It's the default.
 
 Terminal-based is best if you prefer the terminal. It runs the agent's own CLI with all its options, and you can switch between Chat and Terminal at any time. Applies to new or resumed sessions.
+- **Show my chats in the Codex app** `codexShowGhostexChats` (boolean, default true): Codex chats you start in Ghostex also show in the Codex app and in codex resume.
+
+Turn it off to keep that list to the chats you started in Codex. New ones, coordinators included, then stay in Ghostex, with the same sign-in, settings and connectors. Chats you already have stay where they are. Codex reads its memories in them but doesn't learn from them. Chats a coordinator's workers start never show there.
 - **Default model** `agentDefaultModels` (structured value; change it in Settings, not with `ghostex settings set`): Choose the model and effort new chats and threads of this agent start on, in the same picker as a new chat. Overrides the last model you picked in chat.
 - **Default effort** `agentDefaultEfforts` (structured value; change it in Settings, not with `ghostex settings set`): The effort new chats and threads of an agent start on with its Default model, picked in the Default model picker's Reasoning list. A level the model lacks starts on the model's own.
 - **Default view per agent** `preferredAgentInterfaceOverrides` (structured value; change it in Settings, not with `ghostex settings set`): Agents that support Ghostex's Chat View are marked with a chat bubble and can open in Chat or Terminal regardless of the global Default Agent View. Inherit keeps following that global setting.
@@ -1026,17 +1029,17 @@ Terminal-based is best if you prefer the terminal. It runs the agent's own CLI w
 - **Send to the box** `projectCloudBoxSecrets` (Settings UI row without a settings key; use `ghostex settings open`): Tick the project's .env files and name the variables a Cloud Box gets at start. Their values are read from this computer each time and never saved in a snapshot.
 ## Devices (tab `remote`)
 
-### Your computers
+### Overview
 
 - **Your mesh** `computerMesh` (Settings UI row without a settings key; use `ghostex settings open`): Add a computer to your mesh once and it reaches all your others. Each one needs Tailscale.
 - **Agent access** `computerMeshAgentAccess` (Settings UI row without a settings key; use `ghostex settings open`): While it is on for two computers in your mesh, their agents can read, message and start chats on each other.
-### The computer you're on
+### This computer
 
 - **Name** `computerName` (Settings UI row without a settings key; use `ghostex settings open`): The computer's name, set by the system; Ghostex, your phone and other computers show it, and it titles this row.
 - **Short name** `computerShortName` (Settings UI row without a settings key; use `ghostex settings open`): The name this computer's Ghostex AI and Autopilot rows show; kept on the computer, so your phone and other computers show it too. Empty, it is the computer's name without "(2)" or the owner's name.
 - **Icon** `computerIcon` (Settings UI row without a settings key; use `ghostex settings open`): The computer's icon beside its name in the sidebar and the chat; kept on the computer, so your phone and other computers show it too.
 - **SSH access** `sshAccess` (Settings UI row without a settings key; use `ghostex settings open`): Lets your phone and other computers sign in to this machine; Easy Connect and Tailscale need it. Ghostex can turn it on with one admin prompt.
-### Phones and computers that can reach this machine
+### Pairing & access
 
 - **Easy Connect** `easyConnectEnabled` (Settings UI row without a settings key; use `ghostex settings open`): Reach this machine from anywhere; only the devices in the list get in. Connect a Phone or Connect a Computer turns it on by itself.
 - **Connect a Phone** `pairingCode` (Settings UI row without a settings key; use `ghostex settings open`): Opens the Connect a device window with the code a phone scans; Connect a Computer opens the window where two computers swap a code.
@@ -1047,7 +1050,7 @@ Terminal-based is best if you prefer the terminal. It runs the agent's own CLI w
 - **Tailscale checklist** `tailscaleSteps` (Settings UI row without a settings key; use `ghostex settings open`): Reach this computer over your tailnet: Tailscale running, SSH access on, the app on your phone.
 - **Tailscale code** `tailscaleCode` (Settings UI row without a settings key; use `ghostex settings open`): Scan the Tailscale code with the Ghostex app, or type the host, IP and username.
 - **Tailscale on or off** `remoteTailscaleEnabled` (boolean, default true) [not agent-writable]: Offer the Tailscale path in Remote setup.
-### Computers this machine connects to
+### Saved computers
 
 - **Add a computer** `addMachine` (Settings UI row without a settings key; use `ghostex settings open`): Connect both ways is on for new computer codes. Turn it off for one-way access or add the return later from a saved computer. Connect a Computer also accepts SSH details. A saved computer's projects and sessions join your sidebar, and a project on both computers is one entry with the sessions of each (Computers: A tab each gives each computer its own tab instead).
 - **Show in sidebar** `showInSidebar` (Settings UI row without a settings key; use `ghostex settings open`): Hide a saved remote machine from the sidebar without deleting it.
@@ -1075,7 +1078,7 @@ Terminal-based is best if you prefer the terminal. It runs the agent's own CLI w
 - **Always allowed devices** `remoteScreenApprovedDevices` (Settings UI row without a settings key; use `ghostex settings open`): The devices you answered Always allow. Remove one and it asks again next time.
 - **Reverse mouse scrolling** `remoteScreenReverseMouseScroll` (boolean, default false) [not agent-writable]: Flips the mouse wheel while you view another computer's screen from this one.
 - **Reverse trackpad scrolling** `remoteScreenReverseTrackpadScroll` (boolean, default false) [not agent-writable]: Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad.
-### Power User Flags
+### Advanced
 
 - **Relay** `easyConnectRelay` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Where phones meet this computer: Ghostex's relay first with Tailscale's public relays as fallback, public relays only, or a relay you run.
 - **Easy Connect served ports** `servedPorts` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Local ports Easy Connect exposes to paired phones.
@@ -1211,6 +1214,10 @@ Terminal-based is best if you prefer the terminal. It runs the agent's own CLI w
 - **Hotkey mode** `dictateHotkeyMode` (one of auto | toggle | hold; default auto): Auto: tap to start and tap again to stop, or hold for 300 ms or more and it stops when you let go. Toggle: every press starts or stops. Hold: it records only while you hold the keys. Escape cancels. Option labels: auto = Auto, toggle = Toggle, hold = Hold.
 - **Microphone** `dictateMicrophone` (text, default (empty)): The microphone this computer records dictation from. System default follows the input device chosen in your sound settings.
 - **Insert with spacing** `dictateInsertSpacing` (boolean, default true): Adds a space before or after the text when the characters next to the caret need one.
+### Hey Ghostex
+
+- **Listen for “Hey Ghostex”** `heyGhostexEnabled` (boolean, default false) [not agent-writable]: Say the name in any app, talk, circle things on the screen and end with “over”. It goes to the right coordinator, with a picture of each circle. Your microphone stays on, and only this computer listens.
+- **Your voice** `heyGhostexSetup` (Settings UI row without a settings key; use `ghostex settings open`): Say the name three times again, for example when it often misses you.
 ### Past recordings
 
 - **Dictation history** `voiceAgentDictationHistory` (Settings UI row without a settings key; use `ghostex settings open`): Every recording you made with the dictation microphone, newest first, with its text and the engine that made it. Play, download or delete a recording, copy its text, recover one you cancelled, or transcribe one that failed (the text is copied to your clipboard too). Recordings stay on this computer for 60 days, or until you delete them.
@@ -1245,9 +1252,9 @@ Terminal-based is best if you prefer the terminal. It runs the agent's own CLI w
 
 - **Freefall** `freefallInstall` (Settings UI row without a settings key; use `ghostex settings open`): Freefall lets you say what you want done on your computer and does it: it watches the screen and clicks and types for you. Ghostex installs a version we checked in its own folder the first time you turn it on; it needs Python 3.11 or uv, git on Linux and Windows, and on a Mac Apple's Command Line Tools. On Linux it runs on Hyprland and sway. Made by Walid Boulanouar and contributors, MIT license. Only on macOS and Windows and Linux.
 - **Starts in** `freefallStartIn` (one of live | ask; default live): Live: Freefall listens and watches the screen the whole time it is on, like a call. Ask: it waits until you hold to talk or type a task in its panel. The panel's menu switches between them at any time. Option labels: live = Live, ask = Ask. Only on macOS and Windows and Linux.
-- **Live model** `freefallLiveModel` (one of gemini-live:gemini-4-live | openai-realtime:gpt-realtime; default gemini-live:gemini-4-live): The realtime model Freefall talks with in Live. Gemini Live needs a Gemini key, OpenAI Realtime the OpenAI key. Billed by the provider while Live is on. Option labels: gemini-live:gemini-4-live = Gemini Live, openai-realtime:gpt-realtime = OpenAI Realtime. Only on macOS and Windows and Linux.
-- **Model** `freefallModel` (one of openrouter:google/gemini-3.1-flash-lite | openrouter:anthropic/claude-haiku-5.5 | openai:gpt-6-luna | anthropic:claude-haiku-5-5 | gemini:gemini-3.1-flash-lite | ollama:qwen2.5vl:7b | custom; default openrouter:google/gemini-3.1-flash-lite): The model that plans and does what you ask in Ask. OpenRouter gives you many models with one key; a local model through Ollama needs no key. Custom takes any provider:model Freefall supports. Option labels: openrouter:google/gemini-3.1-flash-lite = OpenRouter: Gemini 3.1 Flash Lite, openrouter:anthropic/claude-haiku-5.5 = OpenRouter: Claude Haiku 5.5, openai:gpt-6-luna = OpenAI: GPT-6 Luna, anthropic:claude-haiku-5-5 = Anthropic: Claude Haiku 5.5, gemini:gemini-3.1-flash-lite = Gemini: Gemini 3.1 Flash Lite, ollama:qwen2.5vl:7b = Ollama: Qwen 2.5 VL (on this computer), custom = Custom. Only on macOS and Windows and Linux.
-- **Custom model** `freefallCustomModel` (text, default (empty)): Any model Freefall supports, written as provider:model, such as openrouter:google/gemini-3.1-flash-lite or lmstudio:qwen2.5-vl. Only on macOS and Windows and Linux.
+- **Live model** `freefallLiveModel` (one of gemini-live:gemini-live-1 | gemini-live:gemini-4-live | openai-realtime:gpt-realtime-2.1 | openai-realtime:gpt-realtime-2.1-mini | openai-realtime:gpt-realtime; default gemini-live:gemini-live-1): The realtime model Freefall talks with in Live. Gemini Live needs a Gemini key, OpenAI Realtime the OpenAI key. Billed by the provider while Live is on. Option labels: gemini-live:gemini-live-1 = Gemini Live 1, gemini-live:gemini-4-live = Gemini 4 Live, openai-realtime:gpt-realtime-2.1 = OpenAI Realtime 2.1, openai-realtime:gpt-realtime-2.1-mini = OpenAI Realtime 2.1 mini, openai-realtime:gpt-realtime = OpenAI Realtime. Only on macOS and Windows and Linux.
+- **Model** `freefallModel` (one of openrouter:anthropic/claude-haiku-5.5 | openrouter:google/gemini-3.1-flash-lite | openai:gpt-6-luna | anthropic:claude-haiku-5-5 | gemini:gemini-3.1-flash-lite | ollama:qwen2.5vl:7b | custom; default openrouter:anthropic/claude-haiku-5.5): The model that plans and does what you ask in Ask. OpenRouter gives you many models with one key; a local model through Ollama needs no key. Custom takes any provider:model Freefall supports. Option labels: openrouter:anthropic/claude-haiku-5.5 = OpenRouter: Claude Haiku 5.5, openrouter:google/gemini-3.1-flash-lite = OpenRouter: Gemini 3.1 Flash Lite, openai:gpt-6-luna = OpenAI: GPT-6 Luna, anthropic:claude-haiku-5-5 = Anthropic: Claude Haiku 5.5, gemini:gemini-3.1-flash-lite = Gemini: Gemini 3.1 Flash Lite, ollama:qwen2.5vl:7b = Ollama: Qwen 2.5 VL (on this computer), custom = Custom. Only on macOS and Windows and Linux.
+- **Custom model** `freefallCustomModel` (text, default (empty)): Any model Freefall supports, written as provider:model, such as openrouter:anthropic/claude-haiku-5.5 or lmstudio:qwen2.5-vl. Only on macOS and Windows and Linux.
 - **Quick checks** `freefallDecider` (one of openai:gpt-6-luna | structured | local; default openai:gpt-6-luna): The model that answers Freefall's quick questions while it works: is this speech for me, is the step done, is this action risky. OpenAI Decisions needs the OpenAI key; Offline needs nothing. Option labels: openai:gpt-6-luna = OpenAI Decisions, structured = Same as the model, local = Offline. Only on macOS and Windows and Linux.
 - **Acts by** `freefallInputMode` (one of dry-run | background | drive; default background): Dry run: shows where it would act and changes nothing. Background: works inside the app through Accessibility while your pointer stays put. Drive: uses your real mouse and keyboard, and needs Allow Drive. Sends, deletes and purchases ask you first, and Stop in its panel stops it; on a Mac Esc twice does too. Linux has Dry run and Drive; on Windows Background needs Keep to one app. The panel's menu changes it too. Option labels: dry-run = Dry run, background = Background, drive = Drive. Only on macOS and Windows and Linux.
 - **Allow Drive** `freefallAllowDrive` (boolean, default false): Lets Freefall move your real mouse and type with your keyboard. Moving the mouse or typing takes over again. Only on macOS and Windows and Linux.

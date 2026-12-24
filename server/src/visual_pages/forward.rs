@@ -246,6 +246,9 @@ fn read_file(file: &Path) -> Result<Value, String> {
     let source = fs::read_to_string(file).map_err(|_| {
         "The page is not UTF-8 text. Save it as UTF-8 and run ghostex show again.".to_string()
     })?;
+    if let Some(refusal) = super::doubled_page_refusal(&source) {
+        return Err(refusal);
+    }
     let fixed = autofix_page(&source);
     let prepared = prepare_page(&fixed.html, file.parent().unwrap_or(Path::new("/")))?;
     let questions = page_question_tags(&fixed.html);

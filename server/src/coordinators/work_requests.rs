@@ -367,7 +367,7 @@ pub fn extract_recordable_request_text(text: &str) -> Option<String> {
     {
         return None;
     }
-    let without_sys = ghostex_gx_chat_core::session::appended_notes::without_notes(trimmed);
+    let without_sys = ghostex_gx_chat_core::transcript::internal_wake::shown_words(trimmed);
     let without_page_actions = crate::visual_pages::strip_page_action_envelopes(&without_sys);
     let (_, around_envelopes) =
         ghostex_gx_chat_core::transcript::page_answers::split_all_page_answers(

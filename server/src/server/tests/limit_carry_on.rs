@@ -250,8 +250,21 @@ impl Host {
         Self { taken, task }
     }
 
+    /// The messages the agent took, without the notes under them.
     pub(super) fn taken(&self) -> Vec<String> {
-        self.taken.lock().unwrap().clone()
+        self.taken
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|text| ghostex_gx_chat_core::session::appended_notes::without_added_notes(text))
+            .collect()
+    }
+
+    /// Whether every message it took is one no chat shows (`ghostex_mark.rs`).
+    fn took_only_hidden_ones(&self) -> bool {
+        self.taken.lock().unwrap().iter().all(|text| {
+            ghostex_gx_chat_core::transcript::internal_wake::shown_words(text).is_empty()
+        })
     }
 }
 
@@ -496,6 +509,7 @@ async fn a_silent_chat_gets_one_more_message_and_then_the_card() {
     chat.pass();
     chat.carried_on(2).await;
     assert_eq!(host.taken(), [".", "."]);
+    assert!(host.took_only_hidden_ones());
     assert!(chat.card().is_none() && !chat.blocked());
     chat.sent_ago(90);
     chat.pass();
