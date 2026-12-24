@@ -18,6 +18,7 @@ use std::sync::{Mutex, OnceLock};
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use ghostex_gx_core::LOCAL_MACHINE_ID;
 
 /// The settings save source of a computer's icon kept on its saved machine, one of the few that may
@@ -39,6 +40,12 @@ pub(crate) struct ComputerIconFacts {
     /// The short name picked for it (CDXC:RemoteMachines 2026-12-05 in gx-core
     /// computer_short_names.rs); `None` when none is, or from a gxserver older than short names.
     pub(crate) short_name: Option<String>,
+    /// The letters on its icon (CDXC:RemoteMachines 2026-12-24 in gx-core computer_letters.rs).
+    pub(crate) letters: Option<String>,
+    /// Its gxserver can keep letters: its answer names them, `null` when none are set.
+    pub(crate) keeps_letters: bool,
+    /// The id its sessions' refs start with; `None` from a gxserver that doesn't say it here.
+    pub(crate) server_id: Option<String>,
 }
 
 impl ComputerIconFacts {
@@ -57,6 +64,9 @@ impl ComputerIconFacts {
             platform: text("platform"),
             logo: text("logo"),
             short_name: text("shortName"),
+            letters: text("letters"),
+            keeps_letters: answer.get("letters").is_some(),
+            server_id: text("serverId"),
         }
     }
 
@@ -66,10 +76,10 @@ impl ComputerIconFacts {
     }
 }
 
-/// A computer's mark in the sidebar: its icon's drawing and its full name for the tooltip.
+/// A computer's mark in the sidebar: its icon with its letters and its full name for the tooltip.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ComputerMark {
-    pub(crate) asset: &'static str,
+    pub(crate) icon: ComputerGlyph,
     pub(crate) name: String,
 }
 
@@ -101,6 +111,55 @@ struct SavedComputerIcon {
     logo: Option<String>,
     /// The short name that computer last said was picked for it (`computerShortName`).
     short_name: Option<String>,
+    /// The letters last read there, or set here (`computerLetters`).
+    letters: Option<String>,
+    /// `letters` were set here while that computer's Ghostex couldn't keep them
+    /// (`lettersKeptHere`).
+    letters_kept_here: bool,
+    /// Its gxserver's id (`computerServerId`), so a worker that ran there keeps this icon while
+    /// the computer is away.
+    server_id: Option<String>,
+}
+
+impl SavedComputerIcon {
+    /// Takes the letters that computer answered. An older Ghostex there says nothing of letters,
+    /// so the ones kept here stay; letters kept here also stay until that computer has some.
+    fn take_letters(&mut self, facts: &ComputerIconFacts) {
+        if facts.keeps_letters && (facts.letters.is_some() || !self.letters_kept_here) {
+            self.letters = facts.letters.clone();
+            self.letters_kept_here = false;
+        }
+    }
+
+    /// The letters to hand to that computer, which can keep them now and has none.
+    fn letters_to_hand_over(&self, facts: &ComputerIconFacts) -> Option<String> {
+        (facts.keeps_letters && facts.letters.is_none() && self.letters_kept_here)
+            .then(|| self.letters.clone())
+            .flatten()
+    }
+
+    /// Writes these fields on a saved machine and leaves its others alone.
+    fn write_to(&self, machine: &mut serde_json::Map<String, Value>) {
+        let mut set = |key: &str, value: Option<Value>| match value {
+            Some(value) => {
+                machine.insert(key.to_string(), value);
+            }
+            None => {
+                machine.remove(key);
+            }
+        };
+        let text = |value: &Option<String>| value.as_ref().map(|value| json!(value));
+        set("icon", text(&self.icon));
+        set("iconKeptHere", self.kept_here.then_some(Value::Bool(true)));
+        set("logo", text(&self.logo));
+        set("computerShortName", text(&self.short_name));
+        set("computerLetters", text(&self.letters));
+        set(
+            "lettersKeptHere",
+            self.letters_kept_here.then_some(Value::Bool(true)),
+        );
+        set("computerServerId", text(&self.server_id));
+    }
 }
 
 fn saved_machine<'a>(
@@ -114,20 +173,54 @@ fn saved_machine<'a>(
         .find(|machine| machine.get("id").and_then(Value::as_str) == Some(machine_id))
 }
 
+/// The saved machine whose gxserver last said it is `server_id`.
+pub(crate) fn saved_machine_of_server(server_id: &str) -> Option<String> {
+    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+    settings
+        .object()
+        .get("remoteMachines")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|machine| machine.get("computerServerId").and_then(Value::as_str) == Some(server_id))?
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
 fn saved_computer_icon(
     settings: &serde_json::Map<String, Value>,
     machine_id: &str,
 ) -> SavedComputerIcon {
-    let Some(machine) = saved_machine(settings, machine_id) else {
-        return SavedComputerIcon::default();
-    };
+    saved_machine(settings, machine_id)
+        .map(saved_icon_of)
+        .unwrap_or_default()
+}
+
+fn saved_icon_of(machine: &Value) -> SavedComputerIcon {
     let text = |key: &str| machine.get(key).and_then(Value::as_str).map(str::to_string);
     SavedComputerIcon {
         icon: text("icon"),
         kept_here: machine.get("iconKeptHere") == Some(&Value::Bool(true)),
         logo: text("logo"),
         short_name: text("computerShortName"),
+        letters: text("computerLetters"),
+        letters_kept_here: machine.get("lettersKeptHere") == Some(&Value::Bool(true)),
+        server_id: text("computerServerId"),
     }
+}
+
+/// The letters on that computer's icon: what its gxserver last answered, else (away, not read yet,
+/// or too old to keep them) what its saved machine keeps.
+fn computer_letters(machine_id: &str, settings: &serde_json::Map<String, Value>) -> Option<String> {
+    let mut saved = if machine_id == LOCAL_MACHINE_ID {
+        SavedComputerIcon::default()
+    } else {
+        saved_computer_icon(settings, machine_id)
+    };
+    if let Some(facts) = computer_icon_facts(machine_id) {
+        saved.take_letters(&facts);
+    }
+    saved.letters
 }
 
 /// The short name picked for that computer: what its gxserver last answered, else (for a computer
@@ -142,6 +235,10 @@ pub(crate) fn computer_picked_short_name(machine_id: &str) -> Option<String> {
     let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
     saved_computer_icon(settings.object(), machine_id).short_name
 }
+
+/// How often the computers' icons are read again, so an icon or letters changed from another device
+/// show here without a restart.
+const READ_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// How long to wait before reading a computer's icon again after a read failed, by attempt; after
 /// the last it is read again when its client next starts.
@@ -264,23 +361,24 @@ impl GhostexGpuiApp {
                 } else {
                     tab.label.clone()
                 };
-                let asset = Self::computer_asset(&tab.machine_id, settings.object(), &systems);
-                (tab.machine_id.clone(), ComputerMark { asset, name })
+                let icon = Self::computer_glyph(&tab.machine_id, settings.object(), &systems);
+                (tab.machine_id.clone(), ComputerMark { icon, name })
             })
             .collect()
     }
 
-    /// The drawing a computer wears: the icon picked for it, else its system's logo.
-    fn computer_asset(
+    /// The icon a computer wears: the one picked for it, else its system's logo, with its letters.
+    fn computer_glyph(
         machine_id: &str,
         settings: &serde_json::Map<String, Value>,
         systems: &HashMap<String, &'static str>,
-    ) -> &'static str {
+    ) -> ComputerGlyph {
         let (picked, default) = Self::computer_icon_choice(machine_id, settings, systems);
-        picked
+        let asset = picked
             .as_deref()
             .and_then(ghostex_gx_core::computer_icons::computer_icon)
-            .map_or(default, |icon| icon.asset)
+            .map_or(default, |icon| icon.asset);
+        ComputerGlyph::new(asset, computer_letters(machine_id, settings).as_deref())
     }
 
     /// The mark of the computer a Browser page loads from, whatever the sidebar lists: `None` is
@@ -295,7 +393,7 @@ impl GhostexGpuiApp {
             let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
             let systems = self.remote_machine_systems();
             return ComputerMark {
-                asset: Self::computer_asset(machine_id, settings.object(), &systems),
+                icon: Self::computer_glyph(machine_id, settings.object(), &systems),
                 name: crate::host_name::local_computer_name(),
             };
         }
@@ -312,14 +410,14 @@ impl GhostexGpuiApp {
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| "Cloud Box".to_string());
             return ComputerMark {
-                asset: "titlebar/cloud.svg",
+                icon: ComputerGlyph::bare("titlebar/computers/cloud.svg"),
                 name,
             };
         }
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         let systems = self.remote_machine_systems();
         ComputerMark {
-            asset: Self::computer_asset(machine_id, settings.object(), &systems),
+            icon: Self::computer_glyph(machine_id, settings.object(), &systems),
             name: crate::app::helpers::gpui_remote_machine_name_from_settings(machine_id)
                 .unwrap_or_else(|| "Remote computer".to_string()),
         }
@@ -328,6 +426,12 @@ impl GhostexGpuiApp {
     /// Reads the icon of this computer and of every connected computer not read since its client
     /// started.
     pub(super) fn gx_store_ask_computer_icons(&mut self, cx: &mut gpui::Context<Self>) {
+        let now = std::time::Instant::now();
+        let read_at = *self.gx_store.remote.icons_read_at.get_or_insert(now);
+        if now.duration_since(read_at) >= READ_AGAIN_AFTER {
+            self.gx_store.remote.icons_read_at = Some(now);
+            self.gx_store.remote.icons_asked.clear();
+        }
         let wanted: Vec<String> = std::iter::once(LOCAL_MACHINE_ID.to_string())
             .chain(self.remote_gxserver_connections.keys().cloned())
             .filter(|machine_id| !self.gx_store.remote.icons_asked.contains(machine_id))
@@ -354,7 +458,11 @@ impl GhostexGpuiApp {
                     forget_computer_icon_read_failures(&machine_id);
                     let _ = this.update(cx, |this, cx| {
                         let picked_here = next.knows_logos();
+                        let changed = computer_icon_facts(&machine_id).as_ref() != Some(&next);
                         this.note_computer_icon(&machine_id, next, picked_here, cx);
+                        if changed {
+                            this.publish_computer_icons(cx);
+                        }
                     });
                     return;
                 }
@@ -391,7 +499,7 @@ impl GhostexGpuiApp {
             // The chat's where pill draws this computer's own icon (native_chat/where_pill.rs),
             // even with no other computer, when the sidebar draws no marks.
             let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
-            crate::app::gx_chat::session_directory::set_this_computer_icon(Self::computer_asset(
+            crate::app::gx_chat::session_directory::set_this_computer_icon(Self::computer_glyph(
                 machine_id,
                 settings.object(),
                 &HashMap::new(),
@@ -401,6 +509,16 @@ impl GhostexGpuiApp {
             let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
             let saved = saved_computer_icon(settings.object(), machine_id);
             let logo = answered_logo.or(saved.logo.clone());
+            if let Some(letters) =
+                computer_icon_facts(machine_id).and_then(|facts| saved.letters_to_hand_over(&facts))
+            {
+                self.hand_kept_computer_pick(
+                    machine_id.to_string(),
+                    "/api/setComputerLetters",
+                    json!({ "letters": letters }),
+                    cx,
+                );
+            }
             if knows_logos && answered_icon.is_none() && saved.kept_here && saved.icon.is_some() {
                 // That computer can keep the pick made here while it couldn't: hand it over.
                 self.save_remote_computer_icon(
@@ -410,7 +528,12 @@ impl GhostexGpuiApp {
                     logo.as_deref(),
                     cx,
                 );
-                self.hand_kept_computer_icon(machine_id.to_string(), saved.icon.unwrap(), cx);
+                self.hand_kept_computer_pick(
+                    machine_id.to_string(),
+                    "/api/setComputerIcon",
+                    json!({ "icon": saved.icon }),
+                    cx,
+                );
             } else if authoritative || saved.icon.is_none() {
                 self.save_remote_computer_icon(
                     machine_id,
@@ -435,22 +558,18 @@ impl GhostexGpuiApp {
 
     /// Saves the pick kept here on that computer, quietly: if it still can't keep it, the pick
     /// stays kept here.
-    fn hand_kept_computer_icon(
+    fn hand_kept_computer_pick(
         &mut self,
         machine_id: String,
-        icon: String,
+        endpoint: &'static str,
+        pick: Value,
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(remote) = self.gpui_remote_gxserver_request_target(&machine_id) else {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let answer = super::rpc::gx_rpc(
-                Some(remote),
-                "/api/setComputerIcon",
-                json!({ "icon": &icon }),
-            )
-            .await;
+            let answer = super::rpc::gx_rpc(Some(remote), endpoint, pick).await;
             if let Ok(answer) = answer {
                 let facts = ComputerIconFacts::from_answer(&answer);
                 let _ = this.update(cx, |this, cx| {
@@ -474,22 +593,30 @@ impl GhostexGpuiApp {
     ) {
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         let kept_here = kept_here && icon.is_some();
-        // The short name rides along: what that computer last answered, else what is kept.
-        let short_name = match computer_icon_facts(machine_id) {
-            Some(facts) => facts.short_name,
-            None => saved_computer_icon(settings.object(), machine_id).short_name,
-        };
-        let next = SavedComputerIcon {
-            icon: icon.map(str::to_string),
-            kept_here,
-            logo: logo.map(str::to_string),
-            short_name: short_name.clone(),
-        };
-        if saved_machine(settings.object(), machine_id).is_none()
-            || saved_computer_icon(settings.object(), machine_id) == next
-        {
-            return;
+        let mut next = saved_computer_icon(settings.object(), machine_id);
+        next.icon = icon.map(str::to_string);
+        next.kept_here = kept_here;
+        next.logo = logo.map(str::to_string);
+        // The short name and the letters ride along: what that computer last answered, else what
+        // is kept.
+        if let Some(facts) = computer_icon_facts(machine_id) {
+            next.short_name = facts.short_name.clone();
+            if facts.server_id.is_some() {
+                next.server_id = facts.server_id.clone();
+            }
+            next.take_letters(&facts);
         }
+        self.write_saved_computer_icon(machine_id, next, cx);
+    }
+
+    /// Writes `next` on that saved machine when it differs from what is there.
+    fn write_saved_computer_icon(
+        &mut self,
+        machine_id: &str,
+        next: SavedComputerIcon,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         let Some(machines) = settings
             .object()
             .get("remoteMachines")
@@ -497,32 +624,19 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        let machines: Vec<Value> = machines
-            .iter()
-            .map(|machine| {
-                let mut machine = machine.clone();
-                if machine.get("id").and_then(Value::as_str) == Some(machine_id)
-                    && let Some(fields) = machine.as_object_mut()
-                {
-                    let mut set = |key: &str, value: Option<Value>| match value {
-                        Some(value) => {
-                            fields.insert(key.to_string(), value);
-                        }
-                        None => {
-                            fields.remove(key);
-                        }
-                    };
-                    set("icon", icon.map(|icon| json!(icon)));
-                    set("iconKeptHere", kept_here.then_some(Value::Bool(true)));
-                    set("logo", logo.map(|logo| json!(logo)));
-                    set(
-                        "computerShortName",
-                        short_name.as_ref().map(|short_name| json!(short_name)),
-                    );
-                }
-                machine
-            })
-            .collect();
+        let mut machines = machines.clone();
+        let Some(machine) = machines
+            .iter_mut()
+            .find(|machine| machine.get("id").and_then(Value::as_str) == Some(machine_id))
+        else {
+            return;
+        };
+        if saved_icon_of(machine) == next {
+            return;
+        }
+        if let Some(fields) = machine.as_object_mut() {
+            next.write_to(fields);
+        }
         self.handle_gpui_app_modal_update_settings_patch_message(
             &json!({
                 "type": "updateSettingsPatch",
@@ -668,9 +782,106 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// Settings > Devices set `letters` (empty for none) on that computer's icon: they are saved
+    /// there, by that computer's gxserver, so every device shows them. An older Ghostex there can't
+    /// keep them, so they stay on this app's saved computer until it is updated.
+    pub(crate) fn set_computer_letters(
+        &mut self,
+        machine_id: String,
+        letters: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let letters = ghostex_gx_core::computer_letters::clean_computer_letters(&letters);
+        let remote = if machine_id == LOCAL_MACHINE_ID {
+            None
+        } else {
+            match self.gpui_remote_gxserver_request_target(&machine_id) {
+                Some(target) => Some(target),
+                None => {
+                    self.dispatch_gpui_workspace_action_toast(
+                        "error",
+                        "Letters not saved",
+                        "Connect to that computer first, then set its letters again.",
+                        cx,
+                    );
+                    self.publish_computer_icons(cx);
+                    return;
+                }
+            }
+        };
+        cx.spawn(async move |this, cx| {
+            let answer = super::rpc::gx_rpc(
+                remote,
+                "/api/setComputerLetters",
+                json!({ "letters": &letters }),
+            )
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                match answer {
+                    Ok(answer) => {
+                        let facts = ComputerIconFacts::from_answer(&answer);
+                        this.keep_computer_letters(&machine_id, facts.letters.clone(), false, cx);
+                        this.note_computer_icon(&machine_id, facts, true, cx);
+                    }
+                    Err(_)
+                        if machine_id != LOCAL_MACHINE_ID
+                            && !computer_icon_facts(&machine_id)
+                                .is_some_and(|facts| facts.keeps_letters) =>
+                    {
+                        let set = !letters.is_empty();
+                        this.keep_computer_letters(
+                            &machine_id,
+                            set.then(|| letters.clone()),
+                            set,
+                            cx,
+                        );
+                        this.gx_store_sync_remote_clients(true, cx);
+                        if set {
+                            this.dispatch_gpui_workspace_action_toast(
+                                "info",
+                                "Letters kept on this device",
+                                "That computer runs an older Ghostex that can't keep letters. Update Ghostex there so every device shows them.",
+                                cx,
+                            );
+                        }
+                    }
+                    Err(_) => this.dispatch_gpui_workspace_action_toast(
+                        "error",
+                        "Letters not saved",
+                        if machine_id == LOCAL_MACHINE_ID {
+                            "This computer's Ghostex server is older than the app. Restart Ghostex, then try again."
+                        } else {
+                            "That computer could not be reached. Try again when it is connected."
+                        },
+                        cx,
+                    ),
+                }
+                this.publish_computer_icons(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Keeps `letters` on that saved machine, set here while it couldn't keep them when
+    /// `kept_here`.
+    fn keep_computer_letters(
+        &mut self,
+        machine_id: &str,
+        letters: Option<String>,
+        kept_here: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+        let mut next = saved_computer_icon(settings.object(), machine_id);
+        next.letters = letters;
+        next.letters_kept_here = kept_here;
+        self.write_saved_computer_icon(machine_id, next, cx);
+    }
+
     /// `computerIcon` from Settings > Devices: `op` `read` (send every computer's pick), `set`
     /// (`machineId`, `icon`, empty for the default) or `setShortName` (`machineId`, `shortName`,
-    /// empty for the default).
+    /// empty for the default) or `setLetters` (`machineId`, `letters`, empty for none). A read also
+    /// asks every computer again, so what another device changed shows.
     pub(crate) fn handle_computer_icon_command(
         &mut self,
         command: &serde_json::Map<String, Value>,
@@ -696,7 +907,19 @@ impl GhostexGpuiApp {
             self.set_computer_short_name(machine_id.to_string(), short_name.to_string(), cx);
             return;
         }
+        if command.get("op").and_then(Value::as_str) == Some("setLetters")
+            && let Some(machine_id) = command.get("machineId").and_then(Value::as_str)
+        {
+            let letters = command
+                .get("letters")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            self.set_computer_letters(machine_id.to_string(), letters.to_string(), cx);
+            return;
+        }
         self.publish_computer_icons(cx);
+        self.gx_store.remote.icons_asked.clear();
+        self.gx_store_ask_computer_icons(cx);
     }
 
     /// Hands an open Settings window the icon picked for every computer and the one each wears
@@ -724,6 +947,8 @@ impl GhostexGpuiApp {
         let mut defaults = serde_json::Map::new();
         let mut short_names = serde_json::Map::new();
         let mut default_short_names = serde_json::Map::new();
+        let mut letters = serde_json::Map::new();
+        let mut same_icons = Vec::new();
         for machine_id in machine_ids {
             let (icon, default) =
                 Self::computer_icon_choice(&machine_id, settings.object(), &systems);
@@ -733,7 +958,15 @@ impl GhostexGpuiApp {
             } else {
                 crate::app::helpers::gpui_remote_machine_name_from_settings(&machine_id)
             };
+            let glyph = Self::computer_glyph(&machine_id, settings.object(), &systems);
+            letters.insert(machine_id.clone(), json!(glyph.letters));
             if let Some(name) = name {
+                same_icons.push(ghostex_gx_core::computer_letters::ComputerLettersInput {
+                    id: machine_id.clone(),
+                    name: name.clone(),
+                    icon: glyph.asset.to_string(),
+                    letters: glyph.letters.to_string(),
+                });
                 default_short_names.insert(
                     machine_id.clone(),
                     json!(
@@ -750,13 +983,16 @@ impl GhostexGpuiApp {
         let default_local = defaults
             .get(LOCAL_MACHINE_ID)
             .cloned()
-            .unwrap_or_else(|| json!("titlebar/device-desktop.svg"));
+            .unwrap_or_else(|| json!("titlebar/computers/device-desktop.svg"));
         self.dispatch_open_gpui_app_modal_message(
             json!({
                 "type": "computerIcons",
                 "picked": picked,
                 "defaultAssets": defaults,
                 "shortNames": short_names,
+                "letters": letters,
+                "suggestedLetters":
+                    ghostex_gx_core::computer_letters::letters_for_same_icons(&same_icons),
                 "defaultShortNames": default_short_names,
                 "localDefaultAsset": default_local,
                 "connected": self.remote_gxserver_connections.keys().collect::<Vec<_>>(),
@@ -767,7 +1003,7 @@ impl GhostexGpuiApp {
 
     /// The mark of the computer a sidebar row runs on, while more than one computer is in the
     /// sidebar: its icon's drawing and the computer's full name.
-    pub(crate) fn sidebar_computer_mark(&self, session_id: &str) -> Option<(&'static str, &str)> {
+    pub(crate) fn sidebar_computer_mark(&self, session_id: &str) -> Option<(ComputerGlyph, &str)> {
         if self.gx_store.remote.marks.is_empty() {
             return None;
         }
@@ -779,13 +1015,13 @@ impl GhostexGpuiApp {
     pub(crate) fn sidebar_machine_mark(
         &self,
         machine: &ghostex_gx_core::MachineId,
-    ) -> Option<(&'static str, &str)> {
+    ) -> Option<(ComputerGlyph, &str)> {
         let mark = self
             .gx_store
             .remote
             .marks
             .get(machine.remote_id().unwrap_or(LOCAL_MACHINE_ID))?;
-        Some((mark.asset, mark.name.as_str()))
+        Some((mark.icon, mark.name.as_str()))
     }
 
     /// The icon a notification from that computer ends its title with: the sidebar's rule
@@ -795,20 +1031,95 @@ impl GhostexGpuiApp {
     pub(crate) fn notification_computer_icon(
         &self,
         machine: &ghostex_gx_core::MachineId,
-    ) -> Option<&'static str> {
+    ) -> Option<ComputerGlyph> {
         let marks = &self.gx_store.remote.marks;
         match marks.get(machine.remote_id().unwrap_or(LOCAL_MACHINE_ID)) {
-            Some(mark) => Some(mark.asset),
-            None => (!machine.is_local()).then_some("titlebar/device-desktop.svg"),
+            Some(mark) => Some(mark.icon),
+            None => (!machine.is_local()).then_some(ComputerGlyph::PLAIN),
         }
     }
 
     /// The icon a computer tile in the sidebar's top row draws.
-    pub(crate) fn sidebar_machine_icon_asset(&self, machine_id: &str) -> Option<&'static str> {
+    pub(crate) fn sidebar_machine_icon_asset(&self, machine_id: &str) -> Option<ComputerGlyph> {
         self.gx_store
             .remote
             .marks
             .get(machine_id)
-            .map(|mark| mark.asset)
+            .map(|mark| mark.icon)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts(answer: Value) -> ComputerIconFacts {
+        ComputerIconFacts::from_answer(&answer)
+    }
+
+    fn kept(letters: &str) -> SavedComputerIcon {
+        SavedComputerIcon {
+            letters: Some(letters.to_string()),
+            letters_kept_here: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_computers_own_letters_replace_the_ones_last_read_there() {
+        let mut saved = SavedComputerIcon {
+            letters: Some("14".into()),
+            ..Default::default()
+        };
+        saved.take_letters(&facts(json!({ "letters": "16" })));
+        assert_eq!(saved.letters.as_deref(), Some("16"));
+        // Cleared from another device.
+        saved.take_letters(&facts(json!({ "letters": null })));
+        assert_eq!(saved.letters, None);
+    }
+
+    #[test]
+    fn an_older_ghostex_never_erases_letters_kept_here() {
+        let old = facts(json!({ "icon": "apple", "logo": "apple", "shortName": null }));
+        assert!(!old.keeps_letters);
+        let mut saved = kept("14");
+        saved.take_letters(&old);
+        assert_eq!(saved, kept("14"));
+        assert_eq!(saved.letters_to_hand_over(&old), None);
+    }
+
+    #[test]
+    fn letters_kept_here_go_to_the_computer_once_it_can_keep_them() {
+        let updated = facts(json!({ "letters": null }));
+        let mut saved = kept("14");
+        assert_eq!(saved.letters_to_hand_over(&updated).as_deref(), Some("14"));
+        saved.take_letters(&updated);
+        assert_eq!(saved, kept("14"));
+        // Letters someone set there in the meantime win.
+        let set = facts(json!({ "letters": "M4" }));
+        assert_eq!(saved.letters_to_hand_over(&set), None);
+        saved.take_letters(&set);
+        assert_eq!(saved.letters.as_deref(), Some("M4"));
+        assert!(!saved.letters_kept_here);
+    }
+
+    #[test]
+    fn saved_letters_survive_the_settings_and_leave_other_fields_alone() {
+        let machine = json!({
+            "id": "remote-1", "name": "Mac16", "sshHost": "mac16", "sshPort": 2222,
+        });
+        let mut written = machine.clone();
+        let saved = SavedComputerIcon {
+            server_id: Some("S2q".to_string()),
+            ..kept("16")
+        };
+        saved.write_to(written.as_object_mut().expect("an object"));
+        let normalized =
+            ghostex_gx_core::normalize_remote_machine_settings(Some(&json!([written])));
+        let read = normalized[0].clone();
+        assert_eq!(saved_icon_of(&read), saved);
+        assert_eq!(read["sshHost"], "mac16");
+        SavedComputerIcon::default().write_to(written.as_object_mut().expect("an object"));
+        assert_eq!(written, machine);
     }
 }

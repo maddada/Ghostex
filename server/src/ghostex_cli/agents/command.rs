@@ -44,6 +44,7 @@ const SHORT_HELP: &str = "ghostex agents: create, message and manage agent sessi
   send <ref> <text>|--body-file <path> [--interrupt|--queue|--with-next]
   switch-account <ref> --account <n> | reload <ref> | close <ref>
   wait-reply <ref> | held | unhold <ref> | role | link | unlink | links
+  default <agent> --model <model> [--effort <effort>] | show <agent> | hide <agent>
   <verb> --help shows its usage; --help --all shows the full reference.
   ghostex agents guide explains the habits.";
 
@@ -54,6 +55,13 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             _ => print!("{AGENTS_GUIDE_MD}"),
         }
         return Ok(());
+    }
+    if let Some(verb @ ("default" | "show" | "hide")) = args.first().map(String::as_str) {
+        if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+            focused_help(verb);
+            return Ok(());
+        }
+        return crate::ghostex_cli::agent_controls::agents(verb, &args[1..]);
     }
     let args = arguments::parse(args)?;
     if args.help {

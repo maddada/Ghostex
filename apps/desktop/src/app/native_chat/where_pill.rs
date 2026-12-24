@@ -24,6 +24,7 @@
 
 use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
 use crate::app::native_sidebar::tooltips::CardInk;
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
@@ -138,25 +139,19 @@ fn icon_path(name: &str) -> String {
 
 /// The computer's icon: this computer's own and the remote computer's own mark (picked for it, else
 /// its system's), a Cloud Box's cloud or a box's.
-fn machine_icon(pill: &Value) -> String {
+fn machine_icon(pill: &Value) -> ComputerGlyph {
     let machine = &pill["machine"];
     match machine["kind"].as_str() {
-        Some("cloudBox") => icon_path("cloud"),
-        Some("box") => icon_path("box"),
-        Some("remote") => {
-            let mark = machine["serverId"]
-                .as_str()
-                .map(crate::app::gx_chat::session_directory::computer_icon)
-                .unwrap_or("titlebar/server.svg");
+        Some("cloudBox") => ComputerGlyph::bare("titlebar/computers/cloud.svg"),
+        Some("box") => ComputerGlyph::bare("titlebar/box.svg"),
+        Some("remote") => machine["serverId"]
+            .as_str()
+            .map(crate::app::gx_chat::session_directory::computer_icon)
             // An unknown computer's mark is the plain desktop, which reads as this computer.
-            if mark == "titlebar/device-desktop.svg" {
-                icon_path("server")
-            } else {
-                mark.to_string()
-            }
-        }
+            .filter(|icon| *icon != ComputerGlyph::PLAIN)
+            .unwrap_or(ComputerGlyph::bare("titlebar/computers/server.svg")),
         _ => crate::app::gx_chat::session_directory::this_computer_icon()
-            .map_or_else(|| icon_path("device-desktop"), str::to_string),
+            .unwrap_or(ComputerGlyph::PLAIN),
     }
 }
 
@@ -220,16 +215,15 @@ fn card_header(pill: &Value, ink: CardInk, s: f32) -> gpui::Div {
                 .child(text(card, "title")),
         )
         .child(div().flex_1())
-        .child(crate::app::native_sidebar::computer_mark::with_here_dot(
-            svg()
-                .path(machine_icon(pill))
-                .size(px(14.0 * s))
-                .flex_shrink_0()
-                .text_color(ink.secondary),
+        .child(crate::app::native_sidebar::computer_mark::computer_icon_in(
+            machine_icon(pill),
             14.0 * s,
             s,
+            ink.secondary,
             here(pill),
             ink.secondary,
+            crate::app::native_sidebar::computer_mark::DOT_GAP,
+            super::fonts::CHAT_MONO,
         ))
         .child(
             // The computer's name gets most of the row (a chosen name such as "Mohamad's MacBook
@@ -419,7 +413,7 @@ impl NativeChatView {
         // Main Hub's flower stands for the session's place (its card names the computer).
         let main_hub = pill["mainHub"] == Value::Bool(true);
         let place_icon = if main_hub {
-            crate::app::native_sidebar::chief_row_view::FLOWER_ICON.to_string()
+            ComputerGlyph::bare(crate::app::native_sidebar::chief_row_view::FLOWER_ICON)
         } else {
             machine_icon(&pill)
         };
@@ -441,14 +435,16 @@ impl NativeChatView {
                 cx.stop_propagation();
                 details(this, window, cx);
             }))
-            .child(crate::app::native_sidebar::computer_mark::with_here_dot_at(
-                icon(place_icon),
+            .child(crate::app::native_sidebar::computer_mark::computer_icon_in(
+                place_icon,
                 ICON * s,
                 s,
+                p.card_muted,
                 !main_hub && here(&pill),
                 p.card_muted,
                 // The pill is short: the dot sits 1px under the icon to clear its edge.
                 1.0,
+                super::fonts::CHAT_MONO,
             ))
             .when(project_w > 0.0, |half| {
                 half.child(label(project.clone(), project_w, p.foreground))
@@ -708,10 +704,10 @@ impl NativeChatView {
             .is_some_and(|(_, _, others)| others);
         let list = |machines: bool, name: String| {
             let opens = !machines || elsewhere;
-            let path = if machines {
+            let place_icon = if machines {
                 machine_icon(pill)
             } else {
-                icon_path("folder")
+                ComputerGlyph::bare("titlebar/folder.svg")
             };
             div()
                 .id(if machines {
@@ -740,13 +736,7 @@ impl NativeChatView {
                             this.open_place_list(machines, cx);
                         }))
                 })
-                .child(
-                    svg()
-                        .path(path)
-                        .size(px(14.0 * s))
-                        .flex_shrink_0()
-                        .text_color(ink.secondary),
-                )
+                .child(place_icon.element_in(14.0 * s, s, ink.secondary, super::fonts::CHAT_MONO))
                 .child(
                     div()
                         .min_w_0()

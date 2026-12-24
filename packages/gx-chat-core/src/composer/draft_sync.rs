@@ -64,6 +64,10 @@ pub const MOVED_DRAFT_CLIENT_ID: &str = "gxserver-chat-move";
 /// again (`server/src/session_chat_draft_versions.rs`, `RESTORED_DRAFT_CLIENT_ID`).
 pub const RESTORED_DRAFT_CLIENT_ID: &str = "gxserver-restore";
 
+/// The `originClientId` of a prompt Ghostex prepares for the user to change and send
+/// (`server/src/accounts/reset_asks/plan.rs`, `PREPARED_DRAFT_CLIENT_ID`).
+pub const PREPARED_DRAFT_CLIENT_ID: &str = "gxserver-prepared";
+
 /// `editDraft`: the edit's identity becomes the local version the offer compares against, and the
 /// push waits for typing to pause.
 pub fn edited(state: &mut ChatState, text: &str, version: Option<&Value>, context: &ChatContext) {
@@ -291,7 +295,7 @@ fn clear_sent_elsewhere(
     ])
 }
 
-/// A draft the voice agent wrote, one that moved here with its chat, or the text a restored chat was closed with, goes into the field, under its identity, when that loses nothing
+/// A draft the voice agent wrote, a prompt Ghostex prepared, one that moved here with its chat, or the text a restored chat was closed with, goes into the field, under its identity, when that loses nothing
 /// typed here: the field is empty, the draft starts with what it holds (the agent added to it), or
 /// it holds exactly the draft gxserver had before (the user told the agent to replace it, and
 /// gxserver keeps the old text in Recovered). Anything else falls through to the offer bar.
@@ -310,6 +314,7 @@ fn adopt_gxserver_draft(
         VOICE_DRAFT_CLIENT_ID,
         MOVED_DRAFT_CLIENT_ID,
         RESTORED_DRAFT_CLIENT_ID,
+        PREPARED_DRAFT_CLIENT_ID,
     ]
     .contains(&incoming.origin_client_id.as_str());
     if !by_gxserver || incoming.parked == Some(true) {
