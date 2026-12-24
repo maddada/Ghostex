@@ -133,6 +133,12 @@ pub(crate) fn dispatch_agent_endpoint_with_presence(
                 )
             })?;
             let lifecycle = read_lifecycle(params)?;
+            // Continue in a new chat (model_switch_question/handover.rs), which starts fresh.
+            if let Some(draft) = params.get("startWith").and_then(Value::as_str) {
+                return super::fork_handover::continue_in_new_chat(
+                    repository, &lifecycle, db, context, draft,
+                );
+            }
             // Fork from here on a chat message (#362): the fork's conversation ends at it.
             match read_text(params, "messageId") {
                 Some(message_id) => {

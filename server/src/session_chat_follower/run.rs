@@ -672,7 +672,8 @@ pub async fn run_session_chat_follower(
                 refusal card stops being news). Each refusal row is seen by
                 exactly one drain window, so this publishes once per refusal.
                 */
-                if let Some(refusal) = api_refusal {
+                // CDXC:SessionChat 2026-12-24 WHY: a Native chat says it itself (server/src/session_chat_options/detection.rs). Claude also writes this row when the user gives up a stopped reply on the safety check card, and the chat then showed the raw error for a message already taken back.
+                if let Some(refusal) = api_refusal.filter(|_| !live.native) {
                     crate::session_chat_notice::set_session_chat_watchdog_notice(
                         &config.project_id,
                         &config.session_id,

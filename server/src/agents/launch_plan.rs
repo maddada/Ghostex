@@ -721,6 +721,8 @@ pub(crate) fn create_agent_session_params_for_project(
                     );
                     plan.insert("command".to_string(), Value::String(command));
                 }
+                let launch_cwd =
+                    read_text(params, "cwd").or_else(|| read_text_value(project, "path"));
                 // Claude's idle compaction and cache length from Settings (claude_idle_compaction.rs),
                 // in the same one `--settings` JSON.
                 if let Some(command) = plan
@@ -732,14 +734,19 @@ pub(crate) fn create_agent_session_params_for_project(
                             // Ghostex's skills, slash-only for a Claude Ghostex didn't start,
                             // back on for the model here (agent_skills_session.rs).
                             // and a named effort level's Ultracode switch off
-                            // (claude_launch_ultracode.rs).
+                            // (claude_launch_ultracode.rs), and Claude asks before another model
+                            // carries on after a safety check (model_switch_question.rs).
                             crate::agent_skills_session::with_ghostex_skills_on(
                                 family.as_deref(),
                                 &super::with_claude_launch_ultracode(
                                     family.as_deref(),
-                                    &super::with_claude_compaction_settings(
+                                    &crate::model_switch_question::with_ask_first(
                                         family.as_deref(),
-                                        command,
+                                        &super::with_claude_compaction_settings(
+                                            family.as_deref(),
+                                            command,
+                                        ),
+                                        launch_cwd.as_deref(),
                                     ),
                                 ),
                             ),
@@ -755,8 +762,6 @@ pub(crate) fn create_agent_session_params_for_project(
                 }
                 // The home folder's secret folders, denied through the agent's own settings on
                 // this run (home_secret_folders.rs).
-                let launch_cwd =
-                    read_text(params, "cwd").or_else(|| read_text_value(project, "path"));
                 if let Some(command) = plan
                     .get("command")
                     .and_then(Value::as_str)

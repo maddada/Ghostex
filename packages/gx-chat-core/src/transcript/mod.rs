@@ -31,6 +31,7 @@ pub mod forked_from;
 pub mod gbot_cards;
 pub mod ghostex_words;
 pub mod grouped_work;
+pub mod helper_stops;
 pub mod hex_colors;
 pub mod hook_blocked;
 pub mod image_markers;

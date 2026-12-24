@@ -829,7 +829,7 @@ Exported pages:
   reads Export answers and gives the answers as JSON (copy or download). The
   user drops or pastes that JSON into the chat, and it reaches you as the
   page's usual <ghostex-page-answers> message, keyed the same way. The page
-  card and page window have Export page in their ⋯ menu; `gx visual export` writes the
+  card has Export page in its ⋯ menu (the page window has it under More); `gx visual export` writes the
   same file (default name: the page's title, in this folder). An exported
   page makes no requests; only what the page itself loads from https (a CDN
   library, a web font) needs the internet, so a self-contained page also

@@ -541,10 +541,11 @@ fn compose_after(
         (None, Some((part, from))) => {
             let mut composed = previous;
             composed.truncate(part.len);
-            let mut added = crate::transcript::local_command::without_shell_echo_queue_rows(
+            let added = crate::transcript::local_command::without_shell_echo_queue_rows(
                 boundaried[from..].to_vec(),
                 &pending_messages,
             );
+            let mut added = crate::transcript::helper_stops::with_helper_stop_rows(added);
             retire_async_questions(state, &mut added);
             crate::transcript::compaction::stamp_switches(&mut added, &key.compaction);
             composed.extend(added);
@@ -561,7 +562,7 @@ fn compose_after(
             )
         }
         (None, None) => {
-            let mut transcript = crate::transcript::worktree_ready::with_worktree_ready_row(
+            let transcript = crate::transcript::worktree_ready::with_worktree_ready_row(
                 crate::transcript::forked_from::with_forked_from_row(
                     crate::transcript::published_pages::with_published_page_rows(
                         crate::transcript::autopilot_runs::with_autopilot_rows(
@@ -587,6 +588,7 @@ fn compose_after(
                 ),
                 key.worktree_ready.as_ref(),
             );
+            let mut transcript = crate::transcript::helper_stops::with_helper_stop_rows(transcript);
             retire_async_questions(state, &mut transcript);
             crate::transcript::compaction::stamp_switches(&mut transcript, &key.compaction);
             let len = transcript.len();
