@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use ghostex_gx_core::{ProjectKey, SessionKey};
+use ghostex_gx_core::{CloseConfirmation, ProjectKey, SessionKey, resolve_sidebar_agent};
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
@@ -21,9 +21,12 @@ use crate::app::gx_store::git::calls;
 /// Stopping the agent and carrying a long chat take a while.
 const MOVE_TIMEOUT: Duration = Duration::from_secs(180);
 
+#[derive(Clone)]
 struct ProjectMove {
     session: SessionKey,
     target: ProjectKey,
+    /// Whether gxserver may stop a working agent. `None` does not ask it, and it stops one.
+    stop_working: Option<bool>,
 }
 
 /// Where the chat is after gxserver's answer, which carries it as `session`.
@@ -57,7 +60,16 @@ impl GhostexGpuiApp {
             machine: session.machine.clone(),
             project_id: target_project_id.to_string(),
         };
-        self.run_native_sidebar_project_move(ProjectMove { session, target }, cx);
+        let store = self.gx_store.core.presentation();
+        let from = store.loaded(&session.machine);
+        let from = from.and_then(|loaded| loaded.project(&session.project_id));
+        let is_no_project = from.is_some_and(|project| project.is_no_project);
+        let go = ProjectMove {
+            session,
+            target,
+            stop_working: (!is_no_project).then_some(false),
+        };
+        self.run_native_sidebar_project_move(go, cx);
     }
 
     fn run_native_sidebar_project_move(&mut self, go: ProjectMove, cx: &mut gpui::Context<Self>) {
@@ -77,11 +89,14 @@ impl GhostexGpuiApp {
             },
             None => None,
         };
-        let params = json!({
+        let mut params = json!({
             "projectId": go.session.project_id,
             "sessionId": go.session.session_id,
             "targetProjectId": go.target.project_id,
         });
+        if let Some(stop_working) = go.stop_working {
+            params["stopWorking"] = json!(stop_working);
+        }
         cx.spawn(async move |this, cx| {
             let result = calls::call(
                 remote,
@@ -94,6 +109,12 @@ impl GhostexGpuiApp {
                 Ok(answer) => moved_session(&answer, &go),
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
+                        if error.code.as_deref() == Some("agentWorking")
+                            && go.stop_working == Some(false)
+                        {
+                            this.ask_before_moving_working_session(go, cx);
+                            return;
+                        }
                         this.dispatch_gpui_workspace_action_toast(
                             "error",
                             "Couldn't move the chat",
@@ -120,5 +141,43 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+
+    /// The chat's agent is working: moving stops it, so that is asked once.
+    fn ask_before_moving_working_session(&mut self, go: ProjectMove, cx: &mut gpui::Context<Self>) {
+        let agent_id = self
+            .gx_store
+            .core
+            .presentation()
+            .session(&go.session)
+            .and_then(|row| row.agent_id.clone())
+            .unwrap_or_default();
+        let hud = self
+            .gx_store
+            .runtime_facts
+            .hud()
+            .map(std::ops::Deref::deref);
+        let agent = resolve_sidebar_agent(hud, &agent_id)
+            .map(|agent| agent.name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "The agent".to_string());
+        self.gx_store_confirm_in_app(
+            CloseConfirmation {
+                title: format!("{agent} is still working"),
+                message: "Moving stops it. Anything it was in the middle of stays unfinished."
+                    .to_string(),
+                confirm_label: "Stop and move".to_string(),
+            },
+            Box::new(move |app, cx| {
+                app.run_native_sidebar_project_move(
+                    ProjectMove {
+                        stop_working: Some(true),
+                        ..go
+                    },
+                    cx,
+                );
+            }),
+            cx,
+        );
     }
 }

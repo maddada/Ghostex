@@ -597,8 +597,7 @@ pub struct SidebarSettings {
     pub unified_project_order: Vec<String>,
     /// The Project sidebar leaves out projects with no sessions (`sidebarHideProjectsWithoutSessions`).
     pub hide_projects_without_sessions: bool,
-    /// The home project (Main Hub's group) shows at the top of every Space
-    /// (`chiefShowOnAllSpaces`); off, only at the top of its own Space.
+    /// Ghostex AI shows at the top of every Space (`chiefShowOnAllSpaces`); off, only at Home.
     pub chief_show_on_all_spaces: bool,
     /// The Spaces row leads with the Active projects star (`sidebarActiveProjects`, on by
     /// default; `active_projects.rs`).
