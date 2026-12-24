@@ -227,11 +227,13 @@ fn with_sent_pictures(project_id: &str, session_id: &str, text: String) -> Strin
     text
 }
 
-fn open_db(state: &AppState) -> Result<crate::storage::GxserverDatabase, DomainStateError> {
+pub(super) fn open_db(
+    state: &AppState,
+) -> Result<crate::storage::GxserverDatabase, DomainStateError> {
     crate::storage::open_gxserver_database(&state.paths).map_err(|error| failed(&error.to_string()))
 }
 
-fn fresh_version() -> DraftVersion {
+pub(super) fn fresh_version() -> DraftVersion {
     DraftVersion {
         draft_id: uuid::Uuid::new_v4().to_string(),
         revision: 1,

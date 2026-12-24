@@ -26,6 +26,7 @@ use crate::domain::DomainStateError;
 use crate::logging::{GxserverLogInput, LogLevel};
 use crate::server::{read_runtime_text, AppState};
 use crate::session_chat_catch_up::{clean_summary, run_one_shot, OneShotError};
+use crate::session_chat_draft_versions as drafts;
 use crate::session_chat_send::SessionChatSendTarget;
 
 /// How long a summary may take; a long chat needs minutes.
@@ -224,6 +225,15 @@ async fn open(
                 .unwrap_or("The new chat could not be started."),
         ));
     };
+    let (boxing, box_project, box_session) =
+        (state.clone(), new_project.clone(), new_session.clone());
+    let boxed =
+        tokio::task::spawn_blocking(move || summary_to_box(&boxing, &box_project, &box_session))
+            .await
+            .map_err(|error| failed(&error.to_string()))?;
+    if let Err(error) = boxed {
+        log(state, &new_project, &new_session, &error.message);
+    }
     lock(&OPENED).insert(
         key(project_id, session_id),
         Opened {
@@ -243,6 +253,31 @@ async fn open(
         log(state, project_id, session_id, &error.message);
     }
     Ok(())
+}
+
+/// Saves the summary as the new chat's draft, which every device shows. Only the ways that create a
+/// chat themselves ask for a start's own text; opening one that is already there does not. BLOCKING.
+fn summary_to_box(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Result<(), DomainStateError> {
+    let db = super::take_back::open_db(state)?;
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let Some(draft) =
+        crate::server::claim_first_user_input_draft_for_chat(&repository, project_id, session_id)?
+    else {
+        return Ok(());
+    };
+    drafts::save(
+        &db,
+        project_id,
+        session_id,
+        drafts::RESTORED_DRAFT_CLIENT_ID,
+        &draft,
+        &super::take_back::fresh_version(),
+    )
+    .map(|_| ())
 }
 
 /// The summary, ready for the new chat's box.
