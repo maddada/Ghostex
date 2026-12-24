@@ -283,7 +283,11 @@ fn projects_for(
     found.sort_by_key(|(_, is_loose)| *is_loose);
     let mut projects: Vec<SessionPlaceProject> =
         found.into_iter().map(|(project, _)| project).collect();
+    // The one it stands with counts too, although it is not offered.
     let mut named: HashMap<String, usize> = HashMap::new();
+    if let Some(built) = model.built_core(&from) {
+        named.insert(built.title.clone(), 1);
+    }
     for project in &projects {
         *named.entry(project.title.clone()).or_default() += 1;
     }
