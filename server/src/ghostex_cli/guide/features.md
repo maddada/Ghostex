@@ -10284,8 +10284,9 @@ For other notifications, marking one read or using Mark all read clears the
 finished or needs-input mark on its session in the sidebar.
 Scripts and agent hooks can post their own rows with
 `ghostex notify --title <text> [--body <text>]`.
-A banked Claude or Codex usage reset that is about to expire shows as a red
-row; it opens that account's usage dropdown instead of a session.
+A banked Claude or Codex usage reset that is about to expire shows as a
+question from Ghostex AI that opens its Inbox, or, if you never opened Ghostex
+AI, as a red row that opens that account's usage dropdown.
 A Failed row (in the same red; an unread one turns the bell's badge red) means
 the agent's run ended on an error Ghostex can tell apart from a finished or
 stopped turn: Claude Code, OpenClaude, Empryo, Grok or Kimi reporting a failed
@@ -11329,13 +11330,31 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   check. Click "Updated …
   ago" at the top of a Claude or Codex dropdown (its tooltip is Refresh now) to
   read that account's limits again at once. Using a reset can't be undone; if your usage
-  doesn't need a reset yet, nothing is used. When a saved account's banked
+  doesn't need a reset yet, nothing is used. When banked resets of your
+  saved accounts expire within 3 days, Ghostex asks once in Ghostex AI's Inbox
+  what to do with them, for all your projects and with one question for
+  Claude and one for Codex. **Plan work, then use them** opens Ghostex AI with
+  a prepared message in the chat box that asks for a page of work worth doing
+  before then: change it as you like and send it. **Just use them** plans
+  nothing. After either one, Ghostex uses each reset when that account's weekly
+  limit runs out, or 5 minutes before it expires, as long as Ghostex is running
+  then, and says so in the Inbox ("Used 2 Claude resets"). If one expired
+  unused after your yes, the Inbox says that too. **Let them expire**
+  leaves them alone, also with Auto-redeem on. With Auto-redeem on, the question
+  is only whether to plan work. If you don't answer, one reminder comes 24
+  hours before they expire. Mark as unread on the answer in the Inbox's Recent
+  takes it back while the reset is unused. A reset for one model says so, such
+  as "Clears Fable's weekly limit only". An account saved on several
+  connected computers gets one question, and the computer you answer on uses
+  the reset. Only you can answer it; an agent can't. If you never opened
+  Ghostex AI, or closed its chat, there is no question: when a saved account's banked
   reset expires within 3 days, and again within 24 hours, a red notification
   appears in the Notifications bell (once per reset, also after a restart) and
   as a system notification; click it to open that account's usage dropdown,
   or Settings > Accounts when its usage isn't shown in the sidebar. Turn the
   system notification off with Warn before a banked usage reset expires in
-  Settings > Notifications; the bell row stays. Each provider on Settings >
+  Settings > Notifications; the bell row stays, and the question then waits in
+  the Inbox without a notification. Each provider on Settings >
   Accounts has Auto-redeem expiring resets (off by default): Ghostex then
   automatically uses a banked reset 5 minutes before it expires, so it
   isn't lost, as long as Ghostex is running then (a Claude reset that only works at a limit is used then only at
