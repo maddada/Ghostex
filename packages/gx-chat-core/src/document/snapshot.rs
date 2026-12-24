@@ -164,6 +164,10 @@ pub struct Document {
     /// chat box says so in a small note.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub draft_kept_on_device: bool,
+    /// The chat's computer can't switch its agent or move it (14.1.0 and older), and this host has
+    /// the Handoff sheet for that (`menus/chat_switch.rs` `hands_off`): Export is Handoff / Export.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hands_off: bool,
     /// The default action for the current draft. Send now remains available in the menu.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub send_will_queue: bool,

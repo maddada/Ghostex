@@ -1489,7 +1489,7 @@ pub(crate) fn bump_inbox_version(project_id: &str, session_id: &str) -> u64 {
     *entry
 }
 
-fn read_snapshot(
+pub(crate) fn read_snapshot(
     db: &Connection,
     project_id: &str,
     session_id: &str,
