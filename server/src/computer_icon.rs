@@ -267,7 +267,12 @@ pub(crate) async fn handle_computer_icon_http(
     })
     .await
     .unwrap_or_else(|error| Err(format!("Could not read this computer's icon: {error}")));
-    match result {
+    match result.map(|mut result| {
+        // Which computer answered, as its sessions' refs name it: a client can show the icon of a
+        // worker whose computer lists no session any more.
+        result["serverId"] = json!(state.metadata.server_id.as_str());
+        result
+    }) {
         Ok(result) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,
