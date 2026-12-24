@@ -202,7 +202,7 @@ impl Render for GhostexGpuiApp {
         self.sync_terminal_model_picker_keyboard_scope();
         self.main_window_bounds = window.bounds();
         // No chat has drawn in this frame yet (window/toast/placement.rs).
-        crate::app::window::toast::begin_toast_frame();
+        crate::app::window::toast::begin_toast_frame(cx.entity_id());
         // Broadcast mode's private values, when settings or accounts changed (broadcast_known_values.rs).
         self.refresh_broadcast_known_values_from_app();
         // This window's Space colour, before anything paints (helpers/space_tint.rs).
