@@ -1012,7 +1012,12 @@ impl SessionChatQueueRuntime {
         let working = !prompt_waits && presentation_activity(&session, generated_at) == "working";
         if !gateway_idle
             && !agent_gone
-            && !(working && startup_composer_ready && (!acp_session || acp_mid_turn_ready))
+            // A row a restart cut off reads the transcript before it goes (`deliver_once`), which
+            // may not have a message the agent still holds for the end of its turn.
+            && !(working
+                && startup_composer_ready
+                && !head.after_restart
+                && (!acp_session || acp_mid_turn_ready))
             && (prompt_waits || !session_chat_queue_activity_is_deliverable(&session, generated_at))
         {
             self.reset_gate(key);

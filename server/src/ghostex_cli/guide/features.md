@@ -3909,6 +3909,10 @@ hasn't come back after about four minutes, Ghostex reloads the agent on its own 
 Full Reload does, and the message goes in once the new input box is ready. It does not reload an
 agent that is in the middle of a turn, is waiting for an answer, shows background tasks, or was
 already restarted automatically in the last ten minutes.
+A queued message marked Not sent doesn't stop the ones behind it that don't depend on it, such as
+your Inbox answers and messages from other agents. Messages you queued after it show Held back
+until you retry or remove it. If Ghostex restarts while a queued message is going out, it checks
+the chat and sends the message again only if the agent doesn't have it.
 If the agent itself has exited, your next message starts it again on the same conversation. When it
 exits again within ten minutes, the chat says so and shows Restart; messages you send wait and go
 out after the restart (or on their own once the ten minutes are over).
