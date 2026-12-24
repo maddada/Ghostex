@@ -18,22 +18,16 @@ const PARTLY_TAGGED: &str = "<!doctype html><title>Warnings</title><gx-questions
 const OWN_SCRIPT: &str = "<!doctype html><title>Pick</title><button \
     onclick=\"ghostex.submit({ pick: 1 })\">One</button>";
 
-/// What a page published by a chat reads as after the user opened it: its question
-/// tags, its index entry, and how many questions the chat's pink dot counts.
-async fn opened_page(html: &str, v2_coordinator: bool) -> (Vec<String>, Value, usize) {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
-    let db = open_gxserver_database(&state.paths).expect("db");
-    let server_id = state.metadata.server_id.clone();
-    let repository = DomainRepository::new(&db, server_id.as_str());
+/// A running Claude chat in a project at `path`.
+fn chat_session(repository: &DomainRepository<'_>, path: &std::path::Path) -> Value {
     let project = repository
         .create_project(
-            json!({ "name": "Pages", "path": temp.path() })
+            json!({ "name": "Pages", "path": path })
                 .as_object()
                 .expect("project params"),
         )
         .expect("project");
-    let session = repository
+    repository
         .create_session(
             json!({
                 "projectId": project["projectId"], "kind": "agent", "agentId": "claude",
@@ -44,7 +38,27 @@ async fn opened_page(html: &str, v2_coordinator: bool) -> (Vec<String>, Value, u
             .expect("session params"),
             false,
         )
-        .expect("session");
+        .expect("session")
+}
+
+async fn call(state: &Arc<AppState>, endpoint: &'static str, params: Value) -> RoutedResponse {
+    route_http(
+        state.clone(),
+        rpc_request(endpoint, &state.auth_token, json!({ "params": params })),
+        format!("request-{endpoint}"),
+    )
+    .await
+}
+
+/// What a page published by a chat reads as after the user opened it: its question
+/// tags, its index entry, and how many questions the chat's pink dot counts.
+async fn opened_page(html: &str, v2_coordinator: bool) -> (Vec<String>, Value, usize) {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let db = open_gxserver_database(&state.paths).expect("db");
+    let server_id = state.metadata.server_id.clone();
+    let repository = DomainRepository::new(&db, server_id.as_str());
+    let session = chat_session(&repository, temp.path());
     let project_id = session["projectId"].as_str().expect("projectId");
     let session_id = session["sessionId"].as_str().expect("sessionId");
     if v2_coordinator {
@@ -53,13 +67,7 @@ async fn opened_page(html: &str, v2_coordinator: bool) -> (Vec<String>, Value, u
             .expect("coordinator");
         crate::coordinators::mark_coordinator_v2(&db, &key).expect("v2");
     }
-    let call = |endpoint: &'static str, params: Value| {
-        route_http(
-            state.clone(),
-            rpc_request(endpoint, &state.auth_token, json!({ "params": params })),
-            format!("request-{endpoint}"),
-        )
-    };
+    let call = |endpoint: &'static str, params: Value| call(&state, endpoint, params);
     let published = call(
         "/api/publishVisualPage",
         json!({
@@ -143,4 +151,74 @@ async fn a_page_that_sends_answers_of_its_own_waits_after_it_is_opened() {
     assert_eq!(entry["status"], "waiting");
     assert_eq!(entry["untaggedQuestions"], true);
     assert_eq!(count, 1);
+}
+
+/// A page published from standard input records no file. When the same page is published again, only
+/// the newest copy waits, and once that one is answered the older one stops waiting too
+/// (2026-12-24: "Weekly Churn", published twice in 14 seconds). A page that only shares the title
+/// keeps waiting, and so does a copy that holds answers not sent yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_published_again_with_the_same_content_waits_once() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let db = open_gxserver_database(&state.paths).expect("db");
+    let server_id = state.metadata.server_id.clone();
+    let repository = DomainRepository::new(&db, server_id.as_str());
+    let session = chat_session(&repository, temp.path());
+    let project_id = session["projectId"].as_str().expect("projectId");
+    let session_id = session["sessionId"].as_str().expect("sessionId");
+    let mut ids = Vec::new();
+    for html in [PAGE, OWN_SCRIPT, PAGE, PAGE] {
+        let published = call(
+            &state,
+            "/api/publishVisualPage",
+            json!({
+                "title": "Weekly churn", "html": html,
+                "sessionRef": crate::ids::create_global_session_ref(&server_id, project_id, session_id),
+            }),
+        )
+        .await;
+        assert_eq!(published.response.status(), StatusCode::OK);
+        ids.push(
+            crate::session_chat_open_questions::read_published_page_ids(
+                &db, project_id, session_id,
+            )
+            .pop()
+            .expect("the published page"),
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let edit = |id: &str, key: &str, value: Value| {
+        let path = state
+            .paths
+            .root_dir
+            .join("visual-pages")
+            .join(format!("{id}.json"));
+        let mut record: Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("record")).expect("json");
+        record[key] = value;
+        std::fs::write(&path, record.to_string()).expect("write");
+    };
+    // The first copy holds the user's unsent pick.
+    edit(&ids[0], "draft", json!({ "kit": { "max": "fix" } }));
+    let statuses = || {
+        crate::session_chat_open_questions::refresh(&state, project_id, session_id, None);
+        let entries = crate::session_chat_resources::read_entries(&db, project_id, session_id);
+        ids.iter()
+            .map(|id| {
+                entries
+                    .iter()
+                    .find(|entry| &entry.id == id)
+                    .map(|entry| entry.status.clone())
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(2_300)).await;
+    assert_eq!(statuses(), ["waiting", "waiting", "withdrawn", "waiting"]);
+    edit(&ids[3], "answeredAt", json!("2026-12-24T02:41:44.703Z"));
+    edit(&ids[3], "answers", json!({ "max": "fix" }));
+    assert_eq!(statuses(), ["waiting", "waiting", "withdrawn", "answered"]);
+    // Also after the answered copy left the published list.
+    assert_eq!(statuses(), ["waiting", "waiting", "withdrawn", "answered"]);
 }

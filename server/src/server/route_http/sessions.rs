@@ -368,6 +368,26 @@ pub(super) async fn route_sessions_http(
             )
             .await
         }
+        // The same chat goes to another computer (joined_chat/computer.rs).
+        path if crate::joined_chat::computer::is_endpoint(path) => {
+            crate::joined_chat::computer::handle(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        // Another agent takes over a chat that already has a conversation, in the same chat.
+        "/api/switchChatAgent" => {
+            crate::joined_chat::switch::handle_switch_chat_agent(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         "/api/listSessions" => handle_domain_http(
             &state,
             endpoint.path,

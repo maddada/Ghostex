@@ -87,6 +87,7 @@ mod inbox_catch_up;
 mod inbox_hold;
 mod inbox_pings;
 mod inbox_statuses;
+pub(crate) use inbox_statuses::{review_blue, review_icon};
 pub(crate) mod indicator_overlay;
 mod inline_answers;
 mod inter_agent_message;

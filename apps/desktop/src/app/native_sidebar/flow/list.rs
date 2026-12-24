@@ -256,7 +256,7 @@ impl GhostexGpuiApp {
             FlowRow::Older(older) => self.render_flow_older_row(older, appearance, cx),
             FlowRow::Page(page) => self.render_flow_page_row(page, hud, appearance, cx),
             FlowRow::Nothing => self.render_flow_nothing_row(appearance),
-            FlowRow::Chat(chat) => match self.drawn_flow_chat(&chat.chat, &chat.nesting, 1) {
+            FlowRow::Chat(chat) => match self.drawn_flow_chat(chat, 1) {
                 Some((session, group)) => self.render_native_sidebar_session(
                     &group,
                     &session,
