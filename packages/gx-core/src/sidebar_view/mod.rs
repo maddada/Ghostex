@@ -26,6 +26,7 @@ mod groups;
 #[cfg(test)]
 mod hide_empty_tests;
 mod inputs;
+mod lanes;
 mod links;
 mod machine_connection;
 pub(crate) mod machine_spaces;
@@ -108,6 +109,7 @@ pub use inputs::{
     MAX_RECENT_SPACE_SESSION_IDS, PINNED_SESSION_ORDER_SETTING_KEY,
     PROJECT_SESSION_ORDER_SETTING_KEY, UNIFIED_SESSION_ORDER_SETTING_KEY,
 };
+pub use lanes::{LaneGroup, LaneGroups, LanePlan};
 pub use links::{
     link_chips_that_fit, SessionLink, SessionLinkGlyph, SessionLinkKind, SessionLinkTone,
     SessionLinks, SessionLinksBadge, SessionLinksChatPill, SessionLinksDisplay, SessionLinksRow,
@@ -152,11 +154,11 @@ pub use tags::{
 pub use view::{
     rename_shake_key, CollectionView, CoordinatorBadge, CoordinatorBadgeTone, DelayedSendView,
     EmptyState, FoldedStatus, FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary,
-    GroupView, LabelDeadline, MachineChip, MachineFold, MachineNotice, MachineSummary,
-    MachineTabView, NeedsYou, OrderItem, OrderKind, ProjectContextView, ProjectCopy,
-    RemoteMachineView, RowNesting, RowWorktree, SectionView, SessionMenuFacts, SessionRow,
-    SessionTiming, SessionView, ShowAllProjectsRow, SidebarView, SpaceFirstProject, SpaceSavedIcon,
-    SpaceView, ThreadTally, WorktreeView, RENAME_SHAKE_FRESH_MS,
+    GroupView, LabelDeadline, LanePage, LaneView, MachineChip, MachineFold, MachineNotice,
+    MachineSummary, MachineTabView, NeedsYou, OrderItem, OrderKind, ProjectContextView,
+    ProjectCopy, RemoteMachineView, RowNesting, RowWorktree, SectionView, SessionMenuFacts,
+    SessionRow, SessionTiming, SessionView, ShowAllProjectsRow, SidebarView, SpaceFirstProject,
+    SpaceSavedIcon, SpaceView, ThreadTally, WorktreeView, RENAME_SHAKE_FRESH_MS,
 };
 pub use work::{
     CleanupKept, CoordinatorMergedWorktree, CoordinatorMergedWorktrees, SessionWork,

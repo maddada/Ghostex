@@ -38,7 +38,7 @@ use super::view::{MachineSummary, RemoteMachineView, SidebarView, ThreadTally};
 
 /// The inputs of one group, so a group that nothing touched is kept as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct GroupKey {
+pub(super) struct GroupKey {
     /// The cache's number for every row of the group, in order. A rebuilt row gets a new number,
     /// so this says both "the same rows" and "the same values" without holding on to anything.
     rows: Vec<u64>,
@@ -87,11 +87,12 @@ struct GroupKey {
     action_target: Option<(String, usize)>,
     /// Identity of the worktree projects the group lists (`worktree_fold.rs`).
     folded_worktrees: Vec<usize>,
+    lane: Option<(super::lanes::LanePlan, bool)>,
 }
 
-struct CachedGroup {
-    key: GroupKey,
-    build: GroupBuild,
+pub(super) struct CachedGroup {
+    pub(super) key: GroupKey,
+    pub(super) build: GroupBuild,
 }
 
 /// What one update actually did.
@@ -158,6 +159,8 @@ pub struct SidebarViewModel {
     state: Option<CacheState>,
     /// Builds the groups and stops there: no machine tabs and no list (see [`Self::groups_only`]).
     groups_only: bool,
+    /// Ghostex Flow's lanes, while the window lists them (`lanes.rs`).
+    pub(super) lanes: Option<super::lanes::LaneList>,
 }
 
 impl SidebarViewModel {
@@ -173,8 +176,8 @@ impl SidebarViewModel {
     /// User: "ghostex app gets slower with time until it becomes super slow ... even pasting an image takes long". The menu bar indicators kept a full sidebar model per machine with every project shown, and on every session change it laid out the whole list (sections, collections, Spaces, chief rows, home headers, machine tabs) that nothing reads: in the samples taken while the user reproduced the slow paste it was most of the sidebar store's main-thread time, eight times the visible sidebar's own update. The groups the indicators count are built by the same steps; only the list after them is skipped.
     pub fn groups_only() -> Self {
         Self {
-            state: None,
             groups_only: true,
+            ..Self::default()
         }
     }
 
@@ -262,7 +265,10 @@ impl SidebarViewModel {
     /// (drop_landing.rs).
     pub(super) fn cached_group(&self, group_id: &str) -> Option<(&GroupBuild, &SidebarInputs)> {
         let state = self.state.as_ref()?;
-        Some((&state.groups.get(group_id)?.build, &state.inputs))
+        match state.groups.get(group_id) {
+            Some(cached) => Some((&cached.build, &state.inputs)),
+            None => self.cached_lane(group_id),
+        }
     }
 
     /// Every built group, for finding the row a cross-group drop carries.
@@ -270,6 +276,7 @@ impl SidebarViewModel {
         self.state
             .iter()
             .flat_map(|state| state.groups.values().map(|cached| &cached.build))
+            .chain(self.cached_lanes())
     }
 
     /// The next host time at which a row moves on its own (a new session stops leading the list, a
@@ -733,6 +740,7 @@ impl SidebarViewModel {
                 machine_names: Vec::new(),
                 action_target: None,
                 folded_worktrees: Vec::new(),
+                lane: None,
             });
             for subgroup in &members.subgroups {
                 let mut rows: Vec<RowRef> = Vec::new();
@@ -762,6 +770,7 @@ impl SidebarViewModel {
                     machine_names: Vec::new(),
                     action_target: None,
                     folded_worktrees: Vec::new(),
+                    lane: None,
                 });
             }
         }
@@ -1368,7 +1377,7 @@ pub(super) fn project_context(
     })
 }
 
-fn group_key(
+pub(super) fn group_key(
     plan: &GroupPlan,
     focus: &FocusKey,
     inputs: &SidebarInputs,
@@ -1504,5 +1513,6 @@ fn group_key(
             .iter()
             .map(|folded| Arc::as_ptr(&folded.project) as usize)
             .collect(),
+        lane: plan.lane.clone(),
     }
 }

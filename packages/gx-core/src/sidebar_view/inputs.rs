@@ -71,6 +71,8 @@ pub enum SessionSortMode {
 #[serde(rename_all = "camelCase")]
 pub enum SectionId {
     Browser,
+    /// The threads of the chat a lane's header stands for (`lanes.rs`).
+    Threads,
     Pinned,
     /// Autopilot supervisor sessions lifted into Main Hub (`chief.rs`, `merged.rs`).
     Autopilot,
@@ -79,26 +81,36 @@ pub enum SectionId {
     /// `is_grouped_working`).
     Working,
     Sessions,
+    /// The chats without a lane that run or wait for the user, and all the others (`lanes.rs`).
+    Recent,
+    More,
     Parked,
     Snoozed,
+    /// Web pages without a lane.
+    Pages,
 }
 
 impl SectionId {
     /// Render order of the headings.
-    pub const ORDER: [SectionId; 8] = [
+    pub const ORDER: [SectionId; 12] = [
         SectionId::Browser,
+        SectionId::Threads,
         SectionId::Pinned,
         SectionId::Autopilot,
         SectionId::Drafts,
         SectionId::Working,
         SectionId::Sessions,
+        SectionId::Recent,
+        SectionId::More,
         SectionId::Parked,
         SectionId::Snoozed,
+        SectionId::Pages,
     ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             SectionId::Browser => "browser",
+            SectionId::Threads => "threads",
             SectionId::Pinned => "pinned",
             SectionId::Autopilot => "autopilot",
             SectionId::Drafts => "drafts",
@@ -106,7 +118,17 @@ impl SectionId {
             SectionId::Sessions => "sessions",
             SectionId::Parked => "parked",
             SectionId::Snoozed => "snoozed",
+            SectionId::Recent => "recent",
+            SectionId::More => "more",
+            SectionId::Pages => "pages",
         }
+    }
+
+    /// The section a renderer's command names.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ORDER
+            .into_iter()
+            .find(|section| section.as_str() == id)
     }
 }
 
@@ -126,6 +148,12 @@ pub struct SectionCollapse {
     pub sessions: bool,
     pub parked: bool,
     pub snoozed: bool,
+    /// Not stored: the fold of the coordinator whose threads they are
+    /// (`SidebarCollapseState::expanded_coordinators`).
+    pub threads: bool,
+    pub recent: bool,
+    pub more: bool,
+    pub pages: bool,
 }
 
 impl Default for SectionCollapse {
@@ -139,6 +167,10 @@ impl Default for SectionCollapse {
             sessions: false,
             parked: true,
             snoozed: true,
+            threads: true,
+            recent: false,
+            more: true,
+            pages: false,
         }
     }
 }
@@ -154,6 +186,10 @@ impl SectionCollapse {
             SectionId::Sessions => self.sessions,
             SectionId::Parked => self.parked,
             SectionId::Snoozed => self.snoozed,
+            SectionId::Threads => self.threads,
+            SectionId::Recent => self.recent,
+            SectionId::More => self.more,
+            SectionId::Pages => self.pages,
         }
     }
 
@@ -167,6 +203,10 @@ impl SectionCollapse {
             SectionId::Sessions => self.sessions = collapsed,
             SectionId::Parked => self.parked = collapsed,
             SectionId::Snoozed => self.snoozed = collapsed,
+            SectionId::Threads => self.threads = collapsed,
+            SectionId::Recent => self.recent = collapsed,
+            SectionId::More => self.more = collapsed,
+            SectionId::Pages => self.pages = collapsed,
         }
     }
 }

@@ -10,6 +10,7 @@
 //!   draws.
 //! - `sidebar.rs`, `folds.rs`: the rows the sidebar draws from that list, and what it remembers
 //!   of how the user left them; `lane_tooltip.rs`: what a lane says on resting the pointer on it.
+//! - `groups.rs`: those lanes as groups of the one sidebar list.
 //! - `holds.rs`, `plan_holds.rs`: what a Space holds for its chats (accounts, apps, browser
 //!   sign-ins) and its edits; `apps.rs`: the ids of the apps; `space_of.rs`: which Space a chat is in.
 //! - `suggest.rs`: what a new lane could take along.
@@ -23,6 +24,7 @@ mod build;
 mod document;
 mod edits;
 mod folds;
+mod groups;
 mod history;
 mod holds;
 mod keys;
@@ -46,6 +48,7 @@ pub use build::build_flow_list;
 pub use document::{FlowDocument, FlowSpaceRef};
 pub use edits::{FlowChatMove, FlowEdit, FlowNames};
 pub use folds::{FlowFold, FlowSidebarState, FLOW_SIDEBAR_STATE_KEY};
+pub use groups::{flow_groups, flow_lane_group_id, flow_lane_of_group, FLOW_UNGROUPED_GROUP};
 pub use history::{FlowApplied, FlowChange, FlowEditContext, FlowEditRecord, FlowEditor};
 pub use holds::{FlowBrowser, FlowHeld, FlowHolds};
 pub use keys::{

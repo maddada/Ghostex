@@ -9,11 +9,30 @@
 use std::sync::Arc;
 
 use super::inputs::{SectionCollapse, SectionId};
-use super::view::{NeedsYou, SectionView, SessionRow, SessionView};
+use super::view::{LanePage, NeedsYou, SectionView, SessionRow, SessionView};
 
 /// What `projectSessionSections` returns.
 pub(crate) struct SectionLayout {
     pub(crate) sections: Vec<SectionView>,
+}
+
+impl SectionLayout {
+    /// The heading over a lane list's web pages, which are no sessions.
+    pub(crate) fn add_pages(&mut self, pages: &[LanePage], collapse: SectionCollapse) {
+        self.sections.push(SectionView {
+            id: SectionId::Pages,
+            collapsed: collapse.pages,
+            count: pages.len(),
+            contains_active_session: pages.iter().any(|page| page.focused),
+            working_count: 0,
+            attention_count: 0,
+            background_work_count: 0,
+            question_count: 0,
+            approval_count: 0,
+            session_ids: Vec::new(),
+            member_ids: Vec::new(),
+        });
+    }
 }
 
 /// Builds the headings of one group from its rows in display order and the section each row sits
@@ -25,10 +44,11 @@ pub(crate) fn project_session_sections(
     collapse: SectionCollapse,
 ) -> SectionLayout {
     // A group whose only section is Sessions draws no heading for it, so nothing could expand it
-    // again: its stored collapse is ignored until another section shows up.
-    let lone_sessions = section_by_session
+    // again: its stored collapse is ignored until another section shows up. Neither does a lane
+    // with nothing but its coordinator's threads: the lane's own fold is theirs then.
+    let lone_sessions = [SectionId::Sessions, SectionId::Threads]
         .iter()
-        .all(|section| *section == SectionId::Sessions);
+        .any(|lone| section_by_session.iter().all(|section| section == lone));
     // A thread under a folded coordinator is hidden like a row under a closed heading.
     let is_collapsed = |index: usize| {
         sessions[index].nesting.folded

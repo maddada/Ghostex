@@ -60,6 +60,15 @@ impl FlowScope {
         self.spaces.is_some() || self.active
     }
 
+    /// What a scroll position belongs to.
+    pub(super) fn key(&self) -> String {
+        match (&self.space, self.active) {
+            (_, true) => "flow|active".to_string(),
+            (Some(space), _) => format!("flow|{}", space.id),
+            (None, _) => "flow|".to_string(),
+        }
+    }
+
     /// The lanes that show, in the sidebar's order.
     pub fn lanes<'a>(
         &'a self,
