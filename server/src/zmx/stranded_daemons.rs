@@ -109,7 +109,7 @@ fn stranded_owner_reason(owner: &str, auth_token_file: &Path) -> Option<&'static
 }
 
 /// False when the deepest folder of `path` that still exists is the root or a mount parent (`/Volumes`, `/media/<user>`, …): the folder may only be on a disk that is not mounted right now.
-fn on_present_volume(path: &Path) -> bool {
+pub(crate) fn on_present_volume(path: &Path) -> bool {
     let Some(existing) = path.ancestors().find(|ancestor| ancestor.is_dir()) else {
         return false;
     };

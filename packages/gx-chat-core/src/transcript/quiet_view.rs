@@ -1008,7 +1008,7 @@ fn is_internal_coordinator_wake(row: &Value, inputs: &Inputs) -> bool {
     let Some(raw) = row["text"].as_str() else {
         return false;
     };
-    super::internal_wake::is_internal_coordinator_wake_text(raw)
+    super::internal_wake::is_drawn_wake_text(raw)
 }
 
 /// Short internal acknowledgement text a coordinator emits when a wake needs no chat reply

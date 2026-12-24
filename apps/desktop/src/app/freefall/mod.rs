@@ -667,6 +667,7 @@ impl GhostexGpuiApp {
                         allow_drive,
                         target_app,
                         live_model: text(&started, "liveModel"),
+                        owner_token: text(&started, "ownerToken"),
                         start_live: live_requested && started["liveKeyMissing"].is_null(),
                     };
                     app.freefall.live_key_missing =

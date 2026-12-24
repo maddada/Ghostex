@@ -25,6 +25,8 @@ pub const NAVIGATION_HISTORY_VISIT_ENDPOINT: &str = "/api/recordNavigationVisit"
 pub const NAVIGATION_HISTORY_NAVIGATE_ENDPOINT: &str = "/api/navigateHistory";
 /// The desktop's trail, so a browser on the same daemon keeps a cursor of its own.
 pub const NAVIGATION_HISTORY_SCOPE_GPUI: &str = "gpui-desktop";
+/// Ghostex Flow's trail, so its chats are no stops of Classic's.
+pub const NAVIGATION_HISTORY_SCOPE_FLOW: &str = "gpui-desktop-flow";
 /// How long a changed stop waits before it is sent, so a burst of focus changes is one visit.
 pub const NAVIGATION_VISIT_DEBOUNCE_MS: u64 = 150;
 /// How long a Back or Forward target stays authoritative while it activates.
