@@ -10,6 +10,7 @@
 //! CDXC:Freefall 2026-12-15 DECISION: User: "show it as a new button in the rail i can click to activate this mode (similar ui to the voice agent we already have)"; Q1656 (note): "do both default to live allow switching to the non-live mode anytime from the dialog (should be a smal dropdown or setting button that shows dropdown there". The panel is drawn inside the main window (CDXC:Theming 2026-11-29), at the voice panel's place; its menu holds the Live/Ask switch and the input mode.
 //! SEE-ALSO: server/src/freefall/mod.rs (the user's decisions on install and platform), packages/settings-catalog/src/pages/freefall.rs, packages/gx-core/src/sidebar_rail.rs (`freefall`).
 
+mod cua_driver;
 mod driver;
 pub(crate) mod panel;
 
@@ -195,6 +196,8 @@ pub(crate) struct Freefall {
     pub(crate) missing_permissions: Vec<&'static str>,
     pub(crate) level: f32,
     pub(crate) confirm: Option<FreefallConfirm>,
+    /// Redraws the panel when the Cua driver notice changes (cua_driver.rs).
+    cua_driver_shared: Option<gpui::Subscription>,
     /// Why Live can't start (its model's provider has no key), from gxserver.
     live_key_missing: Option<String>,
     /// The task last shown, so the repeated updates of one task add one line.
@@ -237,6 +240,7 @@ impl Default for Freefall {
             missing_permissions: Vec::new(),
             level: 0.0,
             confirm: None,
+            cua_driver_shared: None,
             live_key_missing: None,
             last_task: None,
             driver: None,
@@ -803,6 +807,7 @@ impl GhostexGpuiApp {
             _ => return,
         }
         if connected_now {
+            self.check_cua_driver(cx);
             // A Start sent again while it was starting, after the start read the first one.
             if let Some(mode) = self.freefall.input_mode_override.take()
                 && mode != self.freefall.input_mode
