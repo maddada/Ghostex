@@ -832,8 +832,8 @@ pub(crate) trait CardDeck: Sized + 'static {
         // Once the card stands still it is cut to the page: it may be wider, from when the page had
         // the list's room.
         let still = still.filter(|_| page_in > 0.0).map(|still| {
-            let slot = slot_at(div()).when(at_rest, |slot| slot.overflow_hidden());
-            slot.child(
+            let frame = slot_at(div()).when(at_rest, |frame| frame.overflow_hidden());
+            frame.child(
                 img(still)
                     .absolute()
                     .top_0()
