@@ -7,6 +7,13 @@ Read this before you add or change anything a user sees. The phone has its own f
 ## Wording
 
 - **Card and notice wording** (user decision 2026-11-03): a card's title says what happened in 2 to 6 words; then at most two plain sentences: what happened, what to do. Buttons say what they do. No internal words (session, conversation, turn, transcript, composer, delivery, provider). Raw output only behind Details or Terminal view.
+- **Text people read** (user decision 2026-12-24, from about 30 texts they reviewed one by one, Q2497 "add"): every card, line, tooltip, setting and error on every surface follows these.
+  1. Cards and lines in the chat are short: what happened or what to do, and the reason. Say each thing once.
+  2. A card that pops up to suggest something says why it shows now and why the suggestion helps, even if that takes a third sentence. "It saves a lot of usage." alone was "waay too simple". The user's pick (Q2520): "This chat is long and has been sitting for a while, so Claude has to read all of it again. Compact first, and from then on it reads only a short summary. That saves a lot of usage."
+  3. Text behind an i can explain how it works. Start with what it does and why someone would want it, then what it needs and which other setting changes it.
+  4. Leave out what nobody can use: how a number was worked out, commands the person never types, internal names (say Ghostex server, not gxserver).
+  5. Longer than about three sentences: two parts with an empty line between.
+  6. Don't shorten a text that already works.
 
 ### UI copy names menu paths that exist
 
