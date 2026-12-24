@@ -2,6 +2,7 @@
 mod app_modal_commands;
 mod beads;
 mod bot_feed;
+pub(crate) mod browser_files;
 mod changes;
 mod composer_drop;
 mod coordinator_v2_offer;
@@ -31,7 +32,7 @@ mod toasts;
 mod work_view;
 mod workspace;
 
-pub(crate) use path_links::install_path_links;
+pub(crate) use path_links::{install_path_links, page_app};
 pub(crate) use toasts::WebToasts;
 
 /// What this page holds for those services.

@@ -222,6 +222,59 @@ fn drop_failed_changes(page_id: &str, machine_id: Option<&str>, cx: &mut App) {
     }
 }
 
+fn tell_inbox_page_asked(page_id: &str, ask: PageAsk, cx: &mut App) {
+    let apps = cx
+        .try_global::<PendingActions>()
+        .map(|queue| queue.apps.clone())
+        .unwrap_or_default();
+    let page_id = page_id.to_string();
+    // Deferred, as `publish` is: the app may be what is being updated right now.
+    cx.defer(move |cx| {
+        for app in apps.iter().filter_map(WeakEntity::upgrade) {
+            app.update(cx, |app, cx| {
+                app.gx_store_inbox_page_asked(&page_id, ask, cx)
+            });
+        }
+    });
+}
+
+/// Tells the Inbox and the open chats of a page's computer that a change to it was asked for, before the request
+/// itself can go (its files are still on their way, app/page_change_box.rs), or, with `asked` off,
+/// that it will not go after all.
+pub(crate) fn page_change_asked(
+    page_id: &str,
+    machine_id: Option<&str>,
+    title: &str,
+    asked: bool,
+    cx: &mut App,
+) {
+    let ask = if asked {
+        PageAsk::OnItsWay
+    } else {
+        PageAsk::NotSent
+    };
+    tell_inbox_page_asked(page_id, ask, cx);
+    let chats: Vec<Entity<NativeChatView>> = cx
+        .try_global::<PendingActions>()
+        .map(|queue| {
+            queue
+                .chats
+                .iter()
+                .filter_map(WeakEntity::upgrade)
+                .filter(|chat| machine_matches(machine_id, &chat.read(cx).config.machine_id))
+                .collect()
+        })
+        .unwrap_or_default();
+    for chat in chats {
+        let payload = if asked {
+            json!({ "type": "pageChangePending", "pageId": page_id, "title": title, "note": "" })
+        } else {
+            json!({ "type": "pageChangeFailed", "pageId": page_id, "error": "" })
+        };
+        chat.update(cx, |chat, cx| chat.invoke(payload, cx));
+    }
+}
+
 fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'_>, cx: &mut App) {
     let Some(page_id) = page_id_of(action) else {
         return;
@@ -247,19 +300,7 @@ fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'
             PageActionPhase::Settled => PageAsk::Taken,
             PageActionPhase::Failed(_) => PageAsk::NotSent,
         };
-        let apps = cx
-            .try_global::<PendingActions>()
-            .map(|queue| queue.apps.clone())
-            .unwrap_or_default();
-        let page_id = page_id.to_string();
-        // Deferred, as `publish` is: the app may be what is being updated right now.
-        cx.defer(move |cx| {
-            for app in apps.iter().filter_map(WeakEntity::upgrade) {
-                app.update(cx, |app, cx| {
-                    app.gx_store_inbox_page_asked(&page_id, ask, cx)
-                });
-            }
-        });
+        tell_inbox_page_asked(page_id, ask, cx);
     }
     let seen_only = action.kind == PendingActionKind::PageArchive;
     let chats: Vec<Entity<NativeChatView>> = cx
@@ -673,7 +714,10 @@ fn settle(id: &str, outcome: PendingActionOutcome, cx: &mut App) -> Option<Durat
 }
 
 /// The remote computer's current tunnel to its gxserver, asked of any window that knows it.
-fn remote_target(machine_id: &str, cx: &mut App) -> Option<GpuiRemoteGxserverRequestTarget> {
+pub(crate) fn remote_target(
+    machine_id: &str,
+    cx: &mut App,
+) -> Option<GpuiRemoteGxserverRequestTarget> {
     let apps = cx
         .try_global::<PendingActions>()
         .map(|queue| queue.apps.clone())

@@ -1,9 +1,9 @@
-//! The Overview's "Your computers" card (the mesh) among search results on several tabs: the app
+//! The Overview's "Your computers" card (the mesh) among search results on several pages: the app
 //! draws that card on the Overview only, so its result is a line that opens it there.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::store::post_store_message;
-use super::RemoteTab;
 use super::style::*;
+use super::{RemoteTab, YOUR_COMPUTERS};
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, div, px};
 use gpui_component::h_flex;
 use serde_json::json;
@@ -39,10 +39,12 @@ pub(super) fn your_computers_line(t: &RemoteTokens, cx: &mut Context<RemoteTab>)
             false,
             None,
             |tab: &mut RemoteTab, _window, cx| {
-                // Without words or a section, Devices opens on its Overview.
                 post_store_message(
                     &tab.store,
-                    json!({ "type": "openRemoteGraph", "initialTab": "remote" }),
+                    json!({
+                        "type": "openRemoteGraph", "initialTab": "remote",
+                        "initialRemoteSection": YOUR_COMPUTERS,
+                    }),
                     cx,
                 );
             },

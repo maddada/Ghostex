@@ -745,6 +745,11 @@ impl CefSurface {
     }
 
     #[cfg(target_os = "macos")]
+    pub(crate) fn owns_native_focus(&self) -> bool {
+        self.browser.owns_native_focus()
+    }
+
+    #[cfg(target_os = "macos")]
     pub(crate) fn native_view_contains_responder(&self, responder: *mut std::ffi::c_void) -> bool {
         self.browser
             .native_view()

@@ -1378,6 +1378,7 @@ function tidyCards(questions,ties){
 }
 "#,
     include_str!("kit/send_bar.js"),
+    include_str!("kit/steady.js"),
     include_str!("kit/send_one.js"),
     include_str!("kit/setup.js"),
     r#"/* The page's theme: the attribute PAGE_BOOTSTRAP set (Ghostex's theme, else the system's). A page that paints its own background in the other theme decides instead ("follow paint"), so the kit's cards always match what the page shows; the reader's Dark / Light switch, which a v2 page gets, wins over both. */
