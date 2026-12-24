@@ -257,7 +257,7 @@ pub(crate) fn playbook_view_body(
             crate::app::screenshot_mode::masked_string(message.clone()),
             c.destructive,
         ),
-        Some(Ok(text)) => markdown("ghostex-part", text.clone(), 440.0).into_any_element(),
+        Some(Ok(text)) => markdown("ghostex-part", text.clone(), 330.0).into_any_element(),
     };
     let overrides = overrides.trim();
     let yours = if overrides.is_empty() {

@@ -5,8 +5,7 @@
 //! CDXC:DesignSystem 2026-12-24 DECISION:
 //! User: "everywhere in the app that we show markdown like this ... we need to render markdown and show it in a scrollable area (not scroll the whole page basically)". Text that is Markdown and is there to be read goes through [`MarkdownBox`], never into a plain text child; long text takes [`MarkdownBox::scrolls_within`], so the page around it stays put. Fields the user types in, and before/after comparisons, stay plain text.
 use super::{
-    APP_SCROLLBAR_STRIP, MODAL_MONO_FONT, ModalPalette, app_vertical_scrollbar, hsla, modal_rgba,
-    nested_wheel,
+    APP_SCROLLBAR_STRIP, ModalPalette, app_vertical_scrollbar, hsla, modal_rgba, nested_wheel,
 };
 use crate::app::screenshot_mode;
 use ghostex_gx_chat_core::transcript::{line_breaks::user_line_breaks, raw_html::escape_raw_html};
@@ -201,7 +200,7 @@ impl RenderOnce for MarkdownBox {
             })
             .w_full()
             .min_w_0()
-            .style(markdown_style(&c, self.text_size))
+            .style(markdown_style(&c, self.text_size, cx))
             .text_size(px(self.text_size))
             .line_height(px((self.text_size * LINE_HEIGHT).round()))
             .text_color(c.foreground);
@@ -309,7 +308,7 @@ const LINE_HEIGHT: f32 = 1.625;
 /// at `text_size`: headings 22/19/17px on a 1.3 line with 20px above, 10.4px between blocks, the
 /// 20px list gutter with 4px between items, inline code as a small bordered chip, tables as rules.
 /// Bold and headings are bold, as in the chat (CDXC:SessionChat 2026-11-15 in native_chat/markdown_style.rs).
-pub(crate) fn markdown_style(c: &MarkdownColors, text_size: f32) -> TextViewStyle {
+pub(crate) fn markdown_style(c: &MarkdownColors, text_size: f32, cx: &App) -> TextViewStyle {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Visual {
@@ -379,7 +378,8 @@ pub(crate) fn markdown_style(c: &MarkdownColors, text_size: f32) -> TextViewStyl
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c.foreground);
     style.inline_code_style = Some(InlineCodeStyle {
-        font_family: MODAL_MONO_FONT.into(),
+        // The code blocks' font: Linux finds no font under the kit's "monospace" name here.
+        font_family: gpui_component::Theme::global(cx).mono_font_family.clone(),
         font_scale: 0.9,
         padding_x: px(5.6 * scale),
         padding_y: px(1.6 * scale),
