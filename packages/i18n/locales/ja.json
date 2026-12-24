@@ -2603,7 +2603,7 @@
  "Turn it on": "オンにする",
  "Turn it on in settings": "設定でオンにする",
  "Turn it on to make public links from this computer.": "このコンピューターから公開リンクを作成するには、オンにしてください。",
- "Turn it on when you go to sleep or step away. It carries on a session that stopped while its background job finished or mid-task, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, and restarts one whose terminal ended. What agents may do without asking is on Settings > Permissions.": "寝るときや席を離れるときにオンにしてください。バックグラウンドジョブが終わっても止まったままのセッションや、作業の途中で止まったセッションを続行し、固まったコマンドで詰まったものを中断し、固まったままのものを再読み込みし、使用量の上限に達したものを余裕のあるアカウントに移し、ターミナルが終了したものを再起動します。エージェントが確認なしでできることは「設定 > 権限」にあります。",
+ "Turn it on when you go to sleep or step away. It carries on a session that stopped while its background job finished or mid-task, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, and restarts one whose terminal ended. It also answers approval cards, which you can turn off here once Autopilot is on. The hard limits it keeps to are under Settings > Agent Permissions.": "寝るときや席を離れるときにオンにしてください。バックグラウンドジョブが終わっても止まったままのセッションや、作業の途中で止まったセッションを続行し、固まったコマンドで詰まったものを中断し、固まったままのものを再読み込みし、使用量の上限に達したものを余裕のあるアカウントに移し、ターミナルが終了したものを再起動します。承認カードにも答えます。オートパイロットをオンにした後、ここでオフにできます。守るハードリミットは「設定 > エージェントの権限」にあります。",
  "Turn off and stop turning on automatically": "オフにし、自動でオンにするのもやめる",
  "Turn off for now": "今だけオフにする",
  "Turn on Broadcast mode automatically": "ブロードキャストモードを自動でオンにする",
@@ -8874,5 +8874,10 @@
  "Couldn't apply the permission level everywhere": "権限レベルをすべてには適用できませんでした",
  "The lower level is saved but isn't in effect everywhere yet. Ghostex keeps trying, or restart Ghostex to apply it.": "低いほうのレベルを保存しましたが、まだすべてには反映されていません。Ghostex は再試行を続けます。すぐに適用するには Ghostex を再起動してください。",
  "Kept your lower permission level": "低いほうの権限レベルを維持しました",
- "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "どちらの権限レベルが新しいか判断できなかったため、Ghostex は低いほうを維持しました。上げるには「設定 > エージェントの権限」を開いてください。"
+ "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "どちらの権限レベルが新しいか判断できなかったため、Ghostex は低いほうを維持しました。上げるには「設定 > エージェントの権限」を開いてください。",
+ "Answer approval cards": "承認カードに答える",
+ "Approval cards wait for you.": "承認カードはあなたの回答を待ちます。",
+ "Autopilot approves only safe steps inside the project, such as edits, tests and local commits. It declines hard limits, and other cards wait for you.": "オートパイロットは、編集、テスト、ローカルコミットなど、プロジェクト内の安全な操作だけを承認します。ハードリミットは拒否し、それ以外のカードはあなたの回答を待ちます。",
+ "Autopilot approves what an agent asks for as soon as the card shows. It declines the hard limits you haven't turned on in Settings > Agent Permissions.": "カードが表示されるとすぐに、エージェントが求めた内容をオートパイロットが承認します。「設定 > エージェントの権限」でオンにしていないハードリミットは拒否します。",
+ "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "デフォルトでオンです。オートパイロットがオンの間、エージェントの承認カードが表示されるとすぐに答えます。エージェントが求めた内容を承認し、「設定 > エージェントの権限」でオンにしていないハードリミットは拒否します。オフにすると、すべての承認カードがあなたの回答を待ちます。"
 }

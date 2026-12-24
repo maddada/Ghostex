@@ -7232,14 +7232,15 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   choice, for an agent's own question and for a question form in its chat
   alike. Live pages have their own setting with the same choices, **When it shows
   a Live page** (**Wait for me** by default).
-- **Answers approval cards** only where it was set to on an older Ghostex or
-  on the phone's Autopilot page (the computer's Settings > Agent Permissions now sets
-  what agents may do without asking), as **When it asks permission** says: **Wait for me** (only your click
-  answers them), **Safe steps** (approves reads, builds, tests, edits and local
-  commits inside the project, and a chained or piped command only when every
-  part of it is one; anything else waits for you and every hard limit is
-  declined) or **All but limits** (the default; approves anything that
-  crosses no hard limit). Autopilot answers a card as soon as it shows, with no
+- **Answers approval cards** in every session it covers: it approves anything
+  that crosses no hard limit (below). **Answer approval cards** on the page is on
+  by default; turn it off and every approval card waits for you. A choice you made
+  on an older Ghostex under **When it asks permission** still counts: **Wait for
+  me** (the switch is off), **Safe steps** (approves reads, builds, tests, edits
+  and local commits inside the project, and a chained or piped command only when
+  every part of it is one; anything else waits for you and every hard limit is
+  declined) or **All but limits** (the default). The phone's Autopilot page shows
+  that choice only for a computer with an older Ghostex. Autopilot answers a card as soon as it shows, with no
   wait first. An approval Antigravity shows on its own screen
   (a chat that is not Native), and any card whose command can't be read whole
   off the screen, always wait for you. In a chat that is not Native, Autopilot

@@ -2594,7 +2594,7 @@
  "Turn it on": "开启它",
  "Turn it on in settings": "在设置中开启",
  "Turn it on to make public links from this computer.": "开启后，即可从这台电脑创建公开链接。",
- "Turn it on when you go to sleep or step away. It carries on a session that stopped while its background job finished or mid-task, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, and restarts one whose terminal ended. What agents may do without asking is on Settings > Permissions.": "在你睡觉或离开时开启。它会让在后台任务完成期间停止或中途停下的会话继续，中断卡在挂起命令上的会话，重新加载一直没有反应的会话，将达到用量限额的会话移到有余量的账户，并重启终端已结束的会话。智能体无需询问即可执行的操作在 设置 > 权限 中。",
+ "Turn it on when you go to sleep or step away. It carries on a session that stopped while its background job finished or mid-task, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, and restarts one whose terminal ended. It also answers approval cards, which you can turn off here once Autopilot is on. The hard limits it keeps to are under Settings > Agent Permissions.": "在你睡觉或离开时开启。它会让在后台任务完成期间停止或中途停下的会话继续，中断卡在挂起命令上的会话，重新加载一直没有反应的会话，将达到用量限额的会话移到有余量的账户，并重启终端已结束的会话。它还会回答审批卡片，自动驾驶开启后你可以在这里关闭这项功能。它遵守的硬性限制在 设置 > 智能体权限 中。",
  "Turn off and stop turning on automatically": "关闭，并停止自动开启",
  "Turn off for now": "暂时关闭",
  "Turn on Broadcast mode automatically": "自动开启直播模式",
@@ -8876,5 +8876,10 @@
  "Couldn't apply the permission level everywhere": "无法在所有地方应用权限级别",
  "The lower level is saved but isn't in effect everywhere yet. Ghostex keeps trying, or restart Ghostex to apply it.": "较低的级别已保存，但尚未在所有地方生效。Ghostex 会继续尝试，你也可以重启 Ghostex 来应用它。",
  "Kept your lower permission level": "已保留较低的权限级别",
- "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex 无法判断哪个权限级别更新，因此保留了较低的级别。要提高它，请打开 设置 > 智能体权限。"
+ "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex 无法判断哪个权限级别更新，因此保留了较低的级别。要提高它，请打开 设置 > 智能体权限。",
+ "Answer approval cards": "回答审批卡片",
+ "Approval cards wait for you.": "审批卡片会等你处理。",
+ "Autopilot approves only safe steps inside the project, such as edits, tests and local commits. It declines hard limits, and other cards wait for you.": "自动驾驶只批准项目内的安全步骤，例如编辑、测试和本地提交。它会拒绝硬性限制，其他卡片会等你处理。",
+ "Autopilot approves what an agent asks for as soon as the card shows. It declines the hard limits you haven't turned on in Settings > Agent Permissions.": "审批卡片一出现，自动驾驶就会批准智能体请求的操作。它会拒绝你未在 设置 > 智能体权限 中开启的硬性限制。",
+ "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "默认开启。自动驾驶开启时，智能体的审批卡片一出现它就会回答：批准智能体请求的操作，并拒绝你未在 设置 > 智能体权限 中开启的硬性限制。关闭后，所有审批卡片都会等你处理。"
 }
