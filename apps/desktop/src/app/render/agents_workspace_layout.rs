@@ -169,15 +169,11 @@ impl GhostexGpuiApp {
             command_pane_content_height(window),
             self.command_pane.height_ratio,
             self.command_pane_side,
-            command_pane_workspace_width(
-                window,
-                self.sidebar_width,
-                self.sidebar_layout_collapsed(),
-            ),
+            command_pane_workspace_width(window, self.sidebar_extent_at_rest()),
             self.command_pane.width_ratio,
         );
         RailFacingEdges {
-            left: gpui_sidebar_chrome_visible(self.sidebar_layout_collapsed()),
+            left: self.sidebar_extent_at_rest() > 0.0,
             right: matches!(
                 layout_plan,
                 CommandPaneWorkspaceLayoutPlan::PinnedRight { .. }

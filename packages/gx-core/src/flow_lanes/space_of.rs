@@ -5,7 +5,6 @@ use std::collections::HashMap;
 
 use super::document::{FlowDocument, FlowSpaceRef};
 use super::keys::{founder_of, CHAT, FLOW_UNGROUPED, SPACE};
-use super::project_groups::{is_group_lane_id, FlowGroups};
 
 /// A chat and the coordinators above it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -24,7 +23,6 @@ pub struct FlowChatLine {
 pub struct FlowPlaces {
     pub spaces: Vec<FlowSpaceRef>,
     pub projects: Vec<(String, FlowSpaceRef)>,
-    pub groups: FlowGroups,
     /// The lanes that are one chat's own and there now, and the Space of the lane each came from.
     pub own: HashMap<String, Option<FlowSpaceRef>>,
 }
@@ -32,17 +30,16 @@ pub struct FlowPlaces {
 impl FlowDocument {
     /// The lane a chat is in, `None` for Ungrouped.
     pub fn lane_of_chat(&self, line: &FlowChatLine, places: &FlowPlaces) -> Option<String> {
-        let groups = &places.groups;
         for (chat, made_in) in &line.chats {
             match self.text(CHAT, chat).or(made_in.as_deref()) {
                 Some(FLOW_UNGROUPED) => return None,
-                Some(lane) if self.is_there(self.resolve_in(lane, groups), places) => {
-                    return Some(self.resolve_in(lane, groups).to_string());
+                Some(lane) if self.is_there(self.resolve(lane), places) => {
+                    return Some(self.resolve(lane).to_string());
                 }
                 _ => {}
             }
         }
-        Some(self.lane_of_project_in(line.project.as_deref()?, groups))
+        Some(self.lane_of_project(line.project.as_deref()?))
     }
 
     /// The Space a chat is in: its lane's, `None` when that is in none, or Home without a lane.
@@ -56,7 +53,7 @@ impl FlowDocument {
         let own = places
             .projects
             .iter()
-            .filter(|(project, _)| self.lane_of_project_in(project, &places.groups) == lane)
+            .filter(|(project, _)| self.lane_of_project(project) == lane)
             .min_by_key(|(project, _)| Some(project.as_str()) != founder)
             .map(|(_, space)| space)
             .or_else(|| places.own.get(&lane)?.as_ref());
@@ -66,14 +63,14 @@ impl FlowDocument {
 
     /// Whether a lane is drawn: a made one always, another while it holds a project.
     fn is_there(&self, lane: &str, places: &FlowPlaces) -> bool {
-        let holds = |project: &str| self.lane_of_project_in(project, &places.groups) == lane;
+        let holds = |project: &str| self.lane_of_project(project) == lane;
         match founder_of(lane) {
             Some(founder) => holds(founder) || self.project_keys().any(holds),
             // A chat's own lane goes with the chat, unless projects were put in it.
             None if self.chat_of_lane(lane).is_some() => {
                 places.own.contains_key(lane) || self.project_keys().any(holds)
             }
-            None => places.groups.has(lane) || self.can_exist(lane) && !is_group_lane_id(lane),
+            None => self.can_hold(lane),
         }
     }
 }

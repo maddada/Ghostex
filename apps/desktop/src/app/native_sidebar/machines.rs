@@ -9,6 +9,7 @@ use super::{
     appearance::SidebarAppearance,
     model::{NativeSidebarMachine, NativeSidebarSnapshot},
 };
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use crate::{GhostexGpuiApp, app::helpers::*};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -77,19 +78,19 @@ impl GhostexGpuiApp {
         &self,
         machine: &NativeSidebarMachine,
         systems: &HashMap<String, &'static str>,
-    ) -> &'static str {
-        if let Some(asset) = self.sidebar_machine_icon_asset(&machine.id) {
-            return asset;
+    ) -> ComputerGlyph {
+        if let Some(icon) = self.sidebar_machine_icon_asset(&machine.id) {
+            return icon;
         }
         if machine.id == ghostex_gx_core::LOCAL_MACHINE_ID {
-            return "titlebar/device-desktop.svg";
+            return ComputerGlyph::PLAIN;
         }
-        match systems.get(&machine.id).copied() {
-            Some("windows") => "titlebar/brand-windows.svg",
-            Some("macos") => "titlebar/brand-apple.svg",
-            Some("linux") => "titlebar/brand-linux.svg",
-            _ => "titlebar/cloud.svg",
-        }
+        ComputerGlyph::bare(match systems.get(&machine.id).copied() {
+            Some("windows") => "titlebar/computers/brand-windows.svg",
+            Some("macos") => "titlebar/computers/brand-apple.svg",
+            Some("linux") => "titlebar/computers/brand-linux.svg",
+            _ => "titlebar/computers/cloud.svg",
+        })
     }
 
     /// The icon a computer shows: a spinner while a remote one connects, else its mark.
@@ -107,43 +108,38 @@ impl GhostexGpuiApp {
         let busy = ghostex_gx_core::machine_state_is_busy(&machine.state);
         let local = machine.id == ghostex_gx_core::LOCAL_MACHINE_ID;
         let failed = !local && ghostex_gx_core::machine_state_is_failure(&machine.state);
-        let icon = gpui::svg()
-            .path(if busy && !local {
-                "titlebar/loader2.svg"
-            } else {
-                self.native_machine_asset(machine, systems)
-            })
-            .size(px(size))
-            .flex_shrink_0()
-            .text_color(if failed {
-                rgb(0xff9494).into()
-            } else {
-                appearance.chrome_icon
-            });
-        if local {
-            // The computer you're on has its dot; its tile only shows beside another computer's
-            // (computer_mark.rs `with_here_dot`).
-            super::computer_mark::with_here_dot(
-                icon,
-                size,
-                appearance.scale,
-                crate::app::gx_chat::session_directory::mark_this_computer(),
-                appearance.muted,
-            )
-        } else if busy {
-            icon.with_throttled_animation(
-                format!("native-machine-busy-{}", machine.id),
-                std::time::Duration::from_millis(900),
-                |icon, progress| {
-                    icon.with_transformation(gpui::Transformation::rotate(gpui::percentage(
-                        progress,
-                    )))
-                },
-            )
-            .into_any_element()
+        let color = if failed {
+            rgb(0xff9494).into()
         } else {
-            icon.into_any_element()
+            appearance.chrome_icon
+        };
+        if busy && !local {
+            return gpui::svg()
+                .path("titlebar/loader2.svg")
+                .size(px(size))
+                .flex_shrink_0()
+                .text_color(color)
+                .with_throttled_animation(
+                    format!("native-machine-busy-{}", machine.id),
+                    std::time::Duration::from_millis(900),
+                    |icon, progress| {
+                        icon.with_transformation(gpui::Transformation::rotate(gpui::percentage(
+                            progress,
+                        )))
+                    },
+                )
+                .into_any_element();
         }
+        // The computer you're on has its dot; its tile only shows beside another computer's
+        // (computer_mark.rs `with_here_dot`).
+        super::computer_mark::computer_icon(
+            self.native_machine_asset(machine, systems),
+            size,
+            appearance.scale,
+            color,
+            local && crate::app::gx_chat::session_directory::mark_this_computer(),
+            appearance.muted,
+        )
     }
 
     /// What a computer's tooltip says: its name and state, its error, a waiting Ghostex update.
@@ -376,11 +372,13 @@ impl GhostexGpuiApp {
             .iter()
             .map(|machine| {
                 let local = machine.id == ghostex_gx_core::LOCAL_MACHINE_ID;
+                let icon = self.native_machine_asset(machine, systems);
                 let mut item = json!({
                     "label": machine.label,
                     "detail": machine_state_words(machine),
                     // Its mark, as the name a menu row takes (`titlebar/<name>.svg`).
-                    "icon": self.native_machine_asset(machine, systems).trim_start_matches("titlebar/").trim_end_matches(".svg"),
+                    "icon": icon.asset.trim_start_matches("titlebar/").trim_end_matches(".svg"),
+                    "iconLetters": icon.letters,
                     // The name and the state on two lines with room (menu_state.rs `item_height`).
                     "twoLineRow": true,
                     "checked": machine.id == snapshot.selected_machine_id,

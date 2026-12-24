@@ -20,6 +20,9 @@ mod sidebar_bridge_manifest;
 // (cef/shell/client.rs) runs the same file.
 #[path = "../cef/offscreen_slot_bridge.rs"]
 mod offscreen_slot_bridge;
+// Which frames of a Browser page play media, the same way.
+#[path = "../cef/page_sound_bridge.rs"]
+mod page_sound_bridge;
 use sidebar_bridge_manifest::{
     EXTENSION_BRIDGE_INSTALL_MESSAGE_NAME, EXTENSION_BRIDGE_PAYLOAD_MAX_CHARS,
     EXTENSION_BRIDGE_PROCESS_MESSAGE_NAME, EXTENSION_BRIDGE_RUNTIME_SHIM,
@@ -195,11 +198,16 @@ wrap_render_process_handler! {
             browser: Option<&mut cef::Browser>,
             extra_info: Option<&mut cef::DictionaryValue>,
         ) {
-            offscreen_slot_bridge::slot_browser_created(browser, extra_info);
+            let mut browser = browser;
+            let mut extra_info = extra_info;
+            offscreen_slot_bridge::slot_browser_created(browser.as_deref_mut(), extra_info.as_deref_mut());
+            page_sound_bridge::sound_browser_created(browser, extra_info);
         }
 
         fn on_browser_destroyed(&self, browser: Option<&mut cef::Browser>) {
-            offscreen_slot_bridge::slot_browser_destroyed(browser);
+            let mut browser = browser;
+            offscreen_slot_bridge::slot_browser_destroyed(browser.as_deref_mut());
+            page_sound_bridge::sound_browser_destroyed(browser);
         }
 
         fn on_context_created(
@@ -208,7 +216,10 @@ wrap_render_process_handler! {
             frame: Option<&mut Frame>,
             context: Option<&mut cef::V8Context>,
         ) {
-            offscreen_slot_bridge::slot_context_created(browser, frame, context);
+            let mut browser = browser;
+            let mut context = context;
+            offscreen_slot_bridge::slot_context_created(browser.as_deref_mut(), frame, context.as_deref_mut());
+            page_sound_bridge::sound_context_created(browser, context);
         }
 
         fn on_process_message_received(

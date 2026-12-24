@@ -2,11 +2,8 @@
 //!
 //! CDXC:Sessions 2026-09-20 WHY:
 //! The decision is gx-core's (`sidebar_actions/flags.rs`) and this file is the call and the two
-//! things that follow it. Nothing happens before the call, which was checked rather than assumed:
-//! every caller of `updateSessionFlags` was found, and the only local-first session writes in the
-//! codebase belonged to the React sidebar and never reached the native path. A call that fails
-//! leaves the row exactly as the daemon has it, and shows nothing, which is what the TypeScript did
-//! when its promise rejected.
+//! things around it: what the row shows from the press, and the notice when the call failed
+//! (`sidebar_actions/press.rs`, which the remote rows and Snooze share).
 //!
 //! Parking can also sleep, and that sleep is NOT reimplemented here: it is handed to the lifecycle
 //! path, which already owns its call, its three answers and its echo guard.
@@ -14,8 +11,8 @@
 //! SEE-ALSO: packages/gx-core/src/sidebar_actions/flags.rs.
 
 use ghostex_gx_core::{
-    Event, FLAGS_MESSAGE_TYPES, FlagsFollowUp, FlagsRequest, Intent, apply_flags_answer,
-    owns_flags_message, plan_flags_request,
+    Event, FLAGS_MESSAGE_TYPES, FlagsRequest, Intent, SessionPress, owns_flags_message,
+    plan_flags_request, session_press,
 };
 use serde_json::{Value, json};
 
@@ -29,9 +26,6 @@ pub(crate) struct SidebarFlagsCounters {
     pub(crate) calls: u64,
     pub(crate) accepted: u64,
     pub(crate) failed: u64,
-    /// Accepted calls whose optimistic value the overlay had nothing to do with, because the
-    /// daemon row already said it.
-    pub(crate) already_agreed: u64,
     /// Parks that also asked for a sleep.
     pub(crate) parks_that_sleep: u64,
     pub(crate) declined_source: u64,
@@ -72,6 +66,7 @@ impl GhostexGpuiApp {
         if request.then_sleep {
             self.gx_store.sidebar_flags.parks_that_sleep += 1;
         }
+        let press = self.gx_store_show_session_press(message, cx);
         let path = request.rpc_path;
         let params = request.rpc_params.clone();
         let background = cx.background_executor().clone();
@@ -86,11 +81,58 @@ impl GhostexGpuiApp {
             .await;
             let round_trip_ms = started.elapsed().as_millis() as u64;
             let _ = this.update(cx, |this, cx| {
+                if let (Err(error), Some(press)) = (&result, &press) {
+                    this.gx_store_take_back_session_press(press, cx);
+                    super::sidebar_lifecycle::log_failed_call(path, error);
+                    this.dispatch_gpui_app_modal_toast(
+                        "error",
+                        press.failure_title,
+                        press.failure_description,
+                        cx,
+                    );
+                }
                 this.gx_store_apply_flags_answer(&request, result.is_ok(), round_trip_ms, cx);
             });
         })
         .detach();
         true
+    }
+
+    /// Shows what `message` asks for on its row, before its computer has answered. The press is what
+    /// [`Self::gx_store_take_back_session_press`] undoes when the call fails.
+    pub(super) fn gx_store_show_session_press(
+        &mut self,
+        message: &Value,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<SessionPress> {
+        let press = session_press(message, now_ms())?;
+        let intent = Intent::PatchSession {
+            session: press.session.clone(),
+            patch: press.patch.clone(),
+        };
+        self.gx_store_run_press_intent(intent, cx);
+        Some(press)
+    }
+
+    /// The call failed: the row shows what its computer says again.
+    pub(super) fn gx_store_take_back_session_press(
+        &mut self,
+        press: &SessionPress,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let intent = Intent::TakeBackSessionPatch {
+            session: press.session.clone(),
+            refused: press.patch.clone(),
+        };
+        self.gx_store_run_press_intent(intent, cx);
+    }
+
+    fn gx_store_run_press_intent(&mut self, intent: Intent, cx: &mut gpui::Context<Self>) {
+        let output = self.gx_store.core.handle(Event::Intent(intent), now_ms());
+        if !output.changes.is_empty() {
+            self.gx_store.sidebar_list.note_changes(&output.changes);
+            self.gx_store_update_sidebar_list(cx);
+        }
     }
 
     fn gx_store_apply_flags_answer(
@@ -104,30 +146,7 @@ impl GhostexGpuiApp {
             true => self.gx_store.sidebar_flags.accepted += 1,
             false => self.gx_store.sidebar_flags.failed += 1,
         }
-        let now = now_ms();
-        let mut moved = false;
-        let mut sleep: Option<ghostex_gx_core::SessionKey> = None;
-        for follow_up in apply_flags_answer(request, accepted, now) {
-            match follow_up {
-                FlagsFollowUp::Patch { session, patch } => {
-                    let output = self
-                        .gx_store
-                        .core
-                        .handle(Event::Intent(Intent::PatchSession { session, patch }), now);
-                    if output.changes.is_empty() {
-                        self.gx_store.sidebar_flags.already_agreed += 1;
-                    } else {
-                        moved = true;
-                        self.gx_store.sidebar_list.note_changes(&output.changes);
-                    }
-                }
-                FlagsFollowUp::Sleep { session } => sleep = Some(session),
-            }
-        }
-        if moved {
-            self.gx_store_update_sidebar_list(cx);
-        }
-        if let Some(session) = sleep {
+        if accepted && request.then_sleep {
             // The ordinary sleep, through the path that owns it: its own call, its own declined
             // leg, its own overlay. Parking must not grow a second copy of any of that.
             self.gx_store_run_sidebar_lifecycle(
@@ -135,7 +154,7 @@ impl GhostexGpuiApp {
                     "type": "command",
                     "message": {
                         "type": "setSessionSleeping",
-                        "sessionId": session.to_sidebar_session_id(),
+                        "sessionId": request.session.to_sidebar_session_id(),
                         "sleeping": true,
                     },
                 }),

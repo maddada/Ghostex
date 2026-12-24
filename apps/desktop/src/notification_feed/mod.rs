@@ -262,7 +262,7 @@ pub(crate) struct GpuiNotificationFeedItem {
     /// The icon the sidebar draws for the row's computer, after the row's title; `None` with only
     /// this computer. The app fills it as it hands the feed to the panel
     /// (`notification_feed_for_panel`), since the marks live in its store.
-    pub(crate) computer_icon: Option<&'static str>,
+    pub(crate) computer_icon: Option<crate::app::window::native_modal_kit::ComputerGlyph>,
     pub(crate) id: String,
     pub(crate) project_id: String,
     pub(crate) session_id: String,
@@ -846,6 +846,17 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         self.toggle_gpui_titlebar_notifications_popup_at(None, window, cx);
+    }
+
+    /// Opens the Notifications dropdown, or leaves it open.
+    pub(crate) fn show_gpui_notifications_popup(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Notifications) {
+            self.toggle_gpui_titlebar_notifications_popup(window, cx);
+        }
     }
 
     /// Toggles the Notifications dropdown hanging from `anchor` (a clicked bell's own bounds, the

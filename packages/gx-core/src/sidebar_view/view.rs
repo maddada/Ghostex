@@ -341,6 +341,9 @@ pub struct GroupCore {
     pub folded_worktrees: Vec<FoldedWorktree>,
     /// The group is a lane of Ghostex Flow, or its chats without one (`lanes.rs`).
     pub lane: Option<LaneView>,
+    /// The one most urgent dot of all its chats, also of those a tag filter leaves out
+    /// (`narrow_column.rs`).
+    pub all: FoldedStatus,
 }
 
 /// What a lane's header draws, where a project's has its icon and its folder's facts.
@@ -764,6 +767,18 @@ impl FoldedStatus {
         self.background_work |= row.shows_background_work();
     }
 
+    /// The one dot of both.
+    pub(crate) fn and(self, other: Self) -> Self {
+        Self {
+            working: self.working || other.working,
+            attention: self.attention || other.attention,
+            background_work: self.background_work || other.background_work,
+            question: self.question || other.question,
+            approval: self.approval || other.approval,
+        }
+        .most_urgent()
+    }
+
     /// One dot at most: what waits for the user first, then what runs.
     pub(crate) fn most_urgent(self) -> Self {
         let mut one = Self::default();
@@ -1173,6 +1188,8 @@ pub struct SessionRow {
     pub rename_failed_title: Option<String>,
     /// When that rename was given up on; a new value is a failure the title shakes for.
     pub rename_failed_at: Option<String>,
+    /// What is being done to it right now, in place of its time.
+    pub work_in_progress: Option<crate::RowWork>,
     /// Inputs of the time-based values), which the renderer formats against its own clock.
     pub timing: SessionTiming,
     /// The session facts only the row's menus and its Copy Details text read.

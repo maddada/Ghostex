@@ -1003,6 +1003,28 @@
       "agentWritable": true
     },
     {
+      "key": "sidebarWhenClosed",
+      "title": "When the sidebar is closed",
+      "subtitle": "Hide the sidebar fully (the default), or keep a narrow column of your lanes or projects beside the icons. Also in the menu that opens when you right-click Toggle sidebar.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "enum",
+      "default": "hidden",
+      "options": [
+        {
+          "label": "Keep a narrow column",
+          "value": "column"
+        },
+        {
+          "label": "Hide it fully",
+          "value": "hidden"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "sidebarSeparateByMachine",
       "title": "Computers",
       "subtitle": "One list (the default): every connected computer in one list, where a project on several computers is one entry with the sessions of all of them, and Spaces and project groups are shared by all of them. A tab each: one computer at a time, each with its own tab, project list and Spaces.",
@@ -3027,7 +3049,7 @@
     {
       "key": "resetExpirySystemNotifications",
       "title": "Warn before a banked usage reset expires",
-      "subtitle": "Show a system notification when a banked Claude or Codex usage reset expires within 3 days and again within 24 hours. The red notification in the bell stays either way.",
+      "subtitle": "Get a notification when a banked Claude or Codex usage reset expires within 3 days and again within 24 hours. When off, Ghostex AI's question about it still waits in the Inbox. If you never opened Ghostex AI, the red notification in the bell stays.",
       "tab": "notifications",
       "tabTitle": "Notifications",
       "section": "sounds",
@@ -11799,17 +11821,6 @@
       "agentWritable": false
     },
     {
-      "key": "coordinatorWeeklyCap",
-      "title": "Keep every account under",
-      "subtitle": "No cap, or a share of the weekly limit no new thread starts above (85% of weekly and the like). Also ghostex coordinator setup weekly-cap.",
-      "tab": "coordinators",
-      "tabTitle": "Coordinators",
-      "section": "lowUsage",
-      "sectionTitle": "When usage runs low",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
       "key": "coordinatorComputers",
       "title": "When agents may start work on each computer",
       "subtitle": "Always, Only when I'm away or Never, for this computer and every connected one whose agents are shared. While you use a computer set to Only when I'm away, only reading and writing may start there, and work already running slows down.",
@@ -11886,6 +11897,18 @@
       "sectionTitle": "Playbook",
       "type": "boolean",
       "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "closeFinishedWorkers",
+      "title": "Close finished workers",
+      "subtitle": "A worker's chat closes by itself two hours after it finishes. Anything it still needs from you goes to your Inbox first. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "boolean",
+      "default": true,
       "agentWritable": true
     },
     {
@@ -12104,6 +12127,17 @@
       "agentWritable": false
     },
     {
+      "key": "agentChanges",
+      "title": "Changes by agents",
+      "subtitle": "What agents changed in Ghostex on this computer, newest first: settings, features, extensions, models, projects, Spaces and Control panel switches. Each says which chat did it and when, with Undo. `ghostex changes` reads the same list.",
+      "tab": "permissions",
+      "tabTitle": "Agent Permissions",
+      "section": "agentChanges",
+      "sectionTitle": "Changes by agents",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "approvalsRequirePresence",
       "title": "Approve with",
       "subtitle": "One click: Approve on a card (a new phone or computer, a guest's message in Collab, an agent turning on Easy Connect) goes through at once. Touch ID or password: your computer asks for Touch ID, Windows Hello or your password first, and your phone for Face ID or your fingerprint. It applies to every device that approves for this computer.",
@@ -12118,7 +12152,7 @@
     {
       "key": "stillAsks",
       "title": "What still asks",
-      "subtitle": "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat or turning on Send mode. Everything else works without asking, and your own clicks never ask.",
+      "subtitle": "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.",
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "stillAsks",
@@ -16268,6 +16302,17 @@
       "key": "computerIcon",
       "title": "Icon",
       "subtitle": "The computer's icon beside its name in the sidebar and the chat; kept on the computer, so your phone and other computers show it too.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "currentMachine",
+      "sectionTitle": "This computer",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "computerLetters",
+      "title": "Letters",
+      "subtitle": "Up to two characters on a computer's icon, everywhere the icon shows, such as 14 and 16 for two Macs; kept on the computer, so your phone and other computers show them too. Empty, there are none.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",

@@ -273,6 +273,7 @@ fn add_notched_card(
     path: &mut PathBuilder,
     card: Bounds<Pixels>,
     notch: WorkAreaCardNotch,
+    radius: f32,
     inset: f32,
 ) {
     let d = px(inset);
@@ -283,7 +284,7 @@ fn add_notched_card(
         card.bottom() - d,
     );
     let (step_x, step_y) = notch_step(card, notch, inset);
-    let outer = px(WORK_AREA_FRAME_RADIUS - inset);
+    let outer = px(radius - inset);
     let convex = |path: &mut PathBuilder, radius: Pixels, to: gpui::Point<Pixels>| {
         path.arc_to(point(radius, radius), px(0.0), false, true, to);
     };
@@ -374,7 +375,7 @@ pub(crate) fn work_area_card_notched_fill(notch: WorkAreaCardNotch) -> impl Into
                     return Some(cached.clone());
                 }
                 let mut fill = PathBuilder::fill();
-                add_notched_card(&mut fill, bounds, notch, 0.0);
+                add_notched_card(&mut fill, bounds, notch, WORK_AREA_FRAME_RADIUS, 0.0);
                 let built = fill.build().ok()?;
                 cache.insert(win_key, (cache_key, built.clone()));
                 Some(built)
@@ -462,7 +463,8 @@ pub(crate) fn work_area_card_notch_overlay(
                 );
                 let built_fill = fill.build().ok();
                 let mut line = PathBuilder::stroke(px(WORK_AREA_FRAME_BORDER));
-                add_notched_card(&mut line, card, notch, WORK_AREA_FRAME_BORDER / 2.0);
+                let inset = WORK_AREA_FRAME_BORDER / 2.0;
+                add_notched_card(&mut line, card, notch, WORK_AREA_FRAME_RADIUS, inset);
                 let built_line = line.build().ok();
                 cache.insert(win_key, (cache_key, built_fill.clone(), built_line.clone()));
                 (built_fill, built_line)
@@ -478,6 +480,55 @@ pub(crate) fn work_area_card_notch_overlay(
     .absolute()
     .top_0()
     .left_0()
+    .size_full()
+}
+
+/// An island of Flow under the macOS lights, `radius` round, which steps around them as the work
+/// area card does: its fill, under what it shows.
+#[cfg(not(ghostex_web))]
+pub(crate) fn island_step_fill(notch: WorkAreaCardNotch, radius: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _cx| {
+            let mut fill = PathBuilder::fill();
+            add_notched_card(&mut fill, bounds, notch, radius, 0.0);
+            if let Ok(path) = fill.build() {
+                window.paint_path(path, workspace_column_background());
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+/// The same island's tab under the lights and its border, over what it shows.
+#[cfg(not(ghostex_web))]
+pub(crate) fn island_step_overlay(
+    notch: WorkAreaCardNotch,
+    radius: f32,
+    border: gpui::Hsla,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _cx| {
+            let mut tab = PathBuilder::fill();
+            add_card_notch_tab(&mut tab, bounds, notch);
+            if let Ok(path) = tab.build() {
+                // The ground leaves out the whole island, the tab with it.
+                if window_glass_active() {
+                    window.paint_path(path.clone(), sidebar_glass_tint());
+                }
+                window.paint_path(path, crate::app::helpers::work_area_card_notch_tab_color());
+            }
+            let mut line = PathBuilder::stroke(px(WORK_AREA_FRAME_BORDER));
+            let inset = WORK_AREA_FRAME_BORDER / 2.0;
+            add_notched_card(&mut line, bounds, notch, radius, inset);
+            if let Ok(path) = line.build() {
+                window.paint_path(path, border);
+            }
+        },
+    )
+    .absolute()
     .size_full()
 }
 
@@ -586,7 +637,9 @@ pub(crate) fn work_area_frame_glass_gutter(
                 ring.line_to(point(bounds.left(), strip));
                 ring.close();
                 match notch {
-                    Some(notch) => add_notched_card(&mut ring, card, notch, 0.0),
+                    Some(notch) => {
+                        add_notched_card(&mut ring, card, notch, WORK_AREA_FRAME_RADIUS, 0.0)
+                    }
                     None => add_rounded_rect(&mut ring, card, px(WORK_AREA_FRAME_RADIUS)),
                 }
                 let built = ring.build().ok()?;

@@ -312,7 +312,7 @@ impl GhostexGpuiApp {
 
     /// What a tile's dot counts, and whether the open session is in it: of the Space's sessions,
     /// or of its lanes while the window shows Ghostex Flow.
-    fn native_space_tile_state(
+    pub(super) fn native_space_tile_state(
         &self,
         space: &NativeSidebarSpace,
     ) -> (super::status::TileCounts, bool) {

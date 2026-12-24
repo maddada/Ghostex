@@ -1,5 +1,5 @@
 //! The reveal and hide motion of the window's collapsible panels: the sidebar, the view panel and
-//! the command pane, bottom or right. One tween drives all of them so they open and close alike.
+//! the command pane, bottom or right. One spring drives all of them so they open and close alike.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -46,6 +46,9 @@ pub(crate) struct PanelMotions {
     /// own drawing, so a closing slide keeps it in the frame to fade it out; a view's native page
     /// is gone with the view.
     pub(crate) view_panel_showed_picker: bool,
+    /// What the chats and terminals beside the panels are yet to get in width (below 0: to give)
+    /// after this frame, and the width they share in it.
+    pub(crate) agents_width_to_come: (f32, f32),
     was_animating: bool,
 }
 
@@ -57,7 +60,7 @@ impl PanelMotions {
 }
 
 impl GhostexGpuiApp {
-    /// Samples every panel's tween for this frame and keeps frames coming while one runs. Called
+    /// Samples every panel's spring for this frame and keeps frames coming while one runs. Called
     /// at the top of the root render, before anything reads a panel's size.
     pub(crate) fn sample_panel_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = web_time::Instant::now();
@@ -74,10 +77,7 @@ impl GhostexGpuiApp {
 
         let sidebar_open =
             crate::app::model::gpui_sidebar_chrome_visible(self.sidebar_layout_collapsed());
-        let sidebar_extent = self.sidebar_width + crate::app::consts::SIDEBAR_DIVIDER_WIDTH;
-        self.panel_motion
-            .sidebar
-            .sample(sidebar_open, sidebar_extent, 0.0, reduce_motion, now);
+        self.sample_sidebar_motion(sidebar_open, reduce_motion, now, cx);
 
         if self.view_panel_maximized() {
             self.panel_motion.view_panel.reset();
@@ -88,7 +88,7 @@ impl GhostexGpuiApp {
                 self.panel_motion.view_panel_showed_picker = self.view_picker_open();
             }
             let extent = if open {
-                self.view_panel_open_width(window)
+                self.workarea_split_widths_at_rest(window).1
             } else {
                 0.0
             };
@@ -101,7 +101,7 @@ impl GhostexGpuiApp {
         // the whole workarea.
         if self.view_panel_open() && !self.side_panel_popped_out() {
             let open = !self.view_panel_maximized();
-            let extent = self.workarea_header_row_width_at_rest(window);
+            let extent = self.workarea_split_widths_at_rest(window).0;
             self.panel_motion
                 .agents_column
                 .sample(open, extent, 0.0, reduce_motion, now);
@@ -133,6 +133,14 @@ impl GhostexGpuiApp {
             Ordering::Relaxed,
         );
         crate::terminal_element::set_grid_resize_held(animating);
+        let motion = &self.panel_motion;
+        let docked_right = side == Some(crate::app::model::GpuiCommandPaneSide::Right);
+        let command = motion.command_pane.frame().remaining;
+        let to_come = -(motion.sidebar.frame().remaining
+            + motion.view_panel.frame().remaining
+            + if docked_right { command } else { 0.0 });
+        let rest = self.workarea_split_widths_at_rest(window).0;
+        self.panel_motion.agents_width_to_come = (to_come, rest - to_come);
         if animating {
             window.request_animation_frame();
         } else if self.panel_motion.was_animating {
@@ -146,19 +154,34 @@ impl GhostexGpuiApp {
 }
 
 impl GhostexGpuiApp {
-    /// The view panel's width while it is open: the band's width less the header row's share of the
-    /// split and the rail between them, the same numbers the band and the body lay out from.
-    fn view_panel_open_width(&self, window: &Window) -> f32 {
-        let band_width = (crate::app::model::command_pane_workspace_width(
-            window,
-            self.sidebar_width,
-            self.sidebar_layout_collapsed(),
-        ) - self.workarea_header_trailing_dock_reserve_at_rest(window))
-        .max(0.0);
-        (band_width
-            - crate::app::consts::WORKSPACE_SPLIT_HANDLE_THICKNESS
-            - self.workarea_header_row_width_at_rest(window))
-        .max(0.0)
+    /// The sidebar beside the islands runs on their clock (`Scene::side`), so its edge and the
+    /// strip's are drawn from the same step; beside Classic's card it has its own.
+    fn sample_sidebar_motion(
+        &mut self,
+        open: bool,
+        reduce_motion: bool,
+        now: web_time::Instant,
+        cx: &mut Context<Self>,
+    ) {
+        let open_extent = self.sidebar_width + crate::app::consts::SIDEBAR_DIVIDER_WIDTH;
+        let closed_extent = self.sidebar_closed_extent();
+        if self.islands_on()
+            && let Some(stage) = self.islands_stage_if_drawn()
+        {
+            let still = reduce_motion || panel_motion_duration().is_zero();
+            let turns = self.panel_motion.sidebar.turns(open) && !still;
+            let extent = if open { open_extent } else { closed_extent };
+            let side = stage.update(cx, |stage, _| stage.sidebar_is(extent, turns));
+            if !still && self.islands_inbox().is_none() {
+                self.panel_motion
+                    .sidebar
+                    .follow(open, open_extent, closed_extent, side);
+                return;
+            }
+        }
+        self.panel_motion
+            .sidebar
+            .sample(open, open_extent, closed_extent, reduce_motion, now);
     }
 
     /// The command pane's dock side (none while it floats, which does not animate), whether it is
@@ -203,11 +226,8 @@ impl GhostexGpuiApp {
         &self,
         window: &Window,
     ) -> crate::app::model::CommandPaneWorkspaceLayoutPlan {
-        let workspace_width = crate::app::model::command_pane_workspace_width(
-            window,
-            self.sidebar_width,
-            self.sidebar_layout_collapsed(),
-        );
+        let workspace_width =
+            crate::app::model::command_pane_workspace_width(window, self.sidebar_extent_at_rest());
         crate::app::model::command_pane_workspace_layout_plan(
             self.command_pane.mode,
             self.command_pane.has_panel_sessions(),

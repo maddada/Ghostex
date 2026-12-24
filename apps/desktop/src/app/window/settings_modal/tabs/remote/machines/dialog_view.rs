@@ -90,6 +90,16 @@ pub(in super::super) fn machine_dialog(
             super::super::computer_icon::computer_icon_picker(tab, t, machine_id, window, cx),
             None,
         ));
+        // CDXC:RemoteMachines 2026-12-24: the letters on that icon (gx-core computer_letters.rs).
+        identity.push(list_row(
+            t,
+            "Letters",
+            Some(
+                "Up to two characters on its icon, on every device, such as 14 and 16 for two Macs. Leave it empty for none.",
+            ),
+            super::super::computer_letters::computer_letters_field(tab, t, machine_id, window, cx),
+            None,
+        ));
     }
     identity.push(list_row(
         t,
@@ -551,10 +561,9 @@ pub(in super::super) fn machine_dialog(
     let connected = machine_id
         .as_ref()
         .is_some_and(|id| tab.connect_states.get(id).map(String::as_str) == Some("connected"));
-    let header_icon = match machine_id.as_deref() {
-        Some(id) => super::super::computer_icon::computer_icon_asset(tab, id, cx),
-        None => "titlebar/device-desktop.svg",
-    };
+    let header_icon = machine_id
+        .as_deref()
+        .map_or(ComputerGlyph::PLAIN, |id| tab.computer_glyph(id, cx));
     let subtitle: String = if is_new {
         words::NEW_INTRO.to_string()
     } else {
@@ -609,7 +618,7 @@ pub(in super::super) fn machine_dialog(
                         .border_1()
                         .border_color(hsla(t.edge(0.92)))
                         .bg(hsla(t.card(0.58)))
-                        .child(settings_icon(header_icon, 20.0, colors.foreground)),
+                        .child(header_icon.element(20.0, 1.0, hsla(colors.foreground))),
                 )
                 .child(
                     v_flex()

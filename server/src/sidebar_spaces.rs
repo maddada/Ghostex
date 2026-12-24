@@ -28,7 +28,7 @@ zero members still exists so the user can fill it later.
 */
 
 const SIDEBAR_SPACES_METADATA_KEY: &str = "sidebarSpaces";
-const MAX_SPACES: usize = 256;
+pub(crate) const MAX_SPACES: usize = 256;
 const MAX_MEMBER_IDS_PER_LIST: usize = 512;
 const MAX_ID_CHARS: usize = 256;
 const MAX_NAME_CHARS: usize = 256;

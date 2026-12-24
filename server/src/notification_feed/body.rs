@@ -91,6 +91,22 @@ pub(crate) fn newest_reply_markdown(session: &Value) -> Option<String> {
     (message.role == SessionChatRole::Assistant).then_some(text)
 }
 
+/// The last reply of a session whose work is over, as it wrote it. Compactions after it are no turn;
+/// `None` when it can't be read or a prompt after it was never answered.
+pub(crate) fn last_report_markdown(session: &Value) -> Option<String> {
+    let messages = tail_messages_within(session, EARLIER_TURNS_SCAN_LIMIT)?;
+    let last = messages
+        .iter()
+        .rev()
+        .filter(|message| {
+            !message.queued
+                && message.role != SessionChatRole::System
+                && !is_compaction_row(message)
+        })
+        .find(|message| !reply_text(message, " ").is_empty())?;
+    (last.role == SessionChatRole::Assistant).then(|| reply_text(last, "\n\n"))
+}
+
 /// What a coordinator thread's "finished its turn" report can say, from one read of its
 /// transcript tail.
 pub(crate) enum FinishedTurnReply {
@@ -226,4 +242,54 @@ fn last_assistant_message_joined(
             let text = reply_text(message, separator);
             (!text.trim().is_empty()).then_some((text, message.timestamp))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// G5hii, G9cfn and G7flu, 2026-12-24: idle finished threads that were compacted.
+    #[test]
+    fn a_compaction_is_not_a_finished_turn() {
+        let folder = tempfile::tempdir().expect("folder");
+        let transcript = folder.path().join("thread.jsonl");
+        let user = |uuid: &str, at: &str, text: &str| json!({"type": "user", "uuid": uuid, "timestamp": at, "message": {"role": "user", "content": text}});
+        let mut summary = user(
+            "c2",
+            "2026-12-24T12:40:51.921Z",
+            "This session is being continued from a previous conversation that ran out of context.",
+        );
+        summary["isCompactSummary"] = json!(true);
+        summary["isVisibleInTranscriptOnly"] = json!(true);
+        let mut caveat = user(
+            "c3",
+            "2026-12-24T12:40:25.150Z",
+            "<local-command-caveat>The command below was run directly in Claude Code.</local-command-caveat>",
+        );
+        caveat["isMeta"] = json!(true);
+        let mut rows = vec![
+            user("u1", "2026-12-24T11:40:00.000Z", "Merge it"),
+            json!({"type": "assistant", "uuid": "a1", "timestamp": "2026-12-24T11:47:36.033Z", "message": {"id": "m1", "role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "Merged."}]}}),
+            json!({"type": "system", "subtype": "compact_boundary", "uuid": "c1", "timestamp": "2026-12-24T12:40:51.926Z", "content": "Conversation compacted", "compactMetadata": {"trigger": "manual", "preTokens": 300_000}}),
+            summary,
+            caveat,
+            user("c4", "2026-12-24T12:40:25.150Z", "<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>"),
+            user("c5", "2026-12-24T12:40:52.295Z", "<local-command-stdout>Compacted PreCompact ['/opt/ghostex/gxserver/bin/gxserver' acp-claude-session-start] completed successfully\nPostCompact [GHOSTEX_AGENT='claude' /bin/bash '/home/u/.local/share/ghostex/hooks/agent-shell-notify.sh'] completed successfully: {\"continue\":true}</local-command-stdout>"),
+        ];
+        let session = json!({
+            "projectId": "p-compact", "sessionId": "s-compact", "agentId": "claude",
+            "lifecycleState": "running",
+            "runtimeSettings": {"agentName": "claude", "agentSessionPath": transcript},
+        });
+        let read = |rows: &[Value]| {
+            let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
+            std::fs::write(&transcript, text).expect("transcript");
+            finished_turn_reply(&session, Some(1_798_112_868_000))
+        };
+        assert!(matches!(read(&rows), FinishedTurnReply::AlreadyReported));
+        // A turn that ran since and left no reply still is one.
+        rows.push(user("u2", "2026-12-24T12:41:30.000Z", "Carry on"));
+        assert!(matches!(read(&rows), FinishedTurnReply::Unreadable));
+    }
 }
