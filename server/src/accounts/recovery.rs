@@ -190,8 +190,10 @@ fn pause_after_restart(repo: &DomainRepository<'_>, session: &Value, recovery: &
     recovery["accountWait"] = wait;
 }
 /// Q3229: the prompt names who sent it, so the transcript says why the agent started a turn.
-fn continue_prompt(trigger: Option<&str>) -> String {
-    let lead = if trigger == Some("usageLimit") {
+fn continue_prompt(trigger: Option<&str>, moved: bool) -> String {
+    let lead = if moved {
+        "Ghostex moved this chat to another account and sent this automatically."
+    } else if trigger == Some("usageLimit") {
         "Ghostex sent this automatically after the usage limit reset."
     } else {
         "Ghostex sent this automatically after a temporary error."
@@ -2041,6 +2043,7 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
     let mut screen_block = None;
     // What the recovery waited on, for the words the Continue prompt opens with.
     let mut trigger: Option<String> = None;
+    let mut moved = false;
     for _ in 0..30 {
         let row = {
             let Ok(db) = open_gxserver_database(&state.paths) else {
@@ -2069,6 +2072,7 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
                 .and_then(Value::as_str)
                 .map(str::to_string)
         };
+        moved = super::asleep::moved(&row);
         let agent = crate::session_chat_composer::session_chat_composer_agent_id(&row);
         let detection = detector
             .detect(&plan.project, &plan.session, agent.as_deref(), true)
@@ -2163,7 +2167,7 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             }
         })
     } else {
-        let prompt = continue_prompt(trigger.as_deref());
+        let prompt = continue_prompt(trigger.as_deref(), moved);
         super::api_errors::note_continuation(&plan.project, &plan.session, &plan.claim, &prompt);
         send_session_chat_message_internal(
             &state,

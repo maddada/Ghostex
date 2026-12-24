@@ -17,6 +17,8 @@ const KEY: &str = "sleptWhileWaiting";
 const ASLEEP: &str = "asleep";
 /// The chat was woken for its Continue, which it could not take yet: tried again at `nextAttemptAt`.
 const TRIED: &str = "tried";
+/// `accountRecovery` member: the wake moved the chat to another account, so its Continue says so.
+const MOVED: &str = "movedOnWake";
 
 /// The chat's agent was stopped: by Ghostex itself (`automatic`), a recovery that waits goes on
 /// waiting; by the user, it no longer wakes the chat.
@@ -44,6 +46,11 @@ pub(crate) fn note_sleep(repository: &DomainRepository<'_>, session: &Value, aut
 pub(super) fn waits(session: &Value) -> bool {
     let recovery = &session["runtimeSettings"]["accountRecovery"];
     recovery["status"] == "waiting" && recovery[KEY].is_string()
+}
+
+/// Whether the wake moved the chat to another account.
+pub(super) fn moved(session: &Value) -> bool {
+    session["runtimeSettings"]["accountRecovery"][MOVED] == true
 }
 
 /// Whether the wait of `session` is over: another account has room, its own does again, or the time
@@ -170,7 +177,11 @@ pub(super) fn plan(
     } else {
         Ok(())
     };
+    let before = session["runtimeSettings"]["accountId"].clone();
     let session = repo.get_session(pid, sid)?.unwrap_or(session);
+    if session["runtimeSettings"]["accountId"] != before {
+        waiting[MOVED] = json!(true);
+    }
     waiting["attempt"] = json!(attempt);
     waiting["updatedAt"] = json!(now.to_rfc3339());
     waiting[KEY] = json!(TRIED);
