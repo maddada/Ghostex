@@ -969,11 +969,11 @@ impl GpuiCreateWorktreeModalWindow {
         let p = self.palette;
         let items = [
             ModalSegmentedItem {
-                icon: Some(ICON_GIT_BRANCH),
+                icon: Some(ComputerGlyph::bare(ICON_GIT_BRANCH)),
                 label: MODE_CREATE,
             },
             ModalSegmentedItem {
-                icon: Some(ICON_FOLDER_OPEN),
+                icon: Some(ComputerGlyph::bare(ICON_FOLDER_OPEN)),
                 label: MODE_OPEN_EXISTING,
             },
         ];

@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use super::{appearance::SidebarAppearance, model::NativeSidebarSession};
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
+use crate::app::window::native_modal_kit::{ComputerGlyph, MODAL_MONO_FONT};
 
 /// The dot's diameter, its gap under the icon, and how much of the muted text colour it takes,
 /// before the zoom.
@@ -48,7 +48,7 @@ const DOT_OPACITY: f32 = 0.55;
 /// can't be reached no longer counts, where before every computer tab in the sidebar did. The
 /// desktop works it out where it rebuilds the machine tabs (gx_store/remote_clients.rs), into
 /// `session_directory::mark_this_computer`, which every place that draws the dot asks.
-pub(crate) fn with_here_dot_at(
+pub(crate) fn with_here_dot(
     icon: impl IntoElement,
     size: f32,
     scale: f32,
@@ -80,15 +80,65 @@ pub(crate) fn with_here_dot_at(
         .into_any_element()
 }
 
-/// [`with_here_dot_at`] at its usual gap.
-pub(crate) fn with_here_dot(
-    icon: impl IntoElement,
+/// A computer's icon with its letters (`size` px where it has none, zoomed), and the dot of
+/// [`with_here_dot`] when `here`.
+pub(crate) fn computer_icon(
+    icon: ComputerGlyph,
     size: f32,
     scale: f32,
+    color: Hsla,
     here: bool,
     muted: Hsla,
 ) -> AnyElement {
-    with_here_dot_at(icon, size, scale, here, muted, DOT_GAP)
+    computer_icon_in(
+        icon,
+        size,
+        scale,
+        color,
+        here,
+        muted,
+        DOT_GAP,
+        MODAL_MONO_FONT,
+    )
+}
+
+/// [`computer_icon`] with the dot `gap` under a plain icon and the letters in `font`. The dot of a
+/// lettered icon, which reaches lower, touches its box instead.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn computer_icon_in(
+    icon: ComputerGlyph,
+    size: f32,
+    scale: f32,
+    color: Hsla,
+    here: bool,
+    muted: Hsla,
+    gap: f32,
+    font: &'static str,
+) -> AnyElement {
+    let mark = icon.element_in(size, scale, color, font);
+    if !here {
+        return mark;
+    }
+    let width = icon.width(size, scale);
+    let lettered = width > size;
+    div()
+        .flex_shrink_0()
+        .my(px((size - width) / 2.0))
+        .child(with_here_dot(
+            // The mark's own margins are taken by this box.
+            div()
+                .size(px(width))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(mark),
+            width,
+            scale,
+            true,
+            muted,
+            if lettered { 0.0 } else { gap },
+        ))
+        .into_any_element()
 }
 
 /// The session's computer is one this computer knows is offline.
@@ -144,11 +194,11 @@ impl GhostexGpuiApp {
         if !visible {
             return None;
         }
-        let (asset, marked) = match self.sidebar_computer_mark(&session.session_id) {
-            Some((asset, _)) => (asset, true),
+        let (icon, marked) = match self.sidebar_computer_mark(&session.session_id) {
+            Some((icon, _)) => (icon, true),
             None => {
                 other_computer_name(session)?;
-                ("titlebar/device-desktop.svg", false)
+                (ComputerGlyph::PLAIN, false)
             }
         };
         // The computer you're on has its dot (`with_here_dot`) while another one is connected.
@@ -167,10 +217,11 @@ impl GhostexGpuiApp {
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                .child(with_here_dot(
-                    titlebar_svg_icon(asset, 12.0 * scale, color),
+                .child(computer_icon(
+                    icon,
                     12.0 * scale,
                     scale,
+                    color,
                     here,
                     appearance.muted,
                 ))

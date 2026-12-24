@@ -8882,5 +8882,7 @@
  "Autopilot approves only safe steps inside the project, such as edits, tests and local commits. It declines hard limits, and other cards wait for you.": "Autopilot hanya menyetujui langkah aman di dalam proyek, seperti pengeditan, pengujian, dan commit lokal. Batas keras ditolak, dan kartu lainnya menunggu Anda.",
  "Autopilot approves what an agent asks for as soon as the card shows. It declines the hard limits you haven't turned on in Settings > Agent Permissions.": "Autopilot menyetujui permintaan agen begitu kartunya muncul. Batas keras yang belum Anda nyalakan di Pengaturan > Izin Agen akan ditolak.",
  "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "Menyala secara default. Selama Autopilot menyala, kartu persetujuan agen dijawab begitu muncul: Autopilot menyetujui permintaan agen dan menolak batas keras yang belum Anda nyalakan di Pengaturan > Izin Agen. Jika dimatikan, semua kartu persetujuan menunggu Anda.",
- "Update Ghostex there to see if it's in use": "Perbarui Ghostex di sana untuk melihat apakah komputer itu sedang dipakai"
+ "Update Ghostex there to see if it's in use": "Perbarui Ghostex di sana untuk melihat apakah komputer itu sedang dipakai",
+ "unsend": "batal kirim",
+ "send now": "kirim sekarang"
 }

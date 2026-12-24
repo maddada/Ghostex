@@ -25,6 +25,7 @@ use super::{
     state::NativeChatView,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
@@ -84,6 +85,8 @@ enum PartAction {
 struct Part {
     id: &'static str,
     glyph: Option<String>,
+    /// The computer the chat starts on, whose own icon the part draws.
+    computer: Option<ComputerGlyph>,
     agent_icon: Option<String>,
     star: bool,
     prefix: Option<String>,
@@ -233,10 +236,11 @@ impl NativeChatView {
         if self.config.in_flow || self.draft_is_no_project(cx) {
             // Without a project, or with the folder out of sight, hide Project, Where and
             // Branch/Worktree; keep only the machine picker.
-            if let Some((label, local, pickable)) = self.draft_machine_part(cx) {
+            if let Some((label, icon, pickable)) = self.draft_machine_part(cx) {
                 place.push(Part {
                     id: "chat-draft-machine",
-                    glyph: Some(if local { "device-desktop" } else { "server" }.into()),
+                    glyph: None,
+                    computer: Some(icon),
                     agent_icon: None,
                     star: false,
                     prefix: None,
@@ -263,6 +267,7 @@ impl NativeChatView {
                 place.push(Part {
                     id: "chat-draft-project",
                     glyph: Some("folder".into()),
+                    computer: None,
                     agent_icon: None,
                     star: false,
                     prefix: None,
@@ -273,10 +278,11 @@ impl NativeChatView {
                     action: PartAction::Place { machines: false },
                     bounds: self.draft_project_chip_bounds.clone(),
                 });
-                if let Some((label, local, pickable)) = self.draft_machine_part(cx) {
+                if let Some((label, icon, pickable)) = self.draft_machine_part(cx) {
                     place.push(Part {
                         id: "chat-draft-machine",
-                        glyph: Some(if local { "device-desktop" } else { "server" }.into()),
+                        glyph: None,
+                        computer: Some(icon),
                         agent_icon: None,
                         star: false,
                         prefix: None,
@@ -298,6 +304,7 @@ impl NativeChatView {
                 place.push(Part {
                     id: WHERE_TRIGGER,
                     glyph: Some(place_of["glyph"].as_str().unwrap_or("folder-open").into()),
+                    computer: None,
                     agent_icon: None,
                     star: false,
                     prefix: None,
@@ -330,6 +337,7 @@ impl NativeChatView {
                 place.push(Part {
                     id: if cloud { CLOUD_TRIGGER } else { DETAIL_TRIGGER },
                     glyph: Some(detail["glyph"].as_str().unwrap_or("git-branch").into()),
+                    computer: None,
                     agent_icon: None,
                     star: detail["star"] == true,
                     prefix: detail["prefix"].as_str().map(str::to_owned),
@@ -368,6 +376,7 @@ impl NativeChatView {
                 place.push(Part {
                     id: REPOS_TRIGGER,
                     glyph: Some(repos["glyph"].as_str().unwrap_or("folders").into()),
+                    computer: None,
                     agent_icon: None,
                     star: false,
                     prefix: None,
@@ -471,7 +480,7 @@ impl NativeChatView {
                 .width
                 .as_f32()
         };
-        let has_icon = part.glyph.is_some() || part.agent_icon.is_some();
+        let has_icon = part.glyph.is_some() || part.computer.is_some() || part.agent_icon.is_some();
         let mut chrome = (PART_PADDING * 2.0) * s;
         if has_icon {
             chrome += (ICON + GAP) * s;
@@ -518,8 +527,11 @@ impl NativeChatView {
                     .path(format!("agent-icons/{agent_icon}.svg"))
                     .size(px(ICON * s))
                     .flex_shrink_0()
-                    .text_color(rgb(agent_accent(agent_icon, p))),
+                    .text_color(rgb(agent_accent(agent_icon, p)))
+                    .into_any_element(),
             )
+        } else if let Some(computer) = part.computer {
+            Some(computer.element_in(ICON * s, s, p.muted, super::fonts::CHAT_MONO))
         } else {
             part.glyph.as_deref().map(|glyph| {
                 svg()
@@ -531,6 +543,7 @@ impl NativeChatView {
                     } else {
                         p.muted
                     })
+                    .into_any_element()
             })
         };
         div()

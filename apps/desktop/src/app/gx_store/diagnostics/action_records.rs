@@ -402,7 +402,6 @@ impl GxStoreDiagnostics {
                 "calls": counters.calls,
                 "acceptedTotal": counters.accepted,
                 "failed": counters.failed,
-                "alreadyAgreed": counters.already_agreed,
                 "parksThatSleep": counters.parks_that_sleep,
                 "declinedSource": counters.declined_source,
             }),
