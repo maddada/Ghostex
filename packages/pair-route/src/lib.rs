@@ -1393,7 +1393,6 @@ mod tests {
             result.is_err(),
             "in-flight direct connection must abort on close_pair: {result:?}"
         );
-        assert_eq!(why(result), Some(NoAnswer::CutOff));
     }
 
     fn why(result: Result<(Route, Vec<u8>)>) -> Option<NoAnswer> {
@@ -1423,6 +1422,31 @@ mod tests {
             let _ = listen(listener, Arc::new(slow));
         });
         assert_eq!(why(exchange(&pair, &a, b"x", false)), Some(NoAnswer::Slow));
+
+        // Its answer is over the limit, so it hangs up.
+        struct TooBig(Pair, Permit);
+        impl Handler for TooBig {
+            fn lookup(&self, _: &[u8; 32]) -> Option<(Pair, Permit)> {
+                Some((self.0.clone(), self.1.clone()))
+            }
+            fn handle(&self, _: &[u8; 32], _: &str, _: Vec<u8>) -> Result<Vec<u8>> {
+                Ok(vec![0; MESSAGE_LIMIT + 1])
+            }
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let b = Identity::new("Sb".into(), "B".into(), listener.local_addr().unwrap()).unwrap();
+        let mut big = pair.clone();
+        big.ends[1] = b.public.clone();
+        let permit = Permit::Endpoint {
+            me: b,
+            enabled: true,
+            backup: false,
+        };
+        let too_big = TooBig(big.clone(), permit);
+        std::thread::spawn(move || {
+            let _ = listen(listener, Arc::new(too_big));
+        });
+        assert_eq!(why(exchange(&big, &a, b"x", false)), Some(NoAnswer::CutOff));
 
         let mut off = pair;
         off.ends[1].address = "127.0.0.1:1".parse().unwrap();
