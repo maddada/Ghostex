@@ -88,6 +88,7 @@
 - **On Windows, pages get the keys of your own keyboard layout.** Shortcuts and games that go by a key's place now work on German, French and other layouts, with Draw web pages in the window on.
 - **Browser history leaves out sign-in codes.** Some sites put a one-time code in the address when you sign in; new visits are saved without it.
 - **A Browser page that stays blank repairs itself.** Ghostex draws it again, and opens it anew once if that didn't help. It waits while you have text typed there.
+- **A Browser page that crashes says so.** A card takes its place, with Reload to open it again. Before, the page stayed empty.
 
 ## 14.1.0 - 2026-12-23
 

@@ -540,6 +540,8 @@ view from the strip.
   shows at that size in the middle of the pane. In the same menu, Landscape
   turns the device sideways and Mobile user agent makes the page load as that
   phone's browser would (it reloads). Each tab keeps its own choice.
+  When a page crashes, a card in its place says so, with **Reload** to open it
+  again; text typed on it may be lost.
   History leaves out one-time sign-in codes that sites put in an address.
   Saved form values (addresses, things you typed before) are offered as you
   type, but the Browser does not save passwords or sign you in automatically.

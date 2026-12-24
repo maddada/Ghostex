@@ -53,6 +53,7 @@ impl BrowserTabModel {
             runtime_is_loading: false,
             runtime_can_go_back: false,
             runtime_can_go_forward: false,
+            runtime_crash: None,
             url: default_url.clone(),
             state: BrowserTabState::Loaded,
             navigation_history: BrowserNavigationHistory::loaded(&default_url),
@@ -398,12 +399,40 @@ impl BrowserTabModel {
         };
         let changed = tab.runtime_is_loading != is_loading
             || tab.runtime_can_go_back != can_go_back
-            || tab.runtime_can_go_forward != can_go_forward;
+            || tab.runtime_can_go_forward != can_go_forward
+            || (is_loading && tab.runtime_crash.is_some());
+        if is_loading {
+            tab.runtime_crash = None;
+        }
         tab.runtime_is_leaving &= is_loading;
         tab.runtime_is_loading = is_loading;
         tab.runtime_can_go_back = can_go_back;
         tab.runtime_can_go_forward = can_go_forward;
         changed
+    }
+
+    pub(crate) fn record_page_crash(&mut self, tab_id: BrowserTabId, out_of_memory: bool) -> bool {
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == tab_id && tab.state == BrowserTabState::Loaded)
+        else {
+            return false;
+        };
+        tab.runtime_is_loading = false;
+        tab.runtime_crash = Some(if out_of_memory {
+            PageCrash::OutOfMemory
+        } else {
+            PageCrash::Stopped
+        });
+        true
+    }
+
+    /// Its page was made anew.
+    pub(crate) fn forget_page_crash(&mut self, tab_id: BrowserTabId) {
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) {
+            tab.runtime_crash = None;
+        }
     }
 
     /// CDXC:Browser 2026-09-24 WHY:
@@ -469,6 +498,7 @@ impl BrowserTabModel {
             runtime_is_loading: false,
             runtime_can_go_back: false,
             runtime_can_go_forward: false,
+            runtime_crash: None,
             url: requested_url.clone(),
             state: BrowserTabState::Loaded,
             navigation_history: BrowserNavigationHistory::loaded(&requested_url),

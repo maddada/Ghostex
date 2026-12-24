@@ -211,19 +211,30 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// What is in the place of a page that runs.
+    pub(super) fn island_page_stand_in(&self, id: ContentId) -> Option<Shows> {
+        if let Some(cover) = self.island_page_cover(id) {
+            return Some(Shows::Covered(cover));
+        }
+        let tab = self.island_page_tab(self.islands.contents.page(id)?)?;
+        let surface = self.island_page_surface(id)?.clone();
+        Some(Shows::Crashed(tab.runtime_crash?, surface))
+    }
+
     /// Puts a page that runs on screen or away, and the cover in its place or off it.
     fn show_island_page(&mut self, id: ContentId, shown: bool, cx: &mut Context<Self>) {
-        let cover = self.island_page_cover(id);
+        let stand_in = self.island_page_stand_in(id);
+        let covered = stand_in.is_some();
         let Some(page) = self.islands.pages.get_mut(&id) else {
             return;
         };
-        page.show(shown && cover.is_none(), cx);
+        page.show(shown && !covered, cx);
         let Some(surface) = &page.surface else {
             return;
         };
-        if std::mem::replace(&mut page.covered, cover.is_some()) != cover.is_some() {
-            let shows = cover.map_or_else(|| Shows::Page(surface.clone()), Shows::Covered);
-            page.pane.update(cx, |pane, cx| pane.show(shows, cx));
+        let shows = stand_in.unwrap_or_else(|| Shows::Page(surface.clone()));
+        page.pane.update(cx, |pane, cx| pane.show(shows, cx));
+        if std::mem::replace(&mut page.covered, covered) != covered {
             if self.islands.focused == Some(id) {
                 self.islands_hand_over_keyboard();
             }
@@ -297,6 +308,9 @@ impl GhostexGpuiApp {
         };
         pane.update(cx, |pane, cx| pane.show(shows, cx));
         let started = surface.is_some();
+        if started && let Some(tabs) = self.browser_tabs_of_mut(&page.project) {
+            tabs.forget_page_crash(page.tab);
+        }
         if let Some(known) = self.islands.pages.get_mut(&id) {
             known.surface = surface;
             known.covered = covered;
@@ -472,6 +486,7 @@ impl GhostexGpuiApp {
                 }
         );
         let tabs = self.browser_tabs_of_mut(&page.project);
+        let mut covers = false;
         let changed = match event {
             PageEvent::AddressChanged(url) => {
                 if let Some(page) = self.islands.pages.get(&id) {
@@ -496,8 +511,13 @@ impl GhostexGpuiApp {
                 can_go_back,
                 can_go_forward,
             } => tabs.is_some_and(|tabs| {
+                covers = is_loading && tabs.tab(tab).is_some_and(|tab| tab.runtime_crash.is_some());
                 tabs.record_page_loading_state_change(tab, is_loading, can_go_back, can_go_forward)
             }),
+            PageEvent::Crashed { out_of_memory } => {
+                covers = tabs.is_some_and(|tabs| tabs.record_page_crash(tab, out_of_memory));
+                covers
+            }
             PageEvent::CloseRequested => {
                 let stage = self.islands_stage(cx);
                 let at = stage.read(cx).scene.lanes.place(id);
@@ -559,6 +579,9 @@ impl GhostexGpuiApp {
         if document {
             self.take_new_island_document(id, cx);
         }
+        if covers {
+            self.islands_reconcile(cx);
+        }
         if changed {
             self.islands_list_lone_pages(cx);
             cx.notify();
@@ -573,7 +596,7 @@ impl GhostexGpuiApp {
         let (covered, surface) = (known.covered, known.surface.clone());
         if let Some(surface) = surface {
             self.mask_new_browser_document(surface.entity_id(), cx);
-            if self.island_page_cover(id).is_some() != covered {
+            if self.island_page_stand_in(id).is_some() != covered {
                 self.islands_reconcile(cx);
             }
         }

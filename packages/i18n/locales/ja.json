@@ -8888,5 +8888,8 @@
  "Autopilot approves what an agent asks for as soon as the card shows. It declines the hard limits you haven't turned on in Settings > Agent Permissions.": "カードが表示されるとすぐに、エージェントが求めた内容をオートパイロットが承認します。「設定 > エージェントの権限」でオンにしていないハードリミットは拒否します。",
  "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "デフォルトでオンです。オートパイロットがオンの間、エージェントの承認カードが表示されるとすぐに答えます。エージェントが求めた内容を承認し、「設定 > エージェントの権限」でオンにしていないハードリミットは拒否します。オフにすると、すべての承認カードがあなたの回答を待ちます。",
  "unsend": "送信取り消し",
- "send now": "今すぐ送信"
+ "send now": "今すぐ送信",
+ "This page crashed": "このページはクラッシュしました",
+ "It stopped working. Reload opens it again, but text you typed there may be lost.": "ページが動作を停止しました。「再読み込み」で開き直せますが、入力した文字は失われることがあります。",
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "ページのメモリが不足しました。「再読み込み」で開き直せますが、入力した文字は失われることがあります。"
 }
