@@ -3,6 +3,8 @@ function setup(root){
   var seen=root.hasAttribute("data-gx-seen");
   /* Cards sent on their own (kit/send_one.js); null on a page without them. */
   var one=null;
+  /* Holds the reader's place while the page changes (kit/steady.js). */
+  var place=steadyPage();
   var used={},questions=[],options=[],exported=false,archiveState=null,sendState=null,archiveLabel=null,sendLabel=null;
   function hasReply(){return !!(seen&&notes&&notes.value.trim());}
   /* A draft restores only the questions it names (`partial`): one carried from an earlier version of the page (draft_carry.rs) holds just the reader's own answers, and the rest keep their Recommended picks. A saved draft names every question. */
@@ -59,7 +61,7 @@ function setup(root){
   var cards=tidyCards(questions,explicit.concat(auto.options,rowTies));
   options=explicit.concat(auto.options,allRows,lists,cards);
   var empty=questions.filter(function(q){return q.isChoice&&!q.choices.length;}).map(function(q){return{question:q.key,tag:q.tag,title:q.title};});
-  window.__ghostexKit={tied:explicit.length,auto:auto.report.auto,untied:auto.report.untied,rows:rowTies.length,repeated:repeated,made:made,empty:empty,orphans:orphans,loose:looseCards(root)};syncOptions();
+  window.__ghostexKit={tied:explicit.length,auto:auto.report.auto,untied:auto.report.untied,rows:rowTies.length,repeated:repeated,made:made,empty:empty,orphans:orphans,loose:looseCards(root),steady:function(work){place.keep(work,{anywhere:true});}};syncOptions();
   function refoldAll(){allRows.forEach(function(o){o.refold();});lists.forEach(function(L){L.sync();});}
   if(allRows.length){
     refoldAll();addEventListener("load",refoldAll);if(document.fonts&&document.fonts.ready)document.fonts.ready.then(refoldAll);
@@ -187,7 +189,11 @@ function setup(root){
     hideSkipConfirm();
     var out={};questions.forEach(function(q){out[q.key]=SKIPPED;});
     /* Never clear picks, notes or typed text on the page; the draft keeps them until the user really sends. */
-    send(out);
+    var wait=one&&one.going();if(!wait){send(out);return;}
+    /* A card still on its way that then fails was meant to be sent, not skipped. */
+    function open(){var n=one.left();return n==null?questions.length:n;}
+    var before=open();button.disabled=true;say("Sending\u2026");
+    wait.then(function(){button.disabled=false;if(open()>before)say("Nothing skipped yet",null,"A card you sent did not go through, so nothing was skipped. Send it again, or press Skip all once more.",true);else send(out);});
   }
   var canShowAskChanges=!seen&&!(window.ghostex&&(ghostex.exported||ghostex.shared))&&!window.__gxReadOnly;
   button.type="button";if(seen){var archiveText=root.getAttribute("submit")||"Seen";button.classList.add("gx-send-seen");button.setAttribute("data-gx-mode","archive");button.setAttribute("aria-label",archiveText);archiveState=el("span","gx-btn-state gx-btn-archive");archiveState.insertAdjacentHTML("afterbegin",'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>');archiveLabel=el("span",null,archiveText);archiveState.append(archiveLabel);sendState=el("span","gx-btn-state gx-btn-send");sendLabel=el("span",null,"Send to agent");sendState.append(sendLabel);sendState.setAttribute("aria-hidden","true");button.append(archiveState,sendState);status.append(info);bar.append(status,button);}else{button.append(label);bar.append(sendCount,status,info);if(canShowAskChanges)bar.append(askChanges);bar.append(skipAll,button);}if(notesCard)root.append(notesCard);
@@ -208,7 +214,8 @@ function setup(root){
     if(e.key==="Escape"&&!skipConfirm.hidden){e.preventDefault();e.stopPropagation();hideSkipConfirm();skipAll.focus();}
   },true);
   var dictStop=null;
-  function lock(){if(dictStop)dictStop();hideSkipConfirm();hideChangeDrawer();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;askChanges.remove();changeDrawer.remove();skipAll.remove();skipConfirm.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Seen";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Seen");}else{barText(label,seen?"Seen":"Answered");}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");if(seen)say(replied?"Sent to the agent and marked seen.":"Marked seen.");else say(one&&one.left()!=null?"All "+questions.length+" sent":"The agent has your answers","");if(row)row.close();if(one)one.close();}
+  function lock(){place.keep(lockAll,{anywhere:true});}
+  function lockAll(){if(dictStop)dictStop();hideSkipConfirm();hideChangeDrawer();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;askChanges.remove();changeDrawer.remove();skipAll.remove();skipConfirm.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Seen";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Seen");}else{barText(label,seen?"Seen":"Answered");}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");if(seen)say(replied?"Sent to the agent and marked seen.":"Marked seen.");else say(one&&one.left()!=null?"All "+questions.length+" sent":"The agent has your answers","");if(row)row.close();if(one)one.close();}
   function reviewOnly(){
     hideChangeDrawer();
     questions.forEach(function(q){q.lock(true);});
@@ -320,7 +327,8 @@ function setup(root){
       if(hide)node.setAttribute("data-gx-preview-hidden","1");
       else node.removeAttribute("data-gx-preview-hidden");
     }
-    function enterPreview(entry){
+    function enterPreview(entry){place.keep(function(){showPreview(entry);},{anywhere:true,still:true});}
+    function showPreview(entry){
       if(dictStop)dictStop();
       if(!previewState){
         previewState={
@@ -372,7 +380,8 @@ function setup(root){
       allPills();
       renderBar();
     }
-    function exitPreview(){
+    function exitPreview(){place.keep(endPreview,{anywhere:true,still:true});}
+    function endPreview(){
       if(!previewState)return;
       var snap=previewState;
       previewState=null;
@@ -409,9 +418,12 @@ function setup(root){
     busy:function(){return pendingImages?"Wait for the pasted image to finish saving.":"";},
     redraw:function(){syncOptions();allPills();syncAnswerButton();if(typeof tallied==="function")tallied();},
     save:function(){ghostex.__saveDraft("kit",collect());},
-    keep:function(){return !ghostex.__flush||ghostex.__flush();},
+    saved:function(){return ghostex.__saved();},
+    say:function(text){say("A card was not sent","Not sent",text,true);},
+    place:place,
     done:function(answers){ghostex.__allSent(answers);lock();}
   });
+  if(!one)questions.forEach(function(q){place.add({node:q.el,line:null,look:"open"});});
   if(ghostex.answered){restore(ghostex.answers||{});lock();showDelivery();setupOutsideAnswers();return;}
   if(ghostex.withdrawn){reviewOnly();say("You withdrew this page. No answer is needed.","Withdrawn");setupOutsideAnswers();return;}
   document.addEventListener("gx-answers-restored",function(){restore(ghostex.answers||{});lock();showDelivery();});
