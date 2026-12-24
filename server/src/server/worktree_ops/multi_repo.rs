@@ -317,6 +317,7 @@ pub(crate) async fn prepare_multi_repo_session_checkout(
     let prepared = PreparedWorktreeCheckout {
         branch: session.branch.clone(),
         created: true,
+        created_branch: true,
         path: path_to_string(&session.project_dir),
     };
     if let Err(error) = run_worktree_session_setup_command(context, &prepared.path).await {

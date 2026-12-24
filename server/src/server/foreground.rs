@@ -678,6 +678,7 @@ pub async fn run_gxserver_foreground(
     crate::visual_pages::resume_answer_deliveries(state.clone());
     crate::visual_pages::resume_pending_withdrawals(state.clone());
     crate::session_needs_you::resume_suggestion_answers(state.clone());
+    crate::session_needs_you::resume_approvals(state.clone());
     // The branch chip of every open chat follows its folder's branch (session_branch_change.rs).
     crate::session_branch_change::start_branch_watch(state.clone());
     /*
@@ -817,6 +818,8 @@ pub async fn run_gxserver_foreground(
     crate::chat_compactions::install(&state.paths, &state.metadata.server_id);
     let session_chat_open_questions_task =
         crate::session_chat_open_questions::spawn_open_questions_task(&state);
+    let session_chat_finished_pages_task =
+        crate::session_chat_finished_pages::spawn_finished_pages_task(&state);
     let freebuff_activity_task = crate::freebuff_activity::spawn_freebuff_activity_task(&state);
     let dsh_activity_task = crate::dsh_activity::spawn_dsh_activity_task(&state);
     let hookless_activity_task = crate::hookless_activity::spawn_hookless_activity_task(&state);
@@ -978,6 +981,7 @@ pub async fn run_gxserver_foreground(
     session_chat_fleet_status_task.abort();
     session_chat_async_question_status_task.abort();
     session_chat_open_questions_task.abort();
+    session_chat_finished_pages_task.abort();
     freebuff_activity_task.abort();
     dsh_activity_task.abort();
     hookless_activity_task.abort();

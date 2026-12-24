@@ -40,12 +40,24 @@ impl PushSounds {
 
     /// The sound a push of `kind` plays on this phone.
     pub(crate) fn for_kind(&self, kind: AlertKind) -> &str {
-        match kind {
+        if kind.sounds_as_needs_you() {
+            &self.needs_you
+        } else {
+            &self.finished
+        }
+    }
+}
+
+impl AlertKind {
+    /// Whether a push of this kind takes the phone's Agent needs you sound instead of its Agent
+    /// finished sound.
+    pub(crate) fn sounds_as_needs_you(self) -> bool {
+        match self {
             AlertKind::Approval
             | AlertKind::Question
             | AlertKind::NeedsInput
             | AlertKind::Security
-            | AlertKind::ApprovalWaiting => &self.needs_you,
+            | AlertKind::ApprovalWaiting => true,
             AlertKind::Finished
             | AlertKind::Failed
             | AlertKind::Stuck
@@ -53,8 +65,8 @@ impl PushSounds {
             | AlertKind::ThreadReport
             | AlertKind::OutOfMemory
             | AlertKind::UsageLow
-            | AlertKind::LowDisk => &self.finished,
-            AlertKind::ComputerLoad => &self.finished,
+            | AlertKind::LowDisk
+            | AlertKind::ComputerLoad => false,
         }
     }
 }

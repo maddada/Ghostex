@@ -87,6 +87,7 @@ mod box_first_send;
 mod cloud_send;
 mod dsh_channel_send;
 mod endpoints;
+mod ghostex_mark;
 mod held_redraw;
 mod held_reload;
 mod mid_turn;
@@ -101,6 +102,8 @@ mod wait_reason;
 mod wiring;
 
 pub(crate) use endpoints::*;
+#[cfg(test)]
+pub(crate) use ghostex_mark::check as ghostex_mark_check;
 pub(crate) use held_redraw::repair_unreadable_frame;
 pub(crate) use mid_turn::*;
 pub(crate) use post_send::*;

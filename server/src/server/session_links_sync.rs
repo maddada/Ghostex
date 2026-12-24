@@ -601,6 +601,14 @@ fn refresh_link_caches(
             (!finished).then(|| github_read_max_age(pull_request, true, false)),
         );
     }
+    // What waits in the Inbox's Review until it is merged (session_needs_you/review.rs).
+    for url in crate::session_needs_you::watched_review_pull_requests() {
+        let finished = cached_work_pull_request("", &url)
+            .is_some_and(|info| info.state.disposition() == PullRequestDisposition::Finished);
+        if let Some(read) = GithubRead::of_url(&url, true).filter(|_| !finished) {
+            want(read, Some(github_read_max_age(true, false, false)));
+        }
+    }
     for (fingerprint, identifiers) in &linear {
         if linear_budget == 0 {
             break;
@@ -656,6 +664,7 @@ fn refresh_link_caches(
         crate::session_links::note_cli_unavailable(&links);
     }
     log_session_link_reads(state, reads.len(), due_before, due.len(), calls);
+    crate::session_needs_you::settle_review_pull_requests(state);
     if !gitlab_due.is_empty() {
         if glab_cli_is_available() {
             refresh_gitlab_merge_requests(&gitlab_due, MAX_GLAB_READS_PER_PASS);

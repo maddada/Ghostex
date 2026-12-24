@@ -51,7 +51,13 @@ pub fn sessions_command(args: &[String]) -> CliResult<()> {
         print!("{printed}");
         return Ok(());
     }
-    let result = fetch_session_list_result(flags, true)?;
+    // Only the full JSON shows more than the rows.
+    let parts = if flags.truthy("json") && flags.truthy("full") {
+        ListParts::Everything
+    } else {
+        ListParts::Sessions
+    };
+    let result = fetch_session_list_result(flags, parts, true)?;
     if flags.truthy("json") {
         if flags.truthy("full") {
             print_json(&result);
@@ -75,7 +81,7 @@ pub fn sessions_command(args: &[String]) -> CliResult<()> {
 /// (server/src/server/sessions_list_stream.rs), so both carry the same fields. `write_cache` keeps
 /// the CLI's local fallback copy; gxserver itself, which is the source, passes false.
 pub(crate) fn mobile_summary_value(flags: &Flags, write_cache: bool) -> CliResult<Value> {
-    let result = fetch_session_list_result(flags, write_cache)?;
+    let result = fetch_session_list_result(flags, ListParts::Everything, write_cache)?;
     let settings = crate::ghostex_cli::settings::read_settings_file().unwrap_or_default();
     // The phone lists no Actions while the Actions extension is off on this computer.
     let actions_on = ghostex_settings_catalog::built_in_extensions::enabled(

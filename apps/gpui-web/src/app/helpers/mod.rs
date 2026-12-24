@@ -10,6 +10,7 @@ pub(crate) mod drag_ghost;
 pub(crate) mod floating_glass;
 pub(crate) mod indicator_animation;
 pub(crate) mod markdown_table_csv;
+pub(crate) mod menu_letters;
 pub(crate) mod settings_backdrop;
 pub(crate) mod space_tint;
 pub(crate) mod theme_role_defaults;

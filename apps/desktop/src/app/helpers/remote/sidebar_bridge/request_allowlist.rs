@@ -8,6 +8,8 @@ pub(crate) fn gpui_remote_sidebar_request_path_allowed(path: &str) -> bool {
             | "/api/createAgentSession"
             | "/api/promoteCoordinator"
             | "/api/moveDraftSession"
+            // Only the close of a replaced or untouched draft (request_params.rs shapes it).
+            | "/api/draftWorktree"
             | "/api/readAgentHookStatus"
             | "/api/installAgentHooks"
             | "/api/forkSession"

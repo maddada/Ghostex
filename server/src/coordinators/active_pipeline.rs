@@ -23,13 +23,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::playbook::{read_metadata, write_metadata};
-use super::records::{now_iso, SessionKey};
+use super::records::{now_iso, sql_error, SessionKey};
 use super::work::WorkItem;
+use crate::domain::DomainStateError;
 
 const OUTCOME_KEY_PREFIX: &str = "coordinatorItemOutcome/v1";
 const UNOWNED_WAKE_KEY: &str = "coordinators.unownedWake.v1";
@@ -222,16 +223,25 @@ pub fn read_item_outcome(db: &Connection, coord: &SessionKey, number: i64) -> It
         .unwrap_or_default()
 }
 
-/// Carries outcome metadata when a coordinator session is restored to a new session ID.
-pub fn carry_item_outcomes(db: &Connection, from: &SessionKey, to: &SessionKey) {
-    let existing = read_item_outcomes(db, from);
-    if existing.is_empty() {
-        return;
-    }
-    let target_existing = read_item_outcomes(db, to);
-    if target_existing.is_empty() {
-        write_item_outcomes(db, to, &existing);
-    }
+/// Copies a coordinator's outcome metadata to the session that takes over from it, unless that one
+/// has some of its own. The hourly sweep removes the old row.
+pub fn carry_item_outcomes(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+) -> Result<(), DomainStateError> {
+    db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) \
+         SELECT ?2, value, ?3 FROM metadata WHERE key = ?1 \
+         ON CONFLICT(key) DO NOTHING",
+        params![
+            outcome_storage_key(from),
+            outcome_storage_key(to),
+            now_iso()
+        ],
+    )
+    .map_err(sql_error)?;
+    Ok(())
 }
 
 /// Initializes or updates outcome metadata (`requestedAt`, `target`, `doneWhen`) on a work item.

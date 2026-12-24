@@ -351,7 +351,7 @@ fn is_non_request_chatter(collapsed: &str) -> bool {
 
 /// Extracts the user's real request words from a message sent to a coordinator, or `None` when the
 /// message is only a slash/shell command, an agent message, a `<ghostex-page-answers>` envelope,
-/// Boost-only links, pure `W7 Q12:` / `W7: Done` / `Q12:` answers, or short non-request chatter.
+/// Boost-only links, an approval from the Inbox's Review, pure `W7 Q12:` / `W7: Done` / `Q12:` answers, or short non-request chatter.
 pub fn extract_recordable_request_text(text: &str) -> Option<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -363,10 +363,11 @@ pub fn extract_recordable_request_text(text: &str) -> Option<String> {
     if trimmed
         .lines()
         .any(|line| line.trim() == super::AGENT_MESSAGE_OPENER)
+        || crate::session_needs_you::is_approval_message(trimmed)
     {
         return None;
     }
-    let without_sys = ghostex_gx_chat_core::session::appended_notes::without_notes(trimmed);
+    let without_sys = ghostex_gx_chat_core::transcript::internal_wake::shown_words(trimmed);
     let without_page_actions = crate::visual_pages::strip_page_action_envelopes(&without_sys);
     let (_, around_envelopes) =
         ghostex_gx_chat_core::transcript::page_answers::split_all_page_answers(

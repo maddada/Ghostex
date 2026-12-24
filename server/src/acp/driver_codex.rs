@@ -3831,7 +3831,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         .resume_session_id
         .as_deref()
         .map(str::trim)
-        .filter(|id| !id.is_empty() && !parsed.fork_session);
+        .filter(|id| !id.is_empty() && !parsed.fork_session && !parsed.open_now);
     let process_gen = Arc::new(AtomicU64::new(u64::from(deferred.is_none())));
 
     let mut proc_opt = if let Some(id) = deferred {
@@ -3924,7 +3924,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "switch_to_cli",
         "rewind",
         "turn_options",
-        "dismiss_notice"
+        "dismiss_notice",
+        "open"
     ]);
     let channel_agent = format!("acp:{}", spec.family);
     let mut reconnecting = false;
@@ -4620,6 +4621,29 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         ),
                         Err(err) => ep.ack(id, false, Value::Null, Some(&err)),
                     }
+                }
+                // A restored host opens its conversation with the first message. A chat that comes
+                // back to Codex asks for it at once, so a Codex that is signed out or can't start is
+                // known before the chat leaves the agent it has (joined_chat/switch.rs).
+                "open" => {
+                    if proc_opt.is_none() {
+                        if let Err(err) = restart_codex_until_settled(
+                            &mut proc_opt,
+                            &spawn_cfg,
+                            &state,
+                            &activity,
+                            &child_pid,
+                            &active_transport,
+                            &process_gen,
+                        ) {
+                            open_failed(&err);
+                            if first_open {
+                                break 'host;
+                            }
+                            continue;
+                        }
+                    }
+                    ep.ack(id, true, json!({ "opened": true }), None);
                 }
                 "rewind" => {
                     let message_id = params

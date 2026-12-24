@@ -25,7 +25,6 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, img, px,
 };
-use gpui_component::text::TextView;
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value, json};
 
@@ -933,11 +932,14 @@ impl ExtensionsTab {
             );
         }
         let readme: AnyElement = if self.browser.loading_content {
-            div()
-                .text_size(px(14.0))
-                .text_color(hsla(p.muted))
-                .child(ghostex_i18n::tr("Loading extension details…"))
-                .into_any_element()
+            markdown_group(
+                p,
+                div()
+                    .text_size(px(14.0))
+                    .text_color(hsla(p.muted))
+                    .child(ghostex_i18n::tr("Loading extension details…"))
+                    .into_any_element(),
+            )
         } else if let Some(markdown) = self.browser.readme.clone() {
             markdown_view(
                 p,
@@ -945,18 +947,21 @@ impl ExtensionsTab {
                 markdown,
             )
         } else {
-            div()
-                .text_size(px(14.0))
-                .text_color(hsla(p.muted))
-                .child(ghostex_i18n::tr("Extension README could not be loaded."))
-                .into_any_element()
+            markdown_group(
+                p,
+                div()
+                    .text_size(px(14.0))
+                    .text_color(hsla(p.muted))
+                    .child(ghostex_i18n::tr("Extension README could not be loaded."))
+                    .into_any_element(),
+            )
         };
         main.push(
             v_flex()
                 .w_full()
                 .gap(px(10.0))
                 .child(section_label(p, format!("About {}", entry.title())))
-                .child(markdown_group(p, readme))
+                .child(readme)
                 .into_any_element(),
         );
         if let Some(changelog) = self.browser.changelog.clone() {
@@ -965,13 +970,10 @@ impl ExtensionsTab {
                     .w_full()
                     .gap(px(10.0))
                     .child(section_label(p, "Changelog"))
-                    .child(markdown_group(
+                    .child(markdown_view(
                         p,
-                        markdown_view(
-                            p,
-                            SharedString::from(format!("extension-changelog-{name}")),
-                            changelog,
-                        ),
+                        SharedString::from(format!("extension-changelog-{name}")),
+                        changelog,
                     ))
                     .into_any_element(),
             );
@@ -1259,7 +1261,17 @@ impl ExtensionsTab {
     }
 }
 
-/// `ExtensionGroup className='divide-y-0 p-5'` around a Markdown document.
+/// A README or changelog: long ones scroll in their own box, so the page keeps its place.
+fn markdown_view(p: &SettingsPalette, id: SharedString, markdown: String) -> AnyElement {
+    MarkdownBox::new(id, markdown, p)
+        .web_page()
+        .framed()
+        .scrolls_within(480.0)
+        .text_size(14.0)
+        .into_any_element()
+}
+
+/// The box that stands where the README goes while there is none to show.
 fn markdown_group(p: &SettingsPalette, content: AnyElement) -> AnyElement {
     div()
         .w_full()
@@ -1270,82 +1282,4 @@ fn markdown_group(p: &SettingsPalette, content: AnyElement) -> AnyElement {
         .bg(hsla(p.modal.panel))
         .child(content)
         .into_any_element()
-}
-
-/// `SessionChatMarkdown` of a README or changelog, on GPUI-Kit's Markdown `TextView`.
-fn markdown_view(p: &SettingsPalette, id: SharedString, markdown: String) -> AnyElement {
-    TextView::markdown(id, markdown)
-        .on_link_secondary_click(crate::app::link_menu::text_view_link_menu())
-        .w_full()
-        .min_w_0()
-        .selectable(true)
-        .style(markdown_style(p))
-        .text_size(px(14.0))
-        .line_height(px(22.75))
-        .text_color(hsla(p.foreground))
-        .into_any_element()
-}
-
-/// The chat Markdown metrics (`.ghostex-chat-markdown`, shared through
-/// packages/gx-chat-core/visual/markdown-visual.json) at the Settings type weight: headings
-/// 22/19/17px on a 1.3 line with 20px above and 8px below, 10.4px between blocks, the 20px list
-/// gutter with 4px between items, and inline code as a small bordered chip. Strong text is 500, not
-/// bold: `.ghostex-settings-shadcn.ghostex-settings-shadcn :is(b, strong) { font-weight: 500 }` in
-/// packages/core-ui/styles.css (deleted 2026-11-06).
-fn markdown_style(p: &SettingsPalette) -> gpui_component::text::TextViewStyle {
-    use gpui::{StyleRefinement, relative, rems};
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Visual {
-        paragraph_gap: f32,
-        heading_gap_before: f32,
-        heading_line_height: f32,
-        heading_font_sizes: [f32; 6],
-    }
-    static VISUAL: std::sync::LazyLock<Option<Visual>> = std::sync::LazyLock::new(|| {
-        serde_json::from_str(include_str!(
-            "../../../../../../../../packages/gx-chat-core/visual/markdown-visual.json"
-        ))
-        .ok()
-    });
-    let (gap, before, line, sizes) = VISUAL
-        .as_ref()
-        .map(|visual| {
-            (
-                visual.paragraph_gap,
-                visual.heading_gap_before,
-                visual.heading_line_height,
-                visual.heading_font_sizes,
-            )
-        })
-        .unwrap_or((10.4, 20.0, 1.3, [22.0, 19.0, 17.0, 15.5, 14.0, 14.0]));
-    let mut style = gpui_component::text::TextViewStyle::default()
-        .paragraph_gap(rems(gap / 16.0))
-        .heading_font_size(move |level, base| base * sizes[(level.clamp(1, 6) - 1) as usize] / 14.0)
-        .strong_weight(gpui::FontWeight::MEDIUM);
-    style.heading_base_font_size = px(14.0);
-    style.heading = StyleRefinement::default()
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(hsla(p.foreground))
-        .line_height(relative(line))
-        .pt(px((before - gap).max(0.0)))
-        .pb(px(8.0));
-    style.list = StyleRefinement::default().gap(px(4.0));
-    style.list_marker = StyleRefinement::default().min_w(px(20.0));
-    style.inline_code_style = Some(gpui_component::text::InlineCodeStyle {
-        font_family: MODAL_MONO_FONT.into(),
-        font_scale: 0.9,
-        padding_x: px(5.6),
-        padding_y: px(1.6),
-        border_width: px(1.0),
-        radius: px(6.0),
-        background: hsla(gpui::rgb(if p.light { 0xefeff0 } else { 0x272727 })),
-        border_color: hsla(p.foreground_alpha(if p.light { 0.16 } else { 0.18 })),
-        swatches: false,
-        swatch: None,
-        swatch_border_width: px(1.0),
-        swatch_border_color: gpui::transparent_black(),
-        prose: false,
-    });
-    style
 }
