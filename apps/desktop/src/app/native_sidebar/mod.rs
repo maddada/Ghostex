@@ -39,6 +39,7 @@ mod inbox_row;
 pub(crate) mod keyboard;
 pub(crate) mod link_chips;
 pub(crate) mod links_list;
+mod listed;
 mod machine_notice;
 mod machines;
 mod menu_state;

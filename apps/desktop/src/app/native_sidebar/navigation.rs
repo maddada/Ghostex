@@ -423,7 +423,7 @@ impl GhostexGpuiApp {
         // The menu as a press on its button opens it: without Add Project while that button is in
         // the row, and without the panels that are switched off (`native_sidebar_more_menu_now`).
         let more_menu_now = self.native_sidebar_more_menu_now(
-            &snapshot.more_menu,
+            self.native_sidebar.own_more_menu(&snapshot),
             add_project,
             snapshot.commands_shortcut.as_deref(),
             cx,

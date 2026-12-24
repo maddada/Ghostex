@@ -7,18 +7,54 @@ use crate::{
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    AnyElement, AppContext as _, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, div, img, px, rgb,
 };
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use gpui_component::{ElementExt as _, h_flex};
 use serde_json::{Value, json};
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 /// Width of the chevron slot at the header box's left edge: 16px glyph plus 2px, the 18px that used to hang outside the row.
 pub(super) const PROJECT_HEADER_CHEVRON_GUTTER: f32 = 18.0;
 /// How far the header box reaches left of where its parent places a row: the chevron slot minus the old 3px side margin, so the icon and name stay where they were.
 pub(super) const PROJECT_HEADER_CHEVRON_INSET: f32 = PROJECT_HEADER_CHEVRON_GUTTER - 3.0;
+
+/// What the header of a lane of Ghostex Flow has that a project's has not (flow/lane_header.rs).
+pub(super) struct LaneHeader {
+    pub(super) view: Arc<ghostex_gx_core::LaneView>,
+    /// The session the header stands for, a sidebar session id.
+    pub(super) lead: Option<String>,
+    /// In the chevron's place.
+    pub(super) mark: AnyElement,
+    /// Its name is being typed.
+    pub(super) is_naming: bool,
+    /// What it is dragged as; the chats without a lane stay where they are.
+    pub(super) drag: Option<(&'static str, String)>,
+    pub(super) focused: bool,
+    pub(super) highlighted: bool,
+    pub(super) visible: bool,
+    /// Nothing is in it.
+    pub(super) quiet: bool,
+    pub(super) tooltip: Rc<
+        dyn Fn(
+            &gpui::App,
+        ) -> Option<(
+            ghostex_gx_core::ProjectTooltip,
+            Vec<super::project_tooltip::TooltipComputer>,
+        )>,
+    >,
+    /// Its right-click menu, made as it opens.
+    pub(super) menu: LaneMenu,
+    pub(super) open:
+        Rc<dyn Fn(&mut GhostexGpuiApp, &mut gpui::Window, &mut gpui::Context<GhostexGpuiApp>)>,
+}
+
+type LaneMenu =
+    Rc<dyn Fn(&mut GhostexGpuiApp, &mut gpui::Context<GhostexGpuiApp>) -> Option<Value>>;
+
+/// A hidden lane while Show Hidden lists it.
+const HIDDEN_LANE_OPACITY: f32 = 0.55;
 
 impl GhostexGpuiApp {
     /// CDXC:Projects 2026-09-17 DECISION:
@@ -65,9 +101,14 @@ impl GhostexGpuiApp {
             .as_ref()
             .map(|_| super::chief_row_view::HOME_LABEL.to_string());
         let hovered = self.native_sidebar.hovered_group.as_ref() == Some(&id);
+        #[cfg(not(ghostex_web))]
+        let mut lane = self.lane_header(group, hovered, appearance, cx);
+        #[cfg(ghostex_web)]
+        let mut lane: Option<LaneHeader> = None;
         // None at all in a Space whose tile shows its first project's icon, so the names line up
         // at the left, as with Project icons off (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs).
-        let show_icon = hud["settings"]["showProjectIcons"].as_bool() != Some(false)
+        let show_icon = lane.is_none()
+            && hud["settings"]["showProjectIcons"].as_bool() != Some(false)
             && !self
                 .native_sidebar
                 .snapshot
@@ -108,28 +149,43 @@ impl GhostexGpuiApp {
         let folder_icon = group.owner_group_id.is_some();
         // A collapsed project draws as active when the focused session is in it, its session
         // groups included, which fold away with it.
-        let collapsed_active =
-            group.collapsed && (group.is_active || group.holds_active_session_group);
+        // A lane's header is a chat's row too, so it says itself when the user is there.
+        let collapsed_active = lane.is_none()
+            && group.collapsed
+            && (group.is_active || group.holds_active_session_group);
+        let highlighted = lane.as_ref().is_some_and(|lane| lane.highlighted);
+        let shown_beside = lane.as_ref().is_some_and(|lane| lane.visible) && !highlighted;
+        let is_hidden = lane.as_ref().is_some_and(|lane| lane.view.plan.hidden);
+        let is_naming = lane.as_ref().is_some_and(|lane| lane.is_naming);
         // CDXC:Sidebar 2026-11-10 DECISION: Discord request (a user with many experimental projects): Advanced > Dim inactive projects fades the header of a project whose sessions are all asleep or closed, none working or waiting on the user, or that has none. Like a dimmed sleeping session, hovering the header brings it back to full strength so its buttons stay readable. The rule is gx-core `GroupSummary::inactive`; a session group, Main Hub and the project holding the focused session never dim.
         let dim_inactive = !hovered
             && home.is_none()
+            && lane.is_none()
             && !folder_icon
             && !group.is_active
             && !group.holds_active_session_group
             && group.summary["inactive"].as_bool() == Some(true)
             && hud["settings"]["dimInactiveProjects"].as_bool() == Some(true);
+        let (drag_kind, drags_as) = match lane.as_ref().and_then(|lane| lane.drag.clone()) {
+            Some(lane) => lane,
+            None => ("group", id.clone()),
+        };
+        let can_drag = !is_naming && lane.as_ref().is_none_or(|lane| lane.drag.is_some());
         let dragged = SidebarDrag {
-            kind: "group",
+            kind: drag_kind,
             preview: super::drag::SidebarDragPreview::Row(super::row_drag::RowDragPreview {
-                identity: super::row_drag::RowDragIdentity::Project {
-                    image: icon_image.clone(),
-                    show_icon,
+                identity: match &lane {
+                    Some(_) => super::row_drag::RowDragIdentity::Lane,
+                    None => super::row_drag::RowDragIdentity::Project {
+                        image: icon_image.clone(),
+                        show_icon,
+                    },
                 },
                 appearance: appearance.clone(),
                 width: px(0.0),
                 pointer_x: px(0.0),
             }),
-            id: id.clone(),
+            id: drags_as,
             title: group.title.clone(),
             scale,
             refused: Default::default(),
@@ -150,6 +206,11 @@ impl GhostexGpuiApp {
                 hidden: chip.hidden,
             })
             .collect();
+        // The chats without a lane have a name of Ghostex's own.
+        let title_text = match lane.as_ref().is_some_and(|lane| lane.drag.is_none()) {
+            true => ghostex_i18n::tr("Ungrouped").to_string(),
+            false => group.title.clone(),
+        };
         let tooltip = match &group.title_tooltip {
             Some(tooltip) => Some(tooltip.clone()),
             None if !computers.is_empty() => Some(ghostex_gx_core::ProjectTooltip {
@@ -160,7 +221,10 @@ impl GhostexGpuiApp {
         };
         let title = if let Some(editor) =
             self.native_sidebar.name_editor.as_ref().filter(|editor| {
-                home.is_none() && matches!(editor.kind, "group" | "project") && editor.id == id
+                is_naming
+                    || home.is_none()
+                        && matches!(editor.kind, "group" | "project")
+                        && editor.id == id
             }) {
             div()
                 .flex_1()
@@ -191,8 +255,37 @@ impl GhostexGpuiApp {
                         .truncate()
                         // Masked in Broadcast mode like session titles (sessions.rs).
                         .child(crate::app::screenshot_mode::masked_string(
-                            home_title.clone().unwrap_or_else(|| group.title.clone()),
+                            home_title.clone().unwrap_or_else(|| title_text.clone()),
                         )),
+                )
+                .when_some(
+                    lane.as_ref().map(|lane| lane.tooltip.clone()),
+                    |title, says| {
+                        title.when(
+                            self.native_sidebar.pointer_inside
+                                && self.native_sidebar.menu.is_none()
+                                && !cx.has_active_drag(),
+                            |row| {
+                                row.managed_discrete_tooltip_with_placement(
+                                    tooltip_span.placement(),
+                                    appearance.tooltip_delay,
+                                    move |window, cx| match says(cx) {
+                                        Some((tooltip, computers)) => {
+                                            super::project_tooltip::project_tooltip(
+                                                tooltip,
+                                                computers,
+                                                tooltip_span,
+                                                scale,
+                                                window,
+                                                cx,
+                                            )
+                                        }
+                                        None => cx.new(|_| gpui::Empty).into(),
+                                    },
+                                )
+                            },
+                        )
+                    },
                 )
                 // CDXC:RemoteMachines 2026-11-21 DECISION:
                 // User, of Main Hub's header: "why dont i see the machine icons here so i can click to toggle each machine pls". Main Hub's header draws the same per-computer icons as a project's (the homes are one merged entry since Q1993, so gx-core fills its chips and hides a computer's chats there, its Chief of Staff included), with the same rules: shown while another computer is in the list, clickable only when more than one computer has a Main Hub. Main Hub's title keeps no tooltip of its own; its card opens on hover.
@@ -277,6 +370,11 @@ impl GhostexGpuiApp {
             }
             _ => group.header_actions.as_ref(),
         };
+        let mark = lane
+            .as_mut()
+            .map(|lane| std::mem::replace(&mut lane.mark, div().into_any_element()));
+        let lane_menu = lane.as_ref().map(|lane| lane.menu.clone());
+        let open_lane = lane.as_ref().map(|lane| lane.open.clone());
         // Where this header (or its pinned copy) was painted: its menus hang below it (menus.rs).
         let header_bounds = Rc::new(Cell::new(None::<gpui::Bounds<gpui::Pixels>>));
         // CDXC:Projects 2026-09-18 DECISION:
@@ -284,7 +382,25 @@ impl GhostexGpuiApp {
         h_flex()
             .id(format!("native-sidebar-project-{id}"))
             .role(gpui::Role::TreeItem)
-            .aria_label(home_title.clone().unwrap_or_else(|| group.title.clone()))
+            .aria_label(match &lane {
+                Some(lane) if lane.drag.is_some() => match is_hidden {
+                    true => format!("{title_text} lane, hidden"),
+                    false => format!("{title_text} lane"),
+                },
+                _ => home_title.clone().unwrap_or_else(|| title_text.clone()),
+            })
+            .when_some(lane.as_ref(), |row, lane| {
+                let status = &lane.view.status;
+                let says = [
+                    ("waiting for approval", status.approval),
+                    ("needs an answer", status.question),
+                    ("finished", status.attention),
+                    ("working", status.working),
+                ];
+                let says = says.into_iter().find(|(_, is)| *is);
+                row.aria_selected(lane.focused)
+                    .when_some(says, |row, (says, _)| row.aria_description(says))
+            })
             .aria_expanded(!group.collapsed)
             .relative()
             .h(px(30.0 * scale))
@@ -296,7 +412,42 @@ impl GhostexGpuiApp {
             .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
             .cursor_default()
             .when(group.is_stale, |row| row.opacity(0.55))
-            .hover(|row| row.bg(appearance.session_hover))
+            .when(is_hidden && !hovered, |row| {
+                row.opacity(HIDDEN_LANE_OPACITY)
+            })
+            .when(lane.is_some(), |row| {
+                row.text_color(chrome_color(0xd8d8d8, 0x292929))
+            })
+            .when(lane.as_ref().is_some_and(|lane| lane.quiet), |row| {
+                row.text_color(chrome_color(0xd8d8d8, 0x292929).opacity(0.34))
+            })
+            .when(!highlighted, |row| {
+                row.hover(|row| row.bg(appearance.session_hover))
+            })
+            .when(shown_beside, |row| row.bg(appearance.visible))
+            .when(highlighted, |row| {
+                row.bg(appearance.session_selected)
+                    .child(super::decorations::session_outline(appearance))
+            })
+            .when_some(
+                self.native_sidebar
+                    .reveal_flash
+                    .as_ref()
+                    .filter(|(revealed, _)| {
+                        let lead = lane.as_ref().and_then(|lane| lane.lead.as_ref());
+                        lead == Some(revealed)
+                    })
+                    .map(|(_, start)| *start),
+                |row, start| row.child(super::scroll::reveal_flash(start, scale)),
+            )
+            .when(lane.is_some() && !pinned, |row| {
+                row.on_prepaint(self.lane_header_probe(
+                    &id,
+                    lane.as_ref().and_then(|lane| lane.lead.clone()),
+                    scale,
+                    cx,
+                ))
+            })
             .on_prepaint({
                 let header_bounds = header_bounds.clone();
                 move |bounds, _, _| header_bounds.set(Some(bounds))
@@ -329,17 +480,26 @@ impl GhostexGpuiApp {
             )
             // CDXC:Projects 2026-10-06 DECISION:
             // User: "Make the chevron to the left of the project part of the button, not outside it". The chevron sits inside the header's hover/selected box at its left edge and is not a hit area of its own: a click on it is the row's click, which expands/collapses the project, and a drag from it moves the project. This supersedes the 2026-09-19 separate chevron button hanging outside the row.
-            .child(
-                div().absolute().left_0().top(px(7.0 * scale)).child(
-                    gpui::svg()
-                        .path(COMMAND_ICON_CHEVRON_RIGHT)
-                        .size(px(16.0 * scale))
-                        .text_color(appearance.muted)
-                        .with_transformation(gpui::Transformation::rotate(gpui::percentage(
-                            if group.collapsed { 0.0 } else { 0.25 },
-                        ))),
-                ),
-            )
+            .child(match mark {
+                Some(mark) => mark,
+                None => div()
+                    .absolute()
+                    .left_0()
+                    .top(px(7.0 * scale))
+                    .child(
+                        gpui::svg()
+                            .path(COMMAND_ICON_CHEVRON_RIGHT)
+                            .size(px(16.0 * scale))
+                            .text_color(appearance.muted)
+                            .with_transformation(gpui::Transformation::rotate(gpui::percentage(
+                                if group.collapsed { 0.0 } else { 0.25 },
+                            ))),
+                    )
+                    .into_any_element(),
+            })
+            .when(lane.as_ref().is_some_and(|lane| lane.view.draft), |row| {
+                row.child(super::decorations::composer_draft_dot(scale))
+            })
             .when(show_icon, |row| {
                 row.child(match icon_image {
                     _ if home.is_some() => gpui::svg()
@@ -410,11 +570,33 @@ impl GhostexGpuiApp {
                 } else {
                     base
                 };
-                row.children(super::project_status::project_status(
-                    group, hud, appearance, ring,
-                ))
+                match &lane {
+                    Some(lane) => {
+                        let status = &lane.view.status;
+                        row.when(status.any() && !is_naming, |row| {
+                            row.child(super::status::folded_status_indicator(
+                                status.working,
+                                status.attention,
+                                status.background_work,
+                                status.question,
+                                status.approval,
+                                scale,
+                                super::status::session_row_ring(
+                                    appearance,
+                                    highlighted,
+                                    lane.visible,
+                                    None,
+                                    false,
+                                ),
+                            ))
+                        })
+                    }
+                    None => row.children(super::project_status::project_status(
+                        group, hud, appearance, ring,
+                    )),
+                }
             })
-            .when(hovered || always_new, |row| {
+            .when((hovered || always_new) && !is_naming, |row| {
                 row.child(
                     h_flex()
                         .id(format!("native-project-actions-{id}"))
@@ -438,6 +620,10 @@ impl GhostexGpuiApp {
                                     let label = item["label"].as_str().unwrap_or("").to_owned();
                                     let command = item.get("command").cloned();
                                     let children = item.get("children").cloned();
+                                    let lane_menu = lane
+                                        .as_ref()
+                                        .filter(|_| item["opensLaneMenu"] == true)
+                                        .map(|lane| lane.menu.clone());
                                     let header_bounds = header_bounds.clone();
                                     let button_owner = super::menus::MenuOwner::default();
                                     let trigger_id = format!("project:{id}:{label}");
@@ -516,6 +702,10 @@ impl GhostexGpuiApp {
                                 .on_click(cx.listener(
                                     move |app, event: &gpui::ClickEvent, window, cx| {
                                         cx.stop_propagation();
+                                        let children = match &lane_menu {
+                                            Some(menu) => menu(app, cx),
+                                            None => children.clone(),
+                                        };
                                         if let Some(children) = &children {
                                             Self::show_native_sidebar_menu_hung(
                                                 children,
@@ -531,7 +721,18 @@ impl GhostexGpuiApp {
                                                 cx,
                                             );
                                         } else if let Some(command) = &command {
-                                            app.dispatch_native_sidebar_ui(command.clone(), cx);
+                                            let command = command.clone();
+                                            if command["type"] == "flowMenu" {
+                                                app.handle_native_sidebar_action(
+                                                    &super::actions::NativeSidebarAction {
+                                                        command,
+                                                    },
+                                                    window,
+                                                    cx,
+                                                );
+                                            } else {
+                                                app.dispatch_native_sidebar_ui(command, cx);
+                                            }
                                         }
                                     },
                                 ))
@@ -539,23 +740,44 @@ impl GhostexGpuiApp {
                         ),
                 )
             })
-            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                cx.stop_propagation();
-                Self::show_native_sidebar_context_menu(
-                    &menu,
-                    header_bounds.get(),
-                    event.position,
-                    scale,
-                    window,
-                    cx,
-                );
-            })
-            .sidebar_drag_source(dragged, cx)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let of_lane = match &lane_menu {
+                        Some(menu) => match menu(app, cx) {
+                            Some(menu) => Some(menu),
+                            None => return,
+                        },
+                        None => None,
+                    };
+                    Self::show_native_sidebar_context_menu(
+                        of_lane.as_ref().unwrap_or(&menu),
+                        header_bounds.get(),
+                        event.position,
+                        scale,
+                        window,
+                        cx,
+                    );
+                }),
+            )
+            .when(can_drag, |row| row.sidebar_drag_source(dragged, cx))
             .sidebar_drop_target("group", drag_id, None, cx)
-            .on_click(cx.listener(move |app, _, _, cx| {
-                cx.stop_propagation();
-                app.dispatch_native_sidebar_ui(json!({"type": "toggleGroup", "groupId": id}), cx);
-            }))
+            .on_click(
+                cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    let Some(open) = &open_lane else {
+                        let toggle = json!({"type": "toggleGroup", "groupId": id});
+                        app.dispatch_native_sidebar_ui(toggle, cx);
+                        return;
+                    };
+                    // Selecting is for the chats under it.
+                    let modifiers = event.modifiers();
+                    if !(modifiers.shift || modifiers.platform || modifiers.control) {
+                        open(app, window, cx);
+                    }
+                }),
+            )
             // The header in the list is the stop; its pinned copy only mirrors it (sticky.rs).
             .when(!pinned, |row| {
                 self.sidebar_focus_stop(
@@ -567,6 +789,32 @@ impl GhostexGpuiApp {
                 )
             })
             .into_any_element()
+    }
+}
+
+impl GhostexGpuiApp {
+    /// A lane's header is the row of its `lead`: a notice about that session sits beside it, and
+    /// bringing the session on screen brings the header there.
+    fn lane_header_probe(
+        &self,
+        group_id: &str,
+        lead: Option<String>,
+        scale: f32,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl Fn(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static {
+        let (view, group_id) = (cx.weak_entity(), group_id.to_string());
+        move |bounds, window, cx| {
+            crate::app::window::toast::note_sidebar_row(window, &group_id, bounds);
+            let Some(lead) = &lead else {
+                return;
+            };
+            crate::app::window::toast::note_sidebar_row(window, lead, bounds);
+            let _ = view.update(cx, |app, cx| {
+                let known = &mut app.native_sidebar.session_card_bounds;
+                known.insert(lead.clone(), bounds);
+                app.reveal_native_session_bounds(lead, bounds, scale, window, cx);
+            });
+        }
     }
 }
 

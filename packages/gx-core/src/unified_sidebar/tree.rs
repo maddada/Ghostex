@@ -447,7 +447,7 @@ fn lay_out(
 /// red dot while a worker under it waits on the user alone; never a worker's own dot
 /// (CDXC:Coordinators 2026-12-07 in sidebar_view/view.rs `SessionRow::is_worker`), and the yellow
 /// dot while a worker under it works (`SessionRow::crew_working_dot`).
-pub(crate) fn crew_team_status<'a>(
+fn crew_team_status<'a>(
     row: &SessionRow,
     below: impl Iterator<Item = &'a SessionRow>,
     crew_is_red: bool,

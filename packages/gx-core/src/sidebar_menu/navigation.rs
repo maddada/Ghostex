@@ -89,6 +89,9 @@ pub struct MoreMenuInput<'a> {
     pub drawn_project_group_ids: &'a [String],
     /// The list draws a Cloud Box session, so the Cloud Box filter is offered.
     pub cloud_box_rows: bool,
+    /// The list holds Ghostex Flow's lanes: they have one view, no computer's tab and no empty
+    /// projects, and the host adds what folds them.
+    pub lanes: bool,
 }
 
 /// `createNativeNavigation(...).moreMenu`.
@@ -99,7 +102,8 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         MenuItem::row(label, icon, MenuCommand::sidebar_action(action))
     };
 
-    let unified = input.settings.unified_sidebar;
+    let lanes = input.lanes;
+    let unified = input.settings.unified_sidebar && !lanes;
     let mut sort: Vec<MenuItem> = Vec::new();
     /*
     CDXC:Sidebar 2026-10-31 DECISION:
@@ -109,17 +113,19 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     CDXC:Sidebar 2026-10-31 DECISION:
     User: "let's please add an item under sort and filter to switch between unified and project views". The row opens the page in both views and says where it goes, writing `sidebarView`, the setting Settings > Sidebar picks. The whole sidebar changes under it, so unlike the page's other rows it closes the menu.
     */
-    sort.push(intent(
-        if unified {
-            "Switch to Project View"
-        } else {
-            "Switch to Unified View"
-        },
-        "switch-horizontal",
-        SWITCH_SIDEBAR_VIEW_ACTION,
-    ));
-    sort.push(MenuItem::separator());
-    if is_local || unified {
+    if !lanes {
+        sort.push(intent(
+            if unified {
+                "Switch to Project View"
+            } else {
+                "Switch to Unified View"
+            },
+            "switch-horizontal",
+            SWITCH_SIDEBAR_VIEW_ACTION,
+        ));
+        sort.push(MenuItem::separator());
+    }
+    if is_local || unified || lanes {
         sort.push(intent("Show Hidden", "eye", "showHidden").with_checked(ui.show_hidden));
     }
     // CDXC:Sidebar 2026-12-13 DECISION: Show the current orders in Sort & Filter and
@@ -182,14 +188,16 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             )
             .with_checked(input.settings.group_working_sessions),
         );
-        sort.push(
-            intent(
-                "Hide empty projects",
-                "folder",
-                HIDE_PROJECTS_WITHOUT_SESSIONS_ACTION,
-            )
-            .with_checked(input.settings.hide_projects_without_sessions),
-        );
+        if !lanes {
+            sort.push(
+                intent(
+                    "Hide empty projects",
+                    "folder",
+                    HIDE_PROJECTS_WITHOUT_SESSIONS_ACTION,
+                )
+                .with_checked(input.settings.hide_projects_without_sessions),
+            );
+        }
         // The Project sidebar's Session order, ticked choices like the Unified one above
         // (CDXC:Sidebar 2026-12-05 in sidebar_view/ordering.rs). Manual, the default since
         // 2026-12-22 (sidebar_view/inputs.rs), comes first.
@@ -243,7 +251,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             .selected_tag_filters
             .iter()
             .any(|tag| tag == crate::cloud_boxes::CLOUD_BOX_FILTER);
-        if is_local && (input.cloud_box_rows || cloud_ticked) {
+        if (is_local || lanes) && (input.cloud_box_rows || cloud_ticked) {
             sort.push(
                 MenuItem::row(
                     "Cloud Box Sessions",
@@ -346,7 +354,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
                     .enumerate()
                     .map(|(index, item)| {
                         // The first row is the view switch, which closes the menu.
-                        let stays_open = index > 0 && item.command.is_some();
+                        let stays_open = (lanes || index > 0) && item.command.is_some();
                         MenuItem {
                             keep_open: stays_open,
                             ..item
@@ -368,7 +376,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
                 UNIFIED_TOGGLE_GROUPS_ACTION,
             ));
         }
-    } else if !input.drawn_project_group_ids.is_empty() {
+    } else if !lanes && !input.drawn_project_group_ids.is_empty() {
         let any_expanded = input
             .drawn_project_group_ids
             .iter()
@@ -380,7 +388,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         };
         more.push(intent(label, icon, "toggleProjects"));
     }
-    if !is_local {
+    if !is_local && !lanes {
         more.push(intent("Edit Machine", "pencil", "editMachine"));
     }
     if !more.is_empty() {
@@ -571,6 +579,7 @@ mod tests {
             host,
             drawn_project_group_ids: &drawn,
             cloud_box_rows: false,
+            lanes: false,
         });
         let top = more.iter().filter_map(|item| item.label.clone()).collect();
         let sort = more
@@ -661,6 +670,7 @@ mod tests {
             host: &MenuHost::default(),
             drawn_project_group_ids: &[],
             cloud_box_rows: false,
+            lanes: false,
         });
         let rows = more
             .iter()

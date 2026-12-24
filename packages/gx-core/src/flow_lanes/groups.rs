@@ -1,7 +1,11 @@
 //! The lanes the sidebar lists as groups of the one sidebar list (`sidebar_view/lanes.rs`), which
 //! orders, folds and draws their chats as it does a project's sessions.
 
-use crate::sidebar_view::{LaneGroup, LaneGroups, LanePage, LanePlan};
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use crate::sidebar_view::LOCAL_MACHINE_ID;
+use crate::sidebar_view::{LaneGroup, LaneGroups, LanePage, LanePlan, SessionRow};
 
 use super::list::{FlowChat, FlowLane, FlowList};
 use super::sidebar::{FlowMark, FlowScope};
@@ -23,12 +27,15 @@ pub fn flow_lane_of_group(group_id: &str) -> Option<&str> {
 }
 
 /// The lanes of the picked Space that show, then the chats without a lane, and `pages` with them.
+/// `computers` are the ones there are: a picked one that is gone narrows nothing.
+#[allow(clippy::too_many_arguments)]
 pub fn flow_groups(
     list: &FlowList,
     pages: Vec<LanePage>,
     mark: Option<&FlowMark>,
     scope: &FlowScope,
     state: &FlowSidebarState,
+    computers: &[String],
     now_ms: u64,
 ) -> LaneGroups {
     let mut groups: Vec<LaneGroup> = scope
@@ -50,6 +57,12 @@ pub fn flow_groups(
             },
             open: state.is_open(&FlowFold::Ungrouped),
         });
+    }
+    if computers.iter().any(|id| state.computers.contains(id)) {
+        for group in &mut groups {
+            only_computers(group, &state.computers);
+        }
+        groups.retain(|group| !group.rows.is_empty() || group.plan.recent.is_some());
     }
     let of_row = |id: &str| {
         let mut groups = groups.iter();
@@ -79,6 +92,25 @@ pub fn flow_groups(
     }
 }
 
+/// Leaves out the chats of other computers. A lane with some left keeps its coordinator, which is
+/// its header.
+fn only_computers(group: &mut LaneGroup, computers: &BTreeSet<String>) {
+    let on_one = |row: &SessionRow| {
+        let machine = row.key.as_ref().map(|key| &key.machine);
+        machine.is_some_and(|machine| {
+            computers.contains(machine.remote_id().unwrap_or(LOCAL_MACHINE_ID))
+        })
+    };
+    if !group.rows.iter().any(|row| on_one(row)) {
+        group.rows.clear();
+        return;
+    }
+    let lead = group.plan.lead.as_deref();
+    group
+        .rows
+        .retain(|row| on_one(row) || lead == Some(&row.sidebar_session_id));
+}
+
 fn lane_group(lane: &FlowLane, state: &FlowSidebarState) -> LaneGroup {
     LaneGroup {
         group_id: flow_lane_group_id(&lane.id),
@@ -98,9 +130,7 @@ fn row_id(chat: &FlowChat) -> Option<String> {
 }
 
 /// The rows of `chats` and their threads, in the order Ghostex Classic lists them.
-fn rows<'a>(
-    chats: impl Iterator<Item = &'a FlowChat>,
-) -> Vec<std::sync::Arc<crate::sidebar_view::SessionRow>> {
+fn rows<'a>(chats: impl Iterator<Item = &'a FlowChat>) -> Vec<Arc<SessionRow>> {
     fn add<'a>(chat: &'a FlowChat, out: &mut Vec<&'a FlowChat>) {
         out.push(chat);
         for thread in &chat.threads {

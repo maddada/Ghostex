@@ -95,6 +95,8 @@ mod host;
 mod hud;
 mod inbox;
 mod indicators;
+#[cfg(not(ghostex_web))]
+mod lane_list;
 /// The current Language's file and its download (CDXC:Languages 2026-12-03).
 pub(crate) mod language_files;
 mod layout_persist;

@@ -699,6 +699,15 @@ impl<'a> SidebarMenus<'a> {
 
     /// The sidebar's own "more" menu.
     pub fn more_menu(&self) -> Vec<MenuItem> {
+        self.more_menu_over(false)
+    }
+
+    /// That menu while the sidebar lists Ghostex Flow's lanes.
+    pub fn lanes_more_menu(&self) -> Vec<MenuItem> {
+        self.more_menu_over(true)
+    }
+
+    fn more_menu_over(&self, lanes: bool) -> Vec<MenuItem> {
         let drawn = crate::sidebar_view::toggle_all_project_ids(
             self.view.groups.iter().map(|group| &group.core.group_id),
         );
@@ -711,6 +720,7 @@ impl<'a> SidebarMenus<'a> {
             drawn_project_group_ids: &drawn,
             // Asked of the registry, not the drawn rows: another ticked filter may be hiding them.
             cloud_box_rows: self.has_cloud_boxes,
+            lanes,
         })
     }
 
@@ -862,6 +872,13 @@ impl<'a> SidebarMenus<'a> {
                 .find(|session| session.row.sidebar_session_id == sidebar_session_id)
                 .map(|session| (group, session))
         })
+    }
+
+    /// [`Self::rows_below`] for a menu that another list builds (`with_rows_below`).
+    pub fn rows_drawn_below(&self, sidebar_session_id: &str) -> Option<Vec<Arc<SessionRow>>> {
+        let (group, session) = self.find_row(sidebar_session_id)?;
+        let below = self.rows_below(group, &session.row).into_iter();
+        Some(below.map(|session| session.row.clone()).collect())
     }
 
     /// The rows drawn under this one in its group, which is what Sleep Below and Close Below

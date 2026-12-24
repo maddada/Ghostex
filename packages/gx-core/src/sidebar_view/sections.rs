@@ -36,18 +36,21 @@ impl SectionLayout {
 }
 
 /// Builds the headings of one group from its rows in display order and the section each row sits
-/// in (`section_of`, except that a coordinator's threads sit in its section).
+/// in (`section_of`, except that a coordinator's threads sit in its section). `threads` lists the
+/// threads' heading without a row under it too: older ones wait behind a row of their own.
 pub(crate) fn project_session_sections(
     sessions: &[SessionView],
     section_by_session: &[SectionId],
     is_active_group: bool,
     collapse: SectionCollapse,
+    threads: bool,
 ) -> SectionLayout {
     // A group whose only section is Sessions draws no heading for it, so nothing could expand it
     // again: its stored collapse is ignored until another section shows up. Neither does a lane
     // with nothing but its coordinator's threads: the lane's own fold is theirs then.
     let lone_sessions = [SectionId::Sessions, SectionId::Threads]
         .iter()
+        .filter(|lone| !threads || **lone == SectionId::Threads)
         .any(|lone| section_by_session.iter().all(|section| section == lone));
     // A thread under a folded coordinator is hidden like a row under a closed heading.
     let is_collapsed = |index: usize| {
@@ -64,7 +67,7 @@ pub(crate) fn project_session_sections(
             let members: Vec<usize> = (0..sessions.len())
                 .filter(|index| section_by_session[*index] == id)
                 .collect();
-            if members.is_empty() {
+            if members.is_empty() && !(threads && id == SectionId::Threads) {
                 return None;
             }
             let row = |index: &usize| -> &Arc<SessionRow> { &sessions[*index].row };

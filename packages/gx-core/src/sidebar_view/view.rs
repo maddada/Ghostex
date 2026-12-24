@@ -690,6 +690,18 @@ pub struct RowNesting {
 }
 
 impl RowNesting {
+    /// Drops what a coordinator's row says about its threads' branches.
+    ///
+    /// CDXC:Islands 2026-12-23 DECISION: User (Q19), of folders and worktrees in Ghostex Flow: "i don't want anything in ghostex flow about this. let the agent handle it." So no thread in a lane offers to clean up its branch, and no coordinator tells what was cleaned up.
+    pub(super) fn leave_folders_to_the_agent(&mut self) {
+        self.cleanup_offers = 0;
+        self.auto_cleaned = 0;
+        self.auto_cleaned_undo = 0;
+        self.auto_kept = 0;
+        self.auto_kept_reasons = 0;
+        self.cleanup_in_banner = true;
+    }
+
     /// Draws the row `levels` higher: the rows above it that made those levels are gone.
     pub(super) fn lift(&mut self, levels: u8) {
         if levels == 0 {

@@ -130,30 +130,7 @@ pub struct FlowLane {
     pub hidden: bool,
 }
 
-/// What an open lane lists beside its coordinator, each part under a heading of its own.
-pub(super) struct FlowLaneParts<'a> {
-    /// The coordinator's own threads.
-    pub(super) threads: Vec<&'a FlowChat>,
-    /// The pinned chats, a pinned thread of the coordinator among them.
-    pub(super) pinned: Vec<&'a FlowChat>,
-    pub(super) chats: Vec<&'a FlowChat>,
-}
-
 impl FlowLane {
-    pub(super) fn parts(&self) -> FlowLaneParts<'_> {
-        let own = self.coordinator.iter().flat_map(|chat| &chat.threads);
-        let (mut pinned, threads): (Vec<_>, Vec<_>) = own.partition(|chat| chat.is_pinned());
-        let (others, chats): (Vec<_>, Vec<_>) =
-            self.chats.iter().partition(|chat| chat.is_pinned());
-        pinned.extend(others);
-        pinned.sort_by_key(|chat| chat.order());
-        FlowLaneParts {
-            threads,
-            pinned,
-            chats,
-        }
-    }
-
     /// How many chats it holds. The threads of a coordinator go with it, as in its row's fold.
     pub(super) fn chat_count(&self) -> usize {
         self.coordinator.iter().len() + self.chats.len()
@@ -241,13 +218,6 @@ impl FlowChat {
     /// Pinned, and not put away.
     pub(super) fn is_pinned(&self) -> bool {
         !self.resting && self.row.as_deref().is_some_and(|row| row.is_pinned)
-    }
-
-    /// Something is typed in it that was not sent.
-    pub(super) fn has_draft(&self) -> bool {
-        let row = self.row.as_deref().filter(|_| !self.resting);
-        row.is_some_and(|row| row.has_composer_draft)
-            || self.threads.iter().any(|thread| thread.has_draft())
     }
 
     /// The order of chats beside each other: pinned ones as Classic has them, then the last one

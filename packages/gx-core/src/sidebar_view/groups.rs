@@ -268,6 +268,9 @@ pub(crate) fn build_group(
             session.nesting.threads = *tally;
         }
         session.thread_of = thread_drawn_apart(&session.row, &session.nesting, coordinator_titles);
+        if lane.is_some() {
+            session.nesting.leave_folders_to_the_agent();
+        }
     }
     let summary = group_summary(&sessions);
     let collapsed = match &plan.lane {
@@ -290,13 +293,10 @@ pub(crate) fn build_group(
         project_context: plan.project.as_deref().map(project_context_view),
         summary,
         collapsed,
-        lane: plan.lane.as_ref().map(|(lane, open)| {
-            let folded = lane
-                .lead
-                .as_ref()
-                .is_some_and(|id| !ui.collapse.expanded_coordinators.contains(id));
-            lane.view(lead, folded, *open, &store_rows, is_active && !open, now_ms)
-        }),
+        lane: plan
+            .lane
+            .as_ref()
+            .map(|(lane, open)| lane.view(lead, *open, &store_rows, is_active, now_ms)),
         hover_actions_expanded: ui
             .collapse
             .expanded_hover_actions
@@ -465,10 +465,26 @@ pub(crate) fn lay_out_group_rows(
     }
     let lead = lane.and_then(|lane| lane.place_rows(&mut sessions, &mut section_by_session));
     if let Some(lead) = lane_lead {
-        section_collapse.threads = !ui.collapse.expanded_coordinators.contains(lead);
+        // Alone in the lane they have no heading, and the lane's own fold is their coordinator's.
+        let alone = section_by_session
+            .iter()
+            .all(|section| *section == SectionId::Threads);
+        section_collapse.threads = !alone && !ui.collapse.expanded_coordinators.contains(lead);
     }
-    let mut layout =
-        project_session_sections(&sessions, &section_by_session, is_active, section_collapse);
+    let lead = lead.map(|mut lead| {
+        lead.nesting.collapsed = section_collapse.threads;
+        lead
+    });
+    let older_threads = lead
+        .as_ref()
+        .is_some_and(|lead| lead.nesting.older_threads > 0);
+    let mut layout = project_session_sections(
+        &sessions,
+        &section_by_session,
+        is_active,
+        section_collapse,
+        older_threads,
+    );
     if let Some(pages) = lane
         .map(|lane| &lane.pages)
         .filter(|pages| !pages.is_empty())

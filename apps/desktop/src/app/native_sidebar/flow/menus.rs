@@ -1,15 +1,13 @@
 //! The right-click menus of the list: a lane's own, and what a chat's gains in Ghostex Flow. The
 //! sidebar's menu builder draws them (menus.rs).
 
-use std::sync::Arc;
-
-use ghostex_gx_core::flow_lanes::{FlowEdit, FlowRow, made_lane_id};
-use ghostex_gx_core::{OTHER_SPACE_ID, SessionKey, SessionRow};
+use ghostex_gx_core::flow_lanes::{FlowEdit, flow_lane_of_group, made_lane_id};
+use ghostex_gx_core::{BulkAction, OTHER_SPACE_ID, SessionKey, inactive_sessions_message};
 use gpui::Window;
 use serde_json::{Value, json};
 
 use super::agent_row::{NEW_CHAT, OPEN_CHAT};
-use super::lane_row::LANE_NAME;
+use super::lane_header::LANE_NAME;
 use super::state::{lane_row_id, ungrouped_row_id};
 use crate::GhostexGpuiApp;
 
@@ -59,7 +57,21 @@ impl GhostexGpuiApp {
         if let Some(rows) = coordinator {
             items.extend([line(), page("Coordinator", "coordinator-crown", rows)]);
         }
-        items.push(line());
+        // A project's own two rows, for the chats of the lane instead of the project's.
+        let inactive = |label: &str, icon: &str, does: &str, action: BulkAction| {
+            let mut row = own(label, icon, does);
+            row["disabled"] = json!(self.flow_lane_inactive(lane_id, action).is_none());
+            row
+        };
+        let mut close = inactive("Close Inactive", "x", "closeInactive", BulkAction::Close);
+        close["danger"] = json!(true);
+        close["confirm"] = json!(true);
+        items.extend([
+            line(),
+            inactive("Sleep Inactive", "moon", "sleepInactive", BulkAction::Sleep),
+            close,
+            line(),
+        ]);
         if lane.hidden {
             items.push(own("Unhide", "eye", "unhide"));
         } else if self.gx_store_flow_lane_hidden_in_classic(lane) {
@@ -75,6 +87,15 @@ impl GhostexGpuiApp {
             items.push(delete);
         }
         Some(json!(items))
+    }
+
+    /// What puts the lane's chats that nobody is waiting on to sleep, or closes them.
+    fn flow_lane_inactive(&self, lane: &str, action: BulkAction) -> Option<Value> {
+        let list = self.gx_store_flow_list()?;
+        let lane = list.lane(lane)?;
+        let chats = lane.coordinator.iter().chain(&lane.chats);
+        let keys = chats.filter_map(|chat| chat.row.as_ref()?.key.clone());
+        inactive_sessions_message(&self.gx_store.core, keys, action)
     }
 
     fn flow_space_page(&self, lane: &str) -> Option<Value> {
@@ -102,22 +123,6 @@ impl GhostexGpuiApp {
         rows.push(line());
         rows.push(to("Other", "inbox", OTHER_SPACE_ID, now.id.is_empty()));
         Some(page("Move to Space", "stack", rows))
-    }
-
-    /// The rows under a chat in this list, for Sleep Below and Close Below: the rest of its lane, or
-    /// of the heading it is under. `None` while the sidebar lists something else.
-    pub(crate) fn flow_rows_below(&self, sidebar_session_id: &str) -> Option<Vec<Arc<SessionRow>>> {
-        let view = self.native_sidebar.flow.view.as_ref();
-        let view = view.filter(|_| self.flow_lanes_listed())?;
-        let mut rows = view.rows.iter();
-        let is_it = |row: &FlowRow| matches!(row, FlowRow::Chat(chat) if chat.chat.row.sidebar_session_id == sidebar_session_id);
-        let _ = rows.find(|row| is_it(row));
-        let below = rows.map_while(|row| match row {
-            FlowRow::Chat(chat) => Some(Some(chat.chat.row.clone())),
-            FlowRow::Older(_) => Some(None),
-            _ => None,
-        });
-        Some(below.flatten().collect())
     }
 
     /// A chat's own menu with Move to lane in it, in Ghostex Flow.
@@ -200,40 +205,67 @@ impl GhostexGpuiApp {
         ])
     }
 
-    /// The sidebar's menu over the lanes. What Sort & Filter does is for Classic's list, except Show
-    /// Hidden, and there are no computers to pick here, so the rows left all change what is shown.
+    /// Adds to the sidebar's menu what only the app knows of the lanes: the computers to pick from,
+    /// which Classic has tabs for, and whether they are folded.
     pub(crate) fn flow_more_menu(&self, rows: &mut Vec<Value>) {
-        let does = |row: &Value, action: &str| row["command"]["action"] == action;
-        let is_classics = |row: &Value| {
-            let sort = row["children"].as_array().into_iter().flatten();
-            let mut sort = sort.map(|row| &row["command"]["action"]);
-            sort.any(|action| action == ghostex_gx_core::SWITCH_SIDEBAR_VIEW_ACTION)
-                || does(row, ghostex_gx_core::UNIFIED_TOGGLE_GROUPS_ACTION)
-                || does(row, "toggleProjects")
-                || does(row, "editMachine")
+        let is_sort = |row: &Value| row["label"] == "Sort & Filter";
+        let Some(at) = rows.iter().position(is_sort) else {
+            return;
         };
-        let at = rows.iter().position(is_classics).unwrap_or(0);
-        rows.retain(|row| !is_classics(row));
-        let mut hidden = row(
-            "Show Hidden",
-            "eye",
-            json!({ "type": "sidebarAction", "action": "showHidden" }),
-        );
-        hidden["checked"] = json!(self.gx_store.sidebar_list.last_inputs.ui.show_hidden);
-        let mut own = vec![hidden];
+        let computers = self.gx_store_flow_computers();
+        if let Some(sort) = rows[at]["children"].as_array_mut()
+            && !computers.is_empty()
+        {
+            let picks = computers.iter().any(|(.., picked)| *picked);
+            let of_computer = computers.into_iter().map(|(id, name, picked)| {
+                let command = json!({ "type": TYPE, "do": "computer", "computer": id });
+                let mut row = row(&name, "device-desktop", command);
+                row["checked"] = json!(picked);
+                row["keepOpen"] = json!(true);
+                row
+            });
+            sort.push(json!({
+                "label": "Show only computers",
+                "icon": "device-desktop",
+                "presentation": "beside",
+                "checked": picks,
+                "children": of_computer.collect::<Vec<_>>(),
+            }));
+        }
         let (lanes, open) = self.gx_store_flow_fold_all();
         if !lanes.is_empty() && self.flow_lanes_listed() {
             let (label, icon) = match open {
                 true => ("Expand Previous", ghostex_gx_core::EXPAND_ALL_ICON),
                 false => ("Collapse All", ghostex_gx_core::COLLAPSE_ALL_ICON),
             };
-            own.push(row(label, icon, json!({ "type": TYPE, "do": "foldAll" })));
+            let fold = row(label, icon, json!({ "type": TYPE, "do": "foldAll" }));
+            rows.insert(at + 1, fold);
         }
-        let at = at.min(rows.len());
-        if rows.get(at).is_some_and(|row| row["separator"] != true) {
-            own.push(line());
+    }
+
+    /// `command` was picked in the + menu of a lane's header, which is the one of its main project
+    /// (lane_header.rs): what it starts goes in that lane, also when the project is in another.
+    pub(in crate::app::native_sidebar) fn note_flow_start(&mut self, command: &Value) {
+        let menu = self.native_sidebar.menu.as_ref();
+        let trigger = menu.and_then(|menu| menu.trigger.as_deref());
+        let of_header = trigger.and_then(|trigger| trigger.strip_prefix("project:"));
+        let lane = of_header
+            .and_then(flow_lane_of_group)
+            .and_then(|lane| lane.rsplit_once(':'))
+            .map(|(lane, _)| lane.to_string());
+        let starts = match command["type"].as_str() {
+            Some("projectAction") => ["agent", "coordinator"]
+                .iter()
+                .any(|action| command["action"] == *action),
+            Some("agentAccounts") => command["action"] == "launch",
+            Some("command") => command["message"]["type"] == "createProjectTerminal",
+            _ => false,
+        };
+        let group = command["groupId"].as_str();
+        let group = group.or_else(|| command["message"]["groupId"].as_str());
+        if let Some((lane, group)) = lane.zip(group).filter(|_| starts) {
+            self.gx_store_flow_starts_in(group, lane);
         }
-        rows.splice(at..at, own);
     }
 
     /// A row of one of these menus was picked.
@@ -245,6 +277,11 @@ impl GhostexGpuiApp {
     ) {
         match command["do"].as_str() {
             Some("foldAll") => return self.gx_store_fold_all_flow_lanes(cx),
+            Some("computer") => {
+                let computer = command["computer"].as_str().unwrap_or_default();
+                return self.gx_store_toggle_flow_computer(computer, cx);
+            }
+            Some("newLooseChat") => return self.gx_store_start_loose_flow_chat(cx),
             Some(NEW_CHAT) => return self.gx_store_open_flow_agent_chat(true, cx),
             Some(OPEN_CHAT) => {
                 let session = command["session"].as_str().unwrap_or_default();
@@ -278,6 +315,18 @@ impl GhostexGpuiApp {
         };
         let edit = match command["do"].as_str() {
             Some("newChat") => return self.new_flow_chat(lane, cx),
+            Some(does @ ("sleepInactive" | "closeInactive")) => {
+                let action = match does {
+                    "sleepInactive" => BulkAction::Sleep,
+                    _ => BulkAction::Close,
+                };
+                // Asked again, since one may have started to work while the menu was open.
+                if let Some(message) = self.flow_lane_inactive(lane, action) {
+                    let command = json!({ "type": "command", "message": message });
+                    self.dispatch_native_sidebar_ui(command, cx);
+                }
+                return;
+            }
             Some("rename") => {
                 return self.begin_native_sidebar_rename(LANE_NAME, lane, window, cx);
             }

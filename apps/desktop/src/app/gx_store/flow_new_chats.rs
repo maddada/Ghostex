@@ -274,6 +274,16 @@ impl GhostexGpuiApp {
         self.start_new_agent_session_in_group(group, cx);
     }
 
+    /// What is started next in the project of `group` goes in `lane`.
+    pub(crate) fn gx_store_flow_starts_in(&mut self, group: &str, lane: String) {
+        self.gx_store.flow_lanes.new_chats.making =
+            ProjectKey::parse_sidebar_group_id(group).map(|project| Making {
+                project,
+                chat: in_lane(Some(lane)),
+                since: Instant::now(),
+            });
+    }
+
     /// Opens a chat as a click on its row does.
     pub(crate) fn open_flow_chat(
         &mut self,

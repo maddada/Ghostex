@@ -100,10 +100,32 @@ impl SidebarViewModel {
         Some(&self.lanes.as_ref()?.view)
     }
 
-    /// The list on screen: the lanes while there are any, the projects otherwise. What looks up a
-    /// project reads [`Self::view`].
+    /// The list on screen: the lanes while the window lists them and no list of the rail has their
+    /// place, the projects otherwise. What looks up a project reads [`Self::view`].
     pub fn drawn_view(&self) -> &SidebarView {
-        self.lanes_view().unwrap_or_else(|| self.view())
+        let projects = self.view();
+        let rails = projects.bots_mode || projects.gbots_mode || projects.autopilot_mode;
+        let lanes = self.lanes_view().filter(|_| !rails);
+        lanes.unwrap_or(projects)
+    }
+
+    /// A group of either list; a lane and a project never have the same id.
+    pub fn drawn_group(&self, group_id: &str) -> Option<&GroupView> {
+        let lane = self.lanes_view().and_then(|lanes| lanes.group(group_id));
+        lane.or_else(|| self.view().group(group_id))
+    }
+
+    /// The lanes and what they were built from.
+    pub(super) fn listed_lanes(&self) -> Option<(&SidebarView, &SidebarInputs)> {
+        let list = self.lanes.as_ref()?;
+        Some((&list.view, &list.inputs))
+    }
+
+    /// Whether a lane has this row, drawn or not.
+    pub fn lists_in_a_lane(&self, sidebar_session_id: &str) -> bool {
+        let lanes = self.lanes.iter().flat_map(|list| &list.lanes.groups);
+        let mut rows = lanes.flat_map(|lane| &lane.rows);
+        rows.any(|row| row.sidebar_session_id == sidebar_session_id)
     }
 
     /// When the lanes change with the clock alone.
@@ -231,6 +253,8 @@ impl LanePlan {
     /// its threads come first in the lane, a level up, under a heading of their own. Returns the
     /// lead as it was laid out.
     ///
+    /// CDXC:Islands 2026-12-24 DECISION: User, of a lane that listed the pinned chats first with a pin on each row and nothing else to tell them apart: "why did we lose the pinned and sessions separation in my ghostex folder that got converted to a lane basically?" So a lane has the headings a project has in Ghostex Classic, and like there one is left out while it would be the only one.
+    ///
     /// CDXC:Islands 2026-12-24 DECISION: User, of a lane whose coordinator had 501 finished or resting threads, all counted as the lane's own chats: "why the f do i see 500+ older chats in the ghostex lane???? this doesn't make sense i had way lower when i was in the classic layout". So the threads of the coordinator a lane's row stands for are not mixed with its chats: they have a fold of their own that starts closed, like a coordinator's in Classic (CDXC:Coordinators 2026-11-20 in inputs.rs).
     pub(super) fn place_rows(
         &self,
@@ -281,10 +305,9 @@ impl LanePlan {
     pub(super) fn view(
         &self,
         lead: Option<SessionView>,
-        threads_folded: bool,
         open: bool,
         rows: &[SessionView],
-        holds_focus: bool,
+        is_active: bool,
         now_ms: u64,
     ) -> LaneView {
         // A tag filter can leave the lead out of the rows; it is the header all the same.
@@ -296,9 +319,8 @@ impl LanePlan {
         let lead = lead.map(|mut lead| {
             let nesting = &mut lead.nesting;
             nesting.lift(nesting.depth);
-            nesting.collapsed = threads_folded;
             nesting.contains_active_session = false;
-            if threads_folded {
+            if nesting.collapsed {
                 nesting.folded_status = nesting.team_status;
             }
             lead
@@ -317,11 +339,16 @@ impl LanePlan {
             }
             (None, true) => FoldedStatus::default(),
         };
+        // A web page of the lane has no row, so then the header says that the user is in it.
+        let on_a_row =
+            rows.iter().any(|row| row.is_focused) || self.pages.iter().any(|page| page.focused);
         LaneView {
             status,
             draft: own_draft
                 || !open && rows.iter().filter(up).any(|row| row.row.has_composer_draft),
-            holds_focus: holds_focus && !lead.as_ref().is_some_and(|lead| lead.is_focused),
+            holds_focus: is_active
+                && !(open && on_a_row)
+                && !lead.as_ref().is_some_and(|lead| lead.is_focused),
             lead,
             plan: self.clone(),
         }
