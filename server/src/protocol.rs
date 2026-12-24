@@ -502,6 +502,13 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         / session / agent ids the daemon itself published.
         */
         | "/api/switchDraftAgent"
+        // Same reasoning: a chat with a conversation gets another of the computer's own agents
+        // (joined_chat/switch.rs); it takes ids and a model.
+        | "/api/switchChatAgent"
+        | "/api/packChatMove"
+        | "/api/unpackChatMove"
+        | "/api/finishChatMove"
+        | "/api/cancelChatMove"
         | "/api/moveDraftSession"
         // CDXC:AgentBox 2026-10-01 WHY: same reasoning as switchDraftAgent above; where a draft
         // runs is decided by the daemon that owns the row and runs its CLI.

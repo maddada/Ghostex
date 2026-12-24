@@ -19539,8 +19539,8 @@
     },
     {
       "id": "exportTranscript",
-      "title": "Handoff / Export",
-      "description": "Export the focused agent session's transcript and hand it off to another agent.",
+      "title": "Export",
+      "description": "Save the focused agent session's conversation as a Markdown file.",
       "defaultKey": "",
       "retiredDefaultKeys": [
         "cmd+alt+e",

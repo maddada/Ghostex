@@ -144,6 +144,9 @@ pub struct SentCard {
     /// `G9jt7.M12`, present exactly when `number` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_ref: Option<String>,
+    /// From before the chat's agent, project or computer last changed: it can't be rewound to.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub before_change: bool,
 }
 
 /// The card for `message` when it is one the user sent: the rows that get a message number
@@ -198,6 +201,7 @@ pub fn card(message: &ChatMessage) -> Option<SentCard> {
         files,
         number: message.message_number,
         message_ref: message.message_ref.clone(),
+        before_change: crate::transcript::presentation::from_before_the_change(message),
     })
 }
 
@@ -500,6 +504,9 @@ pub struct SentItem {
     /// Reference in chat's pill, on a numbered message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference_pill: Option<String>,
+    /// From before the chat's agent, project or computer last changed: it can't be rewound to.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub before_change: bool,
 }
 
 /// The document's `sentHistory`.
@@ -945,6 +952,7 @@ pub fn item(card: &SentCard, context: &ChatContext) -> SentItem {
         draft: draft(card, display_text),
         reference_link,
         reference_pill,
+        before_change: card.before_change,
     }
 }
 

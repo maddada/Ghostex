@@ -1078,26 +1078,20 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        if action == "handoffToModel" {
-            let text = |key: &str| {
-                message
-                    .get(key)
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::trim)
-            };
-            let (Some(provider), Some(model)) = (
-                text("provider").filter(|provider| !provider.is_empty()),
-                text("model").filter(|model| !model.is_empty()),
-            ) else {
-                return;
-            };
-            let _ = self.dispatch_gpui_workspace_terminal_handoff_to_model(
-                session_id,
-                provider,
-                model,
-                text("effort").unwrap_or_default(),
-                cx,
-            );
+        // The where pill's project and computer lists (gx_store/chat_move.rs).
+        if action == "moveChat" {
+            if let Some(session) = self.workspace_terminal_session_key(session_id) {
+                self.gx_store_move_chat(
+                    session,
+                    &message,
+                    move |app, answer, cx| {
+                        if let Some(chat) = app.native_chat_view_for_shell_session(session_id) {
+                            chat.update(cx, |chat, cx| chat.invoke(answer, cx));
+                        }
+                    },
+                    cx,
+                );
+            }
             return;
         }
         // CDXC:Coordinators 2026-10-08 WHY: a row of a coordinator's Threads panel opens that thread the way a fork branch opens, by focusing and revealing it in the sidebar; gxserver already resumed it when it was closed (server/src/server/coordinator_open_http.rs), so the action carries no lifecycleState and nothing is woken here. Supersedes the 2026-09-30 note that this host woke it.

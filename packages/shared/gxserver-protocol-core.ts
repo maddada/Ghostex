@@ -119,6 +119,11 @@ export type GxserverEndpointPath =
    * first prompt reaches the agent the session's agent is fixed.
    */
   | '/api/switchDraftAgent'
+  | '/api/switchChatAgent'
+  | '/api/packChatMove'
+  | '/api/unpackChatMove'
+  | '/api/finishChatMove'
+  | '/api/cancelChatMove'
   /**
    * CDXC:AgentBox 2026-10-01:
    * Reads, and with `runLocation` changes, where a DRAFT will run: this computer or an agentbox

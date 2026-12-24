@@ -289,6 +289,10 @@ const ENDPOINT_CAPABILITIES: [&str; 30] = [
     // push/message.rs); an older daemon refuses the extra fields, so the phone sends them only
     // here and falls back to `needsYou` on older computers.
     "pushSeparateNeedsYou",
+    // `/api/registerPushToken` takes the notification channels an Android phone made (`channels`),
+    // and a push names the one it goes to (push/channels.rs); an older daemon refuses the field, so
+    // the phone sends it only here.
+    "pushChannels",
     // `/api/switchSessionCliToAcp` supports mid-reply queueing (`activity == "working"` guard) and
     // cancellation (`cancel: true`); gates the phone's one-time Native announcement sheet and remote
     // Switch to Native offers (CDXC:AgentProviders 2026-11-24).
@@ -1455,6 +1459,7 @@ mod tests {
                 Value::from("permissionLevels"),
                 Value::from("pushSounds"),
                 Value::from("pushSeparateNeedsYou"),
+                Value::from("pushChannels"),
                 Value::from("nativeModeSwitch"),
                 Value::from("shareLinks"),
                 Value::from("browserLinks"),
