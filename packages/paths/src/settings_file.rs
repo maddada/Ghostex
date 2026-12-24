@@ -295,7 +295,7 @@ fn parse_object(bytes: &[u8]) -> Option<Map<String, Value>> {
 
 /// Copies damaged bytes to `<file>.corrupt-<time>`, reusing the newest copy when it already holds
 /// these bytes so a repair that keeps failing cannot fill the folder, and keeps the newest few.
-fn keep_corrupt_copy(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+pub fn keep_corrupt_copy(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     let mut copies = corrupt_copies(path);
     if let Some(newest) = copies.last() {
         if fs::read(newest).is_ok_and(|existing| existing == bytes) {

@@ -242,8 +242,7 @@ pub(super) fn at_limit(account: &DiscoveredAccount, model: &str, now: DateTime<U
     account.status == "ready"
         && account.usage_error.is_none()
         && account
-            .usage
-            .iter()
+            .limits()
             .filter(|w| recovery::relevant(w, model))
             .any(|w| {
                 w.used_percent >= 100.

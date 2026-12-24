@@ -1,0 +1,122 @@
+//! Opening Hey Ghostex's own windows over other apps: the tab, the pictures to draw on and the card.
+//!
+//! CDXC:HeyGhostex 2026-12-24 WHY: these are windows of their own although Ghostex draws what floats
+//! inside its window: they belong over the app the user is in, like the capture tool's. They never
+//! take the keyboard, so typing and shortcuts keep going to that app.
+
+use gpui::{
+    App, Bounds, Context, Entity, Pixels, Render, Subscription, WeakEntity, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
+};
+
+use crate::GhostexGpuiApp;
+use crate::app::ghostex_capture::platform::{self, NativeWindow};
+use crate::app::window::popup_frame;
+
+/// Told when something in these windows changed. They watch this and not the app: the pen and the
+/// words change many times a second, and Ghostex's own window must not draw itself again with them.
+pub(crate) struct Redraw;
+
+impl GhostexGpuiApp {
+    pub(super) fn redraw_hey_ghostex(&self, cx: &mut App) {
+        if let Some(redraw) = &self.hey_ghostex.redraw {
+            redraw.update(cx, |_, cx| cx.notify());
+        }
+    }
+}
+
+pub(super) fn watch<V: 'static>(
+    app: &WeakEntity<GhostexGpuiApp>,
+    cx: &mut Context<V>,
+) -> Subscription {
+    let redraw = app
+        .upgrade()
+        .and_then(|app| app.read(cx).hey_ghostex.redraw.clone());
+    match redraw {
+        Some(redraw) => cx.observe(&redraw, |_, _, cx| cx.notify()),
+        None => Subscription::new(|| {}),
+    }
+}
+
+pub(super) struct Floating<V> {
+    pub(super) handle: WindowHandle<V>,
+    pub(super) native: NativeWindow,
+    pub(super) scale: f32,
+    pub(super) frame: Bounds<Pixels>,
+}
+
+impl<V: Render + 'static> Floating<V> {
+    pub(super) fn open(
+        frame: Bounds<Pixels>,
+        background: WindowBackgroundAppearance,
+        cx: &mut App,
+        build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+    ) -> Option<Self> {
+        let (bounds, display_id) = popup_frame::place_global(frame, cx);
+        let handle = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    display_id,
+                    titlebar: None,
+                    focus: false,
+                    show: true,
+                    kind: WindowKind::PopUp,
+                    is_movable: false,
+                    is_resizable: false,
+                    is_minimizable: false,
+                    app_id: crate::gpui_platform_window_app_id(),
+                    icon: crate::gpui_platform_window_icon(),
+                    window_background: background,
+                    ..Default::default()
+                },
+                move |window, cx| {
+                    popup_frame::strip_gpui_popup_window_frame(window);
+                    build(window, cx)
+                },
+            )
+            .ok()?;
+        let native = handle.update(cx, |_, window, _| {
+            crate::app::helpers::cef_parent_native_view(window)
+                .ok()
+                .map(|view| (view as usize, window.scale_factor()))
+        });
+        let Some((native, scale)) = native.ok().flatten() else {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+            return None;
+        };
+        platform::prepare_floating_window(native, false);
+        platform::set_window_frame(native, frame, scale);
+        Some(Self {
+            handle,
+            native,
+            scale,
+            frame,
+        })
+    }
+
+    pub(super) fn close(self, cx: &mut App) {
+        cx.defer(move |cx| {
+            let _ = self
+                .handle
+                .update(cx, |_, window, _| window.remove_window());
+        });
+    }
+
+    pub(super) fn place(&mut self, frame: Bounds<Pixels>, cx: &mut App) {
+        if self.frame == frame {
+            return;
+        }
+        let resized = self.frame.size != frame.size;
+        self.frame = frame;
+        platform::set_window_frame(self.native, frame, self.scale);
+        if resized {
+            // GPUI learns a new size only from the platform's resize callback, which gives up while
+            // the app is borrowed; the bounds are read again once this update has ended.
+            let handle = self.handle;
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| window.bounds_changed(cx));
+            });
+        }
+    }
+}

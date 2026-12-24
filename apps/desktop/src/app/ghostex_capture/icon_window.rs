@@ -29,7 +29,7 @@ use crate::GhostexGpuiApp;
 const DOCK_CLOSE_DELAY: Duration = Duration::from_millis(350);
 
 /// The app icon, trimmed to its visible pixels, as GPUI draws it (BGRA).
-fn app_icon_image() -> Option<Arc<RenderImage>> {
+pub(crate) fn app_icon_image() -> Option<Arc<RenderImage>> {
     static IMAGE: OnceLock<Option<Arc<RenderImage>>> = OnceLock::new();
     IMAGE
         .get_or_init(|| {

@@ -178,6 +178,7 @@ fn start(home: &Path) -> Option<Start> {
         discovery: home.join("local-api.json"),
         model: None,
         language: Some("en".to_string()),
+        words_needed: false,
     })
 }
 

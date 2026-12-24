@@ -22,6 +22,7 @@ pub(crate) mod follow_main;
 pub(crate) mod freefall;
 pub(crate) mod general;
 pub(crate) mod grok_bot;
+mod hey_ghostex;
 pub(crate) mod hotkeys;
 pub(crate) mod integrations;
 pub(crate) mod mac_permissions;

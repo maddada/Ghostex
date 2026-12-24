@@ -60,6 +60,18 @@ pub(crate) struct SettingsPalette {
 /// the settings arrive.
 const DEFAULT_GHOSTEX_ACCENT: u32 = 0x86d3f8;
 
+impl From<&SettingsPalette> for MarkdownColors {
+    fn from(p: &SettingsPalette) -> Self {
+        Self {
+            light: p.light,
+            foreground: hsla(p.foreground),
+            muted: hsla(p.muted),
+            panel: hsla(p.raised),
+            hairline: hsla(p.hairline),
+        }
+    }
+}
+
 impl SettingsPalette {
     pub(crate) fn resolve(modal: &ModalPalette) -> Self {
         let palette = Self::derive(modal).with_theme_roles();
