@@ -61,7 +61,13 @@ pub(super) fn git_baseline(root: &Path, file: &Path, _relative_path: &str) -> Va
     let Ok(git_path) = file.strip_prefix(&repo_root) else {
         return unavailable_git_baseline("not-repo");
     };
-    let git_path = git_path.to_string_lossy().to_string();
+    let git_path = git_path.to_string_lossy();
+    // Git finds nothing at `<commit>:<path>` when the path has Windows' `\`.
+    let git_path = if cfg!(windows) {
+        git_path.replace('\\', "/")
+    } else {
+        git_path.into_owned()
+    };
     match run_git(&["check-ignore", "-q", "--", &git_path], &repo_root) {
         Some((0, _)) => return unavailable_git_baseline("ignored"),
         Some((1, _)) => {}
