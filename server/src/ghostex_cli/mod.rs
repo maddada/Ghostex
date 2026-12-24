@@ -47,6 +47,7 @@ pub mod extension_panel;
 pub mod extensions;
 mod extensions_builtin;
 mod feedback;
+mod flow_limits;
 pub(crate) mod free_computers;
 mod gbots_api_cli;
 mod gbots_cli;
@@ -70,6 +71,7 @@ mod hidden_input;
 mod hookless_activity;
 mod image_peek;
 mod import_chats;
+mod lanes;
 pub mod launchers;
 mod lead;
 mod mcp_stdio;
@@ -279,6 +281,7 @@ const HELP_GATE_EXCLUDED: &[&str] = &[
     "grokbot",
     "cloud",
     "coordinator",
+    "lanes",
     "lead",
     "leads",
     "orchestrator",
@@ -493,6 +496,7 @@ fn is_known_command(name: &str) -> bool {
         "grokbot",
         "cloud",
         "coordinator",
+        "lanes",
         "lead",
         "leads",
         "orchestrator",
@@ -760,6 +764,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
             agentbox_cli::run(args)
         }
         "agents" => agents::run(args),
+        "lanes" => lanes::run(args),
         "lead" | "leads" => lead::run(args),
         "computer-code" => computer_code::run(args),
         "computers" => computers::run(args),

@@ -40,3 +40,4 @@ pub(crate) use rules::forget_with_prefix as forget_rules_with_prefix;
 // The Session details panel lists the apps of the workspace a session's agent gets.
 pub(crate) use session::bind_caller as bind_connector_agent_caller;
 pub(crate) use session::resolve_cached as resolve_connector_session;
+pub(super) use session::AgentSession;

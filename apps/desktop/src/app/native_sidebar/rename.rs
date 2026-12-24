@@ -45,7 +45,15 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let title = self.native_sidebar.snapshot.as_ref().and_then(|snapshot| {
+        #[cfg(not(ghostex_web))]
+        let lane = (kind == super::flow::LANE_NAME)
+            .then(|| Some(self.gx_store_flow_list()?.lane(id)?.name.clone()))
+            .flatten();
+        #[cfg(ghostex_web)]
+        let lane = None;
+        let snapshot = self.native_sidebar.snapshot.as_ref();
+        let title = lane.or_else(|| {
+            let snapshot = snapshot?;
             if kind == "collection" {
                 snapshot
                     .collections
@@ -156,6 +164,12 @@ impl GhostexGpuiApp {
             return;
         };
         let title = editor.input.read(cx).value().trim().to_owned();
+        #[cfg(not(ghostex_web))]
+        if editor.kind == super::flow::LANE_NAME {
+            self.finish_flow_lane_name(&editor.id, save.then_some(title), cx);
+            cx.notify();
+            return;
+        }
         if save && !title.is_empty() {
             if editor.kind.starts_with("extension") {
                 self.finish_native_panel_item_editor(editor.kind, &editor.id, &title, cx);
@@ -223,6 +237,18 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn native_sidebar_input_owns_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+        #[cfg(not(ghostex_web))]
+        if let Some(lane) = &self.native_sidebar.flow.new_lane
+            && lane.input.focus_handle(cx).is_focused(window)
+        {
+            return true;
+        }
+        #[cfg(not(ghostex_web))]
+        if let Some(panel) = &self.native_sidebar.flow.space_panel
+            && panel.focus.is_focused(window)
+        {
+            return true;
+        }
         self.native_sidebar
             .menu
             .as_ref()

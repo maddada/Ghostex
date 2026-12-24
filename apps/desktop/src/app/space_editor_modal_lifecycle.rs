@@ -59,6 +59,7 @@ impl GhostexGpuiApp {
             initial_color: text("spaceColor"),
             initial_logo: text("spaceLogo"),
             initial_icon_source: text("spaceIconSource"),
+            for_lanes: self.islands_on(),
             palette: self.gpui_native_dialog_palette(),
         };
         let host = self.native_app_modal_host(cx, move |app, command, cx| {

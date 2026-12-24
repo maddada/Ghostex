@@ -47,10 +47,12 @@ impl GhostexGpuiApp {
     /// sessions column, the column is on screen in a window of its own and every gate that reads
     /// this must say so, or the terminals and chats it just brought back would be reconciled as
     /// hidden the moment they appeared.
-    /// Claude takes the sessions column's place while it is on (app/claude_web/takeover.rs).
+    /// Claude takes the sessions column's place while it is on (app/claude_web/takeover.rs), and
+    /// Islands the whole work area's (app/islands/).
     pub(crate) fn agents_workspace_visible(&self) -> bool {
-        (!self.view_panel_maximized() && !self.claude_on())
-            || self.floating_reveal_hosts_agents_column()
+        !self.islands_on()
+            && ((!self.view_panel_maximized() && !self.claude_on())
+                || self.floating_reveal_hosts_agents_column())
     }
 
     /// CDXC:Workarea 2026-09-24 DECISION:
@@ -79,6 +81,13 @@ impl GhostexGpuiApp {
     /// The header's view-panel toggle: close the panel when it is open, otherwise come back to this
     /// project's last tab, or open the picker when it has none.
     pub(crate) fn toggle_view_panel(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        // Islands has no side panel: the window that has one comes back with it open.
+        if self.islands_on() {
+            self.leave_islands_for_todays_window(cx);
+            if self.view_panel_open() {
+                return;
+            }
+        }
         // While the panel is in its own window, the toggle goes there (app/side_panel_window/).
         if self.side_panel_popped_out() {
             self.focus_side_panel_window(cx);
@@ -99,6 +108,7 @@ impl GhostexGpuiApp {
     /// Open the panel onto the picker. The picker takes shell focus so its single-letter shortcuts
     /// reach it rather than the terminal the user was typing in a moment ago.
     pub(crate) fn open_view_picker(&mut self, cx: &mut gpui::Context<Self>) {
+        self.leave_islands_for_todays_window(cx);
         self.pending_project_view_restore = None;
         // Marked open before the mode change, so a panel that was expanded stays expanded on the
         // picker instead of being closed and reopened (`set_active_mode`).

@@ -352,6 +352,7 @@ impl GhostexGpuiApp {
         machine_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.retry_island_pages(cx);
         if !self
             .pending_startup_browser_remote_machines
             .contains(machine_id)
@@ -1041,25 +1042,16 @@ impl GhostexGpuiApp {
         }
     }
 
-    pub(crate) fn close_browser_tab_model(
+    /// Takes a tab out of the open project's Browser, with its page and everything kept for it. What
+    /// comes on screen instead is the caller's.
+    pub(crate) fn drop_browser_tab(
         &mut self,
         tab_id: BrowserTabId,
-        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if !self.browser_tabs.tabs.iter().any(|tab| tab.id == tab_id) {
-            return false;
-        }
-        let source_pane_id = find_browser_leaf_id_for_tab(&self.browser_tabs.root, tab_id);
-        let closing_last_browser_tab = self.browser_tabs.tabs.len() == 1;
-        // Both read the page's row before the tab leaves it.
-        let closing_key = ViewStripTabKey::Browser(tab_id);
-        let row = self.browser_pages_drawn_row();
-        let successor = (!closing_last_browser_tab
-            && self.browser_page_on_screen() == Some(tab_id))
-        .then(|| self.view_strip_successor(&row, closing_key, |_| false))
-        .flatten();
-        let drawn_order = row
+        // The row is read before the tab leaves it.
+        let drawn_order = self
+            .browser_pages_drawn_row()
             .iter()
             .filter_map(|entry| match entry {
                 ViewStripEntry::Browser(tab) => Some(tab.tab_id),
@@ -1082,6 +1074,29 @@ impl GhostexGpuiApp {
             return false;
         }
         self.reconcile_browser_address_inputs();
+        true
+    }
+
+    pub(crate) fn close_browser_tab_model(
+        &mut self,
+        tab_id: BrowserTabId,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if !self.browser_tabs.tabs.iter().any(|tab| tab.id == tab_id) {
+            return false;
+        }
+        let source_pane_id = find_browser_leaf_id_for_tab(&self.browser_tabs.root, tab_id);
+        let closing_last_browser_tab = self.browser_tabs.tabs.len() == 1;
+        // Read from the page's row before the tab leaves it.
+        let closing_key = ViewStripTabKey::Browser(tab_id);
+        let successor = (!closing_last_browser_tab
+            && self.browser_page_on_screen() == Some(tab_id))
+        .then(|| self.view_strip_successor(&self.browser_pages_drawn_row(), closing_key, |_| false))
+        .flatten();
+        if !self.drop_browser_tab(tab_id, cx) {
+            return false;
+        }
         // CDXC:Browser 2026-09-21 DECISION:
         // User: closing the last browser tab closes the Browser view, the way closing any view's tab
         // does, so the panel moves on to the neighbouring open view and, when Browser was the last

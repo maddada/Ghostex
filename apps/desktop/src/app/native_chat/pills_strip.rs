@@ -693,7 +693,7 @@ impl NativeChatView {
                 )
                 .when(!compact, |pill| pill.child(label))
         };
-        vec![
+        let mut pills = vec![
             make_pill(
                 "chat-draft-no-project",
                 ghostex_gx_core::NO_PROJECT_NAME,
@@ -727,7 +727,12 @@ impl NativeChatView {
                 this.toggle_draft_coordinator(cx);
             }))
             .into_any_element(),
-        ]
+        ];
+        if self.config.in_flow {
+            // The project choice, the first of the two.
+            pills.remove(0);
+        }
+        pills
     }
 
     /// Whether the strip shows: a draft is offered, draft toggle pills are up, a page is hidden,
@@ -755,6 +760,7 @@ impl NativeChatView {
         self.list.item_count() > 0
             && (armed
                 || self.where_pill().is_some()
+                || self.remote_screen_computer().is_some()
                 || chips
                 || self.links_pill.is_some()
                 || self.snapshot["sentHistory"]["enabled"] == true
@@ -834,15 +840,16 @@ impl NativeChatView {
             let remote_screen = (!remote_screen_dropped)
                 .then(|| self.remote_screen_pill(p, cx))
                 .flatten();
+            let where_pill = self.where_pill_element(tier, p, cx);
             (
                 draft_pills,
-                self.where_pill_element(tier, p, cx).map(|pill| {
+                (where_pill.is_some() || remote_screen.is_some()).then(|| {
                     div()
                         .flex()
                         .items_center()
                         .flex_shrink_0()
                         .gap(px(PILL_GAP * s))
-                        .child(pill)
+                        .children(where_pill)
                         .children(remote_screen)
                 }),
                 chips,

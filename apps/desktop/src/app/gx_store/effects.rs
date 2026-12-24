@@ -89,6 +89,7 @@ impl GxStoreHost {
                 Effect::ConnectorsChanged { machine } if machine.is_local() => {
                     self.app_effects.push(Effect::ConnectorsChanged { machine });
                 }
+                effect @ Effect::FlowLanesChanged => self.app_effects.push(effect),
                 // A stream that went live reads that computer's notification feed and the HUD
                 // (gx_store/hud/); the HUD is read again when its announcements say so.
                 effect @ (Effect::MachineLive { .. }
@@ -151,14 +152,20 @@ impl GhostexGpuiApp {
             Effect::AccountMetersChanged { .. } => {
                 self.titlebar_accounts_revision = self.titlebar_accounts_revision.wrapping_add(1);
                 self.refresh_titlebar_accounts(cx);
+                self.flow_space_read_accounts(cx);
             }
             // An open Settings › Connectors page reads the connectors again.
-            Effect::ConnectorsChanged { .. } => {
+            Effect::ConnectorsChanged { machine } => {
                 self.receive_native_settings_modal_payload(
                     &serde_json::json!({ "type": "connectorsChanged" }),
                     cx,
                 );
+                if machine.is_local() {
+                    self.flow_space_connectors_changed(cx);
+                }
             }
+            // Ghostex Flow's lanes changed here or on another computer.
+            Effect::FlowLanesChanged => self.gx_store_refresh_flow_lanes(cx),
             effect @ (Effect::ArmAttentionAcknowledge { .. }
             | Effect::ReportAgentActivity { .. }
             | Effect::AcknowledgeCoordinatorThreads { .. }
@@ -178,6 +185,7 @@ impl GhostexGpuiApp {
                 if machine.is_local() {
                     self.navigation_history_refresh(cx);
                     self.gx_store_refresh_cloud_boxes(cx);
+                    self.gx_store_refresh_flow_lanes(cx);
                     self.gx_store_check_security_upgrade_notice(cx);
                     self.check_easy_connect_helper_notice(cx);
                 }

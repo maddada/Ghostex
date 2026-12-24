@@ -72,6 +72,14 @@ pub(crate) struct NativeSidebarSnapshot {
     pub(crate) commands_shortcut: Option<String>,
 }
 
+impl NativeSidebarSnapshot {
+    /// Whether the list is one the rail puts in the projects' place: the Hermes bots, the GBots or
+    /// Autopilot's rows.
+    pub(crate) fn lists_a_rail_list(&self) -> bool {
+        self.bots_mode || self.gbots_mode || self.autopilot_mode
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NativeSidebarGroup {

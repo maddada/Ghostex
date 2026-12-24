@@ -16,6 +16,7 @@ mod map;
 mod owner_only;
 mod reload;
 mod servers;
+mod space_apps;
 mod store;
 mod workspace;
 
@@ -53,4 +54,5 @@ pub(crate) use servers::{
     serve_server_oauth_redirect, sign_in_connector_server,
     OAUTH_REDIRECT_PATH as SERVERS_OAUTH_REDIRECT_PATH,
 };
+pub(crate) use space_apps::{keep_listed_apps, refused_in_space};
 pub(crate) use workspace::{caller_workspace as connectors_caller_workspace, project_workspace};

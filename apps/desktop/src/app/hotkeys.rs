@@ -181,6 +181,8 @@ pub(crate) fn gpui_chat_owned_hotkey_action_id(action_id: &str) -> bool {
             | "catchUpAnswer2"
             | "catchUpAnswer3"
             | "catchUpAnswer4"
+            | "unsendMessage"
+            | "sendWaitingNow"
             | "replyAddToPrompt"
             | "replySend"
             | "newChatPickProject"
@@ -391,6 +393,8 @@ pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("catchUpAnswer2", "2"),
     ("catchUpAnswer3", "3"),
     ("catchUpAnswer4", "4"),
+    ("unsendMessage", "cmd+z"),
+    ("sendWaitingNow", "cmd+enter"),
     ("replyAddToPrompt", "alt+enter"),
     ("replySend", "enter"),
     // CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs.

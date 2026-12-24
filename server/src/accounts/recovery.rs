@@ -755,6 +755,10 @@ pub(crate) fn restore_session(
         recovery["reason"] = json!("Ghostex restarted during a recovery attempt. Check the conversation before continuing.");
         recovery["updatedAt"] = json!(Utc::now().to_rfc3339());
         save(state, repo, &session, recovery)?;
+    } else if super::space_hold::is_held(&session) {
+        // Its agent never started; the next start says again when it can't.
+        super::limit_wait::forget(state, repo, &session);
+        save(state, repo, &session, Value::Null)?;
     } else if session
         .pointer("/runtimeSettings/accountRecovery/status")
         .and_then(Value::as_str)
@@ -831,6 +835,10 @@ pub(crate) fn plan_session(
     let Some(sid) = old["sessionId"].as_str() else {
         return Ok(None);
     };
+    if super::space_hold::is_held(old) {
+        super::space_hold::pass(state, repo, old)?;
+        return Ok(None);
+    }
     if old["lifecycleState"].as_str() != Some("running") {
         if old["lifecycleState"].as_str() == Some("sleeping")
             && old
@@ -1346,8 +1354,18 @@ pub(crate) fn plan_session(
         }
         save(state, repo, &session, recovery.clone())?;
     }
+    // A second limit in a row waits until the time the agent named. In a chat of a Space that is only
+    // until a reading says its account is full: then the chat asks, or moves inside the Space.
+    let space_asks = notice.kind == "usageLimit"
+        && policy.enabled
+        && policy.at_limit == LimitAction::Switch
+        && recovery["accountWait"].is_null()
+        && workspace_pool.as_ref().is_some_and(|pool| {
+            super::space_pool::is_used_up(pool, snapshot, current_id.as_deref(), &model, now)
+        });
     if time(recovery.get("nextAttemptAt")).is_some_and(|t| t > now)
         && !(attempts == 0 && switch_account.is_some())
+        && !space_asks
     {
         // Q3229: a usage-limit wait that no every-account-full card covers (Wait for reset, or a
         // login Ghostex does not track) shows on the limit card when it will continue, with Stop.
@@ -1541,7 +1559,7 @@ pub(crate) fn plan_session(
             if current_id.is_some() {
                 // Not the every-account-full card: an account has room, it only needs a newer reading.
                 if policy.at_limit == LimitAction::Switch && held_back.is_none() {
-                    let wait = super::limit_wait::describe_in_pool(
+                    let mut wait = super::limit_wait::describe_in_pool(
                         &registry,
                         snapshot,
                         provider,
@@ -1552,6 +1570,17 @@ pub(crate) fn plan_session(
                         workspace_pool.as_deref(),
                         now,
                     );
+                    if let Some(pool) = &workspace_pool {
+                        super::space_pool::add_card_facts(
+                            &mut wait,
+                            &registry,
+                            snapshot,
+                            provider,
+                            current_id.as_deref(),
+                            &model,
+                            pool,
+                        );
+                    }
                     super::limit_wait::enter_in_pool(
                         state,
                         repo,
@@ -1559,7 +1588,7 @@ pub(crate) fn plan_session(
                         &mut recovery,
                         wait,
                         provider,
-                        workspace_pool.as_deref(),
+                        workspace_pool.as_ref(),
                     );
                 }
                 save(state, repo, &session, recovery)?;

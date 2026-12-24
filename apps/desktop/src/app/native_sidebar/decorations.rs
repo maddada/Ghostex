@@ -163,19 +163,47 @@ impl GhostexGpuiApp {
         if session.has_composer_draft {
             // CDXC:Sessions 2026-09-21 DECISION:
             // User: the composer-draft dot is #B9D8FA in both themes (was white on dark, near-black on light).
-            decorations.push(
-                div()
-                    .absolute()
-                    .left(px(15.0 * scale))
-                    .top(px(8.5 * scale))
-                    .size(px(6.0 * scale))
-                    .rounded_full()
-                    .bg(rgb(0xb9d8fa))
-                    .into_any_element(),
-            );
+            let level = super::threads::list_level(session) * super::threads::THREAD_INDENT;
+            decorations.push(composer_draft_dot(level, scale).into_any_element());
         }
         decorations
     }
+}
+
+/// The dot that says something is typed in a chat and not sent.
+pub(crate) fn draft_dot(scale: f32) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .size(px(6.0 * scale))
+        .rounded_full()
+        .bg(rgb(0xb9d8fa))
+}
+
+/// The same at the top of a row's icon, `indent` to the right of where a row's icon stands.
+pub(crate) fn composer_draft_dot(indent: f32, scale: f32) -> gpui::Div {
+    draft_dot(scale)
+        .absolute()
+        .left(px((15.0 + indent) * scale))
+        .top(px(8.5 * scale))
+}
+
+/// In a session's details: when it wakes, or null while it is parked. Only the rows of Ghostex
+/// Flow's list have it (flow/state.rs): Ghostex Classic has a heading over such rows instead.
+pub(super) const PUT_AWAY: &str = "putAway";
+
+/// What stands at the end of a row for a chat the user put away: when it wakes, as in the Unified
+/// sidebar's Snoozed shelf, or the icon of Park.
+pub(super) fn put_away_mark(
+    session: &NativeSidebarSession,
+    appearance: &SidebarAppearance,
+) -> Option<AnyElement> {
+    let scale = appearance.scale;
+    let until = session.details.get(PUT_AWAY)?.as_i64();
+    Some(match until {
+        Some(until) => super::unified::wake_mark(until, scale),
+        None => titlebar_svg_icon("titlebar/archive.svg", 13.0 * scale, appearance.muted)
+            .into_any_element(),
+    })
 }
 
 // In the row's flex layout so the title gives up exactly the badge's width.

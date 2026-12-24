@@ -373,6 +373,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             &project_id,
             cap,
             coordinator_session.as_ref(),
+            agents::text(&coordinator_row, "globalRef"),
             &flags,
         )?;
         match &choice {
@@ -537,6 +538,11 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             create["runtimeSettings"] = json!({
                 crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY: coordinator_ref,
             });
+        }
+        // Here the link below names it; until then the create does, for the Space whose accounts
+        // the thread starts on (accounts/space_pool.rs).
+        if remote_server_id.is_none() && !coordinator_ref.is_empty() {
+            create[crate::coordinators::COORDINATOR_THREAD_OF_PARAM] = json!(coordinator_ref);
         }
         let created = match created_or_late(
             call_gxserver_rpc("/api/createAgentSession", &create, &flags),
@@ -887,6 +893,7 @@ fn thread_account_choice(
     project_id: &str,
     cap: Option<f64>,
     coordinator: Option<&(String, String)>,
+    coordinator_ref: &str,
     flags: &crate::ghostex_cli::args::Flags,
 ) -> CliResult<super::thread_account::Choice> {
     use super::thread_account::Choice;
@@ -924,6 +931,8 @@ fn thread_account_choice(
     let mut params = json!({ "operation": "roster" });
     if !project_id.is_empty() {
         params["projectId"] = json!(project_id);
+        // A thread is in its coordinator's Space, whatever project it works in.
+        params[crate::coordinators::COORDINATOR_THREAD_OF_PARAM] = json!(coordinator_ref);
     }
     let roster = match call_gxserver_rpc("/api/agentAccounts", &params, flags) {
         Ok(roster) => roster,
