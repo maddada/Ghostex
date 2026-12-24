@@ -395,8 +395,8 @@ view from the strip.
   Right, and Running Sessions all ask that way. Settings > Sessions >
   Power User Flags > Confirm before closing a session changes that: Smart (the
   default, as above), Always (every session asks, idle ones too) or Never (no
-  dialog, and a menu's Close skips its "Are you sure?" too) (`confirmSessionClose`). A closed session's conversation
-  stays in Previous Sessions, where you can restore it. In a right-click or ⋯
+  dialog, and a menu's Close skips its "Are you sure?" too) (`confirmSessionClose`). You can restore a closed session
+  from Quick Access > Sessions > Closed. In a right-click or ⋯
   menu (on the computer) and in the phone's menus, a row that closes, deletes
   or removes something (Close, busy or not, Close Below, Close Inactive, Close
   Project, a group's Close and Close All, Delete in the Files list and on a
@@ -7267,7 +7267,7 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   note to finish with its plan as its report, and an edit, a command that
   changes something or a step out of Codex's read-only sandbox is declined.
   Turn on **Let read-only helper threads leave plan mode** (Settings >
-  Permissions > Everyday auto-approvals, off by default) and Autopilot instead approves
+  Agent Permissions > Everyday auto-approvals, off by default) and Autopilot instead approves
   the plan with **Yes, manually approve edits** (or auto-accept edits on **All
   but limits** when Claude offers it, never auto mode) and judges the thread's
   edits and commands like any other session's.
