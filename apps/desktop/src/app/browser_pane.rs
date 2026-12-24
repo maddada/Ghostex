@@ -707,28 +707,35 @@ impl GhostexGpuiApp {
         this colour and the page's loading colour never disagree.
         */
         let page_profile = profile.clone();
-        let surface = match CefSurface::try_new(
-            surface_id,
-            parent_ns_view,
-            url,
-            profile,
-            pane_prepaint_background_color(),
-            true,
-            cef::browser_pane_background(),
-            None,
-            initially_visible,
-            Some(popup_open_handler),
-            None,
-            Some(page_metadata_handler),
-            Some(media_access_handler),
-            None,
-            None,
-            None,
-            mobile_user_agent,
-            self.background_page_frame
-                .filter(|_| cef::windowless_pages()),
-            cx,
-        ) {
+        let target = self
+            .browser_tabs
+            .tab(tab_id)
+            .map(|tab| tab.notification_target);
+        let made = self.cpu_frame_tabs.create(target, || {
+            CefSurface::try_new(
+                surface_id,
+                parent_ns_view,
+                url,
+                profile,
+                pane_prepaint_background_color(),
+                true,
+                cef::browser_pane_background(),
+                None,
+                initially_visible,
+                Some(popup_open_handler),
+                None,
+                Some(page_metadata_handler),
+                Some(media_access_handler),
+                None,
+                None,
+                None,
+                mobile_user_agent,
+                self.background_page_frame
+                    .filter(|_| cef::windowless_pages()),
+                cx,
+            )
+        });
+        let surface = match made {
             Ok(surface) => surface,
             Err(error) => {
                 // Ensure-style reconcile: skip this pass, retried the next
@@ -746,8 +753,8 @@ impl GhostexGpuiApp {
         self.browser_tabs.forget_page_crash(tab_id);
         // Lets `listBrowserPages` say which DevTools page is this tab (browser_agent_pages.rs).
         CefSurface::learn_devtools_target_id(&surface, cx);
-        if let Some(tab) = self.browser_tabs.tab(tab_id) {
-            let target = tab.notification_target;
+        if let Some(target) = target {
+            self.repair_page_if_blank(&surface, target, cx);
             self.relay_browser_page_notifications(&surface, page_profile, target, cx);
         }
         support_logs::append_for_scenario(

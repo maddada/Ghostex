@@ -1,9 +1,9 @@
 //! A remote row's session actions, performed by the store instead of by the old runtime.
 //!
 //! A remote row's sleep, wake, close, fork, pin, park, tag, favorite, snooze, unsnooze and Full
-//! Reload are calls down that machine's tunnel, and nothing else happens: the old runtime patched
-//! nothing, moved no focus and hid no row for them, and the machine's own presentation stream is
-//! what redraws the row. The decision (which calls, in which order, which of them are waited for,
+//! Reload are calls down that machine's tunnel. A pin, park, star, tag, snooze or wake shows on the
+//! press, and a failed call takes it back (`sidebar_actions/press.rs`); the machine's own
+//! presentation stream redraws the row for the rest. The decision (which calls, in which order, which of them are waited for,
 //! and what a failed one shows) is gx-core's (`sidebar_actions/remote.rs`). This file only runs the
 //! legs, one at a time, through the SAME function the old runtime's bridge message reaches
 //! (`remote_conn/sidebar_rpc.rs`), so the allowlist, the shaping, the tunnel's token and the
@@ -201,6 +201,7 @@ impl GhostexGpuiApp {
             RemoteActionKind::Unsnooze => counters.unsnoozes += 1,
             RemoteActionKind::Reload => counters.reloads += 1,
         }
+        let press = self.gx_store_show_session_press(message, cx);
         Some(cx.spawn(async move |this, cx| {
             let started = Instant::now();
             let mut index = 0;
@@ -240,7 +241,11 @@ impl GhostexGpuiApp {
                     any_leg_failed = true;
                 }
                 if this
-                    .update(cx, |this, _| {
+                    .update(cx, |this, cx| {
+                        // The press showed what the first call does; a sleep after it has its own rules.
+                        if let (0, false, Some(press)) = (index, ok, &press) {
+                            this.gx_store_take_back_session_press(press, cx);
+                        }
                         let counters = &mut this.gx_store.sidebar_remote.counters;
                         match ok {
                             true => counters.legs_ok += 1,

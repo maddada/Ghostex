@@ -72,7 +72,8 @@ impl GhostexGpuiApp {
             if self.agents_chat_mode_sessions.contains(&session_id) {
                 if let Some(chat) = self.native_chat_views.get(&session_id) {
                     chat.update(cx, |chat, cx| {
-                        chat.set_right_rail_reach(right_rail_reach, cx)
+                        chat.set_right_rail_reach(right_rail_reach, cx);
+                        chat.set_shared_width_to_come(self.panel_motion.agents_width_to_come);
                     });
                 }
                 return self.render_agents_session_chat_body(leaf.pane_id, session_id, cx);

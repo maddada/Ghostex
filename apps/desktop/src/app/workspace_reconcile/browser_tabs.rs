@@ -683,7 +683,7 @@ impl GhostexGpuiApp {
             menu = menu
                 .menu_with_icon(
                     browser_sign_ins_label(&mark),
-                    mark.asset,
+                    mark.icon.asset,
                     true,
                     Box::new(gpui::NoAction {}),
                 )
