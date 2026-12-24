@@ -150,7 +150,7 @@ pub(super) async fn route_control_http(
             )
         }
         "/api/recordClientEvent" => {
-            handle_record_client_event_http(endpoint.path, request_id, &body_json)
+            handle_record_client_event_http(&caller, endpoint.path, request_id, &body_json)
         }
         super::telemetry_http::TELEMETRY_PREVIEW_ENDPOINT => {
             handle_telemetry_preview_http(&state, &caller, endpoint.path, request_id).await
