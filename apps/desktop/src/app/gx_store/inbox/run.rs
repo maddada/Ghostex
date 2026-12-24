@@ -224,10 +224,8 @@ impl GhostexGpuiApp {
         self.with_inbox_run(|run| run.take(mark, label, sent.clone()), cx);
         self.hold_inbox_run_undo(cx);
         if let Some(sent) = sent {
-            let words = self
-                .inbox_run()
-                .and_then(|run| run.undoable())
-                .map(|undo| undo.words.clone());
+            let words = (self.inbox_run())
+                .and_then(|run| run.undoable().map(|undo| undo.words.clone()));
             self.gx_store_send_inbox_answers(sent, answers, words, cx);
         }
     }
