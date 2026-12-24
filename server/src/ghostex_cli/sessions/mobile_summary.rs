@@ -103,6 +103,7 @@ pub(super) fn mobile_session_list_with_preview(
         .and_then(Value::as_array)
         .map(|list| {
             list.iter()
+                .filter(|session| session.get("isFlowChat") != Some(&Value::Bool(true)))
                 .filter(|session| match &active_project_ids {
                     None => true,
                     Some(ids) => session

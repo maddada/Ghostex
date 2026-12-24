@@ -145,7 +145,9 @@ impl GhostexGpuiApp {
                 visible_session_ids: visible,
             });
         }
-        let (project, group, focused, visible) = match publish.unplaced_for(focus.local_stamp) {
+        let unplaced = publish.unplaced_for(focus.local_stamp);
+        let unplaced = unplaced.filter(|held| self.classic_shows(&held.session));
+        let (project, group, focused, visible) = match unplaced {
             Some(held) => {
                 let project = held.session.project_key();
                 let group = ActiveGroup::Project(project.clone());
@@ -181,18 +183,36 @@ impl GhostexGpuiApp {
         Some(GpuiGxserverPresentationFocusState {
             active_project_id: project.map(|project| project.to_workspace_project_id()),
             active_project_tab_sessions: tabs,
-            focused_session_id: focused.map(|session| session.to_focus_state_session_id()),
+            focused_session_id: focused
+                .filter(|session| self.classic_shows(session))
+                .map(|session| session.to_focus_state_session_id()),
             visible_session_ids: visible
                 .iter()
+                .filter(|session| self.classic_shows(session))
                 .map(SessionKey::to_focus_state_session_id)
                 .collect(),
         })
     }
 
+    /// The chat with Flow can still have the store's focus as the window goes back to Classic.
+    #[cfg(not(ghostex_web))]
+    fn classic_shows(&self, session: &SessionKey) -> bool {
+        !self.gx_store_is_flow_chat(session)
+    }
+
+    #[cfg(ghostex_web)]
+    fn classic_shows(&self, _: &SessionKey) -> bool {
+        true
+    }
+
     /// Publishes the store's focus to the workspace: the active project context, then the focus
     /// state with its tab list, in the order the runtime's publish posted them. Cheap when nothing
-    /// moved: an equal focus state only re-runs the surfaced attach, as the runtime's did.
+    /// moved: an equal focus state only re-runs the surfaced attach, as the runtime's did. While
+    /// the window shows Islands today's window keeps what it had: leaving Islands publishes again.
     pub(crate) fn gx_store_publish_workspace_focus(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.islands_on() {
+            return;
+        }
         if self.gx_store.focus_publish.publishing {
             self.gx_store.focus_publish.publish_again = true;
             return;
@@ -417,6 +437,7 @@ impl GhostexGpuiApp {
     /// CDXC:Automations 2026-07-08:
     /// Mirror macOS `focusQuickAutomationsProject`: selecting the synthetic quick-automations project activates the Quick group and focused overview row; Rust receives the Automate workarea through the active-project context post.
     pub(crate) fn gx_store_open_quick_automations(&mut self, cx: &mut gpui::Context<Self>) {
+        self.leave_islands_for_todays_window(cx);
         let stamp = self.gx_store.core.focus().local_stamp;
         self.gx_store.focus_publish.quick_automations_since = Some(stamp);
         self.gx_store_prune_untouched_drafts(cx);

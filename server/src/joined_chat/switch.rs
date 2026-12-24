@@ -140,6 +140,8 @@ pub(crate) fn kept_apart(db: &Connection, session: &Value) -> Option<&'static st
         Some("A GBot's chat keeps its agent.")
     } else if chief() {
         Some("Ghostex AI's chat keeps its agent.")
+    } else if crate::flow_agent::is_flow_chat(session) {
+        Some("The chat with Flow keeps its agent.")
     } else {
         None
     }

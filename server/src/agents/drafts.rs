@@ -560,6 +560,10 @@ pub(crate) fn switch_draft_agent(
     // create-time resolution strips the marker unless it is asked for, which is
     // what keeps a client from minting a draft by hand.
     create_params.insert("draft".to_string(), json!(was_draft));
+    create_params.insert(
+        crate::flow_lanes::REBUILDS_PARAM.to_string(),
+        json!(lifecycle.session_id.clone()),
+    );
     create_params.insert("launchSettings".to_string(), Value::Object(launch_settings));
     create_params.insert(
         "runtimeSettings".to_string(),

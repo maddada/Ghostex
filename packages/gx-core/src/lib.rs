@@ -31,6 +31,7 @@ mod connection;
 mod core;
 pub mod custom_links;
 mod doc_sync;
+pub mod flow_lanes;
 mod focus;
 pub mod git_menu;
 #[cfg(test)]
@@ -208,8 +209,8 @@ pub use crate::sidebar_actions::{
     plan_group_working_sessions, plan_machine_disable, GROUP_SESSIONS_BY_TAGS_ACTION,
     GROUP_WORKING_SESSIONS_ACTION, GROUP_WORKING_SESSIONS_SETTINGS_SOURCE,
     HIDE_PROJECTS_WITHOUT_SESSIONS_ACTION, MACHINE_DISABLE_SETTINGS_SOURCE,
-    PINNED_ORDER_MANUAL_ACTION, PINNED_ORDER_RECENT_ACTION, UNIFIED_GROUP_BY_PROJECT_ACTION,
-    UNIFIED_WORKING_SECTION_ACTION,
+    PINNED_ORDER_MANUAL_ACTION, PINNED_ORDER_RECENT_ACTION, SWITCH_SIDEBAR_VIEW_ACTION,
+    UNIFIED_GROUP_BY_PROJECT_ACTION, UNIFIED_WORKING_SECTION_ACTION,
 };
 pub use crate::sidebar_actions::{
     open_created_remote_session_terminal, open_remote_session_terminal,
@@ -296,7 +297,7 @@ pub use crate::sidebar_view::{
     machine_state_is_failure, machine_state_short_word, machine_tab_layout,
     machine_tab_reveal_offset, machine_tabs_out_of_view, plan_space_sleep,
     plan_space_switch_restore, project_machine_key, project_slot_plan, rename_shake_key,
-    rendered_session_ids, reveal_plan, session_is_snoozed, session_slot_plan,
+    rendered_session_ids, reveal_plan, session_is_snoozed, session_slot_plan, sidebar_mode_of_row,
     space_for_focused_row, space_landing_project_ids, ArmedAction, CleanupKept,
     CloseAfterDoneInput, Collection, CollectionView, CollectionsState, CoordinatorBadge,
     CoordinatorBadgeTone, CoordinatorMergedWorktree, CoordinatorMergedWorktrees, DelayedSendInput,

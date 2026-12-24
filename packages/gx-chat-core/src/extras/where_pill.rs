@@ -338,7 +338,12 @@ pub fn document(state: &ChatState) -> Value {
     // CDXC:RemoteMachines 2026-12-21 DECISION: Linked chats keep the computer and screen
     // controls. The relay doesn't grant readSessionWhere, so use the session list and leave
     // unknown Git details out rather than claiming that the folder isn't a repository.
-    if !started(state) {
+    // Neither is known on a chat's first moments: whether this is a draft, which has no pill, and
+    // which computer it runs on, which the pill names (CDXC:SessionChat 2026-12-24 in
+    // extras/saved_copy.rs). A chat with rows is no draft, whatever the read is still to say.
+    let known = state.session.computer.computer.is_some()
+        && (state.session.agent_fields_known || !state.messages.list.is_empty());
+    if !known || !started(state) {
         return Value::Null;
     }
     let linked = linked_computer(state);

@@ -22,6 +22,9 @@ use crate::app::model::GpuiAppModalKind;
 use crate::app::window::*;
 use crate::*;
 
+/// The widest a notice beside a sidebar row gets while the window shows Ghostex Flow.
+const LANES_TOAST_WIDTH: f32 = 520.0;
+
 impl GhostexGpuiApp {
     pub(crate) fn schedule_gpui_app_toast_auto_dismiss(
         &mut self,
@@ -111,20 +114,24 @@ impl GhostexGpuiApp {
                     self.app_toast_rows.get(&first).cloned()
                 })
                 .flatten();
-            (view, row)
+            // A change to Ghostex Flow's lanes names two of them.
+            let widest = match self.islands_on() {
+                true => LANES_TOAST_WIDTH,
+                false => GPUI_APP_TOAST_WIDTH,
+            };
+            (view, row, widest)
         });
         let mut chats: Vec<_> = self
             .app_toast_view
             .iter()
             .flat_map(|view| view.read(cx).source_chats().collect::<Vec<_>>())
             .collect();
-        if let Some(session_id) = self.focused_agents_or_companion_shell_session_id()
-            && self.agents_chat_mode_sessions.contains(&session_id)
-            && let Some(chat) = self.native_chat_views.get(&session_id)
-        {
-            chats.push(chat.clone());
+        chats.extend(self.focused_native_chat());
+        if self.islands_on() {
+            chats.extend(self.island_chat_views().cloned());
+        } else {
+            chats.extend(self.native_chat_views.values().cloned());
         }
-        chats.extend(self.native_chat_views.values().cloned());
         ToastPlacement {
             main: self.app_toast_view.clone(),
             beside,

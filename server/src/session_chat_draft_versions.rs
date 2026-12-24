@@ -271,6 +271,37 @@ pub fn save(
     Ok(result)
 }
 
+/// The client id a restored chat's text is saved under: it goes straight into the chat box, since
+/// it is the chat's own and no other device's
+/// (`RESTORED_DRAFT_CLIENT_ID` in packages/gx-chat-core/src/composer/draft_sync.rs).
+const RESTORED_DRAFT_CLIENT_ID: &str = "gxserver-restore";
+
+/// The unsent text of a closed chat comes along to the row it is restored as, as a draft of its
+/// own: the closed row's identities and what they sent stay with it.
+pub(crate) fn carry_unsent(
+    db: &Connection,
+    from: (&str, &str),
+    to: (&str, &str),
+) -> Result<(), DomainStateError> {
+    let Some(draft) = read(db, from.0, from.1)?.filter(|draft| !draft.content.trim().is_empty())
+    else {
+        return Ok(());
+    };
+    let version = DraftVersion {
+        draft_id: uuid::Uuid::new_v4().to_string(),
+        revision: 1,
+    };
+    save(
+        db,
+        to.0,
+        to.1,
+        RESTORED_DRAFT_CLIENT_ID,
+        &draft.content,
+        &version,
+    )?;
+    Ok(())
+}
+
 pub fn require_saved(
     db: &Connection,
     project: &str,

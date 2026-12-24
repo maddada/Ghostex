@@ -119,7 +119,7 @@ pub fn apply_state_frame(
         state.session.connectors_reload = reload;
     }
     if let Some(non_cli) = frame.state.non_cli_mode {
-        state.session.non_cli_mode = non_cli;
+        state.session.non_cli_mode = Some(non_cli);
     }
     if let Some(pills) = frame.state.quote_pills {
         state.session.quote_pills = pills;
@@ -287,16 +287,20 @@ pub fn apply_agent_identity(state: &mut ChatState, patch: &AgentIdentity) {
         session.unavailable_modes = Vec::new();
         session.claude_chrome = Default::default();
         session.connectors_reload = Default::default();
-        session.non_cli_mode = false;
-        session.quote_pills = false;
-        session.switch_to_native_queued = false;
-        session.switch_to_native_wait = None;
         // Ghostex-owned session Inbox state (later/removed/opened/read_pings/resource_index)
         // belongs to the Ghostex session row in SQLite, not to a single underlying agent
         // transcript UUID: wiping it on a reconnect/compaction `agent_session_id` change when a
         // deduped state frame omits `resourceIndex` unmasked removed/snoozed items and flickered
         // them back into the Inbox. Only clear on an explicit agent/account replacement.
         if account_changed {
+            // CDXC:SessionChat 2026-12-24 WHY: Native or Terminal-based belongs to the Ghostex
+            // session, so a new `agent_session_id` alone (a compaction, a fresh start) keeps it.
+            // Clearing it to "Terminal-based" there offered Switch to Native on a Native chat
+            // until the next frame. Another agent leaves it unknown until gxserver says.
+            session.non_cli_mode = None;
+            session.quote_pills = false;
+            session.switch_to_native_queued = false;
+            session.switch_to_native_wait = None;
             *session.later_question_ids = Vec::new();
             *session.removed_question_ids = Vec::new();
             session.retired_page_ids = Vec::new();
@@ -559,7 +563,7 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
     );
     state.session.available_agents = result.available_agents.clone();
     state.session.chat_agents = result.chat_agents.clone();
-    state.session.agents_read = true;
+    state.session.agent_fields_known = true;
     state.session.switchable_agents = result
         .switchable_agents
         .clone()
@@ -643,8 +647,60 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
         state.session.preferred_chat_first = Some(chat_first);
     }
     if let Some(is_thread) = result.is_coordinator_thread {
-        state.session.is_coordinator_thread = is_thread;
+        state.session.is_coordinator_thread = Some(is_thread);
     }
+}
+
+/// Takes whether the chat is Native, and its queued switch, from a read whose transcript is not
+/// applied (a light seed, or a seed a snapshot outran). `newest` is false once a frame has landed:
+/// the frame's word stands then, and the read only fills in what is still unknown.
+///
+/// CDXC:SessionChat 2026-12-24 WHY:
+/// These reads bring `nativeModeSwitchCapable`, so taking that without the mode the same read
+/// carries showed Switch to Native on every loading Native chat until its first snapshot.
+pub fn apply_read_mode(state: &mut ChatState, result: &ReadSessionChatResult, newest: bool) {
+    if !newest && state.session.non_cli_mode.is_some() {
+        return;
+    }
+    let before = (
+        state.session.non_cli_mode,
+        state.session.switch_to_native_queued,
+    );
+    if let Some(non_cli) = result.state.non_cli_mode {
+        state.session.non_cli_mode = Some(non_cli);
+    }
+    if let Some(queued) = result.state.switch_to_native_queued {
+        state.session.switch_to_native_queued = queued;
+        state.session.switch_to_native_wait = result.state.switch_to_native_wait.clone();
+    }
+    if before
+        != (
+            state.session.non_cli_mode,
+            state.session.switch_to_native_queued,
+        )
+    {
+        state.core.request_publish();
+    }
+}
+
+/// Applies a saved copy with `apply`, keeping what only a live read may say about the Switch to
+/// Native offer, and the mode when something newer than the copy already named it.
+pub fn apply_saved_copy(state: &mut ChatState, apply: impl FnOnce(&mut ChatState)) {
+    let session = &state.session;
+    let mode = session.non_cli_mode;
+    let capable = session.native_mode_switch_capable;
+    let default_native = session.native_default_for_agent;
+    let dismissed = session.native_switch_dismissed;
+    let chat_first = session.preferred_chat_first;
+    let is_thread = session.is_coordinator_thread;
+    apply(state);
+    let session = &mut state.session;
+    session.non_cli_mode = mode.or(session.non_cli_mode);
+    session.native_mode_switch_capable = capable;
+    session.native_default_for_agent = default_native;
+    session.native_switch_dismissed = dismissed;
+    session.preferred_chat_first = chat_first;
+    session.is_coordinator_thread = is_thread;
 }
 
 /// Applies one authoritative result: a seed read, a resync read, a snapshot, or the cached
@@ -834,7 +890,7 @@ pub fn apply_authoritative(
         state.session.connectors_reload = reload;
     }
     if let Some(non_cli) = result.state.non_cli_mode {
-        state.session.non_cli_mode = non_cli;
+        state.session.non_cli_mode = Some(non_cli);
     }
     if let Some(pills) = result.state.quote_pills {
         state.session.quote_pills = pills;

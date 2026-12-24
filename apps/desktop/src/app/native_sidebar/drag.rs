@@ -16,6 +16,8 @@ pub(crate) struct SidebarDrag {
     /// Set while the pointer is over a pane that refuses this drag
     /// (`session_pane_placement.rs`); shared by the drag's value and its preview, which fades.
     pub(crate) refused: std::rc::Rc<std::cell::Cell<bool>>,
+    /// What a drop here does, in words under the dragged row; shared like `refused`.
+    pub(crate) hint: std::rc::Rc<std::cell::RefCell<Option<gpui::SharedString>>>,
     /// A session row that only drags onto the Agents panes: the sidebar takes no drop of it (no
     /// reorder line, no move), because the row has no place in this computer's list to move to
     /// (a session of another machine's project).
@@ -33,14 +35,16 @@ pub(crate) enum SidebarDragPreview {
 
 impl Render for SidebarDrag {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let hint = self.hint.borrow().clone();
         let preview = match &self.preview {
             SidebarDragPreview::Space(space) => space.render(self.scale, window),
-            SidebarDragPreview::Row(row) => row.render(&self.title, window),
+            SidebarDragPreview::Row(row) => row.render(&self.title, hint.is_some(), window),
         };
         let refused = self.refused.get();
         div()
             .when(refused, |wrapper| wrapper.opacity(REFUSED_PREVIEW_OPACITY))
             .child(preview)
+            .children(hint.map(|hint| super::row_drag::drop_hint(hint, self.scale)))
     }
 }
 
@@ -84,6 +88,17 @@ impl GhostexGpuiApp {
             return;
         }
         if target_kind == "space-row" && source.kind != "space" {
+            return;
+        }
+        #[cfg(not(ghostex_web))]
+        if source.kind == super::flow::LANE_DRAG {
+            if target_kind == "space" {
+                self.aim_flow_lane_at_space(source, target_id, cx);
+            }
+            return;
+        }
+        #[cfg(not(ghostex_web))]
+        if source.kind == super::flow::PAGE_DRAG {
             return;
         }
         if source.panes_only {
@@ -473,6 +488,12 @@ impl GhostexGpuiApp {
 
     pub(crate) fn finish_native_sidebar_drop(&mut self, cx: &mut Context<Self>) {
         if let Some(command) = self.native_sidebar.drop_command.take() {
+            #[cfg(not(ghostex_web))]
+            if self.finish_flow_drop(&command, cx) {
+                self.finish_workspace_tab_drag(cx);
+                cx.notify();
+                return;
+            }
             if command.get("toProject").is_some() {
                 self.move_dropped_native_sidebar_session_to_project(&command, cx);
             } else if Self::is_unified_pinned_drop(&command) {

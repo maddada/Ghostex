@@ -96,7 +96,7 @@ impl GhostexGpuiApp {
         };
         Some(TerminalPasteTarget {
             view,
-            text_target: focused_terminal_text_target(self.active_mode, self.shell_focus),
+            text_target: self.focused_terminal_kind(),
             session_id: self.focused_terminal_shell_session_id(),
         })
     }
@@ -214,12 +214,10 @@ impl GhostexGpuiApp {
         // Runtime IDs are project-local, so async uploads also retain the
         // originating viewer identity before they can paste their result.
         let runtime_session_id = self
-            .agents_gpui_engine_terminals
-            .get(&session_id)
+            .agents_terminal_record(session_id)
             .map(|record| record.runtime_session_id);
         let originating_view_id = self
-            .agents_gpui_engine_terminals
-            .get(&session_id)
+            .agents_terminal_record(session_id)
             .map(|record| record.view.entity_id());
         let target = GpuiEngineTerminalEventTarget::Agents(session_id);
         let settings = shared_settings::shared_sidebar_settings_snapshot();
@@ -254,8 +252,7 @@ impl GhostexGpuiApp {
         );
         let background = cx.background_executor().clone();
         let viewer_lease = self
-            .agents_gpui_engine_terminals
-            .get(&session_id)
+            .agents_terminal_record(session_id)
             .map(|record| record.pin_viewer());
         cx.spawn(async move |this, cx| {
             let _viewer_lease = viewer_lease;
@@ -323,21 +320,17 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn focused_terminal_shell_session_id(&self) -> Option<TerminalSessionId> {
-        match focused_terminal_text_target(self.active_mode, self.shell_focus) {
-            Some(FocusedTerminalTextTarget::Agents) => focused_agents_terminal_surface_mount_slot(
-                self.active_mode,
-                self.shell_focus,
-                &self.agents_workspace,
-            )
-            .map(|slot| slot.session_id),
+        match self.focused_terminal_kind() {
+            Some(FocusedTerminalTextTarget::Agents) => self
+                .focused_agents_terminal_slot()
+                .map(|slot| slot.session_id),
             _ => None,
         }
     }
 
     pub(crate) fn focused_terminal_is_factory_droid(&self) -> bool {
         self.focused_terminal_shell_session_id()
-            .and_then(|session_id| self.agents_workspace.session(session_id))
-            .and_then(|session| session.agent_icon)
+            .and_then(|session_id| self.agents_terminal_agent_icon(session_id))
             == Some("factory-droid")
     }
 
@@ -433,7 +426,7 @@ impl GhostexGpuiApp {
     )> {
         match self.focused_terminal_text_mount_target()? {
             FocusedTerminalTextMountTarget::Agents(slot_id) => {
-                let record = self.agents_gpui_engine_terminals.get(&slot_id.session_id)?;
+                let record = self.agents_terminal_record(slot_id.session_id)?;
                 Some((
                     GpuiEngineTerminalEventTarget::Agents(slot_id.session_id),
                     record.runtime_session_id,

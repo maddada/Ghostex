@@ -287,6 +287,7 @@ pub const FIELDS: &[Field] = &[
         Kind::Toggle,
     ),
     field("terminal_shaders", "terminalShadersEnabled", Kind::Toggle),
+    field("islands", "islandsEnabled", Kind::Toggle),
     field("remote_tailscale", "remoteTailscaleEnabled", Kind::Toggle),
     field(
         "windows_terminal_backend",

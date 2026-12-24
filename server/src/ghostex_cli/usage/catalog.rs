@@ -665,7 +665,14 @@ pub fn usage() -> String {
     let show_close_after_done = crate::ghostex_cli::built_in_extensions::built_in_extension_enabled(
         ghostex_settings_catalog::built_in_extensions::CLOSE_AFTER_DONE,
     );
+    let show_lanes = crate::ghostex_cli::built_in_extensions::built_in_extension_enabled(
+        ghostex_settings_catalog::built_in_extensions::ISLANDS,
+    );
     let ui_commands = [
+        format_help_command(
+            "lanes [show <lane>] | new | rename | merge | split | delete | move | add | remove | coordinator | hide | unhide | holds | undo | history | suggestions | guide",
+            "Ghostex Flow's lanes (Beta): list them with their chats, put projects and chats in them, say which accounts and apps a Space's chats use, and take a change back; --help has each form",
+        ),
         format_help_command(
             "app show <app.html> | list | guide",
             "Ghostex Apps (Beta): publish an HTML app the user keeps and can install, list the apps, read how to build one",
@@ -940,6 +947,7 @@ pub fn usage() -> String {
     .into_iter()
     .filter(|line| show_connectors || !line.starts_with("  connectors "))
     .filter(|line| show_apps || !line.starts_with("  app "))
+    .filter(|line| show_lanes || !line.starts_with("  lanes "))
     .filter(|line| show_delayed_send || !line.starts_with("  delayed-send "))
     .filter(|line| show_close_after_done || !line.starts_with("  close-after-done "))
     .collect::<Vec<_>>()

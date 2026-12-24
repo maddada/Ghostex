@@ -236,6 +236,8 @@ pub(super) fn to_cli_session(
         "startedByCoordinator",
         &[p("startedByCoordinator")],
     );
+    // The phone's list leaves it out (`is_flow_chat` in server/src/flow_agent/chat.rs).
+    insert_js(&mut map, "isFlowChat", &[p("isFlowChat")]);
     // CDXC:Chief 2026-11-08 WHY: the phone draws Chief's row from this flag and leaves the session out of its project (apps/mobile/app ChiefRow).
     insert_js(&mut map, "isChief", &[p("isChief")]);
     insert_js(&mut map, "chiefEarlier", &[p("chiefEarlier")]);

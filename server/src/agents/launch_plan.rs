@@ -271,6 +271,10 @@ pub(crate) fn create_agent_session_params_for_project(
     } else {
         configured_command
     };
+    // An account the create itself carries is one a person picked in the launcher, whose own pick
+    // sends none; a rebuilt launch and a fork bring the command that goes with theirs.
+    let mut person_picked = read_text_from_map(&runtime_settings, "accountId").is_some()
+        && !runtime_settings.contains_key("accountCommand");
     // `coordinator start-thread --account`: the account is checked here, where the agent and its command are known, and stored as the picked account `apply_new_session` honours (or, for a hub, the hub below starts on).
     let account_named = read_text(params, "account").is_some();
     if let Some(wanted) = read_text(params, "account") {
@@ -287,6 +291,16 @@ pub(crate) fn create_agent_session_params_for_project(
             &wanted,
             account_user_named(params),
         )?;
+        person_picked = account_user_named(params);
+        if !person_picked {
+            crate::accounts::space_pool::refuse_outside(
+                db,
+                project,
+                &runtime_settings,
+                params,
+                &id,
+            )?;
+        }
         runtime_settings.insert("accountId".to_string(), json!(id));
     } else if agentbox_provider.is_none() && !runtime_settings.contains_key("accountId") {
         // New sessions start on a hub (CDXC:AgentProviders 2026-11-19 in accounts/hub/launch.rs),
@@ -301,30 +315,14 @@ pub(crate) fn create_agent_session_params_for_project(
                 .unwrap_or_else(|| provider.id().to_string());
             if !crate::accounts::launch::uses_own_login(&base, provider) {
                 let registry = crate::accounts::store::read(db)?;
-                let skip_workspace = crate::workspaces::session_skips_workspace_context(
+                let pool = crate::accounts::workspace_pool::new_session_pool(
+                    db,
                     project,
-                    Some(&runtime_settings),
-                );
-                let workspace_account = match provider {
-                    crate::accounts::model::Provider::Claude if !skip_workspace => {
-                        let allowed = crate::workspaces::project_claude_account_ids(db, project)?;
-                        if allowed.is_empty() {
-                            None
-                        } else {
-                            let snapshot = crate::accounts::runtime::current_snapshot();
-                            let model = crate::accounts::default_account::launch_model(
-                                provider,
-                                Some(&base),
-                            );
-                            crate::accounts::default_account::quick_launch_account_from_pool(
-                                &registry, &snapshot, provider, &model, &allowed,
-                            )
-                            .map(|a| a.id.clone())
-                        }
-                    }
-                    _ => None,
-                };
-                if workspace_account.is_none() {
+                    &runtime_settings,
+                    params,
+                    provider,
+                )?;
+                if !pool.is_some_and(|pool| pool.decides(&registry, provider, &base)) {
                     if let Some(hub) =
                         crate::accounts::hub::launch::default_hub(&registry, provider)
                     {
@@ -443,20 +441,32 @@ pub(crate) fn create_agent_session_params_for_project(
                 .entry("accountBaseCommand")
                 .or_insert(json!(command));
         }
-        let workspace_account_ids =
-            if crate::workspaces::session_skips_workspace_context(project, Some(&runtime_settings))
-            {
-                Vec::new()
-            } else {
-                crate::workspaces::project_claude_account_ids(db, project)?
-            };
-        crate::accounts::launch::apply_new_session(
+        let pool = crate::accounts::launch::agent_provider(&agent_id, agent_icon.as_deref())
+            .map(|provider| {
+                crate::accounts::workspace_pool::new_session_pool(
+                    db,
+                    project,
+                    &runtime_settings,
+                    params,
+                    provider,
+                )
+            })
+            .transpose()?
+            .flatten();
+        let command = crate::accounts::launch::apply_new_session(
             db,
             &agent_id,
             agent_icon.as_deref(),
-            &workspace_account_ids,
+            pool.as_ref(),
             &mut runtime_settings,
-        )?
+        )?;
+        if person_picked
+            && command.is_some()
+            && crate::flow_lanes::flow_on(&crate::paths::get_gxserver_paths(None))
+        {
+            crate::accounts::space_pool::note_pick(&mut runtime_settings, false);
+        }
+        command
     };
     /*
     CDXC:SessionIdentity 2026-09-30 WHY: A create that names no agent Ghostex knows and only carries a command (Find's resume sends `os-integration-terminal` with `claude --resume <id>`) locked the row to that placeholder id, so `launch_agent_mismatch` refused every hook the agent sent and only the ~20s live-process scan could name it. Chat View cannot open before that, so a session resumed from Find sat in the terminal (observed 2026-09-30, session S90:P3lv0:G41ci: its SessionStart hook arrived 1.5s after launch and was dropped). The agent the command starts is the session's agent from creation; the launch command and account are still resolved under the requested id, so the command runs exactly as given.
@@ -674,6 +684,12 @@ pub(crate) fn create_agent_session_params_for_project(
                             crate::connectors::with_project_cli_env(
                                 db,
                                 project,
+                                crate::flow_lanes::space_of_new_session(
+                                    db,
+                                    project,
+                                    &runtime_settings,
+                                    params,
+                                ),
                                 family.as_deref(),
                                 command,
                             ),
@@ -1034,7 +1050,16 @@ pub(crate) fn create_agent_session_params_for_project(
                         let acp_profile = crate::acp::spec::AcpLaunchProfile {
                             account_wrapper,
                             hub_id: crate::accounts::hub::launch::session_hub_id(&runtime_settings),
-                            connector_envs: crate::connectors::project_cli_env_for_acp(db, project),
+                            connector_envs: crate::connectors::project_cli_env_for_acp(
+                                db,
+                                project,
+                                crate::flow_lanes::space_of_new_session(
+                                    db,
+                                    project,
+                                    &runtime_settings,
+                                    params,
+                                ),
+                            ),
                             append_system_prompt_file,
                             developer_instructions,
                             gbot_chat: is_gbot_chat(Some(&runtime_settings)),

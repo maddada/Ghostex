@@ -759,6 +759,14 @@ async fn finish(
             update.insert(column.into(), json!(false));
         }
         repository.update_session(&update)?;
+        // The chat moved either way; without its lane it is in its project's.
+        let there = ["serverId", "projectId", "sessionId"].map(|field| place::text_of(&to, field));
+        let _ = crate::flow_lanes::follow_chat_to_computer(
+            &worker,
+            &db,
+            [&wanted.0, &wanted.1],
+            [&there[0], &there[1], &there[2]],
+        );
         // They went along; nothing here may still send them.
         crate::session_chat_queue::forget_session_chat_queue(&db, &wanted.0, Some(&wanted.1))
     })

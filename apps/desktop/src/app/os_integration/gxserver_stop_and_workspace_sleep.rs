@@ -207,6 +207,11 @@ impl GhostexGpuiApp {
         {
             return false;
         }
+        // A menu of another area (an island's) is outside the sidebar, and so is a press on a row
+        // of it, which has to reach that row.
+        if self.pointer_on_native_sidebar_menu(cx) {
+            return false;
+        }
         self.dispatch_gpui_sidebar_dismiss_context_menus(cx)
     }
 }

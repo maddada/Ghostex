@@ -93,6 +93,10 @@ impl GhostexGpuiApp {
             self.gx_store.slot_jump.counters.declined_source += 1;
             return;
         }
+        if self.flow_lanes_listed() {
+            self.gx_store_run_flow_lane_slot(slot_number.into(), cx);
+            return;
+        }
         let started = Instant::now();
         let plan = self.gx_store_note_project_slot_hotkey(slot_number, cx);
         let plan_us = started.elapsed().as_micros() as u64;

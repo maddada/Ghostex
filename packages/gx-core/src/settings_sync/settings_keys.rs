@@ -57,6 +57,7 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
     "backgroundModelNameBoardItems",
     "backgroundModelGbotMemory",
     "backgroundModelCommitMessages",
+    "backgroundModelFlowLanes",
     "agentSessionMode",
     "agentDefaultModels",
     "agentDefaultEfforts",

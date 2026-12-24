@@ -88,7 +88,7 @@ pub(crate) fn steers_into_running_turn(state: &ChatState) -> bool {
 /// in a terminal queue that Play can release with Escape.
 pub(super) fn native_antigravity_follow_up(state: &ChatState, send: &PendingSend) -> bool {
     send.sent_while_working
-        && state.session.non_cli_mode
+        && state.session.is_native()
         && send.queued_prompt_id.is_none()
         && send.startup_delivery.is_none()
         && !send.awaiting_attachments

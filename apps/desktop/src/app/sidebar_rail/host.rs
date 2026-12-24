@@ -31,6 +31,21 @@ fn rail_web_place(key: &str) -> Option<WebPlace> {
 impl GhostexGpuiApp {
     /// What item `key` shows now: whether it applies here and whether its page or view is on screen.
     pub(crate) fn sidebar_rail_item_state(&self, key: &str, cx: &gpui::App) -> RailItemState {
+        let mut state = self.sidebar_rail_item_state_in_work_area(key, cx);
+        // Islands is where the pages go, so none of them is on screen.
+        if self.islands_on()
+            && (rail_web_place(key).is_some()
+                || matches!(
+                    key,
+                    "usage" | "storage" | "mediaGen" | "agentsHub" | "allAutomations"
+                ))
+        {
+            state.showing = false;
+        }
+        state
+    }
+
+    fn sidebar_rail_item_state_in_work_area(&self, key: &str, cx: &gpui::App) -> RailItemState {
         let mut state = RailItemState::default();
         let snapshot = self.native_sidebar.snapshot.as_ref();
         if let Some(place) = rail_web_place(key) {
@@ -132,7 +147,8 @@ impl GhostexGpuiApp {
         } else {
             crate::browser_favicon_cache_lookup(&link.url, None).map(|favicon| favicon.image)
         };
-        let showing = self.web_place_on() == Some(WebPlace::Link)
+        let showing = !self.islands_on()
+            && self.web_place_on() == Some(WebPlace::Link)
             && crate::app::custom_links::custom_link_page_link()
                 .is_some_and(|showing| showing.id == link.id);
         Some(RailLinkPin {
@@ -189,7 +205,7 @@ impl GhostexGpuiApp {
             id: id.to_string(),
             title: self.extension_view_title(extension_id),
             image: extension.map(|extension| extension.icon_image.clone()),
-            showing: self.active_mode == mode,
+            showing: self.active_mode == mode && !self.islands_on(),
         })
     }
 
@@ -227,7 +243,8 @@ impl GhostexGpuiApp {
         _window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let showing = self.web_place_on() == Some(WebPlace::Link)
+        let showing = !self.islands_on()
+            && self.web_place_on() == Some(WebPlace::Link)
             && crate::app::custom_links::custom_link_page_link()
                 .is_some_and(|showing| showing.id == id);
         if showing {
