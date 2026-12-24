@@ -1740,7 +1740,8 @@ pub(crate) fn note_published_page(
     let _ = published_page_tags(&state.paths.root_dir, db, key);
 }
 
-/// Question tags on unretired pages published by `key` via `ghostex show`:
+/// Question tags on unretired pages published by `key` via `ghostex show`, and on the sections
+/// opened through their links:
 /// `TAG -> (answered, page_id, page_title)`. Refreshes the in-memory `published_tags_cache`.
 pub(crate) fn published_page_tags(
     root_dir: &Path,
@@ -1775,6 +1776,21 @@ pub(crate) fn published_page_tags(
                     != PublishedTagStatus::Open;
             simple.insert(upper.clone(), settled);
             out.insert(upper, (settled, summary.id.clone(), summary.title.clone()));
+        }
+    }
+    // The sections opened through links on those pages ask under tags of this chat too.
+    for id in read_linked_page_ids(db, &key.0, &key.1) {
+        let Some(summary) = crate::visual_pages::linked_page_summary(root_dir, &id, &key.0, &key.1)
+        else {
+            continue;
+        };
+        for tag in summary.tags {
+            let settled = summary.answered
+                || published_tag_status(&tag, summary.created_ms, &tag_times, &cli_withdrawn)
+                    != PublishedTagStatus::Open;
+            simple.entry(tag.clone()).or_insert(settled);
+            out.entry(tag)
+                .or_insert_with(|| (settled, id.clone(), summary.title.clone()));
         }
     }
     if let Ok(mut cache) = published_tags_cache().lock() {
@@ -2199,13 +2215,19 @@ pub(crate) fn list_unpasted_pages(
 
 /// The pages opened through links on this session's cover pages (`note_linked_page`), as the
 /// open list's askers (those still waiting) and as resource index entries (all of them, so an
-/// answered one reads answered). A page's address is its cover's, with its own id.
+/// answered one reads answered). A page's address is its cover's, with its own id, or this
+/// gxserver's own when no reply holds the cover.
+///
+/// CDXC:Coordinators 2026-12-24 WHY:
+/// User, of a page's row in Pings on the phone: "When I click on it, I see this notice. It says this question is not in the chat anymore." Its cover was published straight into the coordinator's Inbox by a thread, so no reply held the cover, the section was listed with no address, and every client's tap gave up.
 fn linked_pages(
     state: &AppState,
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
     read: &[ResourceEntry],
+    tag_times: &TranscriptTagTimes,
+    cli_withdrawn: &HashMap<String, i64>,
 ) -> (Vec<OpenAsker>, Vec<ResourceEntry>) {
     let ids = read_id_list(db, project_id, session_id, LINKED_KEY);
     if ids.is_empty() {
@@ -2227,16 +2249,54 @@ fn linked_pages(
             .iter()
             .find(|entry| entry.id == summary.cover)
             .and_then(|entry| entry.url.as_deref())
-            .and_then(|url| url.find("/visual/").map(|at| &url[..at]))
-            .map(|base| format!("{base}/visual/{id}"));
-        if !summary.answered {
+            .and_then(|url| url.find("/visual/").map(|at| url[..at].to_string()))
+            .unwrap_or_else(|| format!("http://127.0.0.1:{}", state.metadata.port));
+        let url = Some(format!("{url}/visual/{id}"));
+        // Its questions settle as a published page's do: answered in the reader's own words, or
+        // withdrawn by the agent.
+        let states: Vec<PublishedTagStatus> = summary
+            .tags
+            .iter()
+            .map(|tag| published_tag_status(tag, summary.created_ms, tag_times, cli_withdrawn))
+            .collect();
+        let status = if summary.answered {
+            "answered"
+        } else if states.is_empty() || states.contains(&PublishedTagStatus::Open) {
+            "waiting"
+        } else if states
+            .iter()
+            .all(|state| *state == PublishedTagStatus::AnsweredInWords)
+        {
+            "answered"
+        } else {
+            "withdrawn"
+        };
+        let tags: Vec<String> = if status == "waiting" {
+            summary
+                .tags
+                .iter()
+                .zip(&states)
+                .filter(|(_, state)| **state == PublishedTagStatus::Open)
+                .map(|(tag, _)| tag.clone())
+                .collect()
+        } else {
+            summary.tags.clone()
+        };
+        if status == "waiting" {
             open.push(OpenAsker {
                 id: id.clone(),
                 kind: AskerKind::Page,
                 form: None,
-                waiting: 1,
+                waiting: crate::visual_pages::page_question_counts(&state.paths.root_dir, &id)
+                    .map_or(1, |(answered, total)| total.saturating_sub(answered))
+                    .min(if tags.is_empty() {
+                        usize::MAX
+                    } else {
+                        tags.len()
+                    })
+                    .max(1),
                 latest_turn: false,
-                tags: Vec::new(),
+                tags: tags.clone(),
                 at: summary.created_ms,
                 seen_only: summary.awaits_seen,
                 unpasted_published: false,
@@ -2246,17 +2306,13 @@ fn linked_pages(
             id,
             kind: "page".to_string(),
             title: summary.title,
+            untagged_questions: !summary.awaits_seen && tags.is_empty(),
+            tags,
             at_ms: summary.created_ms,
-            status: if summary.answered {
-                "answered"
-            } else {
-                "waiting"
-            }
-            .to_string(),
+            status: status.to_string(),
             url,
             linked_from: Some(summary.cover),
             awaits_seen: summary.awaits_seen,
-            untagged_questions: !summary.awaits_seen,
             ..ResourceEntry::default()
         });
     }
@@ -2781,7 +2837,15 @@ fn read_open(
             .collect()
     };
     // The sections opened through links on this session's cover pages, which no reply holds.
-    let (linked_open, linked_entries) = linked_pages(state, db, project_id, session_id, &read);
+    let (linked_open, linked_entries) = linked_pages(
+        state,
+        db,
+        project_id,
+        session_id,
+        &read,
+        &tag_times,
+        &cli_withdrawn,
+    );
     let (unpasted_open, unpasted_entries) = unpasted_published_pages(
         state,
         db,

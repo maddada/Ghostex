@@ -517,6 +517,8 @@ pub(crate) async fn start_gxserver_background(
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
+            #[cfg(target_os = "linux")]
+            crate::platform::linux_desktop_env::join_desktop(&mut command);
             format!("pid {}", spawn_detached(&mut command)?)
         }
     };
