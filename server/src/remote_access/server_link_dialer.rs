@@ -511,7 +511,18 @@ fn sweep_prepare(state: &AppState) -> Vec<OutgoingLink> {
     if let Ok(db) = crate::storage::open_gxserver_database(paths) {
         links::prune_pins(paths, &db);
     }
-    let mut file = links::read(paths);
+    // Links that can't be read just now are kept as they are, tunnels too, until they can.
+    static UNREADABLE: AtomicBool = AtomicBool::new(false);
+    let mut file = match links::read_checked(paths) {
+        Ok(file) => file,
+        Err(error) => {
+            if !UNREADABLE.swap(true, Ordering::SeqCst) {
+                eprintln!("[gxserver] server links can't be read {error}; they are kept as they are until they can");
+            }
+            return Vec::new();
+        }
+    };
+    UNREADABLE.store(false, Ordering::SeqCst);
     // Ended links are listed a while, then dropped.
     if file
         .outgoing
@@ -1048,10 +1059,12 @@ fn end_both_ways(state: &AppState, link: &OutgoingLink) {
     // Only the row this computer pinned for that link (review of #674, finding 1): another
     // pairing of the same computer (Connect a Computer, with its SSH key line and Easy Connect
     // key) is left as it is.
-    let pinned = link
-        .peer_device_key
-        .as_deref()
-        .and_then(|key| links::pinned_row_for_key(paths, key));
+    let Ok(pinned) =
+        links::pinned_row_for_key(paths, link.peer_device_key.as_deref().unwrap_or_default())
+    else {
+        // The links can't be read just now: it ends at its next ask.
+        return;
+    };
     if let Some((device_id, pin)) = pinned {
         if let Ok(db) = crate::storage::open_gxserver_database(paths) {
             if let Ok(Some(removed)) = super::paired_devices::remove_paired_device(
