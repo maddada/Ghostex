@@ -124,6 +124,7 @@ pub(crate) fn prune_old_pages(
                         invalidate_record_cache(&path);
                         // The chats that list the page read their lists again.
                         PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
+                        crate::session_chat_resources::invalidate_page(&id);
                     }
                 }
             }
@@ -406,13 +407,15 @@ fn store_record_cache(path: &Path, record: Arc<serde_json::Value>) {
 }
 
 /// Whether the page `id` has no record any more (deleted with its age or its retirement,
-/// `prune_old_pages`). A record that cannot be read right now is not gone.
+/// `prune_old_pages`). A record that cannot be read right now is not gone, nor is one whose whole
+/// folder is missing.
 pub(crate) fn is_page_gone(gxserver_state_dir: &Path, id: &str) -> bool {
     is_page_id(id)
         && matches!(
             read_record_shared_checked(gxserver_state_dir, id),
             RecordRead::Missing
         )
+        && visual_pages_dir(gxserver_state_dir).is_dir()
 }
 
 pub(super) enum RecordRead {
