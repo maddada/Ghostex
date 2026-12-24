@@ -45,6 +45,8 @@ pub mod freefall;
 pub mod git_provider;
 /// Remote screen's status and its `remoteScreenStateChanged` frame; used module-qualified.
 pub mod mac_permissions;
+/// What gxserver says to an answer for an agent's approval that is already over; used module-qualified.
+pub mod over_approval;
 /// Pairing v2 (GitHub #495): device keys, Pending and the three match words; used module-qualified.
 pub mod pairing;
 pub mod peek;

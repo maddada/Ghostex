@@ -248,13 +248,15 @@ pub fn relay_card(session: &Value) -> Option<Value> {
 
 /// The other agent a thread at its usage limit can move to (Codex to Claude, Claude to Codex):
 /// offered while that agent has a saved account a session could use. Picked, gxserver stops the
-/// thread's wait and asks its coordinator to carry the work on in a thread of that agent
-/// (`switch_agent_message`).
+/// thread's wait, gives the same thread to that agent and tells it to carry on
+/// (joined_chat/switch.rs `carry_on_with`). A thread on another computer, or one whose new agent did
+/// not start, is carried on by its coordinator in a new thread (`switch_agent_message`).
 ///
 /// CDXC:Coordinators 2026-12-09 DECISION: User, about a Codex thread's limit card that offered only
 /// Turn on, Wait and Stop: "why isnt one of the options switch to claude for example or anothrr
-/// account". The coordinator starts the new thread because it owns the work item, the brief and the
-/// folder; gxserver has no way to move a running session to another agent.
+/// account". Until 2026-12-24 the coordinator always started a new thread for it, because gxserver
+/// had no way to give a running session another agent (CDXC:SessionChat 2026-12-24 in
+/// joined_chat/role.rs).
 fn switch_agent_offer(provider: crate::accounts::model::Provider) -> Option<Value> {
     use crate::accounts::model::Provider;
     let (other, agent_id, label) = match provider {
@@ -262,12 +264,24 @@ fn switch_agent_offer(provider: crate::accounts::model::Provider) -> Option<Valu
         Provider::Claude => (Provider::Codex, "codex", "Codex"),
     };
     (!crate::accounts::store::switchable(other).is_empty())
-        .then(|| json!({ "agentId": agent_id, "label": label }))
+        .then(|| json!({ "agentId": agent_id, "label": label, "inPlace": true }))
 }
 
 /// A thread's title as its coordinator's cards name it.
 pub fn thread_title_of(session: &Value) -> String {
     super::endpoint::session_title_of(session)
+}
+
+/// What the coordinator (or lead) is told once the same thread goes on with the agent picked on its
+/// limit card.
+pub fn switched_agent_message(thread_ref: &str, thread_title: &str, agent_id: &str) -> String {
+    let label = match agent_id {
+        "codex" => "Codex",
+        _ => "Claude",
+    };
+    format!(
+        "The user picked \"Switch to {label}\" on the usage limit card of thread {thread_ref} (\"{thread_title}\"): its accounts were out of room. The same thread goes on with {label} now, and Ghostex told it to carry on. Its task, folder, branch and work item stay as they are, so there is nothing to do: its next report comes as usual."
+    )
 }
 
 /// What a lead is told when the user picks Switch to <agent> on a linked worker's limit card.
@@ -532,6 +546,35 @@ fn live_card(thread: &RelayKey, key: &str) -> Option<Value> {
         .map(|live| live.card.clone())
 }
 
+/// The refusal of an answer to the approval card `key`, which ended with no newer card in its
+/// place: how it was answered. `None` when the thread shows another card, or never showed this one.
+fn card_ended(thread: &RelayKey, key: &str) -> Option<DomainStateError> {
+    let ended = {
+        let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
+        let relay = relays.get(thread).filter(|relay| relay.live.is_none())?;
+        relay
+            .settled
+            .iter()
+            .rev()
+            .map(|(_, card)| card)
+            .find(|card| card["key"] == key && card["prompt"]["kind"] == "approval")?["prompt"]
+            .clone()
+    };
+    let mut shown = Map::new();
+    for (from, to) in [
+        ("tool", "promptTool"),
+        ("summary", "promptSummary"),
+        ("toolUseId", "toolUseId"),
+    ] {
+        if let Some(value) = ended.get(from).filter(|value| value.is_string()) {
+            shown.insert(to.to_string(), value.clone());
+        }
+    }
+    Some(crate::session_chat_send::over_approvals::approval_over(
+        &thread.1, &thread.2, &shown,
+    ))
+}
+
 /// What a relayed answer names: the coordinator chat it was sent from and the card it answers.
 #[derive(Clone, Debug)]
 pub struct RelayedAnswer {
@@ -623,16 +666,22 @@ fn relayed_thread(
             .to_string()
     };
     let named = (named("serverId"), named("projectId"), named("sessionId"));
-    let carrying: Vec<RelayKey> = relays()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .iter()
-        .filter(|(_, relay)| relay.live.as_ref().is_some_and(|live| live.key == key))
-        .map(|(thread, _)| thread.clone())
-        .collect();
+    // The threads the card is open on, then those it ended on, whose refusal says how.
+    let carrying: Vec<RelayKey> = {
+        let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
+        let open = relays
+            .iter()
+            .filter(|(_, relay)| relay.live.as_ref().is_some_and(|live| live.key == key));
+        let ended = relays
+            .iter()
+            .filter(|(_, relay)| relay.settled.iter().any(|(_, card)| card["key"] == key));
+        open.chain(ended)
+            .map(|(thread, _)| thread.clone())
+            .collect()
+    };
     if !named.1.is_empty() && !named.2.is_empty() {
         // A chat core names no computer (cores before 2026-12-05 never do): a thread on another
-        // computer is the one of those ids whose open card was clicked.
+        // computer is the one of those ids whose card was clicked.
         if named.0.is_empty() {
             if let Some(remote) = carrying
                 .iter()
@@ -656,6 +705,8 @@ fn relayed_thread(
     ))
 }
 
+use crate::agents::subworker_links::is_subworker_under;
+
 /// Whether `thread` (on this computer or another) is a thread of `coordinator` or a worker
 /// linked under a local lead (`lead_links`).
 fn thread_of(
@@ -668,11 +719,13 @@ fn thread_of(
             .is_some_and(|record| record.coordinator_key() == *coordinator)
             || crate::agents::lead_links::read_lead_link(db, &thread.1, &thread.2)?
                 .is_some_and(|link| link.lead_key() == *coordinator)
+            || is_subworker_under(db, "", &thread.1, &thread.2, coordinator)
     } else {
         super::read_remote_thread(db, thread)?
             .is_some_and(|record| record.coordinator_key() == *coordinator)
             || crate::agents::lead_links::read_remote_lead_link(db, &thread.0, &thread.1, &thread.2)
                 .is_some_and(|link| link.lead_key() == *coordinator)
+            || is_subworker_under(db, &thread.0, &thread.1, &thread.2, coordinator)
     })
 }
 
@@ -720,9 +773,9 @@ pub fn begin_relayed_answer(
             ));
         }
         let Some(card) = live_card(&relay_key, &key) else {
-            return Err(refused(
-                "That card changed before your answer arrived. Look at it again.",
-            ));
+            return Err(card_ended(&relay_key, &key).unwrap_or_else(|| {
+                refused("That card changed before your answer arrived. Look at it again.")
+            }));
         };
         let coordinator_title = repository
             .get_session(&coordinator.0, &coordinator.1)
@@ -837,12 +890,18 @@ pub fn begin_peer_relayed_answer(
                 super::started_by_peer_coordinator(session, peer_server, &coordinator)
             })
             .ok_or_else(|| refused("That session is not one of this coordinator's threads."))?;
-        let Some(card) = super::peer_thread_card(&session)
-            .filter(|card| card["key"].as_str() == Some(key.as_str()))
-        else {
-            return Err(refused(
-                "That card changed before your answer arrived. Look at it again.",
-            ));
+        let card = match super::peer_thread_card(&session) {
+            Some(card) if card["key"].as_str() == Some(key.as_str()) => card,
+            None if kind == "approval" => {
+                return Err(crate::session_chat_send::over_approvals::approval_over(
+                    &thread.0, &thread.1, params,
+                ))
+            }
+            _ => {
+                return Err(refused(
+                    "That card changed before your answer arrived. Look at it again.",
+                ))
+            }
         };
         let label = Some(text(peer, "label"))
             .filter(|label| !label.is_empty())

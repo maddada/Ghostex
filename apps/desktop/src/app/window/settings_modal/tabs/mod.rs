@@ -22,6 +22,7 @@ pub(crate) mod follow_main;
 pub(crate) mod freefall;
 pub(crate) mod general;
 pub(crate) mod grok_bot;
+mod hey_ghostex;
 pub(crate) mod hotkeys;
 pub(crate) mod integrations;
 pub(crate) mod mac_permissions;
@@ -77,7 +78,13 @@ pub(crate) fn settings_tab_view(
             browser_profiles::browser_profiles_tab_view(store, window, cx)
         }
         SettingsTabId::Updates => updates::updates_tab_view(store, cx),
-        SettingsTabId::Remote => remote::remote_tab_view(store, window, cx),
+        SettingsTabId::Remote
+        | SettingsTabId::DevicesPairing
+        | SettingsTabId::DevicesSaved
+        | SettingsTabId::DevicesThisComputer
+        | SettingsTabId::DevicesTailscale
+        | SettingsTabId::DevicesScreen
+        | SettingsTabId::DevicesAdvanced => remote::remote_tab_view(store, tab, window, cx),
         SettingsTabId::Sync => sync::sync_tab_view(store, cx),
         SettingsTabId::Projects => projects::projects_tab_view(store, window, cx),
         SettingsTabId::Agents => agents::agents_tab_view(store, window, cx),

@@ -655,17 +655,34 @@ pub fn pending_sends_as_messages(pending: &[PendingSend]) -> Vec<ChatRow> {
                 })
                 .collect();
             // Startup queue echoes and restored pending sends join after transcript filtering.
+            // Words of Ghostex's own in it go as they do from the recorded row (`shown_message`).
             let plain = crate::session::appended_notes::without_system_blocks(&entry.text);
             if plain.as_deref() == Some("") && blocks.is_empty() {
                 return None;
             }
+            // What the user typed here shows whole, also where it quotes Ghostex.
+            let typed_here = entry.queued_prompt_id.is_none() && entry.startup_delivery.is_none();
+            let user_wrote =
+                typed_here && crate::transcript::ghostex_words::is_the_users(&entry.text);
+            let plain = match crate::transcript::internal_wake::read(&entry.text) {
+                crate::transcript::ghostex_words::Words::Mixed(kept) if !user_wrote => Some(kept),
+                _ => plain,
+            };
             let text = plain.as_deref().unwrap_or(&entry.text);
             if !text.trim().is_empty() {
                 blocks.push(ChatBlock::Text {
                     text: text.to_owned(),
                 });
             }
-            let startup_delivery = entry.startup_delivery.clone().or_else(|| {
+            // The card's Details read gxserver's own text from the echo (`composer/delivery_card.rs`).
+            let worded = entry.startup_delivery.clone().map(|mut delivery| {
+                delivery.error_message = delivery
+                    .error_message
+                    .as_deref()
+                    .map(crate::composer::delivery_words::note_words);
+                delivery
+            });
+            let startup_delivery = worded.or_else(|| {
                 entry
                     .queued_prompt_id
                     .clone()
@@ -695,6 +712,7 @@ pub fn pending_sends_as_messages(pending: &[PendingSend]) -> Vec<ChatRow> {
                 message_number: None,
                 message_ref: None,
                 held_notes: None,
+                user_wrote,
                 compaction: None,
             };
             let command = entry

@@ -11,7 +11,9 @@ use super::{
 use crate::{
     GhostexGpuiApp,
     app::helpers::{
-        menu_letters::{lettered_label, picked_menu_letter, types_a_character},
+        menu_letters::{
+            menu_key_cell, menu_row_key, menu_tile_letter, picked_menu_letter, types_a_character,
+        },
         *,
     },
 };
@@ -300,15 +302,15 @@ impl GhostexGpuiApp {
                         && row["command"]["action"] == ghostex_gx_core::COMMANDS_ACTION
                 })
             {
-                row["suffix"] = Value::from(shortcut);
+                row["keyLabel"] = Value::from(shortcut);
             }
             for row in rows.iter_mut() {
-                if row.get("suffix").is_none()
+                if row.get("keyLabel").is_none()
                     && let Some(hotkey) = row["hotkey"].as_str()
                     && let Some(label) = crate::app::hotkeys::gpui_configured_hotkey_label(hotkey)
                         .filter(|label| !label.is_empty())
                 {
-                    row["suffix"] = Value::from(label);
+                    row["keyLabel"] = Value::from(label);
                 }
             }
             // A row the rail reaches (pinned or under its ⋯) is the rail's
@@ -992,6 +994,8 @@ impl GhostexGpuiApp {
                 command[CONFIRMED_IN_PLACE] = true.into();
             }
             let action = NativeSidebarAction { command };
+            #[cfg(not(ghostex_web))]
+            self.note_flow_start(&action.command);
             if item["keepOpen"] != true {
                 self.close_native_sidebar_menu(window, cx);
             }
@@ -1324,7 +1328,7 @@ impl GhostexGpuiApp {
                 return;
             }
         }
-        // An action's underlined letter does what a click on it does. Other keys that type
+        // An action's letter does what a click on it does. Other keys that type
         // something are the menu's too, so they never reach what is behind it. Space picks the
         // selected row, below.
         let key = if key != "space" && types_a_character(&event.keystroke) {

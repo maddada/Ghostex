@@ -57,14 +57,19 @@ pub(super) fn with_engine<T>(
     // The sign-ins choice and the outside-chats switch as gxserver holds them, so a settings file
     // the app hasn't updated yet (or copied back over, on Windows with WSL) never reads as an edit
     // made here (held_settings.rs). Held values locked by another process: this step waits.
-    let settings = crate::held_settings::with_held(
-        &state.paths,
-        crate::session_lifecycle::read_sidebar_settings(&state.paths),
-    )
-    .map_err(|error| DomainStateError {
-        code: "unavailable",
-        message: format!("Settings sync waits: {error}"),
-    })?;
+    // A settings file the system refuses to read waits too: read as missing, every synced setting
+    // would go out as its default.
+    let settings = crate::shared_settings_file::read_shared_settings_checked(&state.paths)
+        .and_then(|settings| crate::held_settings::with_held(&state.paths, settings))
+        .map_err(|error| {
+            // Sync asks every few seconds: one line per start is enough.
+            static LOGGED: std::sync::Once = std::sync::Once::new();
+            LOGGED.call_once(|| eprintln!("Settings sync waits: {error}"));
+            DomainStateError {
+                code: "unavailable",
+                message: "Couldn't read this computer's settings file, so sync has to wait. Check that you can open the file, then try again.".to_string(),
+            }
+        })?;
     let existed = SyncStore::exists(&db)?;
     let mut loaded = SyncStore::load(&db)?;
     let loaded_text = serde_json::to_string(&loaded).ok();
@@ -544,6 +549,7 @@ impl Engine<'_> {
             .entries
             .get(&tag_list_key)
             .and_then(|entry| entry.value.clone());
+        let dropped = self.settings_dropped_by(&incoming);
         let outcome = merge_entries(&mut self.store.entries, incoming);
         if outcome.changed.contains(&tag_list_key) {
             self.keep_status_entries_merged(tag_list_before);
@@ -555,7 +561,8 @@ impl Engine<'_> {
         }
         self.take_over_late(&outcome.changed);
         let at_ms = now_ms();
-        let conflicts = self.settle_for_primary(outcome.conflicts);
+        let conflicts = self.keep_dropped_settings(dropped, outcome.conflicts);
+        let conflicts = self.settle_for_primary(conflicts);
         let notes = conflicts
             .into_iter()
             // A value a computer only seeded (CDXC:SettingsSync in categories.rs) was never an edit

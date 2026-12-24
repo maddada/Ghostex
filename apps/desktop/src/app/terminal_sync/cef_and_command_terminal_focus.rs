@@ -158,6 +158,8 @@ impl GhostexGpuiApp {
         // Broadcast mode hides the pages it covers, in the panel and in their own windows alike
         // (app/broadcast_cover.rs).
         visible_tab_ids.retain(|tab_id| !self.browser_tab_broadcast_covered(*tab_id));
+        // A crashed page's card stands in for it (app/browser_page_crash.rs).
+        visible_tab_ids.retain(|tab_id| self.browser_tab_crash(*tab_id).is_none());
 
         for (tab_id, surface) in &self.browser_surfaces {
             let surface_visible = visible_tab_ids.contains(tab_id);

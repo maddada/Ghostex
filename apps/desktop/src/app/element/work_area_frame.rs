@@ -273,6 +273,7 @@ fn add_notched_card(
     path: &mut PathBuilder,
     card: Bounds<Pixels>,
     notch: WorkAreaCardNotch,
+    radius: f32,
     inset: f32,
 ) {
     let d = px(inset);
@@ -283,7 +284,7 @@ fn add_notched_card(
         card.bottom() - d,
     );
     let (step_x, step_y) = notch_step(card, notch, inset);
-    let outer = px(WORK_AREA_FRAME_RADIUS - inset);
+    let outer = px(radius - inset);
     let convex = |path: &mut PathBuilder, radius: Pixels, to: gpui::Point<Pixels>| {
         path.arc_to(point(radius, radius), px(0.0), false, true, to);
     };
@@ -352,6 +353,31 @@ fn add_card_notch_tab(path: &mut PathBuilder, card: Bounds<Pixels>, notch: WorkA
     path.close();
 }
 
+/// The same for an island, whose whole `radius` round rectangle the ground leaves out: the tab
+/// also fills the corner outside the step's rounded top, where nothing else tints the glass.
+#[cfg(not(ghostex_web))]
+fn add_island_notch_tab(
+    path: &mut PathBuilder,
+    island: Bounds<Pixels>,
+    notch: WorkAreaCardNotch,
+    radius: f32,
+) {
+    let (left, top) = (island.left(), island.top());
+    let right = left + px(notch.width);
+    let bottom = top + px(notch.height);
+    let (outer, inner) = (px(radius), px(notch.radius()));
+    let arc = |path: &mut PathBuilder, radius: Pixels, clockwise: bool, to| {
+        path.arc_to(point(radius, radius), px(0.0), false, clockwise, to);
+    };
+    path.move_to(point(left, top));
+    path.line_to(point(right + outer, top));
+    arc(path, outer, false, point(right, top + outer));
+    path.line_to(point(right, bottom - inner));
+    arc(path, inner, true, point(right - inner, bottom));
+    path.line_to(point(left, bottom));
+    path.close();
+}
+
 /// CDXC:Titlebar 2026-12-07 DECISION:
 /// User (window buttons page, Q775 A "glass tab"): "Sidebar closed: the rail's glass reaches under the buttons as a tab (Q775 A), and the work area's corner steps around it." The card keeps its layout and its 1pt border's room; with the step it paints its fill (`work_area_card_notched_fill`, under glass), its tab (the rail's colour, `work_area_card_notch_overlay`) and its border as paths, and the header's band starts past the step (render/workarea_header/band.rs). Opaque themes paint the tab over the card, so nothing passing under the header shows in it; under glass the card leaves the tab out of its tint and the gutter ring tints it, so it reads as the rail's glass.
 ///
@@ -374,7 +400,7 @@ pub(crate) fn work_area_card_notched_fill(notch: WorkAreaCardNotch) -> impl Into
                     return Some(cached.clone());
                 }
                 let mut fill = PathBuilder::fill();
-                add_notched_card(&mut fill, bounds, notch, 0.0);
+                add_notched_card(&mut fill, bounds, notch, WORK_AREA_FRAME_RADIUS, 0.0);
                 let built = fill.build().ok()?;
                 cache.insert(win_key, (cache_key, built.clone()));
                 Some(built)
@@ -462,7 +488,8 @@ pub(crate) fn work_area_card_notch_overlay(
                 );
                 let built_fill = fill.build().ok();
                 let mut line = PathBuilder::stroke(px(WORK_AREA_FRAME_BORDER));
-                add_notched_card(&mut line, card, notch, WORK_AREA_FRAME_BORDER / 2.0);
+                let inset = WORK_AREA_FRAME_BORDER / 2.0;
+                add_notched_card(&mut line, card, notch, WORK_AREA_FRAME_RADIUS, inset);
                 let built_line = line.build().ok();
                 cache.insert(win_key, (cache_key, built_fill.clone(), built_line.clone()));
                 (built_fill, built_line)
@@ -478,6 +505,55 @@ pub(crate) fn work_area_card_notch_overlay(
     .absolute()
     .top_0()
     .left_0()
+    .size_full()
+}
+
+/// An island of Flow under the macOS lights, `radius` round, which steps around them as the work
+/// area card does: its fill, under what it shows.
+#[cfg(not(ghostex_web))]
+pub(crate) fn island_step_fill(notch: WorkAreaCardNotch, radius: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _cx| {
+            let mut fill = PathBuilder::fill();
+            add_notched_card(&mut fill, bounds, notch, radius, 0.0);
+            if let Ok(path) = fill.build() {
+                window.paint_path(path, workspace_column_background());
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+/// The same island's tab under the lights and its border, over what it shows.
+#[cfg(not(ghostex_web))]
+pub(crate) fn island_step_overlay(
+    notch: WorkAreaCardNotch,
+    radius: f32,
+    border: gpui::Hsla,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _cx| {
+            let mut tab = PathBuilder::fill();
+            add_island_notch_tab(&mut tab, bounds, notch, radius);
+            if let Ok(path) = tab.build() {
+                // The ground leaves out the whole island, the tab with it.
+                if window_glass_active() {
+                    window.paint_path(path.clone(), sidebar_glass_tint());
+                }
+                window.paint_path(path, crate::app::helpers::work_area_card_notch_tab_color());
+            }
+            let mut line = PathBuilder::stroke(px(WORK_AREA_FRAME_BORDER));
+            let inset = WORK_AREA_FRAME_BORDER / 2.0;
+            add_notched_card(&mut line, bounds, notch, radius, inset);
+            if let Ok(path) = line.build() {
+                window.paint_path(path, border);
+            }
+        },
+    )
+    .absolute()
     .size_full()
 }
 
@@ -586,7 +662,9 @@ pub(crate) fn work_area_frame_glass_gutter(
                 ring.line_to(point(bounds.left(), strip));
                 ring.close();
                 match notch {
-                    Some(notch) => add_notched_card(&mut ring, card, notch, 0.0),
+                    Some(notch) => {
+                        add_notched_card(&mut ring, card, notch, WORK_AREA_FRAME_RADIUS, 0.0)
+                    }
                     None => add_rounded_rect(&mut ring, card, px(WORK_AREA_FRAME_RADIUS)),
                 }
                 let built = ring.build().ok()?;
@@ -604,11 +682,72 @@ pub(crate) fn work_area_frame_glass_gutter(
     .size_full()
 }
 
-/// The sidebar's tint under a work area with no card, where the islands lie on it as the card lies
-/// on its gutter: the strip above the sidebar, then everything right of it. `beside_rail` is the
-/// rail's width while nothing is between the two.
+/// The cards that lie on `work_area_frame_glass_ground`, each with its radius, as their owner last
+/// laid them out.
 #[cfg(not(ghostex_web))]
-pub(crate) fn work_area_frame_glass_ground(beside_rail: Option<f32>) -> impl IntoElement {
+pub(crate) type GroundCards = std::rc::Rc<RefCell<Vec<(Bounds<Pixels>, Pixels)>>>;
+
+/// A zero-paint box that adds itself to `cards`: put it where a card is, not inside its border.
+#[cfg(not(ghostex_web))]
+pub(crate) fn work_area_ground_card(cards: GroundCards, radius: Pixels) -> impl IntoElement {
+    canvas(
+        move |bounds, _, _| cards.borrow_mut().push((bounds, radius)),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
+/// The ground as rectangles that do not overlap: `bounds` right of `left`, and all of it above
+/// `top`, but for the `cards`, which are cut off at `top`.
+#[cfg(not(ghostex_web))]
+fn glass_ground_rects(
+    bounds: Bounds<Pixels>,
+    left: Pixels,
+    top: Pixels,
+    cards: &[(Bounds<Pixels>, Pixels)],
+) -> Vec<Bounds<Pixels>> {
+    let mut edges = vec![bounds.top(), top, bounds.bottom()];
+    edges.extend(
+        cards
+            .iter()
+            .flat_map(|(card, _)| [card.top(), card.bottom()]),
+    );
+    edges.retain(|y| *y >= bounds.top() && *y <= bounds.bottom());
+    edges.sort_by(|a, b| a.as_f32().total_cmp(&b.as_f32()));
+    edges.dedup();
+    let mut rects = Vec::new();
+    for band in edges.windows(2) {
+        let (from, to) = (band[0], band[1]);
+        let mut inside: Vec<_> = cards
+            .iter()
+            .filter(|(card, _)| card.top().max(top) <= from && card.bottom() >= to)
+            .map(|(card, _)| (card.left(), card.right()))
+            .collect();
+        inside.sort_by(|a, b| a.0.as_f32().total_cmp(&b.0.as_f32()));
+        inside.push((bounds.right(), bounds.right()));
+        let mut x = if from < top { bounds.left() } else { left };
+        for (card_left, card_right) in inside {
+            let end = card_left.min(bounds.right());
+            if end > x {
+                rects.push(Bounds::from_corners(point(x, from), point(end, to)));
+            }
+            x = x.max(card_right);
+        }
+    }
+    rects
+}
+
+/// The sidebar's tint under a work area with no card of its own: the strip above the sidebar, then
+/// everything right of it but the `cards` (Flow's islands), which tint themselves. `beside_rail` is
+/// the rail's width while nothing is between the two.
+///
+/// CDXC:Islands 2026-12-24 WHY: this tinted the ground under the islands too, and an island's own tint on top of it hid the artwork or the desktop behind its chat almost completely (user: "the bg of the chat transcript isn't transparent it looks like. this has to match how it was in classic layout"). The cards are left out for the reason the gutter is a ring (CDXC:Workarea 2026-11-05 above). They are read in paint, after every card is laid out, and kept for the frames in which the cached strip is not. Rectangles and not one path with holes like the gutter: where two islands overlap, as while one is dragged, such a path is filled again.
+#[cfg(not(ghostex_web))]
+pub(crate) fn work_area_frame_glass_ground(
+    beside_rail: Option<f32>,
+    cards: GroundCards,
+) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _cx| {
@@ -625,12 +764,28 @@ pub(crate) fn work_area_frame_glass_ground(beside_rail: Option<f32>) -> impl Int
                     bounds.top() + px(WORK_AREA_FRAME_MARGIN),
                 ),
             };
+            let cards = cards.borrow();
             let tint = sidebar_glass_tint();
-            for (from, to) in [
-                (bounds.origin, point(bounds.right(), top)),
-                (point(left, top), point(bounds.right(), bounds.bottom())),
-            ] {
-                window.paint_quad(gpui::fill(Bounds::from_corners(from, to), tint));
+            for rect in glass_ground_rects(bounds, left, top, &cards) {
+                window.paint_quad(gpui::fill(rect, tint));
+            }
+            // What a card's rounded corners leave free: the inner edge of a border around the
+            // card has the card's shape, and the mask leaves only the corners of the border.
+            let below = Bounds::from_corners(point(bounds.left(), top), bounds.bottom_right());
+            for (card, radius) in cards.iter() {
+                let corners = gpui::ContentMask {
+                    bounds: card.intersect(&below),
+                };
+                window.with_content_mask(Some(corners), |window| {
+                    window.paint_quad(gpui::quad(
+                        card.dilate(*radius),
+                        *radius * 2.0,
+                        gpui::transparent_black(),
+                        *radius,
+                        tint,
+                        gpui::BorderStyle::Solid,
+                    ));
+                });
             }
         },
     )
@@ -724,4 +879,57 @@ pub(crate) fn forget_work_area_frame_window(window_id: gpui::WindowId) {
     NOTCHED_FILL_PATHS.with(|cache| cache.borrow_mut().remove(&key));
     NOTCH_OVERLAY_PATHS.with(|cache| cache.borrow_mut().remove(&key));
     NOTCH_BAND_SPACER_PATHS.with(|cache| cache.borrow_mut().remove(&key));
+}
+
+#[cfg(all(test, not(ghostex_web)))]
+mod glass_ground_tests {
+    use super::*;
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), gpui::size(px(w), px(h)))
+    }
+
+    #[test]
+    fn the_ground_is_not_tinted_under_the_cards() {
+        let radius = px(12.0);
+        let cards = [
+            (rect(210.0, 0.0, 300.0, 594.0), radius),
+            // Two in a column, the lower one under a dragged card, and one past the window's edge.
+            (rect(516.0, 0.0, 200.0, 290.0), radius),
+            (rect(516.0, 296.0, 200.0, 298.0), radius),
+            (rect(600.0, 400.0, 200.0, 100.0), radius),
+            (rect(806.0, 0.0, 700.0, 594.0), radius),
+            // On its way out over the top, as while the lanes slide.
+            (rect(720.0, -100.0, 80.0, 300.0), radius),
+        ];
+        let rects = glass_ground_rects(rect(0.0, 0.0, 1000.0, 600.0), px(200.0), px(6.0), &cards);
+        let tints = |x: f32, y: f32| {
+            let at = point(px(x), px(y));
+            rects.iter().filter(|rect| rect.contains(&at)).count()
+        };
+        for (x, y) in [
+            (351.0, 301.0),
+            (401.0, 591.0),
+            (601.0, 101.0),
+            (650.0, 450.0),
+            (750.0, 450.0),
+            (750.0, 100.0),
+            (997.0, 303.0),
+        ] {
+            assert_eq!(tints(x, y), 0, "under a card at {x},{y}");
+        }
+        for (x, y) in [
+            (101.0, 3.0),
+            (750.0, 3.0),
+            (204.0, 301.0),
+            (513.0, 303.0),
+            (603.0, 293.0),
+            (750.0, 300.0),
+            (603.0, 597.0),
+            (999.0, 597.0),
+        ] {
+            assert_eq!(tints(x, y), 1, "on the ground at {x},{y}");
+        }
+        assert_eq!(tints(101.0, 301.0), 0, "the sidebar tints itself");
+    }
 }

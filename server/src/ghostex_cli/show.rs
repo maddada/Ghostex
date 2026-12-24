@@ -423,7 +423,7 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         // instructions, layout hints, and check warnings go to stderr.
         let hint = hint.map(|hint| format!("{hint}\n")).unwrap_or_default();
         if forwarded_to_coordinator {
-            let bucket = if awaits_seen { "Statuses" } else { "Pings" };
+            let bucket = if awaits_seen { "Review" } else { "Pings" };
             eprintln!(
                 "Published \"{title}\" directly to your coordinator's Inbox under {bucket}: {url}\n{hint}Link [{title}]({url}) in your final report (not the local HTML file path). No need to ask your coordinator to publish or paste it; user answers route straight back to you."
             );
@@ -432,7 +432,7 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
                 "Published \"{title}\" directly to your lead's chat: {url}\n{hint}Link [{title}]({url}) in your final report (not the local HTML file path). User answers route straight back to you."
             );
         } else if auto_surfaced_in_inbox {
-            let bucket = if awaits_seen { "Statuses" } else { "Pings" };
+            let bucket = if awaits_seen { "Review" } else { "Pings" };
             eprintln!(
                 "Published \"{title}\" directly to your Inbox under {bucket}.\n{hint}No need to paste the ```visual block in chat."
             );
@@ -585,6 +585,9 @@ struct ShowPage {
 fn local_page(file: &str) -> CliResult<ShowPage> {
     let path = absolute_path(file);
     let source = read_source(&path)?;
+    if let Some(refusal) = crate::visual_pages::doubled_page_refusal(&source) {
+        return Err(CliError::Other(refusal));
+    }
     let fixed = autofix_page(&source);
     let base_dir = path.parent().unwrap_or(Path::new("/"));
     let prepared = prepare_page(&fixed.html, base_dir).map_err(|error| {

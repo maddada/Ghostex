@@ -6,7 +6,8 @@
 //! `/api/closeProjectToRecent` on this computer, `/api/removeProject` down a remote machine's
 //! tunnel. The daemon's presentation drops a removed or parked project for every client
 //! (`should_include_presentation_project`), so nothing local has to be edited by hand here: the
-//! store and every other client learn it from the stream.
+//! store hides the project from the press (`gx_store_hide_project`) until the stream says so, as
+//! it tells every other client.
 //!
 //! CDXC:RemoteMachines 2026-09-25 WHY:
 //! A remote project's Close now parks it on the REMOTE daemon (`/api/closeProjectToRecent`), the
@@ -21,10 +22,12 @@
 
 use std::time::Duration;
 
-use ghostex_gx_core::{ProjectKey, local_project_group_project_id};
+use ghostex_gx_core::{Event, Intent, ProjectKey, local_project_group_project_id};
 use serde_json::{Value, json};
 
 use super::super::gx_rpc;
+use super::super::host::now_ms;
+use super::super::sidebar_lifecycle::log_failed_call;
 use crate::GhostexGpuiApp;
 use crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode;
 
@@ -44,17 +47,29 @@ impl GhostexGpuiApp {
         self.gx_store.create.counters.project_removes += 1;
         if let Some(machine_id) = project.machine.remote_id() {
             let machine_id = machine_id.to_string();
-            self.gx_store_remove_remote_project(&machine_id, &project.project_id, cx);
+            self.gx_store_remove_remote_project(&machine_id, project, cx);
             return;
         }
-        // A failure was an unhandled rejection in the runtime: no toast, and the row stays.
-        cx.spawn(async move |_, _| {
-            let _ = gx_rpc(
+        self.gx_store_hide_project(&project, cx);
+        cx.spawn(async move |this, cx| {
+            let removed = gx_rpc(
                 None,
                 "/api/removeProject",
                 json!({ "projectId": project.project_id }),
             )
             .await;
+            if let Err(error) = removed {
+                log_failed_call(&error.path, &error.message);
+                let _ = this.update(cx, |this, cx| {
+                    this.gx_store_unhide_project(&project, cx);
+                    this.gx_store_create_toast(
+                        "error",
+                        ghostex_i18n::tr("Couldn't remove the project"),
+                        Some(ghostex_i18n::tr("It's back in the sidebar. Try again, or restart Ghostex if it keeps happening.")),
+                        cx,
+                    )
+                });
+            }
         })
         .detach();
     }
@@ -89,19 +104,20 @@ impl GhostexGpuiApp {
             return;
         }
         self.gx_store.create.counters.project_removes += 1;
-        self.gx_store_remove_remote_project(&machine_id, &project.project_id, cx);
+        self.gx_store_remove_remote_project(&machine_id, project, cx);
     }
 
     fn gx_store_remove_remote_project(
         &mut self,
         machine_id: &str,
-        project_id: &str,
+        project: ProjectKey,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.gx_store_hide_project(&project, cx);
         let task = self.start_gpui_remote_sidebar_rpc(
             machine_id,
             "/api/removeProject",
-            Some(json!({ "projectId": project_id })),
+            Some(json!({ "projectId": project.project_id })),
             REMOTE_TIMEOUT,
             GpuiRemoteSidebarRpcMode::Awaited,
             cx,
@@ -109,10 +125,11 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             if task.await.is_err() {
                 let _ = this.update(cx, |this, cx| {
+                    this.gx_store_unhide_project(&project, cx);
                     this.gx_store_create_toast(
                         "warning",
-                        "Remote project removal failed",
-                        Some("The project wasn't removed from that computer. Try again."),
+                        ghostex_i18n::tr("Couldn't remove the project"),
+                        Some(ghostex_i18n::tr("It's back in the sidebar. Check that its computer is on, then try again.")),
                         cx,
                     );
                 });
@@ -166,14 +183,28 @@ impl GhostexGpuiApp {
                 return;
             }
             self.gx_store.create.counters.project_closes += 1;
-            self.start_gpui_remote_sidebar_rpc(
+            self.gx_store_hide_project(&project, cx);
+            let task = self.start_gpui_remote_sidebar_rpc(
                 &machine_id,
                 "/api/closeProjectToRecent",
                 Some(json!({ "projectId": project.project_id })),
                 REMOTE_TIMEOUT,
-                GpuiRemoteSidebarRpcMode::FireAndForget,
+                GpuiRemoteSidebarRpcMode::Awaited,
                 cx,
-            )
+            );
+            cx.spawn(async move |this, cx| {
+                if task.await.is_err() {
+                    let _ = this.update(cx, |this, cx| {
+                        this.gx_store_unhide_project(&project, cx);
+                        this.gx_store_create_toast(
+                            "error",
+                            ghostex_i18n::tr("Couldn't close the project"),
+                            Some(ghostex_i18n::tr("It's back in the sidebar. Check that its computer is on, then try again.")),
+                            cx,
+                        );
+                    });
+                }
+            })
             .detach();
             return;
         }
@@ -188,15 +219,69 @@ impl GhostexGpuiApp {
         self.gx_store.create.counters.project_closes += 1;
         // CDXC:Projects 2026-06-24-12:38:
         // GPUI reuses SidebarApp's macOS close/remove split. Close must call the gxserver park endpoint with the project id resolved from the live presentation group, then consume gxserver's authoritative parked row; never synthesize a Recent Project row or map Close to hard delete when resolution or the daemon mutation fails.
-        cx.spawn(async move |_, _| {
-            let _ = gx_rpc(
+        let project = ProjectKey {
+            project_id: project_id.clone(),
+            ..project
+        };
+        self.gx_store_hide_project(&project, cx);
+        cx.spawn(async move |this, cx| {
+            let closed = gx_rpc(
                 None,
                 "/api/closeProjectToRecent",
                 json!({ "projectId": project_id }),
             )
             .await;
+            if let Err(error) = closed {
+                log_failed_call(&error.path, &error.message);
+                let _ = this.update(cx, |this, cx| {
+                    this.gx_store_unhide_project(&project, cx);
+                    this.gx_store_create_toast(
+                        "error",
+                        ghostex_i18n::tr("Couldn't close the project"),
+                        Some(ghostex_i18n::tr("It's back in the sidebar. Try again, or restart Ghostex if it keeps happening.")),
+                        cx,
+                    )
+                });
+            }
         })
         .detach();
+    }
+
+    /// Close and Remove take the project out of the sidebar on the press.
+    ///
+    /// CDXC:Projects 2026-12-24 DECISION:
+    /// User, on the page "What else can feel instant", picked "Rename or close a project": both show at once. If it fails, the old name or the project is back, and the name that was typed is kept for the next try. Before, each waited for the project's computer to answer.
+    fn gx_store_hide_project(&mut self, project: &ProjectKey, cx: &mut gpui::Context<Self>) {
+        self.gx_store_run_project_intent(
+            Intent::HideProject {
+                project: project.clone(),
+            },
+            cx,
+        );
+    }
+
+    fn gx_store_unhide_project(&mut self, project: &ProjectKey, cx: &mut gpui::Context<Self>) {
+        self.gx_store_run_project_intent(
+            Intent::UnhideProject {
+                project: project.clone(),
+            },
+            cx,
+        );
+    }
+
+    /// One of the sidebar's own project edits, drawn right away.
+    pub(crate) fn gx_store_run_project_intent(
+        &mut self,
+        intent: Intent,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let output = self.gx_store.core.handle(Event::Intent(intent), now_ms());
+        if !output.changes.is_empty() {
+            self.gx_store.sidebar_list.note_changes(&output.changes);
+            self.gx_store_update_sidebar_list(cx);
+            #[cfg(not(ghostex_web))]
+            self.gx_store_publish_workspace_focus(cx);
+        }
     }
 
     /// `createAppToastRequest(level, title, description)` on the app modal host.

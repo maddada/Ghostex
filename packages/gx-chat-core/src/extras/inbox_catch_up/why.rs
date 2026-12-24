@@ -6,24 +6,33 @@
 //! name. In a coordinator's chat it is the request its line of work was opened for; in any other
 //! chat it is the user's last message before the item came. An item neither is known for has no line.
 
+use ghostex_gx_protocol::chat::{ChatBlock, ChatMessage, ChatRole, ChatSource};
 use serde_json::{json, Value};
 
 use crate::extras::work_cards::at_ms;
 use crate::state::ChatState;
+use crate::transcript::reference_words::{
+    one_line, pieces_value, reference_pieces, words_of, Piece,
+};
 
 use super::text;
 
 /// The most of the words the line and its tooltip carry.
 const MAX_CHARS: usize = 600;
 
-/// `{label, text}`, or `null` when what was asked is not known.
+/// `{label, text, pieces}`, or `null` when what was asked is not known.
 pub(super) fn asked(state: &ChatState, row: &Value) -> Value {
     let words = match crate::extras::work_source::work_of(state) {
         Some(work) => item_of(state, work, row).and_then(|item| request_of(item, row)),
         None => own_message(state, row),
     };
     match words {
-        Some(words) => json!({ "label": "You asked for this", "text": words }),
+        // `pieces` only when a picture is among the words; an older phone draws `text`.
+        Some(words) => json!({
+            "label": "You asked for this",
+            "text": words_of(&words),
+            "pieces": pieces_value(&words),
+        }),
         None => Value::Null,
     }
 }
@@ -169,17 +178,17 @@ fn item_of<'a>(state: &ChatState, work: &'a Value, row: &Value) -> Option<&'a Va
 }
 
 /// The request behind a line of work when the row came: its newest one from before, else its first.
-fn request_of(item: &Value, row: &Value) -> Option<String> {
+fn request_of(item: &Value, row: &Value) -> Option<Vec<Piece>> {
     let rows = item["requests"]["rows"].as_array()?;
     let came = row["at"].as_i64();
     let before = rows.iter().rev().find(|request| {
         came.is_none_or(|came| at_ms(text(request, "at")).is_none_or(|asked| asked <= came))
     });
-    one_line(text(before.or_else(|| rows.first())?, "text"))
+    line(text(before.or_else(|| rows.first())?, "text"))
 }
 
 /// The user's last message before the row came, in a chat with no lines of work.
-fn own_message(state: &ChatState, row: &Value) -> Option<String> {
+fn own_message(state: &ChatState, row: &Value) -> Option<Vec<Piece>> {
     let messages = &state.messages.composed;
     let from = row["messageId"]
         .as_str()
@@ -196,22 +205,91 @@ fn own_message(state: &ChatState, row: &Value) -> Option<String> {
             (None, Some(came)) => message.timestamp.is_none_or(|sent| sent <= came),
             (None, None) => true,
         })
-        .filter_map(|(_, message)| crate::composer::sent_history::card(message))
-        .find_map(|card| {
-            let words = crate::transcript::page_answers::split_all_page_answers(&card.text).1;
-            one_line(&crate::transcript::page_change::plain_text(&words))
-        })
+        .find_map(
+            |(_, message)| match crate::composer::sent_history::card(message) {
+                Some(card) => {
+                    let words =
+                        crate::transcript::page_answers::split_all_page_answers(&card.text).1;
+                    line(&crate::transcript::page_change::plain_text(&words))
+                }
+                None => pictures_only(message),
+            },
+        )
 }
 
-fn one_line(words: &str) -> Option<String> {
-    let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.is_empty() {
+/// "Image #1 Image #2" for a message of the user's that is pictures and no words, which
+/// `sent_history::card` skips.
+fn pictures_only(message: &ChatMessage) -> Option<Vec<Piece>> {
+    if message.role != ChatRole::User || message.source != ChatSource::Transcript || message.queued
+    {
         return None;
     }
-    if line.chars().count() <= MAX_CHARS {
-        return Some(line);
+    let mut pieces = Vec::new();
+    for (index, block) in message.blocks.iter().enumerate() {
+        let ChatBlock::ImageRef { path, .. } = block else {
+            return None;
+        };
+        if index > 0 {
+            pieces.push(Piece {
+                text: " ".to_string(),
+                path: None,
+            });
+        }
+        pieces.push(Piece {
+            text: format!("Image #{}", index + 1),
+            path: path.clone().filter(|path| !path.is_empty()),
+        });
     }
-    let mut cut: String = line.chars().take(MAX_CHARS).collect();
-    cut.push('\u{2026}');
-    Some(cut)
+    (!pieces.is_empty()).then_some(pieces)
+}
+
+fn line(words: &str) -> Option<Vec<Piece>> {
+    let line = one_line(&reference_pieces(words), MAX_CHARS);
+    (!line.is_empty()).then_some(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PICTURE: &str = "[Image #1](/home/m/.local/share/ghostex/i/1.png)";
+
+    fn message(id: &str, blocks: Value) -> ChatMessage {
+        serde_json::from_value(json!({
+            "id": id, "role": "user", "source": "transcript", "timestamp": 1, "blocks": blocks,
+        }))
+        .unwrap()
+    }
+
+    fn asked_in(blocks: Value) -> Option<String> {
+        let mut state = ChatState::default();
+        state.messages.composed = vec![std::sync::Arc::new(message("a", blocks))];
+        own_message(&state, &json!({ "at": 5 })).map(|words| words_of(&words))
+    }
+
+    #[test]
+    fn a_request_stored_with_links_reads_as_words() {
+        let of = |words: String| {
+            let item = json!({ "requests": { "rows": [{ "text": words }] } });
+            request_of(&item, &json!({})).map(|words| words_of(&words))
+        };
+        assert_eq!(
+            of(format!("{PICTURE} I went ahead")).unwrap(),
+            "Image #1 I went ahead"
+        );
+        assert_eq!(of(PICTURE.to_string()).unwrap(), "Image #1");
+        let long = of(format!("{}{PICTURE} after", "a".repeat(MAX_CHARS - 9))).unwrap();
+        assert!(long.ends_with("Image #1\u{2026}"), "{long}");
+        assert_eq!(long.chars().count(), MAX_CHARS);
+    }
+
+    #[test]
+    fn the_users_last_message_reads_as_words() {
+        let words = json!([{ "type": "text", "text": format!("look {PICTURE}") }]);
+        assert_eq!(asked_in(words).unwrap(), "look Image #1");
+        let pictures = json!([
+            { "type": "image-ref", "path": "/a.png" }, { "type": "image-ref", "path": "/b.png" }
+        ]);
+        assert_eq!(asked_in(pictures).unwrap(), "Image #1 Image #2");
+    }
 }

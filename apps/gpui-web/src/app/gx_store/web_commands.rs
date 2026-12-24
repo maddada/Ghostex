@@ -1,29 +1,20 @@
 //! What a sidebar command does in the browser: the desktop's own `sidebar_*.rs` executor files (symlinked into this folder) in the desktop's order, then the page's parts: the sidebar's own state (the core's `SidebarUiStore`, saved to localStorage under the same keys and formats the desktop uses), a row's menu, and focus (the page opens the session in its work area).
 use ghostex_gx_core as sidebar_ui;
+use ghostex_gx_core::protocol::LifecycleState;
 use ghostex_gx_core::{
-    Event, HoverAction, Intent, MenuItem, SectionId, SidebarMenus, SidebarUiIntent,
+    Event, HoverAction, Intent, MenuItem, SectionId, SidebarMenus, SidebarMode, SidebarUiIntent,
+    ToggleAllProjectsInput,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::host::now_ms;
 use crate::GhostexGpuiApp;
 
+// What a command does to the sidebar's own state (collapse, Collapse All, hidden items, multi-selection): the desktop's `sidebar_command_intent` and its helpers (`extracted-items.txt`).
+include!(concat!(env!("OUT_DIR"), "/sidebar_ui_commands.rs"));
+
 fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
-}
-
-fn section_id(value: &str) -> Option<SectionId> {
-    Some(match value {
-        "browser" => SectionId::Browser,
-        "pinned" => SectionId::Pinned,
-        "autopilot" => SectionId::Autopilot,
-        "drafts" => SectionId::Drafts,
-        "working" => SectionId::Working,
-        "sessions" => SectionId::Sessions,
-        "parked" => SectionId::Parked,
-        "snoozed" => SectionId::Snoozed,
-        _ => return None,
-    })
 }
 
 impl GhostexGpuiApp {
@@ -81,76 +72,6 @@ impl GhostexGpuiApp {
         changed
     }
 
-    fn sidebar_ui_intent(&self, command: &Value) -> Option<SidebarUiIntent> {
-        let text = |key: &str| command.get(key).and_then(Value::as_str).map(str::to_string);
-        match command.get("type").and_then(Value::as_str)? {
-            "toggleGroup" => Some(SidebarUiIntent::ToggleGroupCollapsed {
-                group_id: text("groupId")?,
-            }),
-            "toggleHoverActions" => Some(SidebarUiIntent::ToggleHoverActions {
-                storage_id: text("groupId")?,
-            }),
-            "toggleProjectFolders" => Some(SidebarUiIntent::ToggleProjectFolders {
-                storage_id: text("groupId")?,
-            }),
-            "toggleSection" => Some(SidebarUiIntent::ToggleSection {
-                storage_id: text("groupId")?,
-                section: section_id(command.get("section").and_then(Value::as_str)?)?,
-            }),
-            "toggleCoordinator" => Some(SidebarUiIntent::ToggleCoordinatorCollapsed {
-                sidebar_session_id: text("sessionId")?,
-            }),
-            "toggleCoordinatorOlder" => Some(SidebarUiIntent::ToggleCoordinatorOlderThreads {
-                sidebar_session_id: text("sessionId")?,
-            }),
-            "toggleMachineFold" => Some(SidebarUiIntent::ToggleMachineFold { key: text("key")? }),
-            "machineNotice" => Some(SidebarUiIntent::SetMachineNoticeCollapsed {
-                machine_id: text("machineId")?,
-                state: text("collapsedState"),
-            }),
-            "selectSpace" => Some(SidebarUiIntent::SelectSpace {
-                space_id: text("spaceId")?,
-            }),
-            "setSidebarMode" => Some(SidebarUiIntent::SetSidebarMode {
-                mode: ghostex_gx_core::SidebarMode::parse(
-                    command.get("mode").and_then(Value::as_str)?,
-                )?,
-            }),
-            "toggleTagFilter" => Some(SidebarUiIntent::ToggleTagFilter { tag: text("tag")? }),
-            // The panel below the Projects list (native_sidebar/extension_panel/dock.rs).
-            "extensionDock" => match command.get("op").and_then(Value::as_str)? {
-                "dock" => Some(SidebarUiIntent::DockExtension {
-                    extension_id: text("extensionId")?,
-                }),
-                "undock" => Some(SidebarUiIntent::UndockExtension {
-                    extension_id: text("extensionId")?,
-                }),
-                "select" => Some(SidebarUiIntent::SelectDockedExtension {
-                    extension_id: text("extensionId")?,
-                }),
-                "fold" => Some(SidebarUiIntent::SetExtensionDockFolded {
-                    folded: command.get("folded").and_then(Value::as_bool)?,
-                }),
-                "height" => Some(SidebarUiIntent::SetExtensionDockHeight {
-                    height: u32::try_from(command.get("height").and_then(Value::as_u64)?).ok()?,
-                }),
-                _ => None,
-            },
-            "sidebarAction" if command["action"] == "showHidden" => {
-                Some(SidebarUiIntent::ToggleShowHidden)
-            }
-            "sidebarAction" if command["action"] == "showAllProjects" => {
-                Some(SidebarUiIntent::ToggleShowAllProjects)
-            }
-            "selectSession" if matches!(command["mode"].as_str(), Some("clear" | "focus")) => {
-                Some(SidebarUiIntent::SetSelectedSessions {
-                    session_ids: Vec::new(),
-                })
-            }
-            _ => None,
-        }
-    }
-
     /// A sidebar command, through the desktop's own store handlers in the desktop's order (`native_sidebar/actions.rs` `dispatch_native_sidebar_ui`), each on the envelope it expects: a gxserver message wrapped as `{type: "command", message}`, a renderer command at the top level. Left out are the handlers for what a page does not have: remote machines, Keep Awake, Space Sleep's views.
     pub(crate) fn web_run_sidebar_command(&mut self, command: Value, cx: &mut gpui::Context<Self>) {
         if !self.gx_store_sidebar_list_ready() {
@@ -202,10 +123,10 @@ impl GhostexGpuiApp {
             Some("command") => command["message"].clone(),
             _ => command,
         };
-        if let Some(intent) = self.sidebar_ui_intent(&command) {
+        if let Some(intent) = self.sidebar_command_intent(&command) {
             self.gx_store_apply_sidebar_ui_intent(intent, cx);
-            // The sidebar's own state is the whole answer; a clear-selection click also focuses, below.
-            if command["type"] != "selectSession" {
+            // The sidebar's own state is the whole answer; a plain click on a row also focuses, below.
+            if command["type"] != "selectSession" || command["mode"] != "focus" {
                 return;
             }
         }
@@ -226,6 +147,15 @@ impl GhostexGpuiApp {
             if let Some(session) = session {
                 self.web_open_session(session, cx);
             }
+            return;
+        }
+        if command["type"] == "openAutomationsPage" {
+            self.dispatch_gpui_workspace_action_toast(
+                "info",
+                "Automations are not available in the browser",
+                "Open this from the Ghostex app.",
+                cx,
+            );
             return;
         }
         log::info!("sidebar command not handled on web: {}", command["type"]);
@@ -331,8 +261,22 @@ impl GhostexGpuiApp {
             }
         }
         if self.web_shows_terminal(&session) {
+            let asleep = self
+                .gx_store
+                .core
+                .presentation()
+                .session(&session)
+                .is_some_and(|row| row.lifecycle_state != LifecycleState::Running);
+            if !asleep
+                || super::gx_store_lifted::gpui_wake_sleeping_sessions_on_select_from_shared_settings(
+                    &crate::shared_settings::shared_sidebar_settings_snapshot(),
+                )
+            {
+                self.web_wake_shown_terminal(&session, cx);
+            }
             self.ensure_terminal(&session, cx);
         }
+        self.web_remember_open_session();
         // The desktop reveals what it focuses (`gx_store_apply_sidebar_reveal`), which the web build
         // does not compile; the Unified half opens what folds the row away, so a thread opened
         // from a Workers list or a link unfolds its coordinator (CDXC:Sidebar 2026-11-09 in gx-core
@@ -348,6 +292,113 @@ impl GhostexGpuiApp {
         self.gx_store_prune_untouched_drafts(cx);
         self.web_sync_git_active_project(cx);
         cx.notify();
+    }
+
+    /// Starts the terminal the work area shows when it isn't running, then attaches to it.
+    ///
+    /// CDXC:WebGpui 2026-12-24 WHY: a new terminal is made asleep and gxserver refuses to attach to one that isn't running. The desktop wakes it in the attach itself; the page only attached, so every New Terminal opened in the browser stayed black and took no typing, after a reload too.
+    pub(crate) fn web_wake_shown_terminal(
+        &mut self,
+        session: &ghostex_gx_core::SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let running = self
+            .gx_store
+            .core
+            .presentation()
+            .session(session)
+            .is_some_and(|row| row.lifecycle_state == LifecycleState::Running);
+        // A Cloud Box wakes its own (cloud_boxes.rs). A row can say running before its terminal has started, so only one this page already shows is taken at its word.
+        if (running && self.terminals.contains_key(session))
+            || session.machine.remote_id().is_some()
+            || !self.web_shows_terminal(session)
+            || !self.web_host.waking_terminals.insert(session.clone())
+        {
+            return;
+        }
+        let session = session.clone();
+        let params = json!({
+            "projectId": session.project_id,
+            "sessionId": session.session_id,
+            "reason": "gpui-web",
+        });
+        cx.spawn(async move |this, cx| {
+            let woken = super::gx_rpc(None, "/api/wakeSession", params).await;
+            let _ = this.update(cx, |this, cx| {
+                this.web_host.waking_terminals.remove(&session);
+                if let Err(error) = woken {
+                    log::warn!("could not wake the terminal: {}", error.message);
+                    this.gx_store_show_lifecycle_failure(
+                        super::sidebar_lifecycle::FailedStep::Wake,
+                        Some(&session),
+                        cx,
+                    );
+                    return;
+                }
+                // The view made before the wake was turned away, so a new one attaches.
+                this.terminals.remove(&session);
+                if this.web_visible_session() == Some(&session) && this.web_shows_terminal(&session)
+                {
+                    this.ensure_terminal(&session, cx);
+                    if this.native_sidebar.menu.is_none() {
+                        this.defer_in_main_window(cx, Self::sidebar_keyboard_active_surface);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Writes the open session into the page's address (the `?session=` link [`Self::web_open_linked_session`] reads), so a reload opens it again instead of an empty work area.
+    pub(crate) fn web_remember_open_session(&self) {
+        let Some(session) = self
+            .open_session
+            .as_ref()
+            .filter(|session| session.machine.remote_id().is_none())
+        else {
+            return;
+        };
+        // The link is read without decoding, so an id that would need encoding is left out.
+        let plain = |id: &str| {
+            id.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        if !plain(&session.project_id) || !plain(&session.session_id) {
+            return;
+        }
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let location = window.location();
+        let (Ok(path), Ok(search), Ok(hash)) =
+            (location.pathname(), location.search(), location.hash())
+        else {
+            return;
+        };
+        let mut parameters: Vec<String> = search
+            .trim_start_matches('?')
+            .split('&')
+            .filter(|pair| {
+                !pair.is_empty() && !pair.starts_with("session=") && !pair.starts_with("surface=")
+            })
+            .map(str::to_string)
+            .collect();
+        parameters.push(format!(
+            "session={}:{}",
+            session.project_id, session.session_id
+        ));
+        if self.show_terminal {
+            parameters.push("surface=terminal".to_string());
+        }
+        let address = format!("{path}?{}{hash}", parameters.join("&"));
+        if let Ok(history) = window.history() {
+            let _ = history.replace_state_with_url(
+                &wasm_bindgen::JsValue::NULL,
+                "",
+                Some(address.as_str()),
+            );
+        }
     }
 
     fn web_answer_session_menu(&mut self, command: &Value, cx: &mut gpui::Context<Self>) -> bool {
@@ -385,7 +436,8 @@ impl GhostexGpuiApp {
             })
             .unwrap_or_default();
         let items = if action.is_none() {
-            self.with_native_sidebar_chief_rows(session_id, items, cx)
+            let items = self.with_native_sidebar_chief_rows(session_id, items, cx);
+            self.gx_store_with_place_rows(session_id, items)
         } else {
             items
         };

@@ -6,13 +6,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::Instant;
 
+use ghostex_islands_core::spring::Spring;
 use ghostex_islands_core::{
     Action, Content, ContentId, Focus, Frame, IslandFrame, LaneId, Lanes, Rect, Row, Scene, Size,
-    TabId, Was,
+    TabId, TileId, Was,
 };
 use gpui::{
     Bounds, Context, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Render, SharedString, Styled as _, Task, Window, div,
+    Pixels, Point, Render, SharedString, Styled as _, Task, Window, div,
 };
 
 use super::body::Body;
@@ -23,15 +24,18 @@ use super::page_bar::{Address, PageAsked, PageFace};
 use super::page_swipe::Asked;
 use super::picture::Pictures;
 use super::pointer::Hold;
+use crate::app::element::GroundCards;
 use crate::app::model::{BrowserFaviconFetchSource, BrowserFaviconImage};
-use crate::app::panel_motion::panel_motion_duration;
+use crate::app::panel_motion::{panel_motion_duration, panel_motion_pace};
 
-/// What an island's bar says about its session or page, and the live view of it once there is one.
+/// What an island's bar says about its session, page or view, and the live view of it once there is one.
 #[derive(Clone)]
 pub(crate) struct Face {
     pub(super) title: SharedString,
     /// Its agent's.
     pub(super) icon: Option<&'static str>,
+    /// A Classic view's icon path (titlebar/*.svg).
+    pub(super) view_icon: Option<&'static str>,
     pub(super) terminal: bool,
     /// What only a page has.
     pub(super) page: Option<PageFace>,
@@ -54,6 +58,11 @@ pub(super) struct Favicon {
 pub(crate) struct Place {
     pub(super) left: f32,
     pub(super) margin: f32,
+    /// How much wider the strip is where the sidebar beside it comes to rest: the islands are laid
+    /// out for that width before it moves.
+    pub(super) to_come: f32,
+    /// How far the window's lights reach into the stage from its top-left corner.
+    pub(super) lights: Option<(f32, f32)>,
 }
 
 /// The lanes show or hold other sessions than before, another one or none has the focus, or something
@@ -71,6 +80,21 @@ pub(crate) struct OtherViewAsked(pub(super) ContentId);
 
 /// A menu row wants the session in a window of its own.
 pub(crate) struct PopOutAsked(pub(super) ContentId);
+
+/// The three-dot menu button on a chat island's bar was pressed.
+#[derive(Clone)]
+pub(crate) struct ChatMenuAsked {
+    pub(super) tile: TileId,
+    pub(super) content: ContentId,
+    pub(super) both: bool,
+    pub(super) button: Option<Bounds<Pixels>>,
+    pub(super) press: Option<Point<Pixels>>,
+    pub(super) position: Point<Pixels>,
+    pub(super) room: Bounds<Pixels>,
+}
+
+/// The `+` button in a view island's bar wants a new tab added inside that same island.
+pub(crate) struct AddTabAsked(pub(super) TileId);
 
 /// Where the window is among its lanes, as `StageChanged` last said.
 #[derive(Clone, Copy, PartialEq)]
@@ -121,18 +145,29 @@ pub(crate) struct IslandsStage {
     /// The islands slide or change their size, so a terminal keeps the size it has.
     pub(super) busy: Rc<Cell<bool>>,
     pub(super) pictures: RefCell<Pictures>,
+    /// Where the islands are, for the ground's tint to leave out.
+    pub(super) ground_cards: GroundCards,
+    /// The trigger id of the currently open native menu, so a chat island's bar keeps its buttons
+    /// visible while its menu is open.
+    pub(super) open_menu_trigger: Option<String>,
 }
 
 /// The islands stopped sliding, so what waited for that can go on.
 pub(crate) struct SlideEnded;
 
+/// Nothing moves any more, and the islands were drawn where they are now.
+pub(crate) struct CameToRest;
+
 impl EventEmitter<SlideEnded> for IslandsStage {}
+impl EventEmitter<CameToRest> for IslandsStage {}
 impl EventEmitter<StageChanged> for IslandsStage {}
 impl EventEmitter<KeyboardLeft> for IslandsStage {}
 impl EventEmitter<CloseAsked> for IslandsStage {}
 impl EventEmitter<OtherViewAsked> for IslandsStage {}
 impl EventEmitter<PopOutAsked> for IslandsStage {}
+impl EventEmitter<ChatMenuAsked> for IslandsStage {}
 impl EventEmitter<PageAsked> for IslandsStage {}
+impl EventEmitter<AddTabAsked> for IslandsStage {}
 
 impl IslandsStage {
     pub(super) fn new(lanes: Lanes) -> Self {
@@ -161,6 +196,8 @@ impl IslandsStage {
             under_way: false,
             busy: Rc::default(),
             pictures: RefCell::default(),
+            ground_cards: GroundCards::default(),
+            open_menu_trigger: None,
         }
     }
 
@@ -240,15 +277,46 @@ impl IslandsStage {
             w: bounds.size.width.as_f32(),
             h: bounds.size.height.as_f32(),
         };
-        let Place { left, margin } = self.place;
-        let view = Rect::new(left, 0.0, stage.w - left - margin, stage.h - margin);
+        let Place {
+            left,
+            margin,
+            to_come,
+            ..
+        } = self.place;
+        let mut view = Rect::new(
+            left,
+            0.0,
+            stage.w - left - margin + to_come,
+            stage.h - margin,
+        );
+        // The two sides of the sidebar's edge add up to the same width but for the last bit, which
+        // must not lay the lanes out on every frame of its slide.
+        if (view.w - self.scene.view().w).abs() < 0.05 {
+            view.w = self.scene.view().w;
+        }
+        self.scene.pace = panel_motion_pace();
         // Settings' Animations is off, or the system's animations are.
         self.scene.reduce_motion = cx.reduce_motion() || panel_motion_duration().is_zero();
         self.scene.set_area(stage, view);
         if self.scene.gliding() {
             self.driver.moving = true;
+            self.driver.drawn_at_rest = false;
         }
         self.announce(cx);
+    }
+
+    /// The sidebar beside the stage is `width` wide, or goes there from now on (`sent`). Returns it
+    /// on its way.
+    pub(crate) fn sidebar_is(&mut self, width: f32, sent: bool) -> Spring {
+        if sent {
+            self.catch_up();
+            self.scene.side_to(width);
+            self.driver.moving = true;
+            self.driver.drawn_at_rest = false;
+        } else {
+            self.scene.side_at(width);
+        }
+        self.scene.side()
     }
 
     /// Runs a key's or a button's action. Returns whether it did anything.
@@ -294,6 +362,16 @@ impl IslandsStage {
         self.held = None;
         self.catch_up();
         self.scene.open_beside(content, by, go);
+        self.note_change();
+        self.nudge(cx);
+        self.announce(cx);
+    }
+
+    /// Adds a new active tab directly inside `tile`.
+    pub(super) fn open_tab_in(&mut self, tile: TileId, content: Content, cx: &mut Context<Self>) {
+        self.held = None;
+        self.catch_up();
+        self.scene.open_tab_in(tile, content);
         self.note_change();
         self.nudge(cx);
         self.announce(cx);

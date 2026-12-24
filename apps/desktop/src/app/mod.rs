@@ -12,6 +12,7 @@
 // edit is the `pub(crate) ` prefix each moved method needs to stay callable
 // from its siblings.
 pub(crate) mod actions;
+pub(crate) mod agent_pages;
 #[cfg(not(ghostex_web))]
 pub(crate) mod broadcast_auto;
 pub(crate) mod broadcast_cover;
@@ -50,8 +51,10 @@ pub(crate) mod app_modal_hydrate;
 pub(crate) mod app_new;
 pub(crate) mod background_jobs;
 pub(crate) mod browser_agent_pages;
+pub(crate) mod browser_blank_page;
 pub(crate) mod browser_history;
 pub(crate) mod browser_history_modal_lifecycle;
+pub(crate) mod browser_page_crash;
 pub(crate) mod browser_page_notifications;
 pub(crate) mod browser_pane;
 pub(crate) mod browser_parked_runtime;
@@ -59,6 +62,7 @@ pub(crate) mod browser_profile_settings;
 pub(crate) mod browser_site_requests;
 pub(crate) mod browser_system_player;
 pub(crate) mod browser_tab_lend;
+pub(crate) mod browser_tab_sound;
 pub(crate) mod canvas;
 pub(crate) mod cef_deferred_startup;
 pub(crate) mod chrome_input_focus;
@@ -99,6 +103,7 @@ pub(crate) mod freefall;
 pub(crate) mod ghostex_capture;
 pub(crate) mod gx_chat;
 pub(crate) mod gx_store;
+pub(crate) mod hey_ghostex;
 pub(crate) mod import_chats_lifecycle;
 pub(crate) mod interface_scale_zoom;
 pub(crate) mod islands;
@@ -136,6 +141,7 @@ pub(crate) mod onboarding_wrap_up;
 pub(crate) mod os_integration;
 pub(crate) mod owner_security;
 pub(crate) mod page_annotations;
+pub(crate) mod page_change_box;
 pub(crate) mod page_dictation;
 pub(crate) mod page_find_bar;
 pub(crate) mod panel_motion;

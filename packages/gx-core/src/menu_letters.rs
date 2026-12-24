@@ -1,12 +1,11 @@
-//! The underlined letter of a menu's common actions, and which row a pressed letter runs.
+//! The letter of a menu's common actions, shown at the right of their rows, and which row a pressed letter runs.
 //!
 //! CDXC:ContextMenus 2026-12-24 DECISION:
-//! User: "yo i dont get why we show s here, pressing s also does nothing. we need to show letters for the common ones when i right click and see context menu we show letters underlined in the context menu and pressing that key does the action basically like slack has, so we don't need to use mouse pointer to pick". So every right-click and ⋯ menu underlines one letter in its common actions, and that key, while the menu is open, does what a click on the row does: it opens a submenu, and a row that asks "Are you sure?" still asks. A rare action has no letter. The greyed S at the right of the Inbox's Snooze was the Inbox list's own hotkey, which an open menu never received; it is gone.
+//! User: "yo i dont get why we show s here, pressing s also does nothing. we need to show letters for the common ones when i right click and see context menu we show letters underlined in the context menu and pressing that key does the action basically like slack has, so we don't need to use mouse pointer to pick". So every right-click and ⋯ menu gives its common actions one letter each, and that key, while the menu is open, does what a click on the row does: it opens a submenu, and a row that asks "Are you sure?" still asks. A rare action has no letter. The greyed S at the right of the Inbox's Snooze was the Inbox list's own hotkey, which an open menu never received; it is gone.
+//! User, of the underlined letters and a picture of Slack's menu: "I prefer how these guys do it honestly", and of the mockup: "if we have arrow for sub menu then all the hotkeys need to shift so they all align on the right there". So the letter stands at the right of the row in gray instead of underlined in its label, a row with a hotkey of its own shows only that, and a menu with an arrow in any row keeps the arrow's column in every row.
 //! SEE-ALSO: the menus that draw and read these letters: apps/desktop/src/app/helpers/menu_letters.rs
 //! (drawing), native_sidebar/menus.rs, native_chat/option_menu/render.rs, context_menu.rs,
 //! native_chat/coordinator_board.rs and window/visual_page_modal/more_menu_panel.rs.
-
-use std::ops::Range;
 
 use serde_json::Value;
 
@@ -17,11 +16,13 @@ use serde_json::Value;
 const COMMON_ACTIONS: &[(&[&str], &str)] = &[
     // What the user named, and what every list of things to handle has.
     (&["snooze", "unsnooze"], "s"),
-    (&["dismiss", "dismiss the decision", "not needed"], "d"),
+    (&["dismiss", "dismiss the decision"], "d"),
     (&["seen"], "e"),
     (&["archive"], "v"),
     (&["done", "mark done", "mark thread done"], "dn"),
     (&["mark answered"], "a"),
+    // Never in one menu with Mark answered: Review's and Pings' own.
+    (&["approve"], "a"),
     (&["mark unread", "mark as unread"], "u"),
     (&["mark read", "mark as read"], "r"),
     // The clipboard and text.
@@ -34,6 +35,7 @@ const COMMON_ACTIONS: &[(&[&str], &str)] = &[
             "copy url",
             "copy link address",
             "copy address",
+            "copy command",
         ],
         "c",
     ),
@@ -123,7 +125,6 @@ const COMMON_ACTIONS: &[(&[&str], &str)] = &[
     (&["reference in chat", "reference in session"], "i"),
     (&["show in chat", "add to chat"], "h"),
     (&["ask for changes", "ask the agent"], "k"),
-    (&["withdraw page"], "w"),
     (&["export page"], "e"),
     (&["share link"], "l"),
     (&["reset zoom"], "r"),
@@ -199,7 +200,7 @@ const COMMON_ACTIONS: &[(&[&str], &str)] = &[
 ];
 
 /// A menu row's label: the English words that say which action it is, and the words the menu draws
-/// (translated), which the letter is underlined in.
+/// (translated), which hold the letter.
 #[derive(Clone, Copy, Debug)]
 pub struct MenuLabel<'a> {
     pub english: &'a str,
@@ -216,20 +217,11 @@ impl<'a> MenuLabel<'a> {
     }
 }
 
-/// The letter of one row, and where it is in the label the menu draws.
+/// The letter of one row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MenuLetter {
     /// Lower case, `a` to `z`.
     pub letter: char,
-    /// The byte the letter is at in the drawn label (one byte long, as the letter is ASCII).
-    pub at: usize,
-}
-
-impl MenuLetter {
-    /// The bytes of the drawn label to underline.
-    pub fn range(self) -> Range<usize> {
-        self.at..self.at + 1
-    }
 }
 
 /// The letter each of a menu's rows gets, `None` for one that has none: a rare action, and the
@@ -259,12 +251,8 @@ pub fn menu_letters(labels: &[Option<MenuLabel<'_>>]) -> Vec<Option<MenuLetter>>
             .chars()
             .chain(own)
             .filter(|letter| !taken.contains(letter))
-            .find_map(|letter| {
-                Some(MenuLetter {
-                    letter,
-                    at: letter_at(label.drawn, letter)?,
-                })
-            });
+            .find(|letter| label.drawn.to_ascii_lowercase().contains(*letter))
+            .map(|letter| MenuLetter { letter });
         taken.extend(letters[row].map(|letter: MenuLetter| letter.letter));
     }
     letters
@@ -286,17 +274,6 @@ fn common_action(english: &str) -> Option<usize> {
     COMMON_ACTIONS
         .iter()
         .position(|(labels, _)| labels.contains(&label.as_str()))
-}
-
-/// Where `letter` is in `label`: at the start of a word if any word starts with it, else its first
-/// place.
-fn letter_at(label: &str, letter: char) -> Option<usize> {
-    let bytes = label.as_bytes();
-    let is_letter = |at: &usize| bytes[*at].eq_ignore_ascii_case(&(letter as u8));
-    (0..bytes.len())
-        .filter(is_letter)
-        .find(|at| *at == 0 || bytes[*at - 1] == b' ')
-        .or_else(|| (0..bytes.len()).find(is_letter))
 }
 
 /// The letters of a menu whose rows are JSON (the sidebar's and the chat's menus), a quick row's
@@ -361,7 +338,7 @@ impl MenuRowLetters {
         }
     }
 
-    /// The letter to underline in a row (`tile` for a button of a quick row). A row that can't be
+    /// The letter shown in a row (`tile` for a button of a quick row). A row that can't be
     /// picked now shows none, and keeps its letter from the others, which don't move when it can.
     pub fn letter(&self, row: usize, tile: Option<usize>) -> Option<MenuLetter> {
         self.rows
@@ -384,7 +361,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The labels with their letter in brackets, as a menu underlines them.
+    /// The labels with their letter in brackets, where it is in the label.
     fn marked(labels: &[&str]) -> Vec<String> {
         let rows: Vec<_> = labels
             .iter()
@@ -395,7 +372,7 @@ mod tests {
             .zip(menu_letters(&rows))
             .map(|(label, letter)| match letter {
                 Some(letter) => {
-                    let range = letter.range();
+                    let range = letter_at(label, letter.letter);
                     format!(
                         "{}[{}]{}",
                         &label[..range.start],
@@ -406,6 +383,20 @@ mod tests {
                 None => label.to_string(),
             })
             .collect()
+    }
+
+    /// Where `letter` is in `label`: at the start of a word if any word starts with it.
+    fn letter_at(label: &str, letter: char) -> std::ops::Range<usize> {
+        let label = label.to_ascii_lowercase();
+        let at = if label.starts_with(letter) {
+            Some(0)
+        } else {
+            label.find(&format!(" {letter}")).map(|at| at + 1)
+        };
+        let at = at
+            .or_else(|| label.find(letter))
+            .expect("the label holds its letter");
+        at..at + 1
     }
 
     /// Fails when two of a menu's rows share a letter, or one of `labels` has none.
@@ -431,7 +422,7 @@ mod tests {
                 assert!(seen.insert(*label), "{label} is listed twice");
                 for letter in letters.chars() {
                     assert!(
-                        letter_at(label, letter).is_some(),
+                        label.to_ascii_lowercase().contains(letter),
                         "{label} has no {letter}"
                     );
                 }
@@ -443,26 +434,24 @@ mod tests {
     fn an_inbox_row_has_a_letter_on_every_action() {
         assert_eq!(
             marked(&[
-                "Show in chat",
-                "Mark answered",
-                "Dismiss",
-                "Snooze",
+                "Reply…",
                 "Ask for changes…",
-                "Withdraw page",
-                "Copy as Markdown",
+                "Mark answered",
+                "Snooze",
+                "Dismiss",
+                "Copy command",
+                "Show in chat",
                 "Copy reference",
-                "Reference in chat",
             ]),
             [
-                "S[h]ow in chat",
-                "Mark [a]nswered",
-                "[D]ismiss",
-                "[S]nooze",
+                "[R]eply…",
                 "As[k] for changes…",
-                "[W]ithdraw page",
-                "Copy as [M]arkdown",
+                "Mark [a]nswered",
+                "[S]nooze",
+                "[D]ismiss",
+                "[C]opy command",
+                "S[h]ow in chat",
                 "Cop[y] reference",
-                "Reference [i]n chat",
             ]
         );
     }
@@ -580,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn the_letter_is_underlined_in_the_translated_label() {
+    fn the_letter_is_one_of_the_translated_label() {
         let letters = menu_letters(&[
             Some(MenuLabel {
                 english: "Rename",
@@ -596,8 +585,8 @@ mod tests {
             }),
         ]);
         // No R in it: the first letter it has that nothing took.
-        assert_eq!(letters[0], Some(MenuLetter { letter: 'u', at: 0 }));
-        assert_eq!(letters[1], Some(MenuLetter { letter: 'l', at: 3 }));
+        assert_eq!(letters[0], Some(MenuLetter { letter: 'u' }));
+        assert_eq!(letters[1], Some(MenuLetter { letter: 'l' }));
         assert_eq!(letters[2], None);
     }
 

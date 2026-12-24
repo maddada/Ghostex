@@ -294,6 +294,14 @@ fn reserve_attempt(
     })
 }
 
+/// Whether a send with this id is being typed right now, so nobody can say yet how it ends.
+pub(crate) fn in_flight(key: &SendRequestKey) -> bool {
+    in_flight_sends()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains_key(key)
+}
+
 /// Whether a send with this id already went out or is going out now: a caller retrying an
 /// interrupting send uses it to skip the interrupt the first attempt already made.
 pub(crate) fn was_attempted(paths: &GxserverPaths, key: &SendRequestKey) -> bool {
@@ -423,8 +431,19 @@ pub(crate) async fn interrupted_send_arrived(
     since_ms: i64,
     needles: &[String],
 ) -> bool {
+    interrupted_send_recorded(paths, server_id, key, since_ms, needles).await == Some(true)
+}
+
+/// As `interrupted_send_arrived`, with `None` where it cannot tell.
+pub(crate) async fn interrupted_send_recorded(
+    paths: &GxserverPaths,
+    server_id: &str,
+    key: &SendRequestKey,
+    since_ms: i64,
+    needles: &[String],
+) -> Option<bool> {
     if needles.is_empty() {
-        return false;
+        return None;
     }
     let paths = paths.clone();
     let server_id = server_id.to_string();
@@ -445,7 +464,6 @@ pub(crate) async fn interrupted_send_arrived(
     .await
     .ok()
     .flatten()
-        == Some(true)
 }
 
 /// CDXC:SessionChat 2026-10-05 WHY:
@@ -557,7 +575,7 @@ where
                         request_id,
                         DomainStateError {
                             code: SEND_OUTCOME_UNKNOWN,
-                            message: "gxserver restarted while this message was being sent, and the agent's chat does not show it yet. Read the chat; if it never arrived, send it again as a new message.".to_string(),
+                            message: "Ghostex restarted while this message was being sent. Check the chat, then send it again if it isn't there.".to_string(),
                         },
                     ),
                     &send_request_id,

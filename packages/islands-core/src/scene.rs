@@ -38,7 +38,8 @@ pub(crate) enum Motion {
     Glide,
     /// Glued to the edge or the gap being dragged; motion under way goes on.
     Follow,
-    /// A window resize that lays the lane out anew: the widths glide, the rest follows.
+    /// A window resize that lays the lane out anew, or the sidebar that opens or closes: the widths
+    /// glide, the rest follows.
     Reflow,
     /// The view got this much wider or narrower: each lane follows, or reflows.
     Window(f32),
@@ -241,13 +242,25 @@ pub struct Scene {
     pub(crate) resize_before: Vec<(TileId, Width, f32)>,
     /// The gap being held has moved, so letting go is not a click.
     pub(crate) resized: bool,
+    /// The last click on a gap took the focus away.
+    pub(crate) gap_blurred: bool,
     pub(crate) swipe: Swipe,
     /// What the user took to another lane (`take_moved`).
     pub(crate) moved: Vec<ContentId>,
+    /// Where things stood in the lanes they were taken out of (`note_left`).
+    pub(crate) left: Vec<Was>,
     /// The stage has a size and the islands are in it.
     started: bool,
     /// Something was on its way at the last tick.
     moving: bool,
+    /// How much faster than real time everything runs: Settings' speed of the panels, which move
+    /// with the strip.
+    pub pace: f32,
+    /// How wide the sidebar beside the stage is, on the islands' clock: the strip and the sidebar's
+    /// edge then keep their distance, and the strip's far end stands still, on every frame.
+    side: Spring,
+    /// The view is about to change because the sidebar went on its way (`side_to`).
+    side_sent: bool,
 }
 
 /// How long the name of a lane shows after going there, in seconds.
@@ -277,11 +290,38 @@ impl Scene {
             resize: None,
             resize_before: Vec::new(),
             resized: false,
+            gap_blurred: false,
             swipe: Swipe::default(),
             moved: Vec::new(),
+            left: Vec::new(),
             started: false,
             moving: false,
+            pace: 1.0,
+            side: Spring::new(0.0, GEOM),
+            side_sent: false,
         }
+    }
+
+    /// The sidebar's width, as it is now and where it goes.
+    pub fn side(&self) -> Spring {
+        self.side
+    }
+
+    /// The sidebar opens or closes: it goes to this width, and with the next `set_area`, which says
+    /// where the strip will rest, the islands go there on the same spring. They are laid out for
+    /// that place once, before they move.
+    pub fn side_to(&mut self, width: f32) {
+        if self.side.target != width {
+            self.side.to(width);
+            self.side_sent = true;
+        }
+    }
+
+    /// The sidebar has another width without opening or closing: its edge is dragged, or nothing
+    /// moves. What is on its way goes on.
+    pub fn side_at(&mut self, width: f32) {
+        self.side.follow(width);
+        self.side_sent = false;
     }
 
     /// The stage's size and the strip's area in it. A resize follows the pointer directly, without
@@ -299,11 +339,14 @@ impl Scene {
         let by = (view.w - self.view.w).abs();
         self.stage = stage;
         self.view = view;
+        let sent = std::mem::take(&mut self.side_sent);
         // The window opens with everything in its place.
-        self.lay_out(if self.started {
-            Motion::Window(by)
-        } else {
+        self.lay_out(if !self.started {
             Motion::Follow
+        } else if sent {
+            Motion::Reflow
+        } else {
+            Motion::Window(by)
         });
         self.started = true;
     }
@@ -369,6 +412,15 @@ impl Scene {
             });
             let layout = lane_layout(lane, self.view.size(), drop, skip);
             let old = self.strips.get(&lane.id);
+            let cam = match (old, how) {
+                (Some(old), Motion::Window(_) | Motion::Reflow) => {
+                    layout.cam_from(&old.layout, old.cam.target)
+                }
+                (Some(old), _) => old.cam.target,
+                (None, _) => lane.scroll,
+            };
+            // A gap being dragged stays under the pointer.
+            let held = self.resize.and_then(|r| r.cam());
             let sideways = match how {
                 Motion::Window(by) if old.is_some_and(|old| old.layout.reflows(&layout, by)) => {
                     Motion::Reflow
@@ -389,9 +441,11 @@ impl Scene {
             }
             if !self.swipe.strip_of(lane.id) {
                 let to = if self.drag.is_some() {
-                    strip.cam.target.clamp(0.0, layout.max_cam)
+                    cam.clamp(0.0, layout.max_cam)
+                } else if let Some(held) = held.filter(|_| rank == current) {
+                    held.clamp(0.0, layout.max_cam)
                 } else {
-                    layout.cam_for(lane.focus.col, strip.cam.target)
+                    layout.cam_for(lane.focus.col, cam)
                 };
                 // A lane out of sight has no reason to be on its way.
                 if sideways == Motion::Follow || (rank != current && self.overview.value == 0.0) {
@@ -495,7 +549,12 @@ impl Scene {
         };
         let mut moving = self.autoscroll(dt);
         // The springs are exact for any step: a long one ends where they were going.
-        let dt = if self.reduce_motion { 10.0 } else { dt };
+        let dt = if self.reduce_motion {
+            10.0
+        } else {
+            dt * self.pace
+        };
+        moving |= self.side.step(dt);
         if !self.swipe.on_lanes() {
             moving |= self.lane_pos.step(dt);
         }
@@ -565,7 +624,8 @@ impl Scene {
 
     /// Something is on its way to its place by itself, so it needs frames without any input.
     pub fn gliding(&self) -> bool {
-        (!self.swipe.on_lanes() && !self.lane_pos.settled())
+        !self.side.settled()
+            || (!self.swipe.on_lanes() && !self.lane_pos.settled())
             || (!self.pinching && !self.overview.settled())
             || !self.far_scale.settled()
             || !self.far_new.0.settled()

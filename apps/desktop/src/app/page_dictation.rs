@@ -51,12 +51,17 @@ pub(crate) const PAGE_DICTATION_BRIDGE_SCRIPT: &str = PAGE_DICTATION_SCRIPT;
 
 impl PageDictation {
     /// Gives `surface`'s page the microphone (where enabled), video bridge, and Live page submit
-    /// handoff into `pending_actions`.
+    /// handoff into `pending_actions`. `change_sent` runs once the reader's request for a change is
+    /// on its way, for the Files view to close the page (CDXC:LivePages 2026-12-24 in
+    /// server/src/visual_pages/kit/setup.js), and `ask_changes` hears the page's messages about its
+    /// "Ask for changes" box (app/page_change_box.rs) while it is on screen.
     pub(crate) fn attach(
         surface: &Entity<CefSurface>,
         shown: PageShown,
         page_url: String,
         machine_id: Option<String>,
+        change_sent: Rc<dyn Fn(&mut App)>,
+        ask_changes: Rc<dyn Fn(&Value, &mut App)>,
         cx: &mut App,
     ) -> Option<Self> {
         // The Files viewer shares its single queue with the same submit + video host as the popup.
@@ -78,6 +83,7 @@ impl PageDictation {
             _phase: None,
         });
         let handle_dictation = dictation.message_handler();
+        let on_screen = dictation.shown.clone();
         dictation._bridge = Some(cx.spawn(async move |cx| {
             while let Some(message) = bridge.next().await {
                 let Ok(message) = serde_json::from_str::<Value>(&message) else {
@@ -98,7 +104,20 @@ impl PageDictation {
                         }
                         return;
                     }
-                    if message["type"].as_str() == Some("submit") {
+                    if crate::app::page_change_box::is_change_box_message(&message) {
+                        let expected = crate::app::window::visual_page_modal::page_id(&page_url);
+                        if expected.is_some()
+                            && message["path"]
+                                .as_str()
+                                .and_then(crate::app::window::visual_page_modal::page_id)
+                                == expected
+                            && on_screen(cx)
+                        {
+                            ask_changes(&message, cx);
+                        }
+                        return;
+                    }
+                    if crate::app::pending_actions::is_page_hand_off(&message) {
                         if let Some(expected_id) =
                             crate::app::window::visual_page_modal::page_id(&page_url)
                         {
@@ -114,7 +133,8 @@ impl PageDictation {
                                     .filter(|title| !title.is_empty())
                                     .unwrap_or("Page")
                                     .to_string();
-                                crate::app::pending_actions::enqueue_live_page_submit(
+                                crate::app::pending_actions::enqueue_live_page_hand_off(
+                                    &message,
                                     &expected_id,
                                     &page_url,
                                     body,
@@ -122,6 +142,9 @@ impl PageDictation {
                                     machine_id.clone(),
                                     cx,
                                 );
+                                if message["type"] == "change" {
+                                    change_sent(cx);
+                                }
                             }
                         }
                         return;

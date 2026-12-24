@@ -347,6 +347,7 @@ pub(crate) fn to_chat_message(message: &SessionChatMessage) -> ghostex_gx_protoc
         message_number: None,
         message_ref: None,
         held_notes: None,
+        user_wrote: false,
         compaction,
     }
 }
@@ -710,6 +711,9 @@ pub struct TranscriptLineage {
     /// Set only on an explicit `last-prompt` row, which carries no `uuid` and
     /// is never part of the tree itself.
     pub leaf_marker: Option<TranscriptLeafMarker>,
+    /// A `SessionStart` hook's row, which a resumed Claude writes between the row it resumed at and
+    /// the next prompt.
+    pub start_hook: bool,
 }
 
 /// `(line, fallback_id)` — queue rows carry no `uuid`, so they are identified

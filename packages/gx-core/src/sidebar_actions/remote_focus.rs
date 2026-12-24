@@ -110,13 +110,12 @@ pub struct RemoteFocusPlan {
     pub session: SessionKey,
     /// Whether the machine's rows came from THIS run's stream.
     ///
-    /// CDXC:RemoteMachines 2026-09-25 WHY:
-    /// For a machine that is offline and showing its last-seen rows, or connected with no snapshot
-    /// yet, the old runtime still posted the open, but WITHOUT `preferredInterface` (it read the
-    /// agent from `this.remotePresentations`, which holds only what a stream delivered), and its
-    /// attention acknowledgement found no row and did nothing. The planner used to refuse such a
-    /// click and hand it back, but no runtime path was left to take it: the click reached nobody.
-    /// It is answered here now with that same payload, and the host skips the acknowledgement.
+    /// CDXC:RemoteMachines 2026-12-24 WHY:
+    /// A click on a row of a computer that is away is answered too, from its last-seen rows: it
+    /// opens in the agent's own view, so a chat shows its saved messages (CDXC:RemoteMachines
+    /// 2026-12-24 in apps/desktop/src/app/remote_conn/chat_from_row.rs). Only the attention
+    /// acknowledgement is left out, since that computer can't take it. Until then such a click
+    /// named no view, as the old runtime did.
     pub live: bool,
     /// The acknowledgement the host sends the old runtime BEFORE the open, as `focusSession`
     /// acknowledges first. Always sent: whether the row is in attention,
@@ -189,17 +188,12 @@ pub fn plan_remote_focus(
         return None;
     }
     let session = SessionKey::parse_remote_scoped_session_id(sidebar_session_id)?;
-    // `sessionPreferredAgentInterface` reads the row out of the machine's LIVE presentation only
-    // (see `RemoteFocusPlan::live`), so a machine this run has not streamed opens without it.
     let live = core.presentation().loaded_live(&session.machine).is_some();
     let keep_view = message.get("keepView") == Some(&Value::Bool(true))
         || focus_changes_active_project(runtime_active_group, &session);
-    let preferred_interface = match live {
-        false => None,
-        true => settings
-            .resolve(agent_id_of(core, &session))
-            .map(str::to_string),
-    };
+    let preferred_interface = settings
+        .resolve(agent_id_of(core, &session))
+        .map(str::to_string);
     let native_action = open_remote_session_terminal(
         sidebar_session_id,
         keep_view,
@@ -398,7 +392,7 @@ impl RuntimeActiveGroup {
 fn agent_id_of<'a>(core: &'a Core, session: &SessionKey) -> Option<&'a str> {
     let machine: &MachineId = &session.machine;
     core.presentation()
-        .loaded_live(machine)?
+        .loaded(machine)?
         .server_session(&session.project_id, &session.session_id)?
         .agent_id
         .as_deref()

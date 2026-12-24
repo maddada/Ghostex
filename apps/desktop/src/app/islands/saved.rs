@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 
 use super::flow::{LaneBook, OldLane};
 use super::pages::PageKey;
-use crate::app::model::BrowserTabId;
+use super::views::ViewKey;
+use crate::ExtensionId;
+use crate::app::model::{BrowserTabId, TitlebarMode};
 
 /// How long a session opened here may be missing from its computer's list: one made a moment ago
 /// arrives there well inside a second.
@@ -25,6 +27,7 @@ const NEW_SESSION_GRACE: Duration = Duration::from_secs(30);
 enum What {
     Session(SessionKey),
     Page(PageKey),
+    View(ViewKey),
 }
 
 struct Open {
@@ -54,6 +57,7 @@ pub(super) enum Listing {
 pub(super) struct Contents {
     open: HashMap<ContentId, Open>,
     last: u64,
+    view_seq: u64,
     /// The empty chats the saved window had, whose lane only this window knows.
     pub(super) empty: Vec<(SessionKey, FlowNewChat)>,
 }
@@ -73,18 +77,33 @@ impl Contents {
         self.find(&What::Page(page.clone()))
     }
 
-    /// The session it is; `None` for a page.
+    /// The session it is; `None` for a page or view.
     pub(super) fn key(&self, id: ContentId) -> Option<&SessionKey> {
         match &self.open.get(&id)?.what {
             What::Session(key) => Some(key),
-            What::Page(_) => None,
+            What::Page(_) | What::View(_) => None,
         }
     }
 
     pub(super) fn page(&self, id: ContentId) -> Option<&PageKey> {
         match &self.open.get(&id)?.what {
             What::Page(page) => Some(page),
-            What::Session(_) => None,
+            What::Session(_) | What::View(_) => None,
+        }
+    }
+
+    pub(super) fn view(&self, id: ContentId) -> Option<&ViewKey> {
+        match &self.open.get(&id)?.what {
+            What::View(view) => Some(view),
+            What::Session(_) | What::Page(_) => None,
+        }
+    }
+
+    pub(super) fn set_view_mode(&mut self, id: ContentId, mode: TitlebarMode) {
+        if let Some(open) = self.open.get_mut(&id)
+            && let What::View(view) = &mut open.what
+        {
+            view.mode = Some(mode);
         }
     }
 
@@ -160,6 +179,18 @@ impl Contents {
         }
     }
 
+    pub(super) fn view_opened(&mut self, mode: Option<TitlebarMode>) -> Content {
+        self.view_seq += 1;
+        let view = ViewKey {
+            id: self.view_seq,
+            mode,
+        };
+        Content {
+            id: self.give(What::View(view), None),
+            kind: ContentKind::View,
+        }
+    }
+
     pub(super) fn ids(&self) -> Vec<ContentId> {
         self.open.keys().copied().collect()
     }
@@ -200,20 +231,25 @@ impl Contents {
         }
     }
 
-    /// The session a page belongs with.
+    /// The session a page or view belongs with.
     pub(super) fn goes_with(&self, page: ContentId) -> Option<ContentId> {
         let mut from = self.from(page)?;
-        while self.page(from).is_some() {
+        while self.page(from).is_some() || self.view(from).is_some() {
             from = self.from(from)?;
         }
         Some(from)
     }
 }
 
-/// How a session open as a terminal is marked, and a page. A chat has no mark, as in the first build,
-/// which had nothing else.
+/// How a session open as a terminal is marked, and a page or view pane. A chat has no mark, as in
+/// the first build, which had nothing else.
 const TERMINAL: &str = "terminal";
 const PAGE: &str = "page";
+const PANE: &str = "pane";
+
+fn mode_from_slug(slug: &str) -> Option<TitlebarMode> {
+    TitlebarMode::from_slug(slug).or_else(|| ExtensionId::new(slug).map(TitlebarMode::Extension))
+}
 
 fn content_from(saved: &Value) -> Option<(What, ContentKind)> {
     let kind = match saved.get("view").and_then(Value::as_str) {
@@ -224,23 +260,38 @@ fn content_from(saved: &Value) -> Option<(What, ContentKind)> {
             };
             return Some((What::Page(page), ContentKind::Page));
         }
+        Some(PANE) => {
+            let id = saved.get("paneId").and_then(Value::as_u64).unwrap_or(0);
+            let mode = saved
+                .get("mode")
+                .and_then(Value::as_str)
+                .and_then(mode_from_slug);
+            return Some((What::View(ViewKey { id, mode }), ContentKind::View));
+        }
         Some(TERMINAL) => ContentKind::Terminal,
         _ => ContentKind::Chat,
     };
     Some((What::Session(session(Some(saved))?), kind))
 }
 
-/// What says which session or page it is.
+/// What says which session, page or view pane it is.
 fn name_of(id: ContentId, contents: &Contents) -> Option<Value> {
     if let Some(page) = contents.page(id) {
         return Some(json!({ "view": PAGE, "project": page.project, "tab": page.tab.0 }));
+    }
+    if let Some(view) = contents.view(id) {
+        let mut out = json!({ "view": PANE, "paneId": view.id });
+        if let Some(mode) = view.mode {
+            out["mode"] = mode.element_slug().into();
+        }
+        return Some(out);
     }
     serde_json::to_value(contents.key(id)?).ok()
 }
 
 fn content_to(content: Content, now: &Strip) -> Option<Value> {
     let mut saved = name_of(content.id, now.contents)?;
-    if content.kind == ContentKind::Page {
+    if matches!(content.kind, ContentKind::Page | ContentKind::View) {
         if let Some(from) = now.contents.from(content.id) {
             saved["from"] = name_of(from, now.contents)?;
         }
@@ -281,10 +332,16 @@ fn index(value: &Value, name: &str) -> usize {
     value.get(name).and_then(Value::as_u64).unwrap_or(0) as usize
 }
 
-fn width_from(value: Option<&Value>) -> Width {
-    match value {
+/// How a column's width that is kept as it was dragged is marked. The first betas saved the bare
+/// number and rounded it.
+const EXACT: &str = "exactWidth";
+
+fn width_from(column: &Value) -> Width {
+    let exact = column.get(EXACT) == Some(&Value::Bool(true));
+    match column.get("width") {
         Some(Value::String(word)) if word == "fill" => Width::Fill,
         Some(Value::Number(share)) => match share.as_f64().map(|share| share as f32) {
+            Some(share) if exact && share > 0.0 && share <= 2.0 => Width::Dragged(share),
             Some(share) if share > 0.0 && share <= 1.0 => Width::Custom(share),
             _ => Width::Auto,
         },
@@ -292,11 +349,14 @@ fn width_from(value: Option<&Value>) -> Width {
     }
 }
 
-fn width_to(width: Width) -> Value {
-    match width {
+fn width_to(width: Width, column: &mut Value) {
+    column["width"] = match width {
         Width::Auto => json!("auto"),
         Width::Fill => json!("fill"),
         Width::Custom(share) | Width::Dragged(share) => json!(share),
+    };
+    if matches!(width, Width::Dragged(_)) {
+        column[EXACT] = true.into();
     }
 }
 
@@ -414,7 +474,7 @@ fn lane_from(id: LaneId, from: &Value, contents: &mut Contents, open: &mut Vec<C
             }
         }
         if !tiles.is_empty() {
-            columns.push(Column::new(tiles, width_from(column.get("width"))));
+            columns.push(Column::new(tiles, width_from(column)));
         }
     }
     let name = from.get("name").and_then(Value::as_str);
@@ -475,7 +535,9 @@ fn lane_to(lane: &Lane, now: &Strip) -> Value {
                     json!({ "share": tile.share, "active": tile.active, "chats": chats })
                 })
                 .collect::<Vec<_>>();
-            json!({ "width": width_to(column.width), "islands": islands })
+            let mut saved = json!({ "islands": islands });
+            width_to(column.width, &mut saved);
+            saved
         })
         .collect::<Vec<_>>();
     json!({

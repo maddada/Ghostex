@@ -578,10 +578,12 @@ pub(crate) fn run_coordinator_import(
             answers: Vec::new(),
             recommended: String::new(),
             answer_details: Default::default(),
+            opens_chat: Vec::new(),
             asked_at: now.clone(),
             notified: false,
             snoozed_until: None,
             kind: "reminder".to_string(),
+            holds: false,
             screen_target: None,
         });
         form_ids_to_clear.push(entry.id.clone());
@@ -615,10 +617,12 @@ pub(crate) fn run_coordinator_import(
             answers: Vec::new(),
             recommended: String::new(),
             answer_details: Default::default(),
+            opens_chat: Vec::new(),
             asked_at: now.clone(),
             notified: false,
             snoozed_until: None,
             kind: "reminder".to_string(),
+            holds: false,
             screen_target: None,
         });
         moved_forms.push(json!({

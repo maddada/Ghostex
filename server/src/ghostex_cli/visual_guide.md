@@ -389,7 +389,9 @@ named states behind its buttons, such as `["Working", "Asked first"]`) and
 `script` (JavaScript as a string, a list of lines, or a `.js` file next to the
 spec), which goes at the end of the page and can use `ghostex.picks` and
 `ghostex.example`. Put the example's question in the same section, so its
-cards sit right under the example.
+cards sit right under the example. A report section that shows one choice of a
+question asked further down takes `"pick": {"question": "merge", "choice": "merge"}`
+(that question's `name` and the choice's `value`): it gets that choice's Pick button.
 A section that asks something adds `question` (its text; `tag`, `name`,
 `note` and `multiple` are optional) and either:
 
@@ -439,7 +441,7 @@ they exist before using them if the page may open there.
 
 ### A status page is short
 
-A page that asks nothing is a status: it waits under Statuses in the reader's
+A page that asks nothing is a status: it waits under Review in the reader's
 Inbox, and they read it in a few seconds. Build it from a status spec
 (`ghostex visual build --example status`), which has no `sections`. When the
 reader asked for a report or findings on a page, put the whole report there
@@ -463,7 +465,7 @@ decide, ask it as a question, and the page waits among their asks instead.
 A short status without pictures needs no page at all. When the reader asked for
 a status card, or you are a coordinator, send it with
 `ghostex needs-you status "<outcome>" --detail "<markdown>"`. It shows under
-Statuses like a to-do (its row, and its card with the details when opened)
+Finished (or Review, when there is something to check) like a to-do (its row, and its card with the details when opened)
 with a Seen button, and never pings. The detail is Markdown (text, bullets,
 links, ``` blocks), up to 4000 characters, no pictures. Otherwise answer in the
 chat, however long; a Live page is for a reader who asked for one, or for a
@@ -611,6 +613,10 @@ overflow, overlap, unpickable cards or repeated lists remain. `--no-check` is
 refused; for a rare emergency pass `--allow-broken --reason "<why>"`. If
 `visual check` can't read an `.html` file, this Ghostex is older than the check:
 skip it.
+
+A file is one page. Both refuse a file that holds a second copy of the page or
+anything after its closing `</html>`, which a script patching the built file
+easily leaves behind. Change the spec and build again instead.
 
 ### No page chrome of your own
 
@@ -1177,6 +1183,9 @@ argument, `ghostex.submit(answers, onRetry)`, with a message to show each
 time; `ghostex.answered` and `ghostex.answers` tell a reopened page what
 was sent; an element with `data-gx-answered` is where the Answered note goes.
 A page takes one set of answers either way.
+Call it from a button the reader presses. It rejects when they pressed nothing
+in the last few seconds, so a page never answers when it loads, from a timer,
+or because a choice was picked.
 
 What the reader picks and types is kept until they send, also when they close
 and reopen the page: the kit's picks and the value of every named `input`,

@@ -34,7 +34,10 @@ mod send_bar;
 mod snooze_popover;
 mod source;
 
-pub(crate) use glass::{PAGE_TOP_DARK, PAGE_TOP_LIGHT, warm_page_glass_picture};
+pub(crate) use glass::{
+    InWindowGlass, PAGE_TOP_DARK, PAGE_TOP_LIGHT, in_window_glass, in_window_look_script,
+    in_window_picture_script, page_zoom_factor, warm_page_glass_picture,
+};
 pub(crate) use page::{
     READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme, with_theme_menu_query,
 };
@@ -281,6 +284,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     _open: crate::app::visual_page_quit::OpenPageWindow,
     /// Find in the page, Cmd+F (app/page_find_bar.rs).
     find: crate::app::page_find_bar::PageFind,
+    /// The page's "Ask for changes" box, under it (app/page_change_box.rs).
+    change_box: crate::app::page_change_box::ChangeBoxSlot,
 }
 
 /// Fades the page window out and closes it: the page's own close request, and its Send or Archive
@@ -399,6 +404,7 @@ impl GpuiVisualPageModalWindow {
             owner_chat,
             questions_left: false,
             can_ask_for_changes: false,
+            change_box: Default::default(),
             can_withdraw: false,
             page_answered: None,
             question_counts: None,
@@ -1010,7 +1016,7 @@ impl GpuiVisualPageModalWindow {
             cx.stop_propagation();
             // Escape closes the ⋯ menu or the page's right-click menu first, then the window.
             if self.more_menu.is_some() {
-                self.close_more_menu(cx);
+                self.dismiss_more_menu(cx);
                 return;
             }
             if self.dismiss_page_context_menu(cx) {
@@ -1507,6 +1513,7 @@ impl Render for GpuiVisualPageModalWindow {
             // Find in the page, a row of the window's own between its band and the page.
             .children(find_bar)
             .child(body)
+            .children(self.change_box.shown())
     }
 }
 

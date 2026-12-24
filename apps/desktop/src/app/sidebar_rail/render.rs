@@ -190,47 +190,6 @@ impl GhostexGpuiApp {
         RAIL_WIDTH
     }
 
-    /// macOS, the sidebar hidden, outside full screen: the step the work area card's top-left corner
-    /// takes around the traffic lights in the rail's top slot, the rail's glass reaching into it as a
-    /// tab (CDXC:Titlebar 2026-12-07 DECISION in app/element/work_area_frame.rs). It runs from the
-    /// rail's edge to just short of the header's first button (`sidebar_toggle_leading_x`) and down
-    /// the header's height, so the lights sit in its middle.
-    ///
-    /// While the sidebar slides open the card moves right from the rail's edge, and the step stays,
-    /// narrowed by as much, so its edge keeps its window x and the green light never sits on the
-    /// card; it is gone once the card's edge passes it. Closing, the card draws no step until the
-    /// sidebar is fully hidden (root.rs), as before.
-    #[cfg(not(ghostex_web))]
-    pub(crate) fn work_area_card_notch(&self) -> Option<crate::app::element::WorkAreaCardNotch> {
-        if !self.window_lights_in_rail() {
-            return None;
-        }
-        let full = self.work_area_card_notch_full_width();
-        let width = if self.sidebar_layout_collapsed() {
-            full
-        } else {
-            let frame = self.panel_motion.sidebar.frame();
-            if !(frame.animating && frame.opening) {
-                return None;
-            }
-            // The card's edge this frame: past the sliding sidebar and its divider, and the
-            // frame's gutter beside it (`work_area_frame_left_gutter`).
-            full - frame.extent - self.work_area_frame_left_gutter(true)
-        };
-        // Narrower than the card's border it has nothing to step around (the header's band
-        // spacer takes the border off it, render/workarea_header/band.rs).
-        (width > WORK_AREA_FRAME_BORDER).then(|| crate::app::element::WorkAreaCardNotch {
-            width,
-            ..window_lights_tab(self.sidebar_rail_width(), WORK_AREA_FRAME_MARGIN)
-        })
-    }
-
-    /// The step's width with the sidebar hidden, from the rail's edge.
-    #[cfg(not(ghostex_web))]
-    pub(crate) fn work_area_card_notch_full_width(&self) -> f32 {
-        window_lights_tab(self.sidebar_rail_width(), WORK_AREA_FRAME_MARGIN).width
-    }
-
     /// The work area frame's gutter left of the card: none beside the rail while the sidebar is
     /// hidden (the card starts at the rail's right edge), the frame's gutter otherwise, less the
     /// divider's 1pt that counts toward it while the sidebar is in the row.
@@ -845,6 +804,9 @@ impl GhostexGpuiApp {
             .on_hover(cx.listener(|app, hovered: &bool, _, cx| {
                 app.sidebar_rail.fold.rail_hovered = *hovered;
                 if !*hovered {
+                    #[cfg(not(ghostex_web))]
+                    app.sidebar_rail_reveal_left(cx);
+                    #[cfg(ghostex_web)]
                     app.sidebar_rail_reveal_hover(None, cx);
                 }
             }))
@@ -999,7 +961,7 @@ impl GhostexGpuiApp {
         } else {
             label.clone()
         };
-        // The chord goes last, where the tooltip draws a trailing "(⌘P)" as key caps.
+        // The chord goes last, where the tooltip draws a trailing "(⌘P)" as its key icons.
         let tooltip = match rail_item_hotkey(&key) {
             Some(hotkey) => titlebar_tooltip_label(&name, hotkey).to_string(),
             None => name,
@@ -1455,9 +1417,23 @@ impl GhostexGpuiApp {
                 // With Claude on, showing the sidebar leaves Claude (app/claude_web/takeover.rs).
                 app.toggle_sidebar_from_user(cx);
             }))
-            .on_mouse_down(MouseButton::Right, |_, _, cx| {
-                cx.stop_propagation();
-            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|app, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    #[cfg(not(ghostex_web))]
+                    app.show_sidebar_rail_context_menu(
+                        &app.sidebar_toggle_menu(),
+                        None,
+                        event.position,
+                        Some("sidebarToggle"),
+                        window,
+                        cx,
+                    );
+                    #[cfg(ghostex_web)]
+                    let _ = (app, event, window);
+                }),
+            )
             .rail_tooltip(
                 move |window, cx| {
                     crate::app::native_sidebar::link_chips::sidebar_style_tooltip(

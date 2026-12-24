@@ -1,6 +1,8 @@
 //! gxserver HTTP server unit tests, grouped by what they cover. Shared fixtures
 //! (`test_app_state`, git helpers, RPC helpers) live in `helpers.rs`.
 mod account_login_thread;
+mod agent_controls;
+mod approval_cards;
 mod attention_stint;
 mod built_in_switch_routes;
 mod chat_linked_files;
@@ -15,6 +17,7 @@ mod file_link_routes;
 mod freefall_remote_routes;
 mod headless_settings_routes;
 pub(crate) mod helpers;
+mod inbox_after_start;
 mod limit_carry_on;
 mod limit_hold;
 mod live_page_linked_rows;
@@ -28,12 +31,15 @@ mod project_directories;
 mod protocol_and_routes;
 mod push;
 mod push_delivery;
+mod queued_messages;
 mod remote_thread_stall;
 mod renderer_and_titles;
 mod session_chat_agent_gone;
 mod settings_sync_appearance;
+mod settings_sync_not_deleted;
 mod settings_sync_session_tags;
 mod settings_sync_space_places;
+mod slept_while_waiting;
 mod ssh_pairing_easy_connect;
 mod stall_subagent_output;
 mod tracker_sign_in_gate;

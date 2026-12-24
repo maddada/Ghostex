@@ -1,25 +1,47 @@
-// What the floating page window adds so a page's Send and Archive close the window on the click
+// What the floating page window adds so a page's Send, Archive and "Ask for changes" close the window on the click
 // (page_submit.rs puts this into every document the window loads, after the page bridge's queue).
 // The page API (server/src/visual_pages/theme.rs `submit`) calls `window.__ghostexHostSubmit` with
 // `{path, body, title}` as JSON; a true answer means the app took the answers into its pending
 // actions and closes the window, so the page posts nothing itself. Answers larger than gxserver
 // takes (1 MiB) stay with the page, which posts them and shows gxserver's refusal.
+// `window.__ghostexHostChange` takes a change request the same way (`requestChanges`, theme.rs): its
+// body may bring pictures the page had not saved yet, so it has room for a few of them; a larger one
+// stays with the page, which closes once gxserver has it.
 (() => {
   if (window.top !== window || window.__ghostexHostSubmit) return;
-  const LIMIT = 1024 * 1024;
-  Object.defineProperty(window, '__ghostexHostSubmit', {
+  const MIB = 1024 * 1024;
+  const offer = (name, type, limit) => Object.defineProperty(window, name, {
     value: (message) => {
       try {
         if (typeof message !== 'string' || typeof window.__ghostexPageBridge !== 'function') return false;
         const parsed = JSON.parse(message);
-        if (!parsed || typeof parsed.body !== 'string' || new Blob([parsed.body]).size > LIMIT) return false;
-        window.__ghostexPageBridge(JSON.stringify({ type: 'submit', path: parsed.path, body: parsed.body, title: parsed.title }));
+        if (!parsed || typeof parsed.body !== 'string' || new Blob([parsed.body]).size > limit) return false;
+        window.__ghostexPageBridge(JSON.stringify({ type, path: parsed.path, body: parsed.body, title: parsed.title, changeId: parsed.changeId }));
         return true;
       } catch (_) {
         return false;
       }
     },
   });
+  offer('__ghostexHostSubmit', 'submit', MIB);
+  offer('__ghostexHostChange', 'change', 24 * MIB);
+  // "Ask for changes" opens the app's own chat box under the page (app/page_change_box.rs). The page
+  // says it was asked for and brings the reader's answers so far; it hears nothing of the box.
+  Object.defineProperty(window, '__ghostexHostChangeBox', {
+    value: (message) => {
+      try {
+        if (typeof message !== 'string' || message.length > 24 * MIB || typeof window.__ghostexPageBridge !== 'function') return false;
+        const { type, path, title, toggle, answers } = JSON.parse(message);
+        if (type !== 'askChanges' && type !== 'askChangesAnswers') return false;
+        window.__ghostexPageBridge(JSON.stringify({ type, path, title, toggle, answers }));
+        return true;
+      } catch (_) {
+        return false;
+      }
+    },
+  });
+  // A page that was set up before this ran hears that the app has a box (visual_pages/kit/setup.js).
+  window.dispatchEvent(new Event('ghostexHostChangeBox'));
 })();
 
 // Tells the window the page's HTML is in and read (DOMContentLoaded), so the window shows the page

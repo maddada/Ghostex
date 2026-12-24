@@ -125,6 +125,7 @@ fn settle_with_ids(
                 answer.clone(),
                 next_request_id(),
             ) {
+                crate::extras::coordinator_board::draw_answers(state, context);
                 effects.extend(more);
             } else if let Some(more) =
                 crate::extras::autopilot::settle_toggle(state, *request_id, answer.clone())
@@ -197,7 +198,10 @@ fn settle_with_ids(
             } else if crate::extras::secret_requests::settle(state, *request_id, answer.clone()) {
             } else if crate::extras::composer_cards::settle_rpc(state, *request_id, answer.clone())
             {
-            } else if crate::extras::relayed_approvals::settle(state, *request_id, answer.clone()) {
+            } else if let Some(more) =
+                crate::extras::relayed_approvals::settle(state, *request_id, answer.clone())
+            {
+                effects.extend(more);
             } else if let Some(more) =
                 settle_terminal_tail_rpc(state, *request_id, answer, context.now_ms)
             {
@@ -505,8 +509,8 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
         .extras
         .panels
         .pending_page_updates
-        .keys()
-        .filter(|lower| {
+        .iter()
+        .filter(|(lower, _)| {
             !state
                 .extras
                 .panels
@@ -520,13 +524,14 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
                     )
                 })
         })
-        .filter(|lower| {
+        .filter(|(lower, update)| {
             index_view.updating_page(lower).is_some()
-                || index_view
-                    .page_by_id_ignore_ascii_case(lower)
-                    .is_some_and(|e| e.status != "waiting")
+                || (!update.in_flight
+                    && index_view
+                        .page_by_id_ignore_ascii_case(lower)
+                        .is_some_and(|e| e.status != "waiting"))
         })
-        .cloned()
+        .map(|(lower, _)| lower.clone())
         .collect();
     for lower in confirmed_updates {
         state.extras.panels.pending_page_updates.remove(&lower);

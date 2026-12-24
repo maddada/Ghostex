@@ -197,7 +197,11 @@ impl RowSpec {
             .map(|text| ghostex_i18n::tr(text.as_ref()))
             .filter(|text| !text.is_empty())
             .collect();
-        (!parts.is_empty()).then(|| SharedString::from(parts.join("\n\n")))
+        (!parts.is_empty()).then(|| {
+            SharedString::from(crate::hotkey_label::text_with_key_icons(
+                &parts.join("\n\n"),
+            ))
+        })
     }
 }
 

@@ -39,6 +39,7 @@ pub enum ContentKind {
     Chat,
     Terminal,
     Page,
+    View,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +89,17 @@ impl Tile {
     pub fn content(&self) -> Content {
         self.tabs[self.active.min(self.tabs.len() - 1)].content
     }
+
+    /// Adds a tab at the end of this island and makes it active.
+    pub(crate) fn push(&mut self, content: Content) -> usize {
+        self.tabs.push(Tab {
+            id: TabId(fresh()),
+            content,
+        });
+        let index = self.tabs.len() - 1;
+        self.active = index;
+        index
+    }
 }
 
 /// How wide a column wants to be.
@@ -97,9 +109,10 @@ pub enum Width {
     Auto,
     /// The whole view, less a slice of each neighbour.
     Fill,
-    /// Set by dragging the gap: a fraction of the view.
+    /// What dragging a gap set in the first betas: a fraction of the view, rounded to half units
+    /// once the lane scrolls. Read from windows saved then, and never made any more.
     Custom(f32),
-    /// The same while the gap is still held: follows the pointer without snapping.
+    /// Set by dragging the gap: a fraction of the room, as it is.
     Dragged(f32),
 }
 

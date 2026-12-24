@@ -8,7 +8,7 @@
 //! User, of the New Coordinator dialog's "Playbook overrides: None. Coordinators follow Ghostex's playbook as it ships. [Edit]" row: "this ux here sucks, there's no way to see the actual current" playbook. View playbook (here and beside Edit in Settings > Chat > Playbook overrides) opens a scrollable, read-only page of what `ghostex coordinator guide` prints for the project (`/api/readCoordinatorGuide`, which records no read without a session): Ghostex's playbook and the reply format the user chose, then the user's overrides in their own box marked as theirs, with Edit overrides to change them.
 use super::*;
 use gpui::StatefulInteractiveElement as _;
-use gpui::{SharedString, Styled as _};
+use gpui::Styled as _;
 use std::time::Duration;
 
 const FIELD_OVERRIDES: &str = "Playbook overrides";
@@ -226,12 +226,30 @@ pub(crate) fn playbook_view_body(
             .child(child)
     };
     let note = |text: String, color: gpui::Rgba| {
-        div()
-            .text_size(px(13.0))
-            .line_height(px(19.0))
-            .text_color(hsla(color))
-            .child(text)
-            .into_any_element()
+        boxed(
+            div()
+                .text_size(px(13.0))
+                .line_height(px(19.0))
+                .text_color(hsla(color))
+                .child(text)
+                .into_any_element(),
+        )
+        .into_any_element()
+    };
+    let markdown = |part: &str, text: String, max_height: f32| {
+        MarkdownBox::new(
+            format!("{id}-{part}"),
+            text,
+            MarkdownColors {
+                light: c.light,
+                foreground: hsla(c.foreground),
+                muted: hsla(c.muted),
+                panel: hsla(c.panel),
+                hairline: hsla(c.hairline),
+            },
+        )
+        .framed()
+        .scrolls_within(max_height)
     };
     let ghostex = match guide {
         None => note(GUIDE_LOADING.to_string(), c.muted),
@@ -239,71 +257,24 @@ pub(crate) fn playbook_view_body(
             crate::app::screenshot_mode::masked_string(message.clone()),
             c.destructive,
         ),
-        Some(Ok(text)) => {
-            // Headings a step above the 13px text, and inline code as an ink wash chip, so the
-            // page reads like the dialog around it in light and dark.
-            let ink = if c.light { 0x000000 } else { 0xffffff };
-            let mut style = gpui_component::text::TextViewStyle::default()
-                .default_cursor(true)
-                .paragraph_gap(gpui::rems(0.6))
-                .heading_font_size(|level, _| match level {
-                    1 => px(18.0),
-                    2 => px(16.0),
-                    3 => px(14.0),
-                    _ => px(13.0),
-                })
-                .inline_code(gpui::HighlightStyle {
-                    color: Some(hsla(c.foreground)),
-                    background_color: Some(hsla(modal_rgba(ink, 0.08))),
-                    ..Default::default()
-                });
-            style.is_dark = !c.light;
-            style.highlight_theme = if c.light {
-                gpui_component::highlighter::HighlightTheme::default_light()
-            } else {
-                gpui_component::highlighter::HighlightTheme::default_dark()
-            };
-            gpui_component::text::TextView::markdown(
-                SharedString::from(format!("{id}-ghostex-part")),
-                text.clone(),
-            )
-            .parse_synchronously(true)
-            .on_link_secondary_click(crate::app::link_menu::text_view_link_menu())
-            .selectable(true)
-            .w_full()
-            .min_w_0()
-            .style(style)
-            .text_size(px(13.0))
-            .line_height(px(20.0))
-            .text_color(hsla(c.foreground))
-            .into_any_element()
-        }
+        Some(Ok(text)) => markdown("ghostex-part", text.clone(), 330.0).into_any_element(),
     };
     let overrides = overrides.trim();
     let yours = if overrides.is_empty() {
         note(NO_OVERRIDES.to_string(), c.muted)
     } else {
-        div()
-            .w_full()
-            .text_size(px(13.0))
-            .line_height(px(20.0))
-            .text_color(hsla(c.foreground))
-            .whitespace_normal()
-            .children(overrides.lines().map(|line| {
-                div()
-                    .min_h(px(20.0))
-                    .child(crate::app::screenshot_mode::masked_string(line))
-            }))
+        markdown("overrides", overrides.to_string(), 240.0)
+            .typed()
             .into_any_element()
     };
     v_flex()
         .w_full()
         .gap(px(8.0))
         .child(title_row(GHOSTEX_PART_TITLE, GHOSTEX_PART_LABEL))
-        .child(boxed(ghostex))
+        .child(ghostex)
         .child(div().h(px(8.0)))
         .child(title_row(OVERRIDES_PART_TITLE, OVERRIDES_PART_LABEL))
-        .child(boxed(yours))
+        .child(yours)
         .into_any_element()
 }
 

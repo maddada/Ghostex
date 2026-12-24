@@ -1,6 +1,8 @@
 //! Which Space a chat is in: its lane's. `build.rs` answers it for a whole list; this answers it
 //! for one chat from what the computer it runs on knows, so gxserver can ask when it starts one.
 
+use std::collections::HashMap;
+
 use super::document::{FlowDocument, FlowSpaceRef};
 use super::keys::{founder_of, CHAT, FLOW_UNGROUPED, SPACE};
 
@@ -12,6 +14,8 @@ pub struct FlowChatLine {
     pub chats: Vec<(String, Option<String>)>,
     /// The project of the last one ([`super::flow_project_key`]); `None` for a chat of none.
     pub project: Option<String>,
+    /// Whether that one is at Home: Ghostex AI's, or a chat without a project.
+    pub at_home: bool,
 }
 
 /// The Spaces, and the one each project is in, in the order Ghostex Classic lists the projects.
@@ -19,15 +23,17 @@ pub struct FlowChatLine {
 pub struct FlowPlaces {
     pub spaces: Vec<FlowSpaceRef>,
     pub projects: Vec<(String, FlowSpaceRef)>,
+    /// The lanes that are one chat's own and there now, and the Space of the lane each came from.
+    pub own: HashMap<String, Option<FlowSpaceRef>>,
 }
 
 impl FlowDocument {
     /// The lane a chat is in, `None` for Ungrouped.
-    pub fn lane_of_chat(&self, line: &FlowChatLine) -> Option<String> {
+    pub fn lane_of_chat(&self, line: &FlowChatLine, places: &FlowPlaces) -> Option<String> {
         for (chat, made_in) in &line.chats {
             match self.text(CHAT, chat).or(made_in.as_deref()) {
                 Some(FLOW_UNGROUPED) => return None,
-                Some(lane) if self.is_there(self.resolve(lane)) => {
+                Some(lane) if self.is_there(self.resolve(lane), places) => {
                     return Some(self.resolve(lane).to_string());
                 }
                 _ => {}
@@ -36,26 +42,35 @@ impl FlowDocument {
         Some(self.lane_of_project(line.project.as_deref()?))
     }
 
-    /// The Space a chat is in, `None` when it is in no lane or its lane in no Space.
+    /// The Space a chat is in: its lane's, `None` when that is in none, or Home without a lane.
     pub fn space_of_chat(&self, line: &FlowChatLine, places: &FlowPlaces) -> Option<FlowSpaceRef> {
-        let lane = self.lane_of_chat(line)?;
+        let Some(lane) = self.lane_of_chat(line, places) else {
+            // A bot's chats have a list of their own.
+            let is_loose = line.at_home || line.project.is_some();
+            return is_loose.then(FlowSpaceRef::home);
+        };
         let founder = founder_of(&lane);
         let own = places
             .projects
             .iter()
             .filter(|(project, _)| self.lane_of_project(project) == lane)
             .min_by_key(|(project, _)| Some(project.as_str()) != founder)
-            .map(|(_, space)| space);
+            .map(|(_, space)| space)
+            .or_else(|| places.own.get(&lane)?.as_ref());
         let space = space_of_lane(self, &lane, own, &places.spaces)?;
         Some(places.spaces[space].clone())
     }
 
     /// Whether a lane is drawn: a made one always, another while it holds a project.
-    fn is_there(&self, lane: &str) -> bool {
+    fn is_there(&self, lane: &str, places: &FlowPlaces) -> bool {
         let holds = |project: &str| self.lane_of_project(project) == lane;
         match founder_of(lane) {
             Some(founder) => holds(founder) || self.project_keys().any(holds),
-            None => self.can_exist(lane),
+            // A chat's own lane goes with the chat, unless projects were put in it.
+            None if self.chat_of_lane(lane).is_some() => {
+                places.own.contains_key(lane) || self.project_keys().any(holds)
+            }
+            None => self.can_hold(lane),
         }
     }
 }

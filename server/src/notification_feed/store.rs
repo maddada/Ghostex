@@ -88,7 +88,7 @@ pub(crate) struct NewNotificationFeedRow {
 /// hidden Ghostex notes (`<ghostex-system>`, `<ghostex-page-withdrawn>`) are stripped.
 pub(crate) fn bounded_notification_body(text: &str) -> String {
     let cleaned = ghostex_gx_chat_core::transcript::page_change::preview_line(
-        &ghostex_gx_chat_core::session::appended_notes::without_notes(text),
+        &ghostex_gx_chat_core::session::appended_notes::without_added_notes(text),
     );
     let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.chars().count() <= NOTIFICATION_FEED_BODY_MAX_CHARS {
@@ -583,6 +583,42 @@ pub(crate) fn clear_notification_feed(db: &Connection) -> DomainResult<usize> {
                 row.get::<_, String>(2)?,
             ))
         })
+        .map_err(sql_error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(sql_error)?;
+    let mut removed = 0;
+    for (id, project, session) in rows {
+        if !approval_row_waits(db, &id, &project, &session)? {
+            removed += db
+                .execute("DELETE FROM notification_feed WHERE id = ?1", params![id])
+                .map_err(sql_error)?;
+        }
+    }
+    Ok(removed)
+}
+
+/// Clears the finished rows from before `before`. Everything else stays: a question (a thread's ask
+/// is a finished row under its own prefix), a Live page, a message not sent, an error, a security
+/// notice and an approval still waiting.
+pub(crate) fn clear_finished_before(db: &Connection, before: &str) -> DomainResult<usize> {
+    let mut statement = db
+        .prepare("SELECT id, projectId, sessionId FROM notification_feed WHERE createdAt < ?1 AND kind = ?2 AND COALESCE(attentionEventId, '') NOT LIKE ?3 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%'")
+        .map_err(sql_error)?;
+    let rows = statement
+        .query_map(
+            params![
+                before,
+                NOTIFICATION_FEED_KIND_FINISHED,
+                format!("{WORKER_ASK_NOTIFICATION_PREFIX}%")
+            ],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
         .map_err(sql_error)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(sql_error)?;

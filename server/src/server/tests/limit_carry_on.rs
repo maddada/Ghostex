@@ -198,6 +198,8 @@ impl Chat {
 /// A stand-in for the agent's Native host. It never runs an agent and never reaches a network.
 pub(super) struct Host {
     pub(super) taken: Arc<Mutex<Vec<String>>>,
+    /// The approval it waits on, as the real host reports it.
+    pub(super) asks: Arc<Mutex<Value>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -206,7 +208,9 @@ impl Host {
     /// way a host that is busy starting its agent does.
     pub(super) fn open(chat: &Chat, pause: Option<Duration>) -> Self {
         let taken = Arc::new(Mutex::new(Vec::new()));
+        let asks = Arc::new(Mutex::new(Value::Null));
         let (state, log, agent) = (chat.state.clone(), taken.clone(), chat.agent);
+        let waits_on = asks.clone();
         let reference = json!(format!(
             "{}:{}:{}",
             state.metadata.server_id, chat.project, chat.session
@@ -227,7 +231,8 @@ impl Host {
                     let result = if command["kind"] == "state" {
                         asked = true;
                         json!({ "family": agent, "working": false, "childExited": false,
-                            "nativeSessionId": "x" })
+                            "nativeSessionId": "x",
+                            "pendingPermission": waits_on.lock().unwrap().clone() })
                     } else {
                         if command["kind"] == "send" {
                             let text = command["params"]["text"].as_str().unwrap_or_default();
@@ -247,11 +252,24 @@ impl Host {
                 }
             }
         });
-        Self { taken, task }
+        Self { taken, asks, task }
     }
 
+    /// The messages the agent took, without the notes under them.
     pub(super) fn taken(&self) -> Vec<String> {
-        self.taken.lock().unwrap().clone()
+        self.taken
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|text| ghostex_gx_chat_core::session::appended_notes::without_added_notes(text))
+            .collect()
+    }
+
+    /// Whether every message it took is one no chat shows (`ghostex_mark.rs`).
+    fn took_only_hidden_ones(&self) -> bool {
+        self.taken.lock().unwrap().iter().all(|text| {
+            ghostex_gx_chat_core::transcript::internal_wake::shown_words(text).is_empty()
+        })
     }
 }
 
@@ -496,6 +514,7 @@ async fn a_silent_chat_gets_one_more_message_and_then_the_card() {
     chat.pass();
     chat.carried_on(2).await;
     assert_eq!(host.taken(), [".", "."]);
+    assert!(host.took_only_hidden_ones());
     assert!(chat.card().is_none() && !chat.blocked());
     chat.sent_ago(90);
     chat.pass();

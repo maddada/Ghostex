@@ -21,6 +21,10 @@ pub struct FlowProjectInput {
     pub label: String,
     /// The Space its computer files it in.
     pub space: Option<FlowSpaceRef>,
+    /// What the Group its computer has it in is called among the lanes (`project_groups.rs`).
+    pub group: Option<String>,
+    /// Its computer is not connected, and this is what it said last.
+    pub out_of_reach: bool,
 }
 
 /// A chat Ghostex Classic lists.
@@ -32,6 +36,8 @@ pub struct FlowChatInput {
     pub project: usize,
     /// The coordinator (or lead) it is a thread of.
     pub parent: Option<String>,
+    /// It only reports to `parent` and stays in its own project's lane wherever that one is.
+    pub linked: bool,
     pub title: String,
     /// What its row shows; a coordinator's thread only what waits on the user alone.
     pub status: Option<UnifiedStatus>,
@@ -46,8 +52,8 @@ pub struct FlowChatInput {
     pub focused: bool,
     /// Nothing was sent in it yet.
     pub empty: bool,
-    /// The rail has a button for it, so only a lane someone put it in lists it.
-    pub on_rail: bool,
+    /// A computer's Ghostex AI, which has its own row in Home unless someone put it in a lane.
+    pub ghostex_ai: bool,
     /// The lane it was made in ([`FlowNewChat`]).
     pub made_in: Option<String>,
     /// The row a sidebar draws; a client without one (the CLI) leaves it out.
@@ -84,16 +90,16 @@ pub struct FlowList {
     /// when there are any.
     pub spaces: Vec<FlowSpace>,
     /// Chats without a lane that run or wait for the user, the pinned ones and then the last one
-    /// back first. One nothing was sent in yet waits for its first message, so a new chat is here
-    /// and not in the fold below.
+    /// back first, and all the others. One nothing was sent in yet waits for its first message, so
+    /// a new chat is among the first.
     ///
-    /// CDXC:Islands 2026-12-23 DECISION:
-    /// User (Q15): "split ungrouped into 2, recent and more chats", where Recent holds the ones their pick A showed (running or waiting for you) and More chats all the others.
+    /// CDXC:Islands 2026-12-24 DECISION:
+    /// User ticked "Home hides your chats": the sidebar lists them all together, under the headings Ghostex Classic has. This supersedes their Q15 of 2026-12-23, "split ungrouped into 2, recent and more chats"; `ghostex lanes` still prints the two apart.
     pub recent: Vec<FlowChat>,
     pub more: Vec<FlowChat>,
-    /// Chats without a lane that are not listed under Ungrouped: the rail has a button for them.
-    pub on_rail: Vec<FlowChat>,
-    /// This computer's chat with Flow, which stands on top of the list instead of under Ungrouped.
+    /// Each computer's Ghostex AI, listed over the other chats without a lane.
+    pub ghostex_ai: Vec<FlowChat>,
+    /// This computer's chat with Flow, which stands on top of the list.
     pub flow: Option<FlowChat>,
     /// The ones before it, the last one used first.
     pub flow_earlier: Vec<FlowChat>,
@@ -114,6 +120,8 @@ pub struct FlowLane {
     pub named: bool,
     /// Made from nothing rather than out of a project.
     pub made: bool,
+    /// It is one chat's own (`own_lanes.rs`): that chat is its coordinator.
+    pub own: bool,
     pub projects: Vec<FlowLaneProject>,
     /// The chat the lane's row is.
     pub coordinator: Option<FlowChat>,
@@ -130,28 +138,33 @@ pub struct FlowLane {
     pub hidden: bool,
 }
 
-/// What an open lane lists beside its coordinator, each part under a heading of its own.
-pub(super) struct FlowLaneParts<'a> {
-    /// The coordinator's own threads.
-    pub(super) threads: Vec<&'a FlowChat>,
-    /// The pinned chats, a pinned thread of the coordinator among them.
-    pub(super) pinned: Vec<&'a FlowChat>,
-    pub(super) chats: Vec<&'a FlowChat>,
-}
-
 impl FlowLane {
-    pub(super) fn parts(&self) -> FlowLaneParts<'_> {
-        let own = self.coordinator.iter().flat_map(|chat| &chat.threads);
-        let (mut pinned, threads): (Vec<_>, Vec<_>) = own.partition(|chat| chat.is_pinned());
-        let (others, chats): (Vec<_>, Vec<_>) =
-            self.chats.iter().partition(|chat| chat.is_pinned());
-        pinned.extend(others);
-        pinned.sort_by_key(|chat| chat.order());
-        FlowLaneParts {
-            threads,
-            pinned,
-            chats,
+    /// Whether it is the lane that `chat` has for itself.
+    pub fn is_own_of(&self, chat: &str) -> bool {
+        let lead = self.coordinator.as_ref();
+        self.own && lead.is_some_and(|lead| lead.id == chat)
+    }
+
+    /// Whether its header is of a chat, or else of projects, on a computer that is not connected.
+    pub fn is_out_of_reach(&self) -> bool {
+        match &self.coordinator {
+            Some(lead) => lead.is_out_of_reach(),
+            None => !self.projects.is_empty() && !self.has_project_in_reach(),
         }
+    }
+
+    /// Whether a chat can be started in it now.
+    pub fn can_start_chat(&self) -> bool {
+        if !self.projects.is_empty() {
+            return self.has_project_in_reach();
+        }
+        let lead = self.coordinator.as_ref().filter(|_| self.own);
+        !lead.is_some_and(FlowChat::is_out_of_reach)
+    }
+
+    fn has_project_in_reach(&self) -> bool {
+        let mut copies = self.projects.iter().flat_map(|project| &project.copies);
+        copies.any(|copy| !copy.out_of_reach)
     }
 
     /// How many chats it holds. The threads of a coordinator go with it, as in its row's fold.
@@ -172,6 +185,7 @@ pub struct FlowLaneProject {
 pub struct FlowCopy {
     pub server_id: String,
     pub project_id: String,
+    pub out_of_reach: bool,
 }
 
 /// How many of a lane's chats show each status, its coordinator among them.
@@ -238,16 +252,15 @@ pub struct FlowChat {
 }
 
 impl FlowChat {
+    /// Whether its computer is not connected.
+    pub fn is_out_of_reach(&self) -> bool {
+        let row = self.row.as_deref();
+        row.is_some_and(|row| row.is_out_of_reach == Some(true))
+    }
+
     /// Pinned, and not put away.
     pub(super) fn is_pinned(&self) -> bool {
         !self.resting && self.row.as_deref().is_some_and(|row| row.is_pinned)
-    }
-
-    /// Something is typed in it that was not sent.
-    pub(super) fn has_draft(&self) -> bool {
-        let row = self.row.as_deref().filter(|_| !self.resting);
-        row.is_some_and(|row| row.has_composer_draft)
-            || self.threads.iter().any(|thread| thread.has_draft())
     }
 
     /// The order of chats beside each other: pinned ones as Classic has them, then the last one
@@ -275,7 +288,7 @@ impl FlowList {
         self.lanes().find(|lane| lane.id == id)
     }
 
-    /// Every chat and the lane it is in, threads included, also those the rail has a button for.
+    /// Every chat and the lane it is in, threads included.
     /// The ones with Flow are not among them ([`FlowList::flow_chats`]).
     pub fn chats(&self) -> Vec<(Option<&FlowLane>, &FlowChat)> {
         fn add<'a>(
@@ -294,7 +307,7 @@ impl FlowList {
                 add(&mut out, Some(lane), chat);
             }
         }
-        for chat in self.recent.iter().chain(&self.more).chain(&self.on_rail) {
+        for chat in self.recent.iter().chain(&self.more).chain(&self.ghostex_ai) {
             add(&mut out, None, chat);
         }
         out
@@ -316,21 +329,62 @@ impl FlowList {
             .collect();
         let at = order.iter().position(|known| known.id == target)? + usize::from(below);
         order.insert(at, self.lane(lane)?);
-        // Lanes below the drop that never had a place keep following Classic's order.
-        let last = order
-            .iter()
-            .rposition(|known| known.placed)
-            .map_or(at, |placed| placed.max(at));
-        Some(FlowEdit::Place {
-            lane: lane.to_string(),
-            order: order[..=last]
-                .iter()
-                .map(|known| known.id.clone())
-                .collect(),
-        })
+        // The chats' own lanes under the one that moves stay where they are drawn.
+        let before = space.lanes.iter().position(|known| known.id == lane);
+        let left = before.map_or(&[][..], |before| &space.lanes[before + 1..]);
+        let left = left.iter().take_while(|known| known.own).last();
+        let left = left.and_then(|left| order.iter().position(|known| known.id == left.id));
+        Some(place_edit(lane, &order, at.max(left.unwrap_or(0))))
     }
 
-    /// The edit that puts chats in a lane, or out in Ungrouped for `None`.
+    /// The edits that give `chat` a lane of its own above (or below) `target`, a lane of the Space
+    /// that shows, or under the lane it came from without one. `lane` is an id for it
+    /// ([`super::made_lane_id`]).
+    pub fn own_lane(
+        &self,
+        chat: &str,
+        lane: String,
+        target: Option<(&str, bool)>,
+    ) -> Option<Vec<FlowEdit>> {
+        let all = self.chats();
+        let (now, found) = all.iter().find(|(_, known)| known.id == *chat)?;
+        let has_own = now.filter(|now| now.is_own_of(chat));
+        let space_of = |id: &str| {
+            let has = |space: &&FlowSpace| space.lanes.iter().any(|known| known.id == id);
+            self.spaces.iter().find(has)
+        };
+        let lane = has_own.map_or(lane, |own| own.id.clone());
+        let at = |space: Option<&FlowSpace>| space.map(|space| space.space.id.clone());
+        // Its own lane is in the Space of the one it came from until it is taken to another.
+        let from = at(space_of(has_own.map_or(&found.home, |own| &own.id)));
+        let to = target.and_then(|(target, _)| space_of(target));
+        let mut edits = vec![FlowEdit::Own {
+            chat: chat.to_string(),
+            lane: Some(lane.clone()),
+            space: to
+                .filter(|to| Some(&to.space.id) != from.as_ref())
+                .map(|to| to.space.clone()),
+        }];
+        if let (Some((target, below)), Some(space)) = (target, to) {
+            if target != lane {
+                let own = FlowLane {
+                    id: lane.clone(),
+                    ..FlowLane::default()
+                };
+                let mut order: Vec<&FlowLane> = space
+                    .lanes
+                    .iter()
+                    .filter(|known| known.id != lane)
+                    .collect();
+                let at = order.iter().position(|known| known.id == target)? + usize::from(below);
+                order.insert(at, &own);
+                edits.push(place_edit(&lane, &order, at));
+            }
+        }
+        Some(edits)
+    }
+
+    /// The edit that puts chats in a lane, or out of all lanes for `None`.
     pub fn put_chats(&self, chats: &[String], lane: Option<&str>) -> FlowEdit {
         let all = self.chats();
         FlowEdit::PutChats {
@@ -387,6 +441,7 @@ impl FlowList {
                     chats.extend(put.iter().take(1).map(|moved| &moved.chat));
                 }
                 FlowEdit::FollowProject { chats: put } => chats.extend(put.iter().take(1)),
+                FlowEdit::Own { chat, .. } => chats.push(chat),
                 FlowEdit::Coordinator { lane, chat } => {
                     lanes.push(lane);
                     chats.extend(chat);
@@ -416,5 +471,21 @@ impl FlowList {
             }
         }
         names
+    }
+}
+
+/// `lane` put where `order` has it. Lanes below `at` that never had a place keep following Classic's
+/// order.
+fn place_edit(lane: &str, order: &[&FlowLane], at: usize) -> FlowEdit {
+    let placed = order.iter().rposition(|known| known.placed);
+    // The chats' own lanes under it, which may stand under another lane from now on.
+    let own = order[at + 1..].iter().take_while(|known| known.own).count();
+    let last = placed.unwrap_or(0).max(at + own);
+    FlowEdit::Place {
+        lane: lane.to_string(),
+        order: order[..=last]
+            .iter()
+            .map(|known| known.id.clone())
+            .collect(),
     }
 }

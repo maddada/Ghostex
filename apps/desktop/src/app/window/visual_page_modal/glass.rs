@@ -23,6 +23,7 @@
 use super::{
     CONTROL_INSET, GpuiVisualPageModalWindow, PAGE_BAND_HEIGHT, RESIZE_EDGE, controls_side_attr,
 };
+use crate::app::helpers::{LivePageGlass, PageBackdrop};
 use base64::Engine as _;
 use gpui::{App, Bounds, Context, Pixels, Point, Rgba, Size, Window, point, px, size};
 use std::{
@@ -351,6 +352,112 @@ impl GpuiVisualPageModalWindow {
     }
 }
 
+/// The Live page background for a place inside `window` that shows pages itself (Catch up,
+/// native_chat/inbox_catch_up/look.rs): the picture a Live page window here would have, placed for
+/// this window. `last` keeps the decoded picture while its JPEG stays the same.
+pub(crate) enum InWindowGlass {
+    Ready(LivePageGlass),
+    /// The picture is being softened; ask again once the task ends.
+    Softening(gpui::Task<()>),
+    None,
+}
+
+pub(crate) fn in_window_glass(
+    last: Option<&LivePageGlass>,
+    window: &Window,
+    cx: &mut App,
+) -> InWindowGlass {
+    match page_glass(window, cx) {
+        PageGlassLookup::Ready(glass) => {
+            let image = match last {
+                Some(last)
+                    if Arc::ptr_eq(&last.jpeg, &glass.jpeg)
+                        || last.jpeg.as_ref() == glass.jpeg.as_ref() =>
+                {
+                    Some(last.image.clone())
+                }
+                _ => match &glass.bgra {
+                    Some(bgra) => Some(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
+                        (**bgra).clone(),
+                    )]))),
+                    None => decode_backdrop_image(&glass.jpeg),
+                },
+            };
+            match image {
+                Some(image) => InWindowGlass::Ready(LivePageGlass {
+                    image,
+                    jpeg: glass.jpeg,
+                    rect: glass.rect,
+                    tint: glass.tint,
+                }),
+                None => InWindowGlass::None,
+            }
+        }
+        PageGlassLookup::Pending(pending) => {
+            if !claim_soften_in_flight(pending.key) {
+                // Another window is softening it: its result is in the cache a moment later.
+                let wait = cx.background_executor().timer(Duration::from_millis(60));
+                return InWindowGlass::Softening(wait);
+            }
+            InWindowGlass::Softening(cx.background_executor().spawn(async move {
+                let entry =
+                    compute_softened_entry(pending.key, &pending.raw_jpeg, pending.screen_width);
+                if let Some(source) = pending.remember_source.as_deref() {
+                    remember_picture(&entry.jpeg, source);
+                }
+                store_softened_entry(entry);
+            }))
+        }
+        PageGlassLookup::None => InWindowGlass::None,
+    }
+}
+
+/// The scripts that give a page inside a window its `backdrop`: the picture (only when it changed)
+/// and how it lies behind the page.
+pub(crate) fn in_window_picture_script(glass: Option<&LivePageGlass>) -> String {
+    picture_script(glass.map_or(&[][..], |glass| glass.jpeg.as_slice()))
+}
+
+/// The background holds for the app's theme only, so a page whose reader picked the other one keeps
+/// that theme's own colours behind its text.
+pub(crate) fn in_window_look_script(backdrop: PageBackdrop, light: bool) -> String {
+    let theme = if light { "light" } else { "dark" };
+    let (place, look) = match backdrop {
+        PageBackdrop::Picture { size, at, tint } => (
+            format!(
+                "s.setProperty(\"--gx-glass-size\",\"{}px {}px\");\
+s.setProperty(\"--gx-glass-position\",\"{}px {}px\");",
+                css_px(size.width),
+                css_px(size.height),
+                css_px(at.x),
+                css_px(at.y),
+            ),
+            format!("--gx-glass-dim:{}", css_rgba(tint)),
+        ),
+        PageBackdrop::Flat(color) => (
+            String::new(),
+            format!("--gx-backdrop:none;--background:{}", css_rgba(color)),
+        ),
+    };
+    on_root(&format!(
+        "var s=d.style,h=window.__gxHostLook;{place}\
+if(!h){{h=window.__gxHostLook=new CSSStyleSheet();\
+document.adoptedStyleSheets=document.adoptedStyleSheets.concat(h);}}\
+h.replaceSync(\"html[data-gx-theme={theme}]{{{look}}}\");{}",
+        follow_theme(theme)
+    ))
+}
+
+/// Gives the page the app's theme, unless its reader or the page itself chose one.
+fn follow_theme(theme: &str) -> String {
+    format!(
+        "if(d.hasAttribute(\"data-gx-theme-from\")||d.getAttribute(\"data-gx-theme\")===\"{theme}\")return;\
+d.setAttribute(\"data-gx-theme\",\"{theme}\");\
+Array.prototype.forEach.call(document.querySelectorAll(\".gx-theme-switch [data-gx-set-theme]\"),function(b){{\
+b.setAttribute(\"aria-pressed\",b.getAttribute(\"data-gx-set-theme\")===\"{theme}\"?\"true\":\"false\");}});"
+    )
+}
+
 /// Decodes a softened backdrop JPEG into a BGRA `RenderImage` so GPUI paints the header band
 /// synchronously on the first frame instead of flashing a solid top colour while decoding.
 fn decode_backdrop_image(jpeg: &[u8]) -> Option<Arc<gpui::RenderImage>> {
@@ -443,17 +550,20 @@ fn page_glass(window: &Window, cx: &mut App) -> PageGlassLookup {
         });
     }
 
-    let Some((snapshot, main_bounds)) =
-        crate::app::helpers::main_window_handle(cx).and_then(|main| {
-            main.update(cx, |_, window, _| {
-                (
-                    window.background_wallpaper_snapshot(PICTURE_MAX_WIDTH),
-                    window.bounds(),
-                )
-            })
-            .ok()
-        })
-    else {
+    let main = crate::app::helpers::main_window_handle(cx);
+    let picture = |window: &Window| {
+        (
+            window.background_wallpaper_snapshot(PICTURE_MAX_WIDTH),
+            window.bounds(),
+        )
+    };
+    // Asked by a place in the main window itself, which can't be entered again.
+    let snapshot = if main == Some(window.window_handle()) {
+        Some(picture(window))
+    } else {
+        main.and_then(|main| main.update(cx, |_, window, _| picture(window)).ok())
+    };
+    let Some((snapshot, main_bounds)) = snapshot else {
         return PageGlassLookup::None;
     };
     let desktop = desktop_picture_path(bounds.center());
@@ -1087,7 +1197,7 @@ d.style.setProperty(\"--gx-glass-picture\",'url(\"data:image/jpeg;base64,{pictur
 
 /// Chromium's page zoom factor for a CEF zoom level (each step is 1.2 times the last, the factor
 /// the browser toolbar shows as a percentage).
-fn page_zoom_factor(zoom_level: f64) -> f32 {
+pub(crate) fn page_zoom_factor(zoom_level: f64) -> f32 {
     let factor = 1.2_f64.powf(zoom_level) as f32;
     if factor.is_finite() && factor > 0.0 {
         factor
@@ -1129,10 +1239,8 @@ s.setProperty(\"--gx-glass-tint-{theme}\",\"{}\");s.removeProperty(\"--gx-glass-
     on_root(&format!(
         "var s=d.style;d.setAttribute(\"data-gx-controls\",\"{controls}\");\
 s.setProperty(\"--gx-controls-inset\",\"{controls_inset}px\");{glass}\
-if(d.hasAttribute(\"data-gx-theme-from\")||d.getAttribute(\"data-gx-theme\")===\"{theme}\")return;\
-d.setAttribute(\"data-gx-theme\",\"{theme}\");\
-Array.prototype.forEach.call(document.querySelectorAll(\".gx-theme-switch [data-gx-set-theme]\"),function(b){{\
-b.setAttribute(\"aria-pressed\",b.getAttribute(\"data-gx-set-theme\")===\"{theme}\"?\"true\":\"false\");}});"
+{}",
+        follow_theme(theme)
     ))
 }
 

@@ -1,19 +1,22 @@
 //! An island's bar: which chat, terminal or page it shows and how that is doing, its tabs when it holds several, and
 //! on hover the buttons that fill the window with it or close it.
 
-use ghostex_islands_core::{Action, DragSource, Tile, Width};
+use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, Tile, TileId, Width};
 use gpui::{
-    AnyElement, Context, Div, Hsla, InteractiveElement as _, IntoElement as _, MouseButton,
-    MouseDownEvent, ParentElement as _, Role, SharedString, Stateful,
+    AnyElement, Bounds, ClickEvent, Context, Div, Hsla, InteractiveElement as _, IntoElement as _,
+    MouseButton, MouseDownEvent, ParentElement as _, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
     relative,
 };
+use gpui_component::ElementExt as _;
 
-use super::page_bar::{PAGE_CONTROLS_LEAST, PageFace};
-use super::stage::{CloseAsked, Face, Favicon, IslandsStage};
+use super::page_bar::{PAGE_CONTROLS_LEAST, PageAsked, PageFace, PageWish};
+use super::stage::{AddTabAsked, ChatMenuAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, readable};
-use crate::app::consts::TITLEBAR_ICON_TERMINAL;
+use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
+use crate::app::model::TabSound;
+use crate::app::native_sidebar::menus::{MenuOwner, press_position, record_menu_owner};
 
 pub(super) const TEXT: f32 = 13.5;
 const BUTTON: f32 = 26.0;
@@ -30,14 +33,23 @@ const END: f32 = 6.0;
 const LEAST: f32 = 0.2;
 const BAR_GROUP: &str = "island-bar";
 
+/// CDXC:Islands 2026-12-24 DECISION:
+/// User: "also please for the actual chat island on the top right show a 3 dot menu next to the x button pls".
+/// Chat islands show a three-dot menu button right next to the close button, opening the chat's
+/// session menu via the sidebar's native menu builder (`islands_open_chat_menu`) without
+/// duplicating the bar's fill or close buttons.
+pub(super) fn chat_menu_trigger(id: TileId) -> String {
+    format!("island-chat-menu:{}", id.0)
+}
+
 #[derive(Clone, PartialEq)]
 enum Icon {
     Drawn(&'static str, Hsla),
     Site(Favicon),
 }
 
-/// A tab's title, icon and dot.
-type TabLook = (SharedString, Option<Icon>, Option<Hsla>);
+/// A tab's title, icon, dot and speaker.
+type TabLook = (SharedString, Option<Icon>, Option<Hsla>, Option<TabSound>);
 
 /// All that a bar's looks depend on, to tell when a picture of it is out of date.
 #[derive(PartialEq)]
@@ -49,10 +61,13 @@ pub(super) struct BarLook {
     ink: Hsla,
 }
 
-/// The agent's, a terminal's for one that runs none, or a page's own.
+/// The agent's, a view's, a terminal's for one that runs none, or a page's own.
 fn icon(face: &Face) -> Option<Icon> {
     if let Some(page) = &face.page {
         return Some(Icon::Site(page.favicon.clone()));
+    }
+    if let Some(path) = face.view_icon {
+        return Some(Icon::Drawn(path, titlebar_icon_color()));
     }
     match face.icon {
         Some(agent) => Some(Icon::Drawn(
@@ -73,6 +88,11 @@ pub(super) fn face_icon(face: &Face, size: f32) -> Option<AnyElement> {
         }
     };
     Some(div().flex_none().child(icon).into_any_element())
+}
+
+/// What a page's speaker says, while it has one.
+pub(super) fn sound(face: &Face) -> Option<TabSound> {
+    face.page.as_ref()?.sound
 }
 
 pub(super) fn dot(color: Hsla) -> Div {
@@ -121,7 +141,10 @@ pub(super) fn still_button(
     let tip = SharedString::from(if keys.is_empty() {
         label.clone()
     } else {
-        format!("{label} ({keys})")
+        format!(
+            "{label} ({})",
+            crate::hotkey_label::terminal_overlay_hotkey_chord_label(keys)
+        )
     });
     div()
         .id(id)
@@ -139,7 +162,29 @@ pub(super) fn still_button(
         .child(titlebar_svg_icon(icon, size, titlebar_icon_color()))
 }
 
+/// The speaker of a page, and the button it is.
+const SPEAKER_ICON: f32 = 12.0;
+pub(super) const SPEAKER: f32 = 16.0;
+
 impl IslandsStage {
+    /// The speaker of a page that is heard or muted, which mutes it and back.
+    pub(super) fn speaker(
+        &self,
+        page: ContentId,
+        face: &Face,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let (id, label) = match sound(face)? {
+            TabSound::Playing => ("mute", "Mute tab"),
+            TabSound::Muted => ("unmute", "Unmute tab"),
+        };
+        let speaker = button(id, sound(face)?.icon(), SPEAKER_ICON, SPEAKER, label, "");
+        Some(speaker.on_click(cx.listener(move |_, _, _, cx| {
+            let wish = PageWish::ToggleMuted;
+            cx.emit(PageAsked { page, wish });
+        })))
+    }
+
     /// Fills `bar`, which is where the bar goes, `width` wide.
     pub(super) fn bar(
         &self,
@@ -161,11 +206,28 @@ impl IslandsStage {
             ("titlebar/maximize.svg", "Fill the window")
         };
         let content = tile.content().id;
+        let is_chat = tile.content().kind == ContentKind::Chat;
+        let both = self.face(content).is_some_and(|face| face.both);
         let page = self.face(content).and_then(|face| face.page.as_ref());
+        let has_view = tile
+            .tabs
+            .iter()
+            .any(|tab| tab.content.kind == ContentKind::View);
         let alone = tile.tabs.len() == 1;
         let start = if alone { 14.0 } else { 8.0 };
-        let buttons = if fills { 2.0 * BUTTON + GAP } else { BUTTON };
+        let button_count = 1 + usize::from(fills) + usize::from(is_chat);
+        let buttons = button_count as f32 * BUTTON + (button_count - 1) as f32 * GAP;
+        let add_tab_room = if has_view { BUTTON + GAP } else { 0.0 };
+        let menu_open =
+            is_chat && self.open_menu_trigger.as_deref() == Some(chat_menu_trigger(id).as_str());
         let room = width - 2.0 - start - END;
+        let add_tab_btn = has_view.then(|| {
+            button("add-tab", "titlebar/plus.svg", 13.5, BUTTON, "Add tab", "").on_click(
+                cx.listener(move |_, _, _, cx| {
+                    cx.emit(AddTabAsked(id));
+                }),
+            )
+        });
         let what = div()
             .min_w_0()
             .h_full()
@@ -194,11 +256,14 @@ impl IslandsStage {
                         .children(face_icon(face, ICON))
                         .when(shows, |what| what.child(title(face, TEXT)))
                         .children(face.dot.map(dot))
+                        .children(self.speaker(content, face, cx))
+                        .children(add_tab_btn)
                 } else {
                     let page = page.map_or(0.0, |_| PAGE_CONTROLS_LEAST + GAP);
-                    let room = room - buttons - GAP - page;
+                    let room = (room - buttons - GAP - page - add_tab_room).max(0.0);
                     what.gap(px(BETWEEN))
                         .children(self.tabs(tile, room, window, cx))
+                        .children(add_tab_btn)
                 }
             });
         bar.id("bar")
@@ -240,17 +305,39 @@ impl IslandsStage {
                     .flex()
                     .items_center()
                     .gap(px(GAP))
-                    .opacity(0.0)
-                    .group_hover(BAR_GROUP, |buttons| buttons.opacity(1.0))
+                    .when(!menu_open, |buttons| {
+                        buttons
+                            .opacity(0.0)
+                            .group_hover(BAR_GROUP, |buttons| buttons.opacity(1.0))
+                    })
                     .when(fills, |buttons| {
-                        let fill = button("fill", icon, 15.0, BUTTON, label, "⌘⌥↩");
+                        let fill = button("fill", icon, 15.0, BUTTON, label, "cmd+alt+enter");
                         buttons.child(fill.on_click(cx.listener(move |stage, _, _, cx| {
                             stage.act(Action::FocusTile(id), cx);
                             stage.act(Action::ToggleFill, cx);
                         })))
                     })
+                    .when(is_chat, |buttons| {
+                        let button_owner = MenuOwner::default();
+                        let anchor = button_owner.clone();
+                        let more = button("more", TITLEBAR_ICON_DOTS, 15.0, BUTTON, "More", "")
+                            .when(menu_open, |more| more.bg(titlebar_button_hover_color()))
+                            .on_click(cx.listener(move |stage, event: &ClickEvent, _, cx| {
+                                cx.emit(ChatMenuAsked {
+                                    tile: id,
+                                    content,
+                                    both,
+                                    button: anchor.get(),
+                                    press: press_position(event),
+                                    position: event.position(),
+                                    room: Bounds::new(stage.origin, stage.size),
+                                });
+                            }))
+                            .on_prepaint(record_menu_owner(&button_owner));
+                        buttons.child(more)
+                    })
                     .child(
-                        button("close", "titlebar/x.svg", 15.0, BUTTON, "Close", "⌘W").on_click(
+                        button("close", "titlebar/x.svg", 15.0, BUTTON, "Close", "cmd+w").on_click(
                             cx.listener(move |_, _, _, cx| {
                                 cx.emit(CloseAsked(Action::CloseTile(id)));
                             }),
@@ -266,7 +353,9 @@ impl IslandsStage {
         BarLook {
             page: face.and_then(|face| face.page.clone()),
             tabs: faces
-                .map(|face| face.map(|face| (face.title.clone(), icon(face), face.dot)))
+                .map(|face| {
+                    face.map(|face| (face.title.clone(), icon(face), face.dot, sound(face)))
+                })
                 .collect(),
             active: tile.active,
             ink: titlebar_text_color(),
@@ -305,6 +394,7 @@ impl IslandsStage {
             fits
         };
         let own = face.dot.filter(|_| fits(DOT));
+        let heard = sound(face).filter(|_| fits(SPEAKER_ICON));
         behind.retain(|_| fits(DOT));
         let more = tile.tabs.len() - 1;
         let more = (more > 0).then(|| SharedString::from(format!("+{more}")));
@@ -314,6 +404,11 @@ impl IslandsStage {
         bar.children(face_icon(face, SMALL_ICON))
             .when(shows, |bar| bar.child(title(face, SMALL_TEXT)))
             .children(own.map(dot))
+            .children(
+                heard.map(|sound| {
+                    titlebar_svg_icon(sound.icon(), SPEAKER_ICON, titlebar_icon_color())
+                }),
+            )
             .children(more.map(|more| {
                 div()
                     .flex_none()

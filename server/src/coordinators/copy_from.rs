@@ -20,12 +20,13 @@ use crate::domain::{DomainRepository, DomainStateError};
 pub const COPY_COORDINATOR_SETTINGS_ENDPOINT: &str = "/api/copyCoordinatorSettings";
 
 /// The Playbook switches that copy, with their row titles.
-pub const PLAYBOOK_KEYS: [(&str, &str); 4] = [
+pub const PLAYBOOK_KEYS: [(&str, &str); 5] = [
     ("coordinatorUseV2", "Use Coordinator v2"),
     (
         "coordinatorContinueWorkersAfterRestart",
         "Continue worker threads after Ghostex closes",
     ),
+    ("closeFinishedWorkers", "Close finished workers"),
     ("coordinatorBoardView", "Coordinator board opens as"),
     (
         "chatQuietViewCoordinators",
@@ -94,13 +95,6 @@ fn low_label(choice: &str) -> &'static str {
     }
 }
 
-fn cap_label(cap: &Value) -> String {
-    cap.as_f64().map_or_else(
-        || "No cap".to_string(),
-        |cap| format!("{}% of weekly", cap.round()),
-    )
-}
-
 /// What this computer has that copies.
 fn source(
     db: &Connection,
@@ -108,14 +102,8 @@ fn source(
     settings: Option<&Value>,
 ) -> Result<Value, DomainStateError> {
     let agents = agents_here(repository)?;
-    let (setup, stored) = shared_setup_as_saved(db, &agents)?;
-    let mut setup = setup.to_json();
-    setup["weeklyCap"] = stored
-        .as_ref()
-        .and_then(|stored| stored.get("weeklyCap"))
-        .filter(|cap| cap.is_number())
-        .cloned()
-        .unwrap_or(Value::Null);
+    let (setup, _) = shared_setup_as_saved(db, &agents)?;
+    let setup = setup.to_json();
     let playbook: Map<String, Value> = PLAYBOOK_KEYS
         .iter()
         .map(|(key, _)| (key.to_string(), setting(settings, key)))
@@ -146,7 +134,7 @@ fn plan(
         ));
     }
     let agents = agents_here(repository)?;
-    let (setup, stored) = shared_setup_as_saved(db, &agents)?;
+    let (setup, _) = shared_setup_as_saved(db, &agents)?;
     let here = setup.to_json();
     let mut plan = Plan {
         changes: Vec::new(),
@@ -230,23 +218,6 @@ fn plan(
                 short_name(label)
             ));
         }
-    }
-    let wanted_cap = source["setup"]["weeklyCap"].clone();
-    let current_cap = stored
-        .as_ref()
-        .and_then(|stored| stored.get("weeklyCap"))
-        .filter(|cap| cap.is_number())
-        .cloned()
-        .unwrap_or(Value::Null);
-    if (wanted_cap.is_null() || wanted_cap.is_number()) && wanted_cap != current_cap {
-        change(
-            &mut plan,
-            "When usage runs low",
-            "Keep every account under",
-            cap_label(&current_cap),
-            cap_label(&wanted_cap),
-        );
-        plan.setup_changes.push(json!({ "weeklyCap": wanted_cap }));
     }
     for (key, title) in PLAYBOOK_KEYS {
         let Some(wanted) = source["settings"].get(key) else {

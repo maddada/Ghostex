@@ -5,7 +5,8 @@
 //! 1. While every column fits, the columns share the view and nothing scrolls.
 //! 2. Once they do not fit, a column's width no longer depends on what has the focus. Moving
 //!    between islands is then a pure slide: no page reflows, no text wraps again. Widths are
-//!    chosen so that whole islands plus a thin slice of each neighbour fill the view exactly.
+//!    chosen so that whole islands plus a thin slice of each neighbour fill the view exactly, until
+//!    the user drags a gap: that moves the gap and leaves the rest of the lane as it is.
 
 use crate::geom::{Rect, Size};
 use crate::metrics::{GAP, OVERVIEW_GAP, PEEK, SLOT};
@@ -35,8 +36,9 @@ pub struct LaneLayout {
     /// The opening for the dragged thing.
     pub slot: Option<Rect>,
     /// Camera positions that rest well, ascending.
-    pub stops: Vec<f32>,
+    stops: Vec<f32>,
     ranges: Vec<(usize, f32, f32)>,
+    view: f32,
 }
 
 /// How many one unit columns the view holds side by side.
@@ -48,9 +50,50 @@ pub fn units(view: f32) -> usize {
     }
 }
 
+/// What a lane that scrolls has between its two slices.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Room {
+    /// The widest a dragged column gets.
+    pub(crate) most: f32,
+    /// The narrowest: never as little as a slice.
+    pub(crate) least: f32,
+    /// Half a unit. A whole number of them fits.
+    step: f32,
+}
+
+impl Room {
+    pub(crate) fn of(view: f32) -> Self {
+        let most = view - 2.0 * (PEEK + GAP);
+        Self {
+            most,
+            least: most.min(300.0),
+            step: (most + GAP) / (2 * units(view)) as f32,
+        }
+    }
+
+    fn wide(self, steps: f32) -> f32 {
+        steps * self.step - GAP
+    }
+
+    /// Shares of columns that fill the room, each with a gap, add up to 1.
+    pub(crate) fn share(self, width: f32) -> f32 {
+        (width + GAP) / (self.most + GAP)
+    }
+
+    fn width(self, share: f32) -> f32 {
+        (share * (self.most + GAP) - GAP).max(self.least)
+    }
+
+    /// How far it is from this width to the nearest whole step.
+    pub(crate) fn to_step(self, width: f32) -> f32 {
+        self.wide(((width + GAP) / self.step).round()) - width
+    }
+}
+
 fn weight(kind: ContentKind) -> f32 {
     match kind {
         ContentKind::Page => 1.35,
+        ContentKind::View => 1.2,
         ContentKind::Chat | ContentKind::Terminal => 1.0,
     }
 }
@@ -91,7 +134,10 @@ pub fn lane_layout(
         Some(Drop::Column { index }) => Some(cols.iter().filter(|c| c.index < index).count()),
         _ => None,
     };
-    let mut out = LaneLayout::default();
+    let mut out = LaneLayout {
+        view: view.w,
+        ..LaneLayout::default()
+    };
     if n == 0 {
         out.fits = true;
         out.stops = vec![0.0];
@@ -133,26 +179,25 @@ pub fn lane_layout(
         cols.iter().map(|c| room * share(c) / sum).collect()
     } else {
         let edge = PEEK + GAP;
-        let inner = v - 2.0 * edge;
         // Widths are whole steps of half a unit. Between the two slices there is then always
-        // room for a whole number of steps, and no column can rest as a sliver.
-        let step = (inner + GAP) / (2 * k) as f32;
-        let wide = |steps: f32| steps * step - GAP;
-        let least = if wide(1.0) < 300.0 { 2.0 } else { 1.0 };
+        // room for a whole number of steps, and no column can rest as a sliver. Where dragged ones
+        // could, `cam_for` rests the strip a little further on.
+        let room = Room::of(v);
+        let least = if room.wide(1.0) < 300.0 { 2.0 } else { 1.0 };
+        let fill =
+            |i: usize| v - if i > 0 { edge } else { 0.0 } - if i + 1 < n { edge } else { 0.0 };
         cols.iter()
             .enumerate()
             .map(|(i, c)| match c.width {
-                Width::Auto => wide(2.0),
-                Width::Custom(f) => wide(
-                    ((f * v + GAP) / step)
+                Width::Auto => room.wide(2.0),
+                Width::Custom(f) => room.wide(
+                    ((f * v + GAP) / room.step)
                         .round()
                         .max(least)
                         .min(2.0 * k as f32),
                 ),
-                Width::Dragged(f) => (f * v).max(wide(least)).min(inner),
-                Width::Fill => {
-                    v - if i > 0 { edge } else { 0.0 } - if i + 1 < n { edge } else { 0.0 }
-                }
+                Width::Dragged(f) => room.width(f).min(fill(i)),
+                Width::Fill => fill(i),
             })
             .collect()
     };
@@ -223,37 +268,67 @@ pub fn lane_layout(
 }
 
 impl LaneLayout {
-    /// The smallest camera move that shows column `index` whole, with a slice of its neighbours.
+    /// The smallest camera move that shows column `index` whole, with a slice of its neighbours, and
+    /// leaves no other one cut to less than a slice.
     pub fn cam_for(&self, index: usize, cam: f32) -> f32 {
         let Some(&(_, lo, hi)) = self.ranges.iter().find(|r| r.0 == index) else {
             return cam.clamp(0.0, self.max_cam);
         };
-        if cam < lo {
-            lo
-        } else if cam > hi {
-            hi
-        } else {
-            self.nearest_stop_within(cam, lo, hi)
+        let at = cam.clamp(lo, hi);
+        if self.clean(at, false) {
+            return at;
         }
+        // A stop, or, when none is near, where the sliver is just out of view.
+        let stops = self.stops.iter().filter(|s| self.clean(**s, false));
+        let edges = self.columns.iter();
+        let edges = edges.flat_map(|&(_, x, w)| [x, x + w - self.view]);
+        stops
+            .map(|s| (*s, 0.0))
+            .chain(
+                edges
+                    .filter(|c| self.clean(*c, true))
+                    .map(|c| (c, 2.0 * PEEK)),
+            )
+            .filter(|(c, _)| (lo..=hi).contains(c))
+            .map(|(c, extra)| (c, (c - at).abs() + extra))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(at, |(c, _)| c)
     }
 
-    fn nearest_stop_within(&self, cam: f32, lo: f32, hi: f32) -> f32 {
-        self.stops
-            .iter()
-            .copied()
-            .filter(|s| *s >= lo - 1.0 && *s <= hi + 1.0)
-            .min_by(|a, b| (a - cam).abs().total_cmp(&(b - cam).abs()))
-            .unwrap_or(cam)
+    /// Whether the column cut by each edge of the view shows at least as much as a slice. With
+    /// `flush` the next one may also be just out of view.
+    fn clean(&self, cam: f32, flush: bool) -> bool {
+        let end = cam + self.view;
+        let shows = |cut: bool, by: f32, last: bool, apart: f32| {
+            if cut {
+                by > PEEK - 1.0
+            } else {
+                last || (flush && apart < 1.0)
+            }
+        };
+        let first = self.columns.iter().position(|c| c.1 + c.2 > cam + 1.0);
+        let last = self.columns.iter().rposition(|c| c.1 < end - 1.0);
+        let (Some(first), Some(last)) = (first, last) else {
+            return false;
+        };
+        let (_, x, w) = self.columns[first];
+        let left = shows(x < cam - 1.0, x + w - cam, first == 0, x - cam);
+        let (_, x, w) = self.columns[last];
+        let at_end = last + 1 == self.columns.len();
+        left && shows(x + w > end + 1.0, end - x, at_end, end - x - w)
     }
 
-    pub fn nearest_stop(&self, cam: f32) -> usize {
-        (0..self.stops.len())
-            .min_by(|a, b| {
-                (self.stops[*a] - cam)
-                    .abs()
-                    .total_cmp(&(self.stops[*b] - cam).abs())
-            })
-            .unwrap_or(0)
+    /// Where the camera goes in a view of another size: from a stop to a stop, and from where a
+    /// dragged gap left it to the same place.
+    pub(crate) fn cam_from(&self, old: &LaneLayout, cam: f32) -> f32 {
+        let edge = PEEK + GAP;
+        let grown = (Room::of(self.view).most + GAP) / (Room::of(old.view).most + GAP);
+        let to = (cam + edge) * grown - edge;
+        if old.stops.iter().any(|s| (s - cam).abs() < 1.0) {
+            let near = |a: &&f32, b: &&f32| (**a - to).abs().total_cmp(&(**b - to).abs());
+            return self.stops.iter().min_by(near).copied().unwrap_or(to);
+        }
+        to
     }
 
     /// Whether a column shows whole with the camera at `cam`.

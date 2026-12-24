@@ -47,6 +47,19 @@ pub(super) async fn route_agents_http(
                 rpc_success(request_id, reading),
             )
         }
+        crate::accounts::reset_asks::READ_ENDPOINT => {
+            let blocking = state.clone();
+            let asks = tokio::task::spawn_blocking(move || {
+                crate::accounts::reset_asks::read_endpoint_value(&blocking)
+            })
+            .await
+            .unwrap_or_default();
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, asks),
+            )
+        }
         crate::free_computers::LIST_ENDPOINT => {
             let params = read_domain_rpc_params(&body_json).unwrap_or_default();
             let computers = crate::free_computers::list_computer_states(&state, &params).await;
@@ -374,35 +387,20 @@ pub(super) async fn route_agents_http(
                 .get("operation")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            // The agent id as `dispatch` reads it (trimmed), so no spelling passes here and
-            // means the profile there.
             let agent = params
                 .get("agentId")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .unwrap_or("");
-            // CDXC:Security 2026-11-30 WHY: Antigravity's private profile (acp/antigravity_profile.rs) is the user's in every operation, `status` and `check` included: its check runs agy with the profile's sign-in, and the security review of PR #888 found any agent session could ask for it. `signOut` exists for the profile only.
-            let profile = agent == crate::acp::antigravity_profile::SIGN_IN_AGENT;
-            if profile || matches!(operation, "start" | "cancel" | "signOut") {
-                let (what, why) = if matches!(operation, "start" | "cancel" | "signOut") {
-                    (
-                        "Start or stop an agent CLI's sign-in",
-                        "Only the user can start or stop an agent CLI's sign-in, in Ghostex's setup or Settings on the computer it runs on.",
-                    )
-                } else {
-                    (
-                        "Read the private Antigravity profile's sign-in",
-                        "Only the user can check the private Antigravity profile's sign-in, in Settings on the computer it runs on.",
-                    )
-                };
+            if matches!(operation, "start" | "cancel") {
                 if let Some(error) = accounts_http::refuse_unless_user_here(
                     &caller,
                     &format!(
                         "agentSignIn.{}",
                         operation.chars().take(32).collect::<String>()
                     ),
-                    what,
-                    why,
+                    "Start or stop an agent CLI's sign-in",
+                    "Only the user can start or stop an agent CLI's sign-in, in Ghostex's setup or Settings on the computer it runs on.",
                     agent.chars().take(64).collect(),
                 ) {
                     return Ok(domain_error_response(endpoint.path, request_id, error));
@@ -468,23 +466,13 @@ pub(super) async fn route_agents_http(
                 .chars()
                 .take(64)
                 .collect();
-            let refused = if agent == crate::acp::antigravity_profile::SIGN_IN_AGENT {
-                accounts_http::refuse_unless_user_here(
-                    &caller,
-                    "agentSignIn.code",
-                    "Send a sign-in code to an agent CLI",
-                    "Only the user can finish the private Antigravity profile's sign-in, in Settings on the computer it runs on.",
-                    agent.clone(),
-                )
-            } else {
-                accounts_http::refuse_unless_user(
+            let refused = accounts_http::refuse_unless_user(
                     &caller,
                     "agentSignIn.code",
                     "Send a sign-in code to an agent CLI",
                     "Only the user can finish an agent CLI's sign-in, in Ghostex on their computer or paired phone.",
                     agent.clone(),
-                )
-            };
+                );
             if let Some(error) = refused {
                 return Ok(domain_error_response(endpoint.path, request_id, error));
             }

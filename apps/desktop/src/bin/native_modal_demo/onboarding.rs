@@ -431,7 +431,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     });
                 });
             }
-            OnboardingCommand::TelemetryStep(step) => eprintln!("onboardingStep {step}"),
+            OnboardingCommand::TelemetryStep(step, screen) => {
+                eprintln!("onboardingStep {step} {screen:?}")
+            }
         }
     });
     let config = OnboardingConfig {

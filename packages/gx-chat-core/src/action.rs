@@ -88,6 +88,9 @@ action_kinds! {
     PageSubmitPending => "pageSubmitPending",
     PageSubmitSettled => "pageSubmitSettled",
     PageSubmitFailed => "pageSubmitFailed",
+    PageChangePending => "pageChangePending",
+    PageChangeSettled => "pageChangeSettled",
+    PageChangeFailed => "pageChangeFailed",
     WithdrawPage => "withdrawPage",
     UndoWithdrawPage => "undoWithdrawPage",
     RequestPageChanges => "requestPageChanges",
@@ -175,6 +178,7 @@ action_kinds! {
     ApplyReturned => "applyReturned",
     RestoreSubmission => "restoreSubmission",
     EditUnsent => "editUnsent",
+    ToggleDeliveryDetails => "toggleDeliveryDetails",
 
     // Attachments.
     AttachmentsStarted => "attachmentsStarted",

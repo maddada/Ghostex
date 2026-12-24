@@ -19,6 +19,8 @@ name = "ghostex-find"
 path = "src/bin/ghostex-find.rs"
 
 [dependencies]
+# The rule for which words of a prompt are Ghostex's own (scan/prompt_text.rs).
+ghostex-gx-chat-core = { path = "../gx-chat-core" }
 ghostex-paths = { path = "../paths" }
 libc = "0.2"
 # SQLite is compiled in on every platform: CDXC:Deps 2026-11-21 DECISION in server/Cargo.toml.
@@ -28,3 +30,7 @@ serde_json = "1"
 
 [dev-dependencies]
 tempfile = "3"
+
+[patch.crates-io]
+# As packages/gx-chat-core/Cargo.toml has it.
+markdown = { path = "../../.dependencies/markdown-rs" }
