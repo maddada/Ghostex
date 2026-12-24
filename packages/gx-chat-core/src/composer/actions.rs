@@ -1235,7 +1235,11 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         let Some((row_state, row_text)) = row else {
             return Vec::new();
         };
-        if !document.capabilities.can_edit || is_queue_row_busy(&row_state) {
+        // One edit at a time: the one under way holds the only copy of its message.
+        if !document.capabilities.can_edit
+            || is_queue_row_busy(&row_state)
+            || state.composer.queue_edit.is_some()
+        {
             return Vec::new();
         }
         // The composer takes the text back, but the row's pictures are the queue's own copies,
@@ -1304,14 +1308,23 @@ fn reorder_queue(state: &mut ChatState, visible: Vec<String>) -> Vec<Effect> {
         state.core.fail("This session cannot queue prompts.", None);
         return Vec::new();
     }
+    let known = (*state.session.queue_prompts).clone();
+    if state.session.server_queue_prompts.is_none() {
+        // What the answers of other presses are drawn onto meanwhile.
+        state.session.server_queue_prompts = known;
+    }
     let order = reorder_optimistically(state, &visible);
-    queue_rpc(
+    let effects = queue_rpc(
         state,
         ChatRpcMethod::ReorderSessionChatQueue,
         json!({ "promptIds": order }),
         state.composer.transport.reorder_queue,
         None,
-    )
+    );
+    if let Some(mutation) = state.composer.queue_mutations.last_mut() {
+        mutation.press = Some(queue_press::reorder(order));
+    }
+    effects
 }
 
 fn move_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {

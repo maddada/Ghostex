@@ -182,3 +182,57 @@ fn quick_presses_stand_on_their_own() {
     refuse(&mut state, first);
     assert_eq!(waiting(&state), ["one", "two"]);
 }
+
+/// An old gxserver sends no version: the first call's late answer still lists what the second took.
+#[test]
+fn a_late_answer_brings_nothing_back() {
+    let mut state = chat();
+    let remove = |id: &str| json!({ "type": "removeQueue", "promptId": id });
+    let first = press(&mut state, remove("a"));
+    let second = press(&mut state, remove("c"));
+    answer(&mut state, second, vec![row("b", "two")]);
+    answer(&mut state, first, vec![row("b", "two"), row("c", "three")]);
+    assert_eq!(waiting(&state), ["two"]);
+}
+
+/// The answer to a Pause arrives after another device has resumed the message.
+#[test]
+fn an_answer_older_than_the_queue_ends_its_press() {
+    let mut state = chat();
+    let pause = json!({ "type": "pauseQueue", "promptId": "a", "paused": true });
+    let request = press(&mut state, pause);
+    state.session.server_queue_version = Some(2);
+    let mut paused = rows();
+    paused[0]["paused"] = json!(true);
+    let ok = RpcOutcome::Ok {
+        result: json!({ "queue": paused, "queueVersion": 1 }),
+    };
+    settle_queue_mutation(&mut state, request, &ok).expect("its own answer");
+    assert_eq!(waiting(&state), ["one", "two", "three"]);
+}
+
+#[test]
+fn a_dragged_order_stays_when_another_message_is_paused() {
+    let mut state = chat();
+    state.composer.transport.reorder_queue = true;
+    let drag = json!({ "type": "moveQueue", "promptId": "c", "targetId": "a" });
+    let dragged = press(&mut state, drag);
+    assert_eq!(waiting(&state), ["three", "one", "two"]);
+    let pause = json!({ "type": "pauseQueue", "promptId": "a", "paused": true });
+    let paused = press(&mut state, pause);
+    assert_eq!(waiting(&state), ["three", "two", "one (paused)"]);
+    refuse(&mut state, paused);
+    assert_eq!(waiting(&state), ["three", "one", "two"]);
+    refuse(&mut state, dragged);
+    assert_eq!(waiting(&state), ["one", "two", "three"]);
+}
+
+/// The first Edit holds the only copy of the message once it has left the queue.
+#[test]
+fn a_second_edit_waits_for_the_first() {
+    let mut state = chat();
+    let edit = json!({ "type": "removeQueue", "promptId": "a", "edit": true });
+    press(&mut state, edit.clone());
+    let again = serde_json::from_value(edit).expect("an action");
+    assert!(handle(&mut state, &again, &now()).is_empty());
+}

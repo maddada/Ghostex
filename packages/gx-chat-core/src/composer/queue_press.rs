@@ -35,6 +35,8 @@ enum Shows {
     Paused(bool),
     /// The row is on its way, with the bubble drawn for it when it had none.
     Sending(Option<String>),
+    /// The whole queue in the order it was dragged into; no row of its own.
+    Ordered(Vec<String>),
 }
 
 pub fn delete(state: &mut ChatState, prompt_id: &str) -> QueuePress {
@@ -43,6 +45,10 @@ pub fn delete(state: &mut ChatState, prompt_id: &str) -> QueuePress {
         .partition(|entry| entry.queued_prompt_id.as_deref() == Some(prompt_id));
     state.pending.sends = kept;
     press(prompt_id, Shows::Deleted(gone))
+}
+
+pub fn reorder(order: Vec<String>) -> QueuePress {
+    press("", Shows::Ordered(order))
 }
 
 pub fn pause(prompt_id: &str, paused: bool) -> QueuePress {
@@ -99,6 +105,12 @@ pub(crate) fn project(state: &ChatState, queue: &[Value]) -> Vec<Value> {
     let mut rows = queue.to_vec();
     let presses = state.composer.queue_mutations.iter();
     for press in presses.filter_map(|mutation| mutation.press.as_ref()) {
+        if let Shows::Ordered(order) = &press.shows {
+            // Rows it does not know came after the drag and stay behind the others.
+            let place = |row: &Value| order.iter().position(|known| id(row) == Some(known));
+            rows.sort_by_key(|row| place(row).unwrap_or(order.len()));
+            continue;
+        }
         let Some(at) = rows
             .iter()
             .position(|row| id(row) == Some(press.prompt_id.as_str()))
@@ -110,6 +122,10 @@ pub(crate) fn project(state: &ChatState, queue: &[Value]) -> Vec<Value> {
                 rows.remove(at);
             }
             Shows::Sending(_) => rows[at]["state"] = json!("sending"),
+            // Drawn above.
+            Shows::Ordered(_) => {}
+            // gxserver has it already, in the place it gave the row.
+            Shows::Paused(paused) if (rows[at]["paused"] == true) == *paused => {}
             Shows::Paused(paused) => {
                 // gxserver keeps the paused rows below the others; a row it moves goes last of
                 // its own kind, with its reason worded there.
@@ -134,6 +150,27 @@ pub(crate) fn project(state: &ChatState, queue: &[Value]) -> Vec<Value> {
         }
     }
     rows
+}
+
+/// Whether a delete on its way takes the answers to this form or page.
+pub(crate) fn deletes_answers(state: &ChatState, page_id: &str) -> bool {
+    let presses = state.composer.queue_mutations.iter();
+    presses
+        .filter_map(|mutation| match &mutation.press.as_ref()?.shows {
+            Shows::Deleted(bubbles) => Some(bubbles),
+            _ => None,
+        })
+        .flatten()
+        .flat_map(|bubble| crate::transcript::page_answers::answers_page_ids(&bubble.text))
+        .any(|answered| answered == page_id)
+}
+
+/// An answer older than the queue the chat holds: only its own press ends, and the row it took out.
+pub(crate) fn redraw(state: &mut ChatState, removed: Option<&str>) {
+    if let (Some(removed), Some(known)) = (removed, &mut state.session.server_queue_prompts) {
+        known.retain(|row| id(row) != Some(removed));
+    }
+    show(state);
 }
 
 /// Draws the presses onto the queue the chat already holds, before the call goes out.

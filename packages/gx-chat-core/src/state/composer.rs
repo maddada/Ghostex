@@ -99,6 +99,8 @@ pub struct ComposerState {
     pub handoff_acknowledgement: Option<(u64, String)>,
     /// The queue calls gxserver has not answered yet, oldest first.
     pub queue_mutations: Vec<crate::composer::queue_press::QueueMutation>,
+    /// The latest of them that went through.
+    pub queue_answered: u64,
     /// Edit on a queued row, between its removal and the text landing in the composer.
     pub queue_edit: Option<crate::composer::queue_edit::QueueEdit>,
     /// Unsend on a message the agent queued, until its text lands in the composer.
