@@ -10104,23 +10104,25 @@ The ? pill on the chat's working row opens Chat Resources, a list of the chat's
 generated content: Ghostex forms, Live pages (with or without questions) and Ghostex visuals,
 each row marked by its icon. A small dropdown at the top right, on the header's
 line, picks what it shows: All, Pages, Forms or Visuals, with their counts. Items
-sit in folding groups (Unanswered, Earlier, and for a coordinator Worker pages):
-Unanswered lists waiting questions and For later items oldest first, while Earlier
-holds answered forms, pages, visuals, and withdrawn or canceled items newest first,
-each with its icon, title, tags and time; click a row to open or jump to it.
+sit in two folding groups, each newest first: Unanswered lists the questions that wait
+for you, then your For later items; Earlier holds everything else, such as answered
+forms, visuals and pages that ask nothing. Each row has its icon, title and time;
+click it to open or jump to it.
+The search field at the top filters the list as you type, by title, Worker name or Q
+number.
 On the computer the list opens when you rest the pointer on the pill, and a click
 on the pill still steps to the previous unanswered question; on the phone a tap
 opens it. The pill says just Resources and stays while the chat has anything to
 list, with a number only while a question is unanswered (none: just its word).
 The count and the list cover the whole conversation, including what the chat hasn't
-loaded. A coordinator's list also has Worker pages: the pages its Workers posted,
+loaded. The count is the questions your Inbox shows as waiting; a page that asks
+nothing is never counted. A coordinator's list also has the pages its Workers posted,
 closed Workers included, each with the Worker's name. In Coordinator v2, replies
 go directly to the thread that asked. In older coordinators, you can review the
 page here and reply in the coordinator's chat. When answers are disabled, hover
 over, focus or tap the info icon at the top right to see why and where to reply.
-Each group (Unanswered, Earlier, Worker pages) shows its newest 30 rows at first
-(Unanswered always in full) with its own "Show all N" under them, which loads the
-rest; a folded group shows none.
+Unanswered always shows in full. Earlier shows its newest 30 rows at first with
+"Show all N" under them, which loads the rest.
 Star a page to find it again: on the computer, Star page in the ⋯ menu at the right end
 of its card's window bar, the star on its row in Chat Resources (shown while the
 pointer is on the row), or Star page in its window's ⋯ menu; on the phone, Star in
