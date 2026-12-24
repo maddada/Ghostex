@@ -95,12 +95,21 @@ pub(super) fn worker_keep_open_reason(
         .filter(|_| project.get("worktree").is_none_or(Value::is_null));
     holds_work(repository, &session, shared, true)
         .map(|_| "its own folder has changes that are not merged or not committed".to_string())
-        .or_else(|| super::session_made::left_work(&session, shared))
+        .or_else(|| super::session_made::left_work(&session, shared, main_checkout(&project)))
         .or_else(|| {
             open_pull_request(&project, &session)
                 .map(|key| super::session_made::open_pull_request(&key))
         })
         .map(KeepsWorker::Work)
+}
+
+/// The project's checkout, or for a worktree the one it was made from, which outlives it.
+fn main_checkout(project: &Value) -> Option<&str> {
+    match project.get("worktree") {
+        None | Some(Value::Null) => project["path"].as_str(),
+        Some(worktree) => worktree["parentProjectPath"].as_str(),
+    }
+    .filter(|path| !path.trim().is_empty())
 }
 
 /// A question, page or to-do of its own is open. Its row stops counting them once the session sleeps,
@@ -254,11 +263,31 @@ fn holds_work(
     by_pull_request: bool,
 ) -> Option<&'static str> {
     const HOLDS: Option<&str> = Some(HOLDS_WORK);
+    // Without its worktree, only the checkout it came from knows the branches it was on.
+    let branches_merged = |marker: &str| {
+        let last = session
+            .pointer("/runtimeSettings/lastTurnBranch/branch")
+            .and_then(Value::as_str);
+        repository
+            .get_project(session["projectId"].as_str().unwrap_or_default())
+            .ok()
+            .flatten()
+            .and_then(|project| main_checkout(&project).map(str::to_string))
+            .is_some_and(|main| {
+                [Some(marker), last]
+                    .into_iter()
+                    .flatten()
+                    .all(|branch| branch_is_merged(&main, branch, true))
+            })
+    };
     let own = crate::worktree_sessions::read_worktree_session_marker(session);
     if let Some(marker) = own.as_ref() {
         let folder = Path::new(&marker.path);
         let merged = match std::fs::metadata(folder) {
             Ok(_) => folder_is_merged(&marker.path, by_pull_request),
+            Err(error) if by_pull_request && error.kind() == std::io::ErrorKind::NotFound => {
+                branches_merged(&marker.branch)
+            }
             // Removed after its work landed; its branch may still hold commits.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 folder.parent().is_some_and(Path::is_dir)
@@ -331,7 +360,7 @@ pub(super) fn folder_is_merged(folder: &str, by_pull_request: bool) -> bool {
 /// On the remote's default branch or, with `by_pull_request`, in a pull request that merged (a squash
 /// or a rebase leaves the branch's own commits off the default branch, and the copy of it here may be
 /// behind).
-fn is_merged(folder: &str, commit: &str, by_pull_request: bool) -> bool {
+pub(super) fn is_merged(folder: &str, commit: &str, by_pull_request: bool) -> bool {
     let on_default_branch = run_git_probe_command_with_status(
         folder,
         &[

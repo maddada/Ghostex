@@ -38,6 +38,17 @@ pub struct OpenPoint {
     pub refs: Vec<String>,
 }
 
+impl OpenPoint {
+    /// What the point says besides its title, which its card shows above.
+    pub fn explanation(&self) -> &str {
+        let detail = self.detail.trim_start_matches(['*', '_']);
+        match detail.strip_prefix(self.title.as_str()) {
+            Some(rest) => rest.trim_start_matches(['*', '_', ':', '.']).trim_start(),
+            None => &self.detail,
+        }
+    }
+}
+
 /// The open points in `reply`, before anything is checked. `repo` is the worker's own
 /// `owner/repo`, which a bare `#12` belongs to.
 pub(crate) fn open_points(reply: &str, repo: Option<&str>) -> Vec<OpenPoint> {
@@ -443,6 +454,24 @@ mod tests {
         assert_eq!(
             titles("❓ **Needs you:**\n- Following your Q2257 answer, approve the release.\n- None, but please merge #12.").len(),
             2
+        );
+    }
+
+    #[test]
+    fn a_card_does_not_say_its_title_twice() {
+        let says = |bullet: &str| {
+            open_points(&format!("❓ **Needs you:**\n- {bullet}"), REPO)[0]
+                .explanation()
+                .to_string()
+        };
+        assert_eq!(
+            says("**Are the photos sharp?** The blue one is dark."),
+            "The blue one is dark."
+        );
+        assert_eq!(says("Approve the release."), "");
+        assert_eq!(
+            says("**Phone:** should it get a switch?"),
+            "**Phone:** should it get a switch?"
         );
     }
 

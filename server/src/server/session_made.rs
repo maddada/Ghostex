@@ -47,8 +47,13 @@ const PULL_ANSWER_LINES: u8 = 8;
 /// The work the session left that is not merged or not committed, or that can't be told, in words for
 /// its coordinator; `None` when there is none. `shared` is the project's own folder, which it may
 /// share with other sessions: a change there counts only when this session made it, and a commit on
-/// its main branch is where it belongs.
-pub(super) fn left_work(session: &Value, shared: Option<&str>) -> Option<String> {
+/// its main branch is where it belongs. `main` is the checkout the project came from, which knows the
+/// branches of a worktree that is gone.
+pub(super) fn left_work(
+    session: &Value,
+    shared: Option<&str>,
+    main: Option<&str>,
+) -> Option<String> {
     let shared_root = match shared.map(git_root) {
         None | Some(Ok(None)) => None,
         Some(Ok(Some(root))) => Some(root),
@@ -73,6 +78,11 @@ pub(super) fn left_work(session: &Value, shared: Option<&str>) -> Option<String>
                 )
             });
     };
+    let main_root = match main.map(git_root) {
+        None | Some(Ok(None)) => None,
+        Some(Ok(Some(root))) => Some(root),
+        Some(Err(_)) => return Some("its project folder can't be read".into()),
+    };
     let mut made = Made::new(
         [session["cwd"].as_str(), shared]
             .into_iter()
@@ -81,6 +91,7 @@ pub(super) fn left_work(session: &Value, shared: Option<&str>) -> Option<String>
             .collect(),
         shared_root.clone(),
     );
+    made.main_root = main_root.clone();
     let unread = || Some("its history can't be read".to_string());
     if !each_line(reader, |line| {
         made.read(line);
@@ -116,7 +127,7 @@ pub(super) fn left_work(session: &Value, shared: Option<&str>) -> Option<String>
         made.folders.extend(named);
     }
     for folder in &made.folders {
-        if !folder_is_merged(&folder.to_string_lossy(), true) {
+        if !folder_is_merged(&folder.to_string_lossy(), true) && !was_only_read(folder) {
             return Some(format!(
                 "{} has changes that are not merged or not committed",
                 folder.display()
@@ -138,6 +149,7 @@ pub(super) fn left_work(session: &Value, shared: Option<&str>) -> Option<String>
     for branch in &made.branches {
         if shared_repos
             .iter()
+            .chain(&main_root)
             .chain(&made.folders)
             .any(|repo| !branch_is_merged(&repo.to_string_lossy(), branch, true))
         {
@@ -171,6 +183,34 @@ pub(super) fn left_work(session: &Value, shared: Option<&str>) -> Option<String>
         }
     }
     None
+}
+
+/// A clean checkout nobody ever committed in: made to read or run something.
+fn was_only_read(folder: &Path) -> bool {
+    let git = |args: &[&str]| {
+        run_git_probe_command_with_status(&folder.to_string_lossy(), args)
+            .filter(|(code, _)| *code == 0)
+            .map(|(_, output)| output)
+    };
+    uncommitted_files(folder).is_some_and(|files| files.is_empty())
+        && git(&["log", "-g", "--format==%gs", "HEAD"]).is_some_and(|steps| {
+            !steps.trim().is_empty()
+                && steps.lines().all(|step| {
+                    // An empty step made the worktree; the runner trims an empty line away.
+                    let step = step.trim_start_matches('=');
+                    [
+                        "clone:",
+                        "checkout:",
+                        "reset:",
+                        "branch: Created",
+                        "Branch: ",
+                    ]
+                    .iter()
+                    .any(|start| step.starts_with(start))
+                        || step.ends_with(": Fast-forward")
+                        || step.is_empty()
+                })
+        })
 }
 
 /// "its pull request shop/phone#12 is still open".
@@ -248,6 +288,7 @@ struct Made {
     /// Folders the session itself runs in.
     from: Vec<PathBuf>,
     shared_root: Option<PathBuf>,
+    main_root: Option<PathBuf>,
     /// Worktrees, clones and copies of a checkout it made or worked in, that are still there.
     folders: BTreeSet<PathBuf>,
     /// Other people's checkouts it worked in.
@@ -444,8 +485,19 @@ impl Made {
                         "worktree add" => is_linked_worktree(&folder),
                         _ => folder.join(".git").exists(),
                     };
-                    if !own && is_one {
-                        found = true;
+                    if own || !is_one {
+                        continue;
+                    }
+                    found = true;
+                    // The project's checkout and what is inside it were there before.
+                    let was_there = self
+                        .main_root
+                        .as_ref()
+                        .is_some_and(|main| folder.starts_with(main))
+                        && !is_linked_worktree(&folder);
+                    if was_there {
+                        self.visited.insert(folder);
+                    } else {
                         self.folders.insert(folder);
                     }
                 }
@@ -475,7 +527,16 @@ fn segments<'a>(text: &'a str, command: &str) -> Vec<Vec<&'a str>> {
 }
 
 fn trimmed(word: &str) -> &str {
-    word.trim_matches(|c| matches!(c, '"' | '\'' | ',' | '}' | ')' | '(' | '`'))
+    let outside = |c| matches!(c, '"' | '\'' | ',' | '}' | ')' | '(' | '`');
+    let start = word.trim_start_matches(outside);
+    let text = start.trim_end_matches(outside);
+    // The brace of `${WT}` is its own.
+    match text.rfind("${") {
+        Some(at) if !text[at..].contains('}') && start[text.len()..].starts_with('}') => {
+            &start[..text.len() + 1]
+        }
+        _ => text,
+    }
 }
 
 /// A word with `~`, `$HOME` and the command's own variables filled in; `None` when one is unknown.
@@ -539,7 +600,8 @@ fn is_linked_worktree(root: &Path) -> bool {
         .is_ok_and(|text| text.replace('\\', "/").contains("/worktrees/"))
 }
 
-/// The files `git status` lists in `folder`, or `None` when git can't say.
+/// The files `git status` lists in `folder`, or `None` when git can't say. A submodule stands for the
+/// files changed in it, and for itself only when it is on a commit that is not merged.
 fn uncommitted_files(folder: &Path) -> Option<Vec<String>> {
     // Version 2 starts no line with a space, which the runner would trim, and `-z` quotes no name.
     let (_, output) = run_git_probe_command_with_status(
@@ -557,7 +619,28 @@ fn uncommitted_files(folder: &Path) -> Option<Vec<String>> {
             Some('u') => 11,
             _ => continue,
         };
-        files.extend(entry.splitn(fields, ' ').last().map(str::to_string));
+        let Some(file) = entry.splitn(fields, ' ').last() else {
+            continue;
+        };
+        let submodule = folder.join(file);
+        if fields == 9
+            && entry
+                .split(' ')
+                .nth(2)
+                .is_some_and(|kind| kind.starts_with('S'))
+            && submodule.join(".git").exists()
+        {
+            files.extend(
+                uncommitted_files(&submodule)?
+                    .iter()
+                    .map(|inside| format!("{file}/{inside}")),
+            );
+            if !is_merged(&submodule.to_string_lossy(), "HEAD", true) {
+                files.push(file.to_string());
+            }
+            continue;
+        }
+        files.push(file.to_string());
         if fields == 10 {
             // What a renamed file was called.
             files.extend(entries.next().map(str::to_string));
@@ -629,6 +712,7 @@ mod tests {
                 "cwd": folder,
                 "runtimeSettings": { "agentName": "claude", "agentSessionPath": transcript }
             }),
+            folder.to_str(),
             folder.to_str(),
         )
         .is_some()
@@ -745,6 +829,39 @@ mod tests {
         git(&root.path().join("origin"), &["merge", "-q", "landed"]);
         git(&folder, &["fetch", "-q"]);
         assert!(!leaves(&folder, &[line]));
+    }
+
+    #[test]
+    fn a_checkout_it_only_read_is_no_work() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = checkout(root.path());
+        git(&root.path().join("origin"), &["checkout", "-qb", "other"]);
+        std::fs::write(root.path().join("origin/b.txt"), "b").unwrap();
+        git(&root.path().join("origin"), &["add", "."]);
+        git(&root.path().join("origin"), &["commit", "-qm", "two"]);
+        git(&root.path().join("origin"), &["checkout", "-q", "main"]);
+        git(&folder, &["fetch", "-q"]);
+        git(
+            &folder,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                "../look",
+                "origin/other",
+            ],
+        );
+        let look = std::fs::canonicalize(root.path().join("look")).unwrap();
+        let line = r#"{"command":"git worktree add --detach ../look origin/other"}"#.to_string();
+        assert!(was_only_read(&look));
+        assert!(!leaves(&folder, &[line.clone()]));
+        std::fs::write(look.join("c.txt"), "c").unwrap();
+        assert!(leaves(&folder, &[line.clone()]));
+        git(&look, &["add", "."]);
+        git(&look, &["commit", "-qm", "three"]);
+        assert!(!was_only_read(&look));
+        assert!(leaves(&folder, &[line]));
     }
 
     #[test]

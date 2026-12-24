@@ -332,10 +332,12 @@ fn file_points(
                 thread,
                 &worker.title,
                 &point.title,
-                &format!(
+                format!(
                     "{}\n\nFrom \"{}\", which finished and was closed. {answer_goes}",
-                    point.detail, worker.title
-                ),
+                    point.explanation(),
+                    worker.title
+                )
+                .trim_start(),
             )?;
         }
         mark(db, worker, FinishedMark::Asked)?;
