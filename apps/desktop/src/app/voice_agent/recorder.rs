@@ -107,6 +107,13 @@ impl LocalRecording {
     }
 }
 
+/// The words so far, and up to where in the recording they go (Hey Ghostex's only).
+#[derive(Clone, Default)]
+pub(crate) struct LiveWords {
+    pub(crate) text: String,
+    pub(crate) until: Duration,
+}
+
 /// Why the microphone did not start.
 pub(crate) type StartError = AudioStartError;
 
@@ -127,7 +134,7 @@ pub(crate) struct ActiveRecording {
     /// Sends the recording on while it is made; answers how much of it gxserver took.
     sender: Option<std::thread::JoinHandle<usize>>,
     /// The words so far, when gxserver's engine hears the recording while it is made (Hex).
-    heard: Arc<Mutex<String>>,
+    heard: Arc<Mutex<LiveWords>>,
 }
 
 impl ActiveRecording {
@@ -322,10 +329,21 @@ impl ActiveRecording {
 
     /// The words so far; empty when gxserver's engine transcribes only finished recordings.
     pub(crate) fn heard(&self) -> String {
+        self.live_words().text
+    }
+
+    pub(crate) fn live_words(&self) -> LiveWords {
         self.heard
             .lock()
             .map(|heard| heard.clone())
             .unwrap_or_default()
+    }
+
+    /// How much sound is written down by now.
+    pub(crate) fn sound(&self) -> Duration {
+        let bytes = fs::metadata(&self.recording.path).map_or(0, |file| file.len());
+        let sound = bytes.saturating_sub(wav_header(0).len() as u64);
+        Duration::from_millis(sound * 1000 / u64::from(SAMPLE_RATE * 2))
     }
 
     /// Whether the microphone gives only silence, once (the recording goes on).
@@ -456,7 +474,7 @@ fn rewrite_header(out: &mut BufWriter<fs::File>, written: u64) -> std::io::Resul
 fn send_while_recording(
     recording: &LocalRecording,
     stopped: &AtomicBool,
-    heard: &Mutex<String>,
+    heard: &Mutex<LiveWords>,
     live_words: bool,
 ) -> usize {
     let mut sent = 0;
@@ -500,8 +518,13 @@ fn send_while_recording(
             return sent;
         };
         sent = received as usize;
-        if let (Some(words), Ok(mut heard)) = (answer["partialText"].as_str(), heard.lock()) {
-            *heard = words.to_string();
+        if let Ok(mut heard) = heard.lock() {
+            if let Some(words) = answer["partialText"].as_str() {
+                heard.text = words.to_string();
+            }
+            if let Some(until) = answer["partialMs"].as_u64() {
+                heard.until = Duration::from_millis(until);
+            }
         }
     }
 }

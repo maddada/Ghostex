@@ -2,7 +2,7 @@
 //!
 //! - `/api/saveDictationRecording` `{id, offset, chunk (base64), done?, createdAt, durationMs,
 //!   client, dismissed?, language?, transcribe?}`: one piece of a recording's WAV (pieces under
-//!   1 MiB, so the ordinary body limit holds); answers `{received, partialText?}` and, after `done`,
+//!   1 MiB, so the ordinary body limit holds); answers `{received, partialText?, partialMs?}` and, after `done`,
 //!   `{dictation}`. `partialText` is what Hex heard so far while the client still records
 //!   (`speech/hex_live.rs`). `transcribe` with the last piece starts the transcription at once: the
 //!   client's `/api/transcribeDictation` then waits for that one.
@@ -240,7 +240,7 @@ async fn save(state: &AppState, params: &Map<String, Value>) -> Result<Value, Do
     let live_words = params.get("liveWords").and_then(Value::as_bool) == Some(true);
     let transcribe_now = params.get("transcribe").and_then(Value::as_bool) == Some(true);
     let paths = state.paths.clone();
-    let (saved, heard) = {
+    let (saved, heard, until) = {
         let paths = paths.clone();
         let id = id.clone();
         blocking(move || {
@@ -256,7 +256,7 @@ async fn save(state: &AppState, params: &Map<String, Value>) -> Result<Value, Do
             )?;
             let heard =
                 hex_live::piece(&id, offset, &chunk, last, || live_start(&paths, live_words));
-            Ok((saved, heard))
+            Ok((saved, heard, hex_live::heard_until(&id)))
         })
         .await?
     };
@@ -265,6 +265,10 @@ async fn save(state: &AppState, params: &Map<String, Value>) -> Result<Value, Do
             let mut answer = json!({"received": received});
             if let Some(heard) = heard {
                 answer["partialText"] = json!(heard);
+            }
+            // Up to where in the recording those words go.
+            if let Some(until) = until {
+                answer["partialMs"] = json!(until.as_millis() as u64);
             }
             answer
         }

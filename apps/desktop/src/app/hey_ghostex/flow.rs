@@ -251,6 +251,7 @@ impl GhostexGpuiApp {
             loud: now,
             paused_after: None,
             circles: Vec::new(),
+            placed: Default::default(),
             front,
             targets: self.hey_ghostex_targets(),
             pick: None,
@@ -300,22 +301,22 @@ impl GhostexGpuiApp {
         let sound = talk
             .recording
             .as_ref()
-            .map(|recording| (recording.level(), recording.heard()));
+            .map(|recording| (recording.level(), recording.live_words()));
         if let Some((level, heard)) = sound {
             if level >= QUIET_LEVEL {
                 talk.voice(now);
             }
             let said = match talk.stage {
-                Stage::Talking => words::without_name(&heard, &self.hey_ghostex.saved.like),
-                _ => heard.as_str(),
+                Stage::Talking => words::without_name(&heard.text, &self.hey_ghostex.saved.like),
+                _ => heard.text.as_str(),
             };
             if words::sentence(said) != talk.words {
                 talk.words = words::sentence(said);
                 talk.changed = now;
             }
-        }
-        if matches!(talk.stage, Stage::Talking) {
-            talk.place_circles(now);
+            if matches!(talk.stage, Stage::Talking) {
+                talk.place_circles(heard.until);
+            }
         }
         let quiet = talk.quiet(now);
         match &talk.stage {

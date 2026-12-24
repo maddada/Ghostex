@@ -211,6 +211,10 @@ impl GhostexGpuiApp {
             return;
         };
         let after = ghostex_hey_ghostex::words::count(&talk.words);
+        let at = talk
+            .recording
+            .as_ref()
+            .map_or(Duration::ZERO, |recording| recording.sound());
         let mut strokes = vec![points];
         let Some(drawn) = picture::around(&strokes) else {
             return;
@@ -249,6 +253,7 @@ impl GhostexGpuiApp {
             screen: index,
             strokes,
             after,
+            at,
             drawn: Instant::now(),
             picture: Arc::new(cut),
             preview: render_image(&preview),

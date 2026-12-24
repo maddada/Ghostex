@@ -20,8 +20,6 @@ use crate::app::voice_agent::recorder::ActiveRecording;
 
 /// How long after a word was spoken it may take until it is written.
 const WRITING: Duration = Duration::from_millis(1500);
-/// Most words are written this long after they were spoken.
-const SETTLES: Duration = Duration::from_millis(900);
 
 #[derive(Default)]
 pub(crate) struct HeyGhostex {
@@ -53,6 +51,8 @@ pub(super) struct Circle {
     pub(super) strokes: Vec<Vec<Point<Pixels>>>,
     /// How many words had been said when it was drawn, known once those are written.
     pub(super) after: usize,
+    /// Where in the recording that was.
+    pub(super) at: Duration,
     pub(super) drawn: Instant,
     pub(super) picture: Arc<RgbaImage>,
     pub(super) preview: Arc<RenderImage>,
@@ -72,6 +72,8 @@ pub(super) struct Talk {
     /// How many words there were when the voice went on after a pause.
     pub(super) paused_after: Option<usize>,
     pub(super) circles: Vec<Circle>,
+    /// Up to where in the recording the words went last, and how many there were.
+    pub(super) placed: (Duration, usize),
     /// The app and window that were in front, for picking the project.
     pub(super) front: String,
     /// The coordinators there were when the talk began.
@@ -108,15 +110,22 @@ impl Talk {
         self.loud = now;
     }
 
-    /// The words said while a circle was drawn are written a moment later: until then it moves on
-    /// with them.
-    pub(super) fn place_circles(&mut self, now: Instant) {
+    /// The words go up to `until` in the recording now. A circle belongs where it was drawn, but the
+    /// words said by then are written later, on a busy computer much later: until they are, it moves
+    /// on with them.
+    pub(super) fn place_circles(&mut self, until: Duration) {
         let said = words::count(&self.words);
-        for circle in &mut self.circles {
-            if now - circle.drawn < SETTLES {
-                circle.after = said;
-            }
+        let (from, had) = self.placed;
+        let had = had.min(said);
+        for circle in self.circles.iter_mut().filter(|circle| circle.at > from) {
+            let share = if circle.at >= until {
+                1.0
+            } else {
+                (circle.at - from).as_secs_f32() / (until - from).as_secs_f32()
+            };
+            circle.after = had + ((said - had) as f32 * share).round() as usize;
         }
+        self.placed = (until, said);
     }
 
     /// How long nothing was said. The last words are written about a second after they were spoken;

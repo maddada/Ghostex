@@ -107,6 +107,8 @@ struct Session {
 pub(super) struct Heard {
     parts: BTreeMap<u64, String>,
     guess: Option<(u64, String)>,
+    /// Up to where in the recording the words go, when it is written along.
+    until: Duration,
 }
 
 impl Heard {
@@ -255,6 +257,14 @@ fn forget_ended(id: &str, heard: &Arc<Mutex<Heard>>) {
     }
 }
 
+/// Up to where in recording `id` its words so far go: what was said later is still to come.
+pub(crate) fn heard_until(id: &str) -> Option<Duration> {
+    let all = sessions();
+    let session = all.get(id).filter(|session| session.written_along)?;
+    let until = lock(&session.heard).until;
+    Some(until)
+}
+
 /// The recording was dismissed or deleted: Hex stops hearing it.
 pub(crate) fn cancel(id: &str) {
     if let Some(session) = sessions().remove(id) {
@@ -341,6 +351,7 @@ fn write_along(
     // Where somebody spoke on after a pause.
     let mut pauses: Vec<usize> = Vec::new();
     let mut number = 0;
+    let mut taken = 0;
     // The piece after the last voice is written too: it may hold the end of a word.
     let mut due = 0;
     let mut spoke = false;
@@ -352,6 +363,7 @@ fn write_along(
             match next {
                 Ok(Job::Audio(audio)) => {
                     let fresh = converter.push(&audio);
+                    taken += fresh.len();
                     if loudness(&fresh) >= QUIET {
                         if due == 0 && !part.is_empty() {
                             pauses.push(part.len());
@@ -388,7 +400,9 @@ fn write_along(
                 Err(_) => break,
             }
         }
+        let until = Duration::from_millis((taken * 1000 / PCM_SECOND) as u64);
         if due == 0 {
+            lock(heard).until = until;
             continue;
         }
         due -= 1;
@@ -404,14 +418,20 @@ fn write_along(
             .flatten();
         let ended = match end.map(|end| (end, write(&part[..end]))) {
             Some((end, Some(text))) => Some((end, text)),
-            Some((_, None)) => continue,
+            Some((_, None)) => {
+                due = due.max(1);
+                continue;
+            }
             None => None,
         };
         let from = ended.as_ref().map_or(0, |(end, _)| *end);
+        // Hex gave no answer: once more with the next piece, or the last words would stay lost.
         let Some(text) = write(&part[from..]) else {
+            due = due.max(1);
             continue;
         };
         let mut heard = lock(heard);
+        heard.until = until;
         if let Some((end, text)) = ended {
             part.drain(..end);
             pauses.retain(|at| *at > end);
