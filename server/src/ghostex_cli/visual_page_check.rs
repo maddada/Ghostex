@@ -2349,8 +2349,9 @@ mod tests {
     }
 
     /// What the page sends when its Send button is pressed, as JSON text (`ghostex.submit` caught).
+    /// `__press` stands for the reader: a script's own click sends nothing.
     const SENT: &str = r#"(function(){var sent=null;ghostex.submit=function(out){sent=out;return Promise.resolve({});};
-      document.querySelector(".gx-send-button").click();return JSON.stringify({sent:sent,keys:sent?Object.keys(sent):[],notes:document.querySelectorAll(".gx-notes").length});})()"#;
+      ghostex.__press();document.querySelector(".gx-send-button").click();return JSON.stringify({sent:sent,keys:sent?Object.keys(sent):[],notes:document.querySelectorAll(".gx-notes").length});})()"#;
 
     /// Every question page ends with the kit's "Anything else?" box, with only the main button after it when the page scrolls (the send bar has its own row outside the questions); its
     /// text arrives last under "Additional notes", and an empty box sends nothing extra
