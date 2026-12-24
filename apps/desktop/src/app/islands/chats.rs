@@ -75,6 +75,8 @@ pub(super) fn content_id(shell: TerminalSessionId) -> Option<ContentId> {
 pub(super) struct News {
     /// Sessions and pages that no longer exist.
     gone: Vec<ContentId>,
+    /// Sessions that moved to another project or computer, and what they are now.
+    moved: Vec<(ContentId, SessionKey)>,
     /// Those whose session turned out to be of the other kind.
     turned: Vec<Content>,
     /// A popup's session is known now, so it can be shown there.
@@ -83,7 +85,7 @@ pub(super) struct News {
 
 impl News {
     pub(super) fn is_empty(&self) -> bool {
-        self.gone.is_empty() && self.turned.is_empty() && !self.pops_out
+        self.gone.is_empty() && self.moved.is_empty() && self.turned.is_empty() && !self.pops_out
     }
 }
 
@@ -547,10 +549,21 @@ impl GhostexGpuiApp {
                 continue;
             };
             // A computer that is not connected says nothing about its sessions.
-            if store.loaded_live(&key.machine).is_none() {
+            let Some(loaded) = store.loaded_live(&key.machine) else {
                 continue;
-            }
+            };
             let listed = store.session(&key).is_some();
+            if !listed {
+                let was = ghostex_gx_protocol::GlobalSessionRef {
+                    server_id: &loaded.server_id,
+                    project_id: &key.project_id,
+                    session_id: &key.session_id,
+                };
+                if let Some(now) = ghostex_gx_core::moved_session(store, &was) {
+                    news.moved.push((id, now));
+                    continue;
+                }
+            }
             let kind = match self.islands.contents.listed(id, listed) {
                 Listing::Gone => {
                     news.gone.push(id);
@@ -574,6 +587,9 @@ impl GhostexGpuiApp {
     }
 
     pub(super) fn islands_take_news(&mut self, news: News, cx: &mut Context<Self>) {
+        for (id, now) in news.moved {
+            self.islands_go_on_as(id, now, cx);
+        }
         if let Some(stage) = self.islands.stage.clone() {
             self.islands_remember(&news.gone, cx, |_, cx| {
                 stage.update(cx, |stage, cx| stage.remove_contents(&news.gone, cx));

@@ -37,6 +37,8 @@ pub(super) struct LaneHeader {
     pub(super) visible: bool,
     /// Nothing is in it.
     pub(super) quiet: bool,
+    /// After the name.
+    pub(super) chip: Option<AnyElement>,
     pub(super) tooltip: Rc<
         dyn Fn(
             &gpui::App,
@@ -375,6 +377,7 @@ impl GhostexGpuiApp {
         let mark = lane
             .as_mut()
             .map(|lane| std::mem::replace(&mut lane.mark, div().into_any_element()));
+        let lane_chip = lane.as_mut().and_then(|lane| lane.chip.take());
         let lane_menu = lane.as_ref().map(|lane| lane.menu.clone());
         let open_lane = lane.as_ref().map(|lane| lane.open.clone());
         // Where this header (or its pinned copy) was painted: its menus hang below it (menus.rs).
@@ -563,6 +566,7 @@ impl GhostexGpuiApp {
                 super::sections::section_drop_highlight(row, scale)
             })
             .child(title)
+            .children(lane_chip)
             .when_some(bot_status, |row, status| {
                 row.child(super::bots::bot_status_dot(status, appearance))
             })

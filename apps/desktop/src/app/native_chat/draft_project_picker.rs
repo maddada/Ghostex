@@ -687,11 +687,32 @@ impl NativeChatView {
         if !self.draft_is_no_project(cx) && choice.machines.len() < 2 && local {
             return None;
         }
+        let label = match self.draft_started_instead_of(cx) {
+            Some(main) => ghostex_i18n::tr_args(
+                "{computer} · {main} is off",
+                &[("computer", &machine.label), ("main", &main)],
+            ),
+            None => machine.label,
+        };
         Some((
-            machine.label,
+            label,
             crate::app::gx_chat::session_directory::place_icon(&machine.machine_id),
             choice.machines.len() > 1,
         ))
+    }
+
+    /// The main computer, when a new lane of Ghostex Flow starts on this one because that is off.
+    fn draft_started_instead_of(&self, cx: &Context<Self>) -> Option<String> {
+        #[cfg(not(ghostex_web))]
+        if self.pending_draft_target.is_none() {
+            let app = self.config.app.as_ref()?.upgrade()?;
+            let session = &self.config.sidebar_session_id;
+            let session = ghostex_gx_core::SessionKey::parse_sidebar_session_id(session)?;
+            let main = app.read(cx).gx_store_flow_started_instead_of(&session);
+            return main.map(str::to_string);
+        }
+        let _ = cx;
+        None
     }
 
     /// A press on a chip while a card is open closes it (also when the press that started this

@@ -57,6 +57,7 @@ impl GhostexGpuiApp {
             highlighted: focused || view.holds_focus,
             visible,
             quiet: false,
+            chip: None,
             tooltip: Rc::new(move |_| Some((tooltip.clone(), Vec::new()))),
             menu: Rc::new(move |_, _| Some(menu.as_ref().clone())),
             open: Rc::new(move |app, window, cx| app.open_own_line(&opens, window, cx)),

@@ -7,12 +7,18 @@
 //! older version draws, and two facts such a version keeps without reading them: `own/<lane>`, the
 //! chat, and `beside/<lane>`, the lane it stands under. A lane that was never moved has no `beside`
 //! and stands under the lane its chat came from, in the Space of that one.
+//!
+//! New lane makes one too: its coordinator's, first in the Space, until it knows which project it
+//! is for ([`super::FlowList::open_project`]).
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::document::FlowDocument;
-use super::keys::{BESIDE, CHAT, OWN};
+use super::edits::{FlowEdit, FlowNames};
+use super::keys::{BESIDE, CHAT, OWN, WORKS_ON};
+use super::list::FlowNewChats;
+use super::plan::Plan;
 
 /// Where a chat's own lane stands. Named by the lane above it and not by a number of its own
 /// (`place/`): lanes with a number come before all others, so placing one would have pinned every
@@ -38,6 +44,13 @@ impl FlowDocument {
         (self.chat_of_lane(lane) == Some(chat)).then_some(lane)
     }
 
+    /// Whether `chat` still leads the lane `lane` that it opened, and no project was put in it or
+    /// opened from it yet. Also before this computer has heard of that lane.
+    pub fn waits_for_project(&self, chat: &str, lane: &str) -> bool {
+        let is_there = self.text(CHAT, chat).is_none_or(|now| now == lane);
+        is_there && self.text(WORKS_ON, lane).is_none() && self.members_of(lane).1.is_empty()
+    }
+
     /// Every chat's own lane, and the chat.
     pub fn own_lanes(&self) -> impl Iterator<Item = (&str, &str)> {
         self.of_kind(OWN)
@@ -47,6 +60,39 @@ impl FlowDocument {
 
     pub(super) fn beside(&self, lane: &str) -> Option<Beside> {
         serde_json::from_value(self.get(BESIDE, lane)?.clone()).ok()
+    }
+
+    /// Above every lane, also those that stand on top now.
+    pub(super) fn on_top(&self) -> Beside {
+        let tops = self.of_kind(BESIDE).filter_map(|(lane, _)| {
+            let beside = self.beside(lane)?;
+            beside.under.is_empty().then_some(beside.at)
+        });
+        Beside {
+            under: String::new(),
+            at: tops.fold(1.0, f64::min) - 1.0,
+        }
+    }
+
+    /// The document with the lanes that chats have just opened and nothing was sent in yet.
+    pub(super) fn with_opened(&self, new_chats: &FlowNewChats) -> Option<Self> {
+        let is_new = |chat: &str| self.own_lane_of(chat).is_none();
+        let mut opening: Vec<FlowEdit> = new_chats
+            .iter()
+            .filter(|(chat, _)| is_new(chat))
+            .filter_map(|(chat, new)| new.opening(chat))
+            .collect();
+        if opening.is_empty() {
+            return None;
+        }
+        opening.sort_by(|left, right| left.lanes().cmp(&right.lanes()));
+        let names = FlowNames::new();
+        let mut plan = Plan::new(self, &names, &[], "");
+        for edit in &opening {
+            // One that can't be made is not shown.
+            let _ = plan.apply(edit);
+        }
+        Some(plan.document)
     }
 
     pub(super) fn set_beside(&mut self, lane: &str, beside: Option<&Beside>) -> String {

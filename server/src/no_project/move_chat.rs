@@ -330,8 +330,9 @@ fn move_in_place(state: &AppState, plan: &Plan) -> Result<(Value, bool), DomainS
     super::moved_refs::load(&db);
     for (old, new) in moves {
         crate::joined_chat::registry::forget_session(&plan.project_id, &old);
-        crate::server::session_change_committed(state, &repository, &plan.project_id, &old);
+        // The new one first, so a window that shows the chat goes on with it when the old one goes.
         crate::server::session_change_committed(state, &repository, &target_id, &new);
+        crate::server::session_change_committed(state, &repository, &plan.project_id, &old);
     }
     crate::flow_lanes::tell_clients(state);
     Ok((moved, fresh))

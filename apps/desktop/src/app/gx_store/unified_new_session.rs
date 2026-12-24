@@ -2,6 +2,8 @@
 //! and the new chat's tray offer on any sidebar, where the picker starts, what a start remembers,
 //! and the draft move itself.
 
+#[cfg(not(ghostex_web))]
+use ghostex_gx_core::SessionKey;
 use ghostex_gx_core::unified_sidebar::{
     ActiveProject, ProjectChoiceInput, UnifiedChoiceMachineInput, UnifiedFilter,
     UnifiedNewSessionTarget, UnifiedProjectChoice, repo_identity, unified_new_session_target,
@@ -38,6 +40,15 @@ pub(crate) fn group_id_of(machine_id: &str, project_id: &str) -> String {
         project_id: project_id.to_string(),
     }
     .to_sidebar_group_id()
+}
+
+#[cfg(not(ghostex_web))]
+fn session_key_of(machine_id: &str, project_id: &str, session_id: &str) -> SessionKey {
+    if machine_id == LOCAL_MACHINE_ID {
+        SessionKey::local(project_id, session_id)
+    } else {
+        SessionKey::remote(machine_id, project_id, session_id)
+    }
 }
 
 /// The params of `createAgentSession` with the moved draft's text, model and effort staged for
@@ -990,6 +1001,17 @@ impl GhostexGpuiApp {
         if let Some(effort) = send.agent_effort.as_deref() {
             params["agentEffort"] = json!(effort);
         }
+        // In Ghostex Flow it stays in its lane.
+        #[cfg(not(ghostex_web))]
+        let (was, in_flow) = {
+            let was = session_key_of(
+                &send.from_machine_id,
+                &send.from_project_id,
+                &send.from_session_id,
+            );
+            let in_flow = self.gx_store_flow_chat_goes_on(&was, &mut params);
+            (was, in_flow)
+        };
         let finish_old = PendingDraftMove {
             from_machine_id: send.from_machine_id.clone(),
             from_project_id: send.from_project_id.clone(),
@@ -1092,6 +1114,16 @@ impl GhostexGpuiApp {
                     this.gx_store_remember_new_session_keep_space(
                         &send.target.repo_key,
                         &target_machine_id,
+                    );
+                    #[cfg(not(ghostex_web))]
+                    this.gx_store_flow_chat_went_on(
+                        &was,
+                        session_key_of(
+                            &target_machine_id,
+                            &created_project_id,
+                            &created_session_id,
+                        ),
+                        in_flow,
                     );
                     this.gx_store_finish_draft_move(Some(finish_old), cx);
                     this.follow_moved_draft_chat(
@@ -1205,6 +1237,12 @@ impl GhostexGpuiApp {
                     this.gx_store_remember_new_session_keep_space(
                         &send.target.repo_key,
                         &target_machine_id,
+                    );
+                    #[cfg(not(ghostex_web))]
+                    this.gx_store_flow_chat_went_on(
+                        &was,
+                        session_key_of(&target_machine_id, &created_project_id, &created_session_id),
+                        in_flow,
                     );
                     this.gx_store_finish_draft_move(Some(finish_old), cx);
                     this.follow_moved_draft_chat(

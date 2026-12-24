@@ -8,8 +8,8 @@ use super::document::{FlowDocument, FlowSpaceRef, MAX_NAME_CHARS};
 use super::edits::{FlowChatMove, FlowEdit, FlowNames};
 use super::keys::{
     founder_of, is_id, is_made_lane_id, key, label_of_project_key, made_lane_id, own_lane_ids,
-    project_lane_id, CHAT, COORDINATOR, FLOW_UNGROUPED, HIDDEN, INTO, MADE, NAME, OWN, PLACE,
-    PROJECT, SPACE,
+    project_lane_id, BESIDE, CHAT, COORDINATOR, FLOW_UNGROUPED, HIDDEN, INTO, MADE, NAME, OWN,
+    PLACE, PROJECT, SPACE, WORKS_ON,
 };
 use super::own_lanes::Beside;
 use super::project_groups::is_group_lane_id;
@@ -61,7 +61,22 @@ impl<'a> Plan<'a> {
                 }
                 Ok(())
             }
-            FlowEdit::Own { chat, lane, space } => self.own(chat, lane.as_deref(), space.as_ref()),
+            FlowEdit::Own {
+                chat,
+                lane,
+                space,
+                first,
+            } => self.own(chat, lane.as_deref(), space.as_ref(), *first),
+            FlowEdit::WorksOn { lane, project } => {
+                known(project, "project")?;
+                let lane = self.lane(lane)?;
+                self.put(WORKS_ON, &lane, Some(json!(project)));
+                let name = self.lane_name(&lane);
+                let label = quoted(&label_of_project_key(project));
+                let project = self.names.get(project).map(|name| quoted(name));
+                self.say(format!("{name} works on {}", project.unwrap_or(label)));
+                Ok(())
+            }
             FlowEdit::Rename { lane, name } => self.rename(lane, name.as_deref()),
             FlowEdit::Delete { lane } => self.delete(lane),
             FlowEdit::Merge { lane, into } => self.merge(lane, into),
@@ -159,7 +174,13 @@ impl<'a> Plan<'a> {
         Ok(lane)
     }
 
-    fn own(&mut self, chat: &str, lane: Option<&str>, space: Option<&FlowSpaceRef>) -> Planned {
+    fn own(
+        &mut self,
+        chat: &str,
+        lane: Option<&str>,
+        space: Option<&FlowSpaceRef>,
+        first: bool,
+    ) -> Planned {
         known(chat, "chat")?;
         if let Some(space) = space {
             not_home(space)?;
@@ -182,7 +203,16 @@ impl<'a> Plan<'a> {
         if let Some(space) = space {
             self.put(SPACE, &lane, Some(json!(space)));
         }
-        self.say(format!("Gave {name} its own lane"));
+        if first {
+            let key = self
+                .document
+                .set_beside(&lane, Some(&self.document.on_top()));
+            self.touched.insert(key);
+        }
+        self.say(match first {
+            true => format!("Made a lane for {name}"),
+            false => format!("Gave {name} its own lane"),
+        });
         self.new.insert(lane);
         Ok(())
     }
@@ -575,7 +605,8 @@ impl<'a> Plan<'a> {
             COORDINATOR,
             HIDDEN,
             OWN,
-            super::keys::BESIDE,
+            BESIDE,
+            WORKS_ON,
         ] {
             self.put(kind, lane, None);
         }

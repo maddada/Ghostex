@@ -19,6 +19,7 @@ pub(super) const PROJECT: &str = "project";
 /// A lane that is one chat's own, and where it stands (`own_lanes.rs`).
 pub(super) const OWN: &str = "own";
 pub(super) const BESIDE: &str = "beside";
+pub(super) const WORKS_ON: &str = "worksOn";
 pub(super) const CHAT: &str = "chat";
 pub(super) const EDITS: &str = "edits";
 pub(super) const ACCOUNTS: &str = "accounts";
@@ -74,12 +75,14 @@ pub fn made_lane_id(token: &str) -> String {
 }
 
 pub(super) fn is_made_lane_id(lane: &str) -> bool {
-    lane.strip_prefix(MADE_LANE).is_some_and(|token| {
-        (4..=64).contains(&token.len())
-            && token
-                .chars()
-                .all(|character| character.is_ascii_alphanumeric() || character == '-')
-    })
+    made_lane_token(lane).is_some()
+}
+
+/// The token in the id of a lane made from nothing. It is safe to name a folder after.
+pub fn made_lane_token(lane: &str) -> Option<&str> {
+    let token = lane.strip_prefix(MADE_LANE)?;
+    let is_plain = |character: char| character.is_ascii_alphanumeric() || character == '-';
+    ((4..=64).contains(&token.len()) && token.chars().all(is_plain)).then_some(token)
 }
 
 /// A chat on any computer: `<serverId>:<projectId>:<sessionId>`, as an @mention names it.

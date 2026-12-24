@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::document::{FlowDocument, FlowSpaceRef};
 use super::keys::{
     founder_of, label_of_project_key, CHAT, COORDINATOR, FLOW_UNGROUPED, HIDDEN, MADE, NAME, PLACE,
+    WORKS_ON,
 };
 use super::list::{
     FlowChat, FlowCopy, FlowInput, FlowLane, FlowLaneCounts, FlowLaneProject, FlowList, FlowSpace,
@@ -270,7 +271,9 @@ impl LaneBuild {
             .map(str::to_string)
             .or_else(|| {
                 let lead = self.coordinator.as_ref().filter(|_| self.own.is_some())?;
-                Some(lead.title.clone())
+                // One nothing was sent in yet has no title of its own.
+                let is_empty = lead.row.as_deref().is_some_and(|row| row.is_draft);
+                (!is_empty).then(|| lead.title.clone())
             })
             .or_else(|| {
                 let first = self.projects.first()?;
@@ -285,7 +288,10 @@ impl LaneBuild {
             counts.add(chat);
             last_used_ms = last_used_ms.max(chat.last_used_ms);
         }
+        let works_on = document.text(WORKS_ON, &self.id);
+        let joins = works_on.map(|project| document.lane_of_project(project));
         FlowLane {
+            joins: joins.filter(|lane| self.own.is_some() && *lane != self.id),
             name,
             named: named.is_some(),
             made: founder.is_none(),

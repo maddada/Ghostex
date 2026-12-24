@@ -366,17 +366,69 @@ impl GhostexGpuiApp {
         session: SessionKey,
         cx: &mut Context<Self>,
     ) {
-        let stage = self.islands_stage(cx);
         let chat = self.island_opened(session.clone(), ContentKind::Chat);
-        let shell_session_id = shell_id(chat.id);
-        let config = self.island_chat_config(&session, shell_session_id, cx);
+        let (action, sent) = (send.pending_worktree_action, Some(send.submission));
+        self.island_chat_goes_on(island, chat, view, &session, (action, sent), cx);
+        self.island_is_now(island, chat, session, cx);
+    }
+
+    /// The session of an island is `session` now, in another project or on another computer. The
+    /// island stays where it is and goes on with it, instead of closing while another one takes its
+    /// place.
+    pub(super) fn islands_go_on_as(
+        &mut self,
+        island: ContentId,
+        session: SessionKey,
+        cx: &mut Context<Self>,
+    ) {
+        // It is open already, as when the user got to it first.
+        if self.islands.contents.id_of(&session).is_some() {
+            let stage = self.islands_stage(cx);
+            stage.update(cx, |stage, cx| stage.remove_contents(&[island], cx));
+            self.popped_out_ended(island, cx);
+            return;
+        }
+        let stage = self.islands_stage(cx);
+        let kinds = &stage.read(cx).scene.lanes;
+        let kind = kinds.contents().find(|content| content.id == island);
+        let popped = self.islands.popped.get(&island).map(|popped| popped.kind);
+        let Some(kind) = kind.map(|content| content.kind).or(popped) else {
+            return;
+        };
+        let now = self.island_opened(session.clone(), kind);
+        let chat = self.islands.chats.get(&island);
+        if let Some(view) = chat.map(|chat| chat.view().clone()) {
+            self.island_chat_goes_on(island, now, view, &session, (None, None), cx);
+        }
+        self.island_is_now(island, now, session, cx);
+    }
+
+    fn island_chat_goes_on(
+        &mut self,
+        island: ContentId,
+        now: Content,
+        view: Entity<NativeChatView>,
+        session: &SessionKey,
+        (action, sent): (Option<serde_json::Value>, Option<serde_json::Value>),
+        cx: &mut Context<Self>,
+    ) {
+        let config = self.island_chat_config(session, shell_id(now.id), cx);
         view.update(cx, |view, cx| {
-            let action = send.pending_worktree_action;
-            view.rebind_moved_session(config, action, Some(send.submission), cx);
+            view.rebind_moved_session(config, action, sent, cx);
         });
         self.islands.chats.remove(&island);
-        self.host_island_chat(chat.id, &session, view, cx);
+        self.host_island_chat(now.id, session, view, cx);
         self.refresh_session_chat_runtime_endpoints(false, cx);
+    }
+
+    fn island_is_now(
+        &mut self,
+        island: ContentId,
+        chat: Content,
+        session: SessionKey,
+        cx: &mut Context<Self>,
+    ) {
+        let stage = self.islands_stage(cx);
         if let Some(popped) = self.islands.popped.remove(&island) {
             if let Some(draft) = self.islands.contents.key(island).cloned() {
                 self.session_popup_goes_on_as(&draft, session, cx);

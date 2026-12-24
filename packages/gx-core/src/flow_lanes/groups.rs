@@ -92,6 +92,8 @@ pub fn flow_groups(
     groups.extend(lanes.map(|lane| {
         let mut group = lane_group(lane, state);
         name_projects(&mut group.rows, lane, list);
+        let joins = lane.joins.as_deref().and_then(|into| list.lane(into));
+        group.plan.joins = joins.map(|into| into.name.clone());
         group
     }));
     if computers.iter().any(|id| state.computers.contains(id)) {

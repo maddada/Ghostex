@@ -349,7 +349,7 @@ fn project_places(
 }
 
 /// A project whose chats are outside every lane: Main Hub's, No project's and the bots'.
-fn is_homeless(project: &Value) -> bool {
+pub(super) fn is_homeless(project: &Value) -> bool {
     is_at_home(project)
         || crate::bot_projects::bot_profile(project).is_some()
         || crate::gbots::gbots_project_bot_id(project).is_some()
@@ -410,6 +410,9 @@ impl Here {
             let project = session["projectId"].as_str().unwrap_or_default();
             let id = session["sessionId"].as_str().unwrap_or_default();
             let made_in = session["runtimeSettings"][MADE_IN_KEY].as_str();
+            if let Some(lane) = super::new_lane::new_lane_of(&session) {
+                line.opened.insert(lane.id, lane.space);
+            }
             line.chats.push((
                 flow_chat_ref(&self.server_id, project, id),
                 made_in.map(str::to_string),

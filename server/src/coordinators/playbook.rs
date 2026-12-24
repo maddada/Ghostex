@@ -2219,6 +2219,9 @@ pub(super) fn rules_after_compaction(
     if !instructions.is_empty() {
         text.push_str(&format!("\n\n## Standing instructions\n\n{instructions}"));
     }
+    if let Some(chapter) = crate::flow_lanes::new_lane_chapter(db, paths, session) {
+        text.push_str(&format!("\n\n{}", chapter.trim()));
+    }
     if !record.memory.is_empty() {
         text.push_str("\n\n## Memory notes\n");
         for (index, note) in record.memory.iter().enumerate() {
@@ -2315,7 +2318,16 @@ pub fn handle_coordinator_playbook_endpoint(
             }
             let changes_only = changes.is_some();
             // CDXC:Coordinators 2026-11-18 DECISION: GitHub #665, user: "no need to mention that model isn't best to the AI itself". The guide never mentions the model a coordinator runs on; a low-end pick is noted to the user in the model picker (gx-protocol `coordinator_model_may_degrade`).
-            let guide = changes.unwrap_or(guide);
+            let mut guide = changes.unwrap_or(guide);
+            // After the read was recorded: what is true of this chat alone is no change of the guide.
+            if let Some(session) = reader
+                .as_ref()
+                .and_then(|key| repository.get_session(&key.0, &key.1).ok()?)
+            {
+                if let Some(chapter) = crate::flow_lanes::new_lane_chapter(db, &paths, &session) {
+                    guide = format!("{}\n\n{chapter}", guide.trim_end());
+                }
+            }
             let release = match &reader {
                 Some(key) if explicit_version.is_none() => {
                     super::v2_rollout::coordinator_release(db, key)

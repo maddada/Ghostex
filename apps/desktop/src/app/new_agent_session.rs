@@ -348,6 +348,21 @@ impl GhostexGpuiApp {
     }
 
     fn last_used_agent_for_group(&self, group_id: Option<&str>) -> Option<LaunchableAgent> {
+        let agents = self.launcher_agents_for_group(group_id)?;
+        let project = group_id.and_then(ghostex_gx_core::ProjectKey::parse_sidebar_group_id);
+        let without_project = project.is_some_and(|project| {
+            let machine = project.machine.remote_id();
+            let machine = machine.unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID);
+            self.gx_store_is_no_project_target(machine, &project.project_id)
+        });
+        // Claude cloud works on a repository, so without a project the next one starts.
+        agents.into_iter().find(|agent| {
+            !without_project || !ghostex_gx_core::is_claude_cloud_agent(&agent.agent_id)
+        })
+    }
+
+    /// The agents a project can start, the one it starts next first.
+    fn launcher_agents_for_group(&self, group_id: Option<&str>) -> Option<Vec<LaunchableAgent>> {
         // A project on another computer starts one of that computer's agents (GitHub #1839,
         // `MenuHost::for_group` in gx-core).
         let remote_machine_id = group_id
@@ -359,9 +374,7 @@ impl GhostexGpuiApp {
             let primary = self
                 .project_agent_id_for_group(hud_agents, group_id)
                 .or_else(|| fallback_launcher_agent_id(hud_agents, hud["defaultAgentId"].as_str()));
-            return order_launcher_agents(hud_agents, primary.as_deref())
-                .into_iter()
-                .next();
+            return Some(order_launcher_agents(hud_agents, primary.as_deref()));
         }
         let hud_agents = self
             .new_thread_picker_agents
@@ -386,9 +399,7 @@ impl GhostexGpuiApp {
         let primary = self
             .project_agent_id_for_group(&hud_agents, group_id)
             .or_else(|| fallback_launcher_agent_id(&hud_agents, default_agent_id.as_deref()));
-        order_launcher_agents(&hud_agents, primary.as_deref())
-            .into_iter()
-            .next()
+        Some(order_launcher_agents(&hud_agents, primary.as_deref()))
     }
 
     /// Starts an agent in `group_id` (falling back to `gx_store_new_session_default_group_id` when

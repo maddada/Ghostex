@@ -59,6 +59,8 @@ pub struct LanePlan {
     pub hidden: bool,
     /// What its header stands for is on a computer that is not connected.
     pub out_of_reach: bool,
+    /// The name of the lane it can be put in with Join (`flow_lanes/open_project.rs`).
+    pub joins: Option<String>,
     /// Ghostex AI, with a row for each computer.
     pub home: bool,
     /// A chat on a line of its own among Ghostex Classic's projects (`placed_chats.rs`).

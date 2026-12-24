@@ -17,6 +17,7 @@ use crate::security::Principal;
 use crate::server::{lock_presentation_event_sequence, AppState};
 
 use super::feature::{flow_off_message, flow_on};
+use super::new_lane::NewLane;
 use super::store::{read_flow_document, write_flow_document};
 
 /// Changes one request can hold.
@@ -70,6 +71,27 @@ pub(crate) fn read(
         "flowLanes": document.to_wire(),
         "signIns": super::space::browser_sign_ins(db),
     });
+    // The lane the asking chat opened: the document has it once that computer has synced.
+    if let Principal::Session {
+        project_id,
+        session_id,
+        ..
+    } = caller
+    {
+        let repository = DomainRepository::new(db, &state.metadata.server_id);
+        let session = repository.get_session(project_id, session_id)?;
+        let opened = session.and_then(|session| super::new_lane::new_lane_of(&session));
+        if let Some(NewLane { id, space, .. }) = opened {
+            answer["newLane"] = json!({ "id": id, "space": space });
+        }
+    }
+    if params.get("mainComputer").and_then(Value::as_bool) == Some(true) {
+        let main = crate::settings_sync::group_view(state)?.primary;
+        answer["mainComputer"] = json!(main.map(|main| json!({
+            "serverId": main.server_id,
+            "name": main.name,
+        })));
+    }
     if let Some(space) = params.get("space") {
         let space = serde_json::from_value(space.clone()).map_err(|error| {
             DomainStateError::bad_request(format!("That is not a Space: {error}."))

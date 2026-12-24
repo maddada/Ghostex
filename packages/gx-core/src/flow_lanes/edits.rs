@@ -54,6 +54,14 @@ pub enum FlowEdit {
         /// The Space it goes in, when that is not the one of the lane it came from.
         #[serde(default)]
         space: Option<FlowSpaceRef>,
+        /// First in its Space, as a new lane is.
+        #[serde(default)]
+        first: bool,
+    },
+    /// The chat a lane is the own one of works on `project`, whose lane another chat leads.
+    WorksOn {
+        lane: String,
+        project: String,
     },
     /// `order` is the lane's Space from the top as it should be drawn, `lane` included
     /// ([`super::FlowList::place_lane`] works it out from a drop).
@@ -132,6 +140,33 @@ pub enum FlowEdit {
 }
 
 impl FlowEdit {
+    /// Every lane it names.
+    pub fn lanes(&self) -> Vec<&str> {
+        match self {
+            Self::New { lane, .. } | Self::Own { lane, .. } | Self::PutChats { lane, .. } => {
+                lane.iter().map(String::as_str).collect()
+            }
+            Self::Merge { lane, into } => vec![lane, into],
+            Self::Place { order, .. } => order.iter().map(String::as_str).collect(),
+            Self::Rename { lane, .. }
+            | Self::Delete { lane }
+            | Self::Split { lane }
+            | Self::WorksOn { lane, .. }
+            | Self::Space { lane, .. }
+            | Self::Hide { lane }
+            | Self::Unhide { lane }
+            | Self::PutProjects { lane, .. }
+            | Self::Coordinator { lane, .. } => vec![lane],
+            Self::TakeProjects { .. }
+            | Self::FollowProject { .. }
+            | Self::SpaceAccount { .. }
+            | Self::SpaceConnector { .. }
+            | Self::SpaceEveryConnector { .. }
+            | Self::ConnectedInSpace { .. }
+            | Self::SpaceBrowser { .. } => Vec::new(),
+        }
+    }
+
     /// The Space it names, to give it its name.
     pub fn space_mut(&mut self) -> Option<&mut FlowSpaceRef> {
         match self {

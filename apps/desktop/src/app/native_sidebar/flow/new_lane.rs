@@ -1,8 +1,10 @@
-//! New lane: the row above the list, and the box it opens under itself, inside the sidebar. One
-//! field for what the user is working on; while they type, what could come along is offered with a
-//! tick (suggestions.rs).
+//! New lane: the row above the list, whose click opens the chat of a coordinator in a lane of its
+//! own (gx_store/flow_new_chats.rs), and the box that hangs under it for Move to lane > New lane,
+//! which takes a chat or a web page along. The box has one field for what the user is working on;
+//! while they type, what else could come along is offered with a tick (suggestions.rs).
 //!
-//! CDXC:Islands 2026-12-23 DECISION: User (Q14) picked the box that offers what fits and lets them tick it: "with a ui like what you show in A".
+//! CDXC:Islands 2026-12-24 DECISION: User (Q104 "chat") picked the chat at once and no box for a click on New lane; the box they picked on 2026-12-23 (Q14: what fits is offered with a tick, "with a ui like what you show in A") stays for a chat or a page that goes to a new lane.
+//! SEE-ALSO: gx-core `flow_lanes/open_project.rs`, for what the coordinator does with the lane.
 
 use std::collections::HashMap;
 
@@ -321,11 +323,11 @@ impl GhostexGpuiApp {
                     )),
             )
             .child(ghostex_i18n::tr("New lane"))
-            .on_click(cx.listener(move |app, _: &ClickEvent, window, cx| {
+            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 match open {
                     true => app.close_flow_new_lane(cx),
-                    false => app.open_flow_new_lane(Vec::new(), window, cx),
+                    false => app.gx_store_start_new_lane(cx),
                 }
             }))
             .map(|row| self.sidebar_focus_stop(row, STOP, SidebarStopPlace::Fixed, appearance, cx));

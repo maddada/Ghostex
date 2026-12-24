@@ -68,6 +68,20 @@ pub struct FlowNewChat {
     pub lane: Option<String>,
     /// Its first message makes it the lane's coordinator.
     pub leads: bool,
+    /// `lane` is a new one of its own, first in this Space (no id: in none).
+    pub opens: Option<FlowSpaceRef>,
+}
+
+impl FlowNewChat {
+    /// The edit that makes the lane it opens.
+    pub fn opening(&self, chat: &str) -> Option<FlowEdit> {
+        Some(FlowEdit::Own {
+            chat: chat.to_string(),
+            lane: Some(self.lane.clone()?),
+            space: Some(self.opens.clone()?),
+            first: true,
+        })
+    }
 }
 
 /// Those chats by [`super::flow_chat_ref`].
@@ -122,6 +136,8 @@ pub struct FlowLane {
     pub made: bool,
     /// It is one chat's own (`own_lanes.rs`): that chat is its coordinator.
     pub own: bool,
+    /// The lane of the project that chat works on, while another chat leads it.
+    pub joins: Option<String>,
     pub projects: Vec<FlowLaneProject>,
     /// The chat the lane's row is.
     pub coordinator: Option<FlowChat>,
@@ -364,6 +380,7 @@ impl FlowList {
             space: to
                 .filter(|to| Some(&to.space.id) != from.as_ref())
                 .map(|to| to.space.clone()),
+            first: false,
         }];
         if let (Some((target, below)), Some(space)) = (target, to) {
             if target != lane {
@@ -442,6 +459,10 @@ impl FlowList {
                 }
                 FlowEdit::FollowProject { chats: put } => chats.extend(put.iter().take(1)),
                 FlowEdit::Own { chat, .. } => chats.push(chat),
+                FlowEdit::WorksOn { lane, project } => {
+                    lanes.push(lane);
+                    projects.push(project);
+                }
                 FlowEdit::Coordinator { lane, chat } => {
                     lanes.push(lane);
                     chats.extend(chat);
@@ -476,7 +497,7 @@ impl FlowList {
 
 /// `lane` put where `order` has it. Lanes below `at` that never had a place keep following Classic's
 /// order.
-fn place_edit(lane: &str, order: &[&FlowLane], at: usize) -> FlowEdit {
+pub(super) fn place_edit(lane: &str, order: &[&FlowLane], at: usize) -> FlowEdit {
     let placed = order.iter().rposition(|known| known.placed);
     // The chats' own lanes under it, which may stand under another lane from now on.
     let own = order[at + 1..].iter().take_while(|known| known.own).count();

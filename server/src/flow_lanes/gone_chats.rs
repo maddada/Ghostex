@@ -80,6 +80,7 @@ pub(crate) fn follow_restored_chat(
 fn drop_in(state: &AppState) -> Result<bool, DomainStateError> {
     let db = open_gxserver_database(&state.paths)
         .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+    super::drop_empty_lane_folders(&state.paths, &db);
     let _event_sequence = lock_presentation_event_sequence(state)?;
     let mut document = read_flow_document(&db)?;
     let dropped = document.drop_gone_chats(&state.metadata.server_id, |project, session| {

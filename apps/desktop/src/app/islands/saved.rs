@@ -251,7 +251,8 @@ fn content_to(content: Content, now: &Strip) -> Option<Value> {
         saved["view"] = TERMINAL.into();
     }
     if let Some(chat) = (now.new_chat)(key) {
-        saved["empty"] = json!({ "lane": chat.lane, "coordinator": chat.leads });
+        saved["empty"] =
+            json!({ "lane": chat.lane, "coordinator": chat.leads, "newLaneIn": chat.opens });
     }
     Some(saved)
 }
@@ -264,6 +265,7 @@ fn empty_from(session: &Value) -> Option<FlowNewChat> {
             .and_then(Value::as_str)
             .map(str::to_string),
         leads: empty.get("coordinator") == Some(&Value::Bool(true)),
+        opens: serde_json::from_value(empty["newLaneIn"].clone()).ok(),
     })
 }
 

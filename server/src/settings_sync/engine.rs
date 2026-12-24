@@ -10,7 +10,7 @@ use ghostex_gx_core::settings_sync::{
     key_category, local_edit, member_key, merge_entries, merge_spaces_by_name, next_hlc,
     places_kept_over_null, removed_key, repair_folded_spaces, spaces_moves, spaces_named_apart,
     LocalSpaces, SpacesMove, SyncEntry, ALWAYS_CATEGORY, GROUP_CATEGORY, PRIMARY_CATEGORY,
-    SYNC_CATEGORIES,
+    PRIMARY_KEY, SYNC_CATEGORIES,
 };
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -73,6 +73,7 @@ pub(super) fn with_engine<T>(
     let existed = SyncStore::exists(&db)?;
     let mut loaded = SyncStore::load(&db)?;
     let loaded_text = serde_json::to_string(&loaded).ok();
+    let main_was = loaded.entries.get(PRIMARY_KEY).cloned();
     // Forget old values and undo actions together. Leaving a baseline would export a deletion.
     use super::categories::is_permission_setting;
     loaded.entries.retain(|key, _| !is_permission_setting(key));
@@ -98,6 +99,10 @@ pub(super) fn with_engine<T>(
     // Skills make the stored row a few megabytes; a step that changed nothing doesn't rewrite it.
     if serde_json::to_string(&engine.store).ok() != loaded_text {
         engine.store.save(&db)?;
+    }
+    if engine.store.entries.get(PRIMARY_KEY) != main_was.as_ref() {
+        // New lane starts on the main computer, which the app reads with the lanes.
+        crate::flow_lanes::tell_clients(state);
     }
     send_settings_patch(
         state,

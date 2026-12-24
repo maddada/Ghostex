@@ -20,7 +20,7 @@ use gpui::App;
 use serde_json::{Value, json};
 
 use super::flow_agent::FlowFindsHost;
-use super::flow_new_chats::FlowNewChatsHost;
+use super::flow_new_chats::{FlowNewChatsHost, MainComputer};
 use super::flow_sidebar::FlowSidebarHost;
 use super::host::now_ms;
 use super::lane_list::LaneListHost;
@@ -125,6 +125,8 @@ impl GhostexGpuiApp {
         undo_beside: Option<Option<String>>,
         cx: &mut gpui::Context<Self>,
     ) {
+        // A lane that a chat opened is saved with the first change of it.
+        let edits = self.gx_store_flow_opens_first(edits);
         let host = &self.gx_store.flow_lanes;
         let (Some(document), Some(list)) = (&host.document, &host.list) else {
             return;
@@ -271,7 +273,8 @@ impl GhostexGpuiApp {
         let request = self.gx_store.flow_lanes.next_request();
         cx.spawn(async move |this, cx| {
             // While gxserver is away the list stays as it was; its return reads again.
-            if let Ok(answer) = gx_rpc(None, "/api/readFlowLanes", json!({})).await {
+            let params = json!({ "mainComputer": true });
+            if let Ok(answer) = gx_rpc(None, "/api/readFlowLanes", params).await {
                 let _ = this.update(cx, |this, cx| {
                     this.gx_store_flow_lanes_read(request, &answer, cx);
                 });
@@ -291,6 +294,7 @@ impl GhostexGpuiApp {
             return;
         };
         let read = FlowDocument::from_wire(wire);
+        host.new_chats.main_computer = MainComputer::from_wire(&answer["mainComputer"]);
         let filed = host.document.as_ref().map(|was| newly_filed(was, &read));
         host.document = Some(read);
         self.gx_store_sign_ins_read(answer, cx);

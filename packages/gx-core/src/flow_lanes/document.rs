@@ -10,6 +10,7 @@
 //! | `coordinator/<lane>` | the chat the user picked as its coordinator |
 //! | `own/<lane>` | the chat it is the own lane of (`own_lanes.rs`) |
 //! | `beside/<lane>` | `{"under","at"}`: where such a lane stands |
+//! | `worksOn/<lane>` | the project its chat works on, whose lane another chat leads |
 //! | `hidden/<lane>` | `true`: it is off the list until the user brings it back |
 //! | `project/<project>` | the lane a project was put in |
 //! | `chat/<chat>` | the lane a chat was put in by hand, or `ungrouped` |
@@ -36,7 +37,7 @@ use serde_json::{json, Map, Value};
 use super::keys::{
     founder_of, is_id, is_made_lane_id, ASKED, BESIDE, CHAT, COORDINATOR, EDITS, FLOW_CHAT,
     FLOW_UNGROUPED, HIDDEN, HOLDS, INTO, MADE, NAME, OWN, PLACE, PROJECT, SPACE, SUGGESTED,
-    SUGGESTER,
+    SUGGESTER, WORKS_ON,
 };
 use super::project_groups::is_group_lane_id;
 use crate::sidebar_view::{HOME_SPACE_ID, HOME_SPACE_LABEL};
@@ -247,6 +248,7 @@ impl FlowDocument {
         let mut keys = vec![
             format!("{OWN}/{lane}"),
             format!("{BESIDE}/{lane}"),
+            format!("{WORKS_ON}/{lane}"),
             format!("{COORDINATOR}/{lane}"),
         ];
         if lanes.is_empty() && projects.is_empty() {
@@ -306,7 +308,7 @@ fn fits(key: &str, value: &Value) -> bool {
         SPACE => is_lane(id) && value.get("id").is_some_and(Value::is_string),
         PLACE => is_lane(id) && value.as_f64().is_some_and(f64::is_finite),
         INTO => is_lane(id) && lane_value() && value.as_str() != Some(id),
-        COORDINATOR | OWN => is_lane(id) && value.as_str().is_some_and(is_id),
+        COORDINATOR | OWN | WORKS_ON => is_lane(id) && value.as_str().is_some_and(is_id),
         BESIDE => {
             is_lane(id)
                 && value

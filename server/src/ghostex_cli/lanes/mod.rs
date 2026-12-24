@@ -4,8 +4,10 @@
 mod change;
 mod holds;
 mod load;
+mod open;
 mod pick;
 mod print;
+mod projects;
 mod suggestions;
 
 use ghostex_settings_catalog::built_in_extensions::ISLANDS;
@@ -28,9 +30,10 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         Some((verb, rest)) if !verb.starts_with('-') => (verb.as_str(), rest),
         _ => ("list", args),
     };
-    // Where a chat stands counts in Ghostex Classic too; the rest is Flow's.
+    // Where a chat stands counts in Ghostex Classic too; the rest is Flow's. `open` and `projects`
+    // run on the main computer, which may have no Flow at all (Linux and Windows).
     let in_classic = [
-        "list", "show", "history", "undo", "own", "add", "remove", "move",
+        "list", "show", "history", "undo", "own", "add", "remove", "move", "open", "projects",
     ];
     if !in_classic.contains(&verb) {
         require_built_in_extension(ISLANDS)?;
@@ -48,6 +51,8 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "move" => change::move_lane(&parsed),
         "add" => change::add(&parsed),
         "own" => change::own(&parsed),
+        "open" => open::run(&parsed),
+        "projects" => projects::run(&parsed),
         "remove" => change::remove(&parsed),
         "hide" => change::hide(&parsed, true),
         "unhide" => change::hide(&parsed, false),
@@ -89,6 +94,12 @@ Usage:
   ghostex lanes own <chat> [--above <lane> | --below <lane>] [--space <name>]
                                     Give a chat, usually a coordinator, a lane of its own with its
                                     threads. It keeps working in its own project
+  ghostex lanes projects [<words>] [--json]
+                                    Where a project could be: in Ghostex on this computer, in the
+                                    projects folder, on your other computers and on GitHub
+  ghostex lanes open <project or folder> [--chat <chat>] [--json]
+                                    For the coordinator that New lane started: its lane becomes the
+                                    project's, or stands under it when another chat leads that one
   ghostex lanes coordinator <lane> <chat>    (--auto lets the lane pick it)
   ghostex lanes hide <lane>...      Take lanes off the list with their chats; nothing is closed, and
                                     Ghostex Classic keeps showing their projects

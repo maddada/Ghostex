@@ -52,19 +52,11 @@ impl FlowOffer {
 /// about the web once something is about the shop. What the user has already grouped stays where
 /// it is.
 pub fn flow_offers(list: &FlowList, scope: &FlowScope, name: &str, most: usize) -> Vec<FlowOffer> {
-    let wanted: Vec<String> = words(name)
-        .filter(|word| word.chars().count() >= SHORTEST && !FILLER.contains(&word.as_str()))
-        .collect();
+    let wanted = flow_words(name);
     if wanted.is_empty() {
         return Vec::new();
     }
-    let fit = |title: &str| {
-        let title: Vec<String> = words(title).collect();
-        wanted
-            .iter()
-            .filter(|word| title.iter().any(|known| same_word(word, known)))
-            .count()
-    };
+    let fit = |title: &str| flow_words_fit(&wanted, title);
     // (fit, project, last used, offer)
     let mut found: Vec<(usize, bool, i64, FlowOffer)> = Vec::new();
     let ungrouped = list.recent.iter().chain(&list.more);
@@ -105,6 +97,22 @@ pub fn flow_offers(list: &FlowList, scope: &FlowScope, name: &str, most: usize) 
     found.sort_by_key(|(_, project, last_used_ms, _)| std::cmp::Reverse((*project, *last_used_ms)));
     found.truncate(most);
     found.into_iter().map(|(.., offer)| offer).collect()
+}
+
+/// The words of `text` that say what it is about.
+pub fn flow_words(text: &str) -> Vec<String> {
+    words(text)
+        .filter(|word| word.chars().count() >= SHORTEST && !FILLER.contains(&word.as_str()))
+        .collect()
+}
+
+/// How many of `wanted` the title has.
+pub fn flow_words_fit(wanted: &[String], title: &str) -> usize {
+    let title: Vec<String> = words(title).collect();
+    wanted
+        .iter()
+        .filter(|word| title.iter().any(|known| same_word(word, known)))
+        .count()
 }
 
 fn words(text: &str) -> impl Iterator<Item = String> + '_ {

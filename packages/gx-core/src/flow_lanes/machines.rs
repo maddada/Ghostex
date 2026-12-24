@@ -51,6 +51,8 @@ pub fn flow_list<'a>(
         })
         .collect();
     let parking = list_inputs.settings.enable_session_parking;
+    let opened = document.with_opened(new_chats);
+    let document = opened.as_ref().unwrap_or(document);
     let mut input = flow_input(&machines, document, parking, now_ms);
     if !new_chats.is_empty() {
         for chat in &mut input.chats {

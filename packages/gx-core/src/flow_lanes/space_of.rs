@@ -16,6 +16,9 @@ pub struct FlowChatLine {
     pub project: Option<String>,
     /// Whether that one is at Home: Ghostex AI's, or a chat without a project.
     pub at_home: bool,
+    /// The lanes these chats opened, each with the Space it opened in: the lane may not be saved
+    /// here yet.
+    pub opened: HashMap<String, FlowSpaceRef>,
 }
 
 /// The Spaces, and the one each project is in, in the order Ghostex Classic lists the projects.
@@ -44,6 +47,15 @@ impl FlowDocument {
 
     /// The Space a chat is in: its lane's, `None` when that is in none, or Home without a lane.
     pub fn space_of_chat(&self, line: &FlowChatLine, places: &FlowPlaces) -> Option<FlowSpaceRef> {
+        let mut placed = line.chats.iter().filter_map(|(chat, made_in)| {
+            let saved = self.text(CHAT, chat);
+            saved.or(made_in.as_deref())
+        });
+        let first = placed.next().filter(|lane| !self.can_hold(lane));
+        if let Some(space) = first.and_then(|lane| line.opened.get(lane)) {
+            let space = space_index(&places.spaces, space)?;
+            return Some(places.spaces[space].clone());
+        }
         let Some(lane) = self.lane_of_chat(line, places) else {
             // A bot's chats have a list of their own.
             let is_loose = line.at_home || line.project.is_some();

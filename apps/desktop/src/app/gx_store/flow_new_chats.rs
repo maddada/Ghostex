@@ -3,13 +3,17 @@
 //! there. That is saved once something is typed in it: a chat left empty is removed again
 //! (draft_arrivals.rs) and leaves nothing behind. Until then its computer's gxserver is told the
 //! lane, since the chat starts on the accounts of that lane's Space.
+//!
+//! New lane is such a chat too: it opens a lane of its own, which is saved with its first message,
+//! and it runs on the main computer (the decision is in gx-core `flow_lanes/open_project.rs`).
 
 use std::collections::HashMap;
 
 use ghostex_gx_core::flow_lanes::{
-    FLOW_UNGROUPED, FlowLane, FlowNewChat, FlowNewChats, flow_chat_ref, flow_lane_projects,
+    FLOW_UNGROUPED, FlowEdit, FlowLane, FlowNewChat, FlowNewChats, FlowSpaceRef, flow_chat_ref,
+    flow_lane_projects, made_lane_id,
 };
-use ghostex_gx_core::{ProjectKey, SessionKey, is_pending_session_id};
+use ghostex_gx_core::{LOCAL_MACHINE_ID, MachineId, ProjectKey, SessionKey, is_pending_session_id};
 use serde_json::{Value, json};
 use web_time::{Duration, Instant};
 
@@ -29,16 +33,38 @@ pub(crate) struct FlowNewChatsHost {
     /// Asked for, and not made yet.
     making: Option<Making>,
     made: HashMap<SessionKey, Made>,
+    /// The one picked in Settings > Sync, another than this.
+    pub(super) main_computer: Option<MainComputer>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct MainComputer {
+    server_id: String,
+    name: String,
+}
+
+impl MainComputer {
+    pub(super) fn from_wire(wire: &Value) -> Option<Self> {
+        let text = |key: &str| Some(wire.get(key)?.as_str()?.to_string());
+        Some(Self {
+            server_id: text("serverId")?,
+            name: text("name")?,
+        })
+    }
 }
 
 struct Making {
     project: ProjectKey,
     chat: FlowNewChat,
+    /// The main computer, which can't be reached.
+    instead_of: Option<String>,
     since: Instant,
 }
 
 struct Made {
     chat: FlowNewChat,
+    /// The main computer it should have run on.
+    instead_of: Option<String>,
     /// The lane its gxserver knows of.
     told: Option<String>,
     since: Instant,
@@ -53,7 +79,21 @@ struct Made {
 fn in_lane(lane: Option<String>) -> FlowNewChat {
     FlowNewChat {
         lane: Some(lane.unwrap_or_else(|| FLOW_UNGROUPED.to_string())),
-        leads: false,
+        ..FlowNewChat::default()
+    }
+}
+
+/// Says in `params`, which make a chat, what lane it is made in.
+fn say_made_in(chat: &FlowNewChat, instead_of: Option<&str>, params: &mut Value) {
+    if let Some(lane) = &chat.lane {
+        params["runtimeSettings"]["flowLane"] = json!(lane);
+    }
+    if let Some(space) = &chat.opens {
+        params["runtimeSettings"]["newLane"] = json!({
+            "id": chat.lane,
+            "space": space,
+            "insteadOf": instead_of,
+        });
     }
 }
 
@@ -111,10 +151,104 @@ impl GhostexGpuiApp {
         let chat = FlowNewChat {
             lane: Some(lane.id.clone()),
             leads,
+            opens: None,
         };
         if let Some(project) = project {
             self.gx_store_make_flow_chat(project, chat, cx);
         }
+    }
+
+    /// New lane: the empty chat of a coordinator in a lane of its own, first in the picked Space, on
+    /// the main computer. While that one can't be reached it is on this one, and says so. A new
+    /// lane that is there already and still empty opens again.
+    pub(crate) fn gx_store_start_new_lane(&mut self, cx: &mut gpui::Context<Self>) {
+        let empty = self.gx_store.flow_lanes.new_chats.made.iter();
+        let mut empty = empty.filter(|(session, made)| {
+            made.chat.opens.is_some()
+                && self.gx_store_flow_place(session).is_some()
+                && self.gx_store_draft_chat_view_untouched(session, cx)
+        });
+        let shown = |session: &SessionKey| {
+            let lane = self.gx_store_flow_lane_of(session).flatten()?;
+            let list = self.gx_store_flow_list()?;
+            Some(self.gx_store_flow_scope().has(&list, &lane))
+        };
+        let empty = empty.find(|(session, _)| shown(session) == Some(true));
+        if let Some(session) = empty.map(|(session, _)| session.to_sidebar_session_id()) {
+            self.open_flow_chat(&session, cx);
+            let _ = self.gx_store_flow_reveal(&session, cx);
+            return;
+        }
+        let choice = self.gx_store_no_project_choice(LOCAL_MACHINE_ID);
+        let Some(choice) = choice else {
+            return;
+        };
+        let main = self.gx_store.flow_lanes.new_chats.main_computer.clone();
+        let local = self.gx_store.core.presentation().loaded(&MachineId::Local);
+        let main = main.filter(|main| local.is_none_or(|local| local.server_id != main.server_id));
+        let on_main = main.as_ref().and_then(|main| {
+            choice.machines.iter().find(|machine| {
+                let id = MachineId::Remote(machine.machine_id.clone());
+                let there = self.gx_store.core.presentation().loaded_live(&id);
+                machine.connected
+                    && there.is_some_and(|there| there.server_id == main.server_id)
+                    // Its agents are read when it connects; without them nothing could start there.
+                    && self.gx_store_remote_sidebar_hud(&machine.machine_id).is_some()
+            })
+        });
+        let project = match on_main {
+            Some(machine) => ProjectKey {
+                machine: MachineId::Remote(machine.machine_id.clone()),
+                project_id: machine.project_id.clone(),
+            },
+            None => match self.gx_store_no_project() {
+                Some(project) => project,
+                None => return,
+            },
+        };
+        let instead_of = main.filter(|_| on_main.is_none()).map(|main| main.name);
+        let space = self.gx_store_flow_scope().space.clone();
+        let making = Making {
+            project: project.clone(),
+            chat: FlowNewChat {
+                lane: Some(made_lane_id(&uuid::Uuid::new_v4().simple().to_string())),
+                leads: true,
+                opens: Some(space.unwrap_or_default()),
+            },
+            instead_of,
+            since: Instant::now(),
+        };
+        self.gx_store.flow_lanes.new_chats.making = Some(making);
+        self.start_new_agent_session_in_group(project.to_sidebar_group_id(), cx);
+    }
+
+    /// The main computer that `session`, a new lane's empty chat, would be on if it could be reached.
+    pub(crate) fn gx_store_flow_started_instead_of(&self, session: &SessionKey) -> Option<&str> {
+        let made = &self.gx_store.flow_lanes.new_chats.made;
+        made.get(session)?.instead_of.as_deref()
+    }
+
+    /// `edits`, after those that make the lanes of theirs that are not saved yet.
+    pub(super) fn gx_store_flow_opens_first(&mut self, edits: Vec<FlowEdit>) -> Vec<FlowEdit> {
+        let host = &mut self.gx_store.flow_lanes;
+        let mut all = Vec::new();
+        for (session, made) in &mut host.new_chats.made {
+            let named = made.chat.lane.as_deref().is_some_and(|lane| {
+                let mut lanes = edits.iter().flat_map(FlowEdit::lanes);
+                lanes.any(|named| named == lane)
+            });
+            let place = host.places.get(session).filter(|_| named && !made.placed);
+            let Some(opening) = place.and_then(|place| made.chat.opening(&place.chat)) else {
+                continue;
+            };
+            made.placed = true;
+            made.chat.opens = None;
+            if !edits.contains(&opening) {
+                all.push(opening);
+            }
+        }
+        all.extend(edits);
+        all
     }
 
     /// New chat, from its button or its key: in the project of the open chat, and beside it in its
@@ -200,6 +334,7 @@ impl GhostexGpuiApp {
             return false;
         };
         made.chat.lane = in_lane(lane.map(str::to_string)).lane;
+        made.chat.opens = None;
         self.gx_store_flow_tell_lane(session, cx);
         true
     }
@@ -211,12 +346,48 @@ impl GhostexGpuiApp {
         params: &mut Value,
     ) {
         let made = &mut self.gx_store.flow_lanes.new_chats.made;
-        let Some(made) = pending.and_then(|pending| made.get_mut(pending)) else {
-            return;
-        };
-        if let Some(lane) = &made.chat.lane {
-            params["runtimeSettings"]["flowLane"] = json!(lane);
-            made.told = Some(lane.clone());
+        if let Some(made) = pending.and_then(|pending| made.get_mut(pending)) {
+            say_made_in(&made.chat, made.instead_of.as_deref(), params);
+            made.told.clone_from(&made.chat.lane);
+        }
+    }
+
+    /// The empty chat `was` starts again on another computer, which `params` ask for. Returns what
+    /// it goes on with there, for [`Self::gx_store_flow_chat_went_on`].
+    pub(crate) fn gx_store_flow_chat_goes_on(
+        &mut self,
+        was: &SessionKey,
+        params: &mut Value,
+    ) -> Option<FlowNewChat> {
+        let made = self.gx_store.flow_lanes.new_chats.made.get(was)?;
+        let mut chat = made.chat.clone();
+        // Its own lane was saved when the user began to type, and goes with the chat it was: there
+        // it opens another one.
+        if made.placed {
+            let list = self.gx_store_flow_list()?;
+            let lane = self.gx_store_flow_lane_of(was)??;
+            let own = list.lane(&lane).is_some_and(|lane| lane.own);
+            chat.opens = own.then(|| self.gx_store_flow_space_of(&lane).unwrap_or_default());
+            chat.lane = Some(match own {
+                true => made_lane_id(&uuid::Uuid::new_v4().simple().to_string()),
+                false => lane,
+            });
+        }
+        // The user picked that computer.
+        say_made_in(&chat, None, params);
+        Some(chat)
+    }
+
+    /// It is `session` now.
+    pub(crate) fn gx_store_flow_chat_went_on(
+        &mut self,
+        was: &SessionKey,
+        session: SessionKey,
+        chat: Option<FlowNewChat>,
+    ) {
+        self.gx_store.flow_lanes.new_chats.made.remove(was);
+        if let Some(chat) = chat {
+            self.gx_store_flow_keep_made(&session, chat, None);
         }
     }
 
@@ -282,6 +453,7 @@ impl GhostexGpuiApp {
         self.gx_store.flow_lanes.new_chats.making = Some(Making {
             project,
             chat,
+            instead_of: None,
             since: Instant::now(),
         });
         self.start_new_agent_session_in_group(group, cx);
@@ -293,6 +465,7 @@ impl GhostexGpuiApp {
             ProjectKey::parse_sidebar_group_id(group).map(|project| Making {
                 project,
                 chat: in_lane(Some(lane)),
+                instead_of: None,
                 since: Instant::now(),
             });
     }
@@ -335,13 +508,13 @@ impl GhostexGpuiApp {
             making.project == session.project_key() || making.since.elapsed() > MAKING
         });
         let asked = asked.filter(|making| making.since.elapsed() <= MAKING);
-        let chat = match asked {
-            Some(making) => Some(making.chat),
-            None if was.is_none() => self.gx_store_flow_place_beside(session),
-            None => None,
+        let (chat, instead_of) = match asked {
+            Some(making) => (Some(making.chat), making.instead_of),
+            None if was.is_none() => (self.gx_store_flow_place_beside(session), None),
+            None => (None, None),
         };
         if let Some(chat) = chat {
-            self.gx_store_flow_keep_made(session, chat);
+            self.gx_store_flow_keep_made(session, chat, instead_of);
         }
     }
 
@@ -351,7 +524,7 @@ impl GhostexGpuiApp {
             return;
         }
         if let Some(lane) = self.gx_store_flow_lane_of(source) {
-            self.gx_store_flow_keep_made(session, in_lane(lane));
+            self.gx_store_flow_keep_made(session, in_lane(lane), None);
         }
     }
 
@@ -363,9 +536,15 @@ impl GhostexGpuiApp {
         same.then(|| self.gx_store_flow_lane_of(focused).map(in_lane))?
     }
 
-    fn gx_store_flow_keep_made(&mut self, session: &SessionKey, chat: FlowNewChat) {
+    fn gx_store_flow_keep_made(
+        &mut self,
+        session: &SessionKey,
+        chat: FlowNewChat,
+        instead_of: Option<String>,
+    ) {
         let made = Made {
             chat,
+            instead_of,
             told: None,
             since: Instant::now(),
             placed: false,
@@ -389,7 +568,7 @@ impl GhostexGpuiApp {
         session: SessionKey,
         chat: FlowNewChat,
     ) {
-        self.gx_store_flow_keep_made(&session, chat);
+        self.gx_store_flow_keep_made(&session, chat, None);
         let made = &mut self.gx_store.flow_lanes.new_chats.made;
         if let Some(made) = made.get_mut(&session) {
             made.restored = true;
@@ -478,8 +657,12 @@ impl GhostexGpuiApp {
                 let Some(known) = places.get(session) else {
                     return true;
                 };
-                place.push(list.put_chats(std::slice::from_ref(&known.chat), Some(lane)));
+                let opening = made.chat.opening(&known.chat);
+                place.push(opening.unwrap_or_else(|| {
+                    list.put_chats(std::slice::from_ref(&known.chat), Some(lane))
+                }));
                 made.placed = true;
+                made.chat.opens = None;
             }
             if !made.chat.leads || row.coordinator_role.is_some() {
                 return false;

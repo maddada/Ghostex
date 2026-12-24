@@ -48,6 +48,10 @@ impl GhostexGpuiApp {
         let mut new_chat = own("New chat here", "message-plus", "newChat");
         new_chat["disabled"] = json!(!lane.can_start_chat());
         let mut items = vec![new_chat, own("Rename", "pencil", "rename")];
+        if let Some(into) = lane.joins.as_deref().and_then(|into| list.lane(into)) {
+            let join = tr_args("Join {lane}", &[("lane", &into.name)]);
+            items.push(own(&join, "git-merge", "join"));
+        }
         // A lane that is one chat goes where that chat can go.
         let chat = lane.coordinator.as_ref().filter(|_| lane.own);
         if let Some(chat) = chat {
@@ -376,6 +380,7 @@ impl GhostexGpuiApp {
                 }
                 return;
             }
+            Some("join") => return self.join_flow_lane(lane, cx),
             Some("rename") => {
                 return self.begin_native_sidebar_rename(LANE_NAME, lane, window, cx);
             }
@@ -427,6 +432,20 @@ impl GhostexGpuiApp {
         self.islands_stay_while(cx, |app, cx| {
             app.gx_store_edit_flow_lanes_with_undo(edits, Some(row), cx);
         });
+    }
+
+    /// Puts a chat's own lane in the lane of the project it works on.
+    pub(super) fn join_flow_lane(&mut self, lane: &str, cx: &mut gpui::Context<Self>) {
+        let Some(list) = self.gx_store_flow_list() else {
+            return;
+        };
+        let into = list.lane(lane).and_then(|lane| lane.joins.as_deref());
+        if let Some((into, edits)) = into.zip(list.join_lane(lane)) {
+            let beside = lane_row_id(into);
+            self.islands_stay_while(cx, |app, cx| {
+                app.gx_store_edit_flow_lanes_with_undo(edits, Some(beside), cx);
+            });
+        }
     }
 
     /// Puts a chat in `lane`, or out of all lanes.

@@ -497,6 +497,7 @@ impl List<'_> {
             chat: chat.to_string(),
             lane: Some(lane.clone()),
             space,
+            first: false,
         }];
         let Some((item, below)) = beside else {
             return Ok((edits, SessionPlaceLands::Alone));

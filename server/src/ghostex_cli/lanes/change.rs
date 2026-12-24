@@ -211,10 +211,16 @@ pub(super) fn own(parsed: &ParsedArgs) -> CliResult<()> {
         )
     })?;
     let edits = edits.into_iter().map(|edit| match edit {
-        FlowEdit::Own { chat, lane, space } => FlowEdit::Own {
+        FlowEdit::Own {
+            chat,
+            lane,
+            space,
+            first,
+        } => FlowEdit::Own {
             chat,
             lane,
             space: to_space.clone().or(space),
+            first,
         },
         edit => edit,
     });
@@ -302,9 +308,13 @@ pub(super) fn send(loaded: &Loaded, edits: Vec<FlowEdit>, flags: &Flags) -> CliR
     request(json!({ "edits": edits, "names": names }), flags)
 }
 
-pub(super) fn request(params: Value, flags: &Flags) -> CliResult<()> {
+pub(super) fn change(params: Value, flags: &Flags) -> CliResult<Value> {
     let local = resolve_local_gxserver_target()?;
-    let answer = request_gxserver_rpc(&local, "/api/updateFlowLanes", &params, flags)?;
+    request_gxserver_rpc(&local, "/api/updateFlowLanes", &params, flags)
+}
+
+pub(super) fn request(params: Value, flags: &Flags) -> CliResult<()> {
+    let answer = change(params, flags)?;
     let text = answer.get("text").and_then(Value::as_str).unwrap_or("Done");
     let change = answer.get("edit").and_then(Value::as_str);
     let undo = change.map(|change| format!("ghostex lanes undo {change}"));

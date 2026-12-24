@@ -197,16 +197,20 @@ pub(crate) fn place_home_cwd(project: &Value, params: &mut Map<String, Value>) {
         .and_then(Value::as_str)
         .is_some_and(|cwd| !cwd.trim().is_empty());
     if !has_cwd && is_no_project_project(project) {
-        let configured = crate::shared_settings_file::read_shared_settings(
-            &crate::paths::get_gxserver_paths(None),
-        )
-        .and_then(|settings| {
-            settings
-                .get(NO_PROJECT_CHATS_FOLDER_SETTING)
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
-        let folder = chats_folder(configured.as_deref());
+        let configured = || {
+            crate::shared_settings_file::read_shared_settings(&crate::paths::get_gxserver_paths(
+                None,
+            ))
+            .and_then(|settings| {
+                settings
+                    .get(NO_PROJECT_CHATS_FOLDER_SETTING)
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+        };
+        // A new lane's coordinator has a folder of its own.
+        let folder = crate::flow_lanes::make_lane_folder(params)
+            .unwrap_or_else(|| chats_folder(configured().as_deref()));
         params.insert(
             "cwd".to_string(),
             json!(folder.to_string_lossy().to_string()),
