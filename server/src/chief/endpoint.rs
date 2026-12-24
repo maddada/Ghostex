@@ -4,7 +4,8 @@
 //!   one its first open starts on (`defaultAgentId`, the user's default agent).
 //! - `guide` (any caller): Chief's playbook.
 //! - `open { agentId? }` (no agent: the default one), `newChat`,
-//!   `setAgent { agentId, agentModel?, agentEffort? }` (the model picked with it, else its best),
+//!   `setAgent { agentId, agentModel?, agentEffort?, stopWorking?, newChat? }` (the model picked with
+//!   it, else its best; the same chat goes on, `set_agent_in_place`),
 //!   `prompt { prompt, agentId? }` (opens Chief if needed and sends `prompt`): only the owner's
 //!   devices and the user's own terminal (the token file). No session may create or move Chief,
 //!   Chief included, and none of them while Chief is turned off.
@@ -13,6 +14,8 @@
 //!   callers as `prompt`.
 //! - `themeArtist` (any caller): who would draw that artwork (`codex`, `gemini` or `code`) and the
 //!   line Settings > Themes' AI card shows.
+
+use std::sync::Arc;
 
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
@@ -56,7 +59,7 @@ fn change_refusal(caller: &Principal) -> &'static str {
 }
 
 pub(crate) async fn handle_chief_http(
-    state: &AppState,
+    state: &Arc<AppState>,
     caller: &Principal,
     endpoint_path: String,
     request_id: String,
@@ -116,6 +119,19 @@ pub(crate) async fn handle_chief_http(
             Err(error) => error_response(endpoint_path, request_id, error),
         };
     }
+    if op == "setAgent" {
+        match set_agent_in_place(state, &params).await {
+            Ok(Some(result)) => {
+                return routed_json(
+                    Some(endpoint_path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                )
+            }
+            Ok(None) => {}
+            Err(error) => return error_response(endpoint_path, request_id, error),
+        }
+    }
     let worker = state.clone();
     let outcome = tokio::task::spawn_blocking(move || run(&worker, &op, &params)).await;
     match outcome {
@@ -134,6 +150,95 @@ pub(crate) async fn handle_chief_http(
             },
         ),
     }
+}
+
+/// Change Agent on the open chat: the same chat goes on with the other agent
+/// (joined_chat/switch.rs). `None` when that takes a new chat, which [`run`] starts: Ghostex AI has
+/// no open chat, or the client said so (`newChat`) after `agentNeedsNewChat`, the answer for an
+/// agent whose messages no chat can show.
+///
+/// CDXC:Chief 2026-12-24 WHY: clients from before this asked "Move Ghostex AI to another agent?"
+/// already and send no `stopWorking`, so for them a working agent is stopped without asking again,
+/// as it was when Change Agent started a new chat, and an agent that needs a new chat gets one.
+async fn set_agent_in_place(
+    state: &Arc<AppState>,
+    params: &Map<String, Value>,
+) -> Result<Option<Value>, DomainStateError> {
+    let asks = params.contains_key("stopWorking");
+    let worker = state.clone();
+    let agent_id = params
+        .get("agentId")
+        .and_then(Value::as_str)
+        .map(|id| id.trim().to_string())
+        .unwrap_or_default();
+    if agent_id.is_empty() || params.get("newChat").and_then(Value::as_bool) == Some(true) {
+        return Ok(None);
+    }
+    let wanted = agent_id.clone();
+    let open =
+        tokio::task::spawn_blocking(move || super::session::open_chat_for_agent(&worker, &wanted))
+            .await
+            .map_err(|error| DomainStateError::corrupt_state(error.to_string()))??;
+    let Some(open) = open else {
+        return Ok(None);
+    };
+    if !open.shows {
+        if !asks {
+            return Ok(None);
+        }
+        return Err(DomainStateError {
+            code: "agentNeedsNewChat",
+            message: "This agent has no chat view, so it needs a new chat.".to_string(),
+        });
+    }
+    let record = open.record;
+    let mut model = Map::new();
+    for key in ["agentModel", "agentEffort"] {
+        if let Some(value) = params.get(key).filter(|value| !value.is_null()) {
+            model.insert(key.to_string(), value.clone());
+        }
+    }
+    let by_hand = !model.is_empty();
+    if let Some(own) = open.model.filter(|_| !by_hand) {
+        model.insert("agentModel".into(), json!(own.model));
+        if let Some(effort) = own.effort {
+            model.insert("agentEffort".into(), json!(effort));
+        }
+    }
+    let mut change = Map::new();
+    // OpenCode takes its model once it runs (coordinators/create.rs).
+    let later = crate::coordinators::coordinator_model_selection(&open.family, &model);
+    if later.is_none() {
+        change.extend(model);
+        change.insert(
+            crate::joined_chat::role::MODEL_PICKED_BY_GHOSTEX.into(),
+            json!(!by_hand),
+        );
+    }
+    change.insert("projectId".into(), json!(record.project_id));
+    change.insert("sessionId".into(), json!(record.session_id));
+    change.insert("agentId".into(), json!(agent_id));
+    let stop = params.get("stopWorking").and_then(Value::as_bool);
+    change.insert("stopWorking".into(), json!(stop.unwrap_or(true)));
+    crate::joined_chat::switch::change_agent(state, change).await?;
+    let worker = state.clone();
+    let record = tokio::task::spawn_blocking(move || {
+        // Only a model the person named: OpenCode starts on its own otherwise
+        // (`create_chief_session`).
+        if let Some(Value::Object(mut selection)) = later.filter(|_| by_hand) {
+            selection.insert("projectId".into(), json!(record.project_id));
+            selection.insert("sessionId".into(), json!(record.session_id));
+            let _ =
+                crate::session_chat_model_selection::enqueue_for_caller(&worker, &selection, true);
+        }
+        open_gxserver_database(&worker.paths)
+            .ok()
+            .and_then(|db| read_record(&db))
+            .unwrap_or(record)
+    })
+    .await
+    .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+    Ok(Some(json!({ "status": "switched", "chief": record })))
 }
 
 /// Chief's own refusals carry their HTTP status (403 for a caller that may not, 409 before its
@@ -354,6 +459,8 @@ fn status(state: &AppState) -> Result<Value, DomainStateError> {
             &chief_agent_rows(&projects),
         ),
         "agents": agents,
+        // Change Agent keeps the chat, so clients ask only while its agent works.
+        "changesAgentInPlace": true,
         "gbotAgents": gbot_agents,
         // Its earlier chats still open (asleep), newest first, for the row's Earlier Chats.
         "earlierChats": earlier_chats,

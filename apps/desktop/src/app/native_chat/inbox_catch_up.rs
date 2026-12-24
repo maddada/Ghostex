@@ -1323,6 +1323,16 @@ fn quiet_text(words: &str, p: &ChatAppearance) -> AnyElement {
 
 fn key_cap(key: &str, p: &ChatAppearance) -> AnyElement {
     let s = p.scale;
+    let label = crate::hotkey_label::key_cap_label(key);
+    // A letter or number keeps its cap; a hotkey made of key icons stands alone.
+    if label.contains(ghostex_settings_catalog::key_icons::is_key_icon) {
+        return div()
+            .whitespace_nowrap()
+            .text_size(px(12.5 * s))
+            .text_color(p.card_muted)
+            .child(label)
+            .into_any_element();
+    }
     div()
         .min_w(px(18.0 * s))
         .h(px(18.0 * s))
@@ -1335,7 +1345,7 @@ fn key_cap(key: &str, p: &ChatAppearance) -> AnyElement {
         .border_color(p.foreground.opacity(0.18))
         .text_size(px(11.0 * s))
         .text_color(p.card_muted)
-        .child(key.to_string())
+        .child(label)
         .into_any_element()
 }
 

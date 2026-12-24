@@ -395,6 +395,7 @@ pub(super) async fn route_sessions_http(
                 endpoint.path,
                 request_id,
                 &body_json,
+                &caller,
             )
             .await
         }

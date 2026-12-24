@@ -6,7 +6,7 @@
 //! CDXC:Chief 2026-11-08 DECISION:
 //! User (Q1734, Q1735, Q1740, Q1743, Q1747): "own row but under spaces bar please (stays static while switching space)", with the Ghostex flower; "ask which agent on first open"; the menu's Close is "Disable Extension", which turns the extension off (hides the row, stops the agent, keeps its chat and memory); with computers combined "this computer's row plus a count", whose "+N" unfolds the other computers' Chief rows the way a coordinator's threads fold.
 //! CDXC:Chief 2026-11-08 DECISION:
-//! User (Q1911, Q1910, Q1991, Q1993): the row is now the header of the home project (gx-core `home_headers`, drawn by project_header.rs in the project header's place): its click opens Chief's chat, its chevron folds the home's sessions, its menu is Chief's items over the project's own (Move to Space included). With computers combined the homes are one list under this one header, each other computer's chat with its chip (Q1993, gx-core merged.rs). Resting on the row opens its card beside the sidebar (Q1991, window/main_hub_card.rs). The row under the Spaces bar stays only for a computer with no home project (an older gxserver) and in the Unified sidebar. New Chat and Change Agent ask first (window/chief_new_chat_modal.rs).
+//! User (Q1911, Q1910, Q1991, Q1993): the row is now the header of the home project (gx-core `home_headers`, drawn by project_header.rs in the project header's place): its click opens Chief's chat, its chevron folds the home's sessions, its menu is Chief's items over the project's own (Move to Space included). With computers combined the homes are one list under this one header, each other computer's chat with its chip (Q1993, gx-core merged.rs). Resting on the row opens its card beside the sidebar (Q1991, window/main_hub_card.rs). The row under the Spaces bar stays only for a computer with no home project (an older gxserver) and in the Unified sidebar. New Chat asks first (window/chief_new_chat_modal.rs); Change Agent keeps the chat (`change_native_sidebar_chief_agent`).
 //! SEE-ALSO: packages/gx-core/src/sidebar_view/chief.rs (which rows), server/src/chief/ (the session and `/api/chief`).
 
 use gpui::AppContext as _;
@@ -556,7 +556,9 @@ impl GhostexGpuiApp {
                 if let Some(agent_id) = command.get("agentId").and_then(Value::as_str) {
                     params["agentId"] = json!(agent_id);
                 }
-                if op != "open" {
+                if op == "setAgent" {
+                    self.change_native_sidebar_chief_agent(machine, params, cx);
+                } else if op != "open" {
                     self.ask_before_native_sidebar_chief_new_chat(machine, params, cx);
                 } else {
                     self.change_native_sidebar_chief(&machine, params, cx);
@@ -638,8 +640,65 @@ impl GhostexGpuiApp {
         .to_sidebar_session_id()
     }
 
-    /// New Chat and Change Agent always ask first (CDXC:Chief 2026-12-14 in
-    /// window/chief_new_chat_modal.rs).
+    /// Change Agent: the same chat goes on with the picked agent, and Ghostex asks first only while
+    /// its agent is working (CDXC:SessionChat 2026-12-24 in server/src/joined_chat/role.rs). A
+    /// computer whose Ghostex is older, or an agent with no chat view, takes a new chat, which
+    /// asks first.
+    pub(super) fn change_native_sidebar_chief_agent(
+        &mut self,
+        machine: String,
+        mut params: Value,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let in_place = self
+            .native_sidebar
+            .chief_agents
+            .get(&machine)
+            .is_some_and(|known| known.in_place);
+        if in_place {
+            params["stopWorking"] = json!(false);
+            self.change_native_sidebar_chief(&machine, params, cx);
+        } else {
+            self.ask_before_native_sidebar_chief_new_chat(machine, params, cx);
+        }
+    }
+
+    /// The question a refused Change Agent turns into. Whether it asked one.
+    fn ask_after_native_sidebar_chief_refusal(
+        &mut self,
+        machine: &str,
+        mut params: Value,
+        code: Option<&str>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        match code {
+            Some("agentWorking") if params["stopWorking"] == false => {
+                params["stopWorking"] = json!(true);
+                let machine = machine.to_string();
+                let label = super::chief_row_view::CHIEF_NAME;
+                self.gx_store_confirm_in_app(
+                    ghostex_gx_core::CloseConfirmation {
+                        title: format!("{label} is still working"),
+                        message: "Changing its agent stops it. Anything it was in the middle of stays unfinished."
+                            .to_string(),
+                        confirm_label: "Stop and switch".to_string(),
+                    },
+                    Box::new(move |app, cx| app.change_native_sidebar_chief(&machine, params, cx)),
+                    cx,
+                );
+                true
+            }
+            Some("agentNeedsNewChat") => {
+                params["newChat"] = json!(true);
+                self.ask_before_native_sidebar_chief_new_chat(machine.to_string(), params, cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// New Chat always asks first (CDXC:Chief 2026-12-14 in window/chief_new_chat_modal.rs), and so
+    /// does a Change Agent that takes a new chat.
     pub(super) fn ask_before_native_sidebar_chief_new_chat(
         &mut self,
         machine: String,
@@ -939,7 +998,9 @@ impl GhostexGpuiApp {
             #[cfg(not(ghostex_web))]
             {
                 let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
-                if matches!(op, "newChat" | "setAgent" | "open") {
+                // Change Agent on the open chat makes no new one.
+                let same_chat = params.get("stopWorking").is_some() && params["newChat"] != true;
+                if matches!(op, "newChat" | "setAgent" | "open") && !same_chat {
                     let project_key = self
                         .native_sidebar
                         .snapshot
@@ -1009,7 +1070,14 @@ impl GhostexGpuiApp {
             "Ghostex AI didn't start"
         };
         cx.spawn(async move |this, cx| {
-            let answer = crate::app::gx_store::gx_rpc(target, "/api/chief", params).await;
+            // A chat that changes its agent answers once the new one is up.
+            let answer = crate::app::gx_store::gx_rpc_with_timeout(
+                target,
+                "/api/chief",
+                params.clone(),
+                std::time::Duration::from_secs(90),
+            )
+            .await;
             let _ = this.update(cx, |app, cx| match answer {
                 Ok(result) => {
                     let chief = &result["chief"];
@@ -1086,6 +1154,14 @@ impl GhostexGpuiApp {
                 Err(error) => {
                     if let Some(group_id) = staged_group_id.as_deref() {
                         app.cancel_agent_launch_placeholder_for_group(Some(group_id), cx);
+                    }
+                    if app.ask_after_native_sidebar_chief_refusal(
+                        &machine,
+                        params,
+                        error.code.as_deref(),
+                        cx,
+                    ) {
+                        return;
                     }
                     app.dispatch_gpui_app_modal_toast("warning", failed, &error.message, cx);
                 }

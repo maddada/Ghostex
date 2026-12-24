@@ -77,7 +77,10 @@ pub fn edited(state: &mut ChatState, text: &str, version: Option<&Value>, contex
     if let Ok(parsed) = serde_json::from_value::<DraftVersion>(version.clone()) {
         state.composer.version = Some(parsed);
     }
-    if !state.composer.boot_read || !state.composer.transport.set_draft {
+    if !state.composer.boot_read
+        || !state.composer.transport.set_draft
+        || crate::composer::page_box::is_page_box(state)
+    {
         return;
     }
     // Text that looks like a key is never saved as a draft (`keeps_out_of_drafts`).
@@ -181,7 +184,8 @@ fn already_synced(state: &ChatState, version: &Value) -> bool {
 fn offer_synced_draft(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     // Before the boot read the client id and the local draft identity are unknown, so every draft
     // would look foreign. The revision is left unseen, so the rule runs once the read lands.
-    if !state.composer.boot_read {
+    // The chat's own saved draft is not a page box's.
+    if !state.composer.boot_read || crate::composer::page_box::is_page_box(state) {
         return Vec::new();
     }
     let revision = state.session.synced_draft_revision;
