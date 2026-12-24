@@ -157,7 +157,7 @@ pub(crate) fn compact_before_sending_above(settings: Option<&Value>) -> String {
 
 /// `/api/readClaudeCompaction`: the values as Settings shows them, for the phone's Settings >
 /// Chat, which changes them on a computer through `updateSettingsPatch` like any settings write
-/// (apps/mobile/app/src/screens/settings/ClaudeCompactionRows.tsx). It also carries
+/// (apps/mobile/app/src/screens/settings/AgentCompactionRows.tsx). It also carries
 /// `antigravityIdleCompaction`, `opencodeIdleCompaction` and `grokIdleCompaction`, each
 /// agent's own Compact chats above, and Claude Code's Suggested prompts (`promptSuggestions`).
 /// `paysByToken`, `terminalChatOpen` and `hookFreeTerminalChatOpen` say which rows Settings shows

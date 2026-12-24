@@ -644,9 +644,6 @@ pub(crate) struct CoordinatorBoardView {
     /// notification or an Inbox row for this session was clicked (dock_ask_modal.rs
     /// `request_open_ask_details`).
     pub(super) pending_open_ask_details: Option<(web_time::Instant, Option<String>)>,
-    /// This chat's Catch up starts as one stop of several once its Inbox has come in, with what
-    /// comes after it (native_inbox/tour.rs).
-    pub(crate) pending_catch_up_stop: Option<(web_time::Instant, Value)>,
     /// Whether the panel's last left press began on one of its controls that close it
     /// (dock_ask_modal.rs `closes_panel`): a drag that only ends on one selected text, and
     /// leaves the panel open.
@@ -660,6 +657,8 @@ pub(crate) struct CoordinatorBoardView {
     pub(super) catch_up_snooze: Option<String>,
     /// The Live page Catch up's centered card shows (catch_up_page.rs, one copy per host).
     pub(super) catch_up_page: super::catch_up_page::CatchUpPage,
+    /// Its background, and how its cards come, grow and leave (inbox_catch_up/look.rs).
+    pub(super) catch_up_look: super::inbox_catch_up::CatchUpLook,
     /// Catch up's Keep open pin is on: a click on the dimmed window around its card leaves it
     /// open (inbox_catch_up.rs `catch_up_controls`). Kept across runs while the chat lives.
     pub(super) catch_up_keep_open: bool,

@@ -300,6 +300,7 @@ pub(crate) mod tests {
             draft: some(tag, "draft").map(Into::into),
             app_commands: Some(vec![json!(tag)]),
             returned_prompt: some(tag, "returnedPrompt"),
+            opened_chat: some(tag, "openedChat"),
             coordinator_threads: some(tag, "coordinatorThreads").map(Into::into),
             coordinator_threads_patch: some(tag, "coordinatorThreadsPatch"),
             side_chats: some(tag, "sideChats"),

@@ -109,11 +109,18 @@ impl<V: Render + 'static> Floating<V> {
         }
         let resized = self.frame.size != frame.size;
         self.frame = frame;
+        let handle = self.handle;
+        #[cfg(not(target_os = "linux"))]
         platform::set_window_frame(self.native, frame, self.scale);
+        // GPUI holds the frame a pop-up opened at for a moment, and undoes one it wasn't told of.
+        // The tab is dragged from its own window's event, which has to end first.
+        #[cfg(target_os = "linux")]
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, _| window.set_x11_frame(frame));
+        });
         if resized {
             // GPUI learns a new size only from the platform's resize callback, which gives up while
             // the app is borrowed; the bounds are read again once this update has ended.
-            let handle = self.handle;
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, cx| window.bounds_changed(cx));
             });

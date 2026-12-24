@@ -26,6 +26,7 @@ pub mod inline_answers;
 pub mod interactive;
 pub mod later;
 pub mod model;
+pub mod model_switch;
 pub mod notice_checkboxes;
 pub mod notice_choices;
 pub mod notice_state;

@@ -352,8 +352,7 @@ impl NativeChatView {
                     this.invoke(action, cx)
                 }
                 // Ctrl+Enter (Cmd+Enter on macOS) sends the form from its note or text box.
-                // Skip all has no keyboard shortcut; Shift+Enter adds a new line, and
-                // Cmd/Ctrl+Shift+Enter does nothing.
+                // Shift+Enter adds a new line, and Cmd/Ctrl+Shift+Enter does nothing.
                 InputEvent::PressEnter {
                     secondary: true,
                     shift: false,
@@ -627,42 +626,14 @@ impl NativeChatView {
                 slot.child(ask_info_hint(SKIPPED_HINT, p))
             })
             .into_any_element();
-        let skip_prompt = enabled.then(|| skip_all_confirm_prompt(form)).flatten();
-        let confirming_skip =
-            enabled && skip_prompt.is_some() && self.confirm_skip_all_form.as_deref() == Some(id);
         // A canceled form has no buttons: it opens to be read and takes no answer.
         let footer = if canceled {
             vec![status_slot]
-        } else if let Some(prompt) = skip_prompt.as_ref().filter(|_| confirming_skip) {
-            let prompt_slot = div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(12.5 * s))
-                .line_height(px(18.0 * s))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.foreground)
-                .child(prompt.clone())
-                .into_any_element();
-            vec![
-                prompt_slot,
-                self.keep_picks_button(id, p, cx),
-                self.ask_primary_button(
-                    SharedString::from(format!("question-form-skip-confirm:{id}")),
-                    "Skip all".to_string(),
-                    None,
-                    None,
-                    json!({"type":"formSkipAll","form":id}),
-                    false,
-                    p,
-                    cx,
-                ),
-            ]
         } else {
             vec![
                 status_slot,
                 self.later_button(id, enabled, later, p, cx),
                 self.snooze_button(id, enabled, p, cx),
-                self.skip_all_button(id, enabled, skip_prompt.is_some(), p, cx),
                 {
                     let send = self.ask_primary_button(
                         SharedString::from(format!("question-form-send:{id}")),
@@ -687,21 +658,13 @@ impl NativeChatView {
                 },
             ]
         };
-        // CDXC:SessionChat 2026-10-11 DECISION: User: Ctrl+Enter (Cmd+Enter on macOS) presses the form's send button from anywhere in it, a note box included; the page kit (server/src/visual_pages/kit.rs) does the same. Skip all has no keyboard shortcut (2026-12-08 hotfix: Cmd/Ctrl+Shift+Enter no longer triggers Skip all).
+        // CDXC:SessionChat 2026-10-11 DECISION: User: Ctrl+Enter (Cmd+Enter on macOS) presses the form's send button from anywhere in it, a note box included; the page kit (server/src/visual_pages/kit.rs) does the same. Cmd/Ctrl+Shift+Enter does nothing.
         let send_form = id.to_string();
         div()
             .w_full()
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape"
-                    && this.confirm_skip_all_form.as_deref() == Some(send_form.as_str())
-                {
-                    this.confirm_skip_all_form = None;
-                    cx.notify();
-                    cx.stop_propagation();
-                    return;
-                }
                 // With Alt it is the Pick key (Ctrl+Alt+Shift+Enter on Windows and Linux), not
-                // Send (question_steps.rs). Shift+Enter / Cmd+Shift+Enter never triggers Skip all.
+                // Send (question_steps.rs).
                 if event.keystroke.key == "enter"
                     && super::keyboard::primary_held(&event.keystroke.modifiers)
                     && !event.keystroke.modifiers.alt
@@ -1022,9 +985,6 @@ impl NativeChatView {
 }
 
 impl NativeChatView {
-    /// "Skip all", beside the send button while the form is open: it skips every question, whatever
-    /// is picked, and sends at once (the core's `skip_all`). It is a soft-fill button (see
-    /// `ask_soft_button`), and its shortcut shows in a quick tooltip rather than on the button.
     /// A question's title or description as the chat's selectable text: drag, double-click and
     /// Cmd+C select and copy it the way a message's words do, and a press there never picks an
     /// answer. Its links keep the text's own colour, underlined, as the floating ask panel's title
@@ -1066,92 +1026,13 @@ impl NativeChatView {
         )
     }
 
-    fn skip_all_button(
-        &self,
-        id: &str,
-        enabled: bool,
-        needs_confirm: bool,
-        p: &ChatAppearance,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        if !enabled {
-            return div().into_any_element();
-        }
-        if !needs_confirm {
-            return self.ask_soft_button(
-                SharedString::from(format!("question-form-skip-all:{id}")),
-                "Skip all".to_string(),
-                None,
-                json!({"type":"formSkipAll","form":id}),
-                p,
-                cx,
-            );
-        }
-        let s = p.scale;
-        let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
-        let hover_fill = p.foreground.opacity(hover);
-        let form_id = id.to_string();
-        div()
-            .id(SharedString::from(format!("question-form-skip-all:{id}")))
-            .role(gpui::Role::Button)
-            .aria_label("Skip all")
-            .h(px(28.0 * s))
-            .px(px(11.0 * s))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
-            .bg(p.foreground.opacity(rest))
-            .text_color(p.foreground)
-            .text_size(px(13.0 * s))
-            .font_weight(FontWeight::MEDIUM)
-            .child("Skip all")
-            .chat_cursor_pointer()
-            .hover(move |style| style.bg(hover_fill))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.confirm_skip_all_form = Some(form_id.clone());
-                cx.notify();
-            }))
-            .into_any_element()
-    }
-
-    fn keep_picks_button(&self, id: &str, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
-        let s = p.scale;
-        let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
-        let hover_fill = p.foreground.opacity(hover);
-        div()
-            .id(SharedString::from(format!("question-form-keep-picks:{id}")))
-            .role(gpui::Role::Button)
-            .aria_label("Keep my picks")
-            .h(px(28.0 * s))
-            .px(px(11.0 * s))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
-            .bg(p.foreground.opacity(rest))
-            .text_color(p.foreground)
-            .text_size(px(13.0 * s))
-            .font_weight(FontWeight::MEDIUM)
-            .child("Keep my picks")
-            .chat_cursor_pointer()
-            .hover(move |style| style.bg(hover_fill))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.confirm_skip_all_form = None;
-                cx.notify();
-            }))
-            .into_any_element()
-    }
-
-    /// "Snooze", beside Skip all while the form is open: the app's Snooze lengths
+    /// "Snooze", beside For later while the form is open: the app's Snooze lengths
     /// (gx-protocol snooze.rs) in the chat's dropdown; picking one puts the form off For later until then, when
     /// gxserver brings it back by itself (gx-chat-core questions/later.rs `snooze_at`). The agent is
     /// told nothing.
     ///
     /// CDXC:SessionChat 2026-11-13 DECISION:
-    /// User: "add snooze to the inline page under the 3 dots menu (top). Also same, we need a snooze button for inline questions (Ghostex Forms)." The form card and its popup get Snooze next to Send and Skip all, with the dock's snooze model and lengths, so a snoozed form leaves the dock and the unanswered counts until it comes back; the page window's ⋯ menu gets the same (apps/desktop/src/app/window/visual_page_modal/more_menu.rs).
+    /// User: "add snooze to the inline page under the 3 dots menu (top). Also same, we need a snooze button for inline questions (Ghostex Forms)." The form card and its popup get Snooze next to Send, with the dock's snooze model and lengths, so a snoozed form leaves the dock and the unanswered counts until it comes back; the page window's ⋯ menu gets the same (apps/desktop/src/app/window/visual_page_modal/more_menu.rs).
     fn snooze_button(
         &self,
         id: &str,
@@ -1269,43 +1150,6 @@ fn step_outline(
                 .children(scroll.map(super::question_steps::StepScroll::anchor)),
         )
         .into_any_element()
-}
-
-/// Confirmation message shown before Skip all drops existing picks or typed notes on a form.
-fn skip_all_confirm_prompt(form: &Value) -> Option<String> {
-    let picked = form["drafts"]
-        .as_array()
-        .map(|drafts| {
-            drafts
-                .iter()
-                .filter(|draft| {
-                    let has_pick = draft["indices"]
-                        .as_array()
-                        .is_some_and(|indices| !indices.is_empty());
-                    let has_text = !text(draft, "other").trim().is_empty();
-                    has_pick || has_text
-                })
-                .count()
-        })
-        .unwrap_or(0);
-    let has_notes = !text(form, "notes").trim().is_empty();
-    if picked > 0 && has_notes {
-        Some(format!(
-            "Skip all and drop your {} {} and notes?",
-            picked,
-            if picked == 1 { "pick" } else { "picks" }
-        ))
-    } else if picked > 0 {
-        Some(format!(
-            "Skip all and drop your {} {}?",
-            picked,
-            if picked == 1 { "pick" } else { "picks" }
-        ))
-    } else if has_notes {
-        Some("Skip all and drop what you typed?".to_string())
-    } else {
-        None
-    }
 }
 
 /// The chord the Send button's tooltip names, written the way the app's tooltips write shortcuts.

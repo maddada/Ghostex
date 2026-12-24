@@ -77,6 +77,9 @@ pub enum SendPhase {
 pub(super) fn ordinary_send_queues(state: &ChatState, text: &str, has_images: bool) -> bool {
     state.core.queue_while_working
         && crate::session::working::is_working(state)
+        // The message is the answer to a safety check's card: queued, it would wait for a turn
+        // that waits for it.
+        && !crate::questions::model_switch::is_open(state)
         && !state.composer.clear_armed
         && !state.composer.compact_prompt_open
         && !crate::questions::page_import::is_exported_answers(text)

@@ -90,7 +90,7 @@ impl NativeChatView {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let s = p.scale;
-        let note = text(compaction, "note");
+        let note = ghostex_i18n::tr_sent(&text(compaction, "note"));
         if note.is_empty() {
             return None;
         }

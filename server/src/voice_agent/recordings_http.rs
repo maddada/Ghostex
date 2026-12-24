@@ -14,6 +14,9 @@
 //!   file is there, `waitingForHex` that it is transcribed by itself once Hex is ready.
 //! - `/api/readDictationAudio` `{id}`: the audio as base64, for a client on another device.
 //! - `/api/deleteDictation` `{id}`.
+//! - `/api/noteDictationRequest` `{id, request?: {text, note, pictures: [{number, path}]}, sentTo?}`:
+//!   what Hey Ghostex made of a recording and which chat got it. Only from this computer: the
+//!   pictures are files of its own.
 
 use axum::http::StatusCode;
 use base64::Engine as _;
@@ -29,6 +32,7 @@ use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse
 
 /// Base64 of a piece may not exceed the 1 MiB JSON limit.
 const MAX_PIECE_BYTES: usize = 640 * 1024;
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
 
 fn failure(code: &'static str, message: impl Into<String>) -> DomainStateError {
     DomainStateError {
@@ -179,6 +183,29 @@ async fn route(state: &AppState, path: &str, body: &Value) -> Result<Value, Doma
                 "format": format,
                 "audioBase64": base64::engine::general_purpose::STANDARD.encode(audio),
             }))
+        }
+        "/api/noteDictationRequest" => {
+            let id = id_param(&params)?;
+            let request = params
+                .get("request")
+                .filter(|request| request.is_object())
+                .cloned();
+            if request
+                .as_ref()
+                .is_some_and(|request| request.to_string().len() > MAX_REQUEST_BYTES)
+            {
+                return Err(failure("badRequest", "That request is too long."));
+            }
+            let sent_to = params
+                .get("sentTo")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let recording = {
+                let paths = paths.clone();
+                blocking(move || recordings::note_request(&paths, &id, request, sent_to.as_deref()))
+                    .await?
+            };
+            Ok(json!({"dictation": recording.to_client(&paths)}))
         }
         "/api/deleteDictation" => {
             let id = id_param(&params)?;

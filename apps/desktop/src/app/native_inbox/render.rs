@@ -2,7 +2,7 @@
 //! rows, and the foot with what is snoozed or muted. An answer's Undo sits over the foot of the
 //! page while it can still be taken back.
 
-use ghostex_gx_core::InboxProject;
+use ghostex_gx_core::{InboxProject, InboxRunPhase};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -12,11 +12,13 @@ use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::{Value, json};
 
 use super::menus::{PROJECTS_MENU, project_menu, projects_menu};
+use super::motion::{Rows, Side, SplitFrame, finished_name, head_name};
 use super::page::{InboxPage, session_of};
-use super::parts::{ROW_TEXT, at, icon_at, icon_button, small_button};
+use super::parts::{ROW_TEXT, at, icon_at, icon_button, small_button, urgent_tile};
 use super::rows::text;
 use crate::app::element::count_badge;
 use crate::app::helpers::workspace_column_background;
+use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_sidebar::menus::{MenuOwner, press_position, record_menu_owner};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
@@ -27,9 +29,12 @@ use crate::app::window::native_modal_kit::{
 
 /// The list stays readable on a wide window: titles and their buttons keep near each other.
 const LIST_WIDTH: f32 = 960.0;
+/// CDXC:Inbox 2026-12-24 DECISION:
+/// User, of the counts beside the phone's Inbox buttons: "i dont like how things are cut for 8 need you, 1 to re... remove that text please putword inbox there maybe better". The phone has its title there; here the counts go as soon as the page has no room for all of them.
+const SUMMARY_FROM: f32 = 640.0;
 
 impl InboxPage {
-    fn palette(&self, cx: &gpui::App) -> ModalPalette {
+    pub(super) fn palette(&self, cx: &gpui::App) -> ModalPalette {
         match self.app.upgrade() {
             Some(app) => app.read(cx).gpui_native_panel_palette(),
             None => {
@@ -38,14 +43,29 @@ impl InboxPage {
         }
     }
 
-    fn render_top(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
+    /// In Flow as tall as the bar of a chat, which no zoom changes, or more for its buttons.
+    pub(super) fn top_height(&self) -> gpui::Pixels {
+        self.in_flow
+            .map_or(at(48.0), |flow| px(flow.height).max(at(flow.height)))
+    }
+
+    fn render_top(
+        &self,
+        run: Option<InboxRunPhase>,
+        // How far its buttons, which are others beside an item, have come.
+        shown: f32,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let list = self.list(cx);
+        let going = run.is_some();
         let owner = self.projects_button.clone();
         h_flex()
             .flex_shrink_0()
             .w_full()
-            .h(at(48.0))
-            .px(at(16.0))
+            .h(self.top_height())
+            .pl(at(16.0) + px(self.in_flow.map_or(0.0, |flow| flow.past_lights)))
+            .pr(at(16.0))
             .gap(at(9.0))
             .border_b_1()
             .border_color(hsla(p.hairline))
@@ -65,23 +85,33 @@ impl InboxPage {
                     .truncate()
                     .text_size(at(13.0))
                     .text_color(hsla(p.muted))
-                    .child(list.summary()),
+                    .when(self.page_width() >= SUMMARY_FROM, |line| {
+                        line.child(list.summary())
+                    }),
             )
-            .when(list.pings() + list.review() + list.finished() > 0, |bar| {
-                bar.child(
-                    small_button(
-                        "inbox-catch-up-all",
-                        Some("titlebar/player-play.svg"),
-                        "Catch up",
-                        false,
-                        p,
+            .when(
+                matches!(run, Some(InboxRunPhase::Start | InboxRunPhase::Item)),
+                |bar| bar.child(div().opacity(shown).child(self.run_stop(p, cx))),
+            )
+            .when(
+                !going && list.pings() + list.review() + list.finished() > 0,
+                |bar| {
+                    bar.child(
+                        small_button(
+                            "inbox-catch-up-all",
+                            Some("titlebar/player-play.svg"),
+                            "Catch up",
+                            false,
+                            p,
+                        )
+                        .opacity(shown)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.with_app(cx, |app, cx| app.start_inbox_run(cx));
+                        })),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.with_app(cx, |app, cx| app.start_inbox_tour(cx));
-                    })),
-                )
-            })
-            .when(!list.projects.is_empty(), |bar| {
+                },
+            )
+            .when(!going && !list.projects.is_empty(), |bar| {
                 let items = projects_menu(&list);
                 let record = record_menu_owner(&owner);
                 bar.child(
@@ -92,6 +122,7 @@ impl InboxPage {
                         true,
                         p,
                     )
+                    .opacity(shown)
                     .on_prepaint(record)
                     .on_click(cx.listener(
                         move |this, event: &gpui::ClickEvent, window, cx| {
@@ -116,11 +147,17 @@ impl InboxPage {
     fn render_project(
         &self,
         project: &InboxProject,
+        urgent: bool,
         line_under: bool,
+        place: &Rows,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = project.key();
+        // The rows an agent waits for stand in the Urgent group on top.
+        let pings: Vec<&Value> = (project.pings.iter())
+            .filter(|row| !(urgent && row["urgent"] == true))
+            .collect();
         let folded = self.folded.contains(&key);
         let unfolded = self.finished.contains(&key);
         let wash = ui_hover_wash(p.foreground);
@@ -159,15 +196,7 @@ impl InboxPage {
                     .pl(at(6.0))
                     .gap(at(9.0))
                     .cursor_pointer()
-                    .child(icon_at(
-                        if folded {
-                            "titlebar/chevron-right.svg"
-                        } else {
-                            "titlebar/chevron-down.svg"
-                        },
-                        14.0,
-                        p.muted,
-                    ))
+                    .child(head_chevron(folded, p))
                     .child(self.project_tile(project, p, cx))
                     .child(
                         div()
@@ -201,21 +230,23 @@ impl InboxPage {
                                 .child(masked_string(computer)),
                         )
                     })
-                    .when(!project.pings.is_empty(), |line| {
+                    // CDXC:Inbox 2026-12-24 DECISION:
+                    // User: "remove numbers on the top bar of each project pls except if that project header collapsed". An open project's rows are right there to see, in the list, beside Catch up and on the phone.
+                    .when(folded && !pings.is_empty(), |line| {
                         line.child(count_badge(
-                            project.pings.len().to_string(),
+                            pings.len().to_string(),
                             gpui::rgb(QUESTION_COLOR).into(),
                             chat_scale(),
                         ))
                     })
-                    .when(!project.review.is_empty(), |line| {
+                    .when(folded && !project.review.is_empty(), |line| {
                         line.child(count_badge(
                             project.review.len().to_string(),
                             crate::app::native_chat::review_blue(p.light).into(),
                             chat_scale(),
                         ))
                     })
-                    .when(!project.finished.is_empty(), |line| {
+                    .when(folded && !project.finished.is_empty(), |line| {
                         line.child(count_badge(
                             project.finished.len().to_string(),
                             hsla(p.success),
@@ -262,39 +293,112 @@ impl InboxPage {
             .when(line_under, |column| {
                 column.border_b_1().border_color(hsla(p.hairline))
             })
-            .child(head);
+            .child(place.row(head_name(Some(&key)), (54.0, 18.0), head));
         if folded {
             return column.into_any_element();
         }
         // CDXC:Inbox 2026-12-24 DECISION: User: "at first, we show the Review ones". What is for
         // review stands right under the pings, never folded away with the finished work.
-        for row in project.pings.iter().chain(&project.review) {
-            column = column.child(self.render_row(project, row, p, cx));
+        for row in pings.into_iter().chain(&project.review) {
+            column = column.child(self.render_row(project, row, false, place, p, cx));
         }
         if !project.finished.is_empty() {
+            let name = finished_name(&key);
             column = column.child(
-                fold_line(
-                    SharedString::from(format!("inbox-finished-{key}")),
-                    p,
-                    30.0,
-                    "titlebar/circle-check.svg",
-                    p.success,
-                    format!("{} finished", project.finished.len()),
-                    None,
-                    unfolded,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.finished.remove(&finished_key) {
-                        this.finished.insert(finished_key.clone());
-                    }
-                    cx.notify();
-                })),
+                place.row(
+                    name,
+                    (55.0, 17.0),
+                    fold_line(
+                        SharedString::from(format!("inbox-finished-{key}")),
+                        p,
+                        30.0,
+                        "titlebar/circle-check.svg",
+                        p.success,
+                        format!("{} finished", project.finished.len()),
+                        None,
+                        unfolded,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.finished.remove(&finished_key) {
+                            this.finished.insert(finished_key.clone());
+                        }
+                        cx.notify();
+                    })),
+                ),
             );
             if unfolded {
                 for row in &project.finished {
-                    column = column.child(self.render_row(project, row, p, cx));
+                    column = column.child(self.render_row(project, row, false, place, p, cx));
                 }
             }
+        }
+        column.into_any_element()
+    }
+
+    /// What an agent has stopped for, of every project.
+    fn render_urgent(
+        &self,
+        rows: &[(&InboxProject, &Value)],
+        line_under: bool,
+        place: &Rows,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let folded = self.folded.contains(URGENT);
+        let wash = ui_hover_wash(p.foreground);
+        let mut column = v_flex()
+            .w_full()
+            .py(at(8.0))
+            .when(line_under, |column| {
+                column.border_b_1().border_color(hsla(p.hairline))
+            })
+            .child(
+                place.row(
+                    head_name(None),
+                    (54.0, 18.0),
+                    h_flex()
+                        .id("inbox-fold-urgent")
+                        .role(gpui::Role::Button)
+                        .aria_label("Urgent")
+                        .aria_expanded(!folded)
+                        .tab_index(0)
+                        .w_full()
+                        .h(at(36.0))
+                        .pl(at(6.0))
+                        .pr(at(8.0))
+                        .gap(at(9.0))
+                        .rounded(at(8.0))
+                        .cursor_pointer()
+                        .hover(move |head| head.bg(hsla(wash)))
+                        .child(head_chevron(folded, p))
+                        .child(urgent_tile())
+                        .child(
+                            div()
+                                .text_size(at(ROW_TEXT))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(hsla(p.foreground))
+                                .child("Urgent"),
+                        )
+                        .when(folded, |head| {
+                            head.child(count_badge(
+                                rows.len().to_string(),
+                                gpui::rgb(QUESTION_COLOR).into(),
+                                chat_scale(),
+                            ))
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if !this.folded.remove(URGENT) {
+                                this.folded.insert(URGENT.to_string());
+                            }
+                            cx.notify();
+                        })),
+                ),
+            );
+        if folded {
+            return column.into_any_element();
+        }
+        for (project, row) in rows {
+            column = column.child(self.render_row(project, row, true, place, p, cx));
         }
         column.into_any_element()
     }
@@ -482,6 +586,18 @@ impl InboxPage {
     }
 }
 
+/// What `folded` calls the Urgent group; a project's own key names its computer too.
+const URGENT: &str = "urgent";
+
+fn head_chevron(folded: bool, p: &ModalPalette) -> impl IntoElement {
+    let icon = if folded {
+        "titlebar/chevron-right.svg"
+    } else {
+        "titlebar/chevron-down.svg"
+    };
+    icon_at(icon, 14.0, p.muted)
+}
+
 /// A line that folds rows away or shows them; the caller adds its click.
 #[allow(clippy::too_many_arguments)]
 fn fold_line(
@@ -584,11 +700,20 @@ fn render_empty(loaded: bool, p: &ModalPalette) -> AnyElement {
         .into_any_element()
 }
 
-impl Render for InboxPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.palette(cx);
+impl InboxPage {
+    /// The list that has the page to itself, laid out for the whole page also while less of it
+    /// shows.
+    fn render_alone(
+        &mut self,
+        split: &SplitFrame,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let list = self.list(cx);
-        self.note_rows(&list);
+        if !split.moving() {
+            self.note_rows(&list);
+        }
+        let place = self.split.rows(Side::Alone, split, &self.scroll);
         let mut column = v_flex()
             .w_full()
             .max_w(at(LIST_WIDTH))
@@ -610,43 +735,87 @@ impl Render for InboxPage {
                     .child(div().min_w_0().child(masked_string(line))),
             );
         }
-        let foot = self.render_foot(&p, cx);
-        let shown: Vec<_> = list.shown().collect();
+        let foot = (self.render_foot(p, cx)).map(|foot| place.row("foot", (0.0, 0.0), foot));
+        let urgent = list.urgent();
+        let empty = list.shown().next().is_none();
+        let shown: Vec<_> = (list.shown())
+            .filter(|project| urgent.is_empty() || project.rows().any(|row| row["urgent"] != true))
+            .collect();
+        if !urgent.is_empty() {
+            let line_under = !shown.is_empty() || foot.is_some();
+            column = column.child(self.render_urgent(&urgent, line_under, &place, p, cx));
+        }
         for (at, project) in shown.iter().enumerate() {
             let line_under = at + 1 < shown.len() || foot.is_some();
-            column = column.child(self.render_project(project, line_under, &p, cx));
+            let urgent = !urgent.is_empty();
+            let project = self.render_project(project, urgent, line_under, &place, p, cx);
+            column = column.child(project);
         }
         // The offline line already says why nothing shows.
-        if shown.is_empty() && list.offline.is_empty() {
-            column = column.child(render_empty(list.loaded, &p));
+        if empty && list.offline.is_empty() {
+            column = column.child(render_empty(list.loaded, p));
         }
-        let column = column.children(foot);
+        let column = div()
+            .when(split.moving(), |page| page.w(at(self.page_width())))
+            .when(!split.moving(), |page| page.w_full())
+            .child(column.children(foot));
+        div()
+            .relative()
+            .size_full()
+            .child(
+                div()
+                    .id("inbox-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(place.content(column)),
+            )
+            .child(app_vertical_scrollbar(&self.scroll))
+            .into_any_element()
+    }
+}
+
+impl Render for InboxPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette(cx);
         let bounds = record_menu_owner(&self.page_bounds);
-        v_flex()
+        let page = v_flex()
             .id("inbox-page")
             .relative()
             .size_full()
-            .bg(workspace_column_background())
+            .when(self.in_flow.is_none(), |page| {
+                page.bg(workspace_column_background())
+            })
             .font_family(crate::ui_fonts::UI_FONT)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .on_prepaint(bounds)
-            .child(self.render_top(&p, cx))
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .id("inbox-scroll")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .child(column),
-                    )
-                    .child(app_vertical_scrollbar(&self.scroll)),
-            )
-            .children(self.render_undo(&p, cx))
+            .on_prepaint(bounds);
+        let run = self.run(cx);
+        let split = self.step_split(run.as_ref(), cx);
+        self.sync_catch_up_look(window, cx);
+        if run.is_none() {
+            self.note_no_run(!split.moving(), window, cx);
+        }
+        let alone = (run.is_none() || split.moving()).then(|| self.render_alone(&split, &p, cx));
+        let top = self.render_top(run.as_ref().map(|run| run.phase), split.comes, &p, cx);
+        let undo = run.is_none().then(|| self.render_undo(&p, cx)).flatten();
+        let Some(shown) = run.clone().or_else(|| self.split.leaving().cloned()) else {
+            return page
+                .child(top)
+                .child(div().flex_1().min_h_0().w_full().children(alone))
+                .children(undo);
+        };
+        let body = self.render_run(&shown, run.is_none(), &split, alone, &p, window, cx);
+        let shown = match split.moving() {
+            true => split.pane.opened,
+            false => 1.0,
+        };
+        page.child(self.run_backdrop(shown, &p))
+            .when(run.is_some(), |page| {
+                page.capture_any_mouse_up(cx.listener(Self::keep_run_keys))
+            })
+            .child(top)
+            .child(body)
+            .children(undo)
     }
 }

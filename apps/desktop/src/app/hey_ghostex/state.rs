@@ -1,5 +1,6 @@
 //! What Hey Ghostex keeps while it runs.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -9,7 +10,9 @@ use gpui::{Entity, Pixels, Point, RenderImage, Task};
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
+use super::back::{Held, Shown};
 use super::card_window::CardWindow;
+use super::chats::Look;
 use super::early::Early;
 use super::floating::Redraw;
 use super::listening::Listening;
@@ -46,6 +49,7 @@ pub(crate) struct HeyGhostex {
     pub(super) tab: Tab,
     pub(super) redraw: Option<Entity<Redraw>>,
     pub(super) talk: Option<Talk>,
+    pub(super) held: Option<Held>,
     pub(super) setup: Option<Setup>,
 }
 
@@ -96,10 +100,14 @@ pub(super) struct Talk {
     pub(super) placed: (Duration, usize),
     /// Hex writing down what was said before a circle.
     pub(super) asking: Vec<Task<()>>,
-    /// The app and window that were in front, for picking the project.
+    /// The app and window that were in front.
     pub(super) front: String,
-    /// The coordinators there were when the talk began.
+    /// The chats there were when the talk began, in the order of the list, and what a row shows of
+    /// each.
     pub(super) targets: Vec<Target>,
+    pub(super) looks: HashMap<String, Look>,
+    /// The message the user picks a chat for.
+    pub(super) shown: Option<Shown>,
     pub(super) pick: Option<Pick>,
     /// The screens being drawn on; empty while the mouse is free.
     pub(super) screens: Vec<PenScreen>,
@@ -169,7 +177,7 @@ impl Talk {
     }
 }
 
-/// Which coordinator the words go to, looked up as soon as "over" is heard.
+/// Which chat the words go to, looked up as soon as "over" is heard.
 pub(super) struct Pick {
     /// The words it was asked with.
     pub(super) words: String,
@@ -181,12 +189,12 @@ pub(super) struct Pick {
 pub(super) enum Picked {
     One(Target),
     /// The user has to say which.
-    Ask(Vec<Target>),
+    Ask,
 }
 
 pub(super) enum Stage {
     Talking,
-    /// Hex writes down the final words, and the coordinator is picked: `message` once it is written.
+    /// Hex writes down the final words, and the chat is picked: `message` once it is written.
     Finishing {
         message: Option<Outgoing>,
     },
@@ -195,14 +203,27 @@ pub(super) enum Stage {
         targets: Vec<Target>,
         message: Outgoing,
         since: Instant,
+        why: Why,
     },
     /// On its way at `at`, unless Undo is pressed.
     Going {
         message: Outgoing,
         at: Instant,
     },
+    /// Being handed over. `from` is the message as the wrong chat got it, when it is moved.
+    Sending {
+        message: Outgoing,
+        from: Option<Outgoing>,
+    },
+    /// The chat has it.
+    Arrived {
+        message: Outgoing,
+        moved: Option<Moved>,
+        until: Instant,
+    },
     Failed {
         message: Outgoing,
+        from: Option<Outgoing>,
         problem: String,
     },
     /// Something to read, gone at `until`.
@@ -213,15 +234,49 @@ pub(super) enum Stage {
     },
 }
 
-/// A message for a coordinator.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// Why the user is asked where a message goes.
+#[derive(Clone)]
+pub(super) enum Why {
+    /// The words didn't say.
+    Unsure,
+    /// It was undone, or never sent.
+    Back,
+    /// It is an old one, from Past recordings.
+    Again,
+    /// The wrong chat has it: the message as that one got it.
+    Moving(Outgoing),
+}
+
+/// The chat a message was taken from, and whether it could be told.
+pub(super) struct Moved {
+    pub(super) from: String,
+    pub(super) told: bool,
+}
+
+/// The last thing said with Hey Ghostex.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct Last {
+    pub(super) message: Outgoing,
+    /// In milliseconds since the epoch.
+    pub(super) at: i64,
+    /// A chat has it.
+    pub(super) sent: bool,
+}
+
+/// A message for a chat.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub(crate) struct Outgoing {
-    /// The coordinator's sidebar session id, which names its computer too.
+    /// The chat's sidebar session id, which names its computer too.
     pub(super) target: String,
     pub(super) title: String,
     /// The words, with `[Image #n]` where a circle was drawn.
     pub(super) text: String,
+    /// Said to the agent under the words, and not shown to the user.
+    pub(super) note: String,
+    /// Its recording in gxserver.
+    pub(super) recording: Option<String>,
     pub(super) pictures: Vec<(u32, PathBuf)>,
     pub(super) request_id: String,
 }

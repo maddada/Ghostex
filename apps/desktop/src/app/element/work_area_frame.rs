@@ -353,6 +353,31 @@ fn add_card_notch_tab(path: &mut PathBuilder, card: Bounds<Pixels>, notch: WorkA
     path.close();
 }
 
+/// The same for an island, whose whole `radius` round rectangle the ground leaves out: the tab
+/// also fills the corner outside the step's rounded top, where nothing else tints the glass.
+#[cfg(not(ghostex_web))]
+fn add_island_notch_tab(
+    path: &mut PathBuilder,
+    island: Bounds<Pixels>,
+    notch: WorkAreaCardNotch,
+    radius: f32,
+) {
+    let (left, top) = (island.left(), island.top());
+    let right = left + px(notch.width);
+    let bottom = top + px(notch.height);
+    let (outer, inner) = (px(radius), px(notch.radius()));
+    let arc = |path: &mut PathBuilder, radius: Pixels, clockwise: bool, to| {
+        path.arc_to(point(radius, radius), px(0.0), false, clockwise, to);
+    };
+    path.move_to(point(left, top));
+    path.line_to(point(right + outer, top));
+    arc(path, outer, false, point(right, top + outer));
+    path.line_to(point(right, bottom - inner));
+    arc(path, inner, true, point(right - inner, bottom));
+    path.line_to(point(left, bottom));
+    path.close();
+}
+
 /// CDXC:Titlebar 2026-12-07 DECISION:
 /// User (window buttons page, Q775 A "glass tab"): "Sidebar closed: the rail's glass reaches under the buttons as a tab (Q775 A), and the work area's corner steps around it." The card keeps its layout and its 1pt border's room; with the step it paints its fill (`work_area_card_notched_fill`, under glass), its tab (the rail's colour, `work_area_card_notch_overlay`) and its border as paths, and the header's band starts past the step (render/workarea_header/band.rs). Opaque themes paint the tab over the card, so nothing passing under the header shows in it; under glass the card leaves the tab out of its tint and the gutter ring tints it, so it reads as the rail's glass.
 ///
@@ -512,7 +537,7 @@ pub(crate) fn island_step_overlay(
         |_, _, _| {},
         move |bounds, _, window, _cx| {
             let mut tab = PathBuilder::fill();
-            add_card_notch_tab(&mut tab, bounds, notch);
+            add_island_notch_tab(&mut tab, bounds, notch, radius);
             if let Ok(path) = tab.build() {
                 // The ground leaves out the whole island, the tab with it.
                 if window_glass_active() {
