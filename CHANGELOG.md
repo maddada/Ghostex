@@ -9,11 +9,18 @@
 - **Chats on a computer with many projects are listed again from your other computers.** The list was too big for the link between them, so Ghostex said the computer did not answer. When a computer really is slow, the message now says that it is slow, not that it may be off.
 - **Back to composer is now called Unsend,** on messages the agent has queued but not read yet.
 - **Ghostex Flow (beta, macOS): a second window beside the one you know.** Turn it on in Settings > Extensions, under Beta. Two buttons at the top of the rail switch between Classic, today's window, and Flow. In Flow your chats, terminals and web pages stand side by side in lanes: swipe sideways through a lane, up and down between lanes, and pinch out to see them all. Everything stays running when you switch.
+- **Flow: dragging the gap between two islands makes one wider and the other narrower,** also in a lane that is longer than the window. Before, only the left one changed there. The widths stay where you let go. Double-clicking a gap keeps the focus where it was.
+- **Flow: every swipe along a lane brings the next island into focus.** An island a bit narrower than the window took two swipes to pass.
 - **In Flow every project is a lane.** Drag one lane on another to work on both as one, or press New lane, type what you are working on and tick the chats that fit. Flow, an agent of its own, files loose chats and suggests lanes that belong together; every change has an Undo. The lanes are the same on all your computers, and your projects and groups in Classic stay as they are.
 - **A lane in Flow lists its chats the way Classic lists a project's.** Pinned chats and the others have their own headings, and the threads the lane's coordinator started are folded away under Threads instead of filling the lane with hundreds of older chats.
 - **With Flow on, each Space can have its own accounts, connected apps and browser sign-ins.** Right-click a Space in Flow and choose Accounts and connectors. When none of its accounts has room, the chat asks before it uses another one or waits.
 - **Pick from a right-click menu with one key.** Common actions have a letter underlined: S for Snooze, D for Dismiss, R for Rename, C for Copy. Press it while the menu is open to do the action or open its submenu. An action that asks “Are you sure?” still asks; Enter or a click answers. The gray S on the Inbox’s Snooze, which did nothing, is gone.
 - **Hold Option to move around Flow from anywhere.** With two fingers you go up and down between lanes and sideways along them, also over a chat, a terminal or a web page, which stay where they are. With a mouse, Option and the wheel goes from lane to lane, and Option + Shift goes sideways.
+- **Flow: Back and Forward go through the chats you opened there,** one by one and across lanes. Classic and Flow each keep their own way back.
+- **Flow starts with the chat you had open.** The first switch showed an empty new chat instead.
+- **Flow: a question you open from the Inbox lands over its own chat,** also while the lane still slides there.
+- **Popout works in Flow.** Right-click an island or a chat in the sidebar and choose Popout to give a chat or terminal a window of its own, as in Classic. It stays open whichever lane or Space you go to, and when you switch between Flow and Classic. Bring Back puts it in its lane again.
+- **You can type in a popped-out terminal after clicking it.** The click gave the keyboard to the window around it.
 - **Go between Spaces without the sidebar.** Hold Cmd + Ctrl + Shift (Ctrl + Alt + Shift on Windows and Linux) and swipe sideways, or turn the mouse wheel. Change these keys, or turn them off, in Settings > Hotkeys > Swipe and scroll.
 - **A closed chat you bring back still has the message you were writing.**
 - **The second message you send to a new chat waits its turn** instead of going into the answer to the first one.
@@ -42,6 +49,8 @@
 - **View only is gone from Remote screen's bar.** A device you allow can see and control the screen.
 - **Every Live page in your Inbox opens.** A page reached through a link on another page could sit under Pings and only say “That question isn’t in this chat any more” when you tapped it. It now opens from the row, Open, Reply and Catch up, on the computer, in the browser and on the phone. A page that was deleted leaves the list by itself, and questions on linked pages get their own Q numbers like all others.
 - **Send one card of a Live page before the rest.** On a page with five or more questions, every card has Send this one. It sends only that card, so the agent can start on it while the page stays open for the others. You have five seconds to press Unsend. The card then shows when the work is under way and links to the result, and Change lets you send something different. Submit sends the cards you haven’t sent yet. Pages you already have get it too, also on the phone.
+- **Asking for a change closes the Live page at once.** Press Send to agent, or Cmd+Enter (Ctrl+Enter on Windows and Linux), and the page is gone while your note goes out in the background, also to a chat that sleeps or runs on another computer. The notes and pictures you added to the questions go along, also a picture that was still being added. If the note can't be sent, the page comes back to your Inbox with what you wrote still in the box.
+- **Cmd+Enter in the Ask for changes box only sends your note.** It also submitted the page with its suggested answers.
 - **A Live page’s count tells your answers from its suggestions.** Touch one card of a page with 22 suggested answers and it says “1 answered · 21 suggested” instead of “22 of 22 answered”. A suggestion you kept counts once you answer a card after it. The page’s row in the Inbox counts the same way.
 - **The chat tells you when and why it was compacted automatically,** instead of showing a "/compact" you never typed. One line says what happened, how much smaller the chat got and why. Its ⋯ menu turns that off, with Undo, or opens the setting, now called Compact idle chats automatically. A coordinator no longer gets a "could not be read" report when one of its threads is compacted while idle.
 - **Ghostex no longer closes by itself right after it starts on a Mac.** It could happen when a web page opened at the same moment as the window.
@@ -52,6 +61,8 @@
 - **The first question an agent sends you after Ghostex starts rings,** and old questions from your other computers no longer ring again when Ghostex starts or they reconnect.
 - **Live pages that build their questions with their own script open properly again.** Ghostex could write a question number into the script and break it.
 - **Changing a sent answer in Broadcast mode sends your real email or folder,** not the dots the screen shows. If you change the dots themselves, they go as you see them.
+- **Freefall 0.3.1.** Live talks through Gemini Live 1, and OpenAI Realtime 2.1 can be picked. It asks before it types into a password field and never sees password managers. Freefall asks to be installed again once, on first use.
+- **Freefall tells you when your Cua driver is out of date.** Newer versions control browsers much better. Press Update in the Freefall panel, in Settings > Extensions > Freefall or on your phone; Not now hides it until a newer version is out.
 
 ## 14.1.0 - 2026-12-23
 

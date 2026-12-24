@@ -3534,7 +3534,9 @@ them, and turns green once you have answered every question; the page's Inbox ro
 counts the same), along with **Ask for changes** beside Skip all and Submit.
 In a narrow window, what does not fit moves into the ⋯ menu.
 You can also pick **Ask for changes…** (to send a note with your picks so far so the
-agent publishes a replacement in its place) or **Withdraw page** (to take the page
+agent publishes a replacement in its place; the page closes as soon as you send it and
+the note goes out in the background, and if it can't be sent the page is back in your
+Inbox with what you wrote in the box) or **Withdraw page** (to take the page
 back immediately with a 10-second Undo before telling the agent) from the Inbox row's
 ⋯ menu or the Live page's ⋯ menu. In the
 floating window, clicking outside it, its Hide button beside the close button,
@@ -8466,8 +8468,10 @@ and keyboard; on a Mac, and on Windows inside the one app set in Keep to one
 app; not on Linux) or Drive (it moves your mouse and types, only
 when Allow Drive is on in Settings > Extensions > Freefall). Before it sends, deletes or buys
 something it asks first (on Linux and Windows the question shows in the panel
-with Allow and Don't allow). On Windows it types one character at a time and
-pauses if you use the keyboard or mouse or another window comes to the front. Stop ends what it is doing; the X turns it off.
+with Allow and Don't allow). In Drive it also asks before it types into a
+password field, and it blacks password managers out of what it sees. On Windows
+it types one character at a time and pauses if you use the keyboard or mouse or
+another window comes to the front. Stop ends what it is doing; the X turns it off.
 
 If this computer has the Cua driver (the tool your agents use to control apps
 and browsers) and it is out of date, Freefall says so once in its panel, in
@@ -11958,8 +11962,9 @@ With transparency on, popups show the same glass as the main window. Popups
 open again with their tabs at the next launch. Browser tabs stay in the main
 window. A popup shows sessions of the project the main window is on; a session
 of another project shows a card until the main window switches to its project.
-Popups are part of Classic: while the window shows Ghostex Flow there is no
-Popout, and open popups close and come back when you return to Classic.
+Popups stay open when you go from Classic to Ghostex Flow and back. In Flow a
+popup shows its sessions whichever lane or project you are in (see **Popout in
+Flow** there).
 
 Hotkey: Session: Popout (`popOutPane`) pops the focused pane's session out, or
 brings it back when it is already in a popup.
@@ -11972,7 +11977,8 @@ working on. Every project is a lane of its own from the start, and you put lanes
 when several projects are one piece of work. Turn it on in
 Settings > Extensions > Beta. Two buttons then sit at the top of the rail: **Classic**
 is the window you know, and **Flow (beta)** is the new one. Switching between them
-changes nothing in either, and each window remembers what was open in it.
+changes nothing in either, and each window remembers what was open in it. The first time,
+Flow opens with the chat you had open in Classic.
 
 Lanes in the sidebar: Flow lists the lanes of the Space you picked, the same Spaces as in
 Classic, each with its chats under it. They come in the order Classic has their
@@ -12099,10 +12105,10 @@ menu has **Terminal View** and **Chat View** to change over. A terminal in an is
 as it does in Classic: two fingers up or down scroll its history, and sideways they move
 the lane. The same terminal can be open in Classic too; the window you use sets its size.
 
-Inside a lane, swipe sideways with two fingers to move along it; click a slice at the
-edge to bring that island in. Drag an island by its bar to move it, above or below
+Inside a lane, swipe sideways with two fingers to move along it, one island a swipe; click a
+slice at the edge to bring that island in. Drag an island by its bar to move it, above or below
 another one too, or onto another one to join them as tabs. Drag the gap between two
-islands to share the room differently, or double-click it to even them out. The buttons
+islands to make one wider and the other narrower, or double-click it to even them out. The buttons
 on an island's bar fill the window with it or close it. Closing an island never closes its
 chat. A terminal without a chat ends with its island, as with a tab in Classic, and
 `confirmSessionClose` decides whether Ghostex asks first. When you close a chat itself and take
@@ -12112,7 +12118,9 @@ With Animations (Settings > Window & Layout > Panels) set to Off, islands go str
 Keys: the Focus Left, Right, Up and Down hotkeys move between islands, and up and down
 between lanes at a lane's edge; Shift with them moves the island
 (Cmd+Option+Shift+arrows), Cmd+Option+Return fills the window, Cmd+Option+M joins the
-island as a tab with the one above or before it, and Close Tab closes it.
+island as a tab with the one above or before it, and Close Tab closes it. Back and Forward
+(Cmd+[ and Cmd+]) go through the chats and terminals you were in, in Flow and in Classic each on
+their own; in a web page they go through that page's own history.
 
 Lanes from a terminal, or by asking any agent: `ghostex lanes` lists the lanes with their
 chats, `ghostex lanes merge "Site" --into "Shop"` puts one in another, and `new`,
@@ -12124,9 +12132,17 @@ another agent, and when. The list of lanes also says who put a chat where it is.
 The Inbox works in Flow too: its row under **New chat** opens it in the strip's place, and a
 click on one of its rows opens that chat as an island. **Catch up** goes from island to island.
 
+**Popout in Flow** moves a chat or a terminal out of its lane into a small window of its own,
+the same one as in Classic, with its tabs, Keep on Top and Bring Back. Right-click an island's
+bar or a session in the sidebar and choose **Popout**, Option-click the session, or use the
+Session: Popout hotkey (`popOutPane`) for the island you are in. The window has nothing to do
+with lanes: going to another lane or Space, zooming out and closing islands leave it as it is.
+Clicking the session in the sidebar brings its window to the front. **Bring Back** shows it as an
+island in its lane again; closing the window puts it back there too, without moving you. Web
+pages stay in the lanes.
+
 The views, browser tabs, the Commands pane, Claude cloud sessions and Cloud Boxes still
 open in Classic, and opening a view from the rail or a link switches back to it.
-Popout is not in Flow yet either; popups you have open come back with Classic.
 
 Related settings: `islandsEnabled`, `preferredAgentInterface`, `confirmSessionClose`,
 `panelAnimationSpeed`, `flowSwipeKeys`, `flowSidewaysWheelKeys`.

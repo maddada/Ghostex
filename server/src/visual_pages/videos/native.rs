@@ -19,6 +19,8 @@ pub(super) fn probe(input: &Path) -> Option<Probe> {
         height: probe.height,
         video_codec: probe.video_codec,
         audio_codec: probe.audio_codec,
+        // It writes the normal range, and reads no WebM.
+        full_range: false,
     })
 }
 

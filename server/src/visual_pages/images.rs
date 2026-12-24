@@ -215,7 +215,7 @@ fn image_type(bytes: &[u8]) -> &'static str {
 }
 
 /// PNG, JPEG, GIF, WebP or BMP, the formats `session_chat_image_extension` names.
-fn looks_like_image(bytes: &[u8]) -> bool {
+pub(super) fn looks_like_image(bytes: &[u8]) -> bool {
     bytes.starts_with(b"\x89PNG")
         || bytes.starts_with(b"\xff\xd8\xff")
         || bytes.starts_with(b"GIF8")
