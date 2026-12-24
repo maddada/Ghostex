@@ -5457,7 +5457,11 @@ pub(crate) fn handle_coordinator_http_with_caller(
                 crate::visual_pages::note_page_purpose(&state.paths.root_dir, &page_id, *purpose);
             }
         }
-        if is_v2 {
+        // A v1 coordinator posts no cards of its own, but what an agent asks the user to check still
+        // has to reach them.
+        let asks_review = crate::session_needs_you::review_what_to_check(params.get("review"))
+            .is_ok_and(|what| what.is_some());
+        if is_v2 || asks_review {
             // CDXC:Coordinators 2026-12-12 DECISION (Q1112-Q1114 "One result per task in Inbox"):
             // User, after W22 posted both Q24 ("Choose a look for How Ghostex works") in Pings
             // and unread S11 ("Six onboarding designs ready") in Finished because `--landed main`

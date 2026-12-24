@@ -937,9 +937,25 @@ pub(crate) fn visual_block_for_published_page(port: u16, summary: &PublishedPage
 }
 
 /// Whether the agent's page holds a picture or a video of its own (an inline drawing or an icon is
-/// neither).
+/// neither). Styles, scripts and comments are skipped: the ones Ghostex adds name `<img>` themselves.
 fn shows_pictures(html: &str) -> bool {
-    let html = html.to_ascii_lowercase();
+    let mut html = html.to_ascii_lowercase();
+    for (open, close) in [
+        ("<style", "</style"),
+        ("<script", "</script"),
+        ("<!--", "-->"),
+    ] {
+        let mut kept = String::with_capacity(html.len());
+        let mut rest = html.as_str();
+        while let Some(at) = rest.find(open) {
+            kept.push_str(&rest[..at]);
+            rest = rest[at..]
+                .find(close)
+                .map_or("", |end| &rest[at + end + close.len()..]);
+        }
+        kept.push_str(rest);
+        html = kept;
+    }
     ["<img", "<picture", "<video"].iter().any(|tag| {
         html.match_indices(tag).any(|(at, _)| {
             html[at + tag.len()..]
