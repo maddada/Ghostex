@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ghostex_gx_core::RowNesting;
 use ghostex_gx_core::flow_lanes::{
-    FlowAway, FlowBlock, FlowFold, FlowRow, FlowRowChat, FlowSuggestion, FlowTile,
+    FlowAway, FlowBlock, FlowChatRow, FlowFold, FlowRow, FlowSuggestion, FlowTile,
 };
 use gpui::SharedString;
 use serde_json::Value;
@@ -18,7 +18,7 @@ use super::merge_card::MergeCard;
 use super::new_lane::NewLaneBox;
 use super::space_panel::{AddedFor, SpacePanel};
 use crate::GhostexGpuiApp;
-use crate::app::native_sidebar::decorations::PUT_AWAY;
+use crate::app::native_sidebar::decorations::{PUT_AWAY, UNDER_PINNED};
 use crate::app::native_sidebar::focus_order::session_stop_key;
 use crate::app::native_sidebar::model::{NativeSidebarGroup, NativeSidebarSession};
 use crate::app::native_sidebar::status::TileCounts;
@@ -188,6 +188,7 @@ struct DrawnChat {
     nesting: RowNesting,
     level: u8,
     away: Option<FlowAway>,
+    under_pinned: bool,
     session: Arc<NativeSidebarSession>,
 }
 
@@ -217,10 +218,10 @@ impl GhostexGpuiApp {
     /// CDXC:Islands 2026-12-23 DECISION: User (Q6): folders and git branches are not shown in Ghostex Flow, "agent should manage it for the user automatically". So a row drops the worktree's branch and the project of a thread that works in another one.
     pub(super) fn drawn_flow_chat(
         &self,
-        chat: &FlowRowChat,
-        nesting: &RowNesting,
+        row: &FlowChatRow,
         level: u8,
     ) -> Option<(Arc<NativeSidebarSession>, Arc<NativeSidebarGroup>)> {
+        let (chat, nesting, under_pinned) = (&row.chat, &row.nesting, row.under_pinned());
         let (base, group) = self.gx_store.unified_sidebar.drawn_row(&chat.row)?;
         let mut kept = self.native_sidebar.flow.drawn.borrow_mut();
         if let Some(known) = kept.get(&chat.id).filter(|known| {
@@ -228,6 +229,7 @@ impl GhostexGpuiApp {
                 && known.nesting == *nesting
                 && known.level == level
                 && known.away == chat.away
+                && known.under_pinned == under_pinned
         }) {
             return Some((with_live_labels(&known.session, &chat.row), group));
         }
@@ -244,6 +246,11 @@ impl GhostexGpuiApp {
         session
             .details
             .insert(LIST_LEVEL.to_string(), Value::from(level));
+        if under_pinned {
+            session
+                .details
+                .insert(UNDER_PINNED.to_string(), Value::Bool(true));
+        }
         if let Some(away) = chat.away {
             // It asks for nobody until it wakes.
             session.hides_status |= matches!(away, FlowAway::Snoozed(_));
@@ -261,6 +268,7 @@ impl GhostexGpuiApp {
                 nesting: *nesting,
                 level,
                 away: chat.away,
+                under_pinned,
                 session: session.clone(),
             },
         );

@@ -7,7 +7,7 @@ use crate::sidebar_view::{
     ProjectTooltip, ProjectTooltipPart, ProjectTooltipRow, ProjectTooltipTone, SidebarView,
 };
 
-use super::list::{FlowChat, FlowLane, FlowLaneProject, FlowList};
+use super::list::{FlowLane, FlowLaneProject, FlowList};
 
 const FOLDER: &str = "Folder";
 
@@ -70,7 +70,7 @@ pub fn flow_lane_tooltip<'a>(
     let chats = ProjectTooltipRow {
         label: "Chats".to_string(),
         parts: vec![ProjectTooltipPart {
-            text: count(lane.coordinator.iter().chain(&lane.chats)).to_string(),
+            text: lane.chat_count().to_string(),
             tone: ProjectTooltipTone::Number,
         }],
         path: false,
@@ -89,10 +89,6 @@ pub fn flow_lane_tooltip<'a>(
         groups: vec![folders, vec![chats]],
     };
     (tooltip, machines)
-}
-
-fn count<'a>(chats: impl Iterator<Item = &'a FlowChat>) -> usize {
-    chats.map(|chat| 1 + count(chat.threads.iter())).sum()
 }
 
 /// The end of `folder` that none of `others` has: "…/umbrella/api" beside "…/acme/api".

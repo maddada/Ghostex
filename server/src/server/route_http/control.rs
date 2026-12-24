@@ -214,6 +214,21 @@ pub(super) async fn route_control_http(
                 }
             }
         }
+        ghostex_gx_protocol::mac_permissions::MAC_PERMISSIONS_ENDPOINT => {
+            match crate::domain::read_domain_rpc_params(&body_json) {
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+                Ok(params) => {
+                    match crate::mac_permissions::dispatch(&state, &caller, &params).await {
+                        Ok(result) => routed_json(
+                            Some(endpoint.path),
+                            StatusCode::OK,
+                            rpc_success(request_id, result),
+                        ),
+                        Err(error) => domain_error_response(endpoint.path, request_id, error),
+                    }
+                }
+            }
+        }
         crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT => {
             match crate::domain::read_domain_rpc_params(&body_json) {
                 Err(error) => domain_error_response(endpoint.path, request_id, error),

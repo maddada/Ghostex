@@ -47,7 +47,7 @@ pub const DEBUG_SHOW_MODALS: [&str; 3] =
 /// (apps/desktop/src/app/window/settings_modal/model.rs) plus the old ids it still opens
 /// (`settings`, `interface`, `voice`). The `ghostex` CLI checks `--tab` against this same list
 /// (server/src/ghostex_cli/settings.rs) before the desktop app checks it again.
-pub const SETTINGS_MODAL_TABS: [&str; 46] = [
+pub const SETTINGS_MODAL_TABS: [&str; 47] = [
     "settings",
     "updates",
     "experience",
@@ -58,6 +58,7 @@ pub const SETTINGS_MODAL_TABS: [&str; 46] = [
     "tools",
     "browser",
     "system",
+    "macPermissions",
     "theme",
     "interface",
     "textFonts",

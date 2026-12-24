@@ -17,12 +17,14 @@ pub(crate) mod panel;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::app::mac_permissions::WalkFrom;
 use futures::StreamExt as _;
 use ghostex_gx_core::FreefallCommandOp;
 use ghostex_gx_protocol::freefall::{
     FreefallConfirm as WireConfirm, FreefallDesktopReport, FreefallDesktopState,
     FreefallError as WireError, FreefallRow as WireRow,
 };
+use ghostex_gx_protocol::mac_permissions::MacPermissionId;
 use gpui::{AppContext as _, Entity};
 use serde_json::{Value, json};
 
@@ -262,6 +264,11 @@ impl Default for Freefall {
 impl Freefall {
     pub(crate) fn active(&self) -> bool {
         self.phase != FreefallPhase::Off
+    }
+
+    /// It is on, and macOS still refused something when its helper started.
+    pub(crate) fn waits_for_macos(&self) -> bool {
+        self.phase == FreefallPhase::On && !self.missing_permissions.is_empty()
     }
 
     fn push(&mut self, kind: RowKind, text: impl Into<String>) {
@@ -566,6 +573,19 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+
+    /// The panel's Allow, on a Mac: what macOS still refuses Freefall.
+    pub(crate) fn allow_freefall_on_mac(&mut self, cx: &mut gpui::Context<Self>) {
+        let missing = &self.freefall.missing_permissions;
+        let mut ids = Vec::new();
+        if missing.iter().any(|name| *name != "Microphone") {
+            ids.push(MacPermissionId::Freefall);
+        }
+        if missing.contains(&"Microphone") {
+            ids.push(MacPermissionId::Microphone);
+        }
+        self.allow_mac_permissions(ids, WalkFrom::Notice(MacPermissionId::Freefall), cx);
     }
 
     /// The panel's Try again.

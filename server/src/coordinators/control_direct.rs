@@ -334,7 +334,7 @@ fn find_switch(name: &str) -> Result<&'static Switch> {
             "Not changed. Only the user can spend a limit reset, in Settings > Accounts.",
         )),
         "approvals" | "approval" | "permissions" | "security" => Err(bad(
-            "Not changed. Only the user can change approvals and security, in Settings > Permissions.",
+            "Not changed. Only the user can change approvals and security, in Settings > Agent Permissions.",
         )),
         "pairing" | "devices" => Err(bad(
             "Not changed. Only the user can pair devices, in Settings > Devices.",

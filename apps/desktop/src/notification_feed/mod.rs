@@ -754,6 +754,9 @@ impl GhostexGpuiApp {
         for (machine, id, kind) in seen_rows {
             self.gx_store_mark_notification_item_seen(&machine, id, kind);
         }
+        // Before the equality return: a computer whose first feed is empty changes nothing here, but
+        // it has been read, so its next question is a new one.
+        self.deliver_coordinator_ask_banners(&state, cx);
         if self.notification_feed_state == state {
             if notifications_open && !unseen_machines.is_empty() {
                 self.gx_store_mark_machines_notifications_seen(unseen_machines, cx);
@@ -764,7 +767,6 @@ impl GhostexGpuiApp {
         self.apply_app_icon_badge();
         self.deliver_reset_expiry_banners(&state, cx);
         self.deliver_computer_load_banners(&state, cx);
-        self.deliver_coordinator_ask_banners(&state, cx);
         let in_window = self.in_window_popup_view();
         if notifications_open && (in_window.is_some() || self.titlebar_popup_window.is_some()) {
             let state = self.notification_feed_for_panel(state);

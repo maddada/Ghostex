@@ -105,6 +105,7 @@ pub(crate) mod interface_scale_zoom;
 pub(crate) mod islands;
 pub(crate) mod keyboard_owner;
 pub(crate) mod link_computers;
+pub(crate) mod mac_permissions;
 pub(crate) mod markdown_table_modal_lifecycle;
 pub(crate) mod media_permission_bar;
 pub(crate) mod mermaid_diagram_modal_lifecycle;

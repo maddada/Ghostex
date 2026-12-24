@@ -502,12 +502,10 @@ pub(crate) async fn relay(
         // The grant goes only to a listener of this account: the tunnel's port, once freed, could
         // be someone else's (ghostex_paths::loopback_owner).
         if use_pair {
-            // One link per call: a call that may have arrived is never sent again another way.
-            let result = if super::mesh::usable_link(&call.server_id) {
-                super::mesh::send(&call.server_id, &call.forwarded, &bytes)
-            } else {
-                super::pairs::send(&call.server_id, &call.forwarded, &bytes)
-            };
+            if call.tracked {
+                relay_watch::mark_forwarding(&call.request_id, true);
+            }
+            let result = send_over_link(&call.server_id, &call.forwarded, &bytes);
             match &result {
                 Ok((status, _, body)) => {
                     let error = relay_watch::remote_error_message(*status, body);
@@ -546,7 +544,7 @@ pub(crate) async fn relay(
             return Err(message);
         }
         if call.tracked {
-            relay_watch::mark_forwarding(&call.request_id);
+            relay_watch::mark_forwarding(&call.request_id, false);
         }
         let result = forward(
             &call.method,
@@ -785,6 +783,20 @@ pub(crate) fn relayed_user_header(
     (crate::machine_extensions::takes_relayed_user(forwarded)
         && crate::machine_extensions::may_switch(caller))
     .then_some(crate::machine_extensions::RELAYED_FROM_USER_HEADER)
+}
+
+/// Sends one call over the approved link to `server_id`. One link per call: a call that may have
+/// arrived is never sent again another way.
+pub(super) fn send_over_link(
+    server_id: &str,
+    path: &str,
+    body: &[u8],
+) -> anyhow::Result<super::pairs::Reply> {
+    if super::mesh::usable_link(server_id) {
+        super::mesh::send(server_id, path, body)
+    } else {
+        super::pairs::send(server_id, path, body)
+    }
 }
 
 // A busy agent can take three five-minute waits to accept a message.
