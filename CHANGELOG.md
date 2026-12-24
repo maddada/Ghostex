@@ -9,6 +9,9 @@
 - **With Flow on, each Space can have its own accounts, connected apps and browser sign-ins.** Right-click a Space in Flow and choose Accounts and connectors. When none of its accounts has room, the chat asks before it uses another one or waits.
 - **Pick from a right-click menu with one key.** Common actions have a letter underlined: S for Snooze, D for Dismiss, R for Rename, C for Copy. Press it while the menu is open to do the action or open its submenu. An action that asks “Are you sure?” still asks; Enter or a click answers. The gray S on the Inbox’s Snooze, which did nothing, is gone.
 - **Hold Option to move around Flow from anywhere.** With two fingers you go up and down between lanes and sideways along them, also over a chat, a terminal or a web page, which stay where they are. With a mouse, Option and the wheel goes from lane to lane, and Option + Shift goes sideways.
+- **Flow: Back and Forward go through the chats you opened there,** one by one and across lanes. Classic and Flow each keep their own way back.
+- **Flow starts with the chat you had open.** The first switch showed an empty new chat instead.
+- **Flow: a question you open from the Inbox lands over its own chat,** also while the lane still slides there.
 - **Go between Spaces without the sidebar.** Hold Cmd + Ctrl + Shift (Ctrl + Alt + Shift on Windows and Linux) and swipe sideways, or turn the mouse wheel. Change these keys, or turn them off, in Settings > Hotkeys > Swipe and scroll.
 - **A closed chat you bring back still has the message you were writing.**
 - **The second message you send to a new chat waits its turn** instead of going into the answer to the first one.
