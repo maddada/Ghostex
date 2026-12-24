@@ -6948,7 +6948,8 @@ the whole guide. It may describe a newer version of Ghostex. Docs and Settings s
 window slot, so opening one closes the other. Unpinned, Docs is in the rail's ⋯ menu. In the web
 app the Docs button opens ghostex.dev/docs in a new tab. From a terminal: `ghostex docs` lists
 the pages, `ghostex docs search <words>` searches them, `ghostex docs read <page>[#part]`
-prints one, and `ghostex docs open <page>[#part]` opens it in the Docs window.
+prints one, and `ghostex docs open <page>[#part]` opens it in the Docs window. On the phone, ☰ › More ›
+Ghostex docs opens ghostex.dev/docs in the browser.
 
 ## Ghostex AI
 
@@ -7419,7 +7420,7 @@ worktrees included), or only **Sessions I pick**. Each session's chat shows an *
 Autopilot is on (on the phone too): tap it to leave that session out (it reads
 **Autopilot off**) or put it back. Right-click a project in the sidebar and use
 **More > Autopilot** to take the project and its worktrees out, or put them
-back. A session you stop yourself (Stop or Escape in its chat) is left alone for 30 minutes; an
+back (on the phone, hold the project, then More › Autopilot). A session you stop yourself (Stop or Escape in its chat) is left alone for 30 minutes; an
 agent interrupting it, such as a coordinator's `ghostex agents send --interrupt`, doesn't pause
 Autopilot. Each kind of
 action has an hourly limit per session, so nothing loops.
@@ -8547,7 +8548,8 @@ agents, a connection from either side is enough.
   in your way. Click a computer's status line in Settings > Devices to see its
   processor, memory, storage, graphics card, power and running sessions; the
   phone's Devices list shows the same line ("Free, away since 14:46", "In use
-  since 14:05"). `ghostex computers` prints the table, `--json` the same for
+  since 14:05"), and a computer's page there has the rest, with **Resources** under
+  More for what is using its memory. `ghostex computers` prints the table, `--json` the same for
   scripts. Set the rule for each computer in Settings > Coordinators > Where
   threads run: **Always**, **Only when I'm away** (you are away after 15
   minutes without input unless you change **I'm away after**, and at once when
@@ -10002,7 +10004,7 @@ The link's traffic goes through Ghostex's share relay, locked end to end with th
 
 ## Share Links (Live pages and local ports)
 
-Ghostex lets you share a Live page or a local development port through a public HTTPS link straight from your computer, using a built-in OpenTunnel tunnel (blind end-to-end TLS: the relay only routes by TLS hostname and never sees HTTP plaintext or cookies). Open **Settings > Share Links** (under Connections, beside Devices, Sync and Shared Chats) to turn sharing on or off, set a custom self-hosted OpenTunnel relay URL (`OPENTUNNEL_API`), choose the default link expiry (1 hour, 24 hours, 7 days, or Until stopped; default 24 hours) and whether new links ask for a 6-digit passcode (off by default), and manage active share links with Copy, Stop, and Stop all. Turning Sharing off stops every active share link immediately.
+Ghostex lets you share a Live page or a local development port through a public HTTPS link straight from your computer, using a built-in OpenTunnel tunnel (blind end-to-end TLS: the relay only routes by TLS hostname and never sees HTTP plaintext or cookies). Open **Settings > Share Links** (under Connections, beside Devices, Sync and Shared Chats) to turn sharing on or off, set a custom self-hosted OpenTunnel relay URL (`OPENTUNNEL_API`), choose the default link expiry (1 hour, 24 hours, 7 days, or Until stopped; default 24 hours) and whether new links ask for a 6-digit passcode (off by default), and manage active share links with Copy, Stop, and Stop all (on the phone, **Shared now** in **Pages & ports**). Turning Sharing off stops every active share link immediately.
 
 To share a Live page, open its **⋯** menu in the floating page window or at the top right of its Live page card in the chat (on the phone, the page card's or page sheet's **⋯** menu) and choose **Share link…**. Pick an expiry and optional passcode, then press **Create share link**. On the desktop the popover closes right away and a **Creating share link** row shows at the bottom of the sidebar while the link is made; when it is ready a **Share link ready** notice offers **Copy link** (and shows the passcode, if any), and if it could not be made the row says why on hover, with **Retry** and **Dismiss**. Opening the popover again shows the active link with Copy and Stop sharing. Export page stays right alongside it whenever you want a downloadable standalone HTML file instead. Anyone with a shared Live page link can view the page and answer its open questions directly in their browser: they enter their name once (required) and send their answers, which arrive back in the posting session labeled with their name and clearly marked to the agent as outside input. The page also pings in your Inbox with **Answered by <name>**, and you can still answer or override the questions yourself at any time. Multiple visitors can each submit their own labeled answers.
 
@@ -10014,7 +10016,7 @@ Ghostex Apps lets you ask an agent for an app, a dashboard, a tracker or a prese
 
 ## Activity log (Settings > Agent Permissions)
 
-Ghostex keeps an activity log of every sensitive action on your computer: pairing a phone (and failed pairing attempts), showing a pairing code, Easy Connect changes (on or off, its allow-list, ports and relay), sharing a chat in Collab or changing how a share works, letting a connected computer's agents in, Autopilot answering an approval or being allowed to do more, adding a GBot, turning a GBot's Bot API on or off or giving it a new key, and a playbook, skill or agent command arriving by settings sync. Each entry says what happened, who asked (this computer's app or an agent, naming the session it says it runs in, a paired phone, another computer, Autopilot), when, and how it ended. An approval request also gets a line for how it ended: approved (and whether in the Ghostex app, on a paired phone or with the CLI), expired, replaced by a newer request, or withdrawn because the session that asked was closed; these lines stay in the log and don't ring the bell. Each one also shows in the notification bell and as a notification on your paired phones, so you see it when it happens; clicking it opens Settings > Agent Permissions.
+Ghostex keeps an activity log of every sensitive action on your computer: pairing a phone (and failed pairing attempts), showing a pairing code, Easy Connect changes (on or off, its allow-list, ports and relay), sharing a chat in Collab or changing how a share works, letting a connected computer's agents in, Autopilot answering an approval or being allowed to do more, adding a GBot, turning a GBot's Bot API on or off or giving it a new key, and a playbook, skill or agent command arriving by settings sync. Each entry says what happened, who asked (this computer's app or an agent, naming the session it says it runs in, a paired phone, another computer, Autopilot), when, and how it ended. An approval request also gets a line for how it ended: approved (and whether in the Ghostex app, on a paired phone or with the CLI), expired, replaced by a newer request, or withdrawn because the session that asked was closed; these lines stay in the log and don't ring the bell. Each one also shows in the notification bell and as a notification on your paired phones, so you see it when it happens; clicking it opens Settings > Agent Permissions, and on the phone tapping a **Check this was you** card opens that computer's activity log.
 
 Below what agents may do, Settings > Agent Permissions has the approval parts (they were a Security page before; `ghostex settings open --tab security` still opens them). Approvals for this computer: Approve with, One click or Touch ID or password (see Approvals below). What still asks: the short list of what asks for an Approve on this computer, with the line that everything else works without asking and your own clicks never ask. Ghostex in permission prompts (macOS and Windows, see below). Activity log: an "Activity log" row that says how many entries there are and whether the log is intact; Open log shows the log, newest first, in a window over the page, and a Check this was you row in the bell opens it there. Every entry is chained to the one before it, so if something edits or removes an entry after Ghostex wrote it, the page says "The activity log was changed" and where, under the row. `ghostex security log` shows the same list in a terminal (`--last <n>`, `--json`) and exits with code 2 when the log was changed.
 
@@ -12268,7 +12270,8 @@ Ghostex itself updates last and restarts once; your agents keep running. Every
 agent whose CLI changed restarts into the same chat as soon as it finishes its
 turn, so it runs the new version without losing the conversation (a session
 you put to sleep stays asleep). Droid's updater stops running Droid sessions,
-so Ghostex waits until they are idle.
+so Ghostex waits until they are idle. On the phone, **Update all** is on the
+computer's page in Devices, under More, while that computer has updates.
 
 **Agents from Linux's package manager.** On Linux, an agent CLI that came from
 the system's package manager (pacman, apt or dnf: for example Claude Code or
@@ -13182,7 +13185,8 @@ daily cap ask for confirmation first.
 Your keys, defaults, spending ledger, and unified gallery live on your **main computer** (by
 default the main computer of Settings > Sync). Secondary computers and your phone forward Media Gen
 setup and generations there automatically, so you only configure providers once and see every
-generation from every computer in one gallery. Agents use `ghostex media image|edit|video|models|status|history|defaults` (`ghostex media guide`).
+generation from every computer in one gallery. On the phone, **Add picture** picks the photo to edit
+or to start a video from, and a gallery picture opens at its full size with Save and Share. Agents use `ghostex media image|edit|video|models|status|history|defaults` (`ghostex media guide`).
 
 Related settings: Settings > Media Gen (`mediaGen`), `ghostex media --help`.
 
