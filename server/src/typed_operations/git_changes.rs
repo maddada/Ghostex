@@ -758,7 +758,7 @@ async fn changes_diff_single_uncached(
     context: &TypedOperationContext,
 ) -> Result<Value, TypedOperationError> {
     let Some(base) = resolve_base(context, scope).await? else {
-        return Ok(json!({ "action": "changesDiff", "exitCode": 0, "isRepo": false }));
+        return Ok(not_a_repository("changesDiff"));
     };
     let (diff, status) = tokio::try_join!(
         git(
@@ -863,6 +863,17 @@ async fn changes_diff_single_uncached(
     }))
 }
 
+/// The answer for a folder that is no repository, or that cannot be read because this computer has
+/// no Git at all (a fresh Windows install), which `gitMissing` tells apart for the clients that
+/// know it.
+pub(crate) fn not_a_repository(action: &str) -> Value {
+    let mut answer = json!({ "action": action, "exitCode": 0, "isRepo": false });
+    if crate::platform::live_path::find("git", &[]).is_none() {
+        answer["gitMissing"] = json!(true);
+    }
+    answer
+}
+
 /// Branches listed by `changesRefs`, most recently committed first.
 const MAX_REF_BRANCHES: usize = 200;
 /// Commits listed by `changesRefs`.
@@ -876,7 +887,7 @@ pub(crate) async fn changes_refs(
     context: &TypedOperationContext,
 ) -> Result<Value, TypedOperationError> {
     let Some(base) = resolve_base(context, &ChangesScope::AgainstMain).await? else {
-        return Ok(json!({ "action": "changesRefs", "exitCode": 0, "isRepo": false }));
+        return Ok(not_a_repository("changesRefs"));
     };
     let current = base.branch.clone();
     let listed = git(
