@@ -461,6 +461,21 @@ pub(crate) fn remote_rpc(computer: &ConnectedComputer, path: &str, params: Value
         .and_then(|(_, envelope)| envelope.get("result").cloned())
 }
 
+/// [`remote_rpc`] for an answer that takes its computer longer than a read.
+pub(super) fn remote_rpc_within(
+    computer: &ConnectedComputer,
+    path: &str,
+    params: Value,
+    timeout: Duration,
+) -> Option<Value> {
+    let response = send_remote_rpc_within(computer, path, params, false, timeout)?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let envelope: Value = crate::http_agent::read_json(response).ok()?;
+    envelope.get("result").cloned()
+}
+
 /// Best-effort peer sync after a remote thread moves from one local coordinator to another.
 /// Returns `true` when the remote computer answered OK (updated or already pointing at the new
 /// coordinator), and `false` cleanly when offline, waiting, lacking agent access, older (404), or
@@ -570,6 +585,16 @@ fn send_remote_rpc(
     params: Value,
     as_user: bool,
 ) -> Option<ureq::http::Response<ureq::Body>> {
+    send_remote_rpc_within(computer, path, params, as_user, REMOTE_READ_TIMEOUT)
+}
+
+fn send_remote_rpc_within(
+    computer: &ConnectedComputer,
+    path: &str,
+    params: Value,
+    as_user: bool,
+    timeout: Duration,
+) -> Option<ureq::http::Response<ureq::Body>> {
     // The grant goes only to a listener of this account: once the tunnel drops, its port could be
     // someone else's (ghostex_paths::loopback_owner, as relay.rs and settings_sync do).
     ghostex_paths::loopback_owner::check_url(&computer.base_url).ok()?;
@@ -590,7 +615,7 @@ fn send_remote_rpc(
     }
     request
         .config()
-        .timeout_global(Some(REMOTE_READ_TIMEOUT))
+        .timeout_global(Some(timeout))
         .http_status_as_error(false)
         .build()
         .send(body.to_string())

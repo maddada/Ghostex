@@ -19,7 +19,7 @@ use crate::domain::DomainStateError;
 /// Settings > Coordinators > Close finished workers.
 pub const CLOSE_FINISHED_WORKERS_SETTING: &str = "closeFinishedWorkers";
 /// Reads and closes a finished worker for its coordinator on another computer: `{ projectId,
-/// sessionId, close }` answers `{ state: "closed" | "kept" | "ready", reason, points }`. For a
+/// sessionId, close }` answers `{ state: "closed" | "notYet" | "kept" | "unmerged" | "ready", reason, points }`. For a
 /// connected computer's gxserver only.
 pub const FINISHED_WORKERS_ENDPOINT: &str = "/api/finishedWorkers";
 /// How long a worker stays open after it was marked done, and after anything last happened in it.

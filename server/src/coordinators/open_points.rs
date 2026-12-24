@@ -148,8 +148,16 @@ fn point_of(block: &str, repo: Option<&str>) -> Option<OpenPoint> {
 fn says_nothing(block: &str) -> bool {
     let words = words_of(block);
     let first = words.first().map(String::as_str).unwrap_or_default();
+    // "None, but please merge #12" asks something.
+    let goes_on = block.contains('#')
+        || words.iter().any(|word| {
+            matches!(
+                word.as_str(),
+                "but" | "please" | "except" | "unless" | "until" | "only"
+            )
+        });
     words.is_empty()
-        || (matches!(first, "nothing" | "none") && words.len() <= 8)
+        || (matches!(first, "nothing" | "none") && words.len() <= 8 && !goes_on)
         || (first == "no"
             && words.len() <= 6
             && words
@@ -157,16 +165,29 @@ fn says_nothing(block: &str) -> bool {
                 .any(|word| matches!(word.as_str(), "action" | "needed" | "questions")))
 }
 
-/// Names a question by its tag (`Q2257`) or links a Live page: both reach the user by themselves.
+/// Is about a question by its tag ("Q2257: …", "Answer Q2257") or links a Live page: both reach the
+/// user by themselves. "Following your Q2257 answer, approve the release" asks something of its own.
 fn names_a_question(block: &str) -> bool {
-    block.contains("/visual/")
-        || block
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| {
-                word.strip_prefix('Q').is_some_and(|digits| {
-                    !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
-                })
-            })
+    if block.contains("/visual/") {
+        return true;
+    }
+    let words = words_of(block.lines().next().unwrap_or_default());
+    words
+        .iter()
+        .position(|word| is_question_tag(word))
+        .is_some_and(|at| {
+            at == 0
+                || matches!(
+                    words[at - 1].as_str(),
+                    "answer" | "answers" | "decide" | "pick" | "question" | "questions" | "see"
+                )
+        })
+}
+
+/// `Q2257`, in any case.
+fn is_question_tag(word: &str) -> bool {
+    word.strip_prefix(['Q', 'q'])
+        .is_some_and(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// The point starts by naming the coordinator: "**PM:** run …", "Coordinator: wake this thread …".
@@ -298,8 +319,9 @@ pub(crate) fn is_settled(point: &OpenPoint, is_finished: impl Fn(&str) -> bool) 
         && point.refs.iter().all(|key| is_finished(key))
 }
 
-/// Whether the coordinator asked the user the same since the worker's report: a question that names
-/// the same pull request or issue, or one on the worker's own line of work in mostly the same words.
+/// Whether the user has the point already: a question that is still open, or was asked since the
+/// worker's report, and is the one it names, is about the same pull request or issue, or is on the
+/// worker's own line of work in mostly the same words.
 pub(crate) fn is_asked_already(
     point: &OpenPoint,
     items: &[WorkItem],
@@ -308,24 +330,37 @@ pub(crate) fn is_asked_already(
 ) -> bool {
     let numbers = refs_numbers(&point.refs);
     let words = telling_words(&point.title);
-    items.iter().any(|item| {
-        let own = is_workers_item(item);
-        item.asks
-            .iter()
-            .filter(|ask| ask.asked_at.as_str() >= reported_at)
-            .any(|ask| {
-                let text = format!("{} {}", ask.text, ask.detail);
-                let same_ref = numbers.iter().any(|number| {
-                    text.split(|c: char| !c.is_ascii_digit())
-                        .any(|digits| digits.parse() == Ok(*number))
-                });
-                let asked = telling_words(&ask.text);
-                let shared = words.intersection(&asked).count();
-                let smaller = words.len().min(asked.len()).max(1);
-                same_ref
-                    || (words == asked && !words.is_empty())
-                    || (own && shared >= 2 && shared * 2 >= smaller)
-            })
+    let tags: Vec<String> = words_of(&point.detail)
+        .into_iter()
+        .filter(|word| is_question_tag(word))
+        .collect();
+    items
+        .iter()
+        .filter(|item| item.dropped_at.is_none())
+        .any(|item| {
+            let own = is_workers_item(item);
+            item.asks
+                .iter()
+                .filter(|ask| ask.is_open() || ask.asked_at.as_str() >= reported_at)
+                .any(|ask| {
+                    let text = format!("{} {}", ask.text, ask.detail);
+                    let asked = telling_words(&ask.text);
+                    let shared = words.intersection(&asked).count();
+                    let smaller = words.len().min(asked.len()).max(1);
+                    (ask.is_open() && tags.iter().any(|tag| tag.eq_ignore_ascii_case(&ask.tag)))
+                        || numbers.iter().any(|number| names_number(&text, *number))
+                        || (words == asked && !words.is_empty())
+                        || (own && shared >= 2 && shared * 2 >= smaller)
+                })
+        })
+}
+
+/// `#12`, or a link to pull request or issue 12: not any 12.
+fn names_number(text: &str, number: u64) -> bool {
+    ["#", "/pull/", "/issues/"].iter().any(|before| {
+        let name = format!("{before}{number}");
+        text.match_indices(&name)
+            .any(|(at, name)| !text[at + name.len()..].starts_with(|c: char| c.is_ascii_digit()))
     })
 }
 
@@ -405,6 +440,10 @@ mod tests {
     #[test]
     fn questions_and_pages_are_left_to_the_inbox() {
         assert!(titles("❓ **Needs you:**\n- Answer Q2257 in your Inbox.\n- Answer [the page](http://127.0.0.1:58744/visual/ab12)").is_empty());
+        assert_eq!(
+            titles("❓ **Needs you:**\n- Following your Q2257 answer, approve the release.\n- None, but please merge #12.").len(),
+            2
+        );
     }
 
     #[test]
@@ -460,22 +499,41 @@ mod tests {
             REPO,
         )
         .remove(0);
-        let item = |text: &str, asked_at: &str| WorkItem {
+        let item = |text: &str, asked_at: &str, open: bool| WorkItem {
             asks: vec![WorkAsk {
                 text: text.into(),
                 asked_at: asked_at.into(),
+                tag: "Q12".into(),
+                settled_at: (!open).then(|| asked_at.to_string()),
                 ..WorkAsk::default()
             }],
             ..WorkItem::default()
         };
+        let reported = "2026-12-24T10:00:00.000Z";
         let asked = |text: &str, at: &str, own: bool| {
-            is_asked_already(
-                &point,
-                &[item(text, at)],
-                |_| own,
-                "2026-12-24T10:00:00.000Z",
-            )
+            is_asked_already(&point, &[item(text, at, false)], |_| own, reported)
         };
+        // Asked before the report but still open: the user has it.
+        let before = "2026-12-24T09:05:00.000Z";
+        assert!(is_asked_already(
+            &point,
+            &[item("Docs entry on the phone?", before, true)],
+            |_| true,
+            reported
+        ));
+        let named = OpenPoint {
+            title: "Approve the release".into(),
+            detail: "Approve the release as in Q12".into(),
+            ..OpenPoint::default()
+        };
+        let other = |open| [item("Ship it?", before, open)];
+        assert!(is_asked_already(&named, &other(true), |_| false, reported));
+        assert!(!is_asked_already(
+            &named,
+            &other(false),
+            |_| false,
+            reported
+        ));
         assert!(asked(
             "Docs entry on the phone?",
             "2026-12-24T10:05:00.000Z",
@@ -487,11 +545,16 @@ mod tests {
             true
         ));
         assert!(!asked(
-            "Docs entry on the phone?",
+            "Docs entry on the phone and tablet?",
             "2026-12-24T10:05:00.000Z",
             false
         ));
         assert!(asked("Fix #77 now?", "2026-12-24T10:05:00.000Z", false));
+        assert!(!asked(
+            "Keep all 77 photos, or #770?",
+            "2026-12-24T10:05:00.000Z",
+            false
+        ));
         assert!(!asked(
             "Merge the phone update?",
             "2026-12-24T10:05:00.000Z",

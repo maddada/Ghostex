@@ -11,8 +11,7 @@
 
 use super::*;
 
-use std::io::BufRead;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::coordinators::{SessionKey, ThreadState};
 use crate::session_chat::SessionChatTurnLifecycleState;
@@ -20,8 +19,7 @@ use crate::session_chat_queue_runtime::SessionChatTranscriptGate;
 use crate::session_git_status::{run_gh_command, run_git_probe_command_with_status};
 use crate::session_links::{SessionLinkKind, SessionLinkRef, SessionLinkSource};
 
-/// The one reason its coordinator can do something about.
-pub(super) const HOLDS_WORK: &str = "it holds changes that are not merged, or git can't say";
+const HOLDS_WORK: &str = "it holds changes that are not merged, or git can't say";
 
 /// The reason a subworker must stay open, or `None` when it may close. `shared_folder` is its
 /// opener's folder when that is on this computer: work there is the opener's to finish.
@@ -45,51 +43,74 @@ pub(super) fn subworker_keep_open_reason(
     }
 }
 
+/// Why a finished worker must stay open.
+pub(super) enum KeepsWorker {
+    /// Something that passes, or that the user did.
+    State(&'static str),
+    /// Work that is not merged, in words for its coordinator, who can do something about it.
+    Work(String),
+}
+
+impl From<&'static str> for KeepsWorker {
+    fn from(reason: &'static str) -> Self {
+        Self::State(reason)
+    }
+}
+
 /// The reason a coordinator's finished worker must stay open, or `None` when it may close. Work in
-/// the project's own folder, which every session there shares, does not count; its own folder, the
-/// worktrees it made and the pull requests it opened do.
+/// the project's own folder, which every session there shares, counts when this worker did it; its own
+/// folder, the worktrees and branches it made and the pull requests it opened always do.
 pub(super) fn worker_keep_open_reason(
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
     key: &SessionKey,
-) -> Option<&'static str> {
+) -> Option<KeepsWorker> {
     if leads_others(db, key) {
-        return Some("it has a place of its own now");
+        return Some("it has a place of its own now".into());
     }
     // Its subworkers close by themselves once it is done; one that still works keeps it.
-    if crate::agents::subworker_links::list_subworker_links(db)
-        .iter()
-        .any(|link| {
-            link.opener_key() == *key
-                && link.closed_at.is_none()
-                && matches!(link.state.as_str(), "working" | "waiting")
-        })
-    {
-        return Some("a subworker of it still works");
+    match crate::agents::subworker_links::read_subworkers_of(db, key) {
+        Ok(links)
+            if !links.iter().any(|link| {
+                link.closed_at.is_none() && matches!(link.state.as_str(), "working" | "waiting")
+            }) => {}
+        Ok(_) => return Some("a subworker of it still works".into()),
+        Err(_) => return Some("its subworkers can't be read".into()),
     }
     let session = match session_to_close(db, repository, key) {
-        Err(reason) => return Some(reason),
+        Err(reason) => return Some(reason.into()),
         Ok(session) => session,
     };
-    if crate::coordinators::thread_owes_work(&key.0, &key.1) {
-        return Some("it works or waits");
+    if crate::gbots::chat_of(&session).is_some() {
+        return Some("it is a GBot's chat".into());
+    }
+    if asks_something(&session) {
+        return Some("it waits for the user".into());
     }
     let Ok(Some(project)) = repository.get_project(&key.0) else {
-        return Some("its project can't be read");
+        return Some("its project can't be read".into());
     };
     let shared = project["path"]
         .as_str()
         .filter(|_| project.get("worktree").is_none_or(Value::is_null));
-    holds_work(repository, &session, shared, true).or_else(|| {
-        let made = Made::by(&session, shared);
-        (made.unmerged_files
-            || made
-                .worktrees
-                .iter()
-                .any(|folder| !folder_is_merged(folder, true))
-            || has_open_pull_request(&project, &session))
-        .then_some(HOLDS_WORK)
-    })
+    holds_work(repository, &session, shared, true)
+        .map(|_| "its own folder has changes that are not merged or not committed".to_string())
+        .or_else(|| super::session_made::left_work(&session, shared))
+        .or_else(|| {
+            open_pull_request(&project, &session)
+                .map(|key| super::session_made::open_pull_request(&key))
+        })
+        .map(KeepsWorker::Work)
+}
+
+/// A question, page or to-do of its own is open. Its row stops counting them once the session sleeps,
+/// and leaves out what was snoozed or marked read, so the record itself is asked.
+fn asks_something(session: &Value) -> bool {
+    crate::session_chat_async_questions::pending_question_count(session) > 0
+        || !crate::session_chat_open_questions::open_question_ids(session).is_empty()
+        || !crate::session_needs_you::NeedsYouRecord::of(session)
+            .open
+            .is_empty()
 }
 
 /// A coordinator or a lead's session (or unreadable as one).
@@ -112,9 +133,6 @@ fn session_to_close(
     let Ok(Some(session)) = repository.get_session(&key.0, &key.1) else {
         return Err("its record can't be read");
     };
-    if crate::gbots::session::chat_of(&session).is_some() {
-        return Err("it is a GBot's chat");
-    }
     let now = crate::presentation::now_iso();
     if !matches!(
         crate::agents::subworker_links::subworker_state(&session, &now),
@@ -294,8 +312,8 @@ fn holds_work(
 }
 
 /// The folder at or above `folder` that git works in.
-fn git_root(folder: &str) -> std::io::Result<Option<std::path::PathBuf>> {
-    for folder in std::fs::canonicalize(folder)?.ancestors() {
+pub(super) fn git_root(folder: impl AsRef<Path>) -> std::io::Result<Option<std::path::PathBuf>> {
+    for folder in std::fs::canonicalize(folder.as_ref())?.ancestors() {
         if folder.join(".git").try_exists()? {
             return Ok(Some(folder.to_path_buf()));
         }
@@ -304,7 +322,7 @@ fn git_root(folder: &str) -> std::io::Result<Option<std::path::PathBuf>> {
 }
 
 /// Nothing uncommitted, and every commit is merged.
-fn folder_is_merged(folder: &str, by_pull_request: bool) -> bool {
+pub(super) fn folder_is_merged(folder: &str, by_pull_request: bool) -> bool {
     run_git_probe_command_with_status(folder, &["status", "--porcelain", "--untracked-files=all"])
         .is_some_and(|(code, output)| code == 0 && output.trim().is_empty())
         && is_merged(folder, "HEAD", by_pull_request)
@@ -344,7 +362,7 @@ fn is_merged(folder: &str, commit: &str, by_pull_request: bool) -> bool {
 }
 
 /// The branch is gone, or all of it is merged.
-fn branch_is_merged(project: &str, branch: &str, by_pull_request: bool) -> bool {
+pub(super) fn branch_is_merged(project: &str, branch: &str, by_pull_request: bool) -> bool {
     let branch = format!("refs/heads/{branch}");
     match run_git_probe_command_with_status(project, &["show-ref", "--verify", "--quiet", &branch])
     {
@@ -354,163 +372,8 @@ fn branch_is_merged(project: &str, branch: &str, by_pull_request: bool) -> bool 
     }
 }
 
-/// What the session's own commands and edits left behind, which Ghostex does not record: it knows
-/// the folder a session runs in, not the worktrees its agent makes or the files it changes.
-#[derive(Default)]
-struct Made {
-    /// Worktrees, clones and copies of a checkout it made that are still there.
-    worktrees: Vec<String>,
-    /// It changed a file that is uncommitted in the folder it shares with other sessions, or that
-    /// can't be told.
-    unmerged_files: bool,
-}
-
-impl Made {
-    fn by(session: &Value, shared: Option<&str>) -> Self {
-        let mut made = Self::default();
-        let Some(uncommitted) = shared.map_or(Some(Vec::new()), uncommitted_files) else {
-            made.unmerged_files = true;
-            return made;
-        };
-        let Some(file) = crate::session_chat::resolve_session_chat_transcript_agent(
-            crate::session_chat_follower::session_chat_agent_for_session(session).as_deref(),
-        )
-        .and_then(|agent| {
-            crate::session_chat::resolve_session_chat_transcript_path(
-                agent,
-                crate::presentation::read_runtime_text(session, "agentSessionId").as_deref(),
-                crate::presentation::read_runtime_text(session, "agentSessionPath").as_deref(),
-            )
-        })
-        // One file per session; a database holds everyone's.
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|kind| kind == "jsonl" || kind == "json")
-        })
-        .and_then(|path| std::fs::File::open(path).ok()) else {
-            // What it did can't be read, so any uncommitted file may be its own.
-            made.unmerged_files = !uncommitted.is_empty();
-            return made;
-        };
-        let from: Vec<PathBuf> = [session["cwd"].as_str(), shared]
-            .into_iter()
-            .flatten()
-            .map(PathBuf::from)
-            .collect();
-        let mut reader = std::io::BufReader::with_capacity(256 * 1024, file);
-        let mut line = Vec::new();
-        loop {
-            match reader.read_until(b'\n', &mut line) {
-                Ok(0) => break,
-                Ok(_) => {}
-                Err(_) => {
-                    made.unmerged_files = true;
-                    break;
-                }
-            }
-            let text = String::from_utf8_lossy(&line);
-            for folder in made_checkouts(&text, &from) {
-                if !made.worktrees.contains(&folder) {
-                    made.worktrees.push(folder);
-                }
-            }
-            made.unmerged_files = made.unmerged_files || edits_one_of(&text, &uncommitted);
-            line.clear();
-        }
-        made
-    }
-}
-
-/// The files `git status` lists in `folder`: none outside git, `None` when git can't say.
-fn uncommitted_files(folder: &str) -> Option<Vec<String>> {
-    if git_root(folder).ok()?.is_none() {
-        return Some(Vec::new());
-    }
-    run_git_probe_command_with_status(folder, &["status", "--porcelain", "--untracked-files=all"])
-        .filter(|(code, _)| *code == 0)
-        .map(|(_, output)| {
-            output
-                .lines()
-                .filter_map(|line| line.get(3..))
-                .map(|file| file.rsplit(" -> ").next().unwrap_or(file))
-                .map(|file| file.trim_matches('"').to_string())
-                .filter(|file| !file.is_empty())
-                .collect()
-        })
-}
-
-/// Whether a transcript line is an edit of one of `files`, or a command that writes files and names
-/// one.
-fn edits_one_of(line: &str, files: &[String]) -> bool {
-    const EDITS: &[&str] = &[
-        "\"Edit\"",
-        "\"Write\"",
-        "\"MultiEdit\"",
-        "\"NotebookEdit\"",
-        "apply_patch",
-        "*** Update File",
-        "*** Add File",
-        "sed -i",
-        "perl -",
-        "cat >",
-        "tee ",
-        "'w'",
-        "write_text",
-        "writeFileSync",
-        "git mv",
-    ];
-    !files.is_empty()
-        && EDITS.iter().any(|edit| line.contains(edit))
-        && files.iter().any(|file| {
-            ["/", " ", "'", "\""]
-                .iter()
-                .any(|before| line.contains(&format!("{before}{file}")))
-        })
-}
-
-/// The existing checkouts the commands in one transcript line made: a worktree, a clone, or a copy of
-/// a folder. Never one of `from`, where the session itself runs.
-fn made_checkouts(line: &str, from: &[PathBuf]) -> Vec<String> {
-    ["worktree add", "git clone", "cp -", "rsync -"]
-        .iter()
-        .flat_map(move |command| line.match_indices(command))
-        .flat_map(move |(at, command)| {
-            let rest = &line[at + command.len()..];
-            let end = ["&&", ";", "|", "\\n"]
-                .iter()
-                .filter_map(|stop| rest.find(stop))
-                .min()
-                .unwrap_or(rest.len());
-            rest[..end].split_whitespace().filter_map(move |word| {
-                let word = word.trim_matches(|c| matches!(c, '"' | '\'' | '\\' | ',' | '}'));
-                let home = word
-                    .strip_prefix("~/")
-                    .or_else(|| word.strip_prefix("$HOME/"))
-                    .and_then(|rest| Some(PathBuf::from(std::env::var_os("HOME")?).join(rest)));
-                let folders: Vec<PathBuf> = match home {
-                    Some(folder) => vec![folder],
-                    None if word.contains('/') => {
-                        from.iter().map(|folder| folder.join(word)).collect()
-                    }
-                    None => Vec::new(),
-                };
-                folders
-                    .into_iter()
-                    .filter_map(|folder| std::fs::canonicalize(folder).ok())
-                    .find(|folder| {
-                        folder.join(".git").exists()
-                            && !from.iter().any(|own| {
-                                std::fs::canonicalize(own).is_ok_and(|own| own == *folder)
-                            })
-                    })
-                    .map(|folder| folder.to_string_lossy().into_owned())
-            })
-        })
-        .collect()
-}
-
-/// Whether a pull request the session opened, or its branch's own, is still open (or can't be read).
-fn has_open_pull_request(project: &Value, session: &Value) -> bool {
+/// The pull request the session opened, or its branch's own, that is still open (or can't be read).
+fn open_pull_request(project: &Value, session: &Value) -> Option<String> {
     crate::session_links::session_link_entries(project, session)
         .iter()
         .filter(|entry| {
@@ -519,7 +382,8 @@ fn has_open_pull_request(project: &Value, session: &Value) -> bool {
                 SessionLinkSource::AgentOpened | SessionLinkSource::Branch
             ) && entry.link.kind() == SessionLinkKind::PullRequest
         })
-        .any(|entry| !link_is_finished(session, &entry.link.key()))
+        .map(|entry| entry.link.key())
+        .find(|key| !link_is_finished(session, key))
 }
 
 /// Whether a pull request or issue is merged or closed, by what was last read about it, else by
@@ -556,8 +420,7 @@ pub(super) fn is_still_quiet(
     repository: &DomainRepository<'_>,
     key: &SessionKey,
 ) -> bool {
-    session_to_close(db, repository, key).is_ok()
-        && !crate::coordinators::thread_owes_work(&key.0, &key.1)
+    session_to_close(db, repository, key).is_ok_and(|session| !asks_something(&session))
 }
 
 /// Closes a session as its own Close does. Whether it closed.
@@ -623,8 +486,6 @@ mod tests {
         assert!(folder_is_merged(path, false));
         std::fs::write(folder.join("new.txt"), "n").unwrap();
         assert!(!folder_is_merged(path, false));
-        assert_eq!(uncommitted_files(path).unwrap(), ["new.txt"]);
-        assert_eq!(uncommitted_files("/nowhere/at/all"), None);
         git(&folder, &["checkout", "-qb", "work"]);
         git(&folder, &["add", "."]);
         git(&folder, &["commit", "-qm", "two"]);
@@ -634,48 +495,5 @@ mod tests {
         assert!(folder_is_merged(path, false));
         assert!(branch_is_merged(path, "main", false));
         assert!(branch_is_merged(path, "never-made", false));
-    }
-
-    #[test]
-    fn checkouts_an_agent_made_are_found_in_its_commands() {
-        let root = tempfile::tempdir().unwrap();
-        let folder = checkout(root.path());
-        git(&folder, &["worktree", "add", "-q", "-b", "x", "../wt-x"]);
-        let wt = root.path().join("wt-x");
-        let line = format!(
-            r#"{{"command":"git worktree add -b x {} origin/main 2>&1 | tail -1\ncd elsewhere"}}"#,
-            wt.display()
-        );
-        assert_eq!(made_checkouts(&line, &[]), [wt.to_str().unwrap()]);
-        let relative = r#"{"command":"git worktree add ../wt-x -b x"}"#;
-        assert_eq!(made_checkouts(relative, &[folder.clone()]).len(), 1);
-        // A removed one is gone, and the folder it runs in is not one it made.
-        let gone = r#"{"command":"git worktree add ../gone && ls ../wt-x"}"#;
-        assert!(made_checkouts(gone, &[folder.clone()]).is_empty());
-        git(root.path(), &["clone", "-q", "origin", "copy"]);
-        let copy = r#"{"command":"cp -a ../app ../copy; ls"}"#;
-        assert_eq!(made_checkouts(copy, &[folder]).len(), 1);
-    }
-
-    #[test]
-    fn only_an_edit_of_an_uncommitted_file_counts() {
-        let files = ["src/main.rs".to_string()];
-        assert!(edits_one_of(
-            r#"{"name":"Edit","input":{"file_path":"/w/app/src/main.rs"}}"#,
-            &files
-        ));
-        assert!(edits_one_of("*** Update File: src/main.rs", &files));
-        assert!(!edits_one_of(
-            r#"{"name":"Read","input":{"file_path":"/w/app/src/main.rs"}}"#,
-            &files
-        ));
-        assert!(edits_one_of(
-            r#"{"command":"cd /w/app; sed -i s/a/b/ src/main.rs"}"#,
-            &files
-        ));
-        assert!(!edits_one_of(
-            r#"{"name":"Edit","input":{"file_path":"/w/app/src/lib.rs"}}"#,
-            &files
-        ));
     }
 }

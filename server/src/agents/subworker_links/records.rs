@@ -70,6 +70,20 @@ pub(crate) fn list_subworker_links(db: &Connection) -> Vec<SubworkerLink> {
     .unwrap_or_default()
 }
 
+/// The subworkers a session here opened, or the error that hid them.
+pub(crate) fn read_subworkers_of(
+    db: &Connection,
+    opener: &SessionKey,
+) -> rusqlite::Result<Vec<SubworkerLink>> {
+    db.prepare_cached(&format!("SELECT {COLUMNS} FROM subworker_links"))?
+        .query_map([], from_row)?
+        .filter(|link| {
+            link.as_ref()
+                .map_or(true, |link| link.opener_key() == *opener)
+        })
+        .collect()
+}
+
 pub(crate) fn read_subworker_link(
     db: &Connection,
     server_id: &str,
