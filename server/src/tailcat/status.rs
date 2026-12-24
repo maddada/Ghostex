@@ -503,5 +503,11 @@ mod tests {
         let payload = read_tailcat_status_payload(&paths, &db, &runtime);
         assert!(!payload.relay.running);
         assert_eq!(payload.relay.mode, TailcatRelayMode::Custom);
+        // The status asked the tests' pretend helper, not one installed on this computer.
+        #[cfg(unix)]
+        assert_eq!(
+            payload.binary_version.as_deref(),
+            Some(crate::test_home::PRETEND_TAILCAT_VERSION)
+        );
     }
 }

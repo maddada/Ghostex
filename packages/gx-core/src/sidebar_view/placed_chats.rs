@@ -13,7 +13,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use super::collections::CollectionsState;
 use super::groups::{FocusKey, GroupKind, GroupPlan, ProjectContextInput};
 use super::lanes::LanePlan;
 use super::thread_fold::thread_project_label;
@@ -61,7 +60,6 @@ pub(super) fn place_chats(
     store: &PresentationStore,
     document: &FlowDocument,
     expanded: &std::collections::BTreeSet<String>,
-    collections: &dyn Fn() -> CollectionsState,
 ) -> PlacedChats {
     let mut placed = PlacedChats::default();
     let machines: HashMap<&str, &MachineId> = store
@@ -109,7 +107,6 @@ pub(super) fn place_chats(
 
     let owners: Vec<usize> = owners_of(plans);
     placed.keys = project_keys(&named_projects(plans), store, document);
-    let mut grouped: Option<CollectionsState> = None;
     let mut goes: HashMap<SessionKey, Target> = HashMap::new();
     for (plan, row) in found {
         let row = plans[plan].rows[row].row.clone();
@@ -153,30 +150,6 @@ pub(super) fn place_chats(
                     placed.keys.get(&plan.1.group_id).map(String::as_str) == Some(*project)
                 };
                 match nearest(plans, &key.machine, is_it) {
-                    Some(at) => Target::Plan(at),
-                    None => continue,
-                }
-            }
-            ClassicPlace::Group(lane) => {
-                let grouped = grouped.get_or_insert_with(collections);
-                let projects = grouped
-                    .collections
-                    .iter()
-                    .find(|group| group_lane_id(&group.collection_id) == **lane)
-                    .map(|group| group.project_ids.as_slice())
-                    .unwrap_or_default();
-                let is_in = |plan: &GroupPlan| {
-                    let project = plan.project.as_ref();
-                    project.is_some_and(|project| {
-                        let parent = project.worktree.as_ref();
-                        let id = parent.map_or(&project.project_id, |of| &of.parent_project_id);
-                        projects.contains(id)
-                    })
-                };
-                if is_in(&plans[owners[plan]]) {
-                    continue;
-                }
-                match nearest(plans, &key.machine, |plan| is_in(plan.1)) {
                     Some(at) => Target::Plan(at),
                     None => continue,
                 }

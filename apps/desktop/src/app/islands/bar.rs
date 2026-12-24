@@ -1,7 +1,7 @@
 //! An island's bar: which chat, terminal or page it shows and how that is doing, its tabs when it holds several, and
 //! on hover the buttons that fill the window with it or close it.
 
-use ghostex_islands_core::{Action, ContentId, DragSource, Tile, Width};
+use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, Tile, Width};
 use gpui::{
     AnyElement, Context, Div, Hsla, InteractiveElement as _, IntoElement as _, MouseButton,
     MouseDownEvent, ParentElement as _, Role, SharedString, Stateful,
@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use super::page_bar::{PAGE_CONTROLS_LEAST, PageAsked, PageFace, PageWish};
-use super::stage::{CloseAsked, Face, Favicon, IslandsStage};
+use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, readable};
 use crate::app::consts::TITLEBAR_ICON_TERMINAL;
 use crate::app::helpers::*;
@@ -50,10 +50,13 @@ pub(super) struct BarLook {
     ink: Hsla,
 }
 
-/// The agent's, a terminal's for one that runs none, or a page's own.
+/// The agent's, a view's, a terminal's for one that runs none, or a page's own.
 fn icon(face: &Face) -> Option<Icon> {
     if let Some(page) = &face.page {
         return Some(Icon::Site(page.favicon.clone()));
+    }
+    if let Some(path) = face.view_icon {
+        return Some(Icon::Drawn(path, titlebar_icon_color()));
     }
     match face.icon {
         Some(agent) => Some(Icon::Drawn(
@@ -193,10 +196,22 @@ impl IslandsStage {
         };
         let content = tile.content().id;
         let page = self.face(content).and_then(|face| face.page.as_ref());
+        let has_view = tile
+            .tabs
+            .iter()
+            .any(|tab| tab.content.kind == ContentKind::View);
         let alone = tile.tabs.len() == 1;
         let start = if alone { 14.0 } else { 8.0 };
         let buttons = if fills { 2.0 * BUTTON + GAP } else { BUTTON };
+        let add_tab_room = if has_view { BUTTON + GAP } else { 0.0 };
         let room = width - 2.0 - start - END;
+        let add_tab_btn = has_view.then(|| {
+            button("add-tab", "titlebar/plus.svg", 13.5, BUTTON, "Add tab", "").on_click(
+                cx.listener(move |_, _, _, cx| {
+                    cx.emit(AddTabAsked(id));
+                }),
+            )
+        });
         let what = div()
             .min_w_0()
             .h_full()
@@ -226,11 +241,13 @@ impl IslandsStage {
                         .when(shows, |what| what.child(title(face, TEXT)))
                         .children(face.dot.map(dot))
                         .children(self.speaker(content, face, cx))
+                        .children(add_tab_btn)
                 } else {
                     let page = page.map_or(0.0, |_| PAGE_CONTROLS_LEAST + GAP);
-                    let room = room - buttons - GAP - page;
+                    let room = (room - buttons - GAP - page - add_tab_room).max(0.0);
                     what.gap(px(BETWEEN))
                         .children(self.tabs(tile, room, window, cx))
+                        .children(add_tab_btn)
                 }
             });
         bar.id("bar")
