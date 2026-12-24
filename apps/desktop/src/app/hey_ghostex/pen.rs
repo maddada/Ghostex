@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, CursorStyle, ImageSource, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Bounds, Context, CursorStyle, ImageSource, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PathBuilder, Pixels, Point, RenderImage, Subscription, WeakEntity, Window,
     WindowBackgroundAppearance, canvas, div, img, point, px, rgb,
 };

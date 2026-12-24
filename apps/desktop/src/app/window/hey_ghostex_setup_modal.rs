@@ -227,7 +227,7 @@ impl GpuiHeyGhostexSetupModalWindow {
                 .border_color(hsla(if index == heard {
                     p.foreground
                 } else {
-                    p.border
+                    p.hairline
                 }))
                 .child(
                     svg()
