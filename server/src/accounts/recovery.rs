@@ -103,10 +103,13 @@ const CONTINUE: &str = "Continue the unfinished task from the last confirmed pro
 /// SEE-ALSO: server/src/accounts/limit_wait.rs (the card's facts), packages/gx-chat-core/src/questions/account_wait.rs (its words and buttons), server/src/session_chat_send/answer_http.rs (Continue, Not now and Stop), server/src/session_chat_notice/classify.rs (`parse_notice_reset`), server/src/server/coordinator_runtime.rs (`note_thread_resumed_after_limit`).
 pub(crate) const PAUSED_AFTER_RESTART: &str =
     "Ghostex restarted while this session waited for its usage limit.";
+/// Why a chat with a queued message that failed is not continued.
+pub(super) const QUEUED_MESSAGE_NEEDS_REVIEW: &str =
+    "A queued message needs your review before this chat can continue.";
 /// Small margin past the reset time parsed from an agent's own limit message before sending
 /// Continue: clock times ("resets 3pm") only carry minute precision, so a full minute clears
 /// the boundary; relative durations ("resets in 30s") carry seconds.
-const NOTICE_CLOCK_RESET_MARGIN_SECS: i64 = 60;
+pub(super) const NOTICE_CLOCK_RESET_MARGIN_SECS: i64 = 60;
 const NOTICE_DURATION_RESET_MARGIN_SECS: i64 = 30;
 pub(crate) fn notice_reset_resume_at(
     reset: crate::session_chat_notice::NoticeReset,
@@ -187,8 +190,10 @@ fn pause_after_restart(repo: &DomainRepository<'_>, session: &Value, recovery: &
     recovery["accountWait"] = wait;
 }
 /// Q3229: the prompt names who sent it, so the transcript says why the agent started a turn.
-fn continue_prompt(trigger: Option<&str>) -> String {
-    let lead = if trigger == Some("usageLimit") {
+fn continue_prompt(trigger: Option<&str>, moved: bool) -> String {
+    let lead = if moved {
+        "Ghostex moved this chat to another account and sent this automatically."
+    } else if trigger == Some("usageLimit") {
         "Ghostex sent this automatically after the usage limit reset."
     } else {
         "Ghostex sent this automatically after a temporary error."
@@ -267,7 +272,13 @@ pub(crate) fn start(state: Arc<AppState>) {
         }
     });
 }
-fn log(state: &AppState, level: LogLevel, event: &str, error: Option<String>, details: Value) {
+pub(super) fn log(
+    state: &AppState,
+    level: LogLevel,
+    event: &str,
+    error: Option<String>,
+    details: Value,
+) {
     let _ = state.logger.log(GxserverLogInput {
         level,
         event: event.to_string(),
@@ -288,6 +299,22 @@ pub(crate) struct Plan {
     coordinator: bool,
 }
 impl Plan {
+    pub(super) fn for_recovery(
+        project: String,
+        session: String,
+        claim: String,
+        prompt: Option<String>,
+        coordinator: bool,
+    ) -> Self {
+        Self {
+            project,
+            session,
+            claim,
+            prompt,
+            quota_wait: false,
+            coordinator,
+        }
+    }
     pub(super) fn for_quota_wait(
         project: String,
         session: String,
@@ -362,7 +389,7 @@ pub(crate) fn recovery_retries(
     let policy = launch::effective_policy(&registry, provider, session);
     policy.enabled && (usage_limit || policy.retry_errors)
 }
-fn time(value: Option<&Value>) -> Option<DateTime<Utc>> {
+pub(super) fn time(value: Option<&Value>) -> Option<DateTime<Utc>> {
     value
         .and_then(Value::as_str)
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
@@ -876,6 +903,14 @@ pub(crate) fn plan_session(
             }
             let row = repo.get_session(pid, sid)?.unwrap_or(row);
             save(state, repo, &row, recovery)?;
+        } else if old["lifecycleState"].as_str() == Some("sleeping") && super::asleep::waits(old) {
+            let Some(project) = repo.get_project(pid)? else {
+                return Ok(None);
+            };
+            let Some(provider) = launch::provider(&project, old) else {
+                return Ok(None);
+            };
+            return super::asleep::plan(state, db, repo, snapshot, &project, old, provider);
         }
         return Ok(None);
     }
@@ -1056,6 +1091,11 @@ pub(crate) fn plan_session(
                 .or(other),
         };
     let Some(mut notice) = notice else {
+        // A chat that slept through its wait and is awake again shows no sign of the limit.
+        if !working && super::asleep::waits(&session) {
+            drop(_gate);
+            return super::asleep::plan(state, db, repo, snapshot, &project, &session, provider);
+        }
         return Ok(None);
     };
     // CDXC:AgentProviders 2026-09-11 WHY:
@@ -1160,6 +1200,19 @@ pub(crate) fn plan_session(
             &session,
             &crate::agents::read_agent_settings(db)?,
         )
+    {
+        return Ok(None);
+    }
+    let limited_at =
+        transcript_limit_at.or_else(|| time(Some(&Value::from(notice.detected_at.as_str()))));
+    // The limit stays in sight until the agent answers the Continue it was sent: not a new one.
+    if notice.kind == "usageLimit"
+        && recovery["status"].as_str() == Some("resumed")
+        && recovery["trigger"].as_str() == Some("usageLimit")
+        && time(recovery.get("lastAttemptAt")).is_some_and(|tried| {
+            transcript_limit_at.is_some_and(|at| at < tried)
+                && now - tried < chrono::Duration::minutes(10)
+        })
     {
         return Ok(None);
     }
@@ -1319,7 +1372,17 @@ pub(crate) fn plan_session(
     }
     let exact_next_at = hub_reset_at
         .map(|at| at.max(now + chrono::Duration::minutes(1)))
-        .or_else(|| message_resume_at.map(|at| at.max(now)))
+        .or_else(|| {
+            message_resume_at.map(|at| {
+                // Refused again although the named time has passed: not one Continue after another.
+                let earliest = if attempts > 0 && at <= now {
+                    now + backoff(attempts)
+                } else {
+                    now
+                };
+                at.max(earliest)
+            })
+        })
         .unwrap_or_else(|| now + delay);
     let same_waiting_notice = recovery["status"].as_str() == Some("waiting")
         && (message_resume_at.is_none()
@@ -1336,6 +1399,15 @@ pub(crate) fn plan_session(
         }
         if autopilot_reset_wait {
             recovery["autopilotResetWait"] = json!(true);
+        }
+        // Right after a Continue: the chat waits for the time the agent named, or for another account.
+        if attempts > 0
+            && hub_id.is_none()
+            && policy.enabled
+            && policy.at_limit == LimitAction::Switch
+            && message_resume_at.is_some()
+        {
+            recovery["waitsForNamedReset"] = json!(true);
         }
         if connection_error {
             super::api_errors::wake_at(state, pid, sid, exact_next_at);
@@ -1355,8 +1427,10 @@ pub(crate) fn plan_session(
         }
         save(state, repo, &session, recovery.clone())?;
     }
-    // A second limit in a row waits until the time the agent named. In a chat of a Space that is only
-    // until a reading says its account is full: then the chat asks, or moves inside the Space.
+    // A second limit in a row waits until the time the agent named, or until another account has
+    // room. In a chat of a Space that is only until a reading says its account is full: then the
+    // chat asks, or moves inside the Space.
+    let named_reset_wait = recovery["waitsForNamedReset"] == json!(true);
     let space_asks = notice.kind == "usageLimit"
         && policy.enabled
         && policy.at_limit == LimitAction::Switch
@@ -1366,6 +1440,7 @@ pub(crate) fn plan_session(
         });
     if time(recovery.get("nextAttemptAt")).is_some_and(|t| t > now)
         && !(attempts == 0 && switch_account.is_some())
+        && !(named_reset_wait && (switch_account.is_some() || fall_back.is_some()))
         && !space_asks
     {
         // Q3229: a usage-limit wait that no every-account-full card covers (Wait for reset, or a
@@ -1374,7 +1449,8 @@ pub(crate) fn plan_session(
         if notice.kind == "usageLimit"
             && (policy.at_limit == LimitAction::Wait
                 || current_id.is_none()
-                || autopilot_reset_wait)
+                || autopilot_reset_wait
+                || named_reset_wait)
             && super::limit_wait::enter_reset(&session, &mut recovery, next_at)
         {
             save(state, repo, &session, recovery)?;
@@ -1442,6 +1518,7 @@ pub(crate) fn plan_session(
                 recovery["reason"] = json!(error.message);
                 recovery["nextAttemptAt"] = json!((now + backoff(attempts)).to_rfc3339());
                 recovery["attempt"] = json!(attempts + 1);
+                recovery["waitsForNamedReset"] = Value::Null;
                 session = repo.get_session(pid, sid)?.unwrap_or(session);
                 recovery["restartRequired"] =
                     json!(session["lifecycleState"].as_str() == Some("sleeping"));
@@ -1467,12 +1544,16 @@ pub(crate) fn plan_session(
                 recovery["reason"] = json!(error.message);
                 recovery["nextAttemptAt"] = json!((now + backoff(attempts)).to_rfc3339());
                 recovery["attempt"] = json!(attempts + 1);
+                recovery["waitsForNamedReset"] = Value::Null;
                 save(state, repo, &session, recovery)?;
                 return Ok(None);
             }
             endpoint::publish(state, repo, &session)?;
             return Ok(None);
-        } else if !current.is_some_and(|a| has_room(a, &model, now)) {
+        } else if !current.is_some_and(|a| {
+            has_room(a, &model, limited_at, now)
+                || limit_ran_out(a, &model, limited_at, message_resume_at, now)
+        }) {
             let reset = current
                 .and_then(|a| {
                     a.limits()
@@ -1553,7 +1634,14 @@ pub(crate) fn plan_session(
                 } else {
                     t
                 })
-                .unwrap_or(now + backoff(attempts))
+                .unwrap_or(
+                    now + if reset.is_some_and(|t| now - t < chrono::Duration::minutes(10)) {
+                        // The limit has just reset: its next reading is a minute or two away.
+                        chrono::Duration::minutes(1)
+                    } else {
+                        backoff(attempts)
+                    },
+                )
                 .to_rfc3339());
             // An untracked default login has no trustworthy quota reading. Retry it conservatively rather than inventing an available percentage.
             if current_id.is_some() {
@@ -1628,7 +1716,7 @@ pub(crate) fn plan_session(
     let queue = crate::session_chat_queue::read_session_chat_queue_snapshot_with(db, pid, sid);
     if queue.queue.iter().any(|p| p.state != "queued") {
         recovery["status"] = json!("needsAttention");
-        recovery["reason"] = json!("A queued message needs review before recovery can continue.");
+        recovery["reason"] = json!(QUEUED_MESSAGE_NEEDS_REVIEW);
         save(state, repo, &session, recovery)?;
         return Ok(None);
     }
@@ -1748,9 +1836,48 @@ pub(super) fn trusted_room(account: &DiscoveredAccount, model: &str) -> bool {
             .filter(|w| relevant(w, model))
             .all(|w| w.used_percent < 100.)
 }
-fn has_room(account: &DiscoveredAccount, model: &str, now: DateTime<Utc>) -> bool {
+/// Whether a session limited at `limited_at` can go on where it is.
+///
+/// CDXC:AgentProviders 2026-12-24 WHY:
+/// Accounts are read every two minutes at most, so when a chat runs into its limit the last reading usually still says 97% or so. With no other account free that counted as room: the chat was told "Continue" on the full account, was refused, and then waited for the reset the agent named, days for a 7d limit, without a card and without moving when another account had room. Only a reading taken after the limit says the account has room again.
+pub(super) fn has_room(
+    account: &DiscoveredAccount,
+    model: &str,
+    limited_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> bool {
     trusted_room(account, model)
-        && reading_time(account).is_some_and(|t| now - t < chrono::Duration::minutes(5))
+        && reading_time(account).is_some_and(|read| {
+            now - read < chrono::Duration::minutes(5) && limited_at.is_none_or(|at| read > at)
+        })
+}
+/// Whether the limit met at `limited_at` is over by the clock: every window the last reading had full
+/// has reset since, and so has the limit the agent named (`named_reset`), where they name a time.
+///
+/// CDXC:AgentProviders 2026-12-24 WHY:
+/// A chat that waits keeps its agent running, and Claude Swap leaves an account's login to the Claude that runs on it. That login expires after some hours and renews only when Claude next does something, so from then on the account's usage could not be read any more, and the chat, which waited for a reading with room, never went on after its reset. The first message there renews the login; if the account is still full after all, its agent says so and the wait starts again.
+pub(super) fn limit_ran_out(
+    account: &DiscoveredAccount,
+    model: &str,
+    limited_at: Option<DateTime<Utc>>,
+    named_reset: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> bool {
+    let full: Vec<_> = account
+        .usage
+        .iter()
+        .filter(|w| w.id != "spend" && relevant(w, model) && w.used_percent >= 100.)
+        .map(|w| time(w.resets_at.clone().map(Value::from).as_ref()))
+        // One that had reset before the limit is an older limit's.
+        .filter(|reset| !reset.is_some_and(|at| limited_at.is_some_and(|hit| at <= hit)))
+        .collect();
+    let margin = chrono::Duration::seconds(NOTICE_CLOCK_RESET_MARGIN_SECS);
+    account.status == "ready"
+        && (named_reset.is_some() || !full.is_empty())
+        && named_reset.is_none_or(|at| at <= now)
+        && full
+            .iter()
+            .all(|reset| reset.is_some_and(|at| at + margin <= now))
 }
 /// Where an automatic switch at a usage limit takes the session.
 #[derive(Debug, PartialEq)]
@@ -1923,6 +2050,7 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
     let mut screen_block = None;
     // What the recovery waited on, for the words the Continue prompt opens with.
     let mut trigger: Option<String> = None;
+    let mut moved = false;
     for _ in 0..30 {
         let row = {
             let Ok(db) = open_gxserver_database(&state.paths) else {
@@ -1951,6 +2079,7 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
                 .and_then(Value::as_str)
                 .map(str::to_string)
         };
+        moved = super::asleep::moved(&row);
         let agent = crate::session_chat_composer::session_chat_composer_agent_id(&row);
         let detection = detector
             .detect(&plan.project, &plan.session, agent.as_deref(), true)
@@ -2045,7 +2174,7 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             }
         })
     } else {
-        let prompt = continue_prompt(trigger.as_deref());
+        let prompt = continue_prompt(trigger.as_deref(), moved);
         super::api_errors::note_continuation(&plan.project, &plan.session, &plan.claim, &prompt);
         send_session_chat_message_internal(
             &state,
