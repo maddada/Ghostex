@@ -337,7 +337,7 @@ pub(super) fn notes_key(record: &Value, questions: &[PageQuestion]) -> String {
     key
 }
 
-/// Whether the page's record holds answers the reader typed or picked and has not sent.
+/// Whether the page's record holds something the reader typed or picked and has not sent.
 pub(crate) fn has_unsent_edits(gxserver_state_dir: &Path, id: &str) -> bool {
     let Some(record) = read_record(gxserver_state_dir, id) else {
         return false;
@@ -358,6 +358,10 @@ fn record_has_unsent_edits(gxserver_state_dir: &Path, id: &str, record: &Value) 
         .is_some_and(|by| super::store::page_exists(gxserver_state_dir, by))
     {
         return false;
+    }
+    // A change request that could not be sent waits in the page's box.
+    if super::change_send::unsent_words(record).is_some() {
+        return true;
     }
     let Some(draft) = record.get("draft").and_then(Value::as_object) else {
         return false;
