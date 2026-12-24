@@ -90,7 +90,8 @@ fn state_words(row: &CloudBox) -> String {
         }
         CloudBoxState::Idle => row
             .state_detail
-            .clone()
+            .as_deref()
+            .map(ghostex_i18n::tr_sent)
             .unwrap_or_else(|| "idle".to_string()),
         CloudBoxState::Running => "running".to_string(),
         other => other.as_str().to_string(),
@@ -205,7 +206,7 @@ impl GhostexGpuiApp {
             }
             if matches!(row.state, CloudBoxState::Idle | CloudBoxState::Failed) {
                 if let Some(detail) = &row.state_detail {
-                    tooltip.push(detail.clone());
+                    tooltip.push(ghostex_i18n::tr_sent(detail));
                 }
             }
         }

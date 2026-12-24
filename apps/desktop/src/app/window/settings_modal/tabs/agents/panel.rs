@@ -11,7 +11,7 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, ROW_PADDING_X, RowSpec, SELECT_WIDTH, setting_row,
     settings_button_sized, settings_list_item, settings_select, settings_select_described,
-    wrapped_tooltip_text,
+    toggle_field, wrapped_tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
@@ -72,6 +72,8 @@ fn off_note(p: &SettingsPalette, name: &str) -> AnyElement {
 
 /// Width of the Name and Command inputs.
 const INPUT_WIDTH: f32 = 300.0;
+/// Whether the user's own Codex chats show in the Codex app (server/src/codex_workers/launch.rs).
+pub(super) const CODEX_SHOW_GHOSTEX_CHATS: &str = "codexShowGhostexChats";
 
 /// The warning dot's tooltip on an Antigravity command that runs a custom agent.
 const ANTIGRAVITY_AGENT_FLAG_WARNING: &str = "Antigravity bills custom agents (--agent) at about 4x the usual quota. Put your instructions in AGENTS.md, GEMINI.md or a skill instead.";
@@ -525,20 +527,19 @@ impl AgentsTab {
                     cx,
                 );
                 children.push(panel_child(session_mode_row));
-                // Antigravity's private profile, on the computers gxserver runs it on (Linux:
-                // server/src/acp/antigravity_profile.rs `supported_here`).
-                // It applies to Native chats only, so it shows only while Session mode is Native.
-                // Hidden on every computer for now (settings-catalog availability.rs `NOT_OFFERED`).
-                if family == "antigravity"
-                    && current_mode == "non-cli"
-                    && cfg!(target_os = "linux")
-                    && ghostex_settings_catalog::availability::offered(
-                        super::antigravity_profile::PRIVATE_PROFILE,
-                    )
-                {
-                    for row in self.antigravity_profile_rows(p, window, cx) {
-                        children.push(panel_child(row));
-                    }
+                if family == "codex" {
+                    let values = self.store.read(cx).values();
+                    let row = toggle_field(
+                        self,
+                        p,
+                        CODEX_SHOW_GHOSTEX_CHATS,
+                        RowSpec::new("Show my chats in the Codex app")
+                            .description("Codex chats you start in Ghostex also show in the Codex app and in codex resume.\n\nTurn it off to keep that list to the chats you started in Codex. New ones, coordinators included, then stay in Ghostex, with the same sign-in, settings and connectors. Chats you already have stay where they are. Codex reads its memories in them but doesn't learn from them. Chats a coordinator's workers start never show there.")
+                            .keyed(&values, CODEX_SHOW_GHOSTEX_CHATS),
+                        values.bool(CODEX_SHOW_GHOSTEX_CHATS),
+                        cx,
+                    );
+                    children.push(panel_child(row));
                 }
             }
             if let Some(catalog) = crate::app::gx_chat::current_model_catalog() {

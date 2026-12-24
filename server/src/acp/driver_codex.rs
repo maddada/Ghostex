@@ -3831,7 +3831,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         .resume_session_id
         .as_deref()
         .map(str::trim)
-        .filter(|id| !id.is_empty() && !parsed.fork_session);
+        .filter(|id| !id.is_empty() && !parsed.fork_session && !parsed.open_now);
     let process_gen = Arc::new(AtomicU64::new(u64::from(deferred.is_none())));
 
     let mut proc_opt = if let Some(id) = deferred {

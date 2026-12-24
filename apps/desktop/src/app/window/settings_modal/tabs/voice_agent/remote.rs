@@ -333,7 +333,7 @@ impl VoiceAgentTab {
                 p,
                 PROVIDER,
                 RowSpec::new(title).description(format!(
-                    "Update Ghostex on {name} (Settings > Remote) to change its provider from here."
+                    "Update Ghostex on {name} (Settings > Devices) to change its provider from here."
                 )),
                 None,
                 control,

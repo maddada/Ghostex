@@ -762,7 +762,7 @@ fn nest_guest_threads(
         .flat_map(|(index, plan)| {
             plan.rows.iter().filter_map(move |row| {
                 let key = row.row.key.clone()?;
-                (row.row.is_coordinator
+                (row.row.folds_threads()
                     && !key.machine.is_local()
                     && !row.row.coordinator_remote_threads.is_empty())
                 .then(|| (index, key, row.row.coordinator_remote_threads.clone()))

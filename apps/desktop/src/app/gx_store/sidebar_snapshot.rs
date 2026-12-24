@@ -1216,6 +1216,7 @@ pub(crate) fn insert_coordinator_nesting(
                 "older": nesting.older_threads,
                 "olderShown": nesting.older_threads_shown,
                 "finished": nesting.finished_threads,
+                "olderAreSubworkers": nesting.older_are_subworkers,
                 "cleanupOffers": nesting.cleanup_offers,
                 "autoCleaned": nesting.auto_cleaned,
                 "autoCleanedUndo": nesting.auto_cleaned_undo,

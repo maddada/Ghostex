@@ -164,24 +164,24 @@ impl GhostexGpuiApp {
             .and_then(|key| self.gx_store.core.presentation().session(key))
             .is_some_and(|row| row.kind == SessionKind::Terminal);
         let title = match (step, terminal) {
-            (FailedStep::Sleep, false) => "Couldn't put the chat to sleep",
-            (FailedStep::Sleep, true) => "Couldn't put the terminal to sleep",
-            (FailedStep::Wake, false) => "Couldn't wake the chat",
-            (FailedStep::Wake, true) => "Couldn't wake the terminal",
-            (FailedStep::Close, false) => "Couldn't close the chat",
-            (FailedStep::Close, true) => "Couldn't close the terminal",
-            (FailedStep::Reload, false) => "Couldn't reload the chat",
-            (FailedStep::Reload, true) => "Couldn't reload the terminal",
+            (FailedStep::Sleep, false) => ghostex_i18n::tr("Couldn't put the chat to sleep"),
+            (FailedStep::Sleep, true) => ghostex_i18n::tr("Couldn't put the terminal to sleep"),
+            (FailedStep::Wake, false) => ghostex_i18n::tr("Couldn't wake the chat"),
+            (FailedStep::Wake, true) => ghostex_i18n::tr("Couldn't wake the terminal"),
+            (FailedStep::Close, false) => ghostex_i18n::tr("Couldn't close the chat"),
+            (FailedStep::Close, true) => ghostex_i18n::tr("Couldn't close the terminal"),
+            (FailedStep::Reload, false) => ghostex_i18n::tr("Couldn't reload the chat"),
+            (FailedStep::Reload, true) => ghostex_i18n::tr("Couldn't reload the terminal"),
         };
         let description = match step {
-            FailedStep::Close => {
-                "It's back in the sidebar. Try again, or restart Ghostex if it keeps happening."
-            }
-            FailedStep::Reload => {
-                "It may be asleep now. Click it in the sidebar to wake it, then try again."
-            }
+            FailedStep::Close => ghostex_i18n::tr(
+                "It's back in the sidebar. Try again, or restart Ghostex if it keeps happening.",
+            ),
+            FailedStep::Reload => ghostex_i18n::tr(
+                "It may be asleep now. Click it in the sidebar to wake it, then try again.",
+            ),
             FailedStep::Sleep | FailedStep::Wake => {
-                "Try again. If it keeps happening, restart Ghostex."
+                ghostex_i18n::tr("Try again. If it keeps happening, restart Ghostex.")
             }
         };
         self.dispatch_gpui_app_modal_toast("error", title, description, cx);

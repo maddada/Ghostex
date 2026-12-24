@@ -386,12 +386,14 @@ impl GpuiNoticeModalWindow {
                             )
                             .children(count),
                     )
-                    .children(item.message.clone().map(|message| {
+                    .children(item.message.as_deref().map(|message| {
                         Self::text(
                             13.0,
                             20.0,
                             p.muted,
-                            crate::app::screenshot_mode::masked_string(message),
+                            crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(
+                                message,
+                            )),
                         )
                     })),
             )

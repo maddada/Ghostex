@@ -53,8 +53,11 @@ const MODAL_WINDOW_CORNER_RADIUS: f32 = 12.0;
 /// Gives `window` the page's keyboard back. `activate_window` only marks an overlay window active:
 /// what is typed goes to whichever window's hidden text field holds the page's focus.
 pub(crate) fn focus_window_keyboard(window: &gpui::Window) {
+    focus_window_id_keyboard(window.window_handle().window_id().as_u64());
+}
+
+pub(crate) fn focus_window_id_keyboard(id: u64) {
     use wasm_bindgen::JsCast as _;
-    let id = window.window_handle().window_id().as_u64();
     if let Some(field) = web_sys::window()
         .and_then(|window| window.document())
         .and_then(|document| {

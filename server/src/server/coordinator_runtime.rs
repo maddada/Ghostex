@@ -1253,6 +1253,12 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
             }
         }
     }
+    for link in crate::agents::subworker_links::list_subworker_links(&db) {
+        let key = link.key();
+        if !link.is_remote() && link.closed_at.is_none() && !screen_keys.contains(&key) {
+            screen_keys.push(key);
+        }
+    }
     refresh_thread_screen_waits(state, &mut sessions, &screen_keys);
     crate::coordinators::load_audit(&state.paths);
     // The relayed account cards list the saved logins from the registry as last read
