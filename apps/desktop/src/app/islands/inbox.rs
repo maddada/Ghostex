@@ -26,6 +26,7 @@ impl GhostexGpuiApp {
 
     pub(crate) fn islands_show_inbox(&mut self, cx: &mut Context<Self>) {
         if self.islands_inbox().is_none() {
+            self.come_back_to_inbox_run();
             let app = cx.weak_entity();
             self.islands.inbox = Some(cx.new(|cx| InboxPage::new(app, cx)));
             self.islands_reconcile(cx);

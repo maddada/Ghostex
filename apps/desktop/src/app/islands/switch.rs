@@ -146,6 +146,12 @@ impl GhostexGpuiApp {
             false => self.gx_store_leave_flow_list(cx),
         }
         self.capture_view_pane_layout();
+        // The Inbox of the layout that goes keeps its place, but not a browser view on screen.
+        for inbox in [self.inbox_takeover.clone(), self.islands.inbox.clone()] {
+            if let Some(inbox) = inbox {
+                inbox.update(cx, |page, cx| page.off_screen(cx));
+            }
+        }
         self.islands.on = on;
         self.navigation_history_layout_changed();
         self.islands_sidebar(cx);

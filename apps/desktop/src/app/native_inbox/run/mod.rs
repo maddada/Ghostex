@@ -175,6 +175,13 @@ impl InboxPage {
         self.take_keyboard(window, cx);
     }
 
+    /// The page stays, but its window shows something else now. The next draw brings its Live page
+    /// back.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn off_screen(&mut self, cx: &mut Context<Self>) {
+        self.hide_live_page(cx);
+    }
+
     fn take_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
         live_page::reclaim_keyboard(window);
         window.focus(&self.focus, cx);
