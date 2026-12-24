@@ -61,5 +61,4 @@ pub use status_groups::{
     unified_list_settings, unified_tag_entries, GroupingPolicy, UnifiedByTags, UnifiedGroupHead,
     UnifiedTagEntry, UnifiedTagGroup, GROUPING_POLICY,
 };
-pub(crate) use tree::crew_team_status;
 pub use tree::{unified_coordinator_key, UnifiedCrew, UnifiedFolds};

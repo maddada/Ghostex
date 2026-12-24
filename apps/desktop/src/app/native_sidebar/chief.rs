@@ -118,7 +118,16 @@ impl GhostexGpuiApp {
                     .iter()
                     .any(|homed| homed == machine_id)
         };
-        if homed(snapshot.selected_machine_id.as_str()) {
+        // Without a home project it stands where the home would (gx-core home_space.rs).
+        let on_all_spaces =
+            snapshot.hud["settings"]["chiefShowOnAllSpaces"].as_bool() == Some(true);
+        let elsewhere = !unified
+            && !on_all_spaces
+            && snapshot
+                .spaces
+                .iter()
+                .any(|space| space.selected && space.id != ghostex_gx_core::HOME_SPACE_ID);
+        if homed(snapshot.selected_machine_id.as_str()) || elsewhere {
             return None;
         }
         let scale = appearance.scale;
@@ -375,7 +384,11 @@ impl GhostexGpuiApp {
         let home = snapshot
             .home_headers
             .iter()
-            .find(|home| home.group_id == group.group_id)?;
+            // In Ghostex Flow it is a group of its own (gx-core flow_lanes/groups.rs).
+            .find(|home| {
+                home.group_id == group.group_id
+                    || group.group_id == ghostex_gx_core::flow_lanes::FLOW_GHOSTEX_AI_GROUP
+            })?;
         if home.chief.is_some() || !chief_row_shown(snapshot.bots_mode || snapshot.gbots_mode) {
             return None;
         }

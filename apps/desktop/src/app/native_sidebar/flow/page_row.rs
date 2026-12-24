@@ -1,5 +1,5 @@
-//! A web page's row, under More chats while the page is in no lane and has no chat beside it. It has
-//! the measures and the fills of the chats' rows (sessions.rs).
+//! A web page's row, at the end of No project at Home while the page is in no lane and has no chat beside
+//! it. It has the measures and the fills of the chats' rows (sessions.rs).
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{ElementExt as _, h_flex};
 
-use ghostex_gx_core::flow_lanes::FlowPageRow;
+use ghostex_gx_core::LanePage;
 use serde_json::Value;
 
 use super::drag::PAGE_DRAG;
@@ -23,17 +23,17 @@ use crate::app::native_sidebar::drag_source::SidebarDragSource;
 use crate::app::native_sidebar::focus_order::{SidebarStopPlace, session_stop_key};
 use crate::app::native_sidebar::row_drag::{RowDragIdentity, RowDragPreview};
 use crate::app::native_sidebar::session_list::{SESSION_HEIGHT, SESSION_INSET_X, SESSION_SPACING};
-use crate::app::native_sidebar::{decorations, menus, threads, tooltips};
+use crate::app::native_sidebar::{decorations, menus, tooltips};
 use crate::app::screenshot_mode::masked_string;
 
 /// Where a chat of the list has its icon (sessions.rs).
-pub(in crate::app::native_sidebar) const PAGE_INDENT: f32 = 5.0 + threads::THREAD_INDENT;
+pub(in crate::app::native_sidebar) const PAGE_INDENT: f32 = 5.0;
 pub(in crate::app::native_sidebar) const PAGE_ICON: f32 = 14.0;
 
 impl GhostexGpuiApp {
-    pub(super) fn render_flow_page_row(
+    pub(in crate::app::native_sidebar) fn render_flow_page_row(
         &self,
-        page: &FlowPageRow,
+        page: &LanePage,
         hud: &Value,
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
@@ -81,10 +81,15 @@ impl GhostexGpuiApp {
                 right: card.right().as_f32(),
             },
         );
+        let (view, bounds_id) = (cx.weak_entity(), row_id.clone());
         let (open_id, close_id, menu_id) = (page.id.clone(), page.id.clone(), page.id.clone());
         let row = h_flex()
             .id(gpui::SharedString::from(row_id.clone()))
             .on_prepaint(menus::record_menu_owner(&owner))
+            .on_prepaint({
+                let (hint_rows, id) = (self.native_sidebar.hint_rows.clone(), row_id.clone());
+                move |bounds, _, _| hint_rows.note(&id, bounds)
+            })
             .role(gpui::Role::TreeItem)
             .aria_label(title.clone())
             .aria_description("web page")
@@ -185,6 +190,16 @@ impl GhostexGpuiApp {
                 )
             });
         div()
+            // How wide its tooltip is.
+            .on_children_prepainted(move |bounds, _, cx| {
+                let Some(bounds) = bounds.first().copied() else {
+                    return;
+                };
+                let _ = view.update(cx, |app, _| {
+                    let known = &mut app.native_sidebar.session_card_bounds;
+                    known.insert(bounds_id.clone(), bounds);
+                });
+            })
             .w_full()
             .pb(px(SESSION_SPACING * scale))
             .px(px(SESSION_INSET_X * scale))
