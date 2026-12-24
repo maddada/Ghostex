@@ -603,7 +603,12 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                                 flag_text(&parsed.flags, "recommended").unwrap_or_default();
                             params.insert(
                                 "answers".into(),
-                                json!(crate::coordinators::mark_answers(&answers, &recommended)),
+                                json!(crate::coordinators::mark_answers(
+                                    &answers,
+                                    &recommended,
+                                    params.contains_key("multiple"),
+                                )
+                                .map_err(|error| usage_error(&error))?),
                             );
                         } else if flag_text(&parsed.flags, "recommended").is_some() {
                             return Err(usage_error(
