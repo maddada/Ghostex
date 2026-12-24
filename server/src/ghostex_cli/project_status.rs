@@ -237,14 +237,15 @@ fn local_project(projects: &Value, flags: &Flags) -> CliResult<Value> {
         return Ok(project);
     }
     // A worktree outside the project folder: the project of its main checkout.
-    let main_checkout = std::process::Command::new("git")
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .current_dir(&folder)
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()))
-        .and_then(|git_dir| git_dir.parent().map(Path::to_path_buf));
+    let main_checkout = crate::platform::git_program::git_command(
+        &folder,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .output()
+    .ok()
+    .filter(|output| output.status.success())
+    .map(|output| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()))
+    .and_then(|git_dir| git_dir.parent().map(Path::to_path_buf));
     main_checkout
         .and_then(|checkout| holding(&checkout))
         .ok_or_else(|| {
