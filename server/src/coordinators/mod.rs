@@ -26,6 +26,7 @@ mod endpoint;
 mod finished_workers;
 mod guide_changes;
 mod handoff;
+mod held_done_cards;
 mod held_reports;
 mod idle_compaction;
 mod idle_progress;
@@ -123,6 +124,7 @@ pub use handoff::{
     record_imported_item, session_in_active_handoff, ReceiptEntry, RoleHandoffRecord,
     TransferReceipt, ROLE_HANDOFF_ENDPOINT,
 };
+pub(crate) use held_done_cards::*;
 pub use held_reports::*;
 pub use idle_compaction::*;
 pub use idle_progress::*;

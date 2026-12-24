@@ -87,9 +87,29 @@ pub(super) fn worker_keep_open_reason(
     if asks_something(&session) {
         return Some("it waits for the user".into());
     }
+    match crate::coordinators::read_thread(db, &key.0, &key.1) {
+        // Its coordinator is on another computer, and started it there.
+        Ok(None) => {}
+        Ok(Some(thread))
+            if crate::coordinators::started_by_coordinator(&session, &thread.coordinator_key()) => {
+        }
+        Ok(Some(_)) => return Some("it is a chat of the user's own".into()),
+        Err(_) => return Some("its record can't be read".into()),
+    }
     let Ok(Some(project)) = repository.get_project(&key.0) else {
         return Some("its project can't be read".into());
     };
+    // Its coordinator's "N merged worktrees" line needs the session for its answer and its Undo.
+    if crate::work_mode::presentation_session_work(&project, &session)
+        .is_some_and(|work| work["offerCleanup"] == json!(true))
+    {
+        return Some("its merged worktree waits for Clean up or Keep".into());
+    }
+    if crate::work_mode::presentation_auto_cleaned(&session, chrono::Utc::now().timestamp_millis())
+        .is_some()
+    {
+        return Some("the clean-up of its worktree can still be undone".into());
+    }
     let shared = project["path"]
         .as_str()
         .filter(|_| project.get("worktree").is_none_or(Value::is_null));

@@ -6,12 +6,18 @@
 //! picked: a finished worker closes two hours after it finishes; what it still needs from them goes to
 //! the Inbox first, then it closes; chats with no coordinator are left alone. Never one with unmerged
 //! or uncommitted work, a pinned one, one with an open question or a running job, or one that was
-//! opened again. On the first run after the update no old worker is closed and nothing old goes to the
-//! Inbox: only workers marked done from then on count.
+//! opened again. This replaces the hour of quiet of GitHub #2135, answered earlier the same day. Its
+//! other answer stands, for the ones that had already piled up: "Close them too, under the same
+//! rules", a few at a time and with nothing old in the Inbox.
+//!
+//! CDXC:Coordinators 2026-12-24 WHY:
+//! A finish is named by `resolvedAt`, which stays while a worker is done, and not by
+//! `lastResolvedAt`: Ghostex can mark a done worker done again (its last work item finishes), and
+//! that must not undo a keep open or count one that was opened again as newly finished.
 //! SEE-ALSO: server/src/server/session_keep_open.rs (the safety check, shared with subworkers),
 //! server/src/coordinators/open_points.rs (what it still needs from the user).
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use super::records::{now_iso, sql_error, SessionKey};
 use crate::domain::DomainStateError;
@@ -19,13 +25,16 @@ use crate::domain::DomainStateError;
 /// Settings > Coordinators > Close finished workers.
 pub const CLOSE_FINISHED_WORKERS_SETTING: &str = "closeFinishedWorkers";
 /// Reads and closes a finished worker for its coordinator on another computer: `{ projectId,
-/// sessionId, close }` answers `{ state: "closed" | "notYet" | "kept" | "unmerged" | "ready", reason, points }`. For a
-/// connected computer's gxserver only.
+/// sessionId, close }` answers `{ state: "closed" | "notYet" | "kept" | "unmerged" | "ready", reason,
+/// points }`. For a connected computer's gxserver only.
 pub const FINISHED_WORKERS_ENDPOINT: &str = "/api/finishedWorkers";
 /// How long a worker stays open after it was marked done, and after anything last happened in it.
 pub const CLOSE_AFTER_MS: i64 = 2 * 60 * 60 * 1_000;
 /// The `metadata` row with the time the pass first ran with the setting on.
 const SINCE_KEY: &str = "finishedWorkersSince";
+
+/// The `metadata` row that says the old finished workers were gone through.
+const OLD_MARKED_KEY: &str = "finishedWorkersOldMarked";
 
 /// A worker's computer ('' for this one), project and session.
 pub type FinishedWorkerKey = (String, String, String);
@@ -36,8 +45,10 @@ pub struct FinishedWorker {
     pub key: FinishedWorkerKey,
     pub coordinator: SessionKey,
     pub title: String,
-    /// The latest Mark Done.
+    /// When it was marked done.
     pub done_at: String,
+    /// It finished before the pass first ran.
+    pub is_old: bool,
     pub reported_at: Option<String>,
     pub asked_for: Option<String>,
     pub held_for: Option<String>,
@@ -67,6 +78,7 @@ pub enum FinishedMark {
     KeepOpen,
     Asked,
     Held,
+    Old,
 }
 
 fn iso_ms(value: &str) -> Option<i64> {
@@ -75,8 +87,8 @@ fn iso_ms(value: &str) -> Option<i64> {
         .map(|at| at.timestamp_millis())
 }
 
-/// Since when finished workers count. The first call sets it to now, so everything finished before
-/// is left as it is; [`forget_finished_since`] ends it while the setting is off, so switching it on
+/// Since when finished workers count. The first call sets it to now, so nothing that finished before
+/// goes to the Inbox; [`forget_finished_since`] ends it while the setting is off, so switching it on
 /// later starts afresh too.
 pub fn finished_since(db: &Connection) -> Result<String, DomainStateError> {
     let now = now_iso();
@@ -91,6 +103,78 @@ pub fn finished_since(db: &Connection) -> Result<String, DomainStateError> {
         |row| row.get(0),
     )
     .map_err(sql_error)
+}
+
+/// The local workers marked done by `since` whose session is still open.
+pub fn list_old_finished_workers(
+    db: &Connection,
+    since: &str,
+) -> Result<Vec<FinishedWorker>, DomainStateError> {
+    let mut statement = db
+        .prepare(
+            r#"
+            SELECT t.projectId, t.sessionId, t.coordinatorProjectId, t.coordinatorSessionId,
+                   t.resolvedAt, t.reportedAt
+            FROM coordinator_threads t
+            JOIN sessions s ON s.projectId = t.projectId AND s.sessionId = t.sessionId
+            WHERE t.resolvedAt <= ?1 AND s.lifecycleState <> 'stopped'
+            "#,
+        )
+        .map_err(sql_error)?;
+    let rows = statement
+        .query_map([since], |row| {
+            Ok(FinishedWorker {
+                key: (String::new(), row.get(0)?, row.get(1)?),
+                coordinator: (row.get(2)?, row.get(3)?),
+                title: String::new(),
+                done_at: row.get(4)?,
+                is_old: true,
+                reported_at: row.get(5)?,
+                asked_for: None,
+                held_for: None,
+            })
+        })
+        .map_err(sql_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(sql_error)?;
+    Ok(rows)
+}
+
+/// Whether [`mark_old_finished_workers`] ran, which happens once.
+pub fn old_finished_workers_marked(db: &Connection) -> Result<bool, DomainStateError> {
+    db.query_row(
+        "SELECT 1 FROM metadata WHERE key = ?1",
+        [OLD_MARKED_KEY],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|found| found.is_some())
+    .map_err(sql_error)
+}
+
+/// Lets `workers` close too and remembers that this was done, all or nothing, so a restart never
+/// marks again: one opened or kept open later is left alone.
+pub fn mark_old_finished_workers(
+    db: &Connection,
+    workers: &[FinishedWorker],
+) -> Result<(), DomainStateError> {
+    let transaction =
+        Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(sql_error)?;
+    for worker in workers {
+        mark_finished_worker(
+            &transaction,
+            &worker.key,
+            FinishedMark::Old,
+            &worker.done_at,
+        )?;
+    }
+    transaction
+        .execute(
+            "INSERT OR REPLACE INTO metadata (key, value, updatedAt) VALUES (?1, '{}', ?2)",
+            params![OLD_MARKED_KEY, now_iso()],
+        )
+        .map_err(sql_error)?;
+    transaction.commit().map_err(sql_error)
 }
 
 /// Whether finished workers close by themselves: on unless Settings turned it off.
@@ -110,8 +194,8 @@ pub fn forget_finished_since(db: &Connection) -> Result<(), DomainStateError> {
         .map_err(sql_error)
 }
 
-/// The workers marked done after `since`, on this computer and on others, oldest first. Without the
-/// ones that closed after this finish (one that is open again was opened by someone) and the ones
+/// The workers marked done after `since`, on this computer and on others, oldest first, then the old
+/// ones that may close too ([`mark_old_finished_workers`]). Without the ones that closed after this finish (one that is open again was opened by someone) and the ones
 /// marked done with keep open.
 pub fn list_finished_workers(
     db: &Connection,
@@ -120,10 +204,10 @@ pub fn list_finished_workers(
     let mut statement = db
         .prepare_cached(
             r#"
-            SELECT d.*, f.askedFor, f.heldFor
+            SELECT d.*, f.askedFor, f.heldFor, d.doneAt <= ?1 AS isOld
             FROM (
               SELECT '' AS serverId, t.projectId, t.sessionId, t.coordinatorProjectId, t.coordinatorSessionId,
-                     COALESCE(s.title, '') AS title, COALESCE(t.lastResolvedAt, t.resolvedAt) AS doneAt, t.reportedAt
+                     COALESCE(s.title, '') AS title, t.resolvedAt AS doneAt, t.reportedAt
               FROM coordinator_threads t
               LEFT JOIN sessions s ON s.projectId = t.projectId AND s.sessionId = t.sessionId
               WHERE t.resolvedAt IS NOT NULL
@@ -134,9 +218,9 @@ pub fn list_finished_workers(
             ) d
             LEFT JOIN finished_workers f
               ON f.serverId = d.serverId AND f.projectId = d.projectId AND f.sessionId = d.sessionId
-            WHERE d.doneAt > ?1
+            WHERE (d.doneAt > ?1 OR f.oldFor IS d.doneAt)
               AND f.closedFor IS NOT d.doneAt AND f.keepOpenFor IS NOT d.doneAt
-            ORDER BY d.doneAt
+            ORDER BY isOld, d.doneAt
             "#,
         )
         .map_err(sql_error)?;
@@ -150,6 +234,7 @@ pub fn list_finished_workers(
                 reported_at: row.get(7)?,
                 asked_for: row.get(8)?,
                 held_for: row.get(9)?,
+                is_old: row.get(10)?,
             })
         })
         .map_err(sql_error)?
@@ -165,7 +250,7 @@ pub fn done_at_now(
 ) -> Result<Option<String>, DomainStateError> {
     let (sql, server) = if key.0.is_empty() {
         (
-            "SELECT COALESCE(lastResolvedAt, resolvedAt) FROM coordinator_threads WHERE ?1 = '' AND projectId = ?2 AND sessionId = ?3 AND resolvedAt IS NOT NULL",
+            "SELECT resolvedAt FROM coordinator_threads WHERE ?1 = '' AND projectId = ?2 AND sessionId = ?3 AND resolvedAt IS NOT NULL",
             "",
         )
     } else {
@@ -190,6 +275,7 @@ pub fn mark_finished_worker(
         FinishedMark::KeepOpen => "keepOpenFor",
         FinishedMark::Asked => "askedFor",
         FinishedMark::Held => "heldFor",
+        FinishedMark::Old => "oldFor",
     };
     db.execute(
         &format!(
@@ -237,6 +323,7 @@ mod tests {
     fn finish(db: &Connection, session: &str) {
         std::thread::sleep(std::time::Duration::from_millis(3));
         link_thread(db, "P1", session, "P1", "G1", "task").unwrap();
+        set_thread_resolved(db, "P1", session, false).unwrap();
         set_thread_resolved(db, "P1", session, true).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(3));
     }
@@ -270,6 +357,33 @@ mod tests {
     }
 
     #[test]
+    fn old_ones_that_were_gone_through_once_come_after_the_new_ones() {
+        let db = db();
+        finish(&db, "old");
+        finish(&db, "kept");
+        let since = finished_since(&db).unwrap();
+        assert!(!old_finished_workers_marked(&db).unwrap());
+        let mut old = list_finished_workers(&db, "").unwrap();
+        old.retain(|worker| worker.key.2 == "old");
+        mark_old_finished_workers(&db, &old).unwrap();
+        assert!(old_finished_workers_marked(&db).unwrap());
+        finish(&db, "new");
+        let listed = list_finished_workers(&db, &since).unwrap();
+        let found: Vec<_> = listed
+            .iter()
+            .map(|worker| (worker.key.2.as_str(), worker.is_old))
+            .collect();
+        assert_eq!(found, [("new", false), ("old", true)]);
+
+        // Opened again and finished again, it is a new one.
+        finish(&db, "old");
+        assert!(list_finished_workers(&db, &since)
+            .unwrap()
+            .iter()
+            .all(|worker| !worker.is_old));
+    }
+
+    #[test]
     fn a_worker_is_due_two_hours_after_its_finish_and_its_last_activity() {
         let db = db();
         let since = finished_since(&db).unwrap();
@@ -299,6 +413,10 @@ mod tests {
         assert_eq!(sessions(&db, &since), ["G2"]);
 
         keep_finished_worker_open(&db, &local("G2")).unwrap();
+        assert_eq!(sessions(&db, &since), Vec::<String>::new());
+        // Marked done again while it is done, as Ghostex does when its last work item finishes.
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        set_thread_resolved(&db, "P1", "G2", true).unwrap();
         assert_eq!(sessions(&db, &since), Vec::<String>::new());
         finish(&db, "G2");
         assert_eq!(sessions(&db, &since), ["G2"]);

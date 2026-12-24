@@ -110,12 +110,34 @@ pub(crate) fn add_subworker_link(
     opener: &SessionKey,
     title: &str,
 ) -> Result<bool, DomainStateError> {
+    insert_subworker_link(db, server_id, subworker, opener, title, None)
+}
+
+/// Records a subworker here that only folds: with `closedAt` set from the start, it never closes by
+/// itself, like one opened again.
+pub(super) fn add_folded_subworker_link(
+    db: &Connection,
+    subworker: &SessionKey,
+    opener: &SessionKey,
+    title: &str,
+) -> Result<bool, DomainStateError> {
+    insert_subworker_link(db, "", subworker, opener, title, Some(now_iso()))
+}
+
+fn insert_subworker_link(
+    db: &Connection,
+    server_id: &str,
+    subworker: &SessionKey,
+    opener: &SessionKey,
+    title: &str,
+    closed_at: Option<String>,
+) -> Result<bool, DomainStateError> {
     if server_id.is_empty() && subworker == opener {
         return Ok(false);
     }
     db.execute(
-        "INSERT OR IGNORE INTO subworker_links (serverId, projectId, sessionId, openerProjectId, openerSessionId, title, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-        params![server_id, subworker.0, subworker.1, opener.0, opener.1, title, now_iso()],
+        "INSERT OR IGNORE INTO subworker_links (serverId, projectId, sessionId, openerProjectId, openerSessionId, title, closedAt, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+        params![server_id, subworker.0, subworker.1, opener.0, opener.1, title, closed_at, now_iso()],
     )
     .map(|added| added > 0)
     .map_err(sql_error)

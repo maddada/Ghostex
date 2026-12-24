@@ -41,8 +41,10 @@ pub fn gbot_cards(pair: &ToolPair<'_>) -> Vec<Value> {
     chat_cards_in(output)
         .into_iter()
         .filter(|card| {
-            matches!(str_of(card, "kind"), GBOT_ADDED | ROUTINE_SET | THEME_CHANGED)
-                && !str_of(card, "changeId").is_empty()
+            matches!(
+                str_of(card, "kind"),
+                GBOT_ADDED | ROUTINE_SET | THEME_CHANGED
+            ) && !str_of(card, "changeId").is_empty()
         })
         .map(|card| {
             if str_of(&card, "kind") == ROUTINE_SET {
@@ -94,7 +96,8 @@ fn card_state(entry: &GbotCardEntry) -> Value {
     let bot_exists = change.is_some_and(|change| change.get("bot").is_some_and(Value::is_object));
     let undoable = change.is_some_and(|change| change.get("undoable") == Some(&Value::Bool(true)));
     let note = if undone {
-        "Undone. Its chats were closed; you can still find them in Previous Sessions.".to_string()
+        "Undone. Its chats were closed; you can still find them when you search closed chats."
+            .to_string()
     } else if change.is_some() && !undoable {
         change
             .and_then(|change| change.get("undoProblem"))

@@ -16,6 +16,9 @@ use crate::coordinators::{
 use crate::presentation::effective_lifecycle_state;
 use crate::session_chat_queue_runtime::SessionChatTranscriptGate;
 
+use super::coordinator_active_sends::{
+    deliver_active_send, enqueue_active_send, take_due_active_sends, PendingActiveSend,
+};
 use super::coordinator_compaction::{
     enqueue_note_if_holding, run_coordinator_compaction, CompactionStart,
     CoordinatorCompactionTracker, NoteHold, QueuedCoordinatorNote, QueuedNoteThread,
@@ -560,36 +563,6 @@ struct Delivery {
     batch_post_compaction: bool,
 }
 
-/// One pending async wake or worker scope-update message enqueued synchronously from an HTTP
-/// handler (`item delivered`, `item drop`, non-worker `item done`, `item scope`) and dispatched
-/// on the supervisor loop's next tick.
-#[derive(Clone, Debug)]
-struct PendingActiveSend {
-    target: SessionKey,
-    remote_server_id: Option<String>,
-    message: String,
-    request_id: String,
-    /// Optional `(coord, item_number, thread_key, scope_version)` recorded once delivered.
-    scope_sync: Option<(SessionKey, i64, String, u32)>,
-}
-
-fn pending_active_sends() -> &'static Mutex<Vec<PendingActiveSend>> {
-    static QUEUE: std::sync::OnceLock<Mutex<Vec<PendingActiveSend>>> = std::sync::OnceLock::new();
-    QUEUE.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-fn enqueue_active_send(item: PendingActiveSend) {
-    if let Ok(mut q) = pending_active_sends().lock() {
-        if q.len() < 128
-            && !q
-                .iter()
-                .any(|existing| existing.request_id == item.request_id)
-        {
-            q.push(item);
-        }
-    }
-}
-
 /// Fires any confirmed `AfterApproval` standing rules for the v2 coordinator owning
 /// `(project_id, session_id)` (either directly or as a linked worker thread), used when the owner
 /// answers a Live page (`visual_pages/answers.rs`) or an Inbox/needs-you question
@@ -636,21 +609,17 @@ pub(crate) fn notify_after_approval_for_session(
     } else {
         clean_ref.to_string()
     };
-    enqueue_active_send(PendingActiveSend {
-        target: live_target,
-        remote_server_id: None,
-        message: block,
-        request_id: format!("rule-after-approval:{req_suffix}"),
-        scope_sync: None,
-    });
+    enqueue_active_send(
+        db,
+        PendingActiveSend {
+            target: live_target,
+            remote_server_id: None,
+            message: block,
+            request_id: format!("rule-after-approval:{req_suffix}"),
+            scope_sync: None,
+        },
+    );
     true
-}
-
-fn take_pending_active_sends() -> Vec<PendingActiveSend> {
-    pending_active_sends()
-        .lock()
-        .map(|mut q| std::mem::take(&mut *q))
-        .unwrap_or_default()
 }
 
 fn active_pipeline_sweep_due(now: i64) -> bool {
@@ -955,51 +924,6 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
             }
         }
     });
-}
-
-async fn deliver_active_send(state: &Arc<AppState>, active: PendingActiveSend) {
-    let ok = if let Some(ref server_id) = active.remote_server_id {
-        let server_id = server_id.clone();
-        let pid = active.target.0.clone();
-        let sid = active.target.1.clone();
-        let text = active.message.clone();
-        let req_id = active.request_id.clone();
-        tokio::task::spawn_blocking(move || {
-            let Some(computer) = crate::connected_computers::find(&server_id)
-                .filter(|c| c.agent_access && c.waiting.is_none())
-            else {
-                return false;
-            };
-            crate::gbots::call_computer(
-                &computer,
-                "/api/sendSessionChatMessage",
-                json!({
-                    "projectId": pid,
-                    "sessionId": sid,
-                    "text": text,
-                    "sendRequestId": req_id,
-                }),
-            )
-            .is_ok()
-        })
-        .await
-        .unwrap_or(false)
-    } else {
-        send_to_coordinator(state, &active.target, &active.message, &active.request_id)
-            .await
-            .is_ok()
-    };
-    if ok {
-        if let Some((coord, item_num, thread_key, ver)) = active.scope_sync {
-            let sync_state = state.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                if let Ok(db) = open_gxserver_database(&sync_state.paths) {
-                    coordinators::mark_thread_scope_synced(&db, &coord, item_num, &thread_key, ver);
-                }
-            })
-            .await;
-        }
-    }
 }
 
 pub(super) fn now_ms() -> i64 {
@@ -1322,17 +1246,15 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
     );
     // Active coordinator pipeline sweep (W181, Q1119 `unowned-pipeline-wake`): wake idle v2
     // coordinators when an open Outcome Item sits unowned for >=2m or a `--until` date is due.
-    output.active_sends.extend(take_pending_active_sends());
     let sweep_now = now_ms();
     if coordinator_keys_valid && active_pipeline_sweep_due(sweep_now) {
-        output.active_sends.extend(collect_active_pipeline_wakes(
-            state,
-            &db,
-            &coordinator_keys,
-            &mut sessions,
-            sweep_now,
-        ));
+        for wake in
+            collect_active_pipeline_wakes(state, &db, &coordinator_keys, &mut sessions, sweep_now)
+        {
+            enqueue_active_send(&db, wake);
+        }
     }
+    output.active_sends = take_due_active_sends(&db);
     if coordinator_hygiene_sweep_due(sweep_now) {
         run_coordinator_hygiene_sweep(&db);
     }
@@ -5495,6 +5417,17 @@ pub(crate) fn handle_coordinator_http_with_caller(
             // - Q1114 `demote-old-page-cta` + `honest-digest-no-wake`: demote already-answered,
             //   opened/seen, retired, or open-ping Live pages out of the footer action button into
             //   collapsed Details, and record exact Inbox placement on `ThreadTurnSelfAction`.
+            if !matches!(
+                gate_outcome,
+                crate::coordinators::CompletionGateOutcome::HoldMidstep { .. }
+            ) {
+                crate::coordinators::settle_held_done_cards(
+                    db,
+                    &coord_key,
+                    done_item_num,
+                    &gate_outcome,
+                );
+            }
             match page_coverage {
                 DonePageCoverage::StatusPage => {
                     if let Some(obj) = output.result.as_object_mut() {
@@ -5541,6 +5474,23 @@ pub(crate) fn handle_coordinator_http_with_caller(
                                     ),
                                 );
                             }
+                            let text_of = |key: &str| {
+                                output.result[key]
+                                    .as_str()
+                                    .map(str::trim)
+                                    .unwrap_or_default()
+                                    .to_string()
+                            };
+                            crate::coordinators::hold_done_card(
+                                db,
+                                &coord_key,
+                                crate::coordinators::HeldDoneCard {
+                                    item: done_item_num,
+                                    headline: text_of("doneHeadline"),
+                                    note: text_of("doneNote"),
+                                    thread: text_of("threadTitle"),
+                                },
+                            );
                             if let Some(obj) = output.result.as_object_mut() {
                                 obj.insert("statusDelivery".to_string(), json!("held-midstep"));
                                 obj.insert("heldFor".to_string(), json!(held_for));
@@ -5581,52 +5531,16 @@ pub(crate) fn handle_coordinator_http_with_caller(
                                     best_release,
                                     extra_links,
                                 } => {
-                                    for url in extra_links {
-                                        if !links.iter().any(|existing| existing == &url) {
-                                            links.push(url);
-                                        }
-                                    }
-                                    let eff_landed = if landed.is_empty()
-                                        || landed.eq_ignore_ascii_case("none")
-                                    {
-                                        best_landed
-                                    } else {
-                                        landed.to_string()
-                                    };
-                                    let eff_rel = if release.is_empty() {
-                                        best_release
-                                    } else {
-                                        release.to_string()
-                                    };
-                                    let rollup_lines: Vec<String> = pieces
-                                        .iter()
-                                        .map(|p| {
-                                            if p.summary.trim().is_empty() {
-                                                format!("- {} {}", p.reference, p.title)
-                                            } else {
-                                                format!(
-                                                    "- {} {}: {}",
-                                                    p.reference,
-                                                    p.title,
-                                                    p.summary.trim()
-                                                )
-                                            }
-                                        })
-                                        .collect();
-                                    let merged_note = if note.is_empty() {
-                                        format!(
-                                            "All {} parts completed:\n{}",
-                                            pieces.len(),
-                                            rollup_lines.join("\n")
-                                        )
-                                    } else {
-                                        format!(
-                                            "{note}\n\nAll {} parts completed:\n{}",
-                                            pieces.len(),
-                                            rollup_lines.join("\n")
-                                        )
-                                    };
-                                    (eff_landed, eff_rel, merged_note)
+                                    rolled_up_done_card(
+                                        landed,
+                                        release,
+                                        note,
+                                        &pieces,
+                                        best_landed,
+                                        best_release,
+                                        extra_links,
+                                        &mut links,
+                                    )
                                 }
                                 _ => (landed.to_string(), release.to_string(), note.to_string()),
                             };
@@ -5802,6 +5716,33 @@ pub(crate) fn handle_coordinator_http_with_caller(
             }
         }
     }
+    // A change that ended the last hold on a finished piece posts its card now
+    // (coordinator_held_cards.rs).
+    if matches!(
+        endpoint_path,
+        "/api/coordinatorWork" | "/api/coordinatorBoard"
+    ) && params
+        .get("op")
+        .and_then(Value::as_str)
+        .is_some_and(|op| !matches!(op, "read" | "list"))
+    {
+        let scoped = output.result.get("workerScoped") == Some(&Value::Bool(true));
+        let text = |value: Option<&Value>| {
+            value
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let coord_key = if scoped {
+            (
+                text(output.result.get("coordinatorProjectId")),
+                text(output.result.get("coordinatorSessionId")),
+            )
+        } else {
+            (text(params.get("projectId")), text(params.get("sessionId")))
+        };
+        super::coordinator_held_cards::post_released_done_cards(state, db, repository, &coord_key);
+    }
     // Active coordinator hooks after `/api/coordinatorWork` (`W181`, Q1119):
     // 1. Scope-version update push + stale review Live page retirement (`scope-version-guard`).
     // 2. Wake coordinator when `delivered`, `drop`, or non-worker `done` unblocks waiting items
@@ -5914,18 +5855,21 @@ pub(crate) fn handle_coordinator_http_with_caller(
                     None => format!("{pid}:{sid}"),
                 };
                 pushed_refs.push(tkey.clone());
-                enqueue_active_send(PendingActiveSend {
-                    target: (pid, sid),
-                    remote_server_id: srv,
-                    message: pushed_msg.clone(),
-                    request_id: format!("scope-update:{item_ref}:v{scope_ver}:{tkey}"),
-                    scope_sync: (item_num > 0).then_some((
-                        coord_key.clone(),
-                        item_num,
-                        tkey,
-                        scope_ver,
-                    )),
-                });
+                enqueue_active_send(
+                    db,
+                    PendingActiveSend {
+                        target: (pid, sid),
+                        remote_server_id: srv,
+                        message: pushed_msg.clone(),
+                        request_id: format!("scope-update:{item_ref}:v{scope_ver}:{tkey}"),
+                        scope_sync: (item_num > 0).then_some((
+                            coord_key.clone(),
+                            item_num,
+                            tkey,
+                            scope_ver,
+                        )),
+                    },
+                );
             }
             if !pushed_refs.is_empty() {
                 if let Some(obj) = output.result.as_object_mut() {
@@ -5949,7 +5893,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
                 } else {
                     format!("{kind} ({event_name})")
                 };
-                enqueue_active_send(PendingActiveSend {
+                enqueue_active_send(db, PendingActiveSend {
                     target: coord_key.clone(),
                     remote_server_id: None,
                     message: format!(
@@ -5973,13 +5917,16 @@ pub(crate) fn handle_coordinator_http_with_caller(
                 (!title.is_empty()).then_some(title),
                 None,
             ) {
-                enqueue_active_send(PendingActiveSend {
-                    target: live_target,
-                    remote_server_id: None,
-                    message: block,
-                    request_id: format!("rule-after-approval:{item_ref}:{}", now_ms()),
-                    scope_sync: None,
-                });
+                enqueue_active_send(
+                    db,
+                    PendingActiveSend {
+                        target: live_target,
+                        remote_server_id: None,
+                        message: block,
+                        request_id: format!("rule-after-approval:{item_ref}:{}", now_ms()),
+                        scope_sync: None,
+                    },
+                );
                 if let Some(obj) = output.result.as_object_mut() {
                     obj.insert("afterApprovalTriggered".to_string(), json!(true));
                 }
@@ -6022,7 +5969,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
                                 .unwrap_or_else(|| wref.clone())
                         })
                         .collect();
-                    enqueue_active_send(PendingActiveSend {
+                    enqueue_active_send(db, PendingActiveSend {
                         target: coord_key.clone(),
                         remote_server_id: None,
                         message: format!(
@@ -6139,6 +6086,62 @@ pub(crate) fn handle_coordinator_http_with_caller(
         }
     }
     Ok(output.result)
+}
+
+/// Where a consolidated Finished card landed, its release and its note, from the pieces it speaks
+/// for; their links join `links`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn rolled_up_done_card(
+    landed: &str,
+    release: &str,
+    note: &str,
+    pieces: &[crate::coordinators::ConsolidatedPiece],
+    best_landed: String,
+    best_release: String,
+    extra_links: Vec<String>,
+    links: &mut Vec<String>,
+) -> (String, String, String) {
+    for url in extra_links {
+        if !links.iter().any(|existing| existing == &url) {
+            links.push(url);
+        }
+    }
+    let landed = if landed.is_empty() || landed.eq_ignore_ascii_case("none") {
+        best_landed
+    } else {
+        landed.to_string()
+    };
+    let release = if release.is_empty() {
+        best_release
+    } else {
+        release.to_string()
+    };
+    let lines: Vec<String> = pieces
+        .iter()
+        .map(|piece| {
+            if piece.summary.trim().is_empty() {
+                format!("- {} {}", piece.reference, piece.title)
+            } else {
+                format!(
+                    "- {} {}: {}",
+                    piece.reference,
+                    piece.title,
+                    piece.summary.trim()
+                )
+            }
+        })
+        .collect();
+    let rolled = format!(
+        "All {} parts completed:\n{}",
+        pieces.len(),
+        lines.join("\n")
+    );
+    let note = if note.is_empty() {
+        rolled
+    } else {
+        format!("{note}\n\n{rolled}")
+    };
+    (landed, release, note)
 }
 
 /// How a work item finishing via `item done` is already represented by a Live page in the
@@ -6281,7 +6284,7 @@ fn classify_done_page_coverage(
 /// Lowercase `/visual/<id>` page ids among `links` that must NOT become a Done card's primary
 /// footer action button (`Q1114` `demote-old-page-cta`): any Live page that is already answered,
 /// retired, opened, dismissed/removed, or currently open as a Ping in the coordinator's Inbox.
-fn demoted_done_page_ids(
+pub(super) fn demoted_done_page_ids(
     state: &AppState,
     db: &rusqlite::Connection,
     coord_pid: &str,
@@ -6338,7 +6341,7 @@ fn demoted_done_page_ids(
 /// User (W243 Q1201 "Only the page"): when a finished piece of work has a report page, Statuses
 /// shows only the page, with no Done card; work with no page still gets its Done card. Extends the
 /// W186 rule that skipped it only for a page published in the same turn or a question page.
-fn item_has_status_page(
+pub(super) fn item_has_status_page(
     state: &AppState,
     db: &rusqlite::Connection,
     worker_scoped: bool,
@@ -6455,7 +6458,7 @@ fn declared_link_purposes(
 /// What each Live page among a Finished card's `links` is for: the purpose this `item done`
 /// declared, else the one its publishing agent stored on the page's record. Pages with neither
 /// are left out, so their button stays "Open Live page" (coordinators/link_purpose.rs).
-fn finished_link_purposes(
+pub(super) fn finished_link_purposes(
     state: &AppState,
     links: &[String],
     declared: &[(String, crate::coordinators::LinkPurpose)],

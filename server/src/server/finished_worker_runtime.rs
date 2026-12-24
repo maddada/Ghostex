@@ -33,6 +33,10 @@ const UNMERGED_RETRY_MS: i64 = 30 * 60_000;
 
 /// A check there runs git and asks GitHub, one after the other.
 const REMOTE_LOOK_TIMEOUT: Duration = Duration::from_secs(180);
+/// How many workers here one pass looks into (their folders, chat and pull requests) and closes, at
+/// most, so a pile of old ones goes a few at a time.
+const LOOKS_PER_PASS: usize = 8;
+const CLOSES_PER_PASS: usize = 3;
 const NO_ANSWER: &str = "its computer did not answer";
 
 type RetryAt = HashMap<FinishedWorkerKey, i64>;
@@ -104,11 +108,15 @@ fn tick(state: &AppState, retry_at: &mut RetryAt, remote: bool) -> Option<()> {
         return coordinators::forget_finished_since(&db).ok();
     }
     let since = coordinators::finished_since(&db).ok()?;
+    if !remote {
+        super::finished_worker_backlog::mark_old_workers(state, &db, &since)?;
+    }
     let workers = coordinators::list_finished_workers(&db, &since).ok()?;
     retry_at.retain(|key, _| workers.iter().any(|worker| worker.key == *key));
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     // One that does not answer is not asked about its other workers in this pass.
     let mut silent = HashSet::new();
+    let (mut looks, mut closes) = (0, 0);
     for worker in workers.iter().filter(|worker| worker.is_remote() == remote) {
         // Seen closed at once, so one that is opened again before it was due stays open.
         let key = worker.session_key();
@@ -117,6 +125,9 @@ fn tick(state: &AppState, retry_at: &mut RetryAt, remote: bool) -> Option<()> {
             continue;
         }
         if retry_at.get(&worker.key).is_some_and(|at| now_ms() < *at) {
+            continue;
+        }
+        if !remote && (looks >= LOOKS_PER_PASS || closes >= CLOSES_PER_PASS) {
             continue;
         }
         let look = match remote {
@@ -137,6 +148,8 @@ fn tick(state: &AppState, retry_at: &mut RetryAt, remote: bool) -> Option<()> {
             Look::Ready(points) => settle(state, &db, worker, points),
             other => other,
         };
+        looks += usize::from(!matches!(look, Look::NotYet));
+        closes += usize::from(matches!(look, Look::Closed));
         match look {
             Look::Closed => {
                 let _ = mark(&db, worker, FinishedMark::Closed);
@@ -188,6 +201,9 @@ fn look_at(
     if !due {
         return Look::NotYet;
     }
+    if let Some(reason) = protected(state, db, &repository, &session) {
+        return Look::Kept(reason);
+    }
     if let Some(reason) = super::session_keep_open::worker_keep_open_reason(db, &repository, key) {
         return match reason {
             KeepsWorker::State(reason) => Look::Kept(reason.into()),
@@ -212,6 +228,38 @@ fn look_at(
             })
             .collect(),
     )
+}
+
+/// The rules every chat Ghostex closes by itself goes through (pins, tags, automations, reminders,
+/// approvals, messages on their way, …), and whether someone looks at it now.
+fn protected(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    session: &Value,
+) -> Option<String> {
+    let now = crate::presentation::now_iso();
+    let report = crate::cleanup::inspect_session_protection(state, db, repository, session, &now);
+    if !report.eligible {
+        let holds = report.reasons.iter().find(|reason| {
+            !matches!(
+                reason.as_str(),
+                // Being awake or not looked at yet is no reason to stay, and a line of work goes on
+                // without its finished worker. Whether it works or asks is checked on its own.
+                "activeOrUnknownLifecycle" | "activeSession:attention" | "attachedToOpenWorkItem"
+            )
+        });
+        if let Some(reason) = holds {
+            return Some(reason.clone());
+        }
+    }
+    if crate::presentation::effective_lifecycle_state(session) == "sleeping" {
+        return None;
+    }
+    let seen = crate::zmx::provider_zmx_session_name(session)
+        .ok()
+        .and_then(|name| crate::zmx::zmx_session_has_visible_client(&name));
+    (seen != Some(false)).then(|| "someone has it on screen".to_string())
 }
 
 /// The coordinator's half: nothing of the worker is still asked, its open points go to the Inbox,
@@ -264,6 +312,10 @@ fn settle(
                 )
             })
             .partition(|point| point.for_coordinator);
+        // Nothing from before the update fills the Inbox.
+        if worker.is_old && (!theirs.is_empty() || !points.is_empty()) {
+            return Look::Kept("it finished long ago and still names something to do".into());
+        }
         if !file_points(state, db, worker, &thread, &points) {
             return Look::Kept("its open points could not be added to the Inbox".into());
         }
@@ -371,7 +423,7 @@ fn file_points(
 
 /// Its coordinator hears once, with its next message, what keeps the worker open.
 fn tell_unmerged(db: &rusqlite::Connection, worker: &FinishedWorker, what: &str) {
-    if worker.held_for.as_deref() == Some(worker.done_at.as_str()) {
+    if worker.is_old || worker.held_for.as_deref() == Some(worker.done_at.as_str()) {
         return;
     }
     coordinators::record_coordinator_digest(

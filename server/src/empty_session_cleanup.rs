@@ -72,6 +72,16 @@ pub(crate) fn apply_new_session_marker(
     }
 }
 
+/// The user opened this session themselves, with a new-session action. Without the marker nothing
+/// says who did: other ways to open one, and older versions, leave none.
+pub(crate) fn opened_by_the_user(session: &Value) -> bool {
+    session
+        .pointer("/runtimeSettings")
+        .and_then(|settings| settings.get(NEW_SESSION_MARKER_KEY))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
 /// A session the rule may close once its agent's input box reads as empty.
 #[derive(Clone, Debug)]
 pub(crate) struct EmptySessionCandidate {

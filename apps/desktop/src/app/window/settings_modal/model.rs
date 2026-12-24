@@ -467,8 +467,9 @@ impl SettingsTabId {
             .find(|tab| tab.general_group() == Some(group))
     }
 
-    /// The id the settings file and the open message use (`SettingsModalTab`).
-    pub(crate) fn id(self) -> &'static str {
+    /// The id the settings file and the open message use (`SettingsModalTab`). Every id is also in
+    /// the catalog's `SETTINGS_PAGES`, which the check below this `impl` enforces.
+    pub(crate) const fn id(self) -> &'static str {
         match self {
             SettingsTabId::Updates => "updates",
             SettingsTabId::Experience => "experience",
@@ -532,24 +533,12 @@ impl SettingsTabId {
         }
     }
 
-    /// `settings`, the old General page's id, opens Chat (CDXC:Settings 2026-10-29 above).
+    /// The page `id` opens, old ids included (`settings`, the old General page's id, opens Chat;
+    /// `OLD_SETTINGS_PAGES` in the settings catalog).
+    ///
+    /// CDXC:Permissions 2026-12-08 DECISION: the user (Q795) merged Security into one Permissions page; its rows are a section group at the bottom of Permissions (tabs/security.rs). The old `security` id (saved navigation, `ghostex settings open --tab security`, the bell's security rows, older phones and links) opens Permissions.
     pub(crate) fn from_id(id: &str) -> Option<Self> {
-        if id == "settings" {
-            return Some(SettingsTabId::Chat);
-        }
-        if id == "interface" {
-            return Some(SettingsTabId::Theme);
-        }
-        if id == "voice" {
-            return Some(SettingsTabId::Dictation);
-        }
-        // CDXC:Permissions 2026-12-08 DECISION: the user (Q795) merged Security into one Permissions page; its rows are a section group at the bottom of Permissions (tabs/security.rs). The old `security` id (saved navigation, `ghostex settings open --tab security`, the bell's security rows, older phones and links) opens Permissions.
-        if id == "security" {
-            return Some(SettingsTabId::Permissions);
-        }
-        if id == "devices" {
-            return Some(SettingsTabId::Remote);
-        }
+        let id = ghostex_settings_catalog::settings_page(id)?;
         Self::RAIL_ORDER.into_iter().find(|tab| tab.id() == id)
     }
 
@@ -739,6 +728,24 @@ impl SettingsTabId {
         }
     }
 }
+
+/// Every page is in the catalog's `SETTINGS_PAGES`, which `ghostex settings open` reads
+/// (CDXC:Settings 2026-12-24 in packages/settings-catalog/src/pages_list.rs).
+const _: () = {
+    let pages = SettingsTabId::RAIL_ORDER;
+    assert!(
+        pages.len() == ghostex_settings_catalog::SETTINGS_PAGES.len(),
+        "add or remove the page's id in SETTINGS_PAGES (packages/settings-catalog/src/pages_list.rs)"
+    );
+    let mut index = 0;
+    while index < pages.len() {
+        assert!(
+            ghostex_settings_catalog::is_settings_page(pages[index].id()),
+            "a Settings page's id is missing in SETTINGS_PAGES (packages/settings-catalog/src/pages_list.rs)"
+        );
+        index += 1;
+    }
+};
 
 /// The deep-link fields of a Settings `open` message (`modal-host.tsx` (deleted 2026-10-01)), kept for the pages that
 /// honour them. Only an open of the `settings` kind carries them; the other kinds pick the start
