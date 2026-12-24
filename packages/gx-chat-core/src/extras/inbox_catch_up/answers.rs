@@ -99,7 +99,6 @@ pub(super) fn may_answer(kind: &ActionKind) -> bool {
             | ActionKind::CoordinatorBoardAnswer
             | ActionKind::FormChoice
             | ActionKind::FormSend
-            | ActionKind::FormSkipAll
             | ActionKind::InboxStatuses
             | ActionKind::InlineAnswer
             | ActionKind::InlineAnswerText

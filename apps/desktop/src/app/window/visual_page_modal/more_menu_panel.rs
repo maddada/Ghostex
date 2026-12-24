@@ -76,7 +76,6 @@ pub(crate) fn menu_lines(
     star: Option<bool>,
     reference: (bool, bool),
     ask_for_changes: bool,
-    skip_all: bool,
     dismiss: bool,
     theme: Option<&str>,
 ) -> Vec<MenuLine> {
@@ -137,15 +136,9 @@ pub(crate) fn menu_lines(
         lines.extend(this_page);
         lines.push(MenuLine::Separator);
     }
-    if ask_for_changes || skip_all {
+    if ask_for_changes {
         lines.push(MenuLine::Heading("Ask the agent"));
-        if ask_for_changes {
-            lines.push(row("Ask for changes\u{2026}", "titlebar/edit.svg"));
-        }
-        // Only while the window's row has no room for it (send_bar.rs).
-        if skip_all {
-            lines.push(row("Skip all", "titlebar/arrow-right.svg"));
-        }
+        lines.push(row("Ask for changes\u{2026}", "titlebar/edit.svg"));
         lines.push(MenuLine::Separator);
     }
     // The page's Dark / Light switch lives here, not on the page (CDXC:SessionChat 2026-12-06
