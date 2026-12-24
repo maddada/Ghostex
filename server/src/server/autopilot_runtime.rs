@@ -701,6 +701,7 @@ const STALE_DID: &str = "Skipped: the card was already answered, closed or repla
 fn card_gone(error: &str) -> bool {
     let text = error_text(error);
     text == crate::session_chat_send::prompt_changed().message
+        || ghostex_gx_protocol::over_approval::is_over(&text)
         || [
             "changed before your answer",
             "changed before the answer could be sent",
@@ -1577,6 +1578,11 @@ pub(super) async fn answer(
         Err(error_text(&String::from_utf8_lossy(&bytes)))
     };
     if result.is_ok() {
+        if let Some(answered) = params.as_object() {
+            crate::session_chat_send::over_approvals::note_autopilot_answered(
+                &key.0, &key.1, answered,
+            );
+        }
         let mut details = serde_json::Map::new();
         details.insert("projectId".to_string(), json!(key.0));
         details.insert("sessionId".to_string(), json!(key.1));
