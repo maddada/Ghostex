@@ -197,7 +197,7 @@ fn prepared(
     args: &[String],
 ) -> Option<home::WorkerHome> {
     if !login_is_a_file(base, args) {
-        eprintln!("ghostex: Codex keeps this login in the keychain, so this worker's chat is saved in your own Codex history.");
+        eprintln!("ghostex: Codex keeps this login in the keychain, so this chat is saved in your own Codex history.");
         return None;
     }
     if base == default {

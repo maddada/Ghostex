@@ -1325,6 +1325,14 @@ fn main() {
         .file(gpui_permission_guide)
         .compile("ghostex_gpui_permission_guide");
 
+    // Settings > macOS Permissions: the microphone prompt and the login item's switch
+    // (app/mac_permissions/).
+    let gpui_mac_permissions = manifest_dir.join("native/macos/GpuiMacPermissions.m");
+    println!("cargo:rerun-if-changed={}", gpui_mac_permissions.display());
+    gpui_macos_objc_build()
+        .file(gpui_mac_permissions)
+        .compile("ghostex_gpui_mac_permissions");
+
     /*
     CDXC:Icons 2026-07-12:
     GPUI reuses the shared Settings App Icon picker and ~/.ghostex/icons
@@ -1524,6 +1532,7 @@ fn main() {
     println!("cargo:rustc-link-lib=framework=UserNotifications");
     println!("cargo:rustc-link-lib=framework=WebKit");
     println!("cargo:rustc-link-lib=framework=AVFoundation");
+    println!("cargo:rustc-link-lib=framework=ServiceManagement");
     // Dictate's microphone picker lists and picks CoreAudio input devices (GpuiVoiceAudio.m).
     println!("cargo:rustc-link-lib=framework=CoreAudio");
     println!("cargo:rustc-link-lib=framework=AudioToolbox");

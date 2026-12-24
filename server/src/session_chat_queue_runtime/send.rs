@@ -281,11 +281,8 @@ fn coordinator_playbook_note(
     let drift = session.as_ref().and_then(|session| {
         crate::coordinators::coordinator_drift_delivery(&db, &state.paths, &key, session)
     });
-    let coordinator_compaction_noted = drift.as_ref().is_some_and(|drift| {
-        drift.notes.iter().any(|note| {
-            note == ghostex_gx_chat_core::session::appended_notes::CONTEXT_COMPACTED_NOTE
-        })
-    });
+    let playbook = playbook.filter(|_| !drift.as_ref().is_some_and(|drift| drift.shows_rules()));
+    let coordinator_compaction_noted = drift.as_ref().is_some_and(|drift| drift.compaction_noted);
     let standing_role = session.as_ref().and_then(|session| {
         crate::agents::standing_role::standing_role_compaction_delivery(
             &db,
@@ -1049,8 +1046,43 @@ fn settle_work_replies(
     }
 }
 
+/// [`send_session_chat_message_to_agent`], putting back the conversation-so-far a message carried
+/// for a chat's new agent when that message did not reach it (joined_chat/lead_in.rs).
 #[allow(clippy::too_many_arguments)]
 async fn send_session_chat_message_locked(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+    image_paths: &[String],
+    source: SessionChatMessageSource,
+    draft_version: Option<&crate::session_chat_draft_versions::DraftVersion>,
+    interrupt: bool,
+    riders: &[String],
+    leading_note: Option<&str>,
+) -> std::result::Result<usize, DomainStateError> {
+    let started = chrono::Utc::now().timestamp_millis();
+    let sent = Box::pin(send_session_chat_message_to_agent(
+        state,
+        project_id,
+        session_id,
+        text,
+        image_paths,
+        source,
+        draft_version,
+        interrupt,
+        riders,
+        leading_note,
+    ))
+    .await;
+    if sent.is_err() {
+        crate::joined_chat::lead_in::not_delivered(state, project_id, session_id, started);
+    }
+    sent
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_session_chat_message_to_agent(
     state: &AppState,
     project_id: &str,
     session_id: &str,
@@ -1124,7 +1156,15 @@ async fn send_session_chat_message_locked(
     // with_next.rs, CDXC:Coordinators 2026-11-20 at `send_ghostex_notes`).
     // Under a typed skill's note (coordinators/skill_to_thread.rs) they all go before the message,
     // so one that opens with `/` is read as a message and never run as a command.
-    let riders: Vec<&str> = riders.iter().map(String::as_str).collect();
+    let mut riders: Vec<&str> = riders.iter().map(String::as_str).collect();
+    // First, where the chat looks for it. A message under a typed skill's note is the user's own.
+    let mark = leading_note
+        .is_none()
+        .then(|| super::ghostex_mark::note(&expanded, source, own_words))
+        .flatten();
+    if let Some(mark) = &mark {
+        riders.insert(0, mark);
+    }
     let expanded = match leading_note {
         Some(note) => {
             let notes: Vec<&str> = riders.into_iter().chain([note]).collect();
@@ -1236,6 +1276,12 @@ async fn send_session_chat_message_locked(
     if let Some(sent) = cloud_send {
         return sent;
     }
+    // The draft was checked against the text as written; everything below sees what the agent is
+    // actually handed. A chat that changed its agent or computer hands the new one the
+    // conversation so far with this message (joined_chat/lead_in.rs).
+    let drafted_text = text;
+    let with_lead_in = crate::joined_chat::lead_in::before_message(state, &target.session, text)?;
+    let text = with_lead_in.as_deref().unwrap_or(text);
     let agent = session_chat_agent_for_session(&target.session);
     let terminal_agent =
         crate::session_chat_composer::session_chat_composer_agent_id(&target.session)
@@ -1315,17 +1361,15 @@ async fn send_session_chat_message_locked(
                 state,
                 project_id,
                 session_id,
-                text,
+                drafted_text,
                 draft_before_send.as_ref(),
             );
         }
         schedule_session_chat_option_redetect(state, project_id, session_id, Some("opencode"));
         return Ok(text.len());
     }
-    // The draft was checked against the text as written; the terminal, the delivery watchdog and
-    // the local-command archive see what the agent is actually handed (a Claude skill pill typed as
-    // its bare `/name`, a Hermes `/rename` as `/title`).
-    let drafted_text = text;
+    // The terminal, the delivery watchdog and the local-command archive see what the agent is
+    // actually handed (a Claude skill pill typed as its bare `/name`, a Hermes `/rename` as `/title`).
     let agent_text =
         crate::session_chat_skill_invocation::agent_skill_text(terminal_agent.as_deref(), text);
     let agent_text = crate::server::title_generation::chat_rename_as_agent_title_command(

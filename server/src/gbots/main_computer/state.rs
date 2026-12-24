@@ -2,7 +2,7 @@
 //! a "Not now" on the pick or a move card, the move this computer runs as the main computer, and
 //! the GBots leaving this computer (their routines paused until they land).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -69,6 +69,10 @@ pub(crate) struct MainState {
     pub(crate) done: Option<MoveJob>,
     #[serde(default)]
     pub(crate) leaving: BTreeMap<String, Leaving>,
+    /// Computers a cancelled move could not reach: their GBots' routines are still paused, and
+    /// they are told to run them again once they answer.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) still_paused: BTreeSet<String>,
 }
 
 fn file(paths: &GxserverPaths) -> std::path::PathBuf {

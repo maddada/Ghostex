@@ -331,6 +331,28 @@ pub(crate) fn open_question_count(session: &Value) -> usize {
     recorded_count(session, "ids", "count", &read_ping_question_ids(session))
 }
 
+/// The forms and pages this session's Inbox lists as waiting, as last recorded: not the ones put
+/// off For later, removed or opened.
+pub(crate) fn open_question_ids(session: &Value) -> Vec<String> {
+    let skipped: HashSet<String> = [
+        later_ids(session),
+        removed_ids(session),
+        opened_ids(session),
+    ]
+    .concat()
+    .into_iter()
+    .collect();
+    session
+        .pointer(&format!("/runtimeSettings/{RUNTIME_KEY}/ids"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|id| !skipped.contains(*id))
+        .map(str::to_string)
+        .collect()
+}
+
 /// How many of [`open_question_count`] were asked after the user's latest message in the chat
 /// (`OpenAsker::latest_turn`), as last recorded and filtered the same way; `None` when the record
 /// predates `latestIds` (written by an older gxserver, here or on a connected computer).
@@ -767,6 +789,18 @@ pub(crate) fn set_removed(
     session_id: &str,
     id: &str,
 ) -> anyhow::Result<()> {
+    set_removed_when(state, project_id, session_id, id, || true)
+}
+
+/// [`set_removed`], unless `still` says no once the page is on the list: then it is taken off again
+/// before anyone reads it. `still` runs under the list's lock.
+pub(crate) fn set_removed_when(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    id: &str,
+    still: impl FnOnce() -> bool,
+) -> anyhow::Result<()> {
     // Acquire the DB checkout BEFORE `REMOVED_WRITE_LOCK` so this matches callers that already
     // hold a checkout (such as `visual_pages/retire.rs`) and cannot invert lock order against the
     // pool's active-checkout gate.
@@ -776,7 +810,13 @@ pub(crate) fn set_removed(
             let _guard = REMOVED_WRITE_LOCK
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            remove_without_refresh(state, &db, project_id, session_id, id)?
+            let changed = remove_without_refresh(state, &db, project_id, session_id, id)?;
+            if changed && !still() {
+                take_off_removed(state, &db, project_id, session_id, id)?;
+                false
+            } else {
+                changed
+            }
         };
         if changed {
             let repository =
@@ -816,23 +856,35 @@ pub(crate) fn unset_removed(
         let _guard = REMOVED_WRITE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut removed = read_removed_ids(&db, project_id, session_id);
-        let before = removed.len();
-        removed.retain(|known| known != id);
-        if removed.len() != before {
-            remove_timestamp_entry(&db, project_id, session_id, REMOVED_AT_KEY, id);
-            crate::session_chat_resources::forget_page_answered_immediately(id);
-            crate::session_chat_resources::invalidate_session(project_id, session_id);
-            write_id_list(state, &db, project_id, session_id, REMOVED_KEY, &removed)?;
-            true
-        } else {
-            false
-        }
+        // Its reason goes with it: dismissed later by the reader, it says Dismissed.
+        crate::visual_pages::forget_over_reason(&state.paths.root_dir, id);
+        take_off_removed(state, &db, project_id, session_id, id)?
     };
     if changed {
         refresh(state, project_id, session_id, None);
     }
     Ok(())
+}
+
+/// Takes `id` off the removed list, without a refresh. `false` when it was not on it.
+fn take_off_removed(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    id: &str,
+) -> anyhow::Result<bool> {
+    let mut removed = read_removed_ids(db, project_id, session_id);
+    let before = removed.len();
+    removed.retain(|known| known != id);
+    if removed.len() == before {
+        return Ok(false);
+    }
+    remove_timestamp_entry(db, project_id, session_id, REMOVED_AT_KEY, id);
+    crate::session_chat_resources::forget_page_answered_immediately(id);
+    crate::session_chat_resources::invalidate_session(project_id, session_id);
+    write_id_list(state, db, project_id, session_id, REMOVED_KEY, &removed)?;
+    Ok(true)
 }
 
 /// Serializes concurrent `record_withdrawn_tags` updates so parallel CLI calls never drop sibling
@@ -1515,6 +1567,15 @@ pub(crate) fn set_opened(
         session_id,
         page_id,
     );
+    crate::session_needs_you::note_review_opened(
+        state,
+        &db,
+        &repository,
+        project_id,
+        session_id,
+        page_id,
+        true,
+    );
     crate::coordinators::forget_unlinked_coordinator_pages(
         &db,
         &(project_id.to_string(), session_id.to_string()),
@@ -1544,6 +1605,16 @@ pub(crate) fn unset_opened(
     remove_timestamp_entry(&db, project_id, session_id, OPENED_AT_KEY, page_id);
     crate::session_chat_resources::invalidate_session(project_id, session_id);
     write_id_list(state, &db, project_id, session_id, OPENED_KEY, &ids)?;
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    crate::session_needs_you::note_review_opened(
+        state,
+        &db,
+        &repository,
+        project_id,
+        session_id,
+        page_id,
+        false,
+    );
     refresh(state, project_id, session_id, None);
     Ok(())
 }
@@ -1924,6 +1995,13 @@ fn unpasted_published_pages(
             }
         }
     }
+    let twins = published_again(
+        &state.paths.root_dir,
+        db,
+        project_id,
+        session_id,
+        &summaries,
+    );
     let is_v2_coordinator = crate::coordinators::is_coordinator_v2(
         db,
         &(project_id.to_string(), session_id.to_string()),
@@ -1937,7 +2015,8 @@ fn unpasted_published_pages(
             .source_path
             .as_deref()
             .and_then(|src| newest_by_source.get(src))
-            .is_some_and(|&best| best != rank);
+            .is_some_and(|&best| best != rank)
+            || twins.contains(&id);
         let anchor_ms = summary.imported_ms.or(summary.created_ms);
         let mut remaining_tags: Vec<String> = Vec::new();
         let mut any_answered_in_words = false;
@@ -2005,6 +2084,7 @@ fn unpasted_published_pages(
                 awaits_seen: summary.awaits_seen,
                 untagged_questions: summary.untagged_questions,
                 requested: summary.requested,
+                has_pictures: summary.has_pictures,
                 ..ResourceEntry::default()
             });
             continue;
@@ -2031,6 +2111,7 @@ fn unpasted_published_pages(
                 awaits_seen: summary.awaits_seen,
                 untagged_questions: summary.untagged_questions,
                 requested: summary.requested,
+                has_pictures: summary.has_pictures,
                 ..ResourceEntry::default()
             });
             continue;
@@ -2094,6 +2175,7 @@ fn unpasted_published_pages(
             awaits_seen: summary.awaits_seen,
             untagged_questions: summary.untagged_questions,
             requested: summary.requested,
+            has_pictures: summary.has_pictures,
             ..ResourceEntry::default()
         });
     }
@@ -2106,6 +2188,57 @@ fn unpasted_published_pages(
         }
     }
     (open, entries)
+}
+
+/// Of `summaries` (a chat's published pages), the unanswered ones published again later with the
+/// very same content: the newer copy is the page, answered or not.
+///
+/// CDXC:SessionChat 2026-12-24 WHY: a page published from standard input records no file, so the
+/// `sourcePath` rule cannot tell its second copy from a new page: a coordinator's "Weekly Churn"
+/// page was published twice in 14 seconds, the user answered the second, and the first went on
+/// waiting for three days. Only byte for byte copies count, never the title alone, and never one that
+/// holds answers not sent yet.
+fn published_again(
+    root_dir: &Path,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    summaries: &[(usize, String, crate::visual_pages::PublishedPageSummary)],
+) -> HashSet<String> {
+    let open: Vec<_> = summaries
+        .iter()
+        .filter(|(_, _, page)| !page.answered && page.source_path.is_none())
+        .collect();
+    if open.is_empty() {
+        return HashSet::new();
+    }
+    // The index too: an answered copy leaves the published list (`note_published_page`'s trim).
+    let indexed = crate::session_chat_resources::read_entries(db, project_id, session_id);
+    let copies: Vec<(&str, &str, i64)> = summaries
+        .iter()
+        .filter_map(|(_, id, page)| Some((id.as_str(), page.title.as_str(), page.created_ms?)))
+        .chain(
+            indexed
+                .iter()
+                .filter(|entry| {
+                    entry.kind == "page"
+                        && matches!(entry.status.as_str(), "waiting" | "answered" | "seen")
+                })
+                .filter_map(|entry| Some((entry.id.as_str(), entry.title.as_str(), entry.at_ms?))),
+        )
+        .collect();
+    open.into_iter()
+        .filter(|(_, id, page)| {
+            page.created_ms.is_some_and(|created| {
+                copies.iter().any(|&(newer, title, at)| {
+                    at > created
+                        && title == page.title
+                        && crate::visual_pages::same_page_content(root_dir, id, newer)
+                })
+            }) && !crate::visual_pages::has_unsent_edits(root_dir, id)
+        })
+        .map(|(_, id, _)| id.clone())
+        .collect()
 }
 
 /// One unretired, unanswered `ghostex show` page whose ```visual block is not pasted in chat.
@@ -4312,7 +4445,12 @@ fn notification_body(newly: &[OpenAsker]) -> String {
     let first_title = newly
         .iter()
         .find_map(|asker| asker.form.as_ref()?.questions.first())
-        .map(|question| question.title.trim().to_string())
+        .map(|question| {
+            ghostex_gx_chat_core::transcript::reference_words::reference_words(
+                question.title.trim(),
+            )
+            .into_owned()
+        })
         .filter(|title| !title.is_empty());
     match first_title {
         Some(title) => format!("{waiting}: {title}"),

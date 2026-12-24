@@ -766,10 +766,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Freefall 2026-12-15 SEE-ALSO: Freefall's settings (pages/freefall.rs; gxserver reads them in server/src/freefall/brain.rs). Off by default, on a Mac, Linux and Windows; it starts in Live (the user's Q1656) and acts in Background, so it never moves the real pointer until Allow Drive is on. The keys are not settings.
     ("freefallEnabled", J::Bool(false)),
     ("freefallStartIn", J::Str("live")),
-    ("freefallLiveModel", J::Str("gemini-live:gemini-4-live")),
+    ("freefallLiveModel", J::Str("gemini-live:gemini-live-1")),
     (
         "freefallModel",
-        J::Str("openrouter:google/gemini-3.1-flash-lite"),
+        J::Str("openrouter:anthropic/claude-haiku-5.5"),
     ),
     ("freefallCustomModel", J::Str("")),
     ("freefallDecider", J::Str("openai:gpt-6-luna")),
@@ -854,8 +854,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("agentGhostexNote", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-20 SEE-ALSO: Lean Codex workers, off by default (server/src/agents/codex_lean.rs).
     ("leanCodexWorkers", J::Bool(false)),
-    // CDXC:AgentProviders 2026-11-29 SEE-ALSO: Antigravity's private profile for Native chats, off until the user turns it on (server/src/acp/antigravity_profile.rs).
-    ("antigravityPrivateProfile", J::Bool(false)),
+    ("codexShowGhostexChats", J::Bool(true)),
     ("readAgentLiveStatus", J::Bool(true)),
     // CDXC:AgentGuide 2026-11-02 DECISION: User (#263): "if user asks for browser we ask which the user prefers (internal ghostex browser, or external browser)", and (Q1069) the answer is kept in this setting, which the note and `ghostex agent-guide` then state so agents stop asking. Ask until the user picks.
     ("agentPreviewBrowser", J::Str("ask")),
@@ -1323,6 +1322,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("remoteScreenLockOnEnd", J::Bool(false)),
     ("remoteScreenNotificationTarget", J::Str("windowOnly")),
     ("remoteScreenAgentAccess", J::Bool(false)),
+    ("remoteScreenReverseMouseScroll", J::Bool(false)),
+    ("remoteScreenReverseTrackpadScroll", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),
     ("commandsPanelSide", J::Str("bottom")),
     ("commandsPanelAutoMinimize", J::Bool(true)),

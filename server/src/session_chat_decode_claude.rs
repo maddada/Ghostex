@@ -1017,6 +1017,25 @@ fn decode_claude_record(
     fallback_id: &str,
     keep_pasted_pictures: bool,
 ) -> Option<SessionChatMessage> {
+    let mut message = decode_claude_record_as_written(record, fallback_id, keep_pasted_pictures)?;
+    // Here and not in the chat core, so phones already installed don't show it either.
+    for block in &mut message.blocks {
+        if let SessionChatBlock::Text { text } = block {
+            if let Some(shown) =
+                crate::acp::claude_session_start_hook::without_compact_receipt(text)
+            {
+                *text = shown;
+            }
+        }
+    }
+    Some(message)
+}
+
+fn decode_claude_record_as_written(
+    record: &Map<String, Value>,
+    fallback_id: &str,
+    keep_pasted_pictures: bool,
+) -> Option<SessionChatMessage> {
     // Quick Compact's summary, and the messages it kept: those are further up already.
     if is_summary_row(record) || is_repeated_row(record) {
         return None;

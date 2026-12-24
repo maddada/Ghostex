@@ -2318,8 +2318,8 @@ pub(crate) fn get_uuid_from_text(value: &str) -> Option<String> {
     let text = value.as_bytes();
     for start in 0..text.len().saturating_sub(35) {
         let end = start + 36;
-        let candidate = &value[start..end];
-        if is_uuid(candidate) {
+        // `None` where a character of the text (a title in an error line) spans either end.
+        if let Some(candidate) = value.get(start..end).filter(|text| is_uuid(text)) {
             return Some(candidate.to_ascii_lowercase());
         }
     }

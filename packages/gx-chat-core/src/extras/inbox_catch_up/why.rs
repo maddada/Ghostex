@@ -6,10 +6,12 @@
 //! name. In a coordinator's chat it is the request its line of work was opened for; in any other
 //! chat it is the user's last message before the item came. An item neither is known for has no line.
 
+use ghostex_gx_protocol::chat::{ChatBlock, ChatMessage, ChatRole, ChatSource};
 use serde_json::{json, Value};
 
 use crate::extras::work_cards::at_ms;
 use crate::state::ChatState;
+use crate::transcript::reference_words::reference_line;
 
 use super::text;
 
@@ -175,7 +177,7 @@ fn request_of(item: &Value, row: &Value) -> Option<String> {
     let before = rows.iter().rev().find(|request| {
         came.is_none_or(|came| at_ms(text(request, "at")).is_none_or(|asked| asked <= came))
     });
-    one_line(text(before.or_else(|| rows.first())?, "text"))
+    reference_line(text(before.or_else(|| rows.first())?, "text"), MAX_CHARS)
 }
 
 /// The user's last message before the row came, in a chat with no lines of work.
@@ -196,22 +198,82 @@ fn own_message(state: &ChatState, row: &Value) -> Option<String> {
             (None, Some(came)) => message.timestamp.is_none_or(|sent| sent <= came),
             (None, None) => true,
         })
-        .filter_map(|(_, message)| crate::composer::sent_history::card(message))
-        .find_map(|card| {
-            let words = crate::transcript::page_answers::split_all_page_answers(&card.text).1;
-            one_line(&crate::transcript::page_change::plain_text(&words))
-        })
+        .find_map(
+            |(_, message)| match crate::composer::sent_history::card(message) {
+                Some(card) => {
+                    let words =
+                        crate::transcript::page_answers::split_all_page_answers(&card.text).1;
+                    reference_line(
+                        &crate::transcript::page_change::plain_text(&words),
+                        MAX_CHARS,
+                    )
+                }
+                None => pictures_only(message),
+            },
+        )
 }
 
-fn one_line(words: &str) -> Option<String> {
-    let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.is_empty() {
-        return None;
+/// "Image #1 Image #2" for a message of the user's that is pictures and no words, which
+/// `sent_history::card` skips.
+fn pictures_only(message: &ChatMessage) -> Option<String> {
+    let own = message.role == ChatRole::User
+        && message.source == ChatSource::Transcript
+        && !message.queued
+        && !message.blocks.is_empty()
+        && message
+            .blocks
+            .iter()
+            .all(|block| matches!(block, ChatBlock::ImageRef { .. }));
+    own.then(|| {
+        (1..=message.blocks.len())
+            .map(|number| format!("Image #{number}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PICTURE: &str = "[Image #1](/home/m/.local/share/ghostex/i/1.png)";
+
+    fn message(id: &str, blocks: Value) -> ChatMessage {
+        serde_json::from_value(json!({
+            "id": id, "role": "user", "source": "transcript", "timestamp": 1, "blocks": blocks,
+        }))
+        .unwrap()
     }
-    if line.chars().count() <= MAX_CHARS {
-        return Some(line);
+
+    fn asked_in(blocks: Value) -> Option<String> {
+        let mut state = ChatState::default();
+        state.messages.composed = vec![std::sync::Arc::new(message("a", blocks))];
+        own_message(&state, &json!({ "at": 5 }))
     }
-    let mut cut: String = line.chars().take(MAX_CHARS).collect();
-    cut.push('\u{2026}');
-    Some(cut)
+
+    #[test]
+    fn a_request_stored_with_links_reads_as_words() {
+        let of = |words: String| {
+            let item = json!({ "requests": { "rows": [{ "text": words }] } });
+            request_of(&item, &json!({}))
+        };
+        assert_eq!(
+            of(format!("{PICTURE} I went ahead")).unwrap(),
+            "Image #1 I went ahead"
+        );
+        assert_eq!(of(PICTURE.to_string()).unwrap(), "Image #1");
+        let long = of(format!("{}{PICTURE} after", "a".repeat(MAX_CHARS - 9))).unwrap();
+        assert!(long.ends_with("Image #1\u{2026}"), "{long}");
+        assert_eq!(long.chars().count(), MAX_CHARS);
+    }
+
+    #[test]
+    fn the_users_last_message_reads_as_words() {
+        let words = json!([{ "type": "text", "text": format!("look {PICTURE}") }]);
+        assert_eq!(asked_in(words).unwrap(), "look Image #1");
+        let pictures = json!([
+            { "type": "image-ref", "path": "/a.png" }, { "type": "image-ref", "path": "/b.png" }
+        ]);
+        assert_eq!(asked_in(pictures).unwrap(), "Image #1 Image #2");
+    }
 }

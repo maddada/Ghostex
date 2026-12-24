@@ -32,7 +32,7 @@ const PUT_OFF_DAYS: [u64; 3] = [1, 3, 7];
 pub struct FlowSuggestedLane {
     pub id: String,
     pub name: String,
-    /// Its chats, threads included, for the row that offers it.
+    /// Its chats, for the row that offers it.
     pub chats: usize,
 }
 
@@ -418,7 +418,7 @@ fn suggested(lane: &FlowLane) -> FlowSuggestedLane {
     FlowSuggestedLane {
         id: lane.id.clone(),
         name: lane.name.clone(),
-        chats: chats_of(lane),
+        chats: lane.chat_count(),
     }
 }
 

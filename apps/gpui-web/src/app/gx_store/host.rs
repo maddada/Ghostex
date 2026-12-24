@@ -65,7 +65,7 @@ pub(crate) struct GxStoreHost {
     pub(crate) pending_collection_rename: Option<(String, u64)>,
     /// Creates and opens (`create/`).
     pub(crate) create: super::create::CreateHost,
-    /// Git, worktrees and Handoff / Export: the desktop's `gx_store/git/`.
+    /// Git, worktrees and Export: the desktop's `gx_store/git/`.
     pub(crate) git: super::git::GitHost,
     /// The HUD and the per-row facts the list reads, under the desktop's name (`runtime_facts.rs`).
     pub(crate) runtime_facts: super::runtime_facts::SidebarRuntimeFacts,

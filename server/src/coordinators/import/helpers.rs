@@ -383,7 +383,10 @@ pub(super) fn expand_suggestion_note(
 
 pub(super) fn strip_suggestion_prefix(title: &str) -> &str {
     let trimmed = title.trim();
-    if trimmed.len() >= 11 && trimmed[..11].eq_ignore_ascii_case("suggestion:") {
+    if trimmed
+        .get(..11)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("suggestion:"))
+    {
         trimmed[11..].trim()
     } else {
         trimmed

@@ -515,7 +515,9 @@ impl AgentsTab {
                 cx,
             ));
         }
-        if should_show_setting(&section, USE_AGENT_HOOKS, None) {
+        if !hidden_keys.contains(&USE_AGENT_HOOKS)
+            && should_show_setting(&section, USE_AGENT_HOOKS, None)
+        {
             rows.push(toggle_field_with(
                 p,
                 USE_AGENT_HOOKS,

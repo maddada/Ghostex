@@ -238,11 +238,17 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         .filter(|descriptor| !is_mode_button(descriptor))
         .collect::<Vec<_>>(),
     );
-    let draft_agent = draft_agents.as_ref().and_then(|agents| {
-        agents
-            .iter()
-            .find(|agent| Some(agent.agent_id.as_str()) == draft_agent_id.as_deref())
-    });
+    // A started chat's list names its agents too, for the switch in flight and for an agent
+    // outside the model catalog.
+    let chat_agents = DraftAgent::list(state.session.chat_agents.as_ref());
+    let draft_agent = draft_agents
+        .as_ref()
+        .or(chat_agents.as_ref())
+        .and_then(|agents| {
+            agents
+                .iter()
+                .find(|agent| Some(agent.agent_id.as_str()) == draft_agent_id.as_deref())
+        });
     let accounts = accounts_state(state);
     let mut option_labels = OptionLabels {
         model: pill_values.model.clone(),

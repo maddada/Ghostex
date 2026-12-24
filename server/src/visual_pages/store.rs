@@ -342,8 +342,20 @@ fn record_path(gxserver_state_dir: &Path, id: &str) -> PathBuf {
     visual_pages_dir(gxserver_state_dir).join(format!("{id}.json"))
 }
 
-/// The page's `<id>.json` record: its title, the session that published it, and its answers once
-/// the reader sends them.
+/// Whether two stored pages hold the very same HTML.
+pub(crate) fn same_page_content(gxserver_state_dir: &Path, a: &str, b: &str) -> bool {
+    let len = |id: &str| {
+        is_page_id(id)
+            .then(|| fs::metadata(visual_pages_dir(gxserver_state_dir).join(format!("{id}.html"))))
+            .and_then(Result::ok)
+            .map(|meta| meta.len())
+    };
+    // The sizes first: only a likely copy is read.
+    len(a).is_some_and(|size| len(b) == Some(size))
+        && read_page(gxserver_state_dir, a)
+            .is_some_and(|page| read_page(gxserver_state_dir, b) == Some(page))
+}
+
 /// Whether a page with this id is stored here, checked before a route that takes a body reads it.
 pub(crate) fn page_exists(gxserver_state_dir: &Path, id: &str) -> bool {
     is_page_id(id) && record_path(gxserver_state_dir, id).is_file()
@@ -853,6 +865,19 @@ pub(super) fn note_awaits_seen(
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
 }
 
+/// Marks a page that shows pictures or a video, which the Inbox's Review says on its row.
+pub(super) fn note_has_pictures(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Result<(), StoreAnswersError> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
+    record["hasPictures"] = json!(true);
+    write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
+}
+
 /// Marks a page as fulfilling an explicit coming-page request (`start-thread --page`), preserved
 /// across same-file and `--replaces` republishes so Inbox `Statuses` prioritizes it above auto
 /// proof pages (CDXC:Coordinators 2026-12-09, W151 Q1059).
@@ -1075,6 +1100,22 @@ pub(super) fn update_answers_record<R>(
 
 /// Notes on the record that its agent retired the page (`retire.rs`). Retiring it again keeps the
 /// first time.
+/// Rewrites page `id`'s record with `change`, which answers whether there is anything to write.
+/// `true` when it was written.
+pub(super) fn edit_record(
+    gxserver_state_dir: &Path,
+    id: &str,
+    change: impl FnOnce(&mut serde_json::Value) -> bool,
+) -> bool {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(mut record) = read_record(gxserver_state_dir, id) else {
+        return false;
+    };
+    change(&mut record) && write_record(gxserver_state_dir, id, &record).is_ok()
+}
+
 pub(super) fn note_retired(gxserver_state_dir: &Path, id: &str) {
     let _guard = RECORD_WRITE_LOCK
         .lock()
