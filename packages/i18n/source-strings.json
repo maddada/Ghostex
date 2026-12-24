@@ -2392,7 +2392,7 @@
  "Every 30 minutes",
  "Every GBot in it reads these under its own instructions.",
  "Every Live page and local port currently shared from this computer, with Copy link, Stop, and Stop all.",
- "Every agent compacts a chat by itself when it gets too full. Automatic asks close to that size.",
+ "Every agent compacts a chat by itself at its recommended compaction target. Automatic asks close to that size.",
  "Every agent on this computer uses the skills, instructions and hook scripts in your shared folder. Edit them there and every agent picks up the change.",
  "Every agent shares the same skills and rules",
  "Every agent uses your shared folder.",

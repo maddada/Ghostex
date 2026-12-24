@@ -338,7 +338,7 @@
  "Asks once a chat reaches that size, for every agent. An agent that compacts by itself earlier seldom gets there.": "对所有智能体，聊天达到该大小时询问。更早自行压缩的智能体很少会达到这个大小。",
  "Never asks. Your message is just sent.": "从不询问，消息直接发送。",
  "How Automatic works": "“自动”如何工作",
- "Every agent compacts a chat by itself when it gets too full. Automatic asks close to that size.": "每个智能体都会在聊天过满时自行压缩。“自动”会在接近该大小时询问。",
+ "Every agent compacts a chat by itself at its recommended compaction target. Automatic asks close to that size.": "每个智能体都会在达到建议的压缩目标时自行压缩聊天。“自动”会在接近该大小时询问。",
  "Asks at {size} in a 1M chat, the same size Claude compacts at by itself.": "在 1M 聊天中达到 {size} 时询问，与 Claude 自行压缩的大小相同。",
  "Asks at {size} in a 272K chat, before Codex compacts by itself at {own}.": "在 272K 聊天中达到 {size} 时询问，早于 Codex 在 {own} 时的自行压缩。",
  "Asks at 80% of the size each one compacts at by itself, never under 100K or over 500K.": "在各自自行压缩大小的 80% 时询问，不会低于 100K 或高于 500K。",

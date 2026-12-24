@@ -88,6 +88,8 @@ mod work_link_picker_modal_lifecycle;
 pub(crate) mod sidebar_direct_focus {
     include!(concat!(env!("OUT_DIR"), "/sidebar_direct_focus.rs"));
 }
+/// The keys held to go between Spaces with a swipe or a mouse wheel (the desktop's file).
+pub(crate) mod swipe_keys;
 pub(crate) mod terminal_host;
 pub(crate) mod titlebar;
 pub(crate) mod voice_agent;
