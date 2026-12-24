@@ -6267,7 +6267,8 @@ version of the Projects features in Cursor and Claude Code.
   every ping's title and clears the pink number and the sidebar's pink dot, as
   in email: nothing is answered or dismissed, the pings stay in the list, a
   ping that arrives later counts again, and the computer and the phone agree on
-  what is read. Approvals and other waits that can't be snoozed
+  what is read. The bell's alert of a thread's question is read with them.
+  Approvals and other waits that can't be snoozed
   stay put. Right under
   the questions, **Statuses** lists the reports that ask nothing (what was
   done, answers to something you asked) apart from your asks, newest first, each
