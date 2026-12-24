@@ -13,8 +13,8 @@ use crate::app::helpers::*;
 use crate::app::window::settings_modal::model::GxserverRpcReply;
 use crate::{GhostexGpuiApp, shared_settings};
 
-/// The keys each remote Settings path may carry, all text but the `fresh` and
-/// `includeDesktopControl` switches.
+/// The keys each remote Settings path may carry, all text but the switches (`fresh`,
+/// `includeDesktopControl`, `addParts`, `includeRemovable`).
 fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
     Some(match path {
         "/api/executorSetup" => &["action", "serverId"],
@@ -25,6 +25,8 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
             "operation",
             "fresh",
             "includeDesktopControl",
+            "addParts",
+            "includeRemovable",
         ],
         "/api/machineIntegrations" => &["action", "skillName"],
         // Settings › Extensions with a remote machine picked: that computer's own switches (Main
@@ -388,7 +390,7 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
 }
 
 /// The saved name of a machine, for the sentences below.
-fn machine_name(machine_id: &str) -> String {
+pub(crate) fn machine_name(machine_id: &str) -> String {
     shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get("remoteMachines")

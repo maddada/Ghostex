@@ -774,7 +774,7 @@ fn claude_terminal_reason_error(reason: &str) -> Option<&'static str> {
         "turn_setup_failed" => "Claude could not start the turn.",
         "blocking_limit" | "prompt_too_long" => CONTEXT_FULL,
         "rapid_refill_breaker" => {
-            "Claude stopped: the context filled up again too quickly after compacting."
+            "This chat got long again right after compacting. Start a new chat to keep going."
         }
         "image_error" => "Claude stopped: an image in the conversation could not be processed.",
         "model_error" => "Claude stopped: the model returned an error.",
