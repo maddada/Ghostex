@@ -10,6 +10,8 @@
 use crate::{language, tr, tr_args, Language};
 
 const SENT: &[&str] = &[
+    "A new chat opens when it is ready. This can take a few minutes.",
+    "A safety check stopped it as well. Try again, or open a new chat with an empty box.",
     "A safety check stopped {model}",
     "Agents can only read through this workspace's connectors for now, and the damaged file is kept as {file}. Set the rules again in Settings > Connectors.",
     "Agents can only read through this workspace's connectors until it can. Check that you can open {path}.",
@@ -17,6 +19,7 @@ const SENT: &[&str] = &[
     "Autopilot stays off until it can. Check that you can open {path}.",
     "Autopilot's settings file was damaged",
     "Connector rules file was damaged",
+    "Continue in a new chat",
     "Couldn't apply the permission level everywhere",
     "Couldn't bring this chat's work along, so it wasn't restored. Try again, or restart Ghostex if it keeps happening.",
     "Couldn't check for unpushed work. Open it and push its branch, or delete it.",
@@ -42,6 +45,7 @@ const SENT: &[&str] = &[
     "Kept your lower permission level",
     "Nothing was lost. Press Try Again, or restart Ghostex if it keeps happening.",
     "On Windows, the Bot API works only with a GBot on Claude Code. Change the agent {name} runs on in its Profile, then try again.",
+    "Open an empty chat",
     "Something earlier in this chat may be the reason. A new chat starts without it.",
     "The Bot API works only with a GBot on Claude Code or Codex. Change the agent {name} runs on in its Profile, then try again.",
     "The chat started, but Ghostex couldn't save it on this computer. Keep its link so you can open it again.",
@@ -49,8 +53,13 @@ const SENT: &[&str] = &[
     "The last saved rules are back, and the damaged file is kept as {file}. Check them in Settings > Connectors.",
     "The last step was taken back. Everything before it is still there.",
     "The lower level is saved but isn't in effect everywhere yet. Ghostex keeps trying, or restart Ghostex to apply it.",
+    "The summary didn't work",
+    "The summary was stopped too",
     "This can happen with harmless work. Send a new message, or choose another way.",
     "This file is a link to a place outside the project, or to a file that is gone. Change the real file instead, or replace the link.",
+    "Try again",
+    "Try again, or open a new chat with an empty box.",
+    "Writing the summary…",
     "Your last saved settings are back, and the damaged file is kept as {file}. Check them in Settings > Autopilot.",
     "Your message is back in the chat box. Change it and send it again, or choose another way.",
     "{model} was stopped again",

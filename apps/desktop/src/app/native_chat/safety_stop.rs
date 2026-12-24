@@ -24,14 +24,17 @@ impl NativeChatView {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(serde_json::Value::as_str)
             .enumerate()
-            .map(|(index, label)| {
+            .map(|(index, option)| {
                 let button = self.tone_button(
                     ("safety-stop-option", index),
-                    &option_label(label),
+                    &option_label(&text(option, "label")),
                     None,
-                    ToneButton::Secondary,
+                    if option["primary"] == true {
+                        ToneButton::Primary
+                    } else {
+                        ToneButton::Secondary
+                    },
                     None,
                     busy,
                     p,

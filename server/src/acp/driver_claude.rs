@@ -605,6 +605,66 @@ impl ClaudeState {
     }
 }
 
+impl ClaudeState {
+    /// Whether what Claude asked first waits for an answer; not the safety check card while its
+    /// summary is being written (model_switch_question/handover.rs).
+    fn waits_for_answer(&self) -> bool {
+        self.pending_requests
+            .front()
+            .is_some_and(|request| model_switch_question::writing(&request.raw_input).is_none())
+    }
+}
+
+/// Shows the open safety check card `card` at `stage`.
+fn stage_question(
+    state: &Mutex<ClaudeState>,
+    card: &str,
+    stage: model_switch_question::Stage,
+) -> bool {
+    let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(request) = s
+        .pending_requests
+        .iter_mut()
+        .find(|request| request.tool_use_id.as_deref() == Some(card))
+    else {
+        return false;
+    };
+    let Some(input) = model_switch_question::at_stage(&request.raw_input, stage) else {
+        return false;
+    };
+    request.raw_input = input;
+    true
+}
+
+/// Ends the writing stage of `card` by itself when gxserver, which writes the summary, was
+/// restarted meanwhile and never says how it ended.
+fn give_up_writing_later(
+    state: &Arc<Mutex<ClaudeState>>,
+    activity: &ClaudeActivityReporter,
+    card: &str,
+) {
+    let writing = |state: &Mutex<ClaudeState>, card: &str| {
+        let s = state.lock().unwrap_or_else(|p| p.into_inner());
+        s.pending_requests
+            .iter()
+            .find(|request| request.tool_use_id.as_deref() == Some(card))
+            .and_then(|request| model_switch_question::writing(&request.raw_input))
+            .map(str::to_string)
+    };
+    let Some(this_one) = writing(state, card) else {
+        return;
+    };
+    let (state, activity, card) = (state.clone(), activity.clone(), card.to_string());
+    thread::spawn(move || {
+        thread::sleep(model_switch_question::handover::GIVE_UP_AFTER);
+        if writing(&state, &card).as_ref() == Some(&this_one)
+            && stage_question(&state, &card, model_switch_question::Stage::SummaryFailed)
+        {
+            activity.sync();
+        }
+    });
+}
+
 #[derive(Clone)]
 struct ClaudeActivityReporter {
     tx: Option<mpsc::Sender<()>>,
@@ -627,9 +687,9 @@ impl ClaudeActivityReporter {
                         .pending_requests
                         .front()
                         .map(|p| p.to_activity_permission());
-                    let act = if front.is_some() {
+                    let act = if s.waits_for_answer() {
                         "attention"
-                    } else if s.working {
+                    } else if s.working || front.is_some() {
                         "working"
                     } else {
                         "idle"
@@ -667,9 +727,9 @@ impl ClaudeActivityReporter {
                                     .pending_requests
                                     .front()
                                     .map(|p| p.to_activity_permission());
-                                let act = if front.is_some() {
+                                let act = if s.waits_for_answer() {
                                     "attention"
-                                } else if s.working {
+                                } else if s.working || front.is_some() {
                                     "working"
                                 } else {
                                     "idle"
@@ -2999,6 +3059,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "abort",
         "approve",
         "answer_question",
+        "stage_question",
         "model",
         "mode",
         "state",
@@ -3429,8 +3490,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         if model_switch_question::is_model_switch_id(req.tool_use_id.as_deref()) {
                             proc.transport.control_respond_dialog(
                                 &req.request_id,
-                                model_switch_question::picked(&selections)
-                                    .unwrap_or_else(model_switch_question::cancelled),
+                                model_switch_question::picked(&req.raw_input, &selections),
                             )
                         } else if let Some(updated_input) =
                             build_ask_user_answers(&req.raw_input, &selections)
@@ -3454,6 +3514,24 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             ep.ack(id, true, json!({ "answered": true }), None);
                         }
                         Err(err) => ep.ack(id, false, Value::Null, Some(&err)),
+                    }
+                }
+                // The safety check card's next stage (model_switch_question/handover.rs).
+                "stage_question" => {
+                    let wanted = params.get("toolUseId").and_then(Value::as_str);
+                    let stage = params
+                        .get("stage")
+                        .and_then(Value::as_str)
+                        .and_then(model_switch_question::Stage::from_name);
+                    match (wanted, stage) {
+                        (Some(card), Some(stage)) if stage_question(&state, card, stage) => {
+                            if stage == model_switch_question::Stage::Writing {
+                                give_up_writing_later(&state, &activity, card);
+                            }
+                            activity.sync();
+                            ep.ack(id, true, json!({ "staged": true }), None);
+                        }
+                        _ => ep.ack(id, false, Value::Null, Some("NO_PENDING_QUESTION")),
                     }
                 }
                 "model" => {

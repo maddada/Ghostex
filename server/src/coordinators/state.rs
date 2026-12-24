@@ -317,6 +317,7 @@ pub fn thread_needs_user_approval(session: &Value) -> bool {
     }
     if let Some(prompt) = session_chat_prompt_setting(session)
         .and_then(|stored| parse_stored_session_chat_prompt(&stored))
+        .filter(|_| !crate::model_switch_question::writes_summary(session))
     {
         // A Connectors card asks as a question, but only the user may grant it. Check stored
         // approvals ahead of advisory screen notices (usage limits, questions, exited agents) so
@@ -388,7 +389,8 @@ pub fn thread_wait_info(session: &Value, state: ThreadState) -> Option<ThreadWai
         });
     }
     let stored_prompt = session_chat_prompt_setting(session)
-        .and_then(|stored| parse_stored_session_chat_prompt(&stored));
+        .and_then(|stored| parse_stored_session_chat_prompt(&stored))
+        .filter(|_| !crate::model_switch_question::writes_summary(session));
     // Live stored approvals and Connectors cards take precedence over advisory screen waits
     // (lingering usage-limit banners, screen questions, exited notices).
     if let Some(prompt) = stored_prompt.as_ref().filter(|prompt| {

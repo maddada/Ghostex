@@ -735,7 +735,7 @@ fn notice_from_picker(
         }
         SessionChatTerminalPickerKind::SessionPaused => (
             SESSION_CHAT_NOTICE_SESSION_PAUSED_PROMPT,
-            "Paused by safeguards",
+            "A safety check stopped Claude",
         ),
         SessionChatTerminalPickerKind::PermissionPrompt
         | SessionChatTerminalPickerKind::AntigravityPermission

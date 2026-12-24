@@ -1953,6 +1953,20 @@ where they are while you open, change and close views.
   also shows a "Model change failed" row in the list above the chat box; click it
   for the agent's diagnostic, including the model and thinking level you picked.
   Pick model opens the model menu.
+- "A safety check stopped Claude" (with whichever model it was) in a chat means Claude's
+  own safety check stopped its reply, and nothing goes on until you choose. The session
+  shows a red dot and you get a notification, on the phone too. Only you can answer:
+  Autopilot and coordinators never pick for you. Your last message is back in the chat
+  box, with its pictures and files and anything you had already typed there, so you can
+  change it and send it again. If Claude had already done part of the work, only the
+  step that was stopped is taken out, and files it changed stay as they are.
+  **Continue in a new chat** writes a summary of the chat without the part that was
+  stopped and puts it in the box of a new chat right below this one; read it, then
+  send it. It uses a little of your Claude limit. **Use Opus 4.8** goes on in the same
+  chat with that other model. A chat that runs in a terminal has only Claude's own two
+  choices, on its card and in the terminal: the other model, or edit your message
+  there. If you turned on "Switch automatically" in Claude Code itself, Claude switches
+  without asking. A subagent can't ask: it stops, and Claude goes on without it.
 - "Claude switched to Opus 4.8" in a chat (with whichever model it was) means Claude Code
   moved the chat to another model by itself, after its safety check stopped a reply. The
   line under it says why. The chat stays on that model; pick the old one again in the

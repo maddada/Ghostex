@@ -8890,5 +8890,13 @@
  "The last step was taken back. Everything before it is still there.": "Son adım geri alındı. Ondan önceki her şey duruyor.",
  "This can happen with harmless work. Send a new message, or choose another way.": "Bu, zararsız işlerde de olabilir. Yeni bir mesaj gönderin ya da başka bir yol seçin.",
  "Something earlier in this chat may be the reason. A new chat starts without it.": "Nedeni bu sohbette daha önce geçen bir şey olabilir. Yeni sohbet onsuz başlar.",
- "Use {model}": "{model} kullan"
+ "Use {model}": "{model} kullan",
+ "Writing the summary…": "Özet yazılıyor…",
+ "A new chat opens when it is ready. This can take a few minutes.": "Hazır olunca yeni bir sohbet açılır. Bu birkaç dakika sürebilir.",
+ "The summary was stopped too": "Özet de durduruldu",
+ "A safety check stopped it as well. Try again, or open a new chat with an empty box.": "Bir güvenlik denetimi onu da durdurdu. Yeniden deneyin ya da kutusu boş yeni bir sohbet açın.",
+ "The summary didn't work": "Özet olmadı",
+ "Try again, or open a new chat with an empty box.": "Yeniden deneyin ya da kutusu boş yeni bir sohbet açın.",
+ "Continue in a new chat": "Yeni sohbette devam et",
+ "Open an empty chat": "Boş bir sohbet aç"
 }

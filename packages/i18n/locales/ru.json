@@ -8892,5 +8892,13 @@
  "The last step was taken back. Everything before it is still there.": "Последний шаг отменён. Всё, что было до него, на месте.",
  "This can happen with harmless work. Send a new message, or choose another way.": "Такое бывает и с безобидной работой. Отправьте новое сообщение или выберите другой способ.",
  "Something earlier in this chat may be the reason. A new chat starts without it.": "Причина может быть в чём-то выше в этом чате. Новый чат начинается без этого.",
- "Use {model}": "Использовать {model}"
+ "Use {model}": "Использовать {model}",
+ "Writing the summary…": "Пишется сводка…",
+ "A new chat opens when it is ready. This can take a few minutes.": "Новый чат откроется, когда она будет готова. Это может занять несколько минут.",
+ "The summary was stopped too": "Сводка тоже остановлена",
+ "A safety check stopped it as well. Try again, or open a new chat with an empty box.": "Проверка безопасности остановила и её. Попробуйте ещё раз или откройте новый чат с пустым полем.",
+ "The summary didn't work": "Сводка не получилась",
+ "Try again, or open a new chat with an empty box.": "Попробуйте ещё раз или откройте новый чат с пустым полем.",
+ "Continue in a new chat": "Продолжить в новом чате",
+ "Open an empty chat": "Открыть пустой чат"
 }

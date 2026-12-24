@@ -8890,5 +8890,13 @@
  "The last step was taken back. Everything before it is still there.": "Se deshizo el último paso. Todo lo anterior sigue ahí.",
  "This can happen with harmless work. Send a new message, or choose another way.": "Esto puede pasar con trabajo inofensivo. Envía un mensaje nuevo o elige otra opción.",
  "Something earlier in this chat may be the reason. A new chat starts without it.": "Puede que la causa sea algo anterior de este chat. Un chat nuevo empieza sin ello.",
- "Use {model}": "Usar {model}"
+ "Use {model}": "Usar {model}",
+ "Writing the summary…": "Escribiendo el resumen…",
+ "A new chat opens when it is ready. This can take a few minutes.": "Se abrirá un chat nuevo cuando esté listo. Puede tardar unos minutos.",
+ "The summary was stopped too": "El resumen también se detuvo",
+ "A safety check stopped it as well. Try again, or open a new chat with an empty box.": "Un control de seguridad también lo detuvo. Inténtalo de nuevo o abre un chat nuevo con el cuadro vacío.",
+ "The summary didn't work": "El resumen no funcionó",
+ "Try again, or open a new chat with an empty box.": "Inténtalo de nuevo o abre un chat nuevo con el cuadro vacío.",
+ "Continue in a new chat": "Continuar en un chat nuevo",
+ "Open an empty chat": "Abrir un chat vacío"
 }

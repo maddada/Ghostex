@@ -334,13 +334,19 @@ pub fn insert_session_chat_returned_prompt(
     if let Some(entry) = session_chat_returned_prompt(project_id, session_id) {
         frame.insert("returnedPrompt".to_string(), entry.to_value());
     }
+    // It goes where the returned prompt goes: every frame and read, for a short while.
+    crate::model_switch_question::handover::insert_opened_chat(frame, project_id, session_id);
 }
 
 /// Fingerprint term for the long-poll read loop: the id only.
 pub fn session_chat_returned_prompt_identity(project_id: &str, session_id: &str) -> String {
-    session_chat_returned_prompt(project_id, session_id)
+    let mut identity = session_chat_returned_prompt(project_id, session_id)
         .map(|entry| entry.id)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    identity.push_str(
+        &crate::model_switch_question::handover::opened_chat_identity(project_id, session_id),
+    );
+    identity
 }
 
 /// Removes the returned prompt's transcript row from a page or window and

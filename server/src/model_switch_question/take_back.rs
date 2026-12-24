@@ -18,7 +18,7 @@ use ghostex_gx_chat_core::composer::references::{
 };
 use serde_json::{json, Map, Value};
 
-use super::Choice;
+use super::{handover, Choice};
 use crate::domain::DomainStateError;
 use crate::logging::{GxserverLogInput, LogLevel};
 use crate::server::{read_runtime_text, AppState};
@@ -56,7 +56,7 @@ struct Boxed {
 /// in the box: the rewind record is kept on disk.
 static HELD: LazyLock<Mutex<HashMap<String, Held>>> = LazyLock::new(Default::default);
 
-fn key(project_id: &str, session_id: &str) -> String {
+pub(super) fn key(project_id: &str, session_id: &str) -> String {
     format!("{project_id}|{session_id}")
 }
 
@@ -64,7 +64,7 @@ fn held() -> std::sync::MutexGuard<'static, HashMap<String, Held>> {
     HELD.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn failed(message: &str) -> DomainStateError {
+pub(super) fn failed(message: &str) -> DomainStateError {
     DomainStateError {
         code: "internalError",
         message: message.to_string(),
@@ -79,7 +79,7 @@ fn transcript_path(session: &Value) -> Option<PathBuf> {
     )
 }
 
-fn target(
+pub(super) fn target(
     state: &AppState,
     project_id: &str,
     session_id: &str,
@@ -143,7 +143,7 @@ pub(crate) fn card_stored(state: &AppState, project_id: &str, session_id: &str) 
     });
 }
 
-fn refresh(state: &AppState, project_id: &str, session_id: &str) {
+pub(super) fn refresh(state: &AppState, project_id: &str, session_id: &str) {
     crate::session_chat_follower::request_session_chat_resnapshot(state, project_id, session_id);
     crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
         state, project_id, session_id,
@@ -227,7 +227,7 @@ fn with_sent_pictures(project_id: &str, session_id: &str, text: String) -> Strin
     text
 }
 
-fn open_db(state: &AppState) -> Result<rusqlite::Connection, DomainStateError> {
+fn open_db(state: &AppState) -> Result<crate::storage::GxserverDatabase, DomainStateError> {
     crate::storage::open_gxserver_database(&state.paths).map_err(|error| failed(&error.to_string()))
 }
 
@@ -322,7 +322,7 @@ pub(crate) async fn answer(
     selections: &[Value],
     card: &str,
 ) -> Result<Value, DomainStateError> {
-    match super::picked_choice(selections) {
+    match super::picked_choice(&target.session, selections) {
         Some(Choice::UseOther) => {
             let answered = crate::acp::channel::answer_question(
                 &target.project_id,
@@ -334,6 +334,20 @@ pub(crate) async fn answer(
             carry_on(state, target).await;
             Ok(answered)
         }
+        Some(Choice::NewChat | Choice::TryAgain) => {
+            let before = held()
+                .get(&key(&target.project_id, &target.session_id))
+                .map(|held| (held.path.clone(), held.leaf_id.clone()));
+            match before {
+                // The chat's first message was stopped, so there is nothing to sum up.
+                Some((_, None)) => handover::open_empty(state, target, card).await,
+                Some((path, Some(leaf_id))) => {
+                    handover::start(state, target, card, Some((path, leaf_id))).await
+                }
+                None => handover::start(state, target, card, None).await,
+            }
+        }
+        Some(Choice::EmptyChat) => handover::open_empty(state, target, card).await,
         None => {
             go_back(state, target).await?;
             Ok(json!({ "dismissed": true }))
@@ -343,6 +357,7 @@ pub(crate) async fn answer(
 
 /// Another model goes on with what was stopped: it shows in the chat again and leaves the box.
 async fn carry_on(state: &AppState, target: &SessionChatSendTarget) {
+    handover::cancel(&target.project_id, &target.session_id);
     let Some(held) = held().remove(&key(&target.project_id, &target.session_id)) else {
         return;
     };
@@ -369,6 +384,7 @@ pub(crate) async fn go_back(
     let Some(card) = super::open_card(&target.session) else {
         return Ok(());
     };
+    handover::cancel(&target.project_id, &target.session_id);
     let cancel = async {
         crate::acp::channel::answer_question(
             &target.project_id,

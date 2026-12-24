@@ -183,6 +183,9 @@ pub fn apply_state_frame(
     if let Some(prompt) = frame.state.returned_prompt.clone() {
         apply_returned_prompt(state, &prompt);
     }
+    if let Some(chat) = frame.state.opened_chat.clone() {
+        state.session.opened_chat = Some(chat);
+    }
     if !stale_inbox {
         if let Some(threads) = frame.state.coordinator_threads.as_ref() {
             let threads = folded_side(state, |side| side.coordinator_threads.as_ref())
@@ -944,6 +947,9 @@ pub fn apply_authoritative(
     }
     if let Some(prompt) = result.state.returned_prompt.clone() {
         apply_returned_prompt(state, &prompt);
+    }
+    if let Some(chat) = result.state.opened_chat.clone() {
+        state.session.opened_chat = Some(chat);
     }
     if !stale_inbox {
         if let Some(threads) = result.state.coordinator_threads.clone() {

@@ -8889,5 +8889,13 @@
  "The last step was taken back. Everything before it is still there.": "La dernière étape a été annulée. Tout ce qui précède est encore là.",
  "This can happen with harmless work. Send a new message, or choose another way.": "Cela peut arriver avec un travail sans danger. Envoyez un nouveau message ou choisissez une autre solution.",
  "Something earlier in this chat may be the reason. A new chat starts without it.": "La cause est peut-être plus haut dans ce chat. Un nouveau chat démarre sans elle.",
- "Use {model}": "Utiliser {model}"
+ "Use {model}": "Utiliser {model}",
+ "Writing the summary…": "Rédaction du résumé…",
+ "A new chat opens when it is ready. This can take a few minutes.": "Un nouveau chat s'ouvre dès qu'il est prêt. Cela peut prendre quelques minutes.",
+ "The summary was stopped too": "Le résumé a aussi été arrêté",
+ "A safety check stopped it as well. Try again, or open a new chat with an empty box.": "Un contrôle de sécurité l'a arrêté lui aussi. Réessayez, ou ouvrez un nouveau chat avec une zone vide.",
+ "The summary didn't work": "Le résumé n'a pas fonctionné",
+ "Try again, or open a new chat with an empty box.": "Réessayez, ou ouvrez un nouveau chat avec une zone vide.",
+ "Continue in a new chat": "Continuer dans un nouveau chat",
+ "Open an empty chat": "Ouvrir un chat vide"
 }

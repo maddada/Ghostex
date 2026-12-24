@@ -57,7 +57,7 @@ fn stored_approval_card(session: &Value) -> bool {
         .is_some_and(|prompt| {
             matches!(prompt, SessionChatInteractivePrompt::Approval { .. })
                 // The user asked for the red dot on this one (model_switch_question.rs).
-                || crate::model_switch_question::is_model_switch_question(&prompt)
+                || crate::model_switch_question::waits_for_user(&prompt)
         })
 }
 

@@ -1507,7 +1507,7 @@ async fn send_session_chat_message_to_agent(
         .await
         {
             Ok(_) => {
-                if !ghostex_note {
+                if source != SessionChatMessageSource::GhostexNote {
                     crate::session_chat_send::remember_claude_sent_pictures(
                         &target.project_id,
                         &target.session_id,

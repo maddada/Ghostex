@@ -8893,5 +8893,13 @@
  "The last step was taken back. Everything before it is still there.": "最後の手順を取り消しました。それより前はすべて残っています。",
  "This can happen with harmless work. Send a new message, or choose another way.": "問題のない作業でも起こることがあります。新しいメッセージを送るか、別の方法を選んでください。",
  "Something earlier in this chat may be the reason. A new chat starts without it.": "このチャットの前の部分が原因かもしれません。新規チャットはそれを含まずに始まります。",
- "Use {model}": "{model}を使う"
+ "Use {model}": "{model}を使う",
+ "Writing the summary…": "要約を書いています…",
+ "A new chat opens when it is ready. This can take a few minutes.": "できあがると新規チャットが開きます。数分かかることがあります。",
+ "The summary was stopped too": "要約も停止されました",
+ "A safety check stopped it as well. Try again, or open a new chat with an empty box.": "安全チェックが要約も停止しました。もう一度試すか、チャット欄が空の新規チャットを開いてください。",
+ "The summary didn't work": "要約できませんでした",
+ "Try again, or open a new chat with an empty box.": "もう一度試すか、チャット欄が空の新規チャットを開いてください。",
+ "Continue in a new chat": "新規チャットで続ける",
+ "Open an empty chat": "空のチャットを開く"
 }

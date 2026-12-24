@@ -8888,5 +8888,13 @@
  "The last step was taken back. Everything before it is still there.": "Langkah terakhir dibatalkan. Semua yang sebelumnya masih ada.",
  "This can happen with harmless work. Send a new message, or choose another way.": "Ini bisa terjadi pada pekerjaan yang tidak berbahaya. Kirim pesan baru, atau pilih cara lain.",
  "Something earlier in this chat may be the reason. A new chat starts without it.": "Penyebabnya mungkin sesuatu yang lebih awal di chat ini. Chat baru dimulai tanpa hal itu.",
- "Use {model}": "Gunakan {model}"
+ "Use {model}": "Gunakan {model}",
+ "Writing the summary…": "Menulis ringkasan…",
+ "A new chat opens when it is ready. This can take a few minutes.": "Chat baru terbuka saat ringkasan siap. Ini bisa memakan waktu beberapa menit.",
+ "The summary was stopped too": "Ringkasan juga dihentikan",
+ "A safety check stopped it as well. Try again, or open a new chat with an empty box.": "Pemeriksaan keamanan juga menghentikannya. Coba lagi, atau buka chat baru dengan kotak kosong.",
+ "The summary didn't work": "Ringkasan tidak berhasil",
+ "Try again, or open a new chat with an empty box.": "Coba lagi, atau buka chat baru dengan kotak kosong.",
+ "Continue in a new chat": "Lanjutkan di chat baru",
+ "Open an empty chat": "Buka chat kosong"
 }

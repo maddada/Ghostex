@@ -117,6 +117,8 @@ pub fn relay_card(session: &Value) -> Option<Value> {
             .and_then(Value::as_str)
             == Some(crate::session_chat_omp_blocking::OMP_TOOL_APPROVAL_TITLE);
     let (kind, key) = match &stored {
+        // Its summary is being written: nothing to answer.
+        Some(_) if crate::model_switch_question::writes_summary(session) => return None,
         Some(prompt) if is_users_card(prompt) => (
             "connector",
             short_hash(stored_text.as_deref().unwrap_or_default()),

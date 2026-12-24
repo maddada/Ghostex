@@ -5,10 +5,13 @@
 //! SEE-ALSO: server/src/model_switch_question.rs (writes it, with the user's decision), apps/desktop/src/app/native_chat/safety_stop.rs, apps/mobile/app/src/chat/native/cards/SafetyStopCard.tsx.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
+use crate::effect::Effect;
+use crate::event::Event;
 use crate::questions::gates;
 use crate::questions::model::{InteractivePrompt, TerminalNotice};
-use crate::state::ChatState;
+use crate::state::{ChatContext, ChatState};
 
 /// What the card's `toolUseId` starts with.
 pub const TOOL_USE_PREFIX: &str = "modelswitch:";
@@ -24,13 +27,22 @@ pub fn is_model_switch(tool_use_id: Option<&str>) -> bool {
 pub struct SafetyStop {
     pub title: String,
     pub text: String,
-    pub options: Vec<String>,
+    /// None while the summary for a new chat is being written.
+    pub options: Vec<SafetyStopOption>,
     /// An answer is on its way.
     pub busy: bool,
     pub reconnecting: bool,
 }
 
-/// The card's words while it waits for the user.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SafetyStopOption {
+    pub label: String,
+    /// The main way out.
+    pub primary: bool,
+}
+
+/// The card's words while it shows.
 pub(crate) fn project(state: &ChatState) -> Option<SafetyStop> {
     let prompt = open_card(state)?;
     let question = prompt.questions().first()?;
@@ -41,7 +53,11 @@ pub(crate) fn project(state: &ChatState) -> Option<SafetyStop> {
         options: question
             .options
             .iter()
-            .map(|option| option.label.clone())
+            .enumerate()
+            .map(|(index, option)| SafetyStopOption {
+                label: option.label.clone(),
+                primary: question.recommended == Some(index as u64),
+            })
             .collect(),
         busy: card.answering || card.transition || card.loading,
         reconnecting: state
@@ -55,6 +71,45 @@ pub(crate) fn project(state: &ChatState) -> Option<SafetyStop> {
 /// Whether the card waits for the user.
 pub(crate) fn is_open(state: &ChatState) -> bool {
     open_card(state).is_some()
+}
+
+/// Remembers the card answered here, so only this device opens the new chat it may lead to.
+pub(crate) fn note_answer(state: &mut ChatState) {
+    let card = InteractivePrompt::parse(state.session.prompt.as_ref())
+        .and_then(|prompt| prompt.tool_use_id().map(str::to_string))
+        .filter(|id| is_model_switch(Some(id)));
+    if card.is_some() {
+        state.questions.answered_safety_stop = card;
+    }
+}
+
+/// Opens the new chat gxserver started for the card answered on this device, once it is there
+/// (`openedChat`, server/src/model_switch_question/handover.rs).
+pub(crate) fn open_new_chat(
+    state: &mut ChatState,
+    _event: &Event,
+    _context: &ChatContext,
+) -> Vec<Effect> {
+    let Some(card) = state.questions.answered_safety_stop.as_deref() else {
+        return Vec::new();
+    };
+    let field = |name: &str| {
+        state
+            .session
+            .opened_chat
+            .as_ref()?
+            .get(name)
+            .and_then(Value::as_str)
+    };
+    if field("card") != Some(card) {
+        return Vec::new();
+    }
+    let (Some(project_id), Some(session_id)) = (field("projectId"), field("sessionId")) else {
+        return Vec::new();
+    };
+    let effect = crate::transcript::actions::open_session_effect(state, project_id, session_id, "");
+    state.questions.answered_safety_stop = None;
+    vec![effect]
 }
 
 fn open_card(state: &ChatState) -> Option<InteractivePrompt> {

@@ -5,8 +5,9 @@
 //!
 //! CDXC:SessionChat 2026-12-24 WHY:
 //! Claude Code asks only with `switchModelsOnFlag: false`, and over its stream only a client that names [`DIALOG_KIND`] in `supportedDialogKinds` when it starts; any other client gets the refusal as the end of the turn. It withdraws a question after five minutes unless `dialogExpiry` is `never`. A subagent never asks: it stops with an error and its parent goes on.
-//! SEE-ALSO: server/src/acp/driver_claude.rs (asks and answers), server/src/session_approval.rs (the red dot), server/src/server/autopilot_answers.rs, server/src/session_chat_send/answer_http.rs, server/src/session_chat_claude_model_change.rs (the note when a switch still happened).
+//! SEE-ALSO: take_back.rs and handover.rs beside this (what goes back into the box, and Continue in a new chat: Q2708, Q2713, Q2714, Q2724, Q2725), server/src/acp/driver_claude.rs (asks and answers), server/src/session_approval.rs (the red dot), server/src/server/autopilot_answers.rs, server/src/session_chat_send/answer_http.rs, server/src/session_chat_claude_model_change.rs (the note when a switch still happened).
 
+pub(crate) mod handover;
 pub(crate) mod take_back;
 
 use std::fs;
@@ -34,29 +35,131 @@ const TOOL_USE_PREFIX: &str = ghostex_gx_chat_core::questions::model_switch::TOO
 
 const SWITCH_SETTING: &str = "switchModelsOnFlag";
 
-/// One way out the card offers. The card shows [`CHOICES`] in order and an answer names one by its
-/// place, so another way out is a new variant with its words here and what it does in
-/// `take_back::answer`.
+/// One way out the card offers. An answer names it by its place in the card shown then, and the
+/// words there say which one it is ([`Choice::of_label`]), so another way out is a new variant with
+/// its words here, a place in [`Stage::choices`] and what it does in `take_back::answer`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Choice {
+    /// A summary of the chat waits in a new chat's box (handover.rs).
+    NewChat,
     UseOther,
+    /// The summary once more.
+    TryAgain,
+    /// A new chat without a summary.
+    EmptyChat,
 }
 
-const CHOICES: [Choice; 1] = [Choice::UseOther];
+const USE: &str = "Use ";
 
 impl Choice {
-    fn option(self, to: &str) -> Value {
+    fn label(self, to: &str) -> String {
         match self {
-            Self::UseOther => json!({ "label": format!("Use {to}") }),
+            Self::NewChat => "Continue in a new chat".to_string(),
+            Self::UseOther => format!("{USE}{to}"),
+            Self::TryAgain => "Try again".to_string(),
+            Self::EmptyChat => "Open an empty chat".to_string(),
         }
     }
 
-    /// What Claude Code is told.
-    fn answer(self) -> Value {
+    fn of_label(label: &str) -> Option<Self> {
+        [Self::NewChat, Self::TryAgain, Self::EmptyChat]
+            .into_iter()
+            .find(|choice| choice.label("") == label)
+            .or_else(|| label.starts_with(USE).then_some(Self::UseOther))
+    }
+}
+
+/// Where the card is after the user chose to continue in a new chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stage {
+    /// The summary is being written: nothing to answer, and the chat is not blocked.
+    Writing,
+    /// A safety check stopped the summary too.
+    SummaryStopped,
+    SummaryFailed,
+}
+
+impl Stage {
+    pub(crate) fn name(self) -> &'static str {
         match self {
-            Self::UseOther => json!({ "behavior": "completed", "result": "retry_fallback" }),
+            Self::Writing => "writing",
+            Self::SummaryStopped => "summaryStopped",
+            Self::SummaryFailed => "summaryFailed",
         }
     }
+
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        [Self::Writing, Self::SummaryStopped, Self::SummaryFailed]
+            .into_iter()
+            .find(|stage| stage.name() == name)
+    }
+
+    fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Writing => (
+                "Writing the summary…",
+                "A new chat opens when it is ready. This can take a few minutes.",
+            ),
+            Self::SummaryStopped => (
+                "The summary was stopped too",
+                "A safety check stopped it as well. Try again, or open a new chat with an empty box.",
+            ),
+            Self::SummaryFailed => (
+                "The summary didn't work",
+                "Try again, or open a new chat with an empty box.",
+            ),
+        }
+    }
+
+    /// Use another model keeps its place, so a click that crosses a new stage never picks it for
+    /// another button.
+    fn choices(self) -> &'static [Choice] {
+        match self {
+            Self::Writing => &[],
+            Self::SummaryStopped | Self::SummaryFailed => {
+                &[Choice::TryAgain, Choice::UseOther, Choice::EmptyChat]
+            }
+        }
+    }
+}
+
+/// The model the card offers, kept in its input for a later stage.
+const TO: &str = "carryOnWith";
+
+fn card(header: &str, question: &str, choices: &[Choice], to: &str) -> Value {
+    let mut asked = json!({
+        "header": header,
+        "question": question,
+        "multiSelect": false,
+        "allowCustom": false,
+        "options": choices
+            .iter()
+            .map(|choice| json!({ "label": choice.label(to) }))
+            .collect::<Vec<_>>(),
+    });
+    if !choices.is_empty() {
+        // The main button.
+        asked["recommended"] = json!(0);
+    }
+    json!({ "questions": [asked], TO: to })
+}
+
+/// Marks one writing stage, so a host's own time limit ends only the one it was set for.
+const WRITING: &str = "writing";
+
+/// The card `input` at `stage`.
+pub(crate) fn at_stage(input: &Value, stage: Stage) -> Option<Value> {
+    let (header, question) = stage.words();
+    let mut staged = card(header, question, stage.choices(), input.get(TO)?.as_str()?);
+    if stage == Stage::Writing {
+        staged[WRITING] = json!(uuid::Uuid::new_v4().to_string());
+    }
+    Some(staged)
+}
+
+/// Which writing stage the card `input` is in, while it is in one.
+pub(crate) fn writing(input: &Value) -> Option<&str> {
+    input.get(WRITING)?.as_str()
 }
 
 /// The answer that picks nothing: the turn ends there.
@@ -96,15 +199,12 @@ pub(crate) fn card_input(
             },
         )
     };
-    Some(json!({
-        "questions": [{
-            "header": header,
-            "question": question,
-            "multiSelect": false,
-            "allowCustom": false,
-            "options": CHOICES.map(|choice| choice.option(&to)),
-        }],
-    }))
+    Some(card(
+        &header,
+        question,
+        &[Choice::NewChat, Choice::UseOther],
+        &to,
+    ))
 }
 
 pub(crate) fn tool_use_id(request_id: &str) -> String {
@@ -121,13 +221,31 @@ pub(crate) fn is_model_switch_question(prompt: &SessionChatInteractivePrompt) ->
         && is_model_switch_id(prompt.tool_use_id())
 }
 
+/// Whether the stored card is this question and has something to answer: not while the summary is
+/// being written.
+pub(crate) fn waits_for_user(prompt: &SessionChatInteractivePrompt) -> bool {
+    is_model_switch_question(prompt)
+        && matches!(
+            prompt,
+            SessionChatInteractivePrompt::Question { questions, .. }
+                if questions.iter().any(|question| !question.options.is_empty())
+        )
+}
+
+/// Whether the card `session` shows only says that the summary is being written.
+pub(crate) fn writes_summary(session: &Value) -> bool {
+    stored_card(session).is_some_and(|prompt| !waits_for_user(&prompt))
+}
+
+fn stored_card(session: &Value) -> Option<SessionChatInteractivePrompt> {
+    crate::agents::session_chat_prompt_setting(session)
+        .and_then(|stored| parse_stored_session_chat_prompt(&stored))
+        .filter(is_model_switch_question)
+}
+
 /// The card's id while it is the one `session` shows.
 pub(crate) fn open_card(session: &Value) -> Option<String> {
-    let prompt = crate::agents::session_chat_prompt_setting(session)
-        .and_then(|stored| parse_stored_session_chat_prompt(&stored))?;
-    is_model_switch_question(&prompt)
-        .then(|| prompt.tool_use_id().map(str::to_string))
-        .flatten()
+    stored_card(session)?.tool_use_id().map(str::to_string)
 }
 
 /// The card's title, for a line that names what waits.
@@ -153,28 +271,74 @@ pub(crate) fn refuse_unless_user(
     user_click: bool,
 ) -> Option<DomainStateError> {
     let asked = is_model_switch_id(answers) || (answers.is_none() && open_card(session).is_some());
+    asked
+        .then(|| refused_unless_user(caller, params, user_click))
+        .flatten()
+}
+
+/// The same for the menu Claude draws in a terminal, when `screen` shows it.
+pub(crate) fn refuse_menu_unless_user(
+    caller: Option<&crate::security::Principal>,
+    params: &Map<String, Value>,
+    screen: Option<&str>,
+    user_click: bool,
+) -> Option<DomainStateError> {
+    use crate::session_chat_resume_prompt::{
+        detect_session_chat_terminal_picker, SessionChatTerminalPickerKind,
+    };
+    screen
+        .and_then(detect_session_chat_terminal_picker)
+        .filter(|picker| picker.kind == SessionChatTerminalPickerKind::SessionPaused)
+        .and_then(|_| refused_unless_user(caller, params, user_click))
+}
+
+fn refused_unless_user(
+    caller: Option<&crate::security::Principal>,
+    params: &Map<String, Value>,
+    user_click: bool,
+) -> Option<DomainStateError> {
     let users = user_click
         || (!params.contains_key("agentCaller")
             && caller.is_some_and(crate::security::Principal::is_users_own_caller));
-    (asked && !users).then(|| DomainStateError {
+    (!users).then(|| DomainStateError {
         code: "permissionDenied",
         message: "Only the user can answer this: a safety check stopped Claude, and its card asks them what happens next. Tell them it is there; never answer it for them.".to_string(),
     })
 }
 
-/// What Claude is told for the option the user picked; `None` for an answer that picks none.
-pub(crate) fn picked(selections: &[Value]) -> Option<Value> {
-    picked_choice(selections).map(Choice::answer)
+/// What Claude is told for the option of the card `input` that was picked: only Use another model
+/// is an answer to its question.
+pub(crate) fn picked(input: &Value, selections: &[Value]) -> Value {
+    let label = picked_index(selections).and_then(|index| {
+        input
+            .pointer(&format!("/questions/0/options/{index}/label"))?
+            .as_str()
+    });
+    match label.and_then(Choice::of_label) {
+        Some(Choice::UseOther) => json!({ "behavior": "completed", "result": "retry_fallback" }),
+        _ => cancelled(),
+    }
 }
 
-fn picked_choice(selections: &[Value]) -> Option<Choice> {
+/// The way out the user picked on the card `session` shows; `None` for an answer that picks none.
+fn picked_choice(session: &Value, selections: &[Value]) -> Option<Choice> {
+    let index = picked_index(selections)?;
+    match stored_card(session)? {
+        SessionChatInteractivePrompt::Question { questions, .. } => {
+            Choice::of_label(&questions.first()?.options.get(index)?.label)
+        }
+        _ => None,
+    }
+}
+
+fn picked_index(selections: &[Value]) -> Option<usize> {
     let index = selections
         .first()?
         .get("indices")?
         .as_array()?
         .first()?
         .as_u64()?;
-    CHOICES.get(usize::try_from(index).ok()?).copied()
+    usize::try_from(index).ok()
 }
 
 /// Whether the user already chose in Claude Code what happens after a safety check stop.
