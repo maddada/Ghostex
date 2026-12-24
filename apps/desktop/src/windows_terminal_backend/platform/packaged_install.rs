@@ -108,7 +108,8 @@ fn install_packaged_source_runtime(
     )?;
     let mut archive = fs::File::open(&package.archive_path)
         .map_err(|_| "The packaged WSL Source runtime could not be read.".to_string())?;
-    let payload_checks = crate::component_store::code_server_payload_shell_validation_script()?;
+    let payload_checks =
+        crate::component_store::code_server_payload_shell_validation_script(platform)?;
     let script = format!(
         r#"set -eu
 install_root="$1"
@@ -270,7 +271,9 @@ pub(super) fn ensure_source_runtime_installed(distribution: &str) -> Result<(), 
     let install_root = paths.data_path("source-runtime");
     let runtime_path = paths.data_path("source-runtime/package");
     let identity_path = paths.data_path("source-runtime/component-version");
-    let payload_checks = crate::component_store::code_server_payload_shell_validation_script()?;
+    let payload_checks = crate::component_store::code_server_payload_shell_validation_script(
+        packaged_source_runtime_platform(),
+    )?;
     let installed = run_wsl_status(
         distribution,
         &format!(

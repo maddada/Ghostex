@@ -695,6 +695,9 @@ pub(crate) async fn send_session_chat_message_with_draft(
     } else {
         Vec::new()
     };
+    // Who asked for a `/compact`, written down before it is typed (chat_compactions.rs).
+    let compaction =
+        crate::chat_compactions::record_request(&state.paths, project_id, session_id, text);
     let sent = send_session_chat_message_locked(
         state,
         project_id,
@@ -708,6 +711,9 @@ pub(crate) async fn send_session_chat_message_with_draft(
         skill_request.as_ref().map(|request| request.note.as_str()),
     )
     .await;
+    if sent.is_err() {
+        crate::chat_compactions::withdraw_request(&state.paths, compaction);
+    }
     if sent.is_ok() {
         // Record real user requests before `settle_work_replies` consumes `sender_mark`
         // (work-items review Card 1).
@@ -782,11 +788,12 @@ fn carries_held_notes(text: &str, source: SessionChatMessageSource) -> bool {
     ) && !matches!(text.trim_start().chars().next(), Some('/' | '!'))
 }
 
-/// Whether the held messages go inside the releasing message: Claude Code queues a message typed
-/// while it works and, when its reply ends without a tool call, runs it as a turn of its own
-/// (GitHub #677: one message and two held notes made three turns and three replies). Codex and
-/// the others take a message typed mid-turn into the running turn, and show each note as the
-/// agent message it is.
+/// Whether the held messages and Ghostex system notes go inside the releasing message: Claude Code
+/// and Codex both run a separate follow-up message submitted mid-turn or right after a reply as an
+/// extra turn of its own (GitHub #677 for Claude Code; CDXC:Coordinators 2026-12-13 DECISION Q1115
+/// for Codex, where separate `<ghostex-system>` follow-ups added ~20% extra token overhead on
+/// long-running coordinators). `gx-chat-core` and 11.2.1+ phones already strip `<ghostex-system>`
+/// blocks from the user's visible chat row.
 fn takes_held_notes_inside(state: &AppState, project_id: &str, session_id: &str) -> bool {
     open_gxserver_database(&state.paths)
         .ok()
@@ -797,7 +804,10 @@ fn takes_held_notes_inside(state: &AppState, project_id: &str, session_id: &str)
                 .flatten()
         })
         .is_some_and(|session| {
-            session_chat_agent_for_session(&session).as_deref() == Some("claude")
+            matches!(
+                session_chat_agent_for_session(&session).as_deref(),
+                Some("claude" | "codex")
+            )
         })
 }
 
@@ -1420,9 +1430,26 @@ async fn send_session_chat_message_locked(
                 &target,
                 "session-chat-interrupt-and-send",
             );
+            // Stopping the turn was only the way in: the message sets the chat going, so what waits
+            // behind it at a usage limit is not stopped (accounts/limit_hold.rs).
+            let _ = crate::accounts::recovery::user_action(state, project_id, session_id, false);
         }
-        return match crate::acp::channel::send(&state.paths, &target, text, image_paths, interrupt)
-            .await
+        // The terminal path below checks this on its fresh screen reading; here the check runs as the
+        // message is handed over, so Stop always wins (CDXC:AgentProviders 2026-12-23 in
+        // accounts/continuation.rs).
+        let wanted = crate::accounts::continuation::still_wanted_check(state, &target, source);
+        if wanted.as_ref().is_some_and(|wanted| !wanted()) {
+            return Err(crate::accounts::continuation::not_ready_error());
+        }
+        return match crate::acp::channel::send_while(
+            &state.paths,
+            &target,
+            text,
+            image_paths,
+            interrupt,
+            wanted,
+        )
+        .await
         {
             Ok(_) => {
                 // The message a sign-in failure ate goes out once more after the chat's sign-in.
@@ -1659,21 +1686,7 @@ async fn send_session_chat_message_locked(
         SessionChatMessageSource::AutomaticRecovery | SessionChatMessageSource::AccountSwitch(_)
     ) {
         let current = resolve_session_chat_send_target(state, &params, "automaticRecovery")?;
-        let armed = current
-            .session
-            .pointer("/runtimeSettings/accountRecovery/status")
-            .and_then(Value::as_str)
-            == Some("retrying")
-            && match source {
-                SessionChatMessageSource::AccountSwitch(claim) => {
-                    current
-                        .session
-                        .pointer("/runtimeSettings/accountRecovery/claim")
-                        .and_then(Value::as_str)
-                        == Some(claim.to_string().as_str())
-                }
-                _ => true,
-            };
+        let armed = crate::accounts::continuation::still_wanted(&current.session, source);
         let blocked = detection.notice.as_ref().is_some_and(|n| {
             n.blocks_queued_delivery()
                 && !matches!(n.kind.as_str(), "streamError" | "usageLimit" | "agentError")
@@ -1699,10 +1712,7 @@ async fn send_session_chat_message_locked(
             || live_activity
             || blocked
         {
-            return Err(DomainStateError {
-                code: "accountRecoveryNotReady",
-                message: "Automatic recovery is waiting for the session to be ready.".into(),
-            });
+            return Err(crate::accounts::continuation::not_ready_error());
         }
     }
     if source == SessionChatMessageSource::AutomaticQueue {
@@ -1918,6 +1928,8 @@ async fn send_session_chat_message_locked(
             &target,
             "session-chat-interrupt-and-send",
         );
+        // As above: the message sets the chat going again.
+        let _ = crate::accounts::recovery::user_action(state, project_id, session_id, false);
     }
     steps.insert(
         0,

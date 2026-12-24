@@ -242,11 +242,25 @@ pub(crate) fn system_owner(executable: &str, binary: &str) -> Option<(Manager, S
         return None;
     }
     let real = std::fs::canonicalize(&cli).ok()?;
+    owner::owner(&owner_paths(&cli, &real))
+}
+
+/// The paths whose owner decides which package the CLI at `cli` (a file in a system program
+/// folder that resolves to `real`) belongs to.
+///
+/// CDXC:Updates 2026-12-23 WHY: a package may keep the program elsewhere and only link it from
+/// `/usr/bin` (Arch's `openai-codex` in `/usr/lib/openai-codex`, the AUR's `github-copilot-cli`
+/// in `/usr/lib/node_modules` and `hermes-agent` in `/opt`). Judged by folder, those looked like
+/// the CLI's own install or npm's, and Update ran an updater that refuses. For such a link only the
+/// file it leads to counts, never the link: a package still claims `/usr/bin/codex` after someone
+/// pointed it at a copy of their own.
+fn owner_paths(cli: &Path, real: &Path) -> Vec<PathBuf> {
     let normalized = real.to_string_lossy().to_lowercase();
-    if !super::super::catalog::linux_system_package(&normalized) {
-        return None;
+    if super::super::catalog::linux_system_package(&normalized) {
+        candidates(cli, real)
+    } else {
+        vec![real.to_path_buf()]
     }
-    owner::owner(&candidates(&cli, &real))
 }
 
 /// `sudo` and the command that removes `package` (the switch to an agent's own installer,
@@ -341,4 +355,44 @@ pub(super) fn web_address(text: &str) -> Option<String> {
     ((text.starts_with("https://") || text.starts_with("http://"))
         && plain(text, 300, b"-._~:/?#@!$&'()*+,;=%"))
     .then(|| text.to_string())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    fn asked(cli: &str, real: &str) -> Vec<String> {
+        owner_paths(Path::new(cli), Path::new(real))
+            .into_iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_link_out_of_the_program_folders_is_judged_by_the_file_it_leads_to() {
+        for real in [
+            "/usr/lib/openai-codex/bin/codex",
+            "/usr/lib/node_modules/@openai/codex/bin/codex.js",
+            "/opt/codex/codex",
+            "/home/me/.local/bin/codex",
+        ] {
+            assert_eq!(asked("/usr/bin/codex", real), [real]);
+        }
+    }
+
+    #[test]
+    fn a_program_in_the_program_folders_is_asked_under_both_spellings() {
+        assert_eq!(
+            asked("/bin/claude", "/usr/bin/claude"),
+            ["/bin/claude", "/usr/bin/claude", "/bin/claude"]
+        );
+    }
+
+    #[test]
+    fn a_cli_outside_the_program_folders_has_no_system_owner() {
+        assert_eq!(system_owner("/usr/local/bin/codex", "codex"), None);
+        assert_eq!(system_owner("/home/me/.local/bin/codex", "codex"), None);
+        // Under another name it is not the agent's own program.
+        assert_eq!(system_owner("/usr/bin/env", "codex"), None);
+    }
 }

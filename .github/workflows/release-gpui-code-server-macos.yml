@@ -158,7 +158,7 @@ jobs:
       - name: Install build tools
         if: ${{ steps.probe.outputs.action == 'build' }}
         run: tooling/release-gpui/retry.sh 3 5 -- brew install rsync
-      # code-server 4.146.0 and VS Code 1.146.0 build with pnpm only (packageManager in
+      # code-server and VS Code build with pnpm only (packageManager in
       # .dependencies/code-server/package.json; the Ghostex root names bun). pnpm comes first so
       # setup-node can cache its store. prepare-macos-runtime.sh runs its own pnpm through the
       # bundled Node's corepack, pinned to the same packageManager version.
@@ -176,23 +176,6 @@ jobs:
             .dependencies/code-server/lib/vscode/pnpm-lock.yaml
             .dependencies/code-server/lib/vscode/build/pnpm-lock.yaml
             .dependencies/code-server/lib/vscode/remote/pnpm-lock.yaml
-            .dependencies/code-server/lib/vscode/extensions/pnpm-lock.yaml
-      - name: Seed pinned VS Code ripgrep cache
-        if: ${{ steps.probe.outputs.action == 'build' }}
-        env:
-          RIPGREP_PACKAGE_VERSION: 1.17.1
-          RIPGREP_VERSION: v15.0.1
-          RIPGREP_SHA256: 2fa16464fd8638588a67c7fc172d3c4b57fbdc65dff366e10b0b0e90734628a6
-        run: |
-          RIPGREP_ASSET="ripgrep-${RIPGREP_VERSION}-aarch64-apple-darwin.tar.gz"
-          RIPGREP_CACHE_DIR="$(node -p 'require("os").tmpdir()')/vscode-ripgrep-cache-${RIPGREP_PACKAGE_VERSION}"
-          RIPGREP_CACHE_PATH="${RIPGREP_CACHE_DIR}/${RIPGREP_ASSET}"
-          mkdir -p "$RIPGREP_CACHE_DIR"
-          curl --fail --location --retry 5 --retry-all-errors \
-            "https://github.com/microsoft/ripgrep-prebuilt/releases/download/${RIPGREP_VERSION}/${RIPGREP_ASSET}" \
-            --output "$RIPGREP_CACHE_PATH"
-          [[ "$(shasum -a 256 "$RIPGREP_CACHE_PATH" | awk '{print $1}')" == "$RIPGREP_SHA256" ]]
-          tar -tzf "$RIPGREP_CACHE_PATH" >/dev/null
       - name: Install code-server dependencies
         if: ${{ steps.probe.outputs.action == 'build' }}
         env:

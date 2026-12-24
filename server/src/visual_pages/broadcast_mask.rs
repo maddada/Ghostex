@@ -23,7 +23,53 @@ pub(super) fn masked_record(mut record: serde_json::Value) -> serde_json::Value 
             mask_json_strings(value, &known);
         }
     }
+    if let Some(cards) = record.get_mut("sentCards") {
+        mask_each_card(cards, &known);
+    }
     record
+}
+
+/// The page's sent cards (cards.rs) masked: what was sent and the agent's words, never the ids and
+/// addresses the page works with.
+pub(super) fn mask_cards(cards: &mut serde_json::Value) {
+    mask_each_card(cards, &known_values());
+}
+
+/// Puts back what [`mask_cards`] hid in the answers of a sent card that come back for a change:
+/// one the reader left as the page showed it is the one that was sent, never the dots.
+pub(super) fn unmask_answers(
+    answers: &mut serde_json::Map<String, serde_json::Value>,
+    sent: &serde_json::Map<String, serde_json::Value>,
+) {
+    let known = known_values();
+    for (key, answer) in answers.iter_mut() {
+        let Some(was) = sent.get(key) else { continue };
+        let mut shown = was.clone();
+        mask_json_strings(&mut shown, &known);
+        if shown == *answer {
+            *answer = was.clone();
+        }
+    }
+}
+
+fn mask_each_card(cards: &mut serde_json::Value, known: &[KnownValue]) {
+    for card in cards
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|cards| cards.values_mut())
+    {
+        for path in [
+            "/answers",
+            "/text",
+            "/thread/title",
+            "/report/text",
+            "/report/threadTitle",
+        ] {
+            if let Some(value) = card.pointer_mut(path) {
+                mask_json_strings(value, known);
+            }
+        }
+    }
 }
 
 fn mask_json_strings(value: &mut serde_json::Value, known: &[KnownValue]) {
@@ -43,11 +89,20 @@ fn mask_json_strings(value: &mut serde_json::Value, known: &[KnownValue]) {
     }
 }
 
-/// `html` with its shown text masked and the Broadcast mode marker in its head.
-pub(super) fn masked_page(html: String) -> String {
-    let known = known_values();
-    let masked = mask_html(&html, &known);
-    super::serve::in_head(masked, BROADCAST_SCRIPT)
+/// The stored page with its shown text masked.
+pub(super) fn masked_page(html: &str) -> String {
+    mask_html(html, &known_values())
+}
+
+/// The rendered page with the Broadcast mode marker in its head.
+///
+/// CDXC:ScreenshotMode 2026-12-23 WHY:
+/// The marker goes in last, once the page is rendered. In the stored page it stood between `<head>` and the built-in block, where `published_block` (builtin.rs) looks for that block, so a masked page kept the block it was published with: its policy tag refused the page's own pictures (`/visual/<id>/asset/…`, so the app and the phone showed none of them) and, in WebKit, its answers and drafts, and its script stayed as old as the page.
+pub(super) fn with_marker(page: Vec<u8>) -> Vec<u8> {
+    match String::from_utf8(page) {
+        Ok(html) => super::serve::in_head(html, BROADCAST_SCRIPT).into_bytes(),
+        Err(error) => error.into_bytes(),
+    }
 }
 
 /// This computer's home folder and user name, the private values gxserver knows without the app

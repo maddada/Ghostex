@@ -154,6 +154,24 @@ pub(crate) fn close_for_session(project_id: &str, session_id: &str) {
     }
 }
 
+/// Asked right before a command enters the queue: whether it should still go out. `Sync`, because
+/// it is read on a blocking thread.
+pub(crate) type StillWanted = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Set on a queued command that is Ghostex's own (`request_while`), so Stop can take it back.
+const WITHDRAWABLE: &str = "withdrawable";
+
+/// Takes back the commands `request_while` queued that no agent picked up yet; their senders read
+/// `Unavailable`. The caller has already made `StillWanted` answer no, so with the check and the
+/// push under one lock nothing slips in behind this.
+pub(crate) fn withdraw_unwanted(project_id: &str, session_id: &str) {
+    if let Some(channel) = lock(&CHANNELS).get_mut(&key(project_id, session_id)) {
+        channel
+            .queue
+            .retain(|command| command.get(WITHDRAWABLE).is_none());
+    }
+}
+
 /// Hands `kind` to the session's extension and waits for its acknowledgement. Blocking: call it
 /// from a blocking thread.
 pub(crate) fn request(
@@ -162,6 +180,19 @@ pub(crate) fn request(
     kind: &str,
     params: Value,
     timeout: Duration,
+) -> Result<Value, ChannelError> {
+    request_while(project_id, session_id, kind, params, timeout, None)
+}
+
+/// [`request`] for a command nobody typed: queued only while `wanted` says yes, and taken back by
+/// [`withdraw_unwanted`] until the agent picks it up.
+pub(crate) fn request_while(
+    project_id: &str,
+    session_id: &str,
+    kind: &str,
+    params: Value,
+    timeout: Duration,
+    wanted: Option<StillWanted>,
 ) -> Result<Value, ChannelError> {
     if live(project_id, session_id).is_none() {
         return Err(ChannelError::Unavailable("no open channel"));
@@ -183,9 +214,15 @@ pub(crate) fn request(
             lock(&WAITERS).remove(&id);
             return Err(ChannelError::Unavailable("channel closed"));
         };
-        channel
-            .queue
-            .push_back(json!({ "id": id, "kind": kind, "params": params }));
+        let mut command = json!({ "id": id, "kind": kind, "params": params });
+        if let Some(wanted) = wanted {
+            if !wanted() {
+                lock(&WAITERS).remove(&id);
+                return Err(ChannelError::Unavailable("no longer wanted"));
+            }
+            command[WITHDRAWABLE] = json!(true);
+        }
+        channel.queue.push_back(command);
         channel.wake.notify_one();
     }
     let started = Instant::now();
@@ -193,34 +230,55 @@ pub(crate) fn request(
     let deadline = started + timeout.max(PICKUP_TIMEOUT);
     loop {
         let now = Instant::now();
-        let picked = lock(&WAITERS).get(&id).is_some_and(|waiter| waiter.picked);
+        // No waiter: the agent has answered already, and its answer is read below.
+        let picked = lock(&WAITERS).get(&id).is_none_or(|waiter| waiter.picked);
         let until = if picked { deadline } else { pickup_deadline };
         if now >= until {
-            lock(&WAITERS).remove(&id);
             if picked {
-                return Err(ChannelError::NoAnswer);
+                lock(&WAITERS).remove(&id);
+                return answer
+                    .try_recv()
+                    .map_or(Err(ChannelError::NoAnswer), answered);
             }
-            withdraw(project_id, session_id, &id);
+            if picked_up_or_withdrawn(project_id, session_id, &id) {
+                continue;
+            }
             return Err(ChannelError::Unavailable(
                 "the extension did not pick it up",
             ));
         }
         match answer.recv_timeout((until - now).min(Duration::from_millis(200))) {
-            Ok(Outcome::Done(result)) => return Ok(result),
-            Ok(Outcome::Refused(message)) => return Err(ChannelError::Failed(message)),
-            Ok(Outcome::Unsupported(message)) => return Err(ChannelError::Unsupported(message)),
+            Ok(outcome) => return answered(outcome),
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err(ChannelError::NoAnswer),
         }
     }
 }
 
-fn withdraw(project_id: &str, session_id: &str, id: &str) {
-    if let Some(channel) = lock(&CHANNELS).get_mut(&key(project_id, session_id)) {
+fn answered(outcome: Outcome) -> Result<Value, ChannelError> {
+    match outcome {
+        Outcome::Done(result) => Ok(result),
+        Outcome::Refused(message) => Err(ChannelError::Failed(message)),
+        Outcome::Unsupported(message) => Err(ChannelError::Unsupported(message)),
+    }
+}
+
+/// Whether the agent has the command after all (its waiter is gone once it answered); if not, takes it back and forgets its sender. One
+/// step under the lock `drain` runs under: a command picked up at the last moment must not read as
+/// one that never went out, which its sender would send again.
+fn picked_up_or_withdrawn(project_id: &str, session_id: &str, id: &str) -> bool {
+    let mut channels = lock(&CHANNELS);
+    if let Some(channel) = channels.get_mut(&key(project_id, session_id)) {
         channel
             .queue
             .retain(|command| command.get("id").and_then(Value::as_str) != Some(id));
     }
+    let mut waiters = lock(&WAITERS);
+    if waiters.get(id).is_none_or(|waiter| waiter.picked) {
+        return true;
+    }
+    waiters.remove(id);
+    false
 }
 
 /// Counts a poll as waiting until its request ends, including when the extension hangs up.
@@ -657,6 +715,11 @@ pub(crate) async fn dispatch(
         Some("startupError") => startup_error(state, params),
         Some("agentUpdating") => agent_updating(params),
         Some("optionsChanged") => options_changed(state, params),
+        Some("screenInput") => {
+            let (project_id, session_id) = channel_key(params)?;
+            crate::free_computers::note_native_tool(&project_id, &session_id, params);
+            Ok(json!({ "recorded": true }))
+        }
         Some("rateLimits") => {
             let (project_id, session_id) = channel_key(params)?;
             Ok(crate::accounts::live_usage::record(
@@ -667,7 +730,7 @@ pub(crate) async fn dispatch(
             ))
         }
         _ => Err(DomainStateError::bad_request(
-            "The chat channel action is poll, ack, close, trust, readGrants, startupError, agentUpdating, rateLimits or optionsChanged.",
+            "The chat channel action is poll, ack, close, trust, readGrants, startupError, agentUpdating, rateLimits, optionsChanged or screenInput.",
         )),
     }
 }
@@ -809,4 +872,56 @@ pub(crate) fn log_screen_fallback(project_id: &str, session_id: &str, action: &s
             "reason": reason,
         }),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sender told "not picked up" sends again, so a command that left in its last moment must
+    /// never be reported that way.
+    #[test]
+    fn a_command_picked_up_at_the_last_moment_is_not_taken_back() {
+        let target = key("P-pickup", "G-pickup");
+        let queue = |id: &str| {
+            let (reply, _) = mpsc::channel();
+            lock(&WAITERS).insert(
+                id.to_string(),
+                Waiter {
+                    channel_key: target.clone(),
+                    reply,
+                    picked: false,
+                },
+            );
+            lock(&CHANNELS)
+                .entry(target.clone())
+                .or_insert_with(|| Channel {
+                    agent: "acp:claude".to_string(),
+                    pid: None,
+                    instance: None,
+                    version: 1,
+                    capabilities: Vec::new(),
+                    last_seen: Instant::now(),
+                    polling: 0,
+                    queue: VecDeque::new(),
+                    wake: Arc::new(Notify::new()),
+                    pending_approval_sync: false,
+                })
+                .queue
+                .push_back(json!({ "id": id, "kind": "send" }));
+        };
+        let poll = || drain(&mut lock(&CHANNELS).get_mut(&target).unwrap().queue).len();
+
+        queue("late");
+        assert_eq!(poll(), 1);
+        assert!(picked_up_or_withdrawn(&target.0, &target.1, "late"));
+        // Answered just as fast.
+        lock(&WAITERS).remove("late");
+        assert!(picked_up_or_withdrawn(&target.0, &target.1, "late"));
+        queue("never");
+        assert!(!picked_up_or_withdrawn(&target.0, &target.1, "never"));
+        assert_eq!(poll(), 0);
+
+        lock(&CHANNELS).remove(&target);
+    }
 }

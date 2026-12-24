@@ -803,6 +803,9 @@ fn last_turn_entry(path: &Path) -> Option<TurnTail> {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        if crate::acp::claude_in_place_compaction::is_compaction_row(&entry) {
+            continue;
+        }
         match entry["type"].as_str() {
             Some("system") if entry["subtype"] == "compact_boundary" => {
                 let trigger = entry["compactMetadata"]["trigger"]
@@ -816,7 +819,7 @@ fn last_turn_entry(path: &Path) -> Option<TurnTail> {
             }
             Some("assistant") => return Some(TurnTail::Other),
             Some("user") => {
-                if entry["isMeta"] == true || entry["isCompactSummary"] == true {
+                if entry["isMeta"] == true {
                     continue;
                 }
                 let content = &entry["message"]["content"];

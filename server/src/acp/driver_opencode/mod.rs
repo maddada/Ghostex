@@ -51,6 +51,7 @@ const HTTP_LONG_TIMEOUT: Duration = Duration::from_secs(60);
 const SHELL_TIMEOUT: Duration = Duration::from_secs(3600);
 const SSE_SILENT_TIMEOUT: Duration = Duration::from_secs(45);
 const MIRROR_DELTA_DEBOUNCE: Duration = Duration::from_millis(120);
+const INTERRUPTED_TEXT_READ_INTERVAL: Duration = Duration::from_millis(500);
 
 const DECLINED_PERMISSION_MESSAGE: &str = "The user declined this request.";
 const DECLINED_SYNTHETIC_NOTE: &str =

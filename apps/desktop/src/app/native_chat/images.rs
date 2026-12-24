@@ -232,6 +232,14 @@ impl ChatImageFailure {
             "tooLarge" | "notImage" | "unsupported" | "damaged"
         )
     }
+
+    /// Reading it again can end differently: the file may be back, or its computer within reach.
+    pub(super) fn can_try_again(&self) -> bool {
+        matches!(
+            self.reason.as_str(),
+            "missing" | "unreachable" | "unreadable"
+        )
+    }
 }
 
 /// One picture shrunk to the tile it is painted in.
@@ -1053,6 +1061,28 @@ impl NativeChatView {
             },
             cx,
         );
+    }
+
+    /// Reads a picture that could not be shown again, from the preview's Try again. The core also
+    /// reads it again by itself for a while (gx-chat-core `transcript/picture_reads.rs`).
+    pub(super) fn try_chat_image_again(&mut self, image: &Value, cx: &mut Context<Self>) {
+        let Some(id) = image_source_id(image) else {
+            return;
+        };
+        let failed = matches!(
+            self.images
+                .entries
+                .borrow()
+                .get(&id)
+                .map(|kept| &kept.value),
+            Some(ChatImageEntry::Failed(_))
+        );
+        if failed {
+            self.images.entries.borrow_mut().remove(&id);
+            self.chat_image(image, cx);
+            self.remeasure_image_rows(id);
+            cx.notify();
+        }
     }
 
     /// The transport answered a `loadImage` ask (the core's `chatImage` request).

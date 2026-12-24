@@ -12,7 +12,7 @@ use crate::menus::option_catalog::{OptionDescriptor, SessionOptionCatalog, MODES
 use crate::menus::option_menu::{is_mode_button, OptionSection};
 use crate::menus::option_values::{option_value_label, options_pill_label, OptionState};
 
-/// The account mark the model pill draws over the provider logo: the account this session is
+/// The account mark the model pill draws beside the provider logo: the account this session is
 /// bound to, by its own two-character indicator or, without one, its slot selector. `-` hides the
 /// mark, and a session with no bound account (or an agent that has no accounts) leaves the logo
 /// plain.
@@ -40,6 +40,15 @@ pub fn account_indicator(accounts: Option<&AccountsState>) -> Option<String> {
     }
 }
 
+/// Whether `value` is a short account mark: up to two letters or digits, as gxserver accepts them,
+/// or a slot number (`12`, a hub login's `H3`). Broadcast mode shows an account's mark only when it
+/// is one, so a longer value from an older or another computer never puts a name on screen.
+pub fn is_account_mark(value: &str) -> bool {
+    let slot = value.strip_prefix('H').unwrap_or(value);
+    let short = value.chars().count() <= 2 && value.chars().all(char::is_alphanumeric);
+    !value.is_empty() && (short || (!slot.is_empty() && slot.chars().all(|c| c.is_ascii_digit())))
+}
+
 /// The model pill's tooltip line while the account this session is bound to needs signing in on
 /// the session's computer: gxserver reads it `loginRequired` or `identityChanged`, or
 /// `unavailable` for an account synced from another computer that was never signed in on this one
@@ -51,7 +60,7 @@ pub fn account_indicator(accounts: Option<&AccountsState>) -> Option<String> {
 /// CDXC:AgentProviders 2026-11-19 DECISION:
 /// User (Q4198 A, the signed-out accounts page): "i need to know (per machine) if the session is
 /// active or not and if i send will it work or not". The chat box says it on hover: the model
-/// pill's account mark turns amber and its tooltip names the computer the account is signed out
+/// pill's logo wears an amber dot and its tooltip names the computer the account is signed out
 /// on and that sending won't work until it signs in there. The accounts the chat reads are the
 /// session's own computer's (its gxserver answers `agentAccounts`), so this is that computer's
 /// state, not this one's.

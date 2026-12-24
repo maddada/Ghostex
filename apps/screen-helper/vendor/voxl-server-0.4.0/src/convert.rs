@@ -163,7 +163,16 @@ pub fn convert_band(
     split_rows(y0, y1, threads, run);
 }
 
+/// Threads the resizer splits a frame over, as many as the colour conversion uses.
+#[cfg(target_os = "linux")]
+const SCALE_THREADS: usize = 4;
+
 /// Pure-Rust box-filter downscale of a BGRX region `[dy0, dy1)` into `dst` (`dst_w * 4` stride).
+///
+/// Ghostex: rows are added up first (the compiler vectorizes that), then columns, on several
+/// threads. One pixel at a time on one thread took about 31 ms for a 4K frame, longer than
+/// encoding it, so a phone's 1080p stream was slower than the full picture. Plain Rust because
+/// the Linux release is built without libyuv (see build.rs).
 #[cfg(target_os = "linux")]
 #[allow(clippy::too_many_arguments)]
 pub fn scale_bgrx_rows(
@@ -177,35 +186,51 @@ pub fn scale_bgrx_rows(
     dy0: usize,
     dy1: usize,
 ) {
+    let dy1 = dy1.min(dst_h);
+    if dy1 <= dy0 || dst_w == 0 || src_w == 0 || src_h == 0 {
+        return;
+    }
     let dst_stride = dst_w * 4;
-    for dy in dy0..dy1.min(dst_h) {
-        let sy0 = dy * src_h / dst_h;
-        let sy1 = (((dy + 1) * src_h).div_ceil(dst_h)).clamp(sy0 + 1, src_h);
-        let drow = &mut dst[dy * dst_stride..(dy + 1) * dst_stride];
-        for dx in 0..dst_w {
+    assert!(src.len() >= (src_h - 1) * src_stride + src_w * 4 && dst.len() >= dy1 * dst_stride);
+    let columns: Vec<(usize, usize)> = (0..dst_w)
+        .map(|dx| {
             let sx0 = dx * src_w / dst_w;
             let sx1 = (((dx + 1) * src_w).div_ceil(dst_w)).clamp(sx0 + 1, src_w);
-            let mut sb = 0u32;
-            let mut sg = 0u32;
-            let mut sr = 0u32;
-            let mut count = 0u32;
+            (sx0 * 4, sx1 * 4)
+        })
+        .collect();
+    let dst_p = SendPtr(dst.as_mut_ptr());
+    split_rows(dy0, dy1, SCALE_THREADS, |a, b| {
+        let mut sums = vec![0u32; src_w * 4];
+        for dy in a..b {
+            let sy0 = dy * src_h / dst_h;
+            let sy1 = (((dy + 1) * src_h).div_ceil(dst_h)).clamp(sy0 + 1, src_h);
+            sums.fill(0);
             for sy in sy0..sy1 {
-                let srow = &src[sy * src_stride..];
-                for sx in sx0..sx1 {
-                    let o = sx * 4;
-                    sb += srow[o] as u32;
-                    sg += srow[o + 1] as u32;
-                    sr += srow[o + 2] as u32;
-                    count += 1;
+                let row = &src[sy * src_stride..][..src_w * 4];
+                for (sum, &value) in sums.iter_mut().zip(row) {
+                    *sum += value as u32;
                 }
             }
-            let o = dx * 4;
-            drow[o] = (sb / count) as u8;
-            drow[o + 1] = (sg / count) as u8;
-            drow[o + 2] = (sr / count) as u8;
-            drow[o + 3] = 255;
+            // SAFETY: `split_rows` gives every thread its own rows, inside `dst` (asserted).
+            let out = unsafe {
+                std::slice::from_raw_parts_mut(dst_p.get().add(dy * dst_stride), dst_stride)
+            };
+            for (pixel, &(from, to)) in out.chunks_exact_mut(4).zip(&columns) {
+                let mut total = [0u32; 3];
+                for source in sums[from..to].chunks_exact(4) {
+                    total[0] += source[0];
+                    total[1] += source[1];
+                    total[2] += source[2];
+                }
+                let count = ((to - from) / 4 * (sy1 - sy0)) as u32;
+                pixel[0] = (total[0] / count) as u8;
+                pixel[1] = (total[1] / count) as u8;
+                pixel[2] = (total[2] / count) as u8;
+                pixel[3] = 255;
+            }
         }
-    }
+    });
 }
 
 /// Copy rows [y0, y1) (even-aligned) of an NV12 frame into `dst`: the luma rows as

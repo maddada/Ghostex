@@ -1113,6 +1113,10 @@ impl SettingsStore {
             hidden_keys.extend(super::tabs::general::web_runtime::BUILT_IN_BROWSER_SETTING_KEYS);
         }
         hidden_keys.extend(self.hidden_keep_awake_keys());
+        // The mesh card is drawn by the desktop app only (device_checks.rs).
+        if cfg!(ghostex_web) {
+            hidden_keys.extend(["computerMesh", "computerMeshAgentAccess"]);
+        }
         let tab_hidden_keys = hidden_keys.clone();
         let debugging_mode = self.bool("debuggingMode");
         let collab_installed = self.collab_installed();

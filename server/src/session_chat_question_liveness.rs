@@ -24,7 +24,9 @@ resume takes. Observed 2026-09-21: a two-question card answered right after a
 resume typed "1", "1", Enter into the composer and submitted the prompt "11".
 The digits are therefore written only when a capture taken right now shows the
 selector's first row ("1. <first option>"); otherwise the question is no longer
-being asked and the answer goes to the agent as an ordinary message.
+being asked and the answer goes to the agent as an ordinary message, except an
+answer that names its card (`questionBind`), which is refused: that message could
+arrive long after the question.
 */
 pub fn claude_question_selector_on_screen(
     questions: &[SessionChatQuestion],

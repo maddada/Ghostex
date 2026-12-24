@@ -5,7 +5,9 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 pub(super) fn parse_claude_record(builder: &mut TranscriptBuilder, record: &Map<String, Value>) {
-    if bool_field(record, "isSidechain") {
+    if bool_field(record, "isSidechain")
+        || crate::acp::claude_in_place_compaction::is_repeated_row(record)
+    {
         return;
     }
     if let Some(session_id) = text_field(record, "sessionId") {
@@ -85,7 +87,8 @@ fn parse_claude_user(builder: &mut TranscriptBuilder, record: &Map<String, Value
     }
     let injected = bool_field(record, "isMeta")
         || bool_field(record, "isSynthetic")
-        || bool_field(record, "isCompactSummary");
+        || bool_field(record, "isCompactSummary")
+        || crate::acp::claude_in_place_compaction::is_summary_row(record);
     let message = record_of(record.get("message"));
     let Some(content) = message.and_then(|message| message.get("content")) else {
         return;

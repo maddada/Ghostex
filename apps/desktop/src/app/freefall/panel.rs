@@ -196,22 +196,13 @@ impl FreefallPanel {
     }
 
     fn status_text(view: &View) -> String {
-        match &view.phase {
-            FreefallPhase::Off => String::new(),
-            FreefallPhase::Checking | FreefallPhase::Starting => "Starting".to_string(),
-            FreefallPhase::NeedsInstall { .. } => "Not installed".to_string(),
-            FreefallPhase::Installing { .. } => "Installing".to_string(),
-            FreefallPhase::Failed { .. } => "Stopped".to_string(),
-            FreefallPhase::On => match view.label.as_deref() {
-                // In Ask the helper's idle "Listening" only means it waits for a request.
-                Some("Listening") if !view.live && !view.listening => "Ready".to_string(),
-                Some(label) if !label.is_empty() && label != "Idle" => label.to_string(),
-                _ if view.live && view.muted => "Muted".to_string(),
-                _ if view.live => "Listening".to_string(),
-                _ if view.listening => "Listening".to_string(),
-                _ => "Ready".to_string(),
-            },
-        }
+        super::status_text_for(
+            &view.phase,
+            view.label.as_deref(),
+            view.live,
+            view.muted,
+            view.listening,
+        )
     }
 
     fn mode_menu(&self, view: &View) -> GpuiContextMenu {
@@ -654,6 +645,7 @@ impl FreefallPanel {
         let confirm = view
             .confirm
             .as_ref()
+            .filter(|_| !cfg!(target_os = "macos"))
             .map(|confirm| self.confirm_card(confirm, colors));
         let stop = Self::button(
             "freefall-stop",

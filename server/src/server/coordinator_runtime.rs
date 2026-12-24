@@ -555,6 +555,9 @@ struct Delivery {
     back_line: Option<String>,
     /// Threads that resumed automatically after a usage-limit reset: said once per burst.
     limit_resume_threads: Vec<ResumedThreadNotice>,
+    /// Q1115: true when this round drains queued updates released after compaction on a
+    /// Coordinator v2, so 2+ wake-worthy `Note` / `Finished` updates go out as one combined turn.
+    batch_post_compaction: bool,
 }
 
 /// One pending async wake or worker scope-update message enqueued synchronously from an HTTP
@@ -661,6 +664,226 @@ fn active_pipeline_sweep_due(now: i64) -> bool {
     LAST_SWEEP_MS
         .compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed)
         .is_ok()
+}
+
+/// Runs coordinator state hygiene once per hour (5m after startup on first pass): archives
+/// finished items > 7d, prunes `coordinatorItemOutcome` and stale `sessionReadGrants` > 7d, and
+/// persists expired `--until`/`--for-release` memory pruning (Q1130, Q1131).
+fn coordinator_hygiene_sweep_due(now: i64) -> bool {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static LAST_HYGIENE_MS: AtomicI64 = AtomicI64::new(0);
+    const HYGIENE_INTERVAL_MS: i64 = 60 * 60 * 1_000;
+    let prev = LAST_HYGIENE_MS.load(Ordering::Relaxed);
+    if prev != 0 && now.saturating_sub(prev) < HYGIENE_INTERVAL_MS {
+        return false;
+    }
+    LAST_HYGIENE_MS
+        .compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed)
+        .is_ok()
+}
+
+fn run_coordinator_hygiene_sweep(db: &rusqlite::Connection) {
+    if let Ok(records) = coordinators::list_coordinators(db) {
+        for coord in records {
+            let key = coord.key();
+            let _ = coordinators::prune(db, &key);
+            // `read_coordinator` / `list_coordinators` already drops expired `--until` /
+            // `--for-release` entries in memory; persist the pruned list if stored JSON still
+            // holds expired entries.
+            if let Ok(raw_json) = db.query_row(
+                "SELECT memoryJson FROM coordinators WHERE projectId = ?1 AND sessionId = ?2",
+                rusqlite::params![key.0, key.1],
+                |row| row.get::<_, String>(0),
+            ) {
+                let stored_count = serde_json::from_str::<Value>(&raw_json)
+                    .ok()
+                    .and_then(|v| v.as_array().map(Vec::len))
+                    .unwrap_or(0);
+                if stored_count > coord.memory.len() {
+                    let _ = coordinators::write_coordinator(db, &coord);
+                }
+            }
+        }
+    }
+    coordinators::prune_orphaned_item_outcome_rows(db);
+    coordinators::prune_stale_read_grants(db, 7);
+}
+
+/// Heuristic + explicit opt-in guard so long-lived reusable threads (installers, rebuilds, CI
+/// watchers, or threads reused across multiple finished items) stay open when an item finishes
+/// (Q1131).
+fn is_reusable_thread(
+    title: &str,
+    task: &str,
+    finished_item_count: usize,
+    runtime_settings: Option<&Value>,
+) -> bool {
+    if runtime_settings
+        .and_then(|rt| rt.get("reusableThread"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return true;
+    }
+    if finished_item_count >= 2 {
+        return true;
+    }
+    let lower_title = title.to_ascii_lowercase();
+    let lower_task = task.to_ascii_lowercase();
+    [
+        "rebuild",
+        "installer",
+        "reusable",
+        "keep open",
+        "keep-open",
+        "put test build",
+        "brief-mac-rebuild",
+    ]
+    .iter()
+    .any(|kw| lower_title.contains(kw) || lower_task.contains(kw))
+}
+
+/// Auto-resolves attached local and remote threads when their last active work item finishes,
+/// skipping reusable/pinned threads, active threads, coordinators, and threads with unanswered
+/// asks or unshown coming pages (CDXC:Coordinators 2026-12-23 Q1131 `auto-resolve-plus-prune`).
+fn auto_resolve_finished_item_threads(
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    coord_key: &SessionKey,
+    finished_item_ref: &str,
+    changed_sessions: &mut Vec<SessionKey>,
+) {
+    let Ok(all_items) = coordinators::list_work_items(db, coord_key) else {
+        return;
+    };
+    let Some(finished_item) = all_items
+        .iter()
+        .find(|item| item.reference().eq_ignore_ascii_case(finished_item_ref))
+    else {
+        return;
+    };
+    if finished_item.threads.is_empty() {
+        return;
+    }
+    let now = crate::presentation::now_iso();
+    for wt in &finished_item.threads {
+        let matches_wt = |other: &coordinators::WorkThread| {
+            other.server_id == wt.server_id
+                && other.project_id == wt.project_id
+                && other.session_id == wt.session_id
+        };
+        let has_other_open_item = all_items.iter().any(|item| {
+            !item.reference().eq_ignore_ascii_case(finished_item_ref)
+                && item.dropped_at.is_none()
+                && item.finished_at.is_none()
+                && item.status != "finished"
+                && item.threads.iter().any(&matches_wt)
+        });
+        if has_other_open_item {
+            continue;
+        }
+        let finished_count = all_items
+            .iter()
+            .filter(|item| {
+                item.dropped_at.is_none()
+                    && (item.finished_at.is_some() || item.status == "finished")
+                    && item.threads.iter().any(&matches_wt)
+            })
+            .count();
+
+        if wt.server_id.is_empty() {
+            let tkey = (wt.project_id.clone(), wt.session_id.clone());
+            if tkey == *coord_key {
+                continue;
+            }
+            if coordinators::read_coordinator(db, &tkey.0, &tkey.1)
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                continue;
+            }
+            let Ok(Some(thread)) = coordinators::read_thread(db, &tkey.0, &tkey.1) else {
+                continue;
+            };
+            if thread.is_resolved() || thread.coordinator_key() != *coord_key {
+                continue;
+            }
+            let has_open_thread_ask = all_items.iter().any(|item| {
+                item.dropped_at.is_none()
+                    && item.asks.iter().any(|ask| {
+                        ask.is_open()
+                            && !ask.withdrawn
+                            && ask.from_thread.as_ref().is_some_and(&matches_wt)
+                    })
+            });
+            if has_open_thread_ask
+                || coordinators::unshown_page_title_for_thread(db, coord_key, &tkey).is_some()
+            {
+                continue;
+            }
+            let session = repository.get_session(&tkey.0, &tkey.1).ok().flatten();
+            let title = session
+                .as_ref()
+                .map(coordinators::session_title_of)
+                .unwrap_or_default();
+            let runtime = session.as_ref().and_then(|s| s.get("runtimeSettings"));
+            if is_reusable_thread(&title, &thread.task, finished_count, runtime) {
+                continue;
+            }
+            let live_state = coordinators::classify_thread_live(
+                session.as_ref(),
+                ThreadProgress::of(&thread),
+                &now,
+            );
+            let agent_exited = session
+                .as_ref()
+                .and_then(|s| s.pointer("/runtimeSettings/agentActivity/reason"))
+                .and_then(Value::as_str)
+                == Some("agentExited");
+            if live_state == ThreadState::Working
+                || (live_state == ThreadState::Waiting && !agent_exited)
+            {
+                continue;
+            }
+            if set_thread_resolved(db, &tkey.0, &tkey.1, true).unwrap_or(false) {
+                coordinators::clear_read_grants(db, &tkey.0, &tkey.1);
+                if !changed_sessions.contains(&tkey) {
+                    changed_sessions.push(tkey);
+                }
+            }
+        } else {
+            let rkey = (
+                wt.server_id.clone(),
+                wt.project_id.clone(),
+                wt.session_id.clone(),
+            );
+            let Ok(Some(remote)) = coordinators::read_remote_thread(db, &rkey) else {
+                continue;
+            };
+            if remote.resolved_at.is_some() || remote.coordinator_key() != *coord_key {
+                continue;
+            }
+            let has_open_thread_ask = all_items.iter().any(|item| {
+                item.dropped_at.is_none()
+                    && item.asks.iter().any(|ask| {
+                        ask.is_open()
+                            && !ask.withdrawn
+                            && ask.from_thread.as_ref().is_some_and(&matches_wt)
+                    })
+            });
+            if has_open_thread_ask {
+                continue;
+            }
+            if is_reusable_thread(&remote.title, &remote.task, finished_count, None) {
+                continue;
+            }
+            if matches!(remote.last_state.as_deref(), Some("working" | "waiting")) {
+                continue;
+            }
+            let _ = coordinators::set_remote_thread_resolved(db, &rkey, true);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1103,6 +1326,9 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
             &mut sessions,
             sweep_now,
         ));
+    }
+    if coordinator_hygiene_sweep_due(sweep_now) {
+        run_coordinator_hygiene_sweep(&db);
     }
     // CDXC:Coordinators 2026-11-06 WHY: the Workers rows and the board are built after the
     // supervisor's verdicts for this tick are published (coordinators/live.rs), so a thread's
@@ -1874,6 +2100,9 @@ fn collect_deliveries(
         for target in rerouted_coords {
             crate::server::request_report_retry(&target);
         }
+        let batch_post_compaction = !holding
+            && (!thread_seqs.is_empty() || !filtered_notes.is_empty())
+            && coordinators::is_coordinator_v2(db, &coordinator);
         let mut items: Vec<DeliveryItem> = filtered_notes
             .into_iter()
             .map(DeliveryItem::Note)
@@ -1905,6 +2134,7 @@ fn collect_deliveries(
             items,
             back_line,
             limit_resume_threads,
+            batch_post_compaction,
         });
     }
     deliveries
@@ -2141,6 +2371,263 @@ fn push_unattempted(
     }
 }
 
+enum BatchedPostCompactionItem {
+    Note(QueuedCoordinatorNote),
+    FinishedReport {
+        seq: u64,
+        report: PendingReport,
+        message: String,
+        report_key: (SessionKey, String),
+        send_request_id: String,
+        finished_text: Option<String>,
+        saved_queued_count: usize,
+        held_count: usize,
+        auto_resolve_thread: bool,
+        gbots_finished: Option<bool>,
+    },
+}
+
+impl BatchedPostCompactionItem {
+    fn message(&self) -> &str {
+        match self {
+            Self::Note(note) => &note.message,
+            Self::FinishedReport { message, .. } => message,
+        }
+    }
+}
+
+/// Delivers accumulated post-compaction wake-worthy `Note` and `Finished` reports in arrival
+/// order, combining 2+ entries into a single `send_to_coordinator` call (`Q1115`).
+async fn flush_post_compaction_batch(
+    state: &Arc<AppState>,
+    memory: &Arc<Mutex<SupervisorMemory>>,
+    coordinator: &SessionKey,
+    batch: &mut Vec<BatchedPostCompactionItem>,
+    unattempted_notes: &mut Vec<QueuedCoordinatorNote>,
+    unattempted_seqs: &mut HashMap<SessionKey, u64>,
+) -> (bool, bool) {
+    if batch.is_empty() {
+        return (false, false);
+    }
+    let items = std::mem::take(batch);
+    let count = items.len();
+    let (wire_message, send_request_id, batch_ledger_key) = if count == 1 {
+        match &items[0] {
+            BatchedPostCompactionItem::Note(note) => {
+                (note.message.clone(), note.send_request_id.clone(), None)
+            }
+            BatchedPostCompactionItem::FinishedReport {
+                message,
+                send_request_id,
+                ..
+            } => (message.clone(), send_request_id.clone(), None),
+        }
+    } else {
+        let sections: Vec<String> = items
+            .iter()
+            .enumerate()
+            .map(|(idx, entry)| {
+                format!(
+                    "--- Update {} of {} ---\n{}",
+                    idx + 1,
+                    count,
+                    entry.message()
+                )
+            })
+            .collect();
+        let combined = format!(
+            "Ghostex batched {count} thread updates that arrived while you were compacting:\n\n{}",
+            sections.join("\n\n")
+        );
+        let ledger_key = (coordinator.clone(), combined.clone());
+        let id = memory
+            .lock()
+            .map(|mut memory| {
+                memory
+                    .report_send_ids
+                    .entry(ledger_key.clone())
+                    .or_insert_with(|| Uuid::new_v4().to_string())
+                    .clone()
+            })
+            .unwrap_or_else(|_| Uuid::new_v4().to_string());
+        (combined, id, Some(ledger_key))
+    };
+
+    match send_to_coordinator(state, coordinator, &wire_message, &send_request_id).await {
+        Ok(()) => {
+            let mut held_snapshot_to_save = None;
+            let mut to_settle = Vec::new();
+            if let Ok(mut memory) = memory.lock() {
+                if let Some(ledger_key) = batch_ledger_key {
+                    memory.report_send_ids.remove(&ledger_key);
+                }
+                for entry in items {
+                    if let BatchedPostCompactionItem::FinishedReport {
+                        report,
+                        report_key,
+                        finished_text,
+                        saved_queued_count,
+                        held_count,
+                        auto_resolve_thread,
+                        gbots_finished,
+                        ..
+                    } = entry
+                    {
+                        memory.report_send_ids.remove(&report_key);
+                        if saved_queued_count > 0 {
+                            let thread_key = report.thread.key();
+                            if let Some(saved) =
+                                memory.compaction_queued_replies.get_mut(&thread_key)
+                            {
+                                let drain = saved_queued_count.min(saved.len());
+                                saved.drain(..drain);
+                                if saved.is_empty() {
+                                    memory.compaction_queued_replies.remove(&thread_key);
+                                }
+                            }
+                        }
+                        if held_count > 0 {
+                            let thread_key = report.thread.key();
+                            if let Some(list) = memory.held_reports.get_mut(&thread_key) {
+                                let drain = held_count.min(list.len());
+                                list.drain(..drain);
+                                if list.is_empty() {
+                                    memory.held_reports.remove(&thread_key);
+                                }
+                                memory.held_reports_version =
+                                    memory.held_reports_version.saturating_add(1);
+                                held_snapshot_to_save = Some((
+                                    memory.held_reports.clone(),
+                                    memory.held_reports_version,
+                                ));
+                            }
+                        }
+                        to_settle.push((
+                            report.thread,
+                            finished_text,
+                            auto_resolve_thread,
+                            gbots_finished,
+                        ));
+                    }
+                }
+            }
+            if let Some((snapshot, version)) = held_snapshot_to_save {
+                let save_state = state.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    coordinators::save_held_reports_versioned(
+                        &save_state.paths,
+                        &snapshot,
+                        version,
+                    );
+                })
+                .await;
+            }
+            if !to_settle.is_empty() {
+                let settle_state = state.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let mut any_auto_resolved = false;
+                    for (thread, finished_text, auto_resolve_thread, gbots_finished) in to_settle {
+                        settle_report(
+                            &settle_state,
+                            &thread,
+                            finished_text.as_deref(),
+                            None,
+                            false,
+                        );
+                        if auto_resolve_thread {
+                            if let Ok(db) = open_gxserver_database(&settle_state.paths) {
+                                let _ = set_thread_resolved(
+                                    &db,
+                                    &thread.project_id,
+                                    &thread.session_id,
+                                    true,
+                                );
+                                any_auto_resolved = true;
+                            }
+                        }
+                        if let Some(finished) = gbots_finished {
+                            crate::gbots::settle_assignment_report(
+                                &settle_state,
+                                &thread.project_id,
+                                &thread.session_id,
+                                finished,
+                            );
+                        }
+                    }
+                    if any_auto_resolved {
+                        if let Ok(db) = open_gxserver_database(&settle_state.paths) {
+                            let repo = DomainRepository::new(
+                                &db,
+                                settle_state.metadata.server_id.as_str(),
+                            );
+                            for (pid, sid) in coordinators::refresh_coordinator_panels(&db, &repo) {
+                                republish_session_chat(&settle_state, &pid, &sid);
+                            }
+                        }
+                    }
+                })
+                .await;
+            }
+            if count >= 2 {
+                let _ = state.logger.log_routine(
+                    crate::logging::DiagnosticLogScenario::ServerLifecycle,
+                    GxserverLogInput {
+                        level: LogLevel::Info,
+                        event: "coordinatorPostCompactionBatchDelivered".to_string(),
+                        server_id: Some(state.metadata.server_id.clone()),
+                        request_id: None,
+                        client: None,
+                        duration_ms: None,
+                        error: None,
+                        details: Some(json!({
+                            "coordinatorProjectId": coordinator.0,
+                            "coordinatorSessionId": coordinator.1,
+                            "count": count,
+                            "sendRequestId": send_request_id,
+                        })),
+                    },
+                );
+            }
+            (true, false)
+        }
+        Err(error) => {
+            let _ = state.logger.log_routine(
+                crate::logging::DiagnosticLogScenario::ServerLifecycle,
+                GxserverLogInput {
+                    level: LogLevel::Warn,
+                    event: "coordinatorReportDeferred".to_string(),
+                    server_id: Some(state.metadata.server_id.clone()),
+                    request_id: None,
+                    client: None,
+                    duration_ms: None,
+                    error: Some(error.chars().take(300).collect()),
+                    details: Some(json!({
+                        "coordinatorProjectId": coordinator.0,
+                        "coordinatorSessionId": coordinator.1,
+                        "batchedCount": count,
+                        "sendRequestId": send_request_id,
+                    })),
+                },
+            );
+            for entry in items {
+                match entry {
+                    BatchedPostCompactionItem::Note(note) => unattempted_notes.push(note),
+                    BatchedPostCompactionItem::FinishedReport { seq, report, .. }
+                        if seq != u64::MAX =>
+                    {
+                        unattempted_seqs
+                            .entry(report.thread.key())
+                            .and_modify(|existing| *existing = (*existing).min(seq))
+                            .or_insert(seq);
+                    }
+                    BatchedPostCompactionItem::FinishedReport { .. } => {}
+                }
+            }
+            (false, true)
+        }
+    }
+}
+
 async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, delivery: Delivery) {
     let round_started = now_ms();
     let coordinator = delivery.coordinator.clone();
@@ -2298,6 +2785,8 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
     // CDXC:Coordinators 2026-11-11 FIX:
     // GitHub #554 ("One failed report blocks every later report"): the round stopped at the first report that failed to send, so a report that keeps failing on its own held back every other thread's report to that coordinator for good. A failure now skips only that report; the round tries the next one, and stops at a second failure in a row, which says the coordinator itself is not taking messages (no point paying for every report's send then). The failed one is tried again on the next round, as before.
     let mut failed_in_a_row = 0usize;
+    let mut pending_batch: Vec<BatchedPostCompactionItem> = Vec::new();
+    let batch_enabled = delivery.batch_post_compaction && items.len() >= 2;
     let mut item_iter = items.into_iter();
     while let Some(item) = item_iter.next() {
         let (report_seq, report) = match item {
@@ -2352,6 +2841,10 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     unattempted_notes.push(note);
                     break;
                 };
+                if batch_enabled {
+                    pending_batch.push(BatchedPostCompactionItem::Note(note));
+                    continue;
+                }
                 match send_to_coordinator(
                     &state,
                     &send_target,
@@ -2377,6 +2870,41 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
             }
             DeliveryItem::Report { seq, report } => (seq, report),
         };
+        // Preserve arrival order whenever a non-Finished report follows buffered post-compaction
+        // updates by flushing the batch before preparing or sending the non-batchable report.
+        if batch_enabled
+            && !pending_batch.is_empty()
+            && !matches!(report.kind, ReportKind::Finished { .. })
+        {
+            let (batch_delivered, batch_failed) = flush_post_compaction_batch(
+                &state,
+                &memory,
+                &coordinator,
+                &mut pending_batch,
+                &mut unattempted_notes,
+                &mut unattempted_seqs,
+            )
+            .await;
+            if batch_delivered {
+                delivered_any = true;
+                failed_in_a_row = 0;
+            }
+            if batch_failed {
+                failed = true;
+                failed_in_a_row += 1;
+                if failed_in_a_row >= 2 {
+                    push_unattempted(
+                        DeliveryItem::Report {
+                            seq: report_seq,
+                            report,
+                        },
+                        &mut unattempted_notes,
+                        &mut unattempted_seqs,
+                    );
+                    break;
+                }
+            }
+        }
         if let ReportKind::Waiting { key, .. } = &report.kind {
             let (check_state, thread, key) = (state.clone(), report.thread.clone(), key.clone());
             let waits =
@@ -3466,6 +3994,25 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
         } else {
             message
         };
+        if batch_enabled && !suppress_wake && matches!(report.kind, ReportKind::Finished { .. }) {
+            let gbots_finished = match &report.kind {
+                ReportKind::Finished { cut_off: false } => Some(true),
+                _ => None,
+            };
+            pending_batch.push(BatchedPostCompactionItem::FinishedReport {
+                seq: report_seq,
+                report,
+                message: final_message,
+                report_key,
+                send_request_id,
+                finished_text,
+                saved_queued_count,
+                held_count,
+                auto_resolve_thread,
+                gbots_finished,
+            });
+            continue;
+        }
         let send_outcome = if suppress_wake {
             let mut digest_lines: Vec<String> = Vec::new();
             if let Some(line) = suppress_digest {
@@ -3633,16 +4180,51 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     }
                     if auto_resolve_thread {
                         if let Ok(db) = open_gxserver_database(&settle_state.paths) {
-                            let _ = set_thread_resolved(
-                                &db,
-                                &thread.project_id,
-                                &thread.session_id,
-                                true,
-                            );
                             let repo = DomainRepository::new(
                                 &db,
                                 settle_state.metadata.server_id.as_str(),
                             );
+                            let session = repo
+                                .get_session(&thread.project_id, &thread.session_id)
+                                .ok()
+                                .flatten();
+                            let title = session
+                                .as_ref()
+                                .map(coordinators::session_title_of)
+                                .unwrap_or_default();
+                            let runtime = session.as_ref().and_then(|s| s.get("runtimeSettings"));
+                            let finished_count =
+                                coordinators::list_work_items(&db, &thread.coordinator_key())
+                                    .ok()
+                                    .map(|items| {
+                                        items
+                                            .iter()
+                                            .filter(|item| {
+                                                item.dropped_at.is_none()
+                                                    && (item.finished_at.is_some()
+                                                        || item.status == "finished")
+                                                    && item.threads.iter().any(|wt| {
+                                                        wt.server_id.is_empty()
+                                                            && wt.project_id == thread.project_id
+                                                            && wt.session_id == thread.session_id
+                                                    })
+                                            })
+                                            .count()
+                                    })
+                                    .unwrap_or(0);
+                            if !is_reusable_thread(&title, &thread.task, finished_count, runtime) {
+                                let _ = set_thread_resolved(
+                                    &db,
+                                    &thread.project_id,
+                                    &thread.session_id,
+                                    true,
+                                );
+                                coordinators::clear_read_grants(
+                                    &db,
+                                    &thread.project_id,
+                                    &thread.session_id,
+                                );
+                            }
                             for (pid, sid) in coordinators::refresh_coordinator_panels(&db, &repo) {
                                 republish_session_chat(&settle_state, &pid, &sid);
                             }
@@ -3691,6 +4273,23 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 }
                 continue;
             }
+        }
+    }
+    if !pending_batch.is_empty() {
+        let (batch_delivered, batch_failed) = flush_post_compaction_batch(
+            &state,
+            &memory,
+            &coordinator,
+            &mut pending_batch,
+            &mut unattempted_notes,
+            &mut unattempted_seqs,
+        )
+        .await;
+        if batch_delivered {
+            delivered_any = true;
+        }
+        if batch_failed {
+            failed = true;
         }
     }
     for remaining in item_iter {
@@ -4611,6 +5210,101 @@ pub(crate) fn handle_coordinator_http_with_caller(
     }
     let mut output =
         coordinators::handle_coordinator_endpoint(endpoint_path, db, repository, params)?;
+    // CDXC:Notifications 2026-12-23 (GitHub #2069, Q1126/Q1127): a worker filing an ask directly
+    // via `coordinator item ask` alerts once from its coordinator, matching `needs-you add` and
+    // 60s built-in question Pings.
+    if endpoint_path == "/api/coordinatorWork"
+        && params.get("op").and_then(Value::as_str) == Some("ask")
+        && output.result.get("workerScoped") == Some(&Value::Bool(true))
+        && output.result.get("alreadyOpen").is_none()
+    {
+        let text = |v: &Value, key: &str| {
+            v.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let coord = (
+            text(&output.result, "coordinatorProjectId"),
+            text(&output.result, "coordinatorSessionId"),
+        );
+        let worker = (
+            params
+                .get("projectId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        );
+        let ask_title = params
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let holds = params.get("holds").and_then(Value::as_bool) == Some(true);
+        let tag = output.result["asks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|ask| ask["open"] == true)
+            .filter_map(|ask| ask["tag"].as_str())
+            .max_by_key(|tag| tag.trim_start_matches('Q').parse::<u64>().unwrap_or(0))
+            .unwrap_or_default()
+            .to_string();
+        if !coord.0.is_empty() && !coord.1.is_empty() && !ask_title.is_empty() {
+            crate::notification_feed::notify_coordinator_worker_ask(
+                state,
+                db,
+                repository,
+                &coord,
+                &worker,
+                &tag,
+                &[ask_title],
+                holds,
+            );
+        }
+    }
+    if matches!(
+        endpoint_path,
+        "/api/coordinatorBoard" | "/api/coordinatorWork"
+    ) && matches!(
+        params.get("op").and_then(Value::as_str),
+        Some("answer" | "reply" | "cancel" | "settle" | "snooze")
+    ) {
+        let coord = if output.result.get("workerScoped") == Some(&Value::Bool(true)) {
+            (
+                output.result["coordinatorProjectId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                output.result["coordinatorSessionId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        } else {
+            (
+                params
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        };
+        if !coord.0.is_empty() && !coord.1.is_empty() {
+            crate::notification_feed::clear_coordinator_worker_ask_if_none_open(state, db, &coord);
+        }
+    }
     if let Some(ask) = thread_ask {
         // The answer goes to the worker's own card, not as a message (worker_question_ping.rs).
         if let Some(forwarded) = coordinators::take_worker_question_answer(state, db, &ask, params)
@@ -5341,6 +6035,24 @@ pub(crate) fn handle_coordinator_http_with_caller(
                         }
                     }
                 }
+            }
+        }
+        if coord_is_v2
+            && op == "done"
+            && output.result.get("alreadyDone") != Some(&Value::Bool(true))
+        {
+            let finished_ref = output.result["ref"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            if !finished_ref.is_empty() {
+                auto_resolve_finished_item_threads(
+                    db,
+                    repository,
+                    &coord_key,
+                    &finished_ref,
+                    &mut output.changed_sessions,
+                );
             }
         }
         if coord_is_v2 && op == "done" {

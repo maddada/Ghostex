@@ -87,6 +87,18 @@ fn remove(prompt_id: &str) -> Item {
     }
 }
 
+/// CDXC:AgentProviders 2026-12-23 DECISION: messages wait while a chat stands at its usage limit
+/// (Q2378 `hold-messages`), and since a limit can be misread the user always gets a visible way to
+/// send anyway. gxserver marks such a row (`sendNow`, server/src/accounts/limit_hold.rs).
+fn send_now(prompt_id: &str) -> Item {
+    Item {
+        id: "sendNow",
+        label: "Send now",
+        icon: None,
+        command: Some(json!({ "type": "sendQueue", "promptId": prompt_id })),
+    }
+}
+
 /// Edit puts the words back in the chat box: a row the chat itself could not send has its own
 /// action, and a row in gxserver's queue moves back the queue's way (`edit: true`).
 fn edit(prompt_id: &str) -> Item {
@@ -230,6 +242,7 @@ fn delivery_card(
     notice: Option<&TerminalNotice>,
     retried: bool,
     can_remove: bool,
+    can_send_now: bool,
 ) -> Option<Value> {
     let prompt_id = delivery.prompt_id.as_str();
     let reason = delivery.wait_reason.as_deref().unwrap_or_default().trim();
@@ -328,7 +341,9 @@ fn delivery_card(
             if queued {
                 menu.push(terminal_view());
             }
-            Some(card(prompt_id, "working", title, reason, &[], &menu))
+            let send_now = (queued && can_send_now).then(|| send_now(prompt_id));
+            let buttons: Vec<Item> = send_now.into_iter().collect();
+            Some(card(prompt_id, "working", title, reason, &buttons, &menu))
         }
     }
 }
@@ -341,9 +356,18 @@ pub fn project(state: &ChatState) -> (BTreeMap<String, Value>, Option<String>) {
         .as_ref()
         .and_then(send_failure_prompt_id)
         .map(str::to_string);
-    let can_remove = crate::composer::document::queue(state)
-        .capabilities
-        .can_remove;
+    let capabilities = crate::composer::document::queue(state).capabilities;
+    let can_remove = capabilities.can_remove;
+    let offers_send_now = |prompt_id: &str| {
+        capabilities.can_send_now
+            && state
+                .session
+                .queue_prompts
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .any(|row| row["id"] == prompt_id && row["sendNow"] == true)
+    };
     let mut cards = BTreeMap::new();
     let mut taken_over = None;
     for message in &state.messages.composed {
@@ -365,6 +389,7 @@ pub fn project(state: &ChatState) -> (BTreeMap<String, Value>, Option<String>) {
             notice.as_ref().filter(|_| stands_for),
             retried,
             can_remove,
+            offers_send_now(prompt_id),
         ) else {
             continue;
         };

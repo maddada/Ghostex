@@ -66,6 +66,8 @@ mod client_storage_init;
 mod cloud_boxes;
 mod collection_menu;
 mod computer_icons;
+#[cfg(all(target_os = "windows", not(ghostex_web)))]
+pub(crate) mod computer_input_report;
 mod computer_presence;
 mod coordinator_actions;
 mod create;
@@ -84,6 +86,7 @@ mod focus_publish;
 pub(crate) mod git;
 mod host;
 mod hud;
+mod inbox;
 mod indicators;
 /// The current Language's file and its download (CDXC:Languages 2026-12-03).
 pub(crate) mod language_files;
@@ -191,12 +194,14 @@ pub(crate) use added_project::{NewProjectChoice, NewProjectStart, read_new_proje
 pub(crate) use agentbox::{
     AGENTBOX_STATUS_ON_OPEN, cached_agentbox_locations, invalidate_agentbox_status,
 };
+pub(crate) use attention::attention_sound;
 pub(crate) use capture_targets::CaptureTargetProject;
 pub(crate) use client_storage_init::initialize_client_storage_at_start;
 pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
 pub(crate) use computer_icons::{COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts};
 pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;
+pub(crate) use inbox::InboxItemRef;
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, try_read_agent_choices, write_agent_choices,
 };

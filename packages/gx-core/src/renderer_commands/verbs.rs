@@ -47,7 +47,7 @@ pub const DEBUG_SHOW_MODALS: [&str; 3] =
 /// (apps/desktop/src/app/window/settings_modal/model.rs) plus the old ids it still opens
 /// (`settings`, `interface`, `voice`). The `ghostex` CLI checks `--tab` against this same list
 /// (server/src/ghostex_cli/settings.rs) before the desktop app checks it again.
-pub const SETTINGS_MODAL_TABS: [&str; 45] = [
+pub const SETTINGS_MODAL_TABS: [&str; 46] = [
     "settings",
     "updates",
     "experience",
@@ -63,6 +63,7 @@ pub const SETTINGS_MODAL_TABS: [&str; 45] = [
     "textFonts",
     "sizeZoom",
     "windowLayout",
+    "broadcastMode",
     "integrations",
     "browserUse",
     "computerUse",
@@ -116,6 +117,8 @@ pub enum AppUpdateOp {
     /// Download and install the update without asking, then restart.
     Install,
 }
+
+pub use ghostex_gx_protocol::freefall::FreefallCommandOp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenPathsMode {
@@ -242,6 +245,9 @@ pub enum RendererVerb {
     /// `appUpdate`, sent only by gxserver's own `/api/appUpdate*` endpoints, never the CLI's
     /// renderer-command door.
     AppUpdate(AppUpdateOp),
+    /// `freefallCommand`, sent only by gxserver's own `/api/freefallCommand` endpoint, never the
+    /// CLI's renderer-command door.
+    FreefallCommand(FreefallCommandOp),
     /// `sessionGroups`: the `ghostex` session group verbs (`workspace_groups/verb_edits.rs`).
     SessionGroups(SessionGroupRequest),
     /// `showDebugModal` (`ghostex debug show-modal <name>`): one of [`DEBUG_SHOW_MODALS`] as a
@@ -479,6 +485,7 @@ pub fn plan_renderer_command(
             Some("install") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Install)),
             _ => Err(RendererCommandError::Unsupported),
         },
+        "freefallCommand" => freefall_command(payload),
         "sessionGroups" => session_groups(core, payload).map(RendererVerb::SessionGroups),
         "showDebugModal" => trimmed(payload, "name")
             .filter(|name| DEBUG_SHOW_MODALS.contains(&name.as_str()))
@@ -776,6 +783,15 @@ fn open_paths(payload: &Value) -> Result<RendererVerb, RendererCommandError> {
         return Err(RendererCommandError::NoPaths);
     }
     Ok(RendererVerb::OpenPaths { mode, targets })
+}
+
+fn freefall_command(payload: &Value) -> Result<RendererVerb, RendererCommandError> {
+    let obj = payload
+        .as_object()
+        .ok_or(RendererCommandError::Unsupported)?;
+    FreefallCommandOp::parse_params(obj, "op", None)
+        .map(RendererVerb::FreefallCommand)
+        .map_err(|_| RendererCommandError::Unsupported)
 }
 
 #[cfg(test)]

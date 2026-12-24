@@ -162,9 +162,9 @@ pub struct AccountsState {
 }
 
 impl AccountsState {
-    /// The same accounts with nothing that names one: each is "Account <n>" in list order, with
-    /// no email and no mark. Ids and slots stay, so switching still works. Screenshot mode's
-    /// (CDXC:ScreenshotMode 2026-12-16 in apps/desktop/src/app/screenshot_mode.rs).
+    /// The same accounts with nothing that names one but the short mark: each is "Account <n>" in
+    /// list order, with no email. Ids and slots stay, so switching still works. Broadcast mode's
+    /// (CDXC:ScreenshotMode 2026-12-16 and 2026-12-23 in apps/desktop/src/app/screenshot_mode.rs).
     pub fn unnamed(mut self) -> Self {
         for (index, account) in self
             .accounts
@@ -174,7 +174,10 @@ impl AccountsState {
         {
             account.name = format!("Account {}", index + 1);
             account.email = None;
-            account.indicator = None;
+            account.indicator = account
+                .indicator
+                .take()
+                .filter(|mark| mark == "-" || crate::menus::option_pills::is_account_mark(mark));
         }
         self
     }

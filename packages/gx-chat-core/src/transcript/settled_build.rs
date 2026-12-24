@@ -184,6 +184,8 @@ fn build_after(
         question_tags,
         askers,
         agent_message_deliveries: state.session.agent_message_deliveries.as_ref(),
+        sent_texts: Some(&view.sent_texts.found),
+        sent_texts_revision: view.sent_texts.revision,
         backfilled: &view.backfilled,
         question_forms: std::cell::OnceCell::from(forms),
         tool_cards: view.effective_tool_cards(),
@@ -464,14 +466,20 @@ fn build_after(
         cache,
     )?;
     let layers = [&settled.names, &tail_learned];
-    resolve_recipients_after(
+    let tail_lookups = resolve_recipients_after(
         &mut items,
         scope.agent_fleet,
         scope.session_directory,
-        scope.agent_message_deliveries,
+        scope.sent_facts(),
         &layers,
-        false,
     );
+    let text_asks = settled
+        .chunks
+        .iter()
+        .flat_map(|chunk| chunk.lookups.asks())
+        .chain(tail_lookups.asks())
+        .cloned()
+        .collect();
     let worked_turn = latest_worked_turn(&projection.items, working);
     // The call an approval waits on is the newest one: in the stretch, or the prefix has to be
     // built with the mark.
@@ -549,6 +557,7 @@ fn build_after(
             backfill,
             minimap,
             worked_turn,
+            text_asks,
         },
         chunks,
     ))

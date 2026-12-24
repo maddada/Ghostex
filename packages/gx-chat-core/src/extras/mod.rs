@@ -45,6 +45,7 @@ pub mod panels;
 pub mod recent_answers;
 pub mod relayed_approvals;
 pub mod report;
+pub mod row_snooze;
 pub mod save_markdown;
 pub mod save_markdown_paths;
 pub mod saved_copy;

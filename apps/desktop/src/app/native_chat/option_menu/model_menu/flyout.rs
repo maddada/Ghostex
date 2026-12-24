@@ -44,7 +44,7 @@ pub(in crate::app::native_chat::option_menu) fn flyout_height(
 }
 
 impl ChatOptionMenuPanel {
-    fn model_flyout_is_open(&self, index: usize, cx: &Context<Self>) -> bool {
+    pub(super) fn model_flyout_is_open(&self, index: usize, cx: &Context<Self>) -> bool {
         self.model_menu
             .as_ref()
             .is_some_and(|state| state.flyout == Some(index))

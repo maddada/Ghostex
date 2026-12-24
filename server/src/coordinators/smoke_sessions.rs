@@ -118,6 +118,17 @@ pub fn find_leftovers(
             excluded.insert(thread.key());
         }
     }
+    // Exclude resolved coordinator threads too so finished smoke threads are never re-flagged as
+    // standalone leftovers (Q1132).
+    if let Ok(mut stmt) = db.prepare("SELECT projectId, sessionId FROM coordinator_threads") {
+        if let Ok(rows) = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        }) {
+            for key in rows.flatten() {
+                excluded.insert(key);
+            }
+        }
+    }
 
     let mut sessions = Vec::new();
     if let Ok(rows) = repository.list_sessions_excluding_stopped(None) {
@@ -133,7 +144,9 @@ pub fn find_leftovers(
                 continue;
             }
             let lifecycle = effective_lifecycle_state(&row);
-            if !matches!(lifecycle.as_str(), "running" | "sleeping") {
+            // Only flag actively running leftover sessions; already sleeping/closed smoke sessions
+            // are idle and previously repeated on every smoke check (Q1132).
+            if lifecycle != "running" {
                 continue;
             }
             let title = session_title_of(&row);
@@ -143,7 +156,11 @@ pub fn find_leftovers(
                     .and_then(parse_rfc3339)
                     .is_some_and(|created| created >= cutoff)
             });
-            if !created_after && !looks_like_throwaway_title(&title) {
+            if since.is_some() {
+                if !created_after {
+                    continue;
+                }
+            } else if !looks_like_throwaway_title(&title) {
                 continue;
             }
             let global_ref = if repository.server_id.is_empty() {

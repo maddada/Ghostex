@@ -204,6 +204,16 @@ async fn route_http_unboxed(
         .await;
     }
 
+    if method == Method::POST && crate::visual_pages::is_card_route(&path) {
+        return crate::visual_pages::submit_card_http(
+            state.clone(),
+            path,
+            parts.headers.clone(),
+            body,
+        )
+        .await;
+    }
+
     if method == Method::POST && crate::visual_pages::is_draft_route(&path) {
         return crate::visual_pages::save_draft(state.clone(), path, body).await;
     }
@@ -257,6 +267,13 @@ async fn route_http_unboxed(
     // an extension's token reaches these routes and, at the token gate below, only its three old
     // endpoints.
     if path.starts_with(crate::extensions::ext_api::EXT_API_ROUTE_PREFIX) {
+        // CDXC:Extensions 2026-12-23 WHY: The web build calls these routes from another origin, and a browser's check before such a call carries no token, so asking it for one refused every chat extension action there as "Couldn't reach Ghostex. It may be restarting." The call itself still needs its token, and `apply_cors_headers` decides which origins may make it.
+        if method == Method::OPTIONS {
+            return RoutedResponse {
+                endpoint_path: Some(crate::extensions::ext_api::EXT_API_ROUTE_PREFIX.to_string()),
+                response: StatusCode::NO_CONTENT.into_response(),
+            };
+        }
         let query = parts.uri.query().map(str::to_string);
         return crate::extensions::ext_api::serve_ext_api(
             state.clone(),
@@ -786,6 +803,29 @@ async fn route_http_unboxed(
             }
         }
     }
+    // An agent's start passes the user's rule for this computer, and is marked with the computer
+    // it came from (free_computers/start.rs, slow.rs).
+    if crate::coordinators::SESSION_CREATE_ENDPOINTS.contains(&endpoint.path.as_str()) {
+        crate::free_computers::mark_started_from(&caller, &endpoint.path, &mut body_json);
+        let (checked, asked_by, body) = (state.clone(), caller.clone(), body_json.clone());
+        let refused = tokio::task::spawn_blocking(move || {
+            crate::free_computers::check_create(&checked, &asked_by, &body)
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(message) = refused {
+            return routed_json(
+                Some(endpoint.path.clone()),
+                StatusCode::CONFLICT,
+                rpc_error(
+                    crate::free_computers::NOT_FREE_CODE,
+                    message,
+                    Some(request_id),
+                ),
+            );
+        }
+    }
 
     if endpoint.requires_protocol_version && token_extension_id.is_none() {
         let protocol_version = read_protocol_version(&parts.headers, &parts.uri, Some(&body_json));
@@ -811,6 +851,16 @@ async fn route_http_unboxed(
                 Some(request_id),
             ),
         );
+    }
+
+    // An answer that waited out its Undo (held_answers.rs), and the endpoint that keeps its copy.
+    if let Some(response) =
+        super::super::held_answers::claim(&parts.headers, &endpoint.path, &mut body_json).await
+    {
+        return response;
+    }
+    if endpoint.path == super::super::held_answers::HOLD_ANSWER_ENDPOINT {
+        return super::super::held_answers::handle(&state, &parts.headers, request_id, &body_json);
     }
 
     // The Collab component's own calls carry the host token gxserver gave it at start, which only
@@ -935,6 +985,21 @@ async fn route_http_unboxed(
     // Route capabilities and the owner's signed approval for sensitive actions (#495).
     if let Some(response) =
         super::super::security_gates::gate(&state, &caller, &endpoint.path, &request_id, &body_json)
+    {
+        return response;
+    }
+    // Before the areas: an answer given in the Inbox of every project goes out with the headers it
+    // came with (inbox_http.rs), which no area sees.
+    // Boxed, so every other request's future stays as small as it was.
+    if let Some(response) = Box::pin(super::super::inbox_http::route(
+        &state,
+        &caller,
+        &parts.headers,
+        &endpoint.path,
+        &request_id,
+        &body_json,
+    ))
+    .await
     {
         return response;
     }

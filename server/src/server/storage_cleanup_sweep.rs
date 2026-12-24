@@ -9,7 +9,7 @@
 
 use super::*;
 
-use crate::storage_cleanup::{expired_closed_sessions, Tally, CLOSED_SESSION_MAX_IDLE};
+use crate::storage_cleanup::{expired_closed_sessions, CLOSED_SESSION_MAX_IDLE};
 
 /// Let startup work (wake-on-open, transcript scans, clients reconnecting) finish first.
 const STARTUP_DELAY: Duration = Duration::from_secs(3 * 60);
@@ -92,8 +92,21 @@ fn run_sweep(state: &AppState) {
         .map(|db| crate::storage_cleanup::prune_git_worktrees(&db))
         .unwrap_or_default();
     let sessions = remove_expired_closed_sessions(state);
-    let mut total = Tally::default();
+    let packages =
+        crate::storage_cleanup::prune_server_packages(&paths.app_data_dir.join("gxserver"), now);
+    let mut total = packages.tally;
     let mut details = Map::new();
+    if !packages.names.is_empty() {
+        details.insert(
+            "serverPackages".to_string(),
+            json!({
+                "removed": packages.names,
+                "files": packages.tally.files,
+                "bytes": packages.tally.bytes,
+                "stillInUse": packages.in_use,
+            }),
+        );
+    }
     for (name, tally) in files {
         total.add(tally);
         if tally.files > 0 {
@@ -112,7 +125,8 @@ fn run_sweep(state: &AppState) {
             }),
         );
     }
-    if total.files == 0 && sessions == 0 && worktree_prune.pruned_entries == 0 {
+    if details.is_empty() && total.files == 0 && sessions == 0 && worktree_prune.pruned_entries == 0
+    {
         return;
     }
     details.insert("files".to_string(), json!(total.files));

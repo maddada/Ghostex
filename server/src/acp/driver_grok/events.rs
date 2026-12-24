@@ -102,6 +102,7 @@ pub(super) fn handle_grok_stdout_message(
     activity: &GrokActivityReporter,
 ) {
     transport.spool_event(msg);
+    crate::acp::screen_input::watch(msg);
     {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         s.last_event_at_ms = now_ms();

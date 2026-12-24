@@ -34,6 +34,8 @@ mod claude_ask_rules;
 pub(crate) mod claude_chrome;
 pub(crate) mod claude_config_dir;
 mod claude_flagged;
+pub(crate) mod claude_in_place_compaction;
+pub(crate) mod claude_last_size;
 pub(crate) mod claude_prepared_compaction;
 mod claude_removal;
 pub mod claude_session_start_hook;
@@ -61,6 +63,7 @@ pub(crate) mod local_command_api;
 mod omp_elicitation;
 mod options_changed;
 pub(crate) mod pending_switch;
+mod screen_input;
 pub(crate) mod spec;
 
 /// The reason the Codex Native driver puts on a managed-network approval card ("Network access

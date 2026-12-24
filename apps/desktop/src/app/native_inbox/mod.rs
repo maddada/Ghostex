@@ -1,0 +1,119 @@
+//! The Inbox: what every project on every computer waits on the user for, and what finished,
+//! grouped by project (gx-core `inbox_list.rs` decides what it shows and counts). The sidebar's
+//! Inbox row (native_sidebar/inbox_row.rs) opens it in the work area as a takeover
+//! (claude_web/place.rs `TakeoverPage::Inbox`) that keeps the sidebar; Escape or the row leave it
+//! again, and so does opening one of its chats. The web build draws the same page in its work area
+//! (apps/gpui-web/src/app/web_host/inbox.rs).
+//!
+//! CDXC:Inbox 2026-12-23 DECISION:
+//! User, of the sidebar's Inbox: "button there to open inbox view which brings everything from all
+//! the projects"; then "do part 2 of catch up also. im waiting for the inbox in the sidebar". How
+//! the page looks was left open on the options page, so it is the recommended one there: grouped by
+//! project, with the pings open and the finished work folded.
+//! SEE-ALSO: apps/desktop/src/app/gx_store/inbox/ (the lists and the answers),
+//! apps/mobile/app/src/inbox/ (the phone's page).
+
+mod menus;
+mod page;
+mod parts;
+mod render;
+mod rows;
+mod tour;
+
+pub(crate) use page::InboxPage;
+pub(crate) use tour::InboxTour;
+
+#[cfg(not(ghostex_web))]
+use ghostex_gx_core::SessionKey;
+use gpui::{
+    AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
+    Styled as _, Window, div,
+};
+
+use crate::GhostexGpuiApp;
+
+impl GhostexGpuiApp {
+    /// The page with its menus, which are drawn here so they show wherever in it they hang.
+    pub(crate) fn render_inbox_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let view = self.inbox_takeover_view(window, cx);
+        div()
+            .relative()
+            .size_full()
+            .child(gpui::AnyView::from(view))
+            .children(self.render_native_region_menu(window, cx))
+            .into_any_element()
+    }
+
+    /// The Inbox page while its takeover is on, made the first time it draws.
+    fn inbox_takeover_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InboxPage> {
+        if let Some(view) = self.inbox_takeover.clone() {
+            return view;
+        }
+        let weak = cx.entity().downgrade();
+        let view = cx.new(|cx| InboxPage::new(weak, cx));
+        let focus = view.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        self.inbox_takeover = Some(view.clone());
+        view
+    }
+
+    /// Whether the Inbox is the page on screen.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn inbox_showing(&self) -> bool {
+        self.takeover_page_on() == Some(crate::app::claude_web::TakeoverPage::Inbox)
+    }
+
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn toggle_inbox_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_takeover_page(crate::app::claude_web::TakeoverPage::Inbox, window, cx);
+        self.gx_store_join_inbox(cx);
+    }
+
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn show_inbox_page(&mut self, cx: &mut Context<Self>) {
+        self.show_takeover_page(crate::app::claude_web::TakeoverPage::Inbox, cx);
+        self.gx_store_join_inbox(cx);
+    }
+
+    /// Escape leaves the Inbox the way its row does.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn leave_inbox_page(&mut self, cx: &mut Context<Self>) {
+        if self.inbox_showing() {
+            self.turn_claude_off(cx);
+        }
+    }
+
+    /// Opens a row's chat, with the details of `ask` when the row is one that waits.
+    #[cfg(not(ghostex_web))]
+    fn open_inbox_chat(
+        &mut self,
+        session: &SessionKey,
+        ask: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.gx_store_show_session_on_its_machine(session, Default::default(), cx);
+        if ask.is_some() {
+            self.request_open_ask_details(&session.to_sidebar_session_id(), ask, cx);
+        }
+    }
+
+    /// Opens a row's page where a link to a page opens.
+    #[cfg(not(ghostex_web))]
+    fn open_inbox_page(&mut self, session: &SessionKey, url: &str, cx: &mut Context<Self>) {
+        let remote = session.machine.remote_id().map(|machine_id| {
+            crate::app::helpers::GpuiRemoteProjectReference {
+                remote_machine_id: machine_id.to_string(),
+                project_id: session.project_id.clone(),
+            }
+        });
+        self.open_visual_page_link(url.to_string(), remote, cx);
+    }
+}

@@ -670,6 +670,18 @@ impl SessionChatTerminalNotice {
                     && self.is_permission_request())
     }
 
+    /// An approval on the screen, Codex's included, which reads as `codexInputBlocked` like every
+    /// other Codex dialog: what the session's approval marker follows (session_approval.rs).
+    pub fn shows_approval(&self) -> bool {
+        self.is_screen_approval()
+            || !self.auto_trust
+                && self.blocks_input
+                && self.kind == SESSION_CHAT_NOTICE_CODEX_INPUT_BLOCKED
+                && (self.title == crate::session_chat_codex_blocking::CODEX_APPROVAL_TITLE
+                    || crate::session_chat_codex_dialog::codex_approval_heading(&self.title)
+                        .is_some())
+    }
+
     /// The session's login can never answer again (its organization disabled Claude
     /// subscription access); only another account fixes it. See `accounts/disabled.rs`.
     pub fn account_disabled(&self) -> bool {

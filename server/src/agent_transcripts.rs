@@ -248,7 +248,9 @@ fn claude_user_prompts(lines: &[String]) -> Vec<String> {
         let Some(item) = parse_json_line(line) else {
             continue;
         };
-        if item.get("isMeta").and_then(Value::as_bool) == Some(true) {
+        if item.get("isMeta").and_then(Value::as_bool) == Some(true)
+            || crate::acp::claude_in_place_compaction::is_compaction_row(&item)
+        {
             continue;
         }
         if item.get("type").and_then(Value::as_str) != Some("user") {

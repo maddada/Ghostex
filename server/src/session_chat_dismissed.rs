@@ -288,8 +288,11 @@ pub(crate) fn reopen(db: &rusqlite::Connection, project_id: &str, session_id: &s
     }
     let _lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut names = read(db, project_id, session_id);
-    if names.contains(&name) {
-        names.retain(|kept| kept != &name);
+    // A page that asks without Q tags was named as one that only waited to be seen before
+    // 2026-12-23 (`ResourceEntry::seen_only`), so its dismissal may be kept under that name.
+    let marked_read = format!("{name} (marked read)");
+    if names.contains(&name) || names.contains(&marked_read) {
+        names.retain(|kept| kept != &name && kept != &marked_read);
     } else {
         let reopened = format!("{REOPENED_PREFIX}{name}");
         if names.contains(&reopened) {

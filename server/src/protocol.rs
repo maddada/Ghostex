@@ -561,6 +561,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         allowed beside the other sidebar-state endpoints.
         */
         | "/api/readNotificationFeed"
+        // CDXC:Inbox 2026-12-23 WHY: remote-allowed like readNotificationFeed: the Inbox of every project is read, answered and muted on the machine that runs the sessions, from the phone and from another computer's app (server/src/inbox_list).
+        | "/api/readInbox"
+        | "/api/updateInbox"
         | "/api/updateNotificationFeed"
         | "/api/createNotification"
         | "/api/readSidebarProjectCollections"
@@ -778,6 +781,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/refreshAgentModelLineup"
         // CDXC:AgentProviders 2026-12-22 WHY: remote-allowed like refreshAgentModelLineup: an opened model picker lists the models of the computer it is for (agent_model_reads.rs). It carries only an agent id and whether to wait.
         | "/api/agentModelPickerOpened"
+        // CDXC:SessionChat 2026-12-23 WHY: remote-allowed like restartSessionInMode: a compaction's row turns its setting off on the computer that did it. It takes only the compaction settings (chat_compactions.rs).
+        | "/api/setAutomaticCompaction"
         // CDXC:SessionChat 2026-11-14 WHY: remote-allowed like reloadSessionAgent: the Mode menu's "Restart in Bypass when idle" restarts the agent on the machine that runs it; it carries only ids, the mode and on or off (session_chat_mode_restart.rs).
         | "/api/restartSessionInMode"
         // CDXC:Connectors 2026-12-11 WHY: remote-allowed like restartSessionInMode: Session details' Reload connectors restarts the agent on the machine that runs it; it carries only ids (connectors/reload/api.rs).
@@ -787,6 +792,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // CDXC:SessionChat 2026-12-03 WHY: remote-allowed like readSessionChatFiles: the `#` list reads the pull requests of the project on the machine that runs the session, with that machine's `gh` (session_chat_pull_requests.rs). It carries only ids.
         | "/api/readSessionChatPullRequests"
         | "/api/sendSessionChatMessage"
+        // CDXC:Coordinators 2026-12-23 WHY: remote-allowed like sendSessionChatMessage: an answer waiting out its Undo is kept on the machine that runs the session, and goes through that machine's own gate when it is sent (server/held_answers.rs).
+        | "/api/holdSessionChatAnswer"
         // CDXC:SessionChat 2026-11-20 WHY: remote-allowed like sendSessionChatMessage, whose `--with-next` holds the messages it lists and withdraws on the machine that runs the session (session_chat_send/with_next.rs). It carries ids and the held text.
         | "/api/heldWithNext"
         // CDXC:SessionChat 2026-11-13 WHY: remote-allowed like sendSessionChatMessage: answers brought back from an exported page are a message to a session on the machine that runs it (visual_pages/import.rs).
@@ -802,6 +809,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/readSessionChatToolOutput"
         // CDXC:SessionChat 2026-11-26 WHY: remote-allowed like readSessionChat: the History pill's list of sent messages reads the transcript of the machine that runs the session (session_chat_sent.rs).
         | "/api/readSessionChatSent"
+        // CDXC:SessionChat 2026-12-23 WHY: remote-allowed like readSessionChat: a phone or another computer showing the chat asks the machine that runs it, and it answers only messages that session itself sent (server/sent_agent_messages.rs).
+        | "/api/readSentAgentMessages"
         | "/api/answerSessionChatPrompt"
         // CDXC:AgentProviders 2026-12-01 WHY: remote-allowed like answerSessionChatPrompt, so the owner's paired phone can paste the code its sign-in page showed into the computer's running login (Q216). The route itself takes only the user's own devices (route_http/agents.rs), and the body carries an agent id and the code.
         | "/api/agentSignInCode"
@@ -1139,6 +1148,12 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Whether this computer is short of memory or free disk, for the apps' warning
         // (computer_load.rs); it changes nothing.
         "/api/readComputerLoad" => remote_allowed(path),
+        // Whether this computer is in use and how much room it has, for the user's own connected
+        // computers, and every computer's with the user's rules for this one's clients and the
+        // phone (free_computers/). They change nothing.
+        "/api/readComputerState" | "/api/listComputerStates" => remote_allowed(path),
+        // The Ghostex app on this computer says how long it had no input (free_computers/).
+        "/api/reportComputerInput" => full_local(path),
         // Hides the warning until what is low clears (or snoozes memory alerts), from any of the user's devices.
         "/api/dismissComputerLoad" => remote_allowed(path),
         // Canonical per-session, build, app and `/tmp` memory snapshot and safe one-click relief
@@ -1177,10 +1192,16 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | crate::media::READ_MEDIA_FILE_ENDPOINT
         | crate::media::MEDIA_REMOTE_ENDPOINT => remote_allowed(path),
         crate::media::SET_MEDIA_GEN_KEY_ENDPOINT => full_local(path),
-        // Freefall (freefall/): this computer's own clients only, since it acts on this computer's
-        // screen; install, start and keys are the user's alone (server/security_gates.rs).
-        "/api/readFreefall" | "/api/installFreefall" | "/api/startFreefall" | "/api/stopFreefall"
-        | "/api/setFreefallKey" => full_local(path),
+        // Freefall (freefall/): local install/start/keys/state reporting stay FullLocal; remote
+        // command/status (`/api/freefallCommand`) is RemoteAllowed so paired phones can drive and
+        // watch Freefall while `owner_only` in server/security_gates.rs refuses agents and peers.
+        "/api/readFreefall"
+        | "/api/installFreefall"
+        | "/api/startFreefall"
+        | "/api/stopFreefall"
+        | "/api/setFreefallKey"
+        | "/api/reportFreefallState" => full_local(path),
+        "/api/freefallCommand" => remote_allowed(path),
         // Settings' Check button for an "Any ACP agent" runs the typed command on this computer;
         // the label keeps nobody out, so acp/command_check.rs checks the caller.
         crate::acp::command_check::CHECK_ENDPOINT => full_local(path),
@@ -1561,7 +1582,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // CDXC:Coordinators 2026-11-29 WHY: a coordinator on another computer reads its thread's page, or the page file the thread names, to publish it in its own chat (visual_pages/forward.rs); it is on the peer list (connected_computers/scope.rs).
         crate::visual_pages::READ_VISUAL_PAGE_ENDPOINT => remote_allowed(path),
         // CDXC:ServerApi 2026-11-17 WHY: `ghostex page retire` (visual_pages/retire.rs) is what an agent on this computer runs for a page it published here, like publishing, so only this computer's own clients accept it; it was handled in route_http/chat.rs but never registered here, so it answered "No gxserver endpoint" from 11.8.0 on.
-        crate::visual_pages::RETIRE_VISUAL_PAGES_ENDPOINT => full_local(path),
+        crate::visual_pages::RETIRE_VISUAL_PAGES_ENDPOINT
+        | crate::visual_pages::REPORT_VISUAL_PAGE_CARD_ENDPOINT => full_local(path),
         // CDXC:RemoteMachines 2026-11-03 WHY: the desktop app registers the computers it is connected to (and, through its tunnel, how a connected computer reaches this one back); it carries a loopback address and that computer's token, so only this computer's own clients and the tunnel may call these.
         crate::connected_computers::pairs::ENDPOINT
         | crate::connected_computers::mesh::ENDPOINT

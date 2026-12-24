@@ -512,7 +512,16 @@ pub(super) fn print_memory(view: &Value) {
         ghostex_gx_protocol::plural(memory.len(), "note", "notes")
     );
     for (index, note) in memory.iter().enumerate() {
-        println!("  {}. {}", index + 1, agents::text(note, "text"));
+        let mut suffix = String::new();
+        let until = agents::text(note, "until");
+        let for_release = agents::text(note, "forRelease");
+        if !until.is_empty() {
+            suffix.push_str(&format!(" [until {until}]"));
+        }
+        if !for_release.is_empty() {
+            suffix.push_str(&format!(" [for release {for_release}]"));
+        }
+        println!("  {}. {}{suffix}", index + 1, agents::text(note, "text"));
     }
 }
 

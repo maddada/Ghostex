@@ -1,6 +1,7 @@
 //! Remote screen settings gates, platform info, and Linux portal restore-token management.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -19,6 +20,15 @@ pub(crate) const REMOTE_SCREEN_SOUND_SETTING: &str = "remoteScreenSound";
 pub(crate) const REMOTE_SCREEN_QUALITY_SETTING: &str = "remoteScreenQuality";
 /// Allow agents to take screenshots and drive input (off by default).
 pub(crate) const REMOTE_SCREEN_AGENT_ACCESS_SETTING: &str = "remoteScreenAgentAccess";
+/// Clipboard on phones: a paired phone may copy from and paste to this computer (off by default;
+/// computers always may).
+pub(crate) const REMOTE_SCREEN_CLIPBOARD_SETTING: &str = "remoteScreenClipboard";
+/// Allow a viewer to send microphone audio into this computer's virtual microphone (off by default).
+pub(crate) const REMOTE_SCREEN_MIC_SETTING: &str = "remoteScreenMic";
+/// Lock this computer automatically when the last remote screen session ends (off by default).
+pub(crate) const REMOTE_SCREEN_LOCK_ON_END_SETTING: &str = "remoteScreenLockOnEnd";
+/// Fixed idle timeout in seconds before an unwatched helper stops automatically.
+pub(crate) const DEFAULT_IDLE_TIMEOUT_SECS: u64 = 90;
 
 const PORTAL_TOKEN_FILE: &str = "remote-screen-portal-token";
 
@@ -35,6 +45,18 @@ pub(crate) fn remote_screen_enabled(paths: &GxserverPaths) -> bool {
     read_bool_setting(paths, REMOTE_SCREEN_SETTING, false)
 }
 
+/// Checked variant of [`remote_screen_enabled`] that returns `Err` when the settings file cannot
+/// be read, so callers keeping a live session alive never mistake a transient read error for the
+/// switch being turned off.
+pub(crate) fn remote_screen_enabled_checked(paths: &GxserverPaths) -> std::io::Result<bool> {
+    let settings = crate::shared_settings_file::read_shared_settings_checked(paths)?;
+    Ok(settings
+        .as_ref()
+        .and_then(|s| s.get(REMOTE_SCREEN_SETTING))
+        .and_then(Value::as_bool)
+        .unwrap_or(false))
+}
+
 pub(crate) fn remote_screen_ask_once(paths: &GxserverPaths) -> bool {
     read_bool_setting(paths, REMOTE_SCREEN_ASK_ONCE_SETTING, true)
 }
@@ -47,6 +69,35 @@ pub(crate) fn remote_screen_sound_enabled(paths: &GxserverPaths) -> bool {
     read_bool_setting(paths, REMOTE_SCREEN_SOUND_SETTING, true)
 }
 
+/// Raw `remoteScreenClipboard` setting from disk (`None` when the user has never explicitly saved
+/// it).
+pub(crate) fn remote_screen_clipboard_setting(paths: &GxserverPaths) -> Option<bool> {
+    crate::shared_settings_file::read_shared_settings(paths)
+        .as_ref()
+        .and_then(|settings| settings.get(REMOTE_SCREEN_CLIPBOARD_SETTING))
+        .and_then(Value::as_bool)
+}
+
+pub(crate) fn remote_screen_clipboard_enabled(paths: &GxserverPaths) -> bool {
+    remote_screen_clipboard_setting(paths).unwrap_or(false)
+}
+
+pub(crate) fn remote_screen_mic_enabled(paths: &GxserverPaths) -> bool {
+    read_bool_setting(paths, REMOTE_SCREEN_MIC_SETTING, false)
+}
+
+pub(crate) fn remote_screen_lock_on_end_enabled(paths: &GxserverPaths) -> bool {
+    read_bool_setting(paths, REMOTE_SCREEN_LOCK_ON_END_SETTING, false)
+}
+
+pub(crate) fn remote_screen_idle_timeout_secs(_paths: &GxserverPaths) -> u64 {
+    DEFAULT_IDLE_TIMEOUT_SECS
+}
+
+pub(crate) fn remote_screen_idle_timeout(_paths: &GxserverPaths) -> Duration {
+    Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECS)
+}
+
 /// What viewers see while big areas of this screen move (`remoteScreenQuality`).
 ///
 /// CDXC:RemoteScreen 2026-12-18 DECISION: the user, of a scrolled page that turned into blocks and
@@ -56,11 +107,17 @@ pub(crate) fn remote_screen_sound_enabled(paths: &GxserverPaths) -> bool {
 /// screen or more changes (scrolling, a moved window), so each frame gets the bits of the ones it
 /// replaces: up to 15, 30 or 60 a second. Typing and small changes still go out at once.
 ///
-/// CDXC:RemoteScreen 2026-12-18 WHY: measured on a scrolled text page at 2516x1626 (the stream a
-/// 16-inch MacBook sends), x264's `ultrafast` (voxl's default) gave 16 dB at 4 Mbit/s and 26 dB at
-/// 16 Mbit/s for the moving frames: the blocks the user saw. `superfast` gives 23 and 32 dB at
-/// 60 frames, and at 30 frames 25 and 35 dB, with about a fifth less encoder time than before
-/// (fewer frames), so the helper always runs `superfast` and Balanced is the default.
+/// CDXC:RemoteScreen 2026-12-22 DECISION: asked "May Balanced go above 30 fps on a fast
+/// connection?" (Q2231), the user picked "Yes, up to 60 when there is room": it drops back to 30
+/// when the connection is slow, and Sharp and Smooth stay as they are. The helper decides what
+/// counts as room (`ClientLinkCtl::roomy` in its hub.rs).
+///
+/// CDXC:RemoteScreen 2026-12-22 WHY: the helper runs its own `screen` preset. x264's `ultrafast`
+/// (voxl's default) turned scrolled text into blocks: 24 dB on fast scrolled 4K text at 8 Mbit/s
+/// and 30 frames, where `superfast` gave 29.6 dB, but `superfast` needs about 20 ms a 4K frame, too
+/// long for 60 frames. `screen` is `ultrafast` with the four choices that cost it the text (CABAC,
+/// one subpixel step, small intra blocks, the 8x8 transform): 28.9 dB there, and 1.5 to 2 dB above
+/// `superfast` at 30 Mbit/s, in about half the time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Quality {
     Sharp,
@@ -93,6 +150,15 @@ impl Quality {
             Self::Sharp => 15,
             Self::Balanced => 30,
             Self::Smooth => 0,
+        }
+    }
+
+    /// The helper's `--roomy-motion-framerate`: the same limit while the connection has room to
+    /// spare.
+    pub(crate) fn roomy_motion_framerate(self) -> u32 {
+        match self {
+            Self::Sharp => self.motion_framerate(),
+            Self::Balanced | Self::Smooth => 0,
         }
     }
 }
@@ -138,6 +204,60 @@ pub(crate) fn reset_portal_token(paths: &GxserverPaths) -> bool {
     }
 }
 
+/// This Mac's macOS version, such as `27.3` (`kern.osproductversion`); `None` elsewhere.
+pub(crate) fn macos_product_version() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut buffer = [0u8; 64];
+        let mut size = buffer.len();
+        // SAFETY: sysctlbyname writes at most `size` bytes into the buffer and the new size back.
+        let status = unsafe {
+            libc::sysctlbyname(
+                c"kern.osproductversion".as_ptr(),
+                buffer.as_mut_ptr().cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        let text = std::str::from_utf8(&buffer[..size.min(buffer.len())]).ok()?;
+        let text = text.trim_end_matches('\0').trim();
+        (!text.is_empty()).then(|| text.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// The major part of `macos_product_version` (27 for 27.3).
+pub(crate) fn macos_major() -> Option<u32> {
+    macos_product_version()?.split('.').next()?.parse().ok()
+}
+
+/// Keep the screen from locking (Settings > Power & Sleep > Power, `keepAwakeScreenUnlocked`): the
+/// phone's locked card suggests it only while it is off, since it stops only a lock by itself.
+pub(crate) fn keeps_screen_unlocked(paths: &GxserverPaths) -> bool {
+    read_bool_setting(paths, "keepAwakeScreenUnlocked", false)
+}
+
+/// Whether Keep Awake can keep a display for Remote screen with the lid closed: Prevent lid-close
+/// sleep (off unless turned on) and Keep Remote screen available with the lid closed (on unless
+/// turned off), both in Settings > Power & Sleep > Power User Flags.
+pub(crate) fn closed_lid_mode(paths: &GxserverPaths) -> super::diagnose::ClosedLidMode {
+    use super::diagnose::ClosedLidMode;
+    if !read_bool_setting(paths, "keepAwakePreventLidSleep", false) {
+        ClosedLidMode::Off
+    } else if !read_bool_setting(paths, "keepAwakeRemoteDisplay", true) {
+        ClosedLidMode::NoDisplayHold
+    } else {
+        ClosedLidMode::On
+    }
+}
+
 pub(crate) fn platform_label() -> &'static str {
     #[cfg(target_os = "macos")]
     {
@@ -169,5 +289,63 @@ pub(crate) fn platform_label() -> &'static str {
         } else {
             "linux-x11"
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_default_stays_on_between_computers_and_off_for_phones() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_owned()));
+        std::fs::create_dir_all(&paths.app_config_dir).unwrap();
+        let settings_path = crate::shared_settings_file::shared_settings_path(&paths);
+
+        // Unset: computers keep clipboard on, phones stay off by default.
+        std::fs::write(&settings_path, r#"{"remoteScreenEnabled":true}"#).unwrap();
+        assert_eq!(remote_screen_clipboard_setting(&paths), None);
+        assert!(!remote_screen_clipboard_enabled(&paths));
+
+        // Explicitly off: both computers and phones are blocked.
+        std::fs::write(
+            &settings_path,
+            r#"{"remoteScreenEnabled":true,"remoteScreenClipboard":false}"#,
+        )
+        .unwrap();
+        assert_eq!(remote_screen_clipboard_setting(&paths), Some(false));
+
+        // Explicitly on: both computers and phones are allowed.
+        std::fs::write(
+            &settings_path,
+            r#"{"remoteScreenEnabled":true,"remoteScreenClipboard":true}"#,
+        )
+        .unwrap();
+        assert_eq!(remote_screen_clipboard_setting(&paths), Some(true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remote_screen_enabled_checked_distinguishes_missing_off_and_unreadable() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_owned()));
+        std::fs::create_dir_all(&paths.app_config_dir).unwrap();
+        let settings_path = crate::shared_settings_file::shared_settings_path(&paths);
+
+        // Missing file -> Ok(false).
+        assert_eq!(remote_screen_enabled_checked(&paths).unwrap(), false);
+
+        // Explicitly enabled -> Ok(true).
+        std::fs::write(&settings_path, r#"{"remoteScreenEnabled":true}"#).unwrap();
+        assert_eq!(remote_screen_enabled_checked(&paths).unwrap(), true);
+
+        // Temporarily unreadable -> Err (must NOT report Ok(false)).
+        std::fs::set_permissions(&settings_path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let refused = remote_screen_enabled_checked(&paths);
+        std::fs::set_permissions(&settings_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(refused.is_err());
     }
 }

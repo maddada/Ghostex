@@ -47,11 +47,12 @@ impl Preset {
     /// describe the chat box, chat, sidebar and (for Advanced) Settings Power User Flags, without
     /// mentioning the Terminal button since it only shows in terminal-based mode and is no longer
     /// recommended or the default. Supersedes the 2026-11-24 card copy while keeping the preset
-    /// setting tables unchanged.
+    /// setting tables unchanged. The words about the mode ("in Auto mode", "mode picker") left with
+    /// the mode picker on 2026-12-23 (CDXC:SessionChat in gx-chat-core composer/layout.rs).
     pub fn description(self) -> &'static str {
         match self {
-            Preset::Chill => "Minimal chat box in Auto mode, one-line status while agents work, and a clean sidebar with names only.",
-            Preset::Regular => "Balanced default: mode picker and Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter.",
+            Preset::Chill => "Minimal chat box, one-line status while agents work, and a clean sidebar with names only.",
+            Preset::Regular => "Balanced default: Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter.",
             Preset::Advanced => "Full control: everything in Regular, plus last-active times on sessions and all Power User Flags in Settings.",
         }
     }
@@ -64,8 +65,6 @@ impl Preset {
 /// The preset a new user starts on: the first-run card preselects it (Q3286 A).
 pub const FIRST_RUN_PRESET: Preset = Preset::Regular;
 
-/// The chat box's mode picker (the mode pill on the computer, the glyph in the phone's model pill).
-pub const COMPOSER_MODE_PICKER_KEY: &str = "chatComposerModePicker";
 /// The terminal button in the chat box's row; off, Terminal View is a row in the ••• menu.
 pub const COMPOSER_TERMINAL_BUTTON_KEY: &str = "chatComposerTerminalButton";
 /// The context ring (how full the agent's context is) in the chat box's row.
@@ -130,38 +129,34 @@ impl Area {
 }
 
 /// CDXC:Experience 2026-11-15 DECISION:
-/// Q3281 A, Chill's chat box keeps the model name (and kept the paperclip, until 2026-12-22 moved attaching into ••• everywhere: CDXC:SessionChat in apps/desktop/src/app/native_chat/toolbar.rs); and "we have to keep effort shown please always, and when mode is hidden in chill just always keep it on auto or bypass permissions based on the setting on that machine basically", so no preset hides the effort. With the mode picker off a new chat follows the computer's permission level (CDXC:Permissions 2026-12-06 in server/src/agents/permission_level.rs, which replaced the Auto-or-Bypass part of this rule). Q3282 A, off Advanced the terminal button leaves the row for a Terminal View row in •••. From the page's table: Regular also drops the context ring, and Chill drops the mode and the computer's Maximize.
+/// Q3281 A, Chill's chat box keeps the model name (and kept the paperclip, until 2026-12-22 moved attaching into ••• everywhere: CDXC:SessionChat in apps/desktop/src/app/native_chat/toolbar.rs); and "we have to keep effort shown please always, and when mode is hidden in chill just always keep it on auto or bypass permissions based on the setting on that machine basically", so no preset hides the effort. A new chat follows the computer's permission level (CDXC:Permissions 2026-12-06 in server/src/agents/permission_level.rs, which replaced the Auto-or-Bypass part of this rule). Q3282 A, off Advanced the terminal button leaves the row for a Terminal View row in •••. From the page's table: Regular also drops the context ring, and Chill drops the computer's Maximize. Chill also dropped the mode until 2026-12-23, when it left the chat box for the model list at every level (CDXC:SessionChat in packages/gx-chat-core/src/composer/layout.rs).
 const CHAT_BOX: Area = Area {
     id: "chatBox",
     label: "Chat box",
-    description: "Chill: the field, the model, the effort, •••, the mic and Send. Regular adds the mode and Maximize chat box. Advanced adds the terminal button and the context ring (on the phone).",
+    description: "Chill: the field, the model, the effort, •••, the mic and Send. Regular adds Maximize chat box. Advanced adds the terminal button and the context ring (on the phone).",
     words: [
-        "Just the field, the model, the effort, •••, the mic and Send. Sessions run in Auto.",
-        "Adds the mode picker and Maximize chat box. The terminal stays in •••.",
+        "Just the field, the model, the effort, •••, the mic and Send.",
+        "Adds Maximize chat box. The terminal stays in •••.",
         "Adds the terminal button and the context ring (on the phone).",
     ],
     always: &["Field", "Model", "Effort", "•••", "Attach", "Mic", "Send"],
     controls: &[
-        Control { key: COMPOSER_MODE_PICKER_KEY, label: "Mode picker", hint: "Off, new chats follow the permission level in Settings > Permissions.", shown_when: true },
         Control { key: COMPOSER_MAXIMIZE_KEY, label: "Maximize chat box", hint: "The button that makes the chat box fill the chat.", shown_when: true },
         Control { key: COMPOSER_TERMINAL_BUTTON_KEY, label: "Terminal button", hint: "Off, Terminal View is in the ••• menu.", shown_when: true },
         Control { key: COMPOSER_CONTEXT_RING_KEY, label: "Context ring", hint: "On the phone. Off, it stays in ••• › More. On the computer the Session Details button at the top shows it.", shown_when: true },
     ],
     presets: [
         &[
-            (COMPOSER_MODE_PICKER_KEY, J::Bool(false)),
             (COMPOSER_TERMINAL_BUTTON_KEY, J::Bool(false)),
             (COMPOSER_CONTEXT_RING_KEY, J::Bool(false)),
             (COMPOSER_MAXIMIZE_KEY, J::Bool(false)),
         ],
         &[
-            (COMPOSER_MODE_PICKER_KEY, J::Bool(true)),
             (COMPOSER_TERMINAL_BUTTON_KEY, J::Bool(false)),
             (COMPOSER_CONTEXT_RING_KEY, J::Bool(false)),
             (COMPOSER_MAXIMIZE_KEY, J::Bool(true)),
         ],
         &[
-            (COMPOSER_MODE_PICKER_KEY, J::Bool(true)),
             (COMPOSER_TERMINAL_BUTTON_KEY, J::Bool(true)),
             (COMPOSER_CONTEXT_RING_KEY, J::Bool(true)),
             (COMPOSER_MAXIMIZE_KEY, J::Bool(true)),

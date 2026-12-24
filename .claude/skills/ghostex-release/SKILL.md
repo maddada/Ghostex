@@ -54,6 +54,12 @@ longer run their own coordinators. Three computers push to the same `main`:
 - **The MacBook** (macOS, `/Users/madda/dev/_active/Ghostex`).
 - **M7-DESKTOP** (Windows, `C:\dev\Ghostex`). It is often off for days.
 
+The user's rule for each computer (Settings > Coordinators > Where threads run)
+applies to every thread. A computer set to Never still takes one kind: a thread
+that installs a published Ghostex release there, when the user asked for all
+their computers. Start that one with `--install-release`, and give it no other
+work.
+
 Their uncommitted or unpushed work must be in the release (user, 2026-11-15:
 "I don't want you to push a release and miss including things from the other
 machines"), so step 2 checks them with `ghostex project status`.
@@ -531,6 +537,14 @@ while any other exit `0` means only that a job changed state.
       `Revert "chore(release): restore ..."`. Reverting before `prepare` passed
       killed the first 10.9.0 attempt (run 36884637494). Nobody may push in that window.
    5. Watch the rebuild to the end, then check the release's assets (step 8).
+
+   **When a desktop platform failed, the phone update waits too**: `publish_ota`
+   runs only when every desktop stage of its run succeeded and Android was
+   built in that run. If the release has a new phone runtime, add
+   `--force android` instead of `--skip-android` to the rebuild. It rebuilds
+   the same app and then publishes the update. Without it nothing is served
+   on the new runtimes, and `release:ota` refuses them until the next full
+   release (14.1.0's Linux rebuild).
 
    **Adding Linux ARM64 to a release that is already public** (10.27.0 was the
    first) follows the same restore, dispatch and revert steps, with the Linux
