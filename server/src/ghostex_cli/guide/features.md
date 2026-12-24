@@ -9705,8 +9705,16 @@ Sleep > Power); then anyone at the computer can use it too. A Mac cannot share
 a display that is asleep or behind a closed lid; leave recording permission
 alone if it is already on. With the lid closed, it shares in Keep Awake's
 closed-lid mode (below), or in clamshell mode with power, an external screen,
-keyboard and mouse connected. If the screen helper itself fails, retry and use
-Copy fix steps if it fails again.
+keyboard and mouse connected.
+
+When a screen does not open, or stops by itself, the window and the phone say
+why, with a Copy report button. The report says what failed, both computers'
+systems and Ghostex versions, the desktop, graphics card and driver of the
+computer being viewed, and what to try. It has no names or addresses in it, so
+it can go into Send Bug / Feedback or to an agent on that computer. "Picture
+format not supported" means that desktop hands over its screen in a format
+Ghostex can't read, seen with Sway on NVIDIA cards: start Sway with
+`WLR_RENDERER=vulkan`, or use Hyprland, GNOME or KDE there.
 
 When the link to a phone drops, the computer lets go of any keys or mouse button
 that phone was holding, and the phone says so while it reconnects. When sharing
@@ -9716,9 +9724,7 @@ display you last looked at.
 On Linux, the computer needs a signed-in
 desktop. GNOME, KDE and similar desktops also need PipeWire and their desktop
 portal, and someone there allows the screen sharing dialog the first time;
-Hyprland, Sway and X11 ask nothing. Copy fix steps copies the steps
-with the details, ready to paste to an agent on that computer or into Send Bug /
-Feedback. Each failed start is logged on the computer being viewed (`ghostex
+Hyprland, Sway and X11 ask nothing. Each failed start is logged on the computer being viewed (`ghostex
 logs --file remote-screen-connect.jsonl`).
 
 Related settings and commands: `remoteScreenEnabled`, `remoteScreenQuality`,
