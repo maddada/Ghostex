@@ -62,7 +62,8 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
 
 const HELP: &str = "Ghostex Flow's lanes (beta)
 
-Every project is a lane of its own until you put it in another, also one in a Group. A lane holds the chats of its projects and any chat that you, Flow or another agent put in it.
+Every project is a lane of its own until you put it in another, also one in a Group. A
+lane holds the chats of its projects and any chat that you, Flow or another agent put in it.
 A chat can have a lane of its own too, which its threads go to with it. Ghostex AI and the chats
 without a project are at Home, the first Space. The lanes are the same on all your computers while
 Sidebar organization is on in Settings > Sync, and nothing here changes your projects, Groups or
