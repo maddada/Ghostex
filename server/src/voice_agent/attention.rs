@@ -1,7 +1,7 @@
 //! Why a session waits when it asks nothing the chat can show: its agent rang, needs a sign-in or
 //! an answer to a dialog, exited, is at its usage limit, or stands still with a red dot.
 //!
-//! CDXC:VoiceMode 2026-12-23 WHY: Such a session was called waiting for an approval or on a question that nobody could find, so it is said in words of its own. A bell stays special: Codex, Copilot, Grok and Hermes ring for an approval and send no card for it, so what the program itself names (OSC 7501) or, for Grok and Copilot, one look at the screen decides, and what stays unclear is said to be perhaps an approval. Only the word changes, never `SessionInfo::state`, which decides announcements and Stop: an approval recognized after the bell would otherwise be announced a second time.
+//! CDXC:VoiceMode 2026-12-23 WHY: Such a session was called waiting for an approval or on a question that nobody could find, so it is said in words of its own. A bell stays special: Codex, Copilot, Grok, Hermes and Rovo Dev ring for an approval and send no card for it, so what the program itself names (OSC 7501) or, for Grok and Copilot, one look at the screen decides, and what stays unclear is said to be perhaps an approval. Only the word changes, never `SessionInfo::state`, which decides announcements and Stop: an approval recognized after the bell would otherwise be announced a second time.
 
 use std::collections::HashMap;
 use std::sync::{mpsc, Mutex, OnceLock};
