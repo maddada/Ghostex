@@ -105,6 +105,7 @@ fn kept_by_row(row: &Value) -> Option<&'static str> {
         || count("queuedPromptFailedCount")
         || count("stashedPromptCount")
         || set("delayedSendDeadlineAt")
+        || set("delayedSendRemainingMs")
         || flag("sendWhenAllProjectSessionsStopActive")
         || flag("sendWhenAgentStopsActive")
         || set("sendWhenSpecificAgentFinishes")
