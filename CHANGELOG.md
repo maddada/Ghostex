@@ -62,6 +62,7 @@
 - **The first question an agent sends you after Ghostex starts rings,** and old questions from your other computers no longer ring again when Ghostex starts or they reconnect.
 - **Live pages that build their questions with their own script open properly again.** Ghostex could write a question number into the script and break it.
 - **Changing a sent answer in Broadcast mode sends your real email or folder,** not the dots the screen shows. If you change the dots themselves, they go as you see them.
+- **Chats no longer show the messages Ghostex sends to the agent by itself.** The instructions a coordinator, Ghostex AI or GBot starts with, "carry on" after a restart or a usage limit, and similar notes are gone from the chat, in old chats too. The agent still gets them. Where Ghostex adds its rules to something you or a coordinator wrote, such as a worker's task, an automation's prompt or a bug report, only the written part shows. The same on the computer, in the browser and on the phone.
 - **Freefall 0.3.1.** Live talks through Gemini Live 1, and OpenAI Realtime 2.1 can be picked. It asks before it types into a password field and never sees password managers. Freefall asks to be installed again once, on first use.
 - **Freefall tells you when your Cua driver is out of date.** Newer versions control browsers much better. Press Update in the Freefall panel, in Settings > Extensions > Freefall or on your phone; Not now hides it until a newer version is out.
 

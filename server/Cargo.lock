@@ -1394,6 +1394,7 @@ dependencies = [
 name = "ghostex-find"
 version = "0.1.0"
 dependencies = [
+ "ghostex-gx-chat-core",
  "ghostex-paths",
  "libc",
  "rusqlite",

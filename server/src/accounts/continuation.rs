@@ -129,6 +129,7 @@ pub(crate) fn not_ready_error() -> DomainStateError {
 /// The one exception is `ghostex agents switch-account --force` (user, 2026-10-14: "also add --force but force needs to send \".\" after the switch"), which continues like an automatic switch.
 /// Automatic switches send one literal "." once the agent input is ready. Drafts keep their input unsent, and configured same-account error recovery keeps its own continuation flow.
 /// Stop or a manual send cancels the claim.
+/// Since 2026-12-24 a line under that "." tells the agent that Ghostex sent it, which is how the chat knows not to show it (session_chat_queue_runtime/ghostex_mark.rs); a "." alone can't be told from the user's.
 ///
 /// CDXC:AgentProviders 2026-12-23 DECISION:
 /// User (Q2379 `once-more`): an uncertain "." is sent once more, only if the chat is idle and has no new answer; after that the card shows. This replaces "an uncertain delivery is never replayed" of 2026-09-11, which left the chat silent for good. What is owed is kept in carry_on.rs; a send the agent took, or may have taken, ends here and the 30-second pass there decides the rest.
