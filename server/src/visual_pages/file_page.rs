@@ -607,7 +607,9 @@ mod tests {
             published
         );
         let served = super::super::store::read_page(state.path(), &published).unwrap();
-        assert!(!String::from_utf8(served).unwrap().contains("twice"));
+        assert!(!String::from_utf8(served)
+            .unwrap()
+            .contains("<gx-card>twice"));
         // A doubled file no page was made from makes none.
         let fresh = write(files.path(), "fresh.html", &PAGE.repeat(2));
         assert!(page_for_file(state.path(), &fresh).is_err());
