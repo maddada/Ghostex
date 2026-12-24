@@ -28,7 +28,9 @@ pub(super) enum Attention {
     NeedsALook,
     AgentExited,
     /// `stuck`: it does not go on by itself (`ThreadWaitInfo::auto_recover`).
-    AtUsageLimit { stuck: bool },
+    AtUsageLimit {
+        stuck: bool,
+    },
     /// It stands still with a red dot: a move to another account that did not go on, an error, a
     /// restart, or the memory guard, which also put it to sleep (presentation/attention_alerts.rs).
     Blocked,

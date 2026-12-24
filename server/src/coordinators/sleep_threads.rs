@@ -68,7 +68,9 @@ fn has_busy_threads(sessions: &[Value], session: &Value) -> bool {
         if text(row, "coordinatorRole") != Some("coordinator") {
             continue;
         }
-        let remote = row.get("coordinatorRemoteThreads").and_then(Value::as_array);
+        let remote = row
+            .get("coordinatorRemoteThreads")
+            .and_then(Value::as_array);
         if remote
             .into_iter()
             .flatten()
