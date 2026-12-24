@@ -710,7 +710,9 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let list = self.list(cx);
-        self.note_rows(&list);
+        if !split.moving() {
+            self.note_rows(&list);
+        }
         let place = self.split.rows(Side::Alone, split, &self.scroll);
         let mut column = v_flex()
             .w_full()

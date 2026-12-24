@@ -87,8 +87,6 @@ struct Places {
     /// The same for a row that is not built, to tell whether it has to be: how far it starts and
     /// how far it ends from its place at rest.
     carry_unbuilt: (Pixels, Pixels),
-    /// The list that comes is not seen yet, and nothing is known of where its rows are.
-    unseen: bool,
     /// How far the list that comes was scrolled since its rows were noted in `landing`.
     scrolled: Pixels,
     /// The rows of which the first one found keeps its place on screen, by scrolling the list.
@@ -180,7 +178,6 @@ impl SplitMotion {
             self.began = (before.extent, self.shown, self.cut);
             let mut places = self.places.borrow_mut();
             places.turn(to, scrolls);
-            places.unseen = self.shown[to as usize] <= 0.0;
         }
         let pane = self.pane.sample(open, item, 0.0, still, now);
         let target = if open { item } else { 0.0 };
@@ -213,9 +210,7 @@ impl SplitMotion {
             }
             self.places.borrow_mut().rest(to);
         }
-        self.places
-            .borrow_mut()
-            .start_frame(turned && pane.animating);
+        self.places.borrow_mut().start_frame();
         SplitFrame {
             pane,
             way,
@@ -238,6 +233,10 @@ impl SplitMotion {
             side,
             way: frame.moving().then_some(frame.way),
             comes: side == frame.to,
+            seen: match side == frame.to {
+                true => frame.comes > 0.0,
+                false => frame.goes > 0.0,
+            },
             cut: (side == Side::Alone && frame.moving()).then_some((self.cut, self.title)),
             scroll: scroll.clone(),
         }
@@ -267,16 +266,13 @@ impl Places {
     fn rest(&mut self, on: Side) {
         self.spots[on as usize].clear();
         self.scrolled = px(0.0);
-        self.unseen = false;
         self.from.clear();
         self.landing.clear();
         self.hold.clear();
     }
 
-    fn start_frame(&mut self, turned: bool) {
+    fn start_frame(&mut self) {
         self.drawn.iter_mut().for_each(HashMap::clear);
-        // Its rows were noted in the frame the way began with.
-        self.unseen &= turned;
     }
 }
 
@@ -289,6 +285,8 @@ pub(super) struct Rows {
     way: Option<f32>,
     /// Whether this is the list that comes.
     comes: bool,
+    /// Not before it fades in, nor once it is faded out.
+    seen: bool,
     /// How far the wide list's rows are cut, and how wide a title is beside an item.
     cut: Option<(f32, Pixels)>,
     scroll: ScrollHandle,
@@ -315,8 +313,8 @@ impl Rows {
         )
     }
 
-    /// Empty room in place of a row that is out of sight in this frame of the way, so a long list
-    /// costs what is seen of it. `usual` is how high such a row is, where that is known before it
+    /// Empty room in place of a row that is not seen in this frame of the way, so a long list costs
+    /// what is seen of it. `usual` is how high such a row is, where that is known before it
     /// was ever laid out.
     pub(super) fn space(
         &self,
@@ -330,7 +328,7 @@ impl Rows {
             let places = &mut *places;
             let spot = places.spots[self.side as usize].get(&name).copied();
             let height = spot.map(|spot| spot.height).or(usual.map(at))?;
-            if !(self.comes && places.unseen) {
+            if self.seen {
                 let view = self.scroll.bounds();
                 let rests = view.top() + self.scroll.offset().y + spot?.title;
                 let from = places.from.get(&name).map(|from| from.y);
