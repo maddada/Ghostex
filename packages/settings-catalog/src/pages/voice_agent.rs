@@ -59,7 +59,7 @@ pub(crate) fn provider() -> Section {
     )
 }
 
-/// CDXC:VoiceMode 2026-11-28 SEE-ALSO: what each level does, the defaults (today's read-out) and why "omit" withholds only an approval's diff or command from the provider are in server/src/voice_agent/read_out.rs, which reads these six keys and checks them for `/api/setVoiceAgentSettings`.
+/// CDXC:VoiceMode 2026-11-28 SEE-ALSO: what each level does, the defaults (today's read-out) and why "omit" withholds only an approval's diff or command and what cards and Needs you to-dos ask from the provider are in server/src/voice_agent/read_out.rs, which reads these six keys and checks them for `/api/setVoiceAgentSettings`.
 pub(crate) fn read_out() -> Section {
     section(
         "readOut",

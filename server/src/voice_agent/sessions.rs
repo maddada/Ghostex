@@ -65,7 +65,7 @@ pub(super) struct Waiting {
 /// What waits on the user in a session, counted as its pink dot counts it
 /// (`pendingQuestionCount`): while it sleeps, only a coordinator's.
 ///
-/// CDXC:VoiceMode 2026-12-23 WHY: The call said nobody waits while cards and to-dos were open in the Inbox, and called a session idle whose questions later messages had pushed down. What the call lists now follows the pink dot, so the two always agree; it says how many of each, and a working session keeps its working state beside them. This supersedes the 2026-11-26 rule for the list; the announcements keep it (`SessionInfo::state`).
+/// CDXC:VoiceMode 2026-12-23 WHY: The call said nobody waits while cards and to-dos were open in the Inbox, and called a session idle whose questions later messages had pushed down. What the call lists now follows the pink dot, so the two always agree; it says how many of each, and a working session keeps its working state beside them. This supersedes the earlier rule, only the questions of the latest turn, for the list; the announcements keep it (`SessionInfo::state`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct ForYou {
     /// Open questions in its chat (forms, question pages, Codex's asynchronous questions).

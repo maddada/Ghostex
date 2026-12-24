@@ -17,9 +17,10 @@
 //! unasked, and the read-out rules forbid saying them anyway (`get_pending_prompt` reads them when
 //! the user asks). The bounds keep the model's context small (at most `MODEL_ROWS` rows and
 //! `MODEL_BYTES` bytes, names cut short) and the frame small (`CLIENT_ROWS`); a longer list ends with
-//! how many were left out, and the model reads those with `list_sessions`. A state counts as
-//! changed only once two lists in a row agree, as the announcements do, so a turn that flickers
-//! idle between tool calls changes nothing; the model hears changes at most every `CHANGES_EVERY`.
+//! how many were left out, and the model reads those with `list_sessions`. A turn's state
+//! counts as changed only once two lists in a row agree, as the announcements do, so a turn that
+//! flickers idle between tool calls changes nothing; a card or an approval counts at once. The
+//! model hears changes at most every `CHANGES_EVERY`.
 //!
 //! CDXC:VoiceMode 2026-11-26 WHY: changes are worked out against what the model actually got, never
 //! against a message still waiting: until the first list reached it, only the whole list goes (the
