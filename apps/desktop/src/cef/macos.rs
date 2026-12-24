@@ -28,8 +28,11 @@ unsafe extern "C" {
     ) -> bool;
     fn GhostexGpuiSidebarRevealDispose(sidebar: *mut c_void);
     fn GhostexGpuiCEFPrepareApplication();
+    /// native/macos/GpuiCefMallocZone.c
+    fn GhostexGpuiCEFPrepareMalloc();
     fn GhostexGpuiCEFSystemUsesDarkPageAppearance() -> bool;
     fn GhostexGpuiMainMenuTakesCurrentFunctionKey() -> bool;
+    fn GhostexGpuiMainMenuTakesKeyEvent(event: *mut c_void) -> bool;
     fn GhostexGpuiCEFClipboardEditCommandForNativeEvent(native_event: *mut c_void) -> c_int;
     fn GhostexGpuiCEFNoteClipboardKeyDeliveredToPage() -> bool;
     fn GhostexGpuiCurrentScrollWheelPhases(
@@ -109,7 +112,10 @@ pub(super) fn load_cef_runtime() -> Result<PlatformCefRuntime> {
     let path = resolve_cef_framework_executable(&executable)?;
     let c_path = CString::new(path.as_os_str().as_bytes())
         .context("CEF framework path contains an embedded NUL byte")?;
-    let loaded = unsafe { cef::load_library(Some(&*c_path.as_ptr().cast())) };
+    let loaded = unsafe {
+        GhostexGpuiCEFPrepareMalloc();
+        cef::load_library(Some(&*c_path.as_ptr().cast()))
+    };
     if loaded != 1 {
         anyhow::bail!("CEF framework could not be loaded from {}", path.display());
     }
@@ -172,6 +178,11 @@ pub(super) fn system_uses_dark_page_appearance() -> bool {
 /// Fn+D); true when a menu item took it. See GpuiCefAppKitHooks.m for why.
 pub(crate) fn main_menu_takes_current_function_key() -> bool {
     unsafe { GhostexGpuiMainMenuTakesCurrentFunctionKey() }
+}
+
+/// Offers a CEF key event's `NSEvent` to the main menu; true when a menu item took it.
+pub(super) fn main_menu_takes_key_event(native_event: *mut u8) -> bool {
+    unsafe { GhostexGpuiMainMenuTakesKeyEvent(native_event.cast()) }
 }
 
 /// The Cmd+X/C/V edit command a CEF key event's `NSEvent` stands for, read the way AppKit's

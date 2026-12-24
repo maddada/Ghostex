@@ -53,8 +53,11 @@ pub(crate) enum ShellKeyboardOwner {
     TerminalMounting,
     ChatComposer(TerminalSessionId),
     BrowserPage(BrowserPaneId),
+    /// The page of the focused island (app/islands/pages.rs).
+    IslandPage(Entity<CefSurface>),
     WorkareaPage(TitlebarMode),
-    /// A view panel surface GPUI draws itself: a Ghostex page, or the picker with no view open. The
+    /// A view panel surface GPUI draws itself: a Ghostex page, the picker with no view open, or the
+    /// Inbox in Flow. The
     /// keys belong to the GPUI root, which has to be taken back from whatever native surface held
     /// them, so this is not the same as `Nothing`.
     GpuiViewPanelSurface,

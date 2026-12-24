@@ -888,6 +888,11 @@ pub async fn run_gxserver_foreground(
                 crate::zmx::watch_session_host_registrations();
             });
             crate::chat_search::start_with_gxserver(&deferred_state);
+            crate::flow_agent::start_with_gxserver(&deferred_state);
+            let lanes_state = deferred_state.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::flow_lanes::drop_gone_chats(&lanes_state);
+            });
             crate::agentbox::start_agentbox_activity_poller(deferred_state.clone());
             crate::cloud_boxes::start_cloud_boxes_scheduler(deferred_state.clone());
             crate::claude_cloud::start_claude_cloud_poller(deferred_state.clone());

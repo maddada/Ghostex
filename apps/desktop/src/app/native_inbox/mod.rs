@@ -54,6 +54,10 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<InboxPage> {
+        #[cfg(not(ghostex_web))]
+        if let Some(view) = self.islands_inbox() {
+            return view.clone();
+        }
         if let Some(view) = self.inbox_takeover.clone() {
             return view;
         }
@@ -68,25 +72,40 @@ impl GhostexGpuiApp {
     /// Whether the Inbox is the page on screen.
     #[cfg(not(ghostex_web))]
     pub(crate) fn inbox_showing(&self) -> bool {
+        // Ghostex Flow has one of its own (islands/inbox.rs).
+        if self.islands_on() {
+            return self.islands_inbox().is_some();
+        }
         self.takeover_page_on() == Some(crate::app::claude_web::TakeoverPage::Inbox)
     }
 
     #[cfg(not(ghostex_web))]
     pub(crate) fn toggle_inbox_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.islands_leave_inbox(cx) {
+            return;
+        }
+        if self.islands_on() {
+            self.show_inbox_page(cx);
+            return;
+        }
         self.toggle_takeover_page(crate::app::claude_web::TakeoverPage::Inbox, window, cx);
         self.gx_store_join_inbox(cx);
     }
 
     #[cfg(not(ghostex_web))]
     pub(crate) fn show_inbox_page(&mut self, cx: &mut Context<Self>) {
-        self.show_takeover_page(crate::app::claude_web::TakeoverPage::Inbox, cx);
+        if self.islands_on() {
+            self.islands_show_inbox(cx);
+        } else {
+            self.show_takeover_page(crate::app::claude_web::TakeoverPage::Inbox, cx);
+        }
         self.gx_store_join_inbox(cx);
     }
 
     /// Escape leaves the Inbox the way its row does.
     #[cfg(not(ghostex_web))]
     pub(crate) fn leave_inbox_page(&mut self, cx: &mut Context<Self>) {
-        if self.inbox_showing() {
+        if !self.islands_leave_inbox(cx) && self.inbox_showing() {
             self.turn_claude_off(cx);
         }
     }

@@ -277,6 +277,22 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
+    /// The CEF profile a page loaded from another computer opens in; `None` while the way there is
+    /// not ready.
+    pub(crate) fn remote_page_profile(
+        &mut self,
+        machine_id: &str,
+        profile_id: BrowserProfileId,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<String> {
+        use sha2::{Digest, Sha256};
+        let tunnel = self.ensure_remote_browser_tunnel(machine_id, false, cx)?;
+        let identity = hex::encode(Sha256::digest(machine_id.as_bytes()));
+        let profile = cef::remote_browser_profile(&identity[..16], profile_id.0);
+        self.prepare_remote_browser_context(machine_id, &profile, tunnel.port, cx)
+            .then_some(profile)
+    }
+
     pub(crate) fn prepare_remote_browser_context(
         &mut self,
         machine_id: &str,

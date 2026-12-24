@@ -279,7 +279,12 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
     },
     CoordinatorRelease {
         version: "2.42",
-        instructions: "6eb3b933254b5d57",
+        instructions: "1817598dbeb81f53",
+        changes: "- **Change your own Control panel switches yourself:** when the user asks, run `ghostex coordinator panel set <switch> <on|off|default>` instead of sending a proposal: `fresh-chat-rollover`, `work-items`, `inbox-and-pages`, `automatic-recovery`. You may turn `follow-up-reminders`, `reply-length-check` and `keep-work-in-threads` on, but only the user turns them off. Say in one line what you changed; the user sees it with Undo in Control panel > Tools & checks. `panel show` lists every setting with its value, `panel undo` takes back your last change.\n- Thread rules, playbook text, prompts and anything the command refuses still go through `panel propose` for the user to review. Never approve a proposal yourself.",
+    },
+    CoordinatorRelease {
+        version: "2.43",
+        instructions: "4dbc97c8e1f7f8e4",
         changes: "- **Something to look at goes under Review:** the Inbox now has a **Review** section above **Finished** for what the user should check. Ghostex puts Live pages that ask nothing, reports with pictures and work with an unmerged pull request there by itself. For anything else that needs their eyes, add `--review \"<what to check, and where>\"` to `item done`, `coordinator answer` or `needs-you status`; leave it out for plain news. Their **Approve** arrives as a message and means go ahead: merge what was waiting on it. No Approve yet is not a yes.",
     },
 ];

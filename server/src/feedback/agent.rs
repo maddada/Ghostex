@@ -15,9 +15,8 @@ use crate::agents::{
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
 use crate::protocol::rpc_success;
 use crate::server::{
-    domain_error_response, queue_session_chat_prompt, restore_parked_project_for_new_session,
-    routed_json, schedule_presentation_project_delta, schedule_presentation_session_delta,
-    AppState, RoutedResponse,
+    domain_error_response, queue_session_chat_prompt, routed_json,
+    schedule_presentation_session_delta, AppState, RoutedResponse,
 };
 use crate::storage::open_gxserver_database;
 use crate::zmx::{dispatch_zmx_lifecycle_endpoint, ZmxEndpointError, ZmxServerContext};
@@ -188,10 +187,6 @@ struct ReportFolder {
     folder: PathBuf,
 }
 
-/// Name given to the Ghostex config folder's project when no project has that path yet; an
-/// existing one keeps its name. Not "Ghostex", which is the repository's own project.
-const CONFIG_PROJECT_NAME: &str = "Ghostex config";
-
 /// CDXC:Feedback 2026-10-16 DECISION:
 /// User: "when sending the agent report from an agent let's please send it fron the .config/ghostex folder instead of creating a new folder. also please auto-trust that folder when we run from it". The agent runs in the Ghostex config folder's project (the one already registered for that path, brought back from Recent Projects, or registered as "Ghostex config"), not in a new Quick chat workspace per report, so reports leave no new folders or sidebar projects behind. Each report's screenshots, notes and draft go in `feedback/<timestamp>/` inside it, and the agent is told to write only there. The folder's trust prompt is answered by Ghostex (`ghostex_config_folder_trusted` in session_chat_trust_memory.rs).
 fn start_report_folder(
@@ -200,30 +195,8 @@ fn start_report_folder(
     db: &rusqlite::Connection,
     params: &Map<String, Value>,
 ) -> Result<ReportFolder, DomainStateError> {
-    let config_dir = &state.paths.app_config_dir;
-    let folder = new_report_folder(config_dir)?;
-    let known: Vec<String> = repository
-        .list_projects()?
-        .iter()
-        .filter_map(|project| project.get("projectId").and_then(Value::as_str))
-        .map(str::to_string)
-        .collect();
-    let mut project_params = Map::new();
-    project_params.insert(
-        "path".to_string(),
-        json!(config_dir.to_string_lossy().to_string()),
-    );
-    project_params.insert("name".to_string(), json!(CONFIG_PROJECT_NAME));
-    let project = repository.add_project_path(&project_params)?;
-    let project_id = text_of(&project, "projectId")?;
-    let project = if known.contains(&project_id) {
-        restore_parked_project_for_new_session(state, db, repository, &project_id)?;
-        repository.get_project(&project_id)?.unwrap_or(project)
-    } else {
-        let project = crate::workspaces::place_added_project(repository, db, project, params)?;
-        schedule_presentation_project_delta(state, db, repository, &project_id, "projectAdded")?;
-        project
-    };
+    let folder = new_report_folder(&state.paths.app_config_dir)?;
+    let project = crate::workspaces::config_folder_project(state, repository, db, params)?;
     Ok(ReportFolder { project, folder })
 }
 

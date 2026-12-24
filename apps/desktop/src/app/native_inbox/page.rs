@@ -62,7 +62,7 @@ pub(super) fn session_of(project: &InboxProject, row: &Value) -> SessionKey {
 }
 
 impl InboxPage {
-    pub(super) fn new(app: WeakEntity<GhostexGpuiApp>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(app: WeakEntity<GhostexGpuiApp>, cx: &mut Context<Self>) -> Self {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(AGES).await;

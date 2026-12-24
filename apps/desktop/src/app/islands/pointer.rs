@@ -1,0 +1,369 @@
+//! The pointer and the trackpad on the stage. The stage hears both before the chats under it, takes
+//! what is the lanes' and leaves them the rest. In the overview a press on an island picks it up or,
+//! let go in place, goes into it; names and buttons are elements of their own (`overview`).
+
+use std::time::{Duration, Instant};
+
+use ghostex_islands_core::{Action, DragSource, Edge, Hit, Phase, Point, Route, Scroll, TileId};
+use gpui::{
+    App, Context, DispatchPhase, Entity, Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PinchEvent, ScrollDelta, ScrollEvent, Subscription, TouchPhase, Window,
+};
+
+use super::stage::{IslandsStage, on_stage};
+
+/// What the pressed pointer is dragging.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Held {
+    Island,
+    /// An island of the overview: let go where it was pressed, it is gone into.
+    Zoomed(TileId),
+    Gap(Edge),
+}
+
+/// What is held, until it is let go of or Escape puts it back.
+pub(super) struct Hold {
+    pub(super) what: Held,
+    _escape: Subscription,
+}
+
+/// Points per notch of a mouse wheel.
+const NOTCH: f32 = 48.0;
+/// The pointer moving this long after the last of a pinch says its end got lost.
+const PINCH_LOST: Duration = Duration::from_millis(250);
+
+/// Listens for the frame being painted. `lid` is a hitbox over the whole stage, above the islands:
+/// the pointer is on the stage when nothing else (a menu, a panel) covers it there.
+pub(super) fn listen(stage: &Entity<IslandsStage>, lid: Hitbox, window: &mut Window) {
+    let (entity, over) = (stage.clone(), lid.clone());
+    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+        if phase == DispatchPhase::Capture {
+            let here = over.should_handle_scroll(window);
+            let taken = entity.update(cx, |stage, cx| stage.scroll(event, here, window, cx));
+            if taken {
+                cx.stop_propagation();
+            }
+        }
+    });
+    let (entity, over) = (stage.clone(), lid.clone());
+    window.on_mouse_event(move |event: &PinchEvent, phase, window, cx| {
+        if phase == DispatchPhase::Capture {
+            let here = over.should_handle_scroll(window);
+            if entity.update(cx, |stage, cx| stage.pinch(event, here, window, cx)) {
+                cx.stop_propagation();
+            }
+        }
+    });
+    let (entity, over) = (stage.clone(), lid);
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+        if phase == DispatchPhase::Capture && over.is_hovered(window) {
+            let taken = entity.update(cx, |stage, cx| stage.press(event, window, cx));
+            if taken {
+                take(window, cx);
+            }
+        }
+    });
+    let entity = stage.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+        if phase == DispatchPhase::Capture
+            && entity.update(cx, |stage, cx| stage.drag(event, window, cx))
+        {
+            take(window, cx);
+        }
+    });
+    let entity = stage.clone();
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+        if phase == DispatchPhase::Capture
+            && event.button == MouseButton::Left
+            && entity.update(cx, |stage, cx| stage.release(event.position, window, cx))
+        {
+            take(window, cx);
+        }
+    });
+}
+
+fn take(window: &mut Window, cx: &mut App) {
+    window.prevent_default();
+    cx.stop_propagation();
+}
+
+impl IslandsStage {
+    /// Returns whether the strip used it.
+    fn scroll(
+        &mut self,
+        event: &ScrollEvent,
+        here: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mut phase = gesture_phase(event.touch_phase);
+        let (dx, dy) = match event.delta {
+            ScrollDelta::Pixels(delta) => (delta.x.as_f32(), delta.y.as_f32()),
+            ScrollDelta::Lines(delta) => {
+                phase = Phase::Wheel;
+                (delta.x * NOTCH, delta.y * NOTCH)
+            }
+        };
+        // A swipe goes on when the pointer leaves the stage under it.
+        if !here && !self.scene.swiping() {
+            return false;
+        }
+        self.catch_up();
+        let keys = event.modifiers;
+        let pos = on_stage(event.position, self.origin);
+        let sideways = self.whose_swipe(pos, phase, cx);
+        let route = self.scene.scroll(Scroll {
+            pos,
+            dx,
+            dy,
+            phase,
+            shift: keys.shift,
+            lanes_key: keys.platform && keys.alt,
+            sideways,
+        });
+        self.swipe_went(route);
+        let taken = route == Route::Taken;
+        if taken || self.driver.moving {
+            self.wake(window, cx);
+        }
+        taken
+    }
+
+    /// Returns whether the lanes used it. One that began here goes on when the pointer leaves.
+    fn pinch(
+        &mut self,
+        event: &PinchEvent,
+        here: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let phase = match event.phase {
+            TouchPhase::Started => Phase::Began,
+            TouchPhase::Ended => Phase::Ended,
+            _ => Phase::Changed,
+        };
+        let begins = phase == Phase::Began && here && self.held.is_none();
+        if !begins && !self.scene.pinching() {
+            return false;
+        }
+        self.catch_up();
+        let at = on_stage(event.position, self.origin);
+        self.scene.pinch(at, event.delta, phase);
+        self.pinched = (phase != Phase::Ended).then(Instant::now);
+        self.wake(window, cx);
+        true
+    }
+
+    /// Returns whether the press is the strip's alone.
+    fn press(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.catch_up();
+        self.scene.finish_pinch();
+        let at = on_stage(event.position, self.origin);
+        let hit = self.scene.hit(at);
+        let left = event.button == MouseButton::Left;
+        // Beside the field of a lane's name.
+        let named = self.naming.as_ref().map(|naming| Hit::Label(naming.lane));
+        if named.is_some_and(|label| label != hit) {
+            self.end_naming(true, cx);
+        }
+        match hit {
+            // Theirs, as buttons and fields.
+            Hit::Label(_) | Hit::NewLane => false,
+            // The window moves with it, and nothing has the keyboard any more.
+            Hit::Nothing => {
+                if left && self.scene.focused().is_some() {
+                    self.scene.blur();
+                    self.wake(window, cx);
+                    self.announce(cx);
+                }
+                false
+            }
+            Hit::Row(lane) => {
+                if left {
+                    self.scene.press_row(lane);
+                    self.wake(window, cx);
+                }
+                left
+            }
+            Hit::Island { tile, .. } if self.scene.in_overview() => {
+                if left {
+                    self.scene.drag_begin(DragSource::Tile(tile), at);
+                    self.hold(Held::Zoomed(tile), window, cx);
+                    self.wake(window, cx);
+                } else if event.button == MouseButton::Right {
+                    self.show_menu(DragSource::Tile(tile), event.position, window, cx);
+                }
+                true
+            }
+            Hit::Gap(edge) if left => {
+                if event.click_count > 1 {
+                    self.scene.resize_reset(edge);
+                    self.note_change();
+                } else {
+                    self.scene.resize_begin(edge, at);
+                    self.hold(Held::Gap(edge), window, cx);
+                }
+                self.wake(window, cx);
+                true
+            }
+            Hit::Gap(_) => true,
+            Hit::Island { tile, .. } => {
+                let focused = |stage: &Self| stage.scene.focused().map(|tile| tile.id);
+                let before = focused(self);
+                let whole = self.scene.press_island(tile);
+                if !whole || focused(self) != before {
+                    self.wake(window, cx);
+                    self.announce(cx);
+                }
+                !whole
+            }
+        }
+    }
+
+    /// Mouse down on an island's bar or one of its tabs, past its buttons.
+    pub(super) fn grab(
+        &mut self,
+        what: DragSource,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match what {
+            DragSource::Tab(tile, tab) => {
+                self.act(Action::SelectTab(tile, tab), cx);
+            }
+            DragSource::Tile(_) if event.click_count == 2 => {
+                self.act(Action::ToggleFill, cx);
+                return;
+            }
+            DragSource::Tile(_) => {}
+        }
+        self.scene
+            .drag_begin(what, on_stage(event.position, self.origin));
+        self.hold(Held::Island, window, cx);
+        self.wake(window, cx);
+    }
+
+    /// Escape is the strip's for as long as something is held: a message box has a key binding for
+    /// it, which runs before any key listener of the window.
+    fn hold(&mut self, what: Held, window: &Window, cx: &mut Context<Self>) {
+        let here = window.window_handle().window_id();
+        let stage = cx.weak_entity();
+        let escape = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle().window_id() == here
+                && event.keystroke.key == "escape"
+                && stage
+                    .update(cx, |stage, cx| stage.put_back(cx))
+                    .unwrap_or(false)
+            {
+                cx.stop_propagation();
+            }
+        });
+        self.held = Some(Hold {
+            what,
+            _escape: escape,
+        });
+    }
+
+    fn drag(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let lost = |at: Instant| at.elapsed() > PINCH_LOST;
+        if self.pinched.is_some_and(lost) {
+            self.pinched = None;
+            self.scene.finish_pinch();
+            self.wake(window, cx);
+        }
+        if self.held.is_none() {
+            return false;
+        }
+        // The release went somewhere else (the window lost the pointer).
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.let_go(None, window, cx);
+            return false;
+        }
+        self.drag_to(on_stage(event.position, self.origin), window, cx);
+        true
+    }
+
+    fn drag_to(&mut self, at: Point, window: &mut Window, cx: &mut Context<Self>) {
+        match self.held.as_ref().map(|hold| hold.what) {
+            Some(Held::Island | Held::Zoomed(_)) => self.scene.drag_move(at),
+            Some(Held::Gap(_)) => self.scene.resize_move(at),
+            None => return,
+        }
+        self.wake(window, cx);
+    }
+
+    /// Returns whether something was being dragged, so the release is no click.
+    fn release(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.held.is_some() && self.let_go(Some(on_stage(position, self.origin)), window, cx)
+    }
+
+    /// Ends what is held, at a place or where it came from.
+    pub(super) fn let_go(
+        &mut self,
+        at: Option<Point>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let moved = match (self.held.take().map(|hold| hold.what), at) {
+            (None, _) => return false,
+            (Some(Held::Gap(_)), _) => {
+                self.scene.resize_end();
+                true
+            }
+            (Some(Held::Island), Some(at)) => self.scene.drag_end(at),
+            (Some(Held::Zoomed(island)), Some(at)) => {
+                if !self.scene.drag_end(at) {
+                    self.scene.press_island(island);
+                }
+                true
+            }
+            (Some(Held::Island | Held::Zoomed(_)), None) => {
+                self.scene.drag_cancel();
+                false
+            }
+        };
+        if moved {
+            self.note_change();
+        }
+        self.taken_away(window, cx);
+        self.wake(window, cx);
+        moved
+    }
+}
+
+/// Where a scroll event is in its gesture. GPUI does not tell the system's coasting from fingers, so
+/// on macOS the event itself is asked.
+fn gesture_phase(touch: TouchPhase) -> Phase {
+    const BEGAN: u32 = 1;
+    const ENDED: u32 = 8;
+    const CANCELLED: u32 = 16;
+    const MAY_BEGIN: u32 = 32;
+    match crate::cef::current_scroll_wheel_phases() {
+        Some((0, 0)) => Phase::Wheel,
+        Some((0, _)) => Phase::Momentum,
+        Some((phase, _)) if phase & (BEGAN | MAY_BEGIN) != 0 => Phase::Began,
+        Some((phase, _)) if phase & (ENDED | CANCELLED) != 0 => Phase::Ended,
+        Some(_) => Phase::Changed,
+        None => match touch {
+            TouchPhase::Started => Phase::Began,
+            TouchPhase::Ended => Phase::Ended,
+            _ => Phase::Changed,
+        },
+    }
+}

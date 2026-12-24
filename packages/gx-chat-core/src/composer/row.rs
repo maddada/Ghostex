@@ -76,7 +76,7 @@ const NOT_READY: &str = "The terminal is not ready for a message. Open Terminal 
 /// SEE-ALSO: apps/desktop/src/app/native_chat/actions.rs (`folded_toolbar_rows`), apps/mobile/app/src/chat/native/composer/menus.ts.
 pub fn document(state: &ChatState) -> ComposerRow {
     let settings = state.core.composer_row;
-    let non_cli = state.session.non_cli_mode;
+    let non_cli = state.session.is_native();
     let mut folded = Vec::new();
     if !settings.maximize {
         folded.push("maximize".to_string());

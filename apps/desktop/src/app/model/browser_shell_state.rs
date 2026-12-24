@@ -434,6 +434,7 @@ pub(crate) fn browser_tab_from_shell_state(
         runtime_favicon_url: None,
         runtime_favicon_image: cached_favicon_image,
         runtime_favicon_fetch: None,
+        runtime_is_leaving: false,
         runtime_is_loading: false,
         runtime_can_go_back: false,
         runtime_can_go_forward: false,

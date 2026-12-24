@@ -246,6 +246,15 @@ pub struct PageSettled {
     pub settled: futures::channel::oneshot::Receiver<Option<String>>,
 }
 
+/// API mirror of `shell::PageSwipe`; there is no page to ask.
+pub struct PageSwipe;
+
+impl PageSwipe {
+    pub fn uses_it(&self) -> Option<bool> {
+        Some(false)
+    }
+}
+
 /// A page's DevTools target id on its way (`shell/page_target_id.rs`); never made here.
 pub struct PageTargetId {
     pub target_id: futures::channel::oneshot::Receiver<Option<String>>,
@@ -366,6 +375,12 @@ impl CefBrowser {
     }
 
     pub fn ask_page_keep_awake(&self) {}
+
+    pub fn ask_about_swipe(&self) -> Option<PageSwipe> {
+        None
+    }
+
+    pub fn end_swipe(&self) {}
 
     pub fn load_url(&self, _url: &str) {}
 

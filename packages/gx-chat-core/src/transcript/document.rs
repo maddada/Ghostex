@@ -283,7 +283,7 @@ pub fn document_with(
     into.rewind_available = session_supports_rewind(
         state.session.agent.as_deref(),
         state.session.session_agent_id.as_deref(),
-        state.session.non_cli_mode,
+        state.session.is_native(),
     );
     into.fork_from_message_available =
         crate::transcript::presentation::agent_supports_fork_from_message(

@@ -302,6 +302,8 @@ pub fn resolve_session_chat_terminal_notice(
             screen,
         ),
     }
+    // A chat of a Space that waits for an account to start on (accounts/space_hold.rs).
+    .or_else(|| crate::accounts::space_hold::card(project_id, session_id))
     // A chat that moved to another account and did not carry on
     // (CDXC:AgentProviders 2026-12-23 in server/src/accounts/carry_on.rs).
     .or_else(|| crate::accounts::carry_on::card(project_id, session_id).filter(visible))
