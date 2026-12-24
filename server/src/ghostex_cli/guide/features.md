@@ -2875,8 +2875,10 @@ and drag it to another height, the other edge or another screen. While it is on,
 microphone stays open, and only this computer listens: the sound is kept in memory
 for a few seconds and thrown away until you say the name. It stays quiet while you
 dictate, talk with the voice agent or have the computer locked. It uses Dictation's
-Microphone; with none picked it prefers the computer's own over a Bluetooth headset,
-whose sound gets worse while its microphone is open. If it often misses you, press
+Microphone; with none picked it uses the computer's default one, but not a Bluetooth
+headset's, whose sound gets worse while its microphone is open. If the microphone
+keeps stopping, it stops trying and says so on the tab until another one is there;
+pick one in Settings > Dictation > Microphone. If it often misses you, press
 Say it again under Your voice. What you said is kept in Past recordings, except when
 the name was heard by mistake. It is set for each computer, and there is no phone
 version.

@@ -37,6 +37,8 @@ pub(crate) struct HeyGhostex {
     pub(super) warm_up: Option<Task<()>>,
     /// Why it can't hear the user, said by the tab.
     pub(super) problem: Option<String>,
+    /// The microphone doesn't open or keeps stopping.
+    pub(super) deaf: bool,
     /// The name was heard and Hex is checking it.
     pub(super) checking: bool,
     /// Follows the mouse until the pen is there, once the name was heard.

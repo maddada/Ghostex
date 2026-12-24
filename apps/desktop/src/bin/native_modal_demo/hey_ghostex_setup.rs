@@ -1,5 +1,5 @@
 //! `hey-ghostex-setup`: the dialog that turns Hey Ghostex on. States: `hex`, `microphone`, `say`
-//! (default), `say-one`, `say-hint`, `screen`, `ready`.
+//! (default), `say-one`, `say-hint`, `fails`, `screen`, `ready`.
 
 use super::hey_ghostex_setup_modal::*;
 use gpui::{App, AppContext as _};
@@ -18,7 +18,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             settings: Some("Open System Settings"),
         },
         "say-one" => say(1, None),
-        "say-hint" => say(1, Some("I can't hear it yet. Say it a little louder.")),
+        "say-hint" => say(1, Some("I can't hear it yet. Say it a little louder, close to MacBook Pro Microphone.".to_string())),
+        "fails" => HeyGhostexSetupStep::MicrophoneFails {
+            sentence: "MacBook Pro Microphone sends only silence. Unmute it or choose another one, then turn this on again.".to_string(),
+        },
         "screen" => HeyGhostexSetupStep::Screen,
         "ready" => HeyGhostexSetupStep::Ready,
         _ => say(0, None),

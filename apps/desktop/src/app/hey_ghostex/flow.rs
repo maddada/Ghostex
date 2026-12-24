@@ -137,6 +137,7 @@ impl GhostexGpuiApp {
     fn hey_ghostex_heard(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
             Event::Microphone(opened) => {
+                self.hey_ghostex.deaf = opened.is_err();
                 self.hey_ghostex.problem = opened.err();
                 self.redraw_hey_ghostex(cx);
             }
