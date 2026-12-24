@@ -29,6 +29,9 @@ use super::level_meter::{LevelMeter, SharedLevel};
 const SAMPLE_RATE: u32 = 24_000;
 /// Raw bytes per upload piece: under the 1 MiB JSON limit once base64 grows it by a third.
 const PIECE_BYTES: usize = 512 * 1024;
+/// While its words are waited for: gxserver takes a bigger first piece for a finished recording
+/// (`MAX_FIRST_PIECE` in server/src/voice_agent/speech/hex_live.rs).
+const LIVE_PIECE_BYTES: usize = 256 * 1024;
 /// How often the file's header is brought up to date while recording.
 const HEADER_EVERY: Duration = Duration::from_secs(2);
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -47,6 +50,11 @@ fn active_ids() -> std::sync::MutexGuard<'static, std::collections::HashSet<Stri
         .get_or_init(|| Mutex::new(std::collections::HashSet::new()))
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Whether anything is being recorded right now.
+pub(crate) fn recording_now() -> bool {
+    !active_ids().is_empty()
 }
 
 /// Tells Read aloud whether Dictate's microphone is recording (`setDictating`), so a reply is not
@@ -93,10 +101,17 @@ impl LocalRecording {
         self.write_sidecar();
     }
 
-    fn forget(&self) {
+    pub(crate) fn forget(&self) {
         let _ = fs::remove_file(&self.path);
         let _ = fs::remove_file(self.sidecar());
     }
+}
+
+/// The words so far, and up to where in the recording they go (Hey Ghostex's only).
+#[derive(Clone, Default)]
+pub(crate) struct LiveWords {
+    pub(crate) text: String,
+    pub(crate) until: Duration,
 }
 
 /// Why the microphone did not start.
@@ -119,13 +134,12 @@ pub(crate) struct ActiveRecording {
     /// Sends the recording on while it is made; answers how much of it gxserver took.
     sender: Option<std::thread::JoinHandle<usize>>,
     /// The words so far, when gxserver's engine hears the recording while it is made (Hex).
-    heard: Arc<Mutex<String>>,
+    heard: Arc<Mutex<LiveWords>>,
 }
 
 impl ActiveRecording {
-    /// Opens the microphone and starts writing. Blocks while macOS asks for microphone access the
-    /// first time, so call it off the main thread.
-    pub(crate) fn start() -> Result<Self, StartError> {
+    /// Creates the file and its writer thread, which writes what the answered sender is given.
+    fn create() -> Result<(Self, std::sync::mpsc::Sender<Vec<i16>>), StartError> {
         let created_at = chrono::Utc::now().timestamp_millis();
         let id = format!(
             "d{created_at}-{}",
@@ -165,9 +179,51 @@ impl ActiveRecording {
                 .spawn(move || write_samples(file, receiver, stopped, meter))
                 .ok()
         };
-        let running: Arc<Mutex<Option<VoiceAudio>>> = Arc::new(Mutex::new(None));
-        let failure: Arc<Mutex<Option<AudioStartError>>> = Arc::new(Mutex::new(None));
-        let silent = Arc::new(AtomicBool::new(false));
+        let active = Self {
+            recording,
+            started: Instant::now(),
+            stopped,
+            running: Arc::new(Mutex::new(None)),
+            writer,
+            failure: Arc::new(Mutex::new(None)),
+            silent: Arc::new(AtomicBool::new(false)),
+            level,
+            sender: None,
+            heard: Arc::default(),
+        };
+        Ok((active, sender))
+    }
+
+    /// Starts sending what is written on to gxserver. `live_words` asks for the words so far
+    /// whatever Dictate's engine is.
+    fn send_on(&mut self, live_words: bool) {
+        self.sender = std::thread::Builder::new()
+            .name("ghostex-dictation-sender".into())
+            .spawn({
+                let recording = self.recording.clone();
+                let stopped = self.stopped.clone();
+                let heard = self.heard.clone();
+                move || send_while_recording(&recording, &stopped, &heard, live_words)
+            })
+            .ok();
+    }
+
+    /// A recording of what the answered sender is given, with its words as they are spoken: Hey
+    /// Ghostex's microphone is open already (app/hey_ghostex/listening.rs).
+    pub(crate) fn start_fed() -> Result<(Self, std::sync::mpsc::Sender<Vec<i16>>), StartError> {
+        let (mut active, sender) = Self::create()?;
+        active.send_on(true);
+        Ok((active, sender))
+    }
+
+    /// Opens the microphone and starts writing. Blocks while macOS asks for microphone access the
+    /// first time, so call it off the main thread.
+    pub(crate) fn start() -> Result<Self, StartError> {
+        let (mut active, sender) = Self::create()?;
+        let running = active.running.clone();
+        let stopped = active.stopped.clone();
+        let failure = active.failure.clone();
+        let silent = active.silent.clone();
         // The first start is waited for, so a refused microphone is reported at once; restarts
         // (Bluetooth earbuds switching profile stop the engine) happen on the same thread.
         let (first, first_result) = std::sync::mpsc::channel::<Result<(), AudioStartError>>();
@@ -244,29 +300,9 @@ impl ActiveRecording {
                     }
                 });
         }
-        let mut active = Self {
-            recording,
-            started: Instant::now(),
-            stopped,
-            running,
-            writer,
-            failure,
-            silent,
-            level,
-            sender: None,
-            heard: Arc::default(),
-        };
         match first_result.recv() {
             Ok(Ok(())) => {
-                active.sender = std::thread::Builder::new()
-                    .name("ghostex-dictation-sender".into())
-                    .spawn({
-                        let recording = active.recording.clone();
-                        let stopped = active.stopped.clone();
-                        let heard = active.heard.clone();
-                        move || send_while_recording(&recording, &stopped, &heard)
-                    })
-                    .ok();
+                active.send_on(false);
                 Ok(active)
             }
             Ok(Err(error)) => {
@@ -293,10 +329,21 @@ impl ActiveRecording {
 
     /// The words so far; empty when gxserver's engine transcribes only finished recordings.
     pub(crate) fn heard(&self) -> String {
+        self.live_words().text
+    }
+
+    pub(crate) fn live_words(&self) -> LiveWords {
         self.heard
             .lock()
             .map(|heard| heard.clone())
             .unwrap_or_default()
+    }
+
+    /// How much sound is written down by now.
+    pub(crate) fn sound(&self) -> Duration {
+        let bytes = fs::metadata(&self.recording.path).map_or(0, |file| file.len());
+        let sound = bytes.saturating_sub(wav_header(0).len() as u64);
+        Duration::from_millis(sound * 1000 / u64::from(SAMPLE_RATE * 2))
     }
 
     /// Whether the microphone gives only silence, once (the recording goes on).
@@ -427,7 +474,8 @@ fn rewrite_header(out: &mut BufWriter<fs::File>, written: u64) -> std::io::Resul
 fn send_while_recording(
     recording: &LocalRecording,
     stopped: &AtomicBool,
-    heard: &Mutex<String>,
+    heard: &Mutex<LiveWords>,
+    live_words: bool,
 ) -> usize {
     let mut sent = 0;
     let mut began = Instant::now();
@@ -442,7 +490,12 @@ fn send_while_recording(
             return sent;
         }
         began = Instant::now();
-        let Ok(chunk) = read_from(&recording.path, sent) else {
+        let most = if live_words {
+            LIVE_PIECE_BYTES
+        } else {
+            PIECE_BYTES
+        };
+        let Ok(chunk) = read_from(&recording.path, sent, most) else {
             return sent;
         };
         if chunk.is_empty() {
@@ -455,27 +508,38 @@ fn send_while_recording(
                 "offset": sent,
                 "chunk": base64::engine::general_purpose::STANDARD.encode(&chunk),
                 "done": false,
+                "liveWords": live_words,
             }),
             LIVE_PIECE_TIMEOUT,
             Duration::ZERO,
         );
-        let Ok(answer) = answer else { return sent };
+        let answer = match answer {
+            Ok(answer) => answer,
+            // Hey Ghostex waits for "over" in the words, so a busy computer must not end them.
+            Err(_) if live_words => continue,
+            Err(_) => return sent,
+        };
         let Some(received) = answer["received"].as_u64() else {
             return sent;
         };
         sent = received as usize;
-        if let (Some(words), Ok(mut heard)) = (answer["partialText"].as_str(), heard.lock()) {
-            *heard = words.to_string();
+        if let Ok(mut heard) = heard.lock() {
+            if let Some(words) = answer["partialText"].as_str() {
+                heard.text = words.to_string();
+            }
+            if let Some(until) = answer["partialMs"].as_u64() {
+                heard.until = Duration::from_millis(until);
+            }
         }
     }
 }
 
-/// Up to one piece of `path` from byte `offset` on.
-fn read_from(path: &Path, offset: usize) -> std::io::Result<Vec<u8>> {
+/// Up to `most` bytes of `path` from byte `offset` on.
+fn read_from(path: &Path, offset: usize, most: usize) -> std::io::Result<Vec<u8>> {
     let mut file = fs::File::open(path)?;
     file.seek(SeekFrom::Start(offset as u64))?;
     let mut chunk = Vec::new();
-    file.take(PIECE_BYTES as u64).read_to_end(&mut chunk)?;
+    file.take(most as u64).read_to_end(&mut chunk)?;
     Ok(chunk)
 }
 

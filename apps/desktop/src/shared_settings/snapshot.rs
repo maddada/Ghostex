@@ -252,6 +252,11 @@ impl SharedSidebarSettingsSnapshot {
             .unwrap_or(DEFAULT_GHOSTEX_CAPTURE_ENABLED)
     }
 
+    /// Whether Hey Ghostex listens for its name on this computer (app/hey_ghostex/). Off by default.
+    pub fn hey_ghostex_enabled(&self) -> bool {
+        strict_bool_field(&self.object, "heyGhostexEnabled").unwrap_or(false)
+    }
+
     /// Whether a prompt sent from Ghostex Capture also shows its session in the Ghostex window.
     pub fn ghostex_capture_switch_to_session(&self) -> bool {
         strict_bool_field(&self.object, "ghostexCaptureSwitchToSession")
