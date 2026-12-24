@@ -3537,7 +3537,9 @@ them, and turns green once you have answered every question; the page's Inbox ro
 counts the same), along with **Ask for changes** beside Skip all and Submit.
 In a narrow window, what does not fit moves into the ⋯ menu.
 You can also pick **Ask for changes…** (to send a note with your picks so far so the
-agent publishes a replacement in its place) or **Withdraw page** (to take the page
+agent publishes a replacement in its place; the page closes as soon as you send it and
+the note goes out in the background, and if it can't be sent the page is back in your
+Inbox with what you wrote in the box) or **Withdraw page** (to take the page
 back immediately with a 10-second Undo before telling the agent) from the Inbox row's
 ⋯ menu or the Live page's ⋯ menu. In the
 floating window, clicking outside it, its Hide button beside the close button,
