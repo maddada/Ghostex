@@ -385,7 +385,7 @@ impl ChatOptionMenuPanel {
                     .children(
                         letters
                             .letter(index, Some(tile_index))
-                            .map(|letter| menu_tile_letter(letter, foreground, scale)),
+                            .map(|letter| menu_tile_letter(letter, foreground.into(), scale)),
                     )
                     .on_click(cx.listener(move |this, _, _window, cx| {
                         cx.stop_propagation();

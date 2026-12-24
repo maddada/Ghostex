@@ -104,7 +104,7 @@ pub(super) struct OpenMoreMenu {
     pub(super) parent: gpui::AnyWindowHandle,
     pub(super) snooze: bool,
     /// The page had the keyboard when the menu opened, so it gets it back after Escape.
-    page_had_keys: bool,
+    pub(super) page_had_keys: bool,
 }
 
 impl GpuiVisualPageModalWindow {

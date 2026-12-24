@@ -3,6 +3,7 @@ use super::*;
 use crate::app::native_sidebar::hover_actions::{SESSION_HOVER_BUTTON, SESSION_HOVER_ICON};
 use crate::app::native_sidebar::menu_state::{
     QUICK_BUTTON_MIN_WIDTH, SIDEBAR_MENU_SEARCH_HEIGHT, SIDEBAR_MENU_SEPARATOR_HEIGHT,
+    row_has_arrow,
 };
 use crate::app::window::native_modal_kit::modal_typed_filter_field;
 use gpui::FontWeight;
