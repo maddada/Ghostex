@@ -470,8 +470,8 @@ pub(super) fn refresh_session_work(
     changed
 }
 
-/// A restored session is a new row: its work items and Topic move to it, unless it already has
-/// some (previous_session_restore.rs).
+/// A restored session is a new row: its work items, their archive, its R<n> requests, the pages it
+/// was promised and its Topic move to it, unless it already has some (previous_session_restore.rs).
 pub fn carry_session_work(db: &Connection, from: &SessionKey, to: &SessionKey) {
     if from == to {
         return;
@@ -492,6 +492,24 @@ pub fn carry_session_work(db: &Connection, from: &SessionKey, to: &SessionKey) {
         > 0
     {
         super::work::note_work_items_written();
+    }
+    for table in [
+        "coordinator_work_archive",
+        "coordinator_user_requests",
+        "coordinator_coming_pages",
+    ] {
+        let moved = db.execute(
+            &format!(
+                "UPDATE {table} SET coordinatorProjectId = ?3, coordinatorSessionId = ?4 \
+                 WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
+                   AND NOT EXISTS (SELECT 1 FROM {table} \
+                     WHERE coordinatorProjectId = ?3 AND coordinatorSessionId = ?4)"
+            ),
+            params![from.0, from.1, to.0, to.1],
+        );
+        if let Err(error) = moved {
+            eprintln!("[coordinators] could not move {table} to the restored session: {error}");
+        }
     }
     let mut topics = read_topics(db);
     if !topics.contains_key(&topic_record_key(to)) {
