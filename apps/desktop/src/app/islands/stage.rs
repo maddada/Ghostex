@@ -69,6 +69,9 @@ pub(crate) struct CloseAsked(pub(super) Action);
 /// A menu row wants the session shown as its other view.
 pub(crate) struct OtherViewAsked(pub(super) ContentId);
 
+/// A menu row wants the session in a window of its own.
+pub(crate) struct PopOutAsked(pub(super) ContentId);
+
 /// Where the window is among its lanes, as `StageChanged` last said.
 #[derive(Clone, Copy, PartialEq)]
 struct Whereabouts {
@@ -128,6 +131,7 @@ impl EventEmitter<StageChanged> for IslandsStage {}
 impl EventEmitter<KeyboardLeft> for IslandsStage {}
 impl EventEmitter<CloseAsked> for IslandsStage {}
 impl EventEmitter<OtherViewAsked> for IslandsStage {}
+impl EventEmitter<PopOutAsked> for IslandsStage {}
 impl EventEmitter<PageAsked> for IslandsStage {}
 
 impl IslandsStage {

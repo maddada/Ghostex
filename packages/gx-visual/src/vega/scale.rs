@@ -121,13 +121,19 @@ fn ticks_within(lo: f64, hi: f64, step: f64) -> Vec<f64> {
     if !(first.is_finite() && last.is_finite()) || last - first > 60.0 {
         return vec![lo, hi];
     }
-    let mut ticks = Vec::new();
-    let mut k = first;
-    while k <= last {
-        let v = k * step;
-        ticks.push(if v == 0.0 { 0.0 } else { v });
-        k += 1.0;
-    }
+    // Counted, not `k += 1.0` until `last`: past 2^53 adding one changes nothing, and a chart of
+    // very large, close values never finished drawing.
+    let mut ticks: Vec<f64> = (0..=(last - first).max(-1.0) as i64)
+        .map(|offset| {
+            let v = (first + offset as f64) * step;
+            if v == 0.0 {
+                0.0
+            } else {
+                v
+            }
+        })
+        .collect();
+    ticks.dedup();
     ticks
 }
 
