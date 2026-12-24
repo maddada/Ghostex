@@ -67,6 +67,9 @@ const GROW: Duration = Duration::from_millis(520);
 /// A Live page is seen as a card for at least this long, and waits at most this long for the page.
 const CARD_SEEN_FOR: Duration = Duration::from_millis(480);
 const PAGE_WAIT: Duration = Duration::from_millis(2600);
+/// How long the page's picture stays under the page once its card stands still, while the browser
+/// view comes in over it. Longer, and it would show through what the page's own box leaves free.
+const STILL_STAYS: Duration = Duration::from_millis(400);
 
 /// How far a movement begun at `start` has come, eased out.
 fn progress(start: Option<Instant>, length: Duration) -> f32 {
@@ -121,6 +124,8 @@ pub(crate) struct CatchUpLook {
     /// The size the page is laid out at, and the size it had when `still` was taken.
     slot: gpui::Size<Pixels>,
     still_size: gpui::Size<Pixels>,
+    /// Takes `still` away once the page stands in its place.
+    still_goes: Option<gpui::Task<()>>,
     /// Pictures no longer drawn, given back to the window on its next frame.
     retired: Vec<Arc<RenderImage>>,
     /// The page has the list's room too, and since when it moves there or back.
@@ -154,6 +159,7 @@ impl CatchUpLook {
     pub(crate) fn page_is_ready(&mut self, still: Option<Arc<RenderImage>>) {
         self.page_ready = true;
         self.still_size = self.slot;
+        self.still_goes = None;
         if let Some(old) = std::mem::replace(&mut self.still, still) {
             self.retired.push(old);
         }
@@ -167,6 +173,7 @@ impl CatchUpLook {
     fn forget_still(&mut self) {
         self.page_ready = false;
         self.wants_picture = true;
+        self.still_goes = None;
         self.retired.extend(self.still.take());
     }
 
@@ -768,6 +775,18 @@ pub(crate) trait CardDeck: Sized + 'static {
         let live = live(self, cx);
         let still = self.look().still.clone();
         let made = live.is_some();
+        if !at_rest {
+            self.look_mut().still_goes = None;
+        } else if still.is_some() && made && self.look().still_goes.is_none() {
+            self.look_mut().still_goes = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(STILL_STAYS).await;
+                let _ = this.update(cx, |this, cx| {
+                    let look = this.look_mut();
+                    look.retired.extend(look.still.take());
+                    this.redraw_deck(cx);
+                });
+            }));
+        }
         // The desktop's page waits just outside the window until its card stands still.
         let in_card = cfg!(ghostex_web) || at_rest;
         let (here, waiting) = if in_card { (live, None) } else { (None, live) };
@@ -810,8 +829,11 @@ pub(crate) trait CardDeck: Sized + 'static {
         });
         // At its own size, in the middle like the page's text: stretched, its letters would swell
         // while the card takes the list's room.
+        // Once the card stands still it is cut to the page: it may be wider, from when the page had
+        // the list's room.
         let still = still.filter(|_| page_in > 0.0).map(|still| {
-            slot_at(div()).child(
+            let slot = slot_at(div()).when(at_rest, |slot| slot.overflow_hidden());
+            slot.child(
                 img(still)
                     .absolute()
                     .top_0()
