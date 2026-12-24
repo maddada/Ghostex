@@ -386,7 +386,9 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         );
     }
     // Present only while true (CDXC:SessionStatus 2026-10-31 in server/src/session_approval.rs).
-    if crate::session_approval::session_awaits_answer(session) {
+    if crate::session_approval::session_awaits_answer(session)
+        && !crate::model_switch_question::writes_summary(session)
+    {
         output.insert("awaitingAnswer".to_string(), Value::Bool(true));
     }
     insert_optional_string(

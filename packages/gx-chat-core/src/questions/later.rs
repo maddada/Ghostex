@@ -14,7 +14,7 @@ use ghostex_gx_protocol::snooze::SnoozeFor;
 use serde_json::{json, Map, Value};
 
 use crate::effect::Effect;
-use crate::state::ChatState;
+use crate::state::{ChatContext, ChatState};
 use crate::wire::{ChatRpcMethod, RpcOutcome};
 
 /// The marks set here that the wire has not confirmed yet, by form or page id: whether it is For
@@ -40,9 +40,10 @@ pub struct LaterState {
     /// The pages marked unread again here (Recent's Mark as unread) that the wire still lists as
     /// opened, by lower-cased page id, and the call that set them (`unopen`).
     pub unopening: BTreeMap<String, u64>,
-    /// In-flight `questionsReply` RPCs (`request_id -> (row_key, text)`) for double-send dedupe
-    /// and typed-text preservation (`workReplyFailed`) on failure.
-    pub reply_requests: BTreeMap<u64, (String, String)>,
+    /// In-flight `questionsReply` RPCs (`request_id -> (row_key, text, bubble)`) for double-send
+    /// dedupe, typed-text preservation (`workReplyFailed`) on failure, and the message's bubble
+    /// (its id in `pending.sends`).
+    pub reply_requests: BTreeMap<u64, (String, String, Option<String>)>,
 }
 
 /// The forms and pages put off For later: gxserver's list with this client's changes on top.
@@ -473,6 +474,12 @@ pub fn dismissal_name(state: &ChatState, id: &str) -> String {
                 .map(|entry| (entry.tags.clone(), entry.title.clone(), entry.seen_only()))
         })
         .unwrap_or_default();
+    dismissal_name_of(&title, &tags, seen_only)
+}
+
+/// [`dismissal_name`] of a form or page by its parts; gxserver names one with it when the page's
+/// own window dismissed it (`dismissed: true`).
+pub fn dismissal_name_of(title: &str, tags: &[String], seen_only: bool) -> String {
     let title = title
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -481,7 +488,7 @@ pub fn dismissal_name(state: &ChatState, id: &str) -> String {
     let tags = if tags.is_empty() {
         String::new()
     } else {
-        crate::transcript::open_questions::tag_range(&tags)
+        crate::transcript::open_questions::tag_range(tags)
     };
     let name = match (title.is_empty(), tags.is_empty()) {
         (false, false) => format!("\"{title}\" ({tags})"),
@@ -767,7 +774,13 @@ pub fn seen_on_open(state: &mut ChatState, target: &str) -> Vec<Effect> {
 /// provided) holds the untagged words typed by the reader so a failure restores the exact typed
 /// text into the Reply popover without duplicating the title/tags prefix. The form or page stays
 /// open: the words answer none of its questions by themselves.
-pub fn reply(state: &mut ChatState, id: &str, text: &str, raw_reply: Option<&str>) -> Vec<Effect> {
+pub fn reply(
+    state: &mut ChatState,
+    context: &ChatContext,
+    id: &str,
+    text: &str,
+    raw_reply: Option<&str>,
+) -> Vec<Effect> {
     let text = text.trim();
     if id.is_empty() || text.is_empty() {
         return Vec::new();
@@ -783,7 +796,7 @@ pub fn reply(state: &mut ChatState, id: &str, text: &str, raw_reply: Option<&str
         .later
         .reply_requests
         .values()
-        .any(|(key, words)| key == &row_key && words == restore_text)
+        .any(|(key, words, _)| key == &row_key && words == restore_text)
     {
         return Vec::new();
     }
@@ -796,11 +809,17 @@ pub fn reply(state: &mut ChatState, id: &str, text: &str, raw_reply: Option<&str
         });
     let session: String = state.identity.session_id.chars().take(40).collect();
     let request_id = state.core.allocate_request_id();
+    // gxserver sends the same words on the same page once, so what the chat shows already is them.
+    let bubble = if crate::session::sends::chat_shows(state, text) {
+        None
+    } else {
+        crate::session::sends::begin_card_reply(state, context, text)
+    };
     state
         .questions
         .later
         .reply_requests
-        .insert(request_id, (row_key, restore_text.to_string()));
+        .insert(request_id, (row_key, restore_text.to_string(), bubble));
     vec![Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::SendSessionChatMessage,
@@ -818,7 +837,15 @@ pub fn rpc_settled(
     request_id: u64,
     outcome: &RpcOutcome,
 ) -> Option<Vec<Effect>> {
-    if let Some((row_key, words)) = state.questions.later.reply_requests.remove(&request_id) {
+    if let Some((row_key, words, bubble)) = state.questions.later.reply_requests.remove(&request_id)
+    {
+        if let Some(bubble) = bubble {
+            let answer = match outcome {
+                RpcOutcome::Ok { result } => Ok(result),
+                RpcOutcome::Err { .. } => Err(()),
+            };
+            crate::session::sends::settle_card_reply(state, &bubble, answer);
+        }
         let RpcOutcome::Err { message, .. } = outcome else {
             return Some(Vec::new());
         };

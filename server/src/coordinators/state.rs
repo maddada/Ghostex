@@ -327,12 +327,13 @@ pub fn thread_needs_user_approval(session: &Value) -> bool {
     }
     if let Some(prompt) = session_chat_prompt_setting(session)
         .and_then(|stored| parse_stored_session_chat_prompt(&stored))
+        .filter(|_| !crate::model_switch_question::writes_summary(session))
     {
         // A Connectors card asks as a question, but only the user may grant it. Check stored
         // approvals ahead of advisory screen notices (usage limits, questions, exited agents) so
         // a lingering banner never masks a live hook approval or Connectors card.
         if matches!(prompt, SessionChatInteractivePrompt::Approval { .. })
-            || crate::connectors::is_connector_card(&prompt)
+            || super::is_users_card(&prompt)
         {
             return true;
         }
@@ -398,12 +399,13 @@ pub fn thread_wait_info(session: &Value, state: ThreadState) -> Option<ThreadWai
         });
     }
     let stored_prompt = session_chat_prompt_setting(session)
-        .and_then(|stored| parse_stored_session_chat_prompt(&stored));
+        .and_then(|stored| parse_stored_session_chat_prompt(&stored))
+        .filter(|_| !crate::model_switch_question::writes_summary(session));
     // Live stored approvals and Connectors cards take precedence over advisory screen waits
     // (lingering usage-limit banners, screen questions, exited notices).
     if let Some(prompt) = stored_prompt.as_ref().filter(|prompt| {
         matches!(prompt, SessionChatInteractivePrompt::Approval { .. })
-            || crate::connectors::is_connector_card(prompt)
+            || super::is_users_card(prompt)
     }) {
         return Some(ThreadWaitInfo {
             kind: ThreadWaitKind::Approval,
@@ -614,6 +616,9 @@ fn session_usage_limit_info(
 }
 
 fn short_prompt_summary(prompt: &SessionChatInteractivePrompt) -> String {
+    if let Some(title) = crate::model_switch_question::card_title(prompt) {
+        return title.to_string();
+    }
     match prompt {
         SessionChatInteractivePrompt::Approval { tool, summary, .. } => match summary {
             Some(summary) if !summary.trim().is_empty() => {
@@ -669,7 +674,11 @@ pub fn thread_prompt(session: &Value) -> Option<ThreadPrompt> {
 
 /// One line per question (with its options), or the approval and what it is for.
 pub(crate) fn prompt_summary(prompt: &SessionChatInteractivePrompt) -> String {
-    match prompt {
+    // A safety check's card says what happened in its title and what to do in its question.
+    let title = crate::model_switch_question::card_title(prompt)
+        .map(|title| format!("{title}.\n"))
+        .unwrap_or_default();
+    let summary = match prompt {
         SessionChatInteractivePrompt::Question { questions, .. } => questions
             .iter()
             .map(|question| {
@@ -704,7 +713,8 @@ pub(crate) fn prompt_summary(prompt: &SessionChatInteractivePrompt) -> String {
             }
             _ => format!("Approval for {}", visible(tool)),
         },
-    }
+    };
+    format!("{title}{summary}")
 }
 
 /// `text` with its hidden, direction-changing and control characters written out as markers.
@@ -962,7 +972,7 @@ impl ThreadScreenWait {
         let prompt = prompt?;
         let summary = prompt_summary(prompt);
         let approval = matches!(prompt, SessionChatInteractivePrompt::Approval { .. })
-            || crate::connectors::is_connector_card(prompt);
+            || super::is_users_card(prompt);
         Some(Self {
             prompt: ThreadPrompt {
                 key: format!("screen:{}", stored_prompt_key(&summary)),

@@ -401,8 +401,6 @@ pub struct GhostexGpuiApp {
     pub(crate) usage_takeover: Option<Entity<crate::app::window::usage_window::UsageWindowRoot>>,
     /// The Storage page while its takeover is on (app/native_storage/ `storage_takeover_view`).
     pub(crate) inbox_takeover: Option<Entity<crate::app::native_inbox::InboxPage>>,
-    /// The Catch up going through every project (native_inbox/tour.rs).
-    pub(crate) inbox_tour: Option<crate::app::native_inbox::InboxTour>,
     pub(crate) storage_takeover: Option<Entity<crate::app::native_storage::StoragePage>>,
     /// The Media Gen page while its takeover is on (app/native_media_gen/ `media_gen_takeover_view`).
     pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,

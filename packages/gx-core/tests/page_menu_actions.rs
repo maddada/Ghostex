@@ -1,4 +1,4 @@
-//! Withdraw and Snooze in a Live page's ⋯ menu close its window on the press, so the queue has to
+//! Dismiss and Snooze in a Live page's ⋯ menu close its window on the press, so the queue has to
 //! end each of them: landed, tried again, or failed with a row that says what did not happen.
 
 use ghostex_gx_core::pending_actions::{
@@ -12,7 +12,7 @@ fn action(kind: PendingActionKind, failure: Option<&str>) -> PendingAction {
         kind,
         subject: "Pick a logo".into(),
         machine_id: None,
-        url: "/api/withdrawVisualPage".into(),
+        url: "/api/answerSessionChatPrompt".into(),
         body: "{}".into(),
         created_at_ms: 0,
         attempts: 0,
@@ -24,9 +24,9 @@ fn action(kind: PendingActionKind, failure: Option<&str>) -> PendingAction {
 fn a_page_menu_choice_is_tried_again_and_says_when_it_failed() {
     for (kind, on_its_way, failed) in [
         (
-            PendingActionKind::PageWithdraw,
-            "Withdrawing page",
-            "Page not withdrawn",
+            PendingActionKind::PageDismiss,
+            "Dismissing page",
+            "Page not dismissed",
         ),
         (
             PendingActionKind::PageSnooze,

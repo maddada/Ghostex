@@ -36,6 +36,10 @@ const TOKEN_Q2: &str = "ExpoPushToken[phone_Q-token-0004]";
 const ALL_TOKENS: [&str; 4] = [TOKEN_P, TOKEN_P2, TOKEN_Q, TOKEN_Q2];
 const ALL_ON: (bool, bool, bool) = (true, true, true);
 
+/// The worker writes its store to the disk around each send, and a busy disk can hold one write up
+/// for seconds. A wait ends as soon as the worker is idle, so this only bounds a worker that hangs.
+const SETTLES_WITHIN: Duration = Duration::from_secs(60);
+
 struct FakeClock(AtomicI64);
 
 impl PushClock for FakeClock {
@@ -123,7 +127,7 @@ impl Harness {
 
     fn settle(&self) {
         let runtime = &self.runtime;
-        let idle = tokio::task::block_in_place(|| runtime.wait_until_idle(Duration::from_secs(10)));
+        let idle = tokio::task::block_in_place(|| runtime.wait_until_idle(SETTLES_WITHIN));
         assert!(idle, "the push worker did not settle");
     }
 
@@ -499,7 +503,9 @@ async fn push_send_limits_boundaries_and_phone_fanout() {
     h.runtime.stop(Duration::from_secs(1));
     let restarted = start_runtime(&h.paths, &h.clock, &h.origin);
     restarted.enqueue_alert(alert_event(AlertKind::Finished, "u4", "nf-u4", T0 + 60_001));
-    tokio::task::block_in_place(|| restarted.wait_until_idle(Duration::from_secs(10)));
+    assert!(tokio::task::block_in_place(
+        || restarted.wait_until_idle(SETTLES_WITHIN)
+    ));
     assert_eq!(h.sends().len(), 20, "only R had room: one request");
     restarted.stop(Duration::from_secs(1));
 }
@@ -687,7 +693,9 @@ async fn push_send_receipts_remove_only_current_dead_token() {
     let restarted = start_runtime(&h.paths, &h.clock, &h.origin);
     h.clock.0.store(T0 + 2 * RECEIPT_DELAY_MS, Ordering::SeqCst);
     restarted.wake();
-    tokio::task::block_in_place(|| restarted.wait_until_idle(Duration::from_secs(10)));
+    assert!(tokio::task::block_in_place(
+        || restarted.wait_until_idle(SETTLES_WITHIN)
+    ));
     let stored = h.stored();
     assert_eq!(
         stored
@@ -710,7 +718,9 @@ async fn push_send_receipts_remove_only_current_dead_token() {
         "nf-2",
         T0 + 2 * RECEIPT_DELAY_MS,
     ));
-    tokio::task::block_in_place(|| restarted.wait_until_idle(Duration::from_secs(10)));
+    assert!(tokio::task::block_in_place(
+        || restarted.wait_until_idle(SETTLES_WITHIN)
+    ));
     assert!(h.stored().registrations.is_empty());
 
     // A receipt Expo never reports is dropped after a day.
@@ -723,7 +733,9 @@ async fn push_send_receipts_remove_only_current_dead_token() {
         "nf-3",
         T0 + 2 * RECEIPT_DELAY_MS,
     ));
-    tokio::task::block_in_place(|| restarted.wait_until_idle(Duration::from_secs(10)));
+    assert!(tokio::task::block_in_place(
+        || restarted.wait_until_idle(SETTLES_WITHIN)
+    ));
     assert_eq!(h.stored().receipts.len(), 1);
     let mut offset = 3 * RECEIPT_DELAY_MS;
     while offset <= 2 * RECEIPT_DELAY_MS + RECEIPT_KEEP_MS {

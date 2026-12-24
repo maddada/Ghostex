@@ -110,6 +110,9 @@ impl CloudBoxesTab {
                             if line.estimated { "≈" } else { "" },
                             usd(line.usd)
                         );
+                        if let Some(today) = line.today_usd {
+                            text.push_str(&format!(" ({} today UTC)", usd(today)));
+                        }
                         if line.error.is_some() {
                             text.push_str(" (last read)");
                         }
@@ -149,7 +152,7 @@ impl CloudBoxesTab {
             Some(dot),
             ICON_CHART,
             "This month",
-            "Instabox counts everything on that account this month; Boat counts the boxes Ghostex made. A ≈ marks Ghostex's estimate from running time.",
+            "Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes. A ≈ marks Ghostex's estimate from running time.",
             Some(state),
             vec![refresh],
         )
@@ -237,7 +240,7 @@ impl CloudBoxesTab {
             (
                 IDLE_KEY,
                 "Stop idle boxes after",
-                "With no agent working and no terminal open, a box pauses (Instabox) or stops (Boat). Sending a message wakes it.",
+                "With no agent working and no terminal open, a box pauses (Instabox or Agent 37) or stops (Boat). Sending a message wakes it.",
                 "minutes",
             ),
             (

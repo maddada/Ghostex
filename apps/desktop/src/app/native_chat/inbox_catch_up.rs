@@ -1,14 +1,14 @@
 //! Catch up (gx-chat-core `extras::inbox_catch_up`, the dock's `catchUpButton` and `catchUp`): the
-//! ▶ button with its count in the Inbox bar, and the run it starts. The run draws as one card of a fixed size centered over the window, inside it, over a
+//! ▶ button with its count in the Inbox bar, and the run it starts. The run draws as one panel of a fixed size centered over the window, inside it, over a
 //! dimmed backdrop: the list of everything it goes through on the left (the current one marked,
-//! the ones to come each a jump, the ones done ticked), the card on the right, and a bar fixed at
-//! the card's bottom with every action (Later, Snooze, Not needed; Read, an ask's answers, Go to
+//! the ones to come each a jump, the ones done ticked), the current item as a card beside it (look.rs), and a bar fixed at
+//! the panel's bottom with every action (Later, Snooze, Dismiss; Seen, an ask's answers, Go to
 //! the asks, Back to the chat), and the Live page window's controls in the header's right corner
 //! (⋯ with Pop out, the Keep open pin, ×). A Live page (a status or a ping that is a page) shows
-//! as itself, to read, scroll and answer there (catch_up_page.rs, one copy per host); anything else
+//! as itself, grown out of its card, to read, scroll and answer there (catch_up_page.rs, one copy per host); anything else
 //! (a to-do style status, an ask, a to-do, a decision, an approval) shows its floating card's content
-//! in a middle column of the card, its answers numbered right above the bar (answers.rs) and that
-//! card's other buttons in the bar (dock_row_card.rs). 1 to 4 (the answers), ← (Later), → (Read), O (Open link), R (Reply), D (Details) and Z (Undo),
+//! in its card, its answers numbered right above the bar (answers.rs) and that
+//! card's other buttons in the bar (dock_row_card.rs). 1 to 4 (the answers), ← (Later), → (Seen), O (Open link), R (Reply), D (Details) and Z (Undo),
 //! each rebindable in Settings > Hotkeys, Enter (Pop out) and Escape (close) work while it shows, and a click on the backdrop closes it unless the pin is
 //! on (never the click that brings the window back from another app). Answering any
 //! ask moves on by itself. The end card closes itself after `closeAfterMs`. The GPUI web build
@@ -35,7 +35,12 @@ use serde_json::{Value, json};
 
 mod answers;
 mod bar;
+mod deck;
 mod list;
+pub(crate) mod look;
+
+pub(super) use look::CatchUpLook;
+use look::{CardDeck, PageCard};
 
 /// The card's largest size, the same for every step.
 const PAGE_PANEL_MAX_WIDTH: f32 = 1180.0;
@@ -43,10 +48,14 @@ const PAGE_PANEL_MAX_HEIGHT: f32 = 1040.0;
 /// How far the card stays from the window's edges.
 const WINDOW_MARGIN: f32 = 28.0;
 /// The widest a card's text and answers run.
-const COLUMN_WIDTH: f32 = 600.0;
+const COLUMN_WIDTH: f32 = 588.0;
+/// The bar's buttons.
+const BUTTON_HEIGHT: f32 = 34.0;
+const BUTTON_RADIUS: f32 = 9.0;
+/// The header's height.
+const HEADER_HEIGHT: f32 = 52.0;
 /// The narrowest panel that still shows the list.
 const LIST_SHOWN_FROM: f32 = 760.0;
-const ICON: &str = "titlebar/stack.svg";
 const PLAY_ICON: &str = "titlebar/player-play.svg";
 /// The header's ⋯ button, as the chat's menu toggle knows it (menu_toggle.rs).
 const MORE_TRIGGER: &str = "inbox-catch-up-more";
@@ -62,15 +71,30 @@ const PAGE_TOP_DARK: u32 = 0x131313;
 #[cfg(ghostex_web)]
 const PAGE_TOP_LIGHT: u32 = 0xf0f0f0;
 
-/// CDXC:Coordinators 2026-12-09 DECISION:
-/// User: "the bg for it is different from the live page bg which isn't good pls fix that too". The
-/// card painted the floating glass (the artwork's blurred copy over the composer colour) while the
-/// page inside it paints its own dusk or dawn, so the card read as two surfaces. Every Catch up
-/// card (a page, the pause and the end, so the look never jumps between cards) and the page's own
-/// place now paint the page's background colour, the way the floating page window's header does
-/// with no picture. An exception to the floating-glass rule for this card only.
-fn page_background(light: bool) -> gpui::Hsla {
+/// CDXC:Coordinators 2026-12-24 DECISION:
+/// User: "pls for this hope we can make it have same bg as live pages that we do now (blurred a more fitting of the theme) ... same goes for the live page that are embedded in this catch up window they have default bg instead of the nicer one". The window, its cards and the page inside all show one picture, the one a Live page window has (`LivePageGlass`, look.rs), so they still read as one surface, as the user asked on 2026-12-09 ("the bg for it is different from the live page bg which isn't good pls fix that too"). This flat colour, the page's own top colour, is what all of them take only while the theme has no picture; it supersedes the 2026-12-09 rule that every card paints it.
+pub(crate) fn page_background(light: bool) -> gpui::Hsla {
     gpui::rgb(if light { PAGE_TOP_LIGHT } else { PAGE_TOP_DARK }).into()
+}
+
+/// The line at the top of a page's card: who it is from and when, then why it came.
+fn page_head(meta: String, why: Option<AnyElement>, p: &ChatAppearance) -> AnyElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(12.0 * p.scale))
+        .child(
+            div()
+                .flex_shrink_0()
+                .max_w(gpui::relative(0.5))
+                .truncate()
+                .text_color(p.card_muted)
+                .child(meta),
+        )
+        .child(div().flex_1().min_w_0().children(why))
+        .into_any_element()
 }
 
 impl NativeChatView {
@@ -153,18 +177,13 @@ impl NativeChatView {
         } else if Self::catch_up_page_url(&value).is_empty() {
             self.hide_catch_up_page(cx);
         }
-        // What the card does by itself after a while: the end closes, and a pause goes on when the
-        // next chat needs no naming (gx-chat-core inbox_catch_up/tour.rs).
-        let by_itself = match phase.as_str() {
-            "end" => Some((
+        // The end closes by itself after a while.
+        let by_itself = (phase == "end").then(|| {
+            (
                 value["end"]["closeAfterMs"].as_u64().unwrap_or(2_000),
                 value["end"]["back"]["command"].clone(),
-            )),
-            "pause" => value["pause"]["goAfterMs"]
-                .as_u64()
-                .map(|wait| (wait, value["pause"]["go"]["command"].clone())),
-            _ => None,
-        };
+            )
+        });
         if by_itself.is_none() {
             self.board.catch_up_closing = false;
         }
@@ -213,7 +232,7 @@ impl NativeChatView {
     }
 
     /// Catch up's keys while its centered card shows, each as Settings > Hotkeys binds it (Catch
-    /// up: Later ←, Read →, Open Link O, Reply R, Details D, Undo Z; an ask's Snooze is the Inbox's
+    /// up: Later ←, Seen →, Open Link O, Reply R, Details D, Undo Z; an ask's Snooze is the Inbox's
     /// S), then Enter pops the page out and Escape closes. Answers whether it took the key.
     pub(super) fn inbox_catch_up_key_down(
         &mut self,
@@ -270,6 +289,10 @@ impl NativeChatView {
                 let Some(answer) = answers::by_hotkey(&ask["answers"], answer) else {
                     return false;
                 };
+                // Held down, the key would answer every ask that slides in.
+                if event.is_held {
+                    return true;
+                }
                 answer["command"].clone()
             }
             ("pause", Some("catchUpRead")) => value["pause"]["go"]["command"].clone(),
@@ -497,28 +520,19 @@ impl NativeChatView {
             .min(PAGE_PANEL_MAX_HEIGHT * s)
             .max(0.0);
         let show_list = panel_width >= LIST_SHOWN_FROM * s;
-        let radius = px(14.0 * s);
+        let radius = 14.0 * s;
         let close = value["close"].clone();
         let header = div()
             .relative()
             .w_full()
-            .h(px(44.0 * s))
+            .h(px(HEADER_HEIGHT * s))
             .flex_shrink_0()
             .child(crate::app::element::page_cover())
             .flex()
             .items_center()
             .gap(px(8.0 * s))
-            .pl(px(16.0 * s))
-            .pr(px(8.0 * s))
-            .border_b_1()
-            .border_color(p.composer_border)
-            .child(
-                svg()
-                    .path(ICON)
-                    .flex_shrink_0()
-                    .size(px(14.0 * s))
-                    .text_color(p.card_muted),
-            )
+            .pl(px(20.0 * s))
+            .pr(px(12.0 * s))
             .child(
                 div()
                     .flex_shrink_0()
@@ -538,23 +552,31 @@ impl NativeChatView {
         // A card that is not a page (a to-do style status, any ping that is not a page) draws its
         // floating card's parts: the content here, the foot's buttons in the bar.
         let row_card = match phase.as_str() {
-            "status" if value["card"]["note"] == true => Some((
-                value["card"]["row"].clone(),
-                status_meta(&value["card"]),
-                false,
-                &value["card"],
-            )),
+            "status" if value["card"]["note"] == true => {
+                let card = &value["card"];
+                let from = joined([text(card, "from"), text(card, "place")]);
+                Some((card["row"].clone(), from, text(card, "sent"), false, card))
+            }
             "ask" if page_url.is_empty() => {
                 let ask = &value["ask"];
                 let row = ask["row"].clone();
-                let meta = joined([text(ask, "from"), text(&row, "age")]);
+                let age = text(&row, "age");
                 // The numbered list above the bar is where its answers are, so not the bar too.
-                Some((row, meta, !ask["answers"].is_array(), ask))
+                Some((row, text(ask, "from"), age, !ask["answers"].is_array(), ask))
             }
             _ => None,
         };
+        self.note_catch_up_card(
+            match phase.as_str() {
+                "status" => format!("status:{}", text(&value["card"], "key")),
+                "ask" => format!("ask:{}", text(&value["ask"], "key")),
+                other => other.to_string(),
+            },
+            !page_url.is_empty(),
+            cx,
+        );
         let mut foot = None;
-        let body = if let Some((row, meta, answers, item)) = row_card {
+        let body = if let Some((row, from, age, answers, item)) = row_card {
             let parts = self.dock_row_card_parts(
                 &row,
                 super::dock_row_card::RowCardLook {
@@ -567,21 +589,29 @@ impl NativeChatView {
             );
             let approval = self.catch_up_approval(&item["approval"], p, cx);
             let why = self.catch_up_why(&item["why"], false, p, cx);
-            let card_body = catch_up_row_card(
-                &meta,
+            let content = catch_up_row_card(
+                &row,
+                &from,
+                &age,
                 answers::approval_head(&item["approval"], p).unwrap_or(parts.head),
                 parts.has_body.then_some(parts.column),
                 approval.into_iter().chain(why).collect(),
                 p,
             );
             foot = Some((parts.lead, parts.buttons));
-            card_body
+            self.catch_up_deck_card(content, p, cx)
         } else {
             match phase.as_str() {
-                "status" => self.catch_up_status_card(&value, &page_url, p, cx),
-                "ask" => self.catch_up_page_ask(&value, &page_url, p, cx),
-                "pause" => self.catch_up_pause(&value["pause"], p),
-                _ => self.catch_up_end(&value["end"], p),
+                "status" => self.catch_up_status_card(&value, &page_url, show_list, p, cx),
+                "ask" => self.catch_up_page_ask(&value, &page_url, show_list, p, cx),
+                "pause" => {
+                    let pause = self.catch_up_pause(&value["pause"], p);
+                    self.catch_up_deck_card(pause, p, cx)
+                }
+                _ => {
+                    let end = self.catch_up_end(&value["end"], p);
+                    self.catch_up_deck_card(end, p, cx)
+                }
             }
         };
         let undo = &value["undo"];
@@ -595,29 +625,32 @@ impl NativeChatView {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .pt(px(12.0 * s))
-                    .child(body),
-            )
+            .child(body)
             .when(undo.is_object(), |column| {
                 column.child(undo_bar(undo, p, cx))
             })
             .children(answers)
             .child(bar);
-        let panel = div()
+        // A page that has the whole window slides the list away; every other card shows it.
+        let list_share = self.look().list_share();
+        let list = (show_list && list_share > 0.0).then(|| {
+            let slid = px(-list::LIST_WIDTH * s * (1.0 - list_share));
+            div()
+                .flex_shrink_0()
+                .h_full()
+                .ml(slid)
+                .child(self.catch_up_list(&value, p, cx))
+        });
+        let panel = self
+            .catch_up_backed(
+                div().relative().w(px(panel_width)).h(px(panel_height)),
+                radius,
+                p,
+                1.0,
+            )
             .id("inbox-catch-up")
-            .relative()
-            .w(px(panel_width))
-            .h(px(panel_height))
-            .rounded(radius)
             .border_1()
             .border_color(p.composer_border)
-            .bg(page_background(p.light))
             .overflow_hidden()
             .shadow_lg()
             .text_size(px(PROSE_SIZE * s))
@@ -631,17 +664,9 @@ impl NativeChatView {
                     .flex()
                     .flex_col()
                     .child(header)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .when(show_list, |row| {
-                                row.child(self.catch_up_list(&value, p, cx))
-                            })
-                            .child(card),
-                    ),
-            );
+                    .child(div().flex_1().min_h_0().flex().children(list).child(card)),
+            )
+            .children(self.catch_up_pulse(false));
         // CDXC:Coordinators 2026-12-09 WHY:
         // Issue #1518: a web page beside the chat (the Issues column's Ongoing work list) is a
         // native view stacked above everything GPUI draws, so it hid the right side of the card and
@@ -729,85 +754,30 @@ impl NativeChatView {
         }
     }
 
-    /// The Live page itself, filling the room left in the card, or its picture while the page is
-    /// being made.
-    fn catch_up_page_area(
-        &mut self,
-        url: &str,
-        page_id: &str,
-        open: &Value,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let s = p.scale;
-        let page = self.catch_up_page_element(url, p.light, cx);
-        let picture = page
-            .is_none()
-            .then(|| {
-                (!page_id.is_empty())
-                    .then(|| self.page_thumbnail(page_id, url, false, p.light, cx))
-                    .flatten()
-            })
-            .flatten();
-        let open = open.clone();
-        div()
-            .id("inbox-catch-up-page-area")
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .overflow_hidden()
-            .rounded(px(8.0 * s))
-            .border_1()
-            .border_color(p.composer_border)
-            .bg(page_background(p.light))
-            .child(match (page, picture) {
-                (Some(page), _) => page,
-                (None, Some((image, _))) => img(image)
-                    .size_full()
-                    .object_fit(gpui::ObjectFit::Cover)
-                    .into_any_element(),
-                (None, None) => div()
-                    .id("inbox-catch-up-page-opening")
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(8.0 * s))
-                    .text_color(p.card_muted)
-                    .chat_cursor_pointer()
-                    .child(
-                        svg()
-                            .path("titlebar/file.svg")
-                            .size(px(22.0 * s))
-                            .text_color(p.card_muted),
-                    )
-                    .child("Opening the page\u{2026}")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_catch_up_page(&open, cx);
-                    }))
-                    .into_any_element(),
-            })
-            .into_any_element()
-    }
-
-    /// A status: who sent it, where it sits among that thread's and when, and the page itself.
+    /// A status that is a page: who sent it, where it sits among that thread's and when, over the
+    /// page itself.
     fn catch_up_status_card(
         &mut self,
         value: &Value,
         url: &str,
+        has_list: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let s = p.scale;
         let card = value["card"].clone();
-        let page_id = text(&card, "pageId");
-        let meta = status_meta(&card);
-        let page = self.catch_up_page_area(url, &page_id, &card, p, cx);
         let notice = self.catch_up_gone_notice(&card["gone"], p, cx);
         let why = self.catch_up_why(&card["why"], true, p, cx);
-        page_column(&text(&card, "title"), &meta, why, notice, page, s, p)
+        let page = PageCard {
+            url,
+            page_id: text(&card, "pageId"),
+            title: text(&card, "title"),
+            head: page_head(status_meta(&card), why, p),
+            notice,
+            open: card,
+        };
+        let live =
+            |chat: &mut Self, cx: &mut Context<Self>| chat.catch_up_page_element(url, p.light, cx);
+        self.catch_up_page_card(page, live, has_list, p, cx)
     }
 
     /// The line over a page its agent retired or replaced while the run was on it (gx-chat-core
@@ -873,29 +843,33 @@ impl NativeChatView {
         )
     }
 
-    /// An ask that is a page: its title and the page itself. Answering it on the page moves the
-    /// run on by itself.
+    /// An ask that is a page: the page itself. Answering it there moves the run on by itself.
     fn catch_up_page_ask(
         &mut self,
         value: &Value,
         url: &str,
+        has_list: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let s = p.scale;
         let ask = value["ask"].clone();
-        let page_id = text(&ask["open"]["page"], "pageId");
-        let page = self.catch_up_page_area(url, &page_id, &ask, p, cx);
         let notice = self.catch_up_gone_notice(&ask["gone"], p, cx);
-        page_column(
-            &text(&ask, "title"),
-            &joined([text(&ask, "from"), text(&ask["row"], "age")]),
-            self.catch_up_why(&ask["why"], true, p, cx),
+        let why = self.catch_up_why(&ask["why"], true, p, cx);
+        let page = PageCard {
+            url,
+            page_id: text(&ask["open"]["page"], "pageId"),
+            title: text(&ask, "title"),
+            head: page_head(
+                joined([text(&ask, "from"), text(&ask["row"], "age")]),
+                why,
+                p,
+            ),
             notice,
-            page,
-            s,
-            p,
-        )
+            open: ask,
+        };
+        let live =
+            |chat: &mut Self, cx: &mut Context<Self>| chat.catch_up_page_element(url, p.light, cx);
+        self.catch_up_page_card(page, live, has_list, p, cx)
     }
 
     /// Between the statuses and the asks: what was read and kept and how many asks wait; Go to
@@ -1038,15 +1012,14 @@ fn done_column(title: &str, chips: &Value, p: &ChatAppearance) -> gpui::Div {
 fn undo_bar(undo: &Value, p: &ChatAppearance, cx: &mut Context<NativeChatView>) -> AnyElement {
     let s = p.scale;
     let command = undo["command"].clone();
-    div()
+    let line = div()
         .w_full()
+        .max_w(px(look::CARD_WIDTH * s))
         .flex()
         .items_center()
         .gap(px(8.0 * s))
-        .px(px(14.0 * s))
-        .py(px(8.0 * s))
-        .border_t_1()
-        .border_color(p.composer_border)
+        .px(px(12.0 * s))
+        .pt(px(4.0 * s))
         .child(
             svg()
                 .path("titlebar/check.svg")
@@ -1081,56 +1054,14 @@ fn undo_bar(undo: &Value, p: &ChatAppearance, cx: &mut Context<NativeChatView>) 
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
                 .with_tip("Undo the last step"),
-        )
-        .into_any_element()
-}
-
-/// A page card's column: its title and the line under it, and the page.
-fn page_column(
-    title: &str,
-    meta: &str,
-    why: Option<AnyElement>,
-    notice: Option<AnyElement>,
-    page: AnyElement,
-    s: f32,
-    p: &ChatAppearance,
-) -> AnyElement {
+        );
+    // As wide as the card and its answers.
     div()
-        .flex_1()
-        .min_h_0()
         .w_full()
         .flex()
-        .flex_col()
-        .gap(px(10.0 * s))
-        .px(px(16.0 * s))
-        .pb(px(12.0 * s))
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .items_baseline()
-                .gap(px(10.0 * s))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .max_w(gpui::relative(0.6))
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.foreground)
-                        .child(title.to_string()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(p.card_muted)
-                        .child(meta.to_string()),
-                ),
-        )
-        .children(why)
-        .children(notice)
-        .child(page)
+        .justify_center()
+        .px(px(24.0 * s))
+        .child(line)
         .into_any_element()
 }
 
@@ -1147,53 +1078,70 @@ fn joined<const N: usize>(parts: [String; N]) -> String {
         .join(" \u{b7} ")
 }
 
-/// A card that is not a page, in a middle column: who sent it and when, its title and text
-/// (dock_row_card.rs), what an approval asks, and what the user had asked for; it scrolls when
-/// longer than the card.
+/// The text of a card that is not a page: its mark, how it stands and who sent it on one line with
+/// when at its end, its title and text (dock_row_card.rs), what an approval asks, and what the user
+/// had asked for.
 ///
 /// CDXC:Coordinators 2026-12-23 DECISION:
-/// User, on the Catch up page, picked "List and card": the text in a middle column of the card and
-/// the answers right above the bar, instead of the text along the top left edge and the answers in
-/// the bar's corner.
+/// User, on the Catch up page, picked "List and card": the text in the middle and the answers right
+/// above the bar, instead of the text along the top left edge and the answers in the bar's corner.
 fn catch_up_row_card(
-    meta: &str,
+    row: &Value,
+    from: &str,
+    age: &str,
     head: gpui::Div,
     column: Option<gpui::Div>,
     under: Vec<AnyElement>,
     p: &ChatAppearance,
 ) -> AnyElement {
     let s = p.scale;
+    let (icon, color) = super::work_cards::dock_row_mark(row, p);
+    let availability = text(row, "availability");
     div()
-        .id("inbox-catch-up-row")
-        .flex_1()
-        .min_h_0()
         .w_full()
-        .overflow_y_scroll()
+        .px(px(26.0 * s))
+        .pt(px(20.0 * s))
+        .pb(px(24.0 * s))
+        .flex()
+        .flex_col()
+        .gap(px(8.0 * s))
         .text_color(p.primary)
         .child(
-            middle_column(s)
-                .pt(px(18.0 * s))
-                .pb(px(20.0 * s))
+            div()
+                .w_full()
                 .flex()
-                .flex_col()
-                .gap(px(8.0 * s))
-                .when(!meta.is_empty(), |card| {
-                    card.child(div().text_color(p.card_muted).child(meta.to_string()))
+                .items_center()
+                .gap(px(10.0 * s))
+                .pb(px(4.0 * s))
+                .text_color(p.card_muted)
+                .child(
+                    svg()
+                        .path(icon)
+                        .flex_shrink_0()
+                        .size(px(14.0 * s))
+                        .text_color(color),
+                )
+                .when(!availability.is_empty(), |line| {
+                    line.child(NativeChatView::status_availability_badge(&availability, p))
                 })
-                .child(head)
-                .children(column)
-                .children(under),
+                .child(div().flex_1().min_w_0().truncate().child(from.to_string()))
+                .when(!age.is_empty(), |line| {
+                    line.child(div().flex_shrink_0().child(age.to_string()))
+                }),
         )
+        .child(head)
+        .children(column)
+        .children(under)
         .into_any_element()
 }
 
-/// The column a card's text and its answers share.
+/// The column the answers stand in, as wide as the card above them.
 fn middle_column(s: f32) -> gpui::Div {
     div()
         .w_full()
-        .max_w(px((COLUMN_WIDTH + 40.0) * s))
+        .max_w(px((COLUMN_WIDTH + 100.0) * s))
         .mx_auto()
-        .px(px(20.0 * s))
+        .px(px(24.0 * s))
 }
 
 impl NativeChatView {
@@ -1294,21 +1242,18 @@ impl NativeChatView {
     }
 }
 
-/// The pause and the end, in the middle of the card's room.
+/// The pause and the end, in the middle of their card.
 fn centered(column: gpui::Div) -> AnyElement {
     div()
-        .flex_1()
-        .min_h_0()
         .w_full()
         .flex()
-        .items_center()
         .justify_center()
-        .overflow_hidden()
+        .py(px(12.0))
         .child(column)
         .into_any_element()
 }
 
-/// A bar button with no key: Snooze, Not needed, an answer, a Snooze length.
+/// A bar button with no key: Snooze, Dismiss, an answer, a Snooze length.
 fn plain_button(
     id: impl Into<gpui::ElementId>,
     label: &str,
@@ -1319,12 +1264,12 @@ fn plain_button(
     div()
         .id(id)
         .role(gpui::Role::Button)
-        .h(px(30.0 * s))
-        .px(px(10.0 * s))
+        .h(px(BUTTON_HEIGHT * s))
+        .px(px(13.0 * s))
         .flex()
         .items_center()
         .gap(px(6.0 * s))
-        .rounded(px(6.0 * s))
+        .rounded(px(BUTTON_RADIUS * s))
         .border_1()
         .text_color(p.foreground)
         .chat_filled(fills, true)
@@ -1338,15 +1283,44 @@ fn quiet_button(id: &'static str, label: &str, p: &ChatAppearance) -> gpui::Stat
     div()
         .id(id)
         .role(gpui::Role::Button)
-        .h(px(30.0 * s))
-        .px(px(8.0 * s))
+        .h(px(BUTTON_HEIGHT * s))
+        .px(px(11.0 * s))
         .flex()
         .items_center()
-        .rounded(px(6.0 * s))
+        .rounded(px(BUTTON_RADIUS * s))
         .text_color(p.muted)
         .chat_cursor_pointer()
         .hover(|style| style.text_color(p.foreground))
         .child(label.to_string())
+}
+
+/// The fills of a quiet bar button (Snooze, Dismiss, Details): none until it is pointed at.
+fn quiet_fills(p: &ChatAppearance) -> super::appearance::ChatButtonFills {
+    super::appearance::ChatButtonFills {
+        rest: gpui::transparent_black(),
+        ..p.neutral_button_fills()
+    }
+}
+
+/// The bar's Details, which unfolds what a finished item left out (dock_row_card.rs).
+pub(super) fn details_button(
+    id: gpui::SharedString,
+    label: &str,
+    p: &ChatAppearance,
+) -> gpui::Stateful<gpui::Div> {
+    plain_button(id, label, quiet_fills(p), p)
+        .with_tip_key("Show or hide more about it", "catchUpDetails")
+}
+
+/// The bar's next step (Seen): the neutral fill one step stronger, so it stands out.
+fn next_fills(p: &ChatAppearance) -> super::appearance::ChatButtonFills {
+    let fills = p.neutral_button_fills();
+    let lift = |fill: gpui::Hsla| fill.alpha((fill.a + 0.09).min(1.0));
+    super::appearance::ChatButtonFills {
+        rest: lift(fills.rest),
+        hover: lift(fills.hover),
+        pressed: lift(fills.pressed),
+    }
 }
 
 fn quiet_text(words: &str, p: &ChatAppearance) -> AnyElement {
@@ -1400,12 +1374,12 @@ fn key_button(
     div()
         .id(id)
         .role(gpui::Role::Button)
-        .h(px(30.0 * s))
-        .px(px(10.0 * s))
+        .h(px(BUTTON_HEIGHT * s))
+        .px(px(13.0 * s))
         .flex()
         .items_center()
         .gap(px(8.0 * s))
-        .rounded(px(6.0 * s))
+        .rounded(px(BUTTON_RADIUS * s))
         .border_1()
         .text_color(p.foreground)
         .chat_filled(fills, true)
@@ -1481,16 +1455,15 @@ impl CatchUpTip for gpui::Stateful<gpui::Div> {
     }
 }
 
-/// The key cap Later and Read wear: their key as Settings > Hotkeys sets it, none when unassigned.
+/// The key cap Later and Seen wear: their key as Settings > Hotkeys sets it, none when unassigned.
 fn bound_key(hotkey: &str) -> String {
     super::composer::hotkey_chord(Some(hotkey))
 }
 
-/// What Not needed, Dismiss or Seen does, by the label the ask's row gives it.
+/// What Dismiss or Seen does, by the label the ask's row gives it.
 fn dismiss_tip(label: &str) -> &'static str {
     match label {
         "Seen" => "Mark it seen and go on",
-        "Not needed" => "No answer needed. Undo from Recent",
         _ => "Drop it unanswered. Undo from Recent",
     }
 }

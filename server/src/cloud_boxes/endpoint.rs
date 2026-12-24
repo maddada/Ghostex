@@ -76,6 +76,7 @@ pub(crate) async fn dispatch(
                 None => vec![
                     CloudProviderId::Instabox,
                     CloudProviderId::Boat,
+                    CloudProviderId::Agent37,
                     CloudProviderId::Local,
                 ],
             };

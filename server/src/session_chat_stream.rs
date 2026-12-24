@@ -265,6 +265,8 @@ pub struct SessionChatLiveState {
     pub working: bool,
     pub agent_session_id: Option<String>,
     pub agent_session_path: Option<String>,
+    /// A Native chat, not one in a terminal.
+    pub native: bool,
 }
 
 /// Reads `SessionChatLiveState` so authoritative frames carry the live prompt

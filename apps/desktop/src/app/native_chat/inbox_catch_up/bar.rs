@@ -1,9 +1,9 @@
 use super::*;
 
 impl NativeChatView {
-    /// The bar at the card's bottom, in the same place on every card: Later, Snooze and Not
-    /// needed (an ask's) on the left; the card's own next step on the right (Reply, Read, Go to the
-    /// asks, Back to the chat). An ask's answers stand right above it (answers.rs).
+    /// The bar at the window's bottom, in the same place on every card: Later, Snooze and
+    /// Dismiss (an ask's), then the card's own next step (Reply, Seen, Go to the asks, Back to the
+    /// chat). An ask's answers stand right above it (answers.rs).
     pub(super) fn catch_up_bar(
         &mut self,
         value: &Value,
@@ -36,8 +36,8 @@ impl NativeChatView {
                         p,
                         cx,
                     ));
-                    left.extend(self.catch_up_snooze_button(&key, &card["snooze"], fills, p, cx));
-                    // A to-do style status: its link and Details, then Reply and Read (its Seen).
+                    left.extend(self.catch_up_snooze_button(&key, &card["snooze"], p, cx));
+                    // A to-do style status: its link and Details, then Reply and Seen.
                     right.extend(foot_lead);
                     right.extend(foot_buttons);
                     right.extend(self.catch_up_reply_button(&card, fills, p, cx));
@@ -47,12 +47,12 @@ impl NativeChatView {
                         if card["review"].is_object() {
                             "Approve it and go on"
                         } else {
-                            "Mark it read and go on"
+                            "Mark it seen and go on"
                         },
                         &bound_key("catchUpRead"),
                         false,
                         card["read"].clone(),
-                        fills,
+                        next_fills(p),
                         p,
                         cx,
                     ));
@@ -79,12 +79,12 @@ impl NativeChatView {
                         p,
                         cx,
                     ));
-                    left.extend(self.catch_up_snooze_button(&key, &ask["snooze"], fills, p, cx));
+                    left.extend(self.catch_up_snooze_button(&key, &ask["snooze"], p, cx));
                     if ask["dismiss"].is_object() {
                         let command = ask["dismiss"]["command"].clone();
                         let label = text(&ask["dismiss"], "label");
                         left.push(
-                            plain_button("inbox-catch-up-dismiss", &label, fills, p)
+                            plain_button("inbox-catch-up-dismiss", &label, quiet_fills(p), p)
                                 .with_tip(dismiss_tip(&label))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.invoke(command.clone(), cx)
@@ -95,7 +95,7 @@ impl NativeChatView {
                     if ask["gone"].is_object() {
                         // Its page was taken back: Next (the left key) moves on.
                     } else if has_page {
-                        right.push(quiet_text("Answer on the page to move on", p));
+                        // The page has its own Submit, which moves on.
                     } else if foot_buttons.is_empty()
                         && ask["row"]["needs"] == true
                         && !ask["answers"].is_array()
@@ -132,7 +132,7 @@ impl NativeChatView {
                     &bound_key("catchUpRead"),
                     false,
                     pause["go"]["command"].clone(),
-                    fills,
+                    next_fills(p),
                     p,
                     cx,
                 ));
@@ -158,32 +158,17 @@ impl NativeChatView {
             .child(crate::app::element::page_cover())
             .w_full()
             .flex_shrink_0()
-            .min_h(px(52.0 * s))
+            .min_h(px(60.0 * s))
             .flex()
+            .flex_wrap()
             .items_center()
+            .justify_center()
             .gap(px(8.0 * s))
-            .px(px(14.0 * s))
-            .py(px(10.0 * s))
-            .border_t_1()
-            .border_color(p.composer_border)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.0 * s))
-                    .children(left),
-            )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .justify_end()
-                    .items_center()
-                    .gap(px(8.0 * s))
-                    .children(right),
-            )
+            .px(px(18.0 * s))
+            .pt(px(12.0 * s))
+            .pb(px(14.0 * s))
+            .children(left)
+            .children(right)
             .into_any_element()
     }
 
@@ -197,7 +182,6 @@ impl NativeChatView {
         &self,
         key: &str,
         lengths: &Value,
-        fills: super::super::appearance::ChatButtonFills,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -207,7 +191,7 @@ impl NativeChatView {
         let s = p.scale;
         let key = key.to_string();
         Some(
-            plain_button("inbox-catch-up-snooze", "Snooze", fills, p)
+            plain_button("inbox-catch-up-snooze", "Snooze", quiet_fills(p), p)
                 .with_tip_key("Hide it, then bring it back later", "inboxSnooze")
                 .child(
                     svg()

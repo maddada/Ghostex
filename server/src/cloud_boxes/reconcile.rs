@@ -15,7 +15,11 @@ use crate::server::AppState;
 /// registry already holds local boxes.
 pub(super) fn providers_to_check(state: &AppState) -> Vec<CloudProviderId> {
     let mut providers = Vec::new();
-    for provider in [CloudProviderId::Instabox, CloudProviderId::Boat] {
+    for provider in [
+        CloudProviderId::Instabox,
+        CloudProviderId::Boat,
+        CloudProviderId::Agent37,
+    ] {
         if super::connect::provider_key(&state.paths, &provider).is_ok() {
             providers.push(provider);
         }

@@ -34,6 +34,12 @@ mod codex;
 #[path = "session_chat_rewind_native.rs"]
 mod native;
 
+#[path = "session_chat_rewind_step.rs"]
+mod step;
+
+pub(crate) use native::{go_back_to, rewind_in_flight};
+pub(crate) use step::{stopped_at, went_on_since, StoppedPart};
+
 #[cfg(test)]
 #[path = "session_chat_rewind_tests.rs"]
 mod tests;
@@ -448,6 +454,20 @@ fn claude_compaction(line: &str) -> Option<ClaudeCompaction> {
     })
 }
 
+/// The row the conversation sits on once `prompt` is rewound. The first prompt after a rewind hangs off the note Claude writes when it starts again, which stands after the rewound messages: that note is passed, or they would show again.
+fn row_before(rows: &[ClaudeTranscriptRow], prompt: &ClaudeTranscriptRow) -> Option<String> {
+    let mut before = prompt.lineage.parent_id.clone()?;
+    for row in rows.iter().rev() {
+        if row.lineage.id == before && row.lineage.start_hook {
+            let Some(above) = row.lineage.parent_id.clone() else {
+                break;
+            };
+            before = above;
+        }
+    }
+    Some(before)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ClaudeRewindTarget {
     /// `uuid` of the row the caller named.
@@ -656,7 +676,7 @@ fn resolve_rewind_target(
     }
     Ok(ClaudeRewindTarget {
         message_id: target.lineage.id.clone(),
-        leaf_id: target.lineage.parent_id.clone(),
+        leaf_id: row_before(&rows, target),
         first_line,
         confirm_cap: claude_confirm_quote_cap(&text),
         prompts_after: prompts.len() - position - 1,

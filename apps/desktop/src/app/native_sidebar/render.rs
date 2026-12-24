@@ -156,6 +156,10 @@ impl GhostexGpuiApp {
         };
         #[cfg(ghostex_web)]
         let own_header = unified_header;
+        #[cfg(not(ghostex_web))]
+        let new_lane_box = self.render_flow_new_lane_place(&appearance, window, cx);
+        #[cfg(ghostex_web)]
+        let new_lane_box: Option<AnyElement> = None;
         let classic = unified.is_none();
         let list_insets = native_sidebar_list_insets(
             self.native_sidebar_side_insets(appearance.scale),
@@ -332,7 +336,14 @@ impl GhostexGpuiApp {
             .text_size(px(super::appearance::SIDEBAR_TEXT_SIZE * appearance.scale))
             .font_family(crate::ui_fonts::UI_FONT)
             .font_weight(FontWeight::LIGHT)
-            .child(self.render_native_sidebar_navigation(&appearance, cx))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .flex_shrink_0()
+                    .child(self.render_native_sidebar_navigation(&appearance, cx))
+                    .children(new_lane_box),
+            )
             .child(v_flex().flex_none().w_full().child(match own_header {
                 Some(header) => header,
                 None => self.render_native_sidebar_selectors(&snapshot, &appearance, window, cx),

@@ -840,3 +840,52 @@ async fn delete_worktree_project_route_retries_clean_initialized_submodule_with_
     );
     assert!(!worktree.exists());
 }
+
+/// A repo git could not read counted as one without changes, and the delete took its files.
+#[tokio::test]
+async fn deleting_a_worktree_of_several_repos_stops_when_one_cannot_be_read() {
+    use crate::multi_repo::{discover, session_folder};
+    if !git_available() {
+        return;
+    }
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let state = test_app_state(paths.clone());
+    let token = state.auth_token.clone();
+    let base = fs::canonicalize(temp.path()).expect("temp dir");
+    let shop = base.join("shop");
+    for repo in ["api", "web"] {
+        create_git_repository_for_server_test(&shop.join(repo));
+    }
+    let repos = discover::discover(&shop).expect("repos");
+    let plan = session_folder::plan(&shop, &repos, None).expect("plan");
+    let root = base.join("shop-ab12cd34");
+    session_folder::make(&plan, &root, "ghostex/several", None).expect("worktree folder");
+    let new_file = root.join("web/new.txt");
+    fs::write(&new_file, "not committed\n").expect("new file");
+    // Git can't read what the other repo holds.
+    fs::write(shop.join("api/.git/worktrees/api/index"), "damaged").expect("index");
+
+    let project = add_project_path_for_server_test(state.clone(), &token, &shop, None).await;
+    let worktree = {
+        let db = open_gxserver_database(&state.paths).expect("db");
+        let params = json!({ "name": "shop-ab12cd34", "path": root, "worktree": {
+            "parentProjectId": project["projectId"], "branch": "ghostex/several" } });
+        DomainRepository::new(&db, state.metadata.server_id.as_str())
+            .create_project(params.as_object().unwrap())
+            .expect("worktree project")
+    };
+    let response = route_http(
+        state.clone(),
+        rpc_request(
+            "/api/deleteWorktreeProject",
+            &token,
+            json!({ "params": { "projectId": worktree["projectId"] } }),
+        ),
+        "delete-several".to_string(),
+    )
+    .await;
+    let answer = response_json(response.response).await;
+    assert!(answer.to_string().contains("changesUnreadable"), "{answer}");
+    assert!(new_file.exists() && root.join("api").exists());
+}
