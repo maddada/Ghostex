@@ -471,6 +471,7 @@ impl SidebarViewModel {
             session_tags: effective.settings.session_tags_enabled,
             show_coordinator_links: effective.settings.show_coordinator_links,
             side_chat_needs: &side_chat_needs,
+            store,
         };
 
         // 1. Project facts.
