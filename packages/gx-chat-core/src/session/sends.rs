@@ -76,6 +76,46 @@ pub fn begin_send(
     id
 }
 
+/// The bubble of a reply given on an Inbox card, drawn at the press. `None` for a guest of a shared
+/// chat, whose words reach the agent labelled with their name and so never match a bubble.
+///
+/// CDXC:SessionChat 2026-12-24 DECISION:
+/// User: "when i click reply on a question card in the inbox of a chat then i see the card itself
+/// goes away but the actual answer message that i send doesn't appear in the chat transcript for
+/// like 5 secs pls fix this one". The message shows in the chat on the press, as one from the chat
+/// box does. A refused one leaves the chat again, and its words come back in the Reply box.
+pub fn begin_card_reply(
+    state: &mut ChatState,
+    context: &ChatContext,
+    text: &str,
+) -> Option<String> {
+    if crate::extras::collab::is_guest(state) {
+        return None;
+    }
+    let id = begin_send(state, context, text, &[]);
+    state.messages.new_composition_identity();
+    state.core.request_publish();
+    Some(id)
+}
+
+/// gxserver answered the message `begin_card_reply` drew: a delivered one stays until the
+/// transcript carries it, a refused one goes.
+pub fn settle_card_reply(
+    state: &mut ChatState,
+    pending_id: &str,
+    answer: Result<&serde_json::Value, ()>,
+) {
+    match answer {
+        Ok(result) => {
+            if let Some(queued) = result["queuedPromptId"].as_str() {
+                adopt_queued_prompt_id(state, pending_id, queued);
+            }
+        }
+        Err(()) => drop_send(state, pending_id),
+    }
+    state.core.request_publish();
+}
+
 /// CDXC:SessionChat 2026-10-22 WHY:
 /// Codex takes a message sent while it works into the running turn instead of queueing it: live on 2026-10-22, Codex 0.163 recorded the chat's mid-turn send as a `UserMessage` of that turn about a second after the send, and its queued-message preview never appeared. So the echo is not marked queued and carries no play button ("Queued, click to interrupt and send"): its Escape could only interrupt the turn now answering the message (the 2026-10-22 DECISION in server/src/session_chat_send/queued_prompt_escape.rs).
 pub(crate) fn steers_into_running_turn(state: &ChatState) -> bool {

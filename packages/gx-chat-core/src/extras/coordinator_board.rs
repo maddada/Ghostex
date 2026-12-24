@@ -2731,6 +2731,46 @@ pub fn answer(
     })
 }
 
+/// Draws the message of every answer on its way that has no bubble yet
+/// ([`begin_card_reply`](crate::session::sends::begin_card_reply)): at the press, while its record
+/// is still being made.
+///
+/// An ask another thread asked is answered in that thread, so its answer is drawn here only if
+/// gxserver did not take it there and its message goes to this chat after all.
+pub fn draw_answers(state: &mut ChatState, context: &ChatContext) {
+    let panels = &state.extras.panels;
+    let recording = panels
+        .board_answer_requests
+        .values()
+        .filter(|(key, ..)| !asked_by_a_thread(state, key))
+        .map(|(key, _, text, _)| (key.clone(), text.clone()));
+    let sending = panels.board_answer_sends.iter().filter_map(|(id, sent)| {
+        let text = panels.board_answer_calls.get(id)?["text"].as_str()?;
+        Some((sent.0.clone(), text.to_string()))
+    });
+    let undrawn: Vec<(String, String)> = recording
+        .chain(sending)
+        .filter(|(key, text)| !text.is_empty() && !panels.board_answer_bubbles.contains_key(key))
+        .collect();
+    for (key, text) in undrawn {
+        if let Some(id) = crate::session::sends::begin_card_reply(state, context, &text) {
+            state.extras.panels.board_answer_bubbles.insert(key, id);
+        }
+    }
+}
+
+fn asked_by_a_thread(state: &ChatState, key: &str) -> bool {
+    crate::extras::work_cards::open_ask(state, key)
+        .is_some_and(|ask| ask["fromThread"]["sessionId"].as_str().is_some())
+}
+
+/// The card's answer reached the chat, or (`Err`) no message of it will.
+fn settle_bubble(state: &mut ChatState, key: &str, answer: Result<&Value, ()>) {
+    if let Some(id) = state.extras.panels.board_answer_bubbles.remove(key) {
+        crate::session::sends::settle_card_reply(state, &id, answer);
+    }
+}
+
 /// The message that tells the coordinator a card's answer, once gxserver has recorded it.
 fn answer_message(
     state: &mut ChatState,
@@ -2967,6 +3007,7 @@ pub fn settle_answer(
         // A Dismiss has no message; an answer already routed directly to an open worker thread
         // does not wake the coordinator either (Coordinators v2).
         Ok(value) if text.is_empty() || value["forwardedToThread"] == true => {
+            settle_bubble(state, &key, Err(()));
             state.extras.panels.board_answer_delivery_ids.remove(&key);
             Vec::new()
         }
@@ -2983,10 +3024,12 @@ pub fn settle_answer(
             )]
         }
         Err(message) if message.contains("already answered") && !reply => {
+            settle_bubble(state, &key, Err(()));
             state.extras.panels.board_answer_delivery_ids.remove(&key);
             Vec::new()
         }
         Err(message) => {
+            settle_bubble(state, &key, Err(()));
             let message =
                 crate::session::error_card::failure_toast_message("Answer not sent", &message);
             if !message.contains("already answered") {
@@ -3015,6 +3058,11 @@ fn settle_answer_message(
     reply: bool,
     answer: Result<&Value, String>,
 ) -> Vec<crate::effect::Effect> {
+    settle_bubble(
+        state,
+        key,
+        answer.as_ref().map(|value| *value).map_err(|_| ()),
+    );
     let panels = &mut state.extras.panels;
     match answer {
         Ok(_) => {

@@ -447,20 +447,25 @@ pub(crate) fn item_version_for_key(state: &ChatState, key: &str) -> String {
             .unwrap_or_default();
     }
     if let Some(rest) = key.strip_prefix("work-ask:") {
-        if let Some((reference, tag)) = rest.split_once(':') {
-            return work_of(state)
-                .and_then(|work| work["items"].as_array())
-                .and_then(|items| items.iter().find(|item| text(item, "ref") == reference))
-                .and_then(|item| item["asks"].as_array())
-                .and_then(|asks| {
-                    asks.iter()
-                        .find(|ask| text(ask, "tag") == tag && ask["open"] == true)
-                })
+        if rest.contains(':') {
+            return open_ask(state, key)
                 .map(|ask| text(ask, "askedAt").to_string())
                 .unwrap_or_default();
         }
     }
     String::new()
+}
+
+/// The open ask a `work-ask:W3:Q2` card key names.
+pub(crate) fn open_ask<'a>(state: &'a ChatState, key: &str) -> Option<&'a Value> {
+    let (reference, tag) = key.strip_prefix("work-ask:")?.split_once(':')?;
+    work_of(state)?["items"]
+        .as_array()?
+        .iter()
+        .find(|item| text(item, "ref") == reference)?["asks"]
+        .as_array()?
+        .iter()
+        .find(|ask| text(ask, "tag") == tag && ask["open"] == true)
 }
 
 /// Whether an open ask or to-do is snoozed now: gxserver's `snoozedUntil`, or a snooze/unsnooze
