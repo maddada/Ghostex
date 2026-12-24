@@ -1579,6 +1579,11 @@ button or a Space icon and choosing New Space, or from the More menu when
 Spaces overflow. To switch to the next or previous Space, swipe sideways over
 the sidebar list with the trackpad, or drag sideways with the mouse on an
 empty part of the list (below the last project or between projects).
+From anywhere in the window, hold Cmd+Ctrl+Shift (Ctrl+Alt+Shift on Windows and
+Linux) and swipe sideways with two fingers, or turn the mouse wheel, one Space
+for each notch. In Classic this does nothing while the pointer is over a web page.
+Pick other keys, or Off, in Settings > Hotkeys > Swipe and scroll > Go between
+Spaces (`spaceSwipeKeys`).
 Each Space has a name, an icon and a colour; change them with Edit Space in the
 Space's right-click menu. The Icon dropdown there picks what its tile shows: Icon
 (one from the list), Color only (the tile filled with its colour), Uploaded logo
@@ -12021,6 +12026,13 @@ island's right-click menu moves it as well, under Move to lane. To go from
 lane to lane, swipe up or down with two fingers between or around the islands, or
 press Cmd+Option+1 to 9, which count the lanes as the sidebar lists them. With a Space picked,
 all of this stays inside that Space.
+
+Hold Option and swipe with two fingers to move around Flow from anywhere, over a chat, a
+terminal or a web page too, which then stay where they are: up or down between lanes,
+sideways along the lane. With a mouse, hold Option and turn the wheel to go from lane to
+lane, one for each notch, or Option and Shift to go sideways. Pick other keys, or Off, in
+Settings > Hotkeys > Swipe and scroll (`flowSwipeKeys`, `flowSidewaysWheelKeys`).
+
 After a click on the empty ground nothing has the keyboard,
 and swiping up or down goes from lane to lane from anywhere; just type, or click an
 island, to go on writing.
@@ -12078,7 +12090,7 @@ open in Classic, and opening a view from the rail or a link switches back to it.
 Popout is not in Flow yet either; popups you have open come back with Classic.
 
 Related settings: `islandsEnabled`, `preferredAgentInterface`, `confirmSessionClose`,
-`panelAnimationSpeed`.
+`panelAnimationSpeed`, `flowSwipeKeys`, `flowSidewaysWheelKeys`.
 
 ## Updates (Settings > Updates)
 
