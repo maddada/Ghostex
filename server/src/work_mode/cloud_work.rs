@@ -203,7 +203,8 @@ fn plan_cloud_ticket(
 /// Whether `origin` has the branch (exact name), asked without a credentials prompt.
 fn branch_on_remote(project_path: &str, branch: &str) -> bool {
     let reference = format!("refs/heads/{branch}");
-    crate::platform::process::background_command("git")
+    let mut command = crate::platform::process::background_command("git");
+    command
         .args([
             "-C",
             project_path,
@@ -213,8 +214,9 @@ fn branch_on_remote(project_path: &str, branch: &str) -> bool {
             "origin",
         ])
         .arg(&reference)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
+        .env("GIT_TERMINAL_PROMPT", "0");
+    // A host that takes the connection and never answers would otherwise hold this request for good.
+    crate::managed_tools::run::output_within(command, std::time::Duration::from_secs(20))
         .is_ok_and(|output| output.status.success())
 }
 
