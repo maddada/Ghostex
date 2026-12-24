@@ -430,7 +430,10 @@ impl NativeChatView {
                 && !key.modifiers.alt
                 && let Ok(digit @ 1..=9) = key.key.parse::<usize>()
             {
-                this.invoke(json!({"type":"questionOption","index":digit - 1}), cx);
+                this.invoke(
+                    json!({"type":"questionOption","index":digit - 1,"keyed":true}),
+                    cx,
+                );
                 cx.stop_propagation();
                 window.prevent_default();
             }
