@@ -160,7 +160,11 @@ pub(crate) fn auto_park_reason(
 /// moves none of those clocks. The clock also takes the last time the chat was on screen in a
 /// focused Ghostex window or typed into (`used_at_ms`, held in memory by `ClientPresence`), and its
 /// saved copy `runtimeSettings.lastUsedAt`, so a gxserver restart does not forget it.
-fn auto_park_activity_ms(session: &Value, now_iso: &str, used_at_ms: Option<i64>) -> Option<i64> {
+pub(super) fn auto_park_activity_ms(
+    session: &Value,
+    now_iso: &str,
+    used_at_ms: Option<i64>,
+) -> Option<i64> {
     let parse = |value: Option<&Value>| value.and_then(Value::as_str).and_then(parse_iso_ms);
     [
         session_last_activity_ms(session, now_iso),

@@ -6220,20 +6220,23 @@ version of the Projects features in Cursor and Claude Code.
 - **Finished threads are closed**: once the coordinator has committed a
   thread's work and expects nothing more from it, it marks the
   thread done and closes its session, so the sidebar keeps only work in flight
-  (it never closes a thread that is still working or waiting on you). A thread
-  that is marked done by itself, because its work item finished, closes too, after
-  an hour of quiet. It stays open while something is left in it: a question or an
-  approval, a page you have not answered, a queued or half-written message,
-  background work, changes not committed or pushed, an open pull request, a merged worktree
-  to clean up, a pin or tag, or anything you wrote in it yourself. Threads that were
-  already done before Ghostex did this close under the same rules, a few at a time after
-  the update, except the ones the coordinator kept open on purpose. A closed
+  (it never closes a thread that is still working or waiting on you). A closed
   thread is not lost: when a follow-up comes, the coordinator reopens it or
   messages it, and the same conversation resumes under the coordinator with
   everything it knew. A message you send it in its chat reopens it the same
   way (typing in its terminal does not). Ask the coordinator to keep a thread open if you want to
   look at it. A done thread kept open stays under its coordinator, drawn as
-  done. You can do it yourself too: right-click a thread and choose
+  done. A finished thread that is still open (its work item finished, so Ghostex marked it done, for
+  example) closes by itself two hours after it was marked done and nothing happened in it since,
+  also with the Ghostex window closed. If its last report still needs something from you (a check,
+  a decision, an approval), that goes to the coordinator's Inbox first, and answering it there
+  opens the thread again; something already settled, such as a pull request that merged since, is
+  not asked. It stays open while it is pinned or tagged, has an open question or approval, a
+  message waiting in it, a running job, a merged worktree waiting for Clean up or Keep, or work
+  that is not committed and merged, and when it was opened again after it closed. Threads that had
+  finished before Ghostex did this close under the same rules, a few at a time after the update,
+  except the ones the coordinator kept open on purpose. A chat you started yourself never closes this way. Turn it off with Settings > Coordinators
+  > Close finished workers (`closeFinishedWorkers`). You can do it yourself too: right-click a thread and choose
   **Mark Thread Done** (greyed out while it is working or waiting on you) to
   mark it done and close its session, or **Reopen Thread** on a done thread to
   resume it under its coordinator. On the phone, long-press the thread.
@@ -12110,9 +12113,10 @@ changes nothing in either, and each window remembers what was open in it. The fi
 Flow opens with the chat you had open in Classic.
 
 Lanes in the sidebar: Flow lists the lanes of the Space you picked, the same Spaces as in
-Classic, each with its chats under it. Projects you put in a Group are one lane, and dropping a
-project on another in Classic makes them one. They come in the order Classic has their
-projects until you drag one. A lane's row is its coordinator, with the crown, and a
+Classic, each with its chats under it. Every project is a lane, also one in a Group, and Groups
+themselves are not shown. They come in the order Classic has their projects until you drag one.
+The chats of a computer that is not connected stay in the list, faded, and can't be opened until
+it is back. A lane's row is its coordinator, with the crown, and a
 click on it goes to the lane and opens the coordinator. A lane without one opens an empty
 chat, and your first message there starts its coordinator. Point at the crown and click the
 arrow to fold a lane; folded, it shows the most urgent state of its chats and the mark of an
