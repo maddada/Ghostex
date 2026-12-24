@@ -2,6 +2,7 @@
 
 mod close;
 mod install;
+#[cfg(unix)]
 mod macos_prerequisites;
 mod sweep;
 mod windows;
@@ -218,6 +219,7 @@ impl Start {
         if self.opts.install_only {
             return self.install_staged_build();
         }
+        #[cfg(unix)]
         if self.is_darwin {
             self.check_macos_prerequisites()?;
         }
