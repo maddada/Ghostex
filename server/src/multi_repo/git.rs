@@ -2,7 +2,6 @@
 //! so a failed step can say why in one line.
 
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 use crate::platform::process::{run_bounded, Keep, RunLimits};
@@ -50,10 +49,8 @@ impl GitRun {
 
 /// Runs `git <args>` in `cwd`.
 pub fn run(cwd: &Path, args: &[&str], timeout: Duration) -> GitRun {
-    let mut command = Command::new("git");
+    let mut command = crate::platform::git_program::git_command(cwd, args);
     command
-        .args(args)
-        .current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0");
     match run_bounded(
