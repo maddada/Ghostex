@@ -38,6 +38,7 @@ pub fn handoff(
         retry: None,
         slow: false,
         resend: false,
+        unsend: None,
     };
     // The head phase writes the unsubmitted record a handoff parks from.
     start_or_wait(state, context, submission)
@@ -206,6 +207,8 @@ pub fn interrupt(state: &mut ChatState, context: &ChatContext, confirm: bool) ->
         state.core.timers.cancel(INTERRUPT_CONFIRM_TIMER);
         state.core.request_publish();
     }
+    // Stop: a message still waiting out its Unsend never leaves, so it is the chat box's again.
+    let unsent = crate::composer::unsend::unsend_all(state);
     let mut parked = false;
     if let Some(submission) = state.composer.submitting.as_mut() {
         submission.cancelled = true;
@@ -219,11 +222,10 @@ pub fn interrupt(state: &mut ChatState, context: &ChatContext, confirm: bool) ->
         waiting.cancelled = true;
     }
     // A send parked behind the gate has no answer coming to notice the cancel, so it ends here.
-    let mut effects = if parked {
-        run_head(state, context)
-    } else {
-        Vec::new()
-    };
+    let mut effects = unsent;
+    if parked {
+        effects.extend(run_head(state, context));
+    }
     // CDXC:SessionChat 2026-09-08 DECISION:
     // User: Escape closing /usage or a similar dialog must not report "Interrupted the agent" when
     // no turn was interrupted. The dialog's cancel lane verifies the live screen and avoids the

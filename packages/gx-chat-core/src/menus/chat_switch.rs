@@ -120,7 +120,11 @@ pub fn current_name(state: &ChatState) -> String {
 
 /// A pick while the agent works becomes the question instead of the switch.
 pub fn ask(state: &mut ChatState, switch: &DraftAgentSwitch) -> bool {
-    if !in_place(state) || switch.stop_working || !crate::session::working::is_working(state) {
+    if !in_place(state) || switch.stop_working {
+        return false;
+    }
+    let working = crate::session::working::is_working(state);
+    if !crate::composer::unsend::send_before_change(state) && !working {
         return false;
     }
     state.menus.chat_switch = ChatSwitchState {

@@ -117,9 +117,10 @@ pub fn handle(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
 
 fn go(state: &mut ChatState) -> Vec<Effect> {
     let working = crate::session::working::is_working(state);
+    let waited = crate::composer::unsend::send_before_change(state);
     let chat_move = &mut state.extras.chat_move;
     state.core.request_publish();
-    if working && !chat_move.target.stop_working {
+    if waited || working && !chat_move.target.stop_working {
         chat_move.step = Step::Working;
         return Vec::new();
     }
