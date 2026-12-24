@@ -971,13 +971,7 @@ impl NativeChatView {
         else {
             return;
         };
-        let caret = self
-            .input
-            .as_ref()
-            .map(|input| input.read(cx).selected_range().end)
-            .unwrap_or(self.draft.len())
-            .min(self.draft.len());
-        let caret = landed.map_offset(caret);
+        let caret = landed.map_offset(self.draft_selection(cx).end.min(self.draft.len()));
         let caret = landed
             .text
             .get(..caret)
@@ -1018,14 +1012,26 @@ impl NativeChatView {
 
     /// The chat box's selection, in UTF-16 offsets into the draft: where an upload's references go.
     fn upload_selection(&self, cx: &Context<Self>) -> (usize, usize) {
-        let selection = self
-            .input
-            .as_ref()
-            .map(|input| input.read(cx).selected_range())
-            .unwrap_or(self.draft.len()..self.draft.len());
+        let selection = self.draft_selection(cx);
         let start = super::byte_offset_to_utf16_clamped(&self.draft, selection.start);
         let end = super::byte_offset_to_utf16_clamped(&self.draft, selection.end);
         (start, end)
+    }
+
+    /// The chat box's selection in `draft`. The field takes a changed draft and its caret at the
+    /// next paint; an upload that lands before it (a file on this computer needs no copy) reads
+    /// the caret the field is about to take, or the words typed next would go in front of it.
+    fn draft_selection(&self, cx: &Context<Self>) -> std::ops::Range<usize> {
+        if self.input_needs_sync {
+            let caret = self.input_caret.map_or(self.draft.len(), |caret| {
+                super::form_attachments::utf16_to_byte(&self.draft, caret)
+            });
+            return caret..caret;
+        }
+        self.input
+            .as_ref()
+            .map(|input| input.read(cx).selected_range())
+            .unwrap_or(self.draft.len()..self.draft.len())
     }
 
     /// A send from the chat box while a paste's clipboard is still being read: kept, with nothing

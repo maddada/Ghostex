@@ -6,7 +6,9 @@
 
 use std::cell::{Cell, RefCell};
 
-use gpui::{AnyWindowHandle, App, AsyncApp, ExternalPaths, FileDropEvent, PlatformInput};
+use gpui::{
+    AnyWindowHandle, App, AsyncApp, ExternalPaths, FileDropEvent, MouseMoveEvent, PlatformInput,
+};
 use gpui::{WeakEntity, Window, point, px};
 use wasm_bindgen::prelude::*;
 
@@ -194,6 +196,15 @@ fn drop_files((left, top): (f32, f32), (x, y): (f32, f32), names: Vec<String>, a
             if (f32::from(origin.x) - left).abs() > 1.0 || (f32::from(origin.y) - top).abs() > 1.0 {
                 return false;
             }
+            // GPUI counts nothing as under the pointer after a key press until the mouse moves, and
+            // a page gets no mouse moves while a file is dragged over it.
+            window.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    ..Default::default()
+                }),
+                cx,
+            );
             let paths = ExternalPaths(names.iter().map(std::path::PathBuf::from).collect());
             for event in [
                 FileDropEvent::Entered { position, paths },
