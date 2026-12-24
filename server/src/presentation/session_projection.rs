@@ -718,7 +718,7 @@ pub(crate) fn project_presentation_session_with_local_lookups(
                 &activity,
                 attention_kind.as_deref(),
                 awaiting_approval,
-                unanswered_question_count,
+                questions + needs_you,
             )
         });
         if let Some(program_status) = program_status {
