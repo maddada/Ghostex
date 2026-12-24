@@ -17,16 +17,18 @@ use super::lanes::LaneAsked;
 use super::lone_pages::LonePage;
 use super::page_bar::PageAsked;
 use super::pages::IslandPage;
+use super::popouts::PoppedOut;
 use super::saved::{self, Contents};
 use super::stage::{
-    CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place, SlideEnded, StageChanged,
+    CameToRest, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place, PopOutAsked,
+    SlideEnded, StageChanged,
 };
 use super::terminals::IslandTerminal;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::GpuiTerminalRuntimeOscState;
 use crate::app::model::{
-    AgentsTerminalRuntimeSessionId, GpuiViewPaneLayoutKind, PendingKeyboardHandoff,
-    ShellFocusTarget, TitlebarMode,
+    AgentsTerminalRuntimeSessionId, GpuiPreferredAgentInterface, GpuiViewPaneLayoutKind,
+    PendingKeyboardHandoff, ShellFocusTarget, TerminalSessionId, TitlebarMode,
 };
 use crate::app::native_inbox::InboxPage;
 use crate::app::titlebar::open_targets_and_window_controls::built_in_extension_enabled;
@@ -47,6 +49,8 @@ pub(crate) struct Islands {
     pub(super) chats: HashMap<ContentId, IslandChat>,
     pub(super) terminals: HashMap<ContentId, IslandTerminal>,
     pub(super) pages: HashMap<ContentId, IslandPage>,
+    /// The chats and terminals that are in a popup instead of a lane.
+    pub(super) popped: HashMap<ContentId, PoppedOut>,
     /// Pages agents opened, which run in no island until the user asks to see them.
     pub(super) unseen: BTreeSet<ContentId>,
     /// Those the sidebar lists, as it was last told.
@@ -92,6 +96,7 @@ impl Islands {
             chats: HashMap::new(),
             terminals: HashMap::new(),
             pages: HashMap::new(),
+            popped: HashMap::new(),
             unseen: BTreeSet::new(),
             lone_pages: Vec::new(),
             terminal_osc_states: HashMap::new(),
@@ -139,15 +144,19 @@ impl GhostexGpuiApp {
         }
         self.capture_view_pane_layout();
         self.islands.on = on;
+        self.navigation_history_layout_changed();
         self.islands_sidebar(cx);
         if on {
             // The strip has the keyboard now, not the view or page today's window left it with.
             self.set_shell_focus(ShellFocusTarget::AgentsPane(
                 self.agents_workspace.focused_pane,
             ));
-            self.rest_session_popups(cx);
-            self.islands_stage(cx);
+            let stage = self.islands_stage(cx);
             self.islands.lanes.back = true;
+            if stage.read(cx).scene.lanes.contents().next().is_none() {
+                self.islands_start_with_classics_chat(cx);
+            }
+            self.session_popup_settle(cx);
             self.islands_reconcile(cx);
             if let Some(session) = self.islands_focused_session().cloned() {
                 self.gx_store_space_stays_for(&session);
@@ -156,7 +165,7 @@ impl GhostexGpuiApp {
             self.islands_rest(cx);
             self.islands_reconcile(cx);
             self.return_to_todays_window(cx);
-            self.reopen_saved_session_popups(false, cx);
+            self.session_popup_settle(cx);
             self.islands.keyboard_left_behind = true;
         }
         // Every page, terminal and chat of today's window asks whether it is on screen
@@ -202,14 +211,35 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
+    fn classics_open_session(&self) -> Option<TerminalSessionId> {
+        let pane = self.agents_workspace.focused_pane;
+        self.agents_workspace.active_session_in_pane(pane)
+    }
+
+    /// With nothing open here, the first time for one, the strip starts with the chat or terminal
+    /// that is open in Classic, as it shows there. Who has none open gets the empty message box.
+    fn islands_start_with_classics_chat(&mut self, cx: &mut Context<Self>) {
+        let Some(shell) = self.classics_open_session() else {
+            return;
+        };
+        let wants = match self.agents_chat_mode_sessions.contains(&shell) {
+            true => GpuiPreferredAgentInterface::Chat,
+            false => GpuiPreferredAgentInterface::Terminal,
+        };
+        let session = self.workspace_terminal_session_key(shell);
+        let session = session.filter(|key| self.island_kind(key, Some(wants)).is_some());
+        // One in a popup stays there, and opening it would only bring that window forward.
+        let session = session.filter(|key| self.session_popups.containing(key).is_none());
+        if let Some(session) = session {
+            self.islands_open(session, Some(wants), false, cx);
+        }
+    }
+
     /// Today's window comes back with the session it was left on selected, so what follows the
     /// selection does not move it to the chat that was focused in the strip.
     fn return_to_todays_window(&mut self, cx: &mut Context<Self>) {
-        let pane = self.agents_workspace.focused_pane;
-        let session = self
-            .agents_workspace
-            .active_session_in_pane(pane)
-            .and_then(|shell| self.workspace_terminal_session_key(shell));
+        let shell = self.classics_open_session();
+        let session = shell.and_then(|shell| self.workspace_terminal_session_key(shell));
         if let Some(session) = session {
             self.gx_store_space_stays_for(&session);
             self.gx_store_select_opened_session(&session, cx);
@@ -262,6 +292,10 @@ impl GhostexGpuiApp {
             this.gx_store_flow_slide_ended(cx);
         })
         .detach();
+        cx.subscribe(&stage, |this, _, _: &CameToRest, cx| {
+            this.flush_asked_of_chats_on_screen(cx);
+        })
+        .detach();
         cx.subscribe(&stage, |this, _, close: &CloseAsked, cx| {
             this.islands_close(close.0, "tabCloseButton", cx);
         })
@@ -272,6 +306,10 @@ impl GhostexGpuiApp {
         .detach();
         cx.subscribe(&stage, |this, _, other: &OtherViewAsked, cx| {
             this.handoff_agents_session_chat_mode(shell_id(other.0), cx);
+        })
+        .detach();
+        cx.subscribe(&stage, |this, _, asked: &PopOutAsked, cx| {
+            this.islands_pop_out(asked.0, cx);
         })
         .detach();
         cx.subscribe(&stage, |this, _, asked: &LaneAsked, cx| {

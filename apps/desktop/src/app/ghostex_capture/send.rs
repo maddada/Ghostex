@@ -126,7 +126,7 @@ impl GhostexGpuiApp {
                 params.insert("projectId".into(), json!(key.project_id));
                 params.insert(
                     "runtimeSettings".into(),
-                    self.git_first_prompt_title_runtime_settings(first_message, None),
+                    self.git_first_prompt_title_runtime_settings(first_message),
                 );
                 params.insert("surface".into(), json!("workspace"));
                 if remote.is_some() {

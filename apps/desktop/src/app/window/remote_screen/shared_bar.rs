@@ -3,6 +3,7 @@
 //! locked strip above a remote screen window's screen (window.rs). Drawn from what is passed in,
 //! so the preview binary draws the same pieces.
 
+use ghostex_i18n::tr;
 use gpui::{
     AnyElement, App, ClickEvent, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
@@ -261,8 +262,9 @@ pub(crate) fn locked_strip() -> gpui::Div {
 /// The problem strip's height above a remote screen window's screen: a title line and two steps lines.
 pub(crate) const PROBLEM_STRIP_HEIGHT: f32 = 76.0;
 
-/// Copy fix steps (Copied once clicked): the computer's steps and details for an agent there.
-fn copy_fix_steps_button(
+/// Copies the computer's report (Copied once clicked), for a bug report or an agent there.
+fn copy_report_button(
+    label: &'static str,
     copied: bool,
     on_copy: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -282,7 +284,7 @@ fn copy_fix_steps_button(
         .font_weight(gpui::FontWeight::MEDIUM)
         .cursor_pointer()
         .hover(|this| this.bg(rgb(0x262626)))
-        .child(if copied { "Copied" } else { "Copy fix steps" })
+        .child(tr(if copied { "Copied" } else { label }))
         .on_click(on_copy)
         .into_any_element()
 }
@@ -321,7 +323,7 @@ pub(crate) fn problem_strip(
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .child(crate::app::screenshot_mode::masked_string(
-                            title.to_string(),
+                            tr(title).to_string(),
                         )),
                 )
                 .child(
@@ -330,15 +332,17 @@ pub(crate) fn problem_strip(
                         .line_height(px(18.0))
                         .line_clamp(2)
                         .child(crate::app::screenshot_mode::masked_string(
-                            steps.to_string(),
+                            tr(steps).to_string(),
                         )),
                 ),
         )
-        .children(copy.map(|(copied, on_copy)| copy_fix_steps_button(copied, on_copy)))
+        .children(
+            copy.map(|(copied, on_copy)| copy_report_button("Copy fix steps", copied, on_copy)),
+        )
 }
 
-/// In place of the screen when it could not open: why, what to do on that computer, and Copy fix
-/// steps when the computer sent them.
+/// In place of the screen when it could not open or ended by itself: why, what to do, and Copy
+/// report when the computer sent one.
 pub(crate) fn problem_card(
     title: &str,
     steps: &str,
@@ -358,7 +362,7 @@ pub(crate) fn problem_card(
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(0xe6e6e6))
                 .child(crate::app::screenshot_mode::masked_string(
-                    title.to_string(),
+                    tr(title).to_string(),
                 )),
         )
         .when(!steps.is_empty(), |card| {
@@ -368,13 +372,13 @@ pub(crate) fn problem_card(
                     .line_height(px(19.0))
                     .text_color(rgb(0x9a9da6))
                     .child(crate::app::screenshot_mode::masked_string(
-                        steps.to_string(),
+                        tr(steps).to_string(),
                     )),
             )
         })
         .children(copy.map(|(copied, on_copy)| {
             div()
                 .pt(px(6.0))
-                .child(copy_fix_steps_button(copied, on_copy))
+                .child(copy_report_button("Copy report", copied, on_copy))
         }))
 }

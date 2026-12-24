@@ -250,7 +250,7 @@ impl AutopilotTab {
                 }
             )
         } else {
-            "Turn it on when you go to sleep or step away. It carries on a session that stopped while its background job finished or mid-task, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, and restarts one whose terminal ended. What agents may do without asking is on Settings > Permissions.".to_string()
+            "Turn it on when you go to sleep or step away. It carries on a session that stopped while its background job finished or mid-task, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, and restarts one whose terminal ended. What agents may do without asking is on Settings > Agent Permissions.".to_string()
         };
         let mut rows = vec![toggle_field_with(
             p,

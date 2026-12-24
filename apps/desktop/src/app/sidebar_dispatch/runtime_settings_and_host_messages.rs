@@ -159,6 +159,7 @@ impl GhostexGpuiApp {
             cx.notify();
         }
         self.islands_settings_changed(cx);
+        crate::app::window::remote_screen::window::remote_screen_scrolling_changed(settings, cx);
         let next_snapshot = sidebar_runtime_settings_snapshot_from_shared_settings(settings);
         let Some(next_snapshot) = changed_sidebar_runtime_settings_snapshot(
             &self.sidebar_runtime_settings_snapshot,

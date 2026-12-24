@@ -15,7 +15,7 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -39,14 +39,74 @@ const SETTLES_MS: [u64; 5] = [300, 600, 1_200, 2_400, 4_800];
 const CHANGED: &str = "This changed since you saw it. Look at it again.";
 const FAILED: &str = "Your answer didn't go through. Try again.";
 
-/// The answers waiting out their Undo, by the id the client gave each: whoever takes one out,
-/// Undo or its wait running out, decides.
-fn waiting() -> std::sync::MutexGuard<'static, HashMap<String, Answering>> {
-    static WAITING: OnceLock<Mutex<HashMap<String, Answering>>> = OnceLock::new();
-    WAITING
+/// How long an answer that was undone or went out is remembered, for a call that comes late.
+const REMEMBERED_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// An answer that can be undone, by the id the client gave it.
+enum Undoable {
+    /// Being checked, or waiting out its Undo: whoever takes the mark, Undo or the wait running
+    /// out, decides.
+    Waiting(Answering),
+    Undone(Instant),
+    Sent(Instant),
+}
+
+/// CDXC:Inbox 2026-12-24 WHY: the client offers Undo at the click, and each call travels on its
+/// own. An Undo that got here before its answer, or while the answer's chat was still being read,
+/// used to find nothing, say "Too late", and the answer went out five seconds later all the same.
+/// So an answer is known from its first moment, and an Undo for one not here yet is kept for it.
+fn undoable() -> std::sync::MutexGuard<'static, HashMap<String, Undoable>> {
+    static UNDOABLE: OnceLock<Mutex<HashMap<String, Undoable>>> = OnceLock::new();
+    let mut undoable = UNDOABLE
         .get_or_init(Mutex::default)
         .lock()
-        .unwrap_or_else(|held| held.into_inner())
+        .unwrap_or_else(|held| held.into_inner());
+    undoable.retain(|_, answer| match answer {
+        Undoable::Waiting(_) => true,
+        Undoable::Undone(at) | Undoable::Sent(at) => at.elapsed() < REMEMBERED_FOR,
+    });
+    undoable
+}
+
+/// Undo: `false` when the answer went out already.
+fn undo(answer_id: &str) -> bool {
+    if answer_id.is_empty() {
+        return false;
+    }
+    let mut undoable = undoable();
+    if matches!(undoable.get(answer_id), Some(Undoable::Sent(_))) {
+        return false;
+    }
+    let taken = undoable.insert(answer_id.to_string(), Undoable::Undone(Instant::now()));
+    drop(undoable);
+    // Its mark goes before the list is made again, so its row is back in it.
+    drop(taken);
+    true
+}
+
+/// The mark of an answer whose wait is over, which goes out now; `None` when it was undone.
+fn take_to_send(answer_id: &str) -> Option<Answering> {
+    let mut undoable = undoable();
+    if !matches!(undoable.get(answer_id), Some(Undoable::Waiting(_))) {
+        return None;
+    }
+    match undoable.insert(answer_id.to_string(), Undoable::Sent(Instant::now())) {
+        Some(Undoable::Waiting(mark)) => Some(mark),
+        _ => None,
+    }
+}
+
+/// The mark of an answer that was refused before it could wait, forgotten so it can be given again;
+/// `None` when it was undone.
+fn take_refused(answer_id: &str) -> Option<Answering> {
+    let mut undoable = undoable();
+    if !matches!(undoable.get(answer_id), Some(Undoable::Waiting(_))) {
+        return None;
+    }
+    match undoable.remove(answer_id) {
+        Some(Undoable::Waiting(mark)) => Some(mark),
+        _ => None,
+    }
 }
 
 struct Answer {
@@ -137,9 +197,9 @@ async fn update(
             kept(inbox_list::set_left_out(&state.paths, &left_out))?;
         }
         "undo" => {
-            let taken = waiting().remove(&text(params, "answerId"));
-            // Dropped before the list is made again, so its row is back in it.
-            drop(taken.ok_or("Too late to undo. Your answer was already sent.")?);
+            if !undo(&text(params, "answerId")) {
+                return Err("Too late to undo. Your answer was already sent.".to_string());
+            }
         }
         "answer" => {
             return answer(state, headers, body_json, params).await;
@@ -164,27 +224,45 @@ async fn answer(
     };
     let answer_id = text(params, "answerId");
     let wait = Duration::from_millis(params["waitMs"].as_u64().unwrap_or(0)).min(MAX_WAIT);
-    let mark = inbox_list::mark_answered(&answer.project_id, &answer.session_id, &answer.item)
-        .ok_or("This is already answered.")?;
-    // Refused now, while the reader looks at it, rather than after the wait.
-    checked_chat(state, &answer).await?;
+    let mark = || {
+        inbox_list::mark_answered(&answer.project_id, &answer.session_id, &answer.item)
+            .ok_or("This is already answered.")
+    };
     if wait.is_zero() || answer_id.is_empty() {
+        let mark = mark()?;
+        checked_chat(state, &answer).await?;
         send(state, headers, body_json, &answer).await?;
         tokio::spawn(let_go(state.clone(), answer, mark));
         return inbox_list::refresh(state).await;
     }
-    {
-        let mut waiting = waiting();
-        if waiting.contains_key(&answer_id) {
-            return Err("This is already answered.".to_string());
+    let undone = {
+        let mut undoable = undoable();
+        match undoable.get(&answer_id) {
+            Some(Undoable::Undone(_)) => true,
+            Some(_) => return Err("This is already answered.".to_string()),
+            None => {
+                undoable.insert(answer_id.clone(), Undoable::Waiting(mark()?));
+                false
+            }
         }
-        waiting.insert(answer_id.clone(), mark);
+    };
+    if undone {
+        return inbox_list::refresh(state).await;
+    }
+    // Refused now, while the reader looks at it, rather than after the wait.
+    if let Err(words) = checked_chat(state, &answer).await {
+        // An answer undone meanwhile has nothing left to refuse.
+        let Some(mark) = take_refused(&answer_id) else {
+            return inbox_list::refresh(state).await;
+        };
+        drop(mark);
+        return Err(words);
     }
     let (state_later, headers, body_json) = (state.clone(), headers.clone(), body_json.clone());
     tokio::spawn(async move {
         let state = state_later;
         tokio::time::sleep(wait).await;
-        let Some(mark) = waiting().remove(&answer_id) else {
+        let Some(mark) = take_to_send(&answer_id) else {
             return;
         };
         match send(&state, &headers, &body_json, &answer).await {

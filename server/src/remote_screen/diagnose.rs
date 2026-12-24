@@ -7,7 +7,7 @@
 //! connect failures are logged so a Send Bug / Feedback report can fix them. gxserver works the
 //! cause out from what its helper wrote (the helper is a separate GPL program, so it reports
 //! through its log), and answers one problem per cause: `title`, `steps` and a self-contained
-//! `fixSteps` text, with `message` holding title and steps so viewers that predate this still show
+//! `fixSteps` text (report.rs), with `message` holding title and steps so viewers that predate this still show
 //! the right words. Every failed or partial start is appended to `remote-screen-connect.jsonl` in
 //! gxserver's logs (no screen contents, passwords or tickets).
 //! SEE-ALSO: apps/desktop/src/app/window/remote_screen/window.rs (the desktop viewer), the phone's
@@ -15,6 +15,7 @@
 
 use std::io::Write as _;
 
+use ghostex_gx_protocol::remote_screen_words as words;
 use serde_json::{json, Value};
 
 use crate::constants::GXSERVER_VERSION;
@@ -43,6 +44,10 @@ pub(crate) struct Problem {
     pub(crate) steps: String,
     /// What the helper wrote that led here, with secrets removed.
     pub(crate) details: String,
+    /// What the report suggests in place of `steps`, which talk to the person who sees the card.
+    pub(crate) tries: Vec<String>,
+    /// The formats the desktop offered its picture in, when none could be read.
+    pub(crate) picture_format: Option<String>,
 }
 
 impl Problem {
@@ -52,64 +57,14 @@ impl Problem {
             "blocking": self.blocking,
             "title": self.title,
             "steps": self.steps,
-            "fixSteps": self.fix_steps(),
+            "fixSteps": super::report::text(self),
         })
     }
 
     /// `message` for an error answer: what older viewers show as it is.
     pub(crate) fn message(&self) -> String {
-        format!("{} {}", self.title, self.steps)
+        format!("{}. {}", self.title.trim_end_matches('.'), self.steps)
     }
-
-    /// A text the viewer copies and pastes to an agent on this computer, or into a bug report.
-    pub(crate) fn fix_steps(&self) -> String {
-        let name = crate::connected_computers::this_computer_name();
-        let mut text = format!(
-            "Ghostex Remote screen problem on {name}\n\n{}\n{}\n\nDetails:\n- Problem: {}\n- Computer: {name} ({}, Ghostex {GXSERVER_VERSION})\n- Screen helper: {}\n",
-            self.title,
-            self.steps,
-            self.code,
-            super::gate::platform_label(),
-            super::helper::helper_binary()
-                .map(|path| path.display().to_string())
-                .unwrap_or_else(|| "not installed".to_string()),
-        );
-        if !self.details.is_empty() {
-            text.push_str(&format!(
-                "- What the screen helper said: {}\n",
-                self.details
-            ));
-        }
-        if matches!(self.code, NEEDS_SCREEN_RECORDING | NEEDS_ACCESSIBILITY) {
-            text.push_str(&missing_from_list_steps());
-        }
-        text.push_str(&format!(
-            "\nFor an agent on {name}: check the steps above, then read `ghostex logs --file remote-screen-helper.log` and `ghostex logs --file {CONNECT_LOG_FILE}`, and `ghostex guide` for Remote screen. Do not approve system permission dialogs for the user; tell them which switch to turn on.\n"
-        ));
-        text
-    }
-}
-
-/// What to do when GhostexScreen is not in System Settings' Screen & System Audio Recording list.
-///
-/// Use the same standalone bundle that requests access and captures the screen (#1840).
-fn missing_from_list_steps() -> String {
-    let bundle = super::helper::helper_binary()
-        .and_then(|binary| {
-            binary
-                .ancestors()
-                .find(|dir| dir.extension().is_some_and(|ext| ext == "app"))
-                .map(|dir| dir.display().to_string())
-        })
-        .unwrap_or_else(|| {
-            crate::ghostex_cli::rpc::ghostex_data_home()
-                .join("remote-screen.noindex/GhostexScreen.app")
-                .display()
-                .to_string()
-        });
-    format!(
-        "\nIf the switch is already on, select GhostexScreen, click the minus button and drag the new icon from the floating window into the list. To add it manually, click +, press Cmd+Shift+G and paste {bundle}.\n"
-    )
 }
 
 /// What the helper writes as it asks the desktop to share the screen, and once it may. The desktop
@@ -187,6 +142,8 @@ pub(crate) fn from_helper_log(log: &str, mac: MacContext) -> Vec<Problem> {
             title,
             steps,
             details: details.clone(),
+            tries: Vec::new(),
+            picture_format: None,
         });
     };
     let no_recording = has("Screen Recording permission is missing") || has("declined TCCs");
@@ -226,23 +183,31 @@ pub(crate) fn from_helper_log(log: &str, mac: MacContext) -> Vec<Problem> {
             NEEDS_ACCESSIBILITY,
             false,
             format!("You can watch {name} but not control it."),
-            format!("On {name}, drag GhostexScreen into {input_row} in the floating guide. Reopen it in Ghostex under Settings > Devices > Remote screen > Set up permissions."),
+            format!("On {name}, drag GhostexScreen into {input_row} in the floating guide. Reopen it in Ghostex there: Settings > macOS Permissions, Allow beside Remote screen."),
         );
     }
     if has("Neither WAYLAND_DISPLAY nor DISPLAY is set") || has("X connect:") {
         push(
             "remoteScreenNoDesktop",
             true,
-            format!("{name} has no desktop to share."),
-            format!("Ghostex on {name} can't find a signed-in desktop. Sign in to the desktop on {name}, quit Ghostex there and open it again, then try again."),
+            words::NO_DESKTOP_TITLE.to_string(),
+            words::NO_DESKTOP_STEPS.to_string(),
         );
     }
-    if has("libpipewire") || has("missing PipeWire symbol") {
+    let format = picture_format(log);
+    if format.is_some() {
+        push(
+            "remoteScreenPictureFormat",
+            true,
+            words::PICTURE_FORMAT_TITLE.to_string(),
+            words::PICTURE_FORMAT_STEPS.to_string(),
+        );
+    } else if has("libpipewire") || has("missing PipeWire symbol") {
         push(
             "remoteScreenNeedsPipeWire",
             true,
-            format!("{name} is missing PipeWire."),
-            format!("Screen sharing on Linux needs PipeWire and the desktop portal. On {name}, install pipewire and xdg-desktop-portal with the portal for its desktop (on Arch with Hyprland: sudo pacman -S pipewire xdg-desktop-portal-hyprland), sign out and back in, then try again."),
+            words::NEEDS_PIPEWIRE_TITLE.to_string(),
+            words::NEEDS_PIPEWIRE_STEPS.to_string(),
         );
     } else if (has(SHARING_ASKED) && !has(SHARING_ALLOWED))
         || has("RemoteDesktop.")
@@ -254,42 +219,125 @@ pub(crate) fn from_helper_log(log: &str, mac: MacContext) -> Vec<Problem> {
         push(
             "remoteScreenPortalRefused",
             true,
-            format!("{name} didn't allow screen sharing."),
-            format!("The desktop on {name} refused or closed its screen sharing dialog. Someone at {name} needs to allow it when it appears. If no dialog appears, install the desktop portal for its desktop (xdg-desktop-portal-hyprland, -gnome or -kde), sign out and back in, then try again."),
+            words::PORTAL_REFUSED_TITLE.to_string(),
+            words::PORTAL_REFUSED_STEPS.to_string(),
         );
     }
     if has("input init failed") {
         push(
             "remoteScreenInputUnavailable",
             false,
-            format!("You can watch {name} but not control it."),
-            format!("Ghostex on {name} could not take over its mouse and keyboard. Copy the fix steps and give them to an agent on {name}."),
+            words::INPUT_UNAVAILABLE_TITLE.to_string(),
+            words::INPUT_UNAVAILABLE_STEPS.to_string(),
         );
+    }
+    for problem in &mut problems {
+        problem.tries = tries(problem.code);
+        if problem.code == "remoteScreenPictureFormat" {
+            problem.picture_format = format.clone();
+        }
     }
     problems
 }
 
+/// The formats a desktop offered its picture in when the capture could read none of them.
+/// SEE-ALSO: the error in apps/screen-helper/vendor/voxl-server-0.4.0/src/linux/wlroots.rs, and
+/// PipeWire's own words when the desktop portal and the capture share no format.
+fn picture_format(log: &str) -> Option<String> {
+    if let Some((_, rest)) = log.split_once("offered no supported SHM format") {
+        let offered = rest
+            .lines()
+            .next()
+            .and_then(|line| line.trim().strip_prefix("(offered: ")?.strip_suffix(')'))
+            .filter(|formats| !formats.is_empty());
+        return Some(offered.unwrap_or("not reported").to_string());
+    }
+    log.contains("no more input formats")
+        .then(|| "not reported (the desktop portal and Ghostex share no format)".to_string())
+}
+
+/// What the report suggests where `steps` leaves out what an agent could use.
+fn tries(code: &str) -> Vec<String> {
+    match code {
+        "remoteScreenPictureFormat" => picture_format_tries(),
+        "remoteScreenNeedsPipeWire" => vec![
+            words::NEEDS_PIPEWIRE_STEPS.to_string(),
+            "On Arch with Hyprland: sudo pacman -S pipewire xdg-desktop-portal-hyprland"
+                .to_string(),
+        ],
+        "remoteScreenPortalRefused" => vec![
+            words::PORTAL_REFUSED_STEPS.to_string(),
+            "The portals are xdg-desktop-portal-hyprland, xdg-desktop-portal-gnome and xdg-desktop-portal-kde.".to_string(),
+        ],
+        "remoteScreenInputUnavailable" => failed_tries(),
+        _ => Vec::new(),
+    }
+}
+
+fn picture_format_tries() -> Vec<String> {
+    let mut tries = Vec::new();
+    #[cfg(target_os = "linux")]
+    if super::gate::desktop_label()
+        .to_ascii_lowercase()
+        .contains("sway")
+    {
+        tries.push("Start Sway with WLR_RENDERER=vulkan in its environment, then open the screen again. On an NVIDIA card Sway's usual drawing hands over a 24-bit picture; drawing with Vulkan gave one Ghostex can read (seen with Sway 1.12). WLR_RENDERER=pixman works too, but draws without the graphics card.".to_string());
+    }
+    tries.push(
+        "Or sign in to another desktop on that computer, such as Hyprland, GNOME or KDE."
+            .to_string(),
+    );
+    tries.push("Update Ghostex on both computers.".to_string());
+    tries
+}
+
+fn failed_tries() -> Vec<String> {
+    vec![
+        "Open the screen again.".to_string(),
+        "Update Ghostex on both computers.".to_string(),
+        "If it still fails, send this report with Send Bug / Feedback.".to_string(),
+    ]
+}
+
 /// A start that failed for a reason the helper's log does not name.
 pub(crate) fn unexplained(message: &str) -> Problem {
-    let name = crate::connected_computers::this_computer_name();
     Problem {
         code: "remoteScreenFailed",
         blocking: true,
-        title: format!("The screen helper on {name} failed."),
-        steps: format!("Try opening Remote screen again. If it still fails, copy the fix steps and send them with Send Bug / Feedback on {name}."),
+        title: words::FAILED_TITLE.to_string(),
+        steps: words::FAILED_STEPS.to_string(),
         details: redact(message),
+        tries: failed_tries(),
+        picture_format: None,
     }
+}
+
+/// The helper ended while someone watched: what its log names, else that it stopped.
+pub(crate) fn stopped(log: &str, mac: MacContext) -> Problem {
+    from_helper_log(log, mac)
+        .into_iter()
+        .find(|problem| problem.blocking)
+        .unwrap_or_else(|| Problem {
+            code: "remoteScreenStopped",
+            blocking: true,
+            title: words::STOPPED_TITLE.to_string(),
+            steps: words::STOPPED_STEPS.to_string(),
+            details: redact(&last_lines(log)),
+            tries: failed_tries(),
+            picture_format: None,
+        })
 }
 
 /// This computer's Ghostex has no screen helper.
 pub(crate) fn helper_missing() -> Problem {
-    let name = crate::connected_computers::this_computer_name();
     Problem {
         code: "remoteScreenHelperMissing",
         blocking: true,
-        title: format!("{name} can't share its screen yet."),
-        steps: format!("This version of Ghostex on {name} doesn't include screen sharing. Update Ghostex on {name} and try again."),
+        title: words::HELPER_MISSING_TITLE.to_string(),
+        steps: words::HELPER_MISSING_STEPS.to_string(),
         details: String::new(),
+        tries: Vec::new(),
+        picture_format: None,
     }
 }
 
@@ -338,6 +386,15 @@ pub(crate) fn record(paths: &GxserverPaths, viewer: Option<&str>, problems: &[Pr
             .collect::<Vec<_>>()
             .join(", ")
     );
+}
+
+/// The helper's own last lines (gxserver's, which may name a viewer, stay out).
+pub(crate) fn last_lines(log: &str) -> String {
+    let lines: Vec<&str> = log
+        .lines()
+        .filter(|line| !line.contains(" ghostex] "))
+        .collect();
+    lines[lines.len().saturating_sub(5)..].join(" | ")
 }
 
 /// The helper's last warning and error lines, without its sign-in address.

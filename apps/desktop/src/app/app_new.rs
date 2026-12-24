@@ -395,6 +395,7 @@ impl GhostexGpuiApp {
                 sidebar_agents_delayed_sends_snapshot: String::new(),
                 sidebar_primary_agent_launcher_id:
                     crate::app::gx_store::read_primary_agent_launcher_id(),
+                hex_setup: Default::default(),
                 native_app_modal: None,
                 settings_window: None,
                 hidden_visual_pages: Vec::new(),
@@ -569,6 +570,7 @@ impl GhostexGpuiApp {
                 agent_hook_status_request_in_flight: false,
                 agent_hook_status_request_queued: None,
                 native_sidebar: Default::default(),
+                swipe_keys: Default::default(),
                 native_docs: Default::default(),
                 canvas: Default::default(),
                 native_kanban: Default::default(),
@@ -688,6 +690,7 @@ impl GhostexGpuiApp {
             this.refresh_extensions_in_background(cx);
             this.start_titlebar_account_polling(cx);
             this.start_computer_load_polling(cx);
+            this.start_mac_permissions_watch(lead, cx);
             // Actions still on their way to gxserver, and their sidebar rows (app/pending_actions.rs).
             crate::app::pending_actions::attach(cx.weak_entity(), cx);
             this.refresh_gpui_command_close_after_done_timers(cx);

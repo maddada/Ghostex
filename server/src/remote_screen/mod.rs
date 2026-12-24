@@ -12,6 +12,7 @@ mod lock;
 pub(crate) mod mic;
 mod permissions;
 mod proxy;
+mod report;
 pub(crate) mod snapshot;
 mod state_machine;
 mod switch;

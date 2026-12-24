@@ -159,6 +159,22 @@ fn advisor_card(details: &Value, markdown: &str) -> Option<Value> {
     }))
 }
 
+/// The line between two parts of one chat. What a joined chat's says rides its id
+/// (server/src/joined_chat/dividers.rs): `switched:<agent logo>:` draws the new agent's logo
+/// (`agentIcon`), `moved:` a computer and `moved:folder:` a folder (`icon`); every other keeps the
+/// branch glyph.
+fn boundary_card(id: &str, text: &str) -> Value {
+    let mut card = json!({ "kind": "fork-boundary", "text": text });
+    let mut parts = id[FORK_BOUNDARY_ID_PREFIX.len()..].split(':');
+    match (parts.next(), parts.next()) {
+        (Some("switched"), Some(icon)) if !icon.is_empty() => card["agentIcon"] = json!(icon),
+        (Some("moved"), Some("folder")) => card["icon"] = json!("folder"),
+        (Some("moved"), Some(_)) => card["icon"] = json!("device-desktop"),
+        _ => {}
+    }
+    card
+}
+
 /// Which card a system turn renders as, or `Value::Null` when the turn is not a system turn.
 ///
 /// Suppressed harness turns are decided first by the noise classifier and never reach this.
@@ -206,7 +222,7 @@ pub fn classify_system_card(message: &ChatMessage, markdown: &str) -> Value {
         });
     }
     if message.id.starts_with(FORK_BOUNDARY_ID_PREFIX) {
-        return json!({ "kind": "fork-boundary", "text": markdown });
+        return boundary_card(&message.id, markdown);
     }
     if message.id.starts_with(CODEX_GOAL_ID_PREFIX) {
         return json!({

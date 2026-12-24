@@ -137,7 +137,7 @@ pub(crate) fn parse_options(value: Option<&Value>) -> Vec<SettingOption> {
         .unwrap_or_default()
 }
 
-fn section_def(section: &catalog::Section) -> SearchSectionDef {
+pub(crate) fn section_def(section: &catalog::Section) -> SearchSectionDef {
     SearchSectionDef {
         id: section.id.to_string(),
         title: section.title.to_string(),

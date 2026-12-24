@@ -16,6 +16,7 @@ use std::sync::OnceLock;
 
 use ghostex_settings_catalog::availability::{default_value_on, platform_defaults};
 use ghostex_settings_catalog::help::{api_may_write, catalog, ValueType};
+use ghostex_settings_catalog::swipe_keys;
 use ghostex_settings_catalog::{Platform, ToJson};
 use serde_json::{json, Map, Value};
 
@@ -321,7 +322,11 @@ pub fn plan_settings_import(
             continue;
         };
         // Shortcuts and the settings whose default differs by system stay with their system.
-        if !same_system && (key == HOTKEYS_KEY || !platform_defaults(key).is_empty()) {
+        if !same_system
+            && (key == HOTKEYS_KEY
+                || swipe_keys::SETTING_KEYS.contains(&key.as_str())
+                || !platform_defaults(key).is_empty())
+        {
             plan.other_system.push(key.clone());
             continue;
         }

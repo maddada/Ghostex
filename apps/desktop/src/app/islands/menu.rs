@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::page_bar::PageAsked;
 use super::page_menu::{page_rows, wish_of_row};
-use super::stage::{CloseAsked, IslandsStage, OtherViewAsked};
+use super::stage::{CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
 use crate::GhostexGpuiApp;
 use crate::app::native_sidebar::menus::SidebarMenuOpener;
 
@@ -109,6 +109,14 @@ impl IslandsStage {
             let show = json!({ "do": "otherView", "content": content.id.0 });
             items.push(row(label, icon, show));
         }
+        if let Some(content) = content.filter(|content| content.kind != ContentKind::Page)
+            && let Some(popout) = ghostex_gx_core::session_menu_layout::entry("popout")
+        {
+            let does = json!({ "do": "popOut", "content": content.id.0 });
+            let mut row = row(popout.label, popout.icon, does);
+            row["hotkey"] = json!(popout.hotkey);
+            items.push(row);
+        }
         items.push(line());
         let close = if tab.is_some() { "Close tab" } else { "Close" };
         items.push(row(close, "x", json!({ "do": "close" })));
@@ -149,6 +157,9 @@ impl IslandsStage {
             }
             "otherView" => {
                 cx.emit(OtherViewAsked(ContentId(command["content"].as_u64()?)));
+            }
+            "popOut" => {
+                cx.emit(PopOutAsked(ContentId(command["content"].as_u64()?)));
             }
             does => {
                 let page = ContentId(command["content"].as_u64()?);

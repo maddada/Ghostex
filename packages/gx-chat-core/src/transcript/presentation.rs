@@ -142,6 +142,18 @@ fn image_blocks(
     images
 }
 
+/// The first `byteOffset` of a joined chat's saved history: gxserver's cursor base and that history's
+/// own hop (`encode_stitched_cursor(JOINED_HISTORY_HOP, 0)`, server/src/session_chat_fork_stitch.rs).
+const JOINED_HISTORY_START: u64 = (1 << 50) + (100 << 42);
+
+/// A message from before the chat's agent, project or computer last changed: it is read from the
+/// saved history, and the agent that has the chat now cannot go back to it.
+pub(crate) fn from_before_the_change(message: &ChatMessage) -> bool {
+    message
+        .byte_offset
+        .is_some_and(|at| at >= JOINED_HISTORY_START)
+}
+
 /// CDXC:SessionChat 2026-09-02:
 /// A rewind target is a prompt the agent has actually taken: the same "genuine user prompt" test the
 /// transcript already uses for its turn boundaries (a suppressed harness turn is not one, a `queued`
@@ -154,6 +166,7 @@ pub fn message_can_rewind(message: &ChatMessage, copy_text: &str, suppressed: &V
         && !message.queued
         && message.startup_delivery.is_none()
         && !is_pending_message_id(&message.id)
+        && !from_before_the_change(message)
 }
 
 /// Agents whose own rewind flow Ghostex drives; anything else never offers the action.
