@@ -135,6 +135,11 @@ impl CatchUpLook {
         }
     }
 
+    /// The card on screen. A picture that took a moment asks again: it may be another one by then.
+    pub(in crate::app::native_chat) fn card(&self) -> &str {
+        &self.card
+    }
+
     /// Whether the page now in the card is to be pictured: once for each card.
     pub(in crate::app::native_chat) fn wants_picture(&mut self) -> bool {
         std::mem::take(&mut self.wants_picture)
@@ -885,9 +890,13 @@ impl NativeChatView {
         let Some(picture) = picture else {
             return go(self, cx);
         };
+        let card = self.board.catch_up_look.card.clone();
         cx.spawn(async move |this, cx| {
             let picture = picture.await;
             let _ = this.update(cx, |this, cx| {
+                if this.board.catch_up_look.card != card {
+                    return;
+                }
                 if picture.is_some() {
                     this.board.catch_up_look.page_is_ready(picture);
                 }

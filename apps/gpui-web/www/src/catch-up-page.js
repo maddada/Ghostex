@@ -244,6 +244,8 @@ globalThis.ghostexCatchUpPage = (request) => {
       failedPageId = pageId;
       frame.style.cssText = FRAME_STYLE;
       loadedUrl = page;
+      // The theme may have changed while it was away.
+      postGlass(true);
       setTimeout(tellLoaded, 0);
       break;
     }

@@ -552,6 +552,7 @@ impl NativeChatView {
             .unwrap_or_default()
             .to_string();
         let script = PAGE_LAID_OUT_SCRIPT.replace("__URL__", &json!(wanted).to_string());
+        let card = self.board.catch_up_look.card().to_string();
         self.board.catch_up_page.picturing = Some(cx.spawn(async move |this, cx| {
             for _ in 0..60 {
                 let asked =
@@ -574,6 +575,9 @@ impl NativeChatView {
                 None => None,
             };
             let _ = this.update(cx, |this, cx| {
+                if this.board.catch_up_look.card() != card {
+                    return;
+                }
                 this.board.catch_up_look.page_is_ready(picture);
                 this.notify_composer(cx);
             });

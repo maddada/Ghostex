@@ -6437,7 +6437,8 @@ version of the Projects features in Cursor and Claude Code.
   too. On a wide screen the page stands beside the list; **Fill the window** at the
   page's top right gives it the whole window, and **Show the list** brings the list
   back. Cmd+F (Ctrl+F on Windows and Linux) finds text in
-  it, and the bar's Reply and Read stand in for the page's own. A bar at the
+  it. On a status, the bar's Reply and Read stand in for the page's own; a page with
+  questions keeps its own **Submit**. A bar at the
   card's bottom holds every action:
   → or **Read** (**Approve** on something to review; swipe right on the phone) reads a status, ← or **Later** (swipe
   left) keeps it in the Inbox, **Snooze** (S) works on every item, finished ones
