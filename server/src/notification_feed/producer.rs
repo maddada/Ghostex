@@ -172,6 +172,48 @@ fn approval_body(activity: &Map<String, Value>) -> Option<String> {
     }
 }
 
+/// Names the menu Claude drew in a terminal after a safety check in that chat's newest
+/// notification, or writes one when only the turn's end was announced. BLOCKING.
+pub(crate) fn name_safety_check_menu(
+    state: &AppState,
+    session: &Value,
+) -> Result<bool, DomainStateError> {
+    const TITLE: &str = crate::model_switch_question::TERMINAL_MENU_TITLE;
+    let field = |key: &str| session.get(key).and_then(Value::as_str);
+    let activity = session.pointer("/runtimeSettings/agentActivity");
+    let (Some(project_id), Some(session_id), Some(activity)) = (
+        field("projectId"),
+        field("sessionId"),
+        activity.and_then(Value::as_object),
+    ) else {
+        return Ok(false);
+    };
+    let db = open_gxserver_database_with_busy_timeout(&state.paths, OBSERVER_BUSY_TIMEOUT)
+        .map_err(|error| DomainStateError {
+            code: "internalError",
+            message: format!("SQLite gxserver state error: {error}"),
+        })?;
+    let changed = match super::store::newest_unread_row(&db, session_id)? {
+        Some((_, _, body)) if body == TITLE => return Ok(false),
+        Some((id, kind, _)) if kind == NOTIFICATION_FEED_KIND_NEEDS_INPUT => {
+            super::store::set_row_body(&db, &id, TITLE)?;
+            true
+        }
+        _ => {
+            let mut params = Map::new();
+            params.insert(
+                crate::model_switch_question::TERMINAL_MENU_PARAM.to_string(),
+                json!(true),
+            );
+            record_attention_row(state, session, project_id, session_id, activity, &params)?
+        }
+    };
+    if changed {
+        broadcast_notification_feed_changed(state);
+    }
+    Ok(changed)
+}
+
 fn record_attention_row(
     state: &AppState,
     session: &Value,
@@ -182,7 +224,9 @@ fn record_attention_row(
 ) -> Result<bool, DomainStateError> {
     let attention_source = activity.get("attentionSource").and_then(Value::as_str);
     let event = params.get("event").and_then(Value::as_str);
-    let kind = if attention_source == Some(TURN_COMPLETE_ATTENTION_SOURCE) {
+    let kind = if params.contains_key(crate::model_switch_question::TERMINAL_MENU_PARAM) {
+        NOTIFICATION_FEED_KIND_NEEDS_INPUT
+    } else if attention_source == Some(TURN_COMPLETE_ATTENTION_SOURCE) {
         NOTIFICATION_FEED_KIND_FINISHED
     } else if event == Some("bell") {
         NOTIFICATION_FEED_KIND_BELL

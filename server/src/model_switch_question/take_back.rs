@@ -124,22 +124,38 @@ pub(crate) fn card_stored(state: &AppState, project_id: &str, session_id: &str) 
             .await
             .unwrap_or_else(|_| Err(failed("Taking back the stopped message was cut short.")));
         if let Err(error) = taken {
-            let _ = state.logger.log(GxserverLogInput {
-                level: LogLevel::Warn,
-                event: "safetyCheckTakeBackFailed".to_string(),
-                server_id: None,
-                request_id: None,
-                client: None,
-                duration_ms: None,
-                error: None,
-                details: Some(json!({
-                    "projectId": project_id,
-                    "sessionId": session_id,
-                    "message": error.message,
-                })),
-            });
+            log_failure(
+                &state,
+                "safetyCheckTakeBackFailed",
+                &project_id,
+                &session_id,
+                &error,
+            );
         }
         refresh(&state, &project_id, &session_id);
+    });
+}
+
+pub(super) fn log_failure(
+    state: &AppState,
+    event: &str,
+    project_id: &str,
+    session_id: &str,
+    error: &DomainStateError,
+) {
+    let _ = state.logger.log(GxserverLogInput {
+        level: LogLevel::Warn,
+        event: event.to_string(),
+        server_id: None,
+        request_id: None,
+        client: None,
+        duration_ms: None,
+        error: None,
+        details: Some(json!({
+            "projectId": project_id,
+            "sessionId": session_id,
+            "message": error.message,
+        })),
     });
 }
 

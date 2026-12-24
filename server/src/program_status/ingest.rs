@@ -346,15 +346,6 @@ pub(crate) fn apply_program_status(
     if let Some(event_id) = reused_event_id.as_ref() {
         params.insert("reuseAttentionEventId".to_string(), json!(event_id));
     }
-    if effective == "blocked"
-        && reused_event_id.is_none()
-        && crate::model_switch_question::reported_dialog_is_menu(&session, derived.record.as_ref())
-    {
-        params.insert(
-            crate::model_switch_question::TERMINAL_MENU_PARAM.to_string(),
-            json!(true),
-        );
-    }
     let endpoint = "/api/updateAgentActivity";
     let Ok(output) = dispatch_agent_endpoint_with_presence(
         &repository,
@@ -383,7 +374,11 @@ pub(crate) fn apply_program_status(
                 &output.result,
             );
         }
-        crate::model_switch_question::terminal_menu_shown(state, &params);
+        crate::model_switch_question::look_for_terminal_menu(
+            state,
+            &session,
+            derived.record.as_ref(),
+        );
         crate::session_chat_question_resend::observe_turn_end(state, &params, &output.result);
         crate::session_chat_open_questions::observe_activity(state, &params, &output.result);
         if let Some(event_id) = output

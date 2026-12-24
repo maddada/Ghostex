@@ -248,6 +248,12 @@ pub(crate) fn open_card(session: &Value) -> Option<String> {
     stored_card(session)?.tool_use_id().map(str::to_string)
 }
 
+/// The title of the card open in `session`, while it waits for the user.
+pub(crate) fn open_card_title(session: &Value) -> Option<String> {
+    let prompt = stored_card(session)?;
+    card_title(&prompt).map(str::to_string)
+}
+
 /// The card's title, for a line that names what waits.
 pub(crate) fn card_title(prompt: &SessionChatInteractivePrompt) -> Option<&str> {
     match prompt {
@@ -298,42 +304,64 @@ pub(crate) fn terminal_menu_shown(state: &crate::server::AppState, params: &Map<
         return;
     };
     let state = state.clone();
-    tokio::task::spawn_blocking(move || {
-        crate::session_chat_options::SessionChatOptionDetector::new(&state).detect_blocking(
-            &project_id,
-            &session_id,
-            Some("claude"),
-            true,
-        );
-    });
+    tokio::task::spawn_blocking(move || menu_seen(&state, &project_id, &session_id));
 }
 
-/// Whether the dialog Claude just reported over its program status is that menu. BLOCKING: it reads
-/// the screen.
+/// Looks for that menu once Claude reports an open dialog over its program status.
 ///
 /// CDXC:Notifications 2026-12-24 WHY:
-/// A terminal chat without Ghostex's hooks (a Native chat switched to its terminal) sends no Notification, only this report, which says "dialog open" for every dialog, so its notification repeated Claude's last reply. The report can come before the menu is drawn, so the screen is read twice, close together and with a plain read: a longer wait, or the chat's own detector, which moves the chat's activity, let the end of the turn be announced first, as finished.
-pub(crate) fn reported_dialog_is_menu(
+/// A terminal chat without Ghostex's hooks (a Native chat switched to its terminal) sends no Notification, only this report, which says "dialog open" for every dialog, so its notification repeated Claude's last reply. Claude reports before it draws the menu, and the end of the turn can be announced first, as finished, so the screen is read again for a moment afterwards and the notification then says what happened.
+pub(crate) fn look_for_terminal_menu(
+    state: &crate::server::AppState,
     session: &Value,
     record: Option<&crate::program_status::ProgramStatusRecord>,
-) -> bool {
-    let reported = record.is_some_and(|record| {
+) {
+    if !record.is_some_and(|record| {
         record.state == "blocked"
             && record.app.as_deref() == Some("claude-code")
             && record.msg.as_deref() == Some("dialog open")
-    });
-    let Some(zmx_name) = session
-        .get("zmxName")
-        .and_then(Value::as_str)
-        .filter(|_| reported)
+    }) {
+        return;
+    }
+    let field = |key: &str| session.get(key).and_then(Value::as_str).map(str::to_string);
+    let (Some(project_id), Some(session_id), Some(zmx_name)) =
+        (field("projectId"), field("sessionId"), field("zmxName"))
     else {
-        return false;
+        return;
     };
-    [0, 150].into_iter().any(|wait| {
-        std::thread::sleep(std::time::Duration::from_millis(wait));
-        crate::zmx::read_zmx_session_screen_capture(zmx_name)
-            .is_ok_and(|capture| shows_menu(&capture.text))
-    })
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let shown = [300, 500, 1000, 2000].into_iter().any(|wait| {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            crate::zmx::read_zmx_session_screen_capture(&zmx_name)
+                .is_ok_and(|capture| shows_menu(&capture.text))
+        });
+        if shown {
+            menu_seen(&state, &project_id, &session_id);
+        }
+    });
+}
+
+/// Brings the chat's red dot, card and notification in line with the menu on its screen. BLOCKING.
+fn menu_seen(state: &crate::server::AppState, project_id: &str, session_id: &str) {
+    crate::session_chat_options::SessionChatOptionDetector::new(state).detect_blocking(
+        project_id,
+        session_id,
+        Some("claude"),
+        true,
+    );
+    let named = take_back::target(state, project_id, session_id).and_then(|target| {
+        crate::notification_feed::name_safety_check_menu(state, &target.session)
+    });
+    if let Err(error) = named {
+        take_back::log_failure(
+            state,
+            "safetyCheckNoticeFailed",
+            project_id,
+            session_id,
+            &error,
+        );
+    }
 }
 
 fn shows_menu(screen: &str) -> bool {
