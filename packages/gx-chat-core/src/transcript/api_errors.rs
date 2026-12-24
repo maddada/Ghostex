@@ -270,9 +270,21 @@ pub fn card_covers_stream_notice(state: &ChatState) -> bool {
         })
 }
 
-/// The same for the notice gxserver keeps about a reply a safety check stopped.
-pub fn card_covers_refusal_notice(state: &ChatState) -> bool {
-    unanswered(state, is_refusal)
+/// The same for the notice gxserver keeps about a reply a safety check stopped: `apiRefusal` in a terminal chat, and in a Native chat the general `agentError` with the stopped reply's own text.
+pub fn card_covers_refusal_notice(state: &ChatState, kind: &str) -> bool {
+    match kind {
+        "apiRefusal" => unanswered(state, is_refusal),
+        "agentError" => {
+            let details = state.session.terminal_notice.as_ref();
+            let details = details.and_then(|notice| notice["details"].as_str());
+            details.is_some_and(|details| {
+                unanswered(state, |message| {
+                    is_refusal(message) && message_text(message) == details.trim()
+                })
+            })
+        }
+        _ => false,
+    }
 }
 
 /// Whether the agent has not replied since the last row `failed` picks.
