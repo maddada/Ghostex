@@ -37,7 +37,7 @@ pub(super) struct LaneHeader {
     pub(super) visible: bool,
     /// Nothing is in it.
     pub(super) quiet: bool,
-    /// After the name.
+    /// At the end of the row.
     pub(super) chip: Option<AnyElement>,
     pub(super) tooltip: Rc<
         dyn Fn(
@@ -603,7 +603,6 @@ impl GhostexGpuiApp {
                 super::sections::section_drop_highlight(row, scale)
             })
             .child(title)
-            .children(lane_chip)
             .when_some(bot_status, |row, status| {
                 row.child(super::bots::bot_status_dot(status, appearance))
             })
@@ -789,6 +788,8 @@ impl GhostexGpuiApp {
                         ),
                 )
             })
+            // Last, so the buttons that come with the pointer don't push it away from under it.
+            .children(lane_chip)
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {

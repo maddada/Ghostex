@@ -514,6 +514,27 @@ impl GhostexGpuiApp {
         true
     }
 
+    /// Unfolds a project's lane that a new lane has just become, so its chats and the threads
+    /// started there are in sight.
+    pub(super) fn gx_store_unfold_opened_lanes(
+        &mut self,
+        was: Option<&FlowList>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let host = &mut self.gx_store.flow_lanes;
+        let (Some(was), Some(now)) = (was, &host.list) else {
+            return;
+        };
+        let mut changed = false;
+        for lane in was.lanes_opened_in(now) {
+            let fold = FlowFold::Lane(lane.to_string());
+            changed |= host.sidebar.state.set_open(&fold, true);
+        }
+        if changed {
+            self.gx_store_save_flow_sidebar(cx);
+        }
+    }
+
     fn gx_store_save_flow_sidebar(&mut self, cx: &mut gpui::Context<Self>) {
         let host = &mut self.gx_store.flow_lanes.sidebar;
         host.unsaved += 1;

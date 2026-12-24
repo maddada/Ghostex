@@ -294,7 +294,10 @@ impl GhostexGpuiApp {
             return;
         };
         let read = FlowDocument::from_wire(wire);
-        host.new_chats.main_computer = MainComputer::from_wire(&answer["mainComputer"]);
+        // The answer to a change doesn't say it.
+        if let Some(main) = answer.get("mainComputer") {
+            host.new_chats.main_computer = MainComputer::from_wire(main);
+        }
         let filed = host.document.as_ref().map(|was| newly_filed(was, &read));
         host.document = Some(read);
         self.gx_store_sign_ins_read(answer, cx);
@@ -456,7 +459,8 @@ impl GhostexGpuiApp {
             now_ms(),
         );
         store.flow_lanes.places = places(&list);
-        store.flow_lanes.list = Some(Arc::new(list));
+        let was = store.flow_lanes.list.replace(Arc::new(list));
+        self.gx_store_unfold_opened_lanes(was.as_deref(), cx);
         self.gx_store_build_flow_rows(cx);
         self.islands_follow_lanes(cx);
         self.gx_store_flow_keep_new_chats(cx);

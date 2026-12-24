@@ -138,6 +138,18 @@ impl FlowList {
         })
     }
 
+    /// The lanes in `now` that chats lead which had a lane of their own in this list.
+    pub fn lanes_opened_in<'a>(&'a self, now: &'a FlowList) -> impl Iterator<Item = &'a str> {
+        let own = self.lanes().filter(|lane| lane.own);
+        let leads = own.filter_map(|lane| lane.coordinator.as_ref());
+        let leads: Vec<&str> = leads.map(|lead| lead.id.as_str()).collect();
+        let opened = move |lane: &&FlowLane| {
+            let lead = lane.coordinator.as_ref().map(|lead| lead.id.as_str());
+            !lane.own && lane.coordinator_picked && lead.is_some_and(|lead| leads.contains(&lead))
+        };
+        now.lanes().filter(opened).map(|lane| lane.id.as_str())
+    }
+
     /// The edits that put a chat's own lane in the one of the project it works on. The chat that
     /// leads there goes on leading.
     pub fn join_lane(&self, lane: &str) -> Option<Vec<FlowEdit>> {
