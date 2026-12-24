@@ -45,9 +45,9 @@ pub const DEBUG_SHOW_MODALS: [&str; 3] =
 
 /// The tabs `ghostex settings open --tab` may name: every `SettingsTabId` id
 /// (apps/desktop/src/app/window/settings_modal/model.rs) plus the old ids it still opens
-/// (`settings`, `interface`, `voice`). The `ghostex` CLI checks `--tab` against this same list
+/// (`settings`, `interface`, `voice`) and `devices`, which opens Devices like `remote`. The `ghostex` CLI checks `--tab` against this same list
 /// (server/src/ghostex_cli/settings.rs) before the desktop app checks it again.
-pub const SETTINGS_MODAL_TABS: [&str; 47] = [
+pub const SETTINGS_MODAL_TABS: [&str; 54] = [
     "settings",
     "updates",
     "experience",
@@ -79,7 +79,14 @@ pub const SETTINGS_MODAL_TABS: [&str; 47] = [
     "cloudBoxes",
     "extensions",
     "osIntegration",
+    "devices",
     "remote",
+    "easyConnect",
+    "remoteMachines",
+    "currentMachine",
+    "tailscale",
+    "remoteScreen",
+    "remoteAdvanced",
     "sync",
     "projects",
     "agents",
