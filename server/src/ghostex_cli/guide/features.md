@@ -1823,7 +1823,8 @@ where they are while you open, change and close views.
 - Panel animations: showing or hiding the sidebar, the side panel, the Agents Panel
   and the bottom or right command pane slides it open or closed; the side panel and a
   right-docked pane slide in from the window's right edge, and the command pane's
-  terminals fade in as it finishes opening. Animations (Settings > Window & Layout > Panels, a page Settings shows when Experience is
+  terminals fade in as it finishes opening. In the full screen Inbox, the list
+  and the item beside it move the same way. Animations (Settings > Window & Layout > Panels, a page Settings shows when Experience is
   Advanced) sets the speed: Off, Slow, Normal (the default) or Fast. With Reduce Motion turned on in your computer's
   settings, panels always open and close instantly (`panelAnimationSpeed`).
 - Pane width: agent panes have a minimum resize width of 388px, and so does the

@@ -15,6 +15,7 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
 use super::menus::item_menu;
+use super::motion::{Rows, row_name};
 use super::page::{InboxPage, row_key, session_of};
 use super::parts::{COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, small_button};
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
@@ -65,6 +66,9 @@ fn short(code: &str) -> (String, bool) {
     (out, cut)
 }
 
+/// Where a row's title starts, and the middle of its line.
+const TITLE_AT: (f32, f32) = (55.0, 18.0);
+
 impl InboxPage {
     pub(super) fn render_row(
         &self,
@@ -72,10 +76,16 @@ impl InboxPage {
         row: &Value,
         // In the Urgent group, whose rows say which project they are from.
         urgent: bool,
+        rows: &Rows,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = row_key(project, row);
+        let extra = row["allows"].is_object() || !text(row, "refused").is_empty();
+        let height = (!extra).then_some(36.0);
+        if let Some(space) = rows.space(row_name(&key), TITLE_AT, height) {
+            return space;
+        }
         let session = session_of(project, row);
         let (icon, color) = mark(row, p);
         let title = masked_string(text(row, "title"));
@@ -102,7 +112,7 @@ impl InboxPage {
         let menu_name = format!("inbox-row-menu-{key}");
         let refused = text(row, "refused").to_string();
         let group = SharedString::from(format!("inbox-row-group-{key}"));
-        v_flex()
+        let line = v_flex()
             .id(SharedString::from(format!("inbox-row-{key}")))
             .group(group.clone())
             .w_full()
@@ -221,8 +231,8 @@ impl InboxPage {
                         .text_color(hsla(p.destructive))
                         .child(masked_string(refused)),
                 )
-            })
-            .into_any_element()
+            });
+        rows.row(row_name(&key), TITLE_AT, line)
     }
 
     /// What an approval lets the agent do, whole or with its cut said; `alone` when it is the one
