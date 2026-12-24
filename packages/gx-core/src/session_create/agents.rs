@@ -90,8 +90,9 @@ pub fn default_agent_id_for_icon(icon: Option<&str>) -> Option<&'static str> {
         "command-code" => "command-code",
         "devin" => "devin",
         "mastra" => "mastra",
-        // Neon Hub's logo: the entry runs OpenCode (gx-protocol agent_presets.rs).
-        "neon" => "opencode",
+        // Neon Hub (its logo, and its id where a row has no icon) runs OpenCode (gx-protocol
+        // agent_presets.rs).
+        "neon" | "neon-hub" => "opencode",
         "zcode" => "zcode",
         "freebuff" => "freebuff",
         "empryo" => "empryo",

@@ -75,7 +75,7 @@ pub struct ModelMenuContext {
     pub taking_over: Option<TakingOver>,
     /// The family tabs' order: Settings > Agents order, then the rest.
     pub provider_order: Vec<ModelPickerProvider>,
-    /// [`agent_tabs::only_neon_hub_runs_opencode`].
+    /// [`agent_tabs::OpenCodeAgents::only_neon_hub`].
     pub only_neon_hub_runs_opencode: bool,
     /// The value `modelMenuContext` itself is published as.
     ///
@@ -121,8 +121,9 @@ impl ModelMenuContext {
         }
     }
 
-    /// The rows the open tab's agent offers; a tab that belongs to no agent (Favorites, a started
-    /// chat's family tabs) offers what the chat's own agent does.
+    /// The rows the open tab's agent offers. A tab that belongs to no agent offers what the chat's
+    /// own agent does, except Favorites in a chat that can go on with another agent: it holds the
+    /// starred models of every agent, and a pick starts one that offers the model.
     pub fn offered<'a>(
         &self,
         view: &ModelMenuView,
@@ -133,12 +134,17 @@ impl ModelMenuContext {
             .as_ref()
             .and_then(ModelMenuTabId::agent_id)
             .filter(|id| self.agent_tabs.iter().any(|agent| agent.agent_id == *id));
-        let agent = match tab_agent {
-            Some(agent) => Some(agent),
-            None if self.only_neon_hub_runs_opencode => Some(NEON_HUB_AGENT_ID),
-            None => self.draft_agent_id.as_deref(),
-        };
-        agent_tabs::offered_entries(entries, agent)
+        let own_agent = self.draft_agent_id.as_deref();
+        if tab_agent.is_some() {
+            return agent_tabs::offered_entries(entries, tab_agent);
+        }
+        if self.only_neon_hub_runs_opencode {
+            return agent_tabs::offered_entries(entries, Some(NEON_HUB_AGENT_ID));
+        }
+        if view.tab == Some(ModelMenuTabId::Favorites) && !self.agent_tabs.is_empty() {
+            return agent_tabs::named_entries(entries, own_agent);
+        }
+        agent_tabs::offered_entries(entries, own_agent)
     }
 
     /// What the open tab lists, from the view's tab or the tab the picker opens on. `entries` are

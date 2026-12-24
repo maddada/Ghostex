@@ -383,6 +383,16 @@ pub(crate) fn enabled_agent_icons(project: &Value) -> Vec<String> {
         };
         let icon =
             read_text_from_map(agent, "icon").or_else(|| read_text_from_map(agent, "agentId"));
+        // A custom agent with Neon Hub's logo runs plain OpenCode: `neon` here is Neon Hub alone.
+        let plain_opencode = icon.as_deref()
+            == Some(ghostex_gx_protocol::agent_presets::NEON_HUB_ICON)
+            && !read_text_from_map(agent, "agentId")
+                .is_some_and(|id| ghostex_gx_protocol::agent_presets::is_neon_hub(&id));
+        let icon = if plain_opencode {
+            Some(ghostex_gx_protocol::agent_presets::NEON_HUB_FAMILY.to_string())
+        } else {
+            icon
+        };
         if let Some(icon) = icon.filter(|icon| !icons.contains(icon)) {
             icons.push(icon);
         }

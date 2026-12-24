@@ -65,7 +65,9 @@ fn agent_catalog(
 ) -> Option<AgentModelCatalog> {
     let mut catalog = catalog()?;
     if canonical_model_family(&text(params, "agent")) == NEON_HUB_AGENT_ID {
-        let lineup = agent_lineup(&catalog, NEON_HUB_AGENT_ID).unwrap_or_default();
+        let lineup = agent_lineup(&catalog, NEON_HUB_AGENT_ID)
+            .map(std::borrow::Cow::into_owned)
+            .unwrap_or_default();
         catalog.agents.insert(provider.as_str().to_string(), lineup);
     }
     Some(catalog)

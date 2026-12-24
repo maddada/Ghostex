@@ -30,6 +30,7 @@ pub(crate) fn agent_name(agent_id: Option<&str>) -> String {
         "claude" => "Claude".to_string(),
         "codex" => "Codex".to_string(),
         "opencode" => "OpenCode".to_string(),
+        "neon-hub" => "Neon Hub".to_string(),
         "gemini" => "Gemini".to_string(),
         other => {
             let mut chars = other.chars();

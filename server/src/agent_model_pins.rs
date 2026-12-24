@@ -1087,6 +1087,16 @@ pub(crate) fn record_coordinator_choice(family: &str, mut pin: ModelPin) {
     save(&store);
 }
 
+/// The model a coordinator, Ghostex AI or a GBot on agent `agent_id` starts on when none is named:
+/// its family's catalog default, and for Neon Hub the default its other new chats start on.
+pub(crate) fn coordinator_default_model(agent_id: &str, family: &str) -> Option<String> {
+    let key = default_key(agent_id, family);
+    if is_neon_hub(key) {
+        return resolve_launch_default(key, None).map(|pin| pin.model);
+    }
+    crate::agent_model_catalog::preferred_default_model(key).map(|(model, _, _)| model)
+}
+
 /// A create that asked for it ([`COORDINATOR_LAST_MODEL_KEY`]) starts its coordinator on the
 /// remembered model and effort of its agent instead of the defaults it sent; with nothing
 /// remembered the defaults stay.

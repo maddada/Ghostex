@@ -121,8 +121,7 @@ fn lead_state(snapshot: &crate::session_chat_opencode::Snapshot) -> LeadState {
 
 /// Whether the built-in agent `agent_id` is OpenCode or runs it (Neon Hub).
 pub(crate) fn runs_opencode(agent_id: &str) -> bool {
-    ghostex_gx_protocol::agent_presets::preset_agent_family(agent_id).unwrap_or(agent_id)
-        == "opencode"
+    ghostex_gx_protocol::agent_presets::agent_cli_family(agent_id) == "opencode"
 }
 
 fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {

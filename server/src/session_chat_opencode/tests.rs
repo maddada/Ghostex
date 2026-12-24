@@ -624,6 +624,20 @@ fn a_turn_that_could_not_start_says_why_once() {
             .count(),
         1
     );
+    // Two failed ends of one turn say it once, and an interrupted one reads as every agent's does.
+    let rows = decode_messages(&[user.clone(), idle(unavailable.clone()), idle(unavailable)]);
+    assert_eq!(rows.len(), 2);
+    let rows = decode_messages(&[
+        user.clone(),
+        idle(json!({"type":"aborted","message":"Step interrupted"})),
+    ]);
+    assert_eq!(rows.len(), 2);
+    assert!(!serde_json::to_string(&rows[1])
+        .unwrap()
+        .contains("Step interrupted"));
+    // What OpenCode 2.6.7 writes for a turn the user stopped: the idle row has no error.
+    let stopped = json!({"id":"msg_3","type":"idle","outcome":"interrupted","time":{"created":3}});
+    assert_eq!(decode_messages(&[user.clone(), stopped]).len(), 1);
     // A turn that ended well has no error row.
     let done = json!({"id":"msg_3","type":"idle","outcome":"completed","time":{"created":3}});
     assert_eq!(decode_messages(&[user, done]).len(), 1);
@@ -642,4 +656,16 @@ fn reads_the_variables_the_user_gave_opencodes_server() {
     );
     assert!(parse_service_env("{}").is_empty());
     assert!(parse_service_env("not json").is_empty());
+}
+
+#[test]
+fn an_empty_xdg_config_home_counts_as_unset() {
+    let home = std::path::Path::new("/home/someone");
+    let unset = home.join(".config/opencode");
+    assert_eq!(config_dir_in(None, home), unset);
+    assert_eq!(config_dir_in(Some("".into()), home), unset);
+    assert_eq!(
+        config_dir_in(Some("/xdg".into()), home),
+        std::path::Path::new("/xdg/opencode")
+    );
 }

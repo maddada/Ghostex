@@ -8,6 +8,7 @@
 //! This module names no model, only Claude's model families, whose order every list keeps
 //! ([`order_claude_models`]). Otherwise it only says what shape a catalog has and how its labels read.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use serde_json::Value;
@@ -587,20 +588,23 @@ pub fn canonical_model_family(agent_id: &str) -> &str {
 
 /// The lineup agent `agent` (an id, an icon or a [`canonical_model_family`] key) picks its models
 /// from: its family's, and for Neon Hub the models of Neon's gateway in OpenCode's.
-pub fn agent_lineup(catalog: &AgentModelCatalog, agent: &str) -> Option<CatalogAgent> {
+pub fn agent_lineup<'a>(
+    catalog: &'a AgentModelCatalog,
+    agent: &str,
+) -> Option<Cow<'a, CatalogAgent>> {
     use ghostex_gx_protocol::agent_presets::{
         agent_offers_model, NEON_HUB_AGENT_ID, NEON_HUB_FAMILY, NEON_HUB_NAME,
     };
     let family = canonical_model_family(agent);
     if family != NEON_HUB_AGENT_ID {
-        return catalog.agents.get(family).cloned();
+        return catalog.agents.get(family).map(Cow::Borrowed);
     }
     let mut lineup = catalog.agents.get(NEON_HUB_FAMILY)?.clone();
     lineup.name = NEON_HUB_NAME.to_string();
     lineup
         .models
         .retain(|model| agent_offers_model(NEON_HUB_AGENT_ID, &model.value));
-    Some(lineup)
+    Some(Cow::Owned(lineup))
 }
 
 /// CDXC:SessionChat 2026-11-24 DECISION:
@@ -787,9 +791,9 @@ pub fn resolved_default_model(
     family: &str,
 ) -> Option<(String, String, Option<String>)> {
     let canonical = canonical_model_family(family);
-    if let Some(agent) = catalog.agents.get(canonical) {
-        if let Some(model) = preferred_default_model(canonical, agent) {
-            let effort = preferred_default_effort(canonical, agent, model);
+    if let Some(agent) = agent_lineup(catalog, canonical) {
+        if let Some(model) = preferred_default_model(canonical, &agent) {
+            let effort = preferred_default_effort(canonical, &agent, model);
             return Some((model.value.clone(), model.label.clone(), effort));
         }
     }

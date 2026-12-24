@@ -1009,7 +1009,8 @@ fn tick_computer(
         };
         let opencode = session
             .as_ref()
-            .is_some_and(|session| remote_session_agent(session) == Some("opencode"));
+            .and_then(remote_session_agent)
+            .is_some_and(crate::opencode_turn_activity::runs_opencode);
         let report = if matches!(report, Some(RemoteReport::Finished))
             && (opencode
                 || memory

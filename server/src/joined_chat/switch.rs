@@ -113,11 +113,24 @@ pub(crate) async fn carry_on_with(
     params.insert("agentId".into(), json!(agent_id));
     params.insert("stopWorking".into(), json!(true));
     params.insert(COORDINATOR_TOLD.into(), json!(true));
-    if change_agent(state, params).await.is_err() {
+    let Ok(changed) = change_agent(state, params).await else {
         return false;
-    }
+    };
+    // An agent that had this chat before goes on with the model it had.
+    let new_here = changed.get("returned").and_then(Value::as_bool) != Some(true);
     let (worker, key) = (state.clone(), key.clone());
     blocking(move || {
+        // Nobody picks a model here, so a Terminal-based OpenCode or Neon Hub starts on its default.
+        // A switch from the model picker sends its pick itself once the agent runs.
+        let db = open(&worker)?;
+        let repository = DomainRepository::new(&db, &worker.metadata.server_id);
+        if let (true, Some(project), Some(session)) = (
+            new_here,
+            repository.get_project(&key.0)?,
+            repository.get_session(&key.0, &key.1)?,
+        ) {
+            crate::session_chat_opencode::queue_start_model(&db, &project, &session);
+        }
         crate::server::queue_session_chat_prompt(
             &worker,
             &key.0,
@@ -263,6 +276,13 @@ fn plan(state: &AppState, params: &Map<String, Value>) -> Result<Plan, DomainSta
     let from_id = read_session_text(&session, "agentId")
         .or_else(|| read_runtime_text(&session, "launchAgentId"))
         .ok_or_else(|| refuse("This chat has no agent yet."))?;
+    let to_icon = read_text_from_map(&config, "icon")
+        .filter(|icon| !icon.contains([':', '/', '\\']))
+        .or_else(|| {
+            crate::sidebar_hud::default_sidebar_agent_identity(&to_id)
+                .map(|(_, icon)| icon.to_string())
+        })
+        .unwrap_or_else(|| to_family.clone());
     let plan = Plan {
         from_name: agent_name(&project, &from_id),
         running: crate::presentation::effective_lifecycle_state(&session) == "running",
@@ -271,9 +291,7 @@ fn plan(state: &AppState, params: &Map<String, Value>) -> Result<Plan, DomainSta
         from_id,
         to_id,
         to_name,
-        to_icon: read_text_from_map(&config, "icon")
-            .filter(|icon| !icon.contains([':', '/', '\\']))
-            .unwrap_or_else(|| to_family.clone()),
+        to_icon,
         to_family,
     };
     // Asked before anything stops: a CLI that is not installed, an account that can't be used.

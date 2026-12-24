@@ -1482,6 +1482,8 @@ mod drive;
 pub(crate) use drive::confirm_failed_pick;
 #[path = "session_chat_codex_picker_http.rs"]
 mod http;
+#[cfg(test)]
+pub(crate) use http::other_agents_model_refusal;
 pub(crate) use http::{handle_select_session_chat_model_http, select_session_chat_model};
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ use ghostex_gx_chat_core::protocol::{
     coordinator_default_model_label, coordinator_launch_takes_effort,
     coordinator_launch_takes_model, coordinator_model_label,
 };
-use ghostex_gx_protocol::agent_presets::{agent_offers_model, is_neon_hub};
+use ghostex_gx_protocol::agent_presets::agent_offers_model;
 use serde_json::{json, Value};
 
 use super::{coordinator_launcher_family as agent_family, DEFAULT_CLAUDE_COORDINATOR_MODEL};
@@ -107,14 +107,8 @@ pub fn coordinator_options_from_hud(hud: &Value, paths: &GxserverPaths) -> Value
                     })
                 }))
                 .collect();
-            // Neon Hub starts on its own default (agent_model_pins.rs `default_key`).
-            let preferred_value = if is_neon_hub(agent_id) {
-                crate::agent_model_pins::resolve_launch_default(agent_id, None)
-                    .map(|pin| pin.model)
-            } else {
-                crate::agent_model_catalog::preferred_default_model(family)
-                    .map(|(value, _, _)| value)
-            };
+            let preferred_value =
+                crate::agent_model_pins::coordinator_default_model(agent_id, family);
             let default_model = preferred_value
                 .as_deref()
                 .and_then(|wanted| {

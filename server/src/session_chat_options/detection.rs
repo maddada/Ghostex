@@ -672,6 +672,9 @@ pub(super) fn acp_family_for_session(agent_id: Option<&str>, session: Option<&Va
         .filter(|s| !s.trim().is_empty())
         .or_else(|| agent_id.filter(|s| !s.trim().is_empty()))
         .unwrap_or("antigravity");
+    if let Some(family) = ghostex_gx_protocol::agent_presets::preset_agent_family(raw) {
+        return family.to_string();
+    }
     let lower = raw.trim().to_ascii_lowercase();
     if lower.contains("claude") {
         return "claude".to_string();
@@ -2024,4 +2027,16 @@ fn with_checkout_status(
     });
     options.selection.checkout_status = Some(status);
     Some(options)
+}
+
+#[cfg(test)]
+mod neon_hub_tests {
+    use super::*;
+
+    #[test]
+    fn a_native_neon_hub_that_is_still_starting_reads_as_opencode() {
+        // Its host has not written `acpFamily` yet.
+        let session = json!({ "agentId": "neon-hub" });
+        assert_eq!(acp_family_for_session(None, Some(&session)), "opencode");
+    }
 }

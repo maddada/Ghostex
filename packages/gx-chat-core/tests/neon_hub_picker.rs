@@ -243,3 +243,123 @@ fn the_chat_goes_by_neon_hubs_name_and_logo() {
         (Some("opencode".into()), "OpenCode".into())
     );
 }
+
+fn favorites(agent_id: &str) -> ChatState {
+    let mut state = chat(agent_id, true);
+    state.pickers.model_favorites = vec![
+        "opencode:openai/gpt-6-luna".to_string(),
+        "opencode:neon/kimi-k3".to_string(),
+    ];
+    settle(&mut state);
+    state.pickers.model_menu_view.tab =
+        Some(ghostex_gx_chat_core::menus::picker::model_menu::ModelMenuTabId::Favorites);
+    state
+}
+
+#[test]
+fn a_neon_hub_chats_favorites_keep_opencodes_starred_models() {
+    let mut state = favorites(NEON);
+    let menu = menu(&state);
+    let mut starred = values(&menu);
+    starred.sort();
+    assert_eq!(starred, ["neon/kimi-k3", "openai/gpt-6-luna"]);
+    let named = |value: &str| {
+        let row = menu["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["value"] == value)
+            .unwrap();
+        row["agentName"].as_str().unwrap().to_string()
+    };
+    assert_eq!(named("neon/kimi-k3"), "Neon Hub");
+    assert_eq!(named("openai/gpt-6-luna"), "OpenCode");
+    // OpenCode's own model starts OpenCode; it never lands on this Neon Hub chat.
+    act(
+        &mut state,
+        json!({ "type": "modelMenuPick", "key": "opencode:openai/gpt-6-luna" }),
+    );
+    let switch = state.menus.draft_agent_switch.expect("a switch");
+    assert_eq!(switch.agent_id, OPENCODE);
+    // The gateway's model stays on it.
+    let mut state = favorites(NEON);
+    act(
+        &mut state,
+        json!({ "type": "modelMenuPick", "key": "opencode:neon/kimi-k3" }),
+    );
+    assert!(state.menus.draft_agent_switch.is_none());
+}
+
+#[test]
+fn a_custom_opencode_agent_with_the_neon_logo_keeps_every_model() {
+    let mut state = chat(ANTIGRAVITY, true);
+    state.session.enabled_agent_icons = Some(vec!["neon".into(), "antigravity-cli".into()]);
+    state.session.available_agents = Some(json!([
+        { "agentId": "custom-gateway-1", "baseAgentId": "opencode", "name": "Gateway", "icon": "neon" },
+        { "agentId": ANTIGRAVITY, "baseAgentId": "antigravity", "name": "Antigravity", "icon": "antigravity-cli" }
+    ]));
+    settle(&mut state);
+    let opened = open_tab(&mut state, "custom-gateway-1");
+    assert_eq!(values(&opened).len(), 5);
+    state.pickers.model_favorites = vec!["opencode:openai/gpt-6-luna".to_string()];
+    state.pickers.model_menu_view.tab =
+        Some(ghostex_gx_chat_core::menus::picker::model_menu::ModelMenuTabId::Favorites);
+    assert_eq!(values(&menu(&state)), ["openai/gpt-6-luna"]);
+}
+
+#[test]
+fn at_mentions_list_the_gateways_models_under_neon_hub() {
+    use ghostex_gx_chat_core::composer::model_mentions::{
+        icon_of_href, model_link, model_mentions, sent_text,
+    };
+    let headed = |state: &ChatState, heading: &str| -> Vec<String> {
+        model_mentions(state)
+            .into_iter()
+            .filter(|model| model.agent_name == heading)
+            .map(|model| model.value)
+            .collect()
+    };
+    let both = chat(ANTIGRAVITY, false);
+    assert_eq!(headed(&both, "OpenCode").len(), 5);
+    assert_eq!(headed(&both, "Neon Hub"), GATEWAY);
+    let mut alone = chat(NEON, false);
+    alone.session.enabled_agent_icons = Some(vec!["neon".into()]);
+    settle(&mut alone);
+    assert!(headed(&alone, "OpenCode").is_empty());
+    assert_eq!(headed(&alone, "Neon Hub"), GATEWAY);
+    // The pill says the agent its heading did.
+    let kimi = model_mentions(&alone)
+        .into_iter()
+        .find(|model| model.value == "neon/kimi-k3")
+        .unwrap();
+    assert_eq!(model_link(&kimi), "[Kimi K3](model:neon-hub/neon/kimi-k3)");
+    assert_eq!(
+        sent_text("Kimi K3", "model:neon-hub/neon/kimi-k3"),
+        "Kimi K3 (Neon Hub)"
+    );
+    assert_eq!(icon_of_href("model:neon-hub/neon/kimi-k3"), Some("neon"));
+}
+
+#[test]
+fn switching_to_native_names_neon_hub() {
+    use ghostex_gx_chat_core::extras::native_switch::canonical_native_agent;
+    assert_eq!(
+        canonical_native_agent("neon-hub"),
+        Some(("opencode", "Neon Hub"))
+    );
+    assert_eq!(canonical_native_agent("neon"), None);
+}
+
+#[test]
+fn its_default_model_and_effort_come_from_its_own_lineup() {
+    use ghostex_gx_chat_core::menus::catalog::resolved_default_model;
+    let catalog = parse_agent_model_catalog(&catalog()).unwrap();
+    let default = |agent: &str| resolved_default_model(&catalog, agent);
+    let (model, label, effort) = default(NEON).expect("a default");
+    assert_eq!(
+        (model.as_str(), label.as_str()),
+        ("neon/kimi-k3", "Kimi K3")
+    );
+    assert_eq!(effort.as_deref(), Some("low"));
+    assert_eq!(default(OPENCODE).unwrap().0, "openai/gpt-6-luna");
+}

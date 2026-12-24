@@ -1929,6 +1929,7 @@ fn resources_agent_icon_key(agent_id: &str) -> Option<&'static str> {
         "codex" => Some("codex"),
         "antigravity" => Some("antigravity-cli"),
         "opencode" => Some("opencode"),
+        "neon-hub" => Some("neon"),
         "cursor" => Some("cursor-cli"),
         "copilot" => Some("copilot"),
         "grok" => Some("grok-build"),

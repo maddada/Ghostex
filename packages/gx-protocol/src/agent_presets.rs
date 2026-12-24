@@ -33,6 +33,18 @@ pub fn preset_agent_family(agent_id: &str) -> Option<&'static str> {
     is_neon_hub(agent_id).then_some(NEON_HUB_FAMILY)
 }
 
+/// The CLI family agent `agent_id` runs: a preset entry's own, else the id itself. Every check of
+/// a raw agent id against a family's name (`== "opencode"`) asks this first.
+pub fn agent_cli_family(agent_id: &str) -> &str {
+    preset_agent_family(agent_id).unwrap_or(agent_id)
+}
+
+/// `name` where an agent's name or id stands in for its icon. The bare word `neon` is no name of
+/// Neon Hub's, only its icon key, so it stands for no icon.
+pub fn name_as_agent_icon(name: &str) -> Option<&str> {
+    (!name.trim().eq_ignore_ascii_case(NEON_HUB_ICON)).then_some(name)
+}
+
 /// Whether `agent_id` names a configuration of a CLI family rather than the family itself: a
 /// `custom-…` agent from Settings or a preset entry.
 pub fn is_agent_configuration_id(agent_id: &str) -> bool {
@@ -77,6 +89,17 @@ mod tests {
         ] {
             assert!(!is_neon_hub(id), "{id}");
             assert_eq!(preset_agent_family(id), None, "{id}");
+            assert_eq!(agent_cli_family(id), id);
+        }
+    }
+
+    #[test]
+    fn the_word_neon_as_a_name_stands_for_no_icon() {
+        for name in ["neon", "Neon", " NEON "] {
+            assert_eq!(name_as_agent_icon(name), None, "{name}");
+        }
+        for name in ["neon-hub", "Neon Hub", "Gemini 4 Neon"] {
+            assert_eq!(name_as_agent_icon(name), Some(name));
         }
     }
 

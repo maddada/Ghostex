@@ -767,17 +767,36 @@ pub(crate) fn published_agent(agent: &str) -> Option<Value> {
 
 /// One agent's catalog rows, in the catalog's order, plus the agent's own `efforts` and
 /// `defaultEffort` for rows that name none.
+/// Neon Hub's entry is OpenCode's with the gateway's models alone.
 pub fn catalog_agent(agent: &str) -> Option<Value> {
-    current()
+    catalog_agent_in(&current(), agent)
+}
+
+pub(crate) fn catalog_agent_in(catalog: &Value, agent: &str) -> Option<Value> {
+    use ghostex_gx_protocol::agent_presets::{
+        agent_cli_family, agent_offers_model, is_neon_hub, NEON_HUB_NAME,
+    };
+    let mut entry = catalog
         .get("agents")
-        .and_then(|agents| agents.get(agent))
-        .cloned()
+        .and_then(|agents| agents.get(agent_cli_family(agent)))
+        .cloned()?;
+    if is_neon_hub(agent) {
+        entry["name"] = json!(NEON_HUB_NAME);
+        if let Some(models) = entry.get_mut("models").and_then(Value::as_array_mut) {
+            models.retain(|row| {
+                row.get("value")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| agent_offers_model(agent, value))
+            });
+        }
+    }
+    Some(entry)
 }
 
 /// One agent's catalog row by its dispatch value.
 /// Neon Hub's models are rows of the OpenCode lineup.
 pub fn catalog_model(agent: &str, value: &str) -> Option<Value> {
-    let agent = ghostex_gx_protocol::agent_presets::preset_agent_family(agent).unwrap_or(agent);
+    let agent = ghostex_gx_protocol::agent_presets::agent_cli_family(agent);
     let family = ghostex_gx_chat_core::menus::catalog::canonical_model_family(agent);
     agent_models(&current(), family)
         .into_iter()
@@ -851,10 +870,11 @@ pub fn default_effort_for_model(family: &str, model_value: &str) -> Option<Strin
     if let Some(parsed) =
         ghostex_gx_chat_core::menus::catalog::parse_agent_model_catalog(&current())
     {
-        if let Some(agent) = parsed.agents.get(canonical) {
+        if let Some(agent) = ghostex_gx_chat_core::menus::catalog::agent_lineup(&parsed, canonical)
+        {
             if let Some((model, _)) = agent.resolve_model(model_value) {
                 return ghostex_gx_chat_core::menus::catalog::preferred_default_effort(
-                    canonical, agent, model,
+                    canonical, &agent, model,
                 );
             }
             if let Some(default_effort) = agent
@@ -931,7 +951,8 @@ fn resolve_acp_model_inner(
         canonical_model_family, humanize_raw_model_slug, is_placeholder_effort_value,
         is_placeholder_model_label, is_placeholder_model_value, split_parenthesized_effort,
     };
-    let canonical = canonical_model_family(family);
+    let canonical =
+        canonical_model_family(ghostex_gx_protocol::agent_presets::agent_cli_family(family));
     let mut effort = raw_effort
         .map(str::trim)
         .filter(|s| !is_placeholder_effort_value(s))

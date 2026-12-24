@@ -9,6 +9,7 @@ use serde_json::{json, Map, Value};
 use crate::action::{ActionKind, UserAction};
 use crate::effect::Effect;
 use crate::menus::orchestrator_effort::orchestrator_may_use;
+use crate::menus::picker::agent_tabs;
 use crate::menus::picker::favorites::{
     model_favorites_key, serialize_model_favorites, toggle_model_favorite,
 };
@@ -187,7 +188,22 @@ fn model_menu_pick_action(
         }
         _ => None,
     };
-    if let Some(agent_id) = tab_agent {
+    // A favorite the chat's own agent does not offer (another provider's model in a Neon Hub chat)
+    // starts one that does.
+    let own_offers = menu.draft_agent_id.as_deref().is_none_or(|agent_id| {
+        ghostex_gx_protocol::agent_presets::agent_offers_model(agent_id, &row.entry.value)
+    });
+    let offering = if tab_agent.is_none() && !own_offers {
+        let found =
+            agent_tabs::agent_offering(&menu.agent_tabs, row.entry.provider, &row.entry.value);
+        let Some(agent) = found else {
+            return Vec::new();
+        };
+        Some(agent.agent_id.clone())
+    } else {
+        None
+    };
+    if let Some(agent_id) = tab_agent.or(offering) {
         let model = crate::menus::picker::model_menu::model_menu_pick_value(&row.entry, None);
         let effort = action
             .param("effort")
@@ -258,16 +274,7 @@ fn model_menu_pick_action(
             if crate::menus::chat_switch::agents(state).is_some() {
                 // The family's first agent in the list that offers the model (a favorite names no
                 // agent).
-                let agent_id = menu
-                    .agent_tabs
-                    .iter()
-                    .find(|agent| {
-                        agent.provider == Some(provider)
-                            && ghostex_gx_protocol::agent_presets::agent_offers_model(
-                                &agent.agent_id,
-                                &model,
-                            )
-                    })
+                let agent_id = agent_tabs::agent_offering(&menu.agent_tabs, provider, &model)
                     .map(|agent| agent.agent_id.clone());
                 let Some(agent_id) = agent_id else {
                     state.pickers.model_menu_view = Default::default();

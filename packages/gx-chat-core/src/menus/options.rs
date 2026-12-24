@@ -9,7 +9,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use ghostex_gx_protocol::agent_presets::NEON_HUB_ICON;
+use ghostex_gx_protocol::agent_presets::{NEON_HUB_AGENT_ID, NEON_HUB_ICON};
 
 use crate::menus::accounts_data::AccountsState;
 use crate::menus::option_catalog::{
@@ -333,7 +333,12 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
     // Never show "Default", "Default (recommended)", "Auto", "Model", or blank when the agent has
     // a concrete model list: resolve to the agent's concrete default model from the catalog.
     let concrete_default = catalog.as_ref().and_then(|cat| {
-        crate::menus::catalog::resolved_default_model(&menus.model_catalog, &cat.model_icon)
+        let agent = if crate::extras::welcome::is_neon_hub_chat(state) {
+            NEON_HUB_AGENT_ID
+        } else {
+            &cat.model_icon
+        };
+        crate::menus::catalog::resolved_default_model(&menus.model_catalog, agent)
     });
     let model_is_placeholder = option_labels
         .model

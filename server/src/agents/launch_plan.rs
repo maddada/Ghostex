@@ -1516,7 +1516,10 @@ pub(crate) fn check_requested_agent_model(
             .map(|_| ());
     }
     if let (Some(model), Some(family)) = (model.as_deref(), family.as_deref()) {
-        refuse_model_outside_picker(family, model)?;
+        refuse_model_outside_picker(
+            crate::agent_model_pins::default_key(agent_id, family),
+            model,
+        )?;
     }
     let command = read_text_from_map(&agent_config, "command");
     apply_requested_agent_model(

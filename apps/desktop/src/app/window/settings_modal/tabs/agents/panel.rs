@@ -543,6 +543,7 @@ impl AgentsTab {
                 let model_family = super::model::default_model_key(agent).to_string();
                 let catalog_agent =
                     ghostex_gx_chat_core::menus::catalog::agent_lineup(&catalog, &model_family)
+                        .map(std::borrow::Cow::into_owned)
                         .or_else(|| catalog.agents.get(&agent.agent_id).cloned());
                 if let Some(cat_agent) = &catalog_agent {
                     let options: Vec<super::super::super::catalog::SettingOption> = cat_agent

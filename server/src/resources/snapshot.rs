@@ -461,6 +461,7 @@ fn agent_display_name(agent_id: Option<&str>) -> &'static str {
         Some("codex") => "Codex",
         Some("antigravity") => "Antigravity",
         Some("opencode") => "OpenCode",
+        Some("neon-hub") => "Neon Hub",
         Some("cursor") => "Cursor",
         Some("gemini") => "Gemini",
         Some("copilot") => "Copilot",

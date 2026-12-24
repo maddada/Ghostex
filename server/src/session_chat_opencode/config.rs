@@ -87,13 +87,27 @@ pub(crate) fn write_config_file(path: &Path, text: &str) -> Result<(), DomainSta
     Ok(())
 }
 
+/// OpenCode's own config folder.
+fn global_config_dir() -> std::path::PathBuf {
+    config_dir_in(
+        std::env::var_os("XDG_CONFIG_HOME"),
+        &crate::resume_lookup::home_dir(),
+    )
+}
+
+/// An empty `XDG_CONFIG_HOME` counts as unset, as the XDG rules say.
+pub(super) fn config_dir_in(xdg: Option<std::ffi::OsString>, home: &Path) -> std::path::PathBuf {
+    xdg.filter(|dir| !dir.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"))
+        .join("opencode")
+}
+
 /// The variables the user gave OpenCode's server (`opencode service set env <name> <value>`), from
 /// `service.json` in its config folder.
 pub(crate) fn service_env() -> Vec<(String, String)> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| Some(crate::resume_lookup::home_dir().join(".config")))
-        .and_then(|dir| fs::read_to_string(dir.join("opencode/service.json")).ok())
+    fs::read_to_string(global_config_dir().join("service.json"))
+        .ok()
         .map(|text| parse_service_env(&text))
         .unwrap_or_default()
 }
@@ -112,10 +126,7 @@ pub(super) fn parse_service_env(text: &str) -> Vec<(String, String)> {
 /// where its own default model lives. Ghostex only reads it, to notice a default changed in
 /// OpenCode (`agent_model_pins::settings_snapshot`).
 pub(crate) fn global_config_path() -> Option<std::path::PathBuf> {
-    let directory = std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| crate::resume_lookup::home_dir().join(".config"))
-        .join("opencode");
+    let directory = global_config_dir();
     ["opencode.jsonc", "opencode.json"]
         .into_iter()
         .map(|name| directory.join(name))

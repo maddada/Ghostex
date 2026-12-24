@@ -324,7 +324,8 @@ pub(crate) fn gpui_gxserver_search_result_to_previous_session_item_with_options(
     let project_title = json_string_field(result, "projectTitle")?;
     let agent_name =
         json_string_field(result, "agentName").or_else(|| json_string_field(result, "agentId"));
-    let agent_icon = json_string_field(result, "agentIcon").or(agent_name);
+    let agent_icon = json_string_field(result, "agentIcon")
+        .or_else(|| agent_name.and_then(ghostex_gx_protocol::agent_presets::name_as_agent_icon));
     let session_persistence_provider =
         json_string_field(result, "sessionPersistenceProvider").unwrap_or("zmx");
     let session_persistence_name = json_string_field(result, "sessionPersistenceName")

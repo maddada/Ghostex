@@ -87,28 +87,90 @@ pub fn offered_entries<'a>(
     if !agent_id.is_some_and(is_neon_hub) {
         return Cow::Borrowed(entries);
     }
-    let mut offered = entries.clone();
+    let mut offered = as_neon_hub(entries);
     if let Some(rows) = offered.get_mut(ModelPickerProvider::OpenCode.as_str()) {
         rows.retain(|entry| agent_offers_model(NEON_HUB_AGENT_ID, &entry.value));
-        for entry in rows {
-            entry.icon = NEON_HUB_ICON.to_string();
-            entry.agent_name = NEON_HUB_NAME.to_string();
-        }
     }
     Cow::Owned(offered)
 }
 
-/// Whether Neon Hub is the only agent turned on that runs OpenCode, so a tab that belongs to no
-/// one agent offers its models alone.
-pub fn only_neon_hub_runs_opencode(state: &ChatState) -> bool {
-    let mut opencode = state
-        .session
-        .enabled_agent_icons
-        .iter()
+/// Every agent's rows as a chat of agent `agent_id` names them: in a Neon Hub chat the gateway's
+/// models are Neon Hub's.
+pub fn named_entries<'a>(
+    entries: &'a ModelMenuEntries,
+    agent_id: Option<&str>,
+) -> Cow<'a, ModelMenuEntries> {
+    if agent_id.is_some_and(is_neon_hub) {
+        Cow::Owned(as_neon_hub(entries))
+    } else {
+        Cow::Borrowed(entries)
+    }
+}
+
+/// `entries` with the gateway's models under Neon Hub's name and logo.
+fn as_neon_hub(entries: &ModelMenuEntries) -> ModelMenuEntries {
+    let mut named = entries.clone();
+    for entry in named
+        .get_mut(ModelPickerProvider::OpenCode.as_str())
+        .into_iter()
         .flatten()
-        .filter(|icon| model_picker_provider(Some(icon)) == Some(ModelPickerProvider::OpenCode))
-        .peekable();
-    opencode.peek().is_some() && opencode.all(|icon| icon == NEON_HUB_ICON)
+        .filter(|entry| agent_offers_model(NEON_HUB_AGENT_ID, &entry.value))
+    {
+        entry.icon = NEON_HUB_ICON.to_string();
+        entry.agent_name = NEON_HUB_NAME.to_string();
+    }
+    named
+}
+
+/// The turned-on agents that run OpenCode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OpenCodeAgents {
+    pub neon_hub: bool,
+    /// Any other: OpenCode itself or a custom agent on it, whatever its logo.
+    pub others: bool,
+}
+
+impl OpenCodeAgents {
+    /// Neon Hub alone, so a tab that belongs to no one agent offers its models alone.
+    pub fn only_neon_hub(self) -> bool {
+        self.neon_hub && !self.others
+    }
+}
+
+/// Read from the chat's agent list, else from the icons of the agents turned on, where gxserver
+/// sends `neon` for Neon Hub only (`enabled_agent_icons` in server/src/agents/drafts.rs).
+pub fn opencode_agents(state: &ChatState) -> OpenCodeAgents {
+    let mut found = OpenCodeAgents::default();
+    let mut add = |neon_hub: bool| match neon_hub {
+        true => found.neon_hub = true,
+        false => found.others = true,
+    };
+    let tabs = agent_tabs(state);
+    if tabs.is_empty() {
+        for icon in state.session.enabled_agent_icons.iter().flatten() {
+            if model_picker_provider(Some(icon)) == Some(ModelPickerProvider::OpenCode) {
+                add(icon == NEON_HUB_ICON || is_neon_hub(icon));
+            }
+        }
+    } else {
+        for agent in tabs {
+            if agent.provider == Some(ModelPickerProvider::OpenCode) {
+                add(is_neon_hub(&agent.agent_id));
+            }
+        }
+    }
+    found
+}
+
+/// The first agent of the chat's list that runs `provider` and offers `model`.
+pub fn agent_offering<'a>(
+    tabs: &'a [ModelMenuAgentTab],
+    provider: ModelPickerProvider,
+    model: &str,
+) -> Option<&'a ModelMenuAgentTab> {
+    tabs.iter().find(|agent| {
+        agent.provider == Some(provider) && agent_offers_model(&agent.agent_id, model)
+    })
 }
 
 /// What the open tab lists.

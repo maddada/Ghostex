@@ -282,3 +282,119 @@ fn a_custom_agent_with_the_neon_logo_has_opencodes_chat() {
         Some("opencode")
     );
 }
+
+/// The create the app's Ghostex AI, GBots and coordinators send with no model named.
+fn coordinator_params(agent_id: &str, icon: &str) -> Map<String, Value> {
+    let rows = [json!({ "agentId": agent_id, "command": "opencode", "icon": icon, "name": "x" })];
+    map(crate::coordinators::coordinator_create_params(
+        crate::coordinators::CoordinatorLaunch {
+            agent_rows: &rows,
+            project_id: "P1",
+            agent_id,
+            title: None,
+            goal: "Goal".to_string(),
+            task: "Task".to_string(),
+            model: None,
+            effort: None,
+        },
+    ))
+}
+
+#[test]
+fn ghostex_ai_and_gbots_start_neon_hub_on_its_own_default() {
+    let params = coordinator_params("neon-hub", "neon");
+    assert_eq!(params["agentModel"], NEON_HUB_DEFAULT_MODEL);
+    // Never the gateway's default for OpenCode itself, whose own Kimi or Luna it may be.
+    assert_ne!(
+        coordinator_params("opencode", "opencode").get("agentModel"),
+        Some(&json!(NEON_HUB_DEFAULT_MODEL))
+    );
+    // The launch takes it, which refused OpenCode's default (a 400 before).
+    let (_temp, db) = open_test_database();
+    let repository = DomainRepository::new(&db, "S7k");
+    let project = repository
+        .create_project(&map(
+            json!({ "name": "Neon", "path": std::env::temp_dir() }),
+        ))
+        .expect("project");
+    let mut params = params;
+    params.insert("projectId".into(), project["projectId"].clone());
+    assert!(create_agent_session_params_for_project(&db, &project, &params).is_ok());
+}
+
+#[test]
+fn generate_name_renames_it_through_opencodes_service() {
+    use crate::server::{is_generic_agent_session_title, normalize_agent_name};
+    // The service branch of manual_title.rs is keyed by this name.
+    assert_eq!(
+        normalize_agent_name(Some("neon-hub")).as_deref(),
+        Some("opencode")
+    );
+    assert_eq!(normalize_agent_name(Some("neon")).as_deref(), Some("neon"));
+    assert!(is_generic_agent_session_title(
+        Some("neon-hub"),
+        Some("Neon Hub Session")
+    ));
+    assert!(!is_generic_agent_session_title(
+        Some("neon-hub"),
+        Some("Fix the Neon Hub login")
+    ));
+}
+
+#[test]
+fn saved_models_follow_newer_versions_within_the_gateway() {
+    let model = |value: &str, label: &str| json!({ "value": value, "label": label, "efforts": ["low", "high"] });
+    let catalog = json!({ "agents": { "opencode": { "name": "OpenCode", "efforts": ["low", "high"], "models": [
+        model("neon/glm-5-2", "GLM-5.2"), model("neon/glm-5-3", "GLM-5.3"),
+        model("opencode-go/glm-5.4", "GLM-5.4")
+    ] } } });
+    let follow = |agent: &str| {
+        let entry = crate::agent_model_catalog::catalog_agent_in(&catalog, agent).expect("lineup");
+        crate::agent_model_follow::follow_in(agent, &entry, "neon/glm-5-2", None)
+            .map(|newer| newer.model)
+    };
+    assert_eq!(follow("neon-hub").as_deref(), Some("neon/glm-5-3"));
+    assert_eq!(follow("opencode").as_deref(), Some("opencode-go/glm-5.4"));
+    let lineup = crate::agent_model_catalog::catalog_agent_in(&catalog, "neon-hub").unwrap();
+    assert_eq!(lineup["name"], "Neon Hub");
+    assert!(crate::agent_model_catalog::catalog_agent_in(&catalog, "neon").is_none());
+}
+
+#[test]
+fn its_native_and_terminal_lookups_read_opencodes() {
+    assert_eq!(
+        crate::acp::canonical_native_family("neon-hub"),
+        Some("opencode")
+    );
+    assert_eq!(crate::acp::canonical_native_family("neon"), None);
+    assert!(crate::opencode_turn_activity::runs_opencode("neon-hub"));
+    assert!(!crate::opencode_turn_activity::runs_opencode("neon"));
+}
+
+#[test]
+fn a_neon_hub_chat_takes_no_other_providers_model() {
+    let refusal = |agent: &str, model: &str| {
+        crate::session_chat_codex_picker::other_agents_model_refusal(
+            &json!({ "agentId": agent }),
+            model,
+        )
+    };
+    assert!(refusal("neon-hub", "openai/gpt-6-luna")
+        .is_some_and(|text| text.contains("Switch this chat to OpenCode")));
+    assert_eq!(refusal("neon-hub", "neon/glm-5-3"), None);
+    assert_eq!(refusal("neon-hub", ""), None);
+    assert_eq!(refusal("opencode", "openai/gpt-6-luna"), None);
+}
+
+#[test]
+fn a_custom_agent_with_the_neon_logo_counts_as_opencode_in_the_picker() {
+    let icons =
+        |agents: Value| crate::agents::enabled_agent_icons(&json!({ "customAgents": agents }));
+    let row = |id: &str, command: &str| json!({ "agentId": id, "command": command, "icon": "neon", "name": "x", "hidden": false });
+    // A wrapper command, so the answer does not depend on the CLIs installed here.
+    let custom = icons(json!([row("custom-gateway-1", "my-opencode")]));
+    assert!(!custom.contains(&"neon".to_string()), "{custom:?}");
+    assert!(custom.contains(&"opencode".to_string()), "{custom:?}");
+    let neon_hub = icons(json!([row("neon-hub", "neon-opencode")]));
+    assert!(neon_hub.contains(&"neon".to_string()), "{neon_hub:?}");
+}

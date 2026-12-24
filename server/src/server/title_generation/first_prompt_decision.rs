@@ -139,7 +139,7 @@ pub(crate) fn normalize_agent_name(value: Option<&str>) -> Option<String> {
         "cursor cli" | "cursor agent" | "cursor-agent" => Some("cursor".to_string()),
         "hermes" | "hermes agent" | "hermes-agent" => Some("hermes-agent".to_string()),
         "π" => Some("pi".to_string()),
-        other => Some(other.to_string()),
+        other => Some(ghostex_gx_protocol::agent_presets::agent_cli_family(other).to_string()),
     }
 }
 
@@ -227,6 +227,8 @@ pub(crate) fn is_generic_agent_session_title(
         "codex",
         "codex cli",
         "codex session",
+        "neon hub",
+        "neon hub session",
         "openai codex",
         "openai codex session",
         "pi",

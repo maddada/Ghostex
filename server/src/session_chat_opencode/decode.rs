@@ -32,11 +32,17 @@ fn text_block(text: &str) -> Vec<SessionChatBlock> {
     }
 }
 
+/// What the chat shows for a turn's error. An interrupted step reads "Step interrupted"; chat draws
+/// gxserver's own interrupted row as the one "Agent was interrupted" marker every agent shares.
 fn error_text(error: &Value) -> String {
-    error["message"]
+    if error["type"] == "aborted" {
+        return INTERRUPTED_STATUS_TEXT.to_string();
+    }
+    let text = error["message"]
         .as_str()
         .map(str::to_string)
-        .unwrap_or_else(|| error.to_string())
+        .unwrap_or_else(|| error.to_string());
+    super::with_neon_setup_help(text)
 }
 
 /// CDXC:SessionChat 2026-11-02 DECISION: User: "make opencode match how Claude Code's chat transcript works". OpenCode writes a short reasoning part for almost every step, so the chat keeps one growing Thought row for the user turn and lets the shared chat core group the calls under it, live and after the turn settles. A reply sentence ends that row, so a thought written after it starts a new row below it instead of joining a row drawn above it.
@@ -213,18 +219,11 @@ pub(crate) fn decode_messages(messages: &[Value]) -> Vec<SessionChatMessage> {
                     }
                 }
                 if !message["error"].is_null() {
-                    // An interrupted step reads "Step interrupted"; chat draws gxserver's own
-                    // interrupted row as the one "Agent was interrupted" marker every agent shares.
-                    let text = if message["error"]["type"] == "aborted" {
-                        INTERRUPTED_STATUS_TEXT.to_string()
-                    } else {
-                        super::with_neon_setup_help(error_text(&message["error"]))
-                    };
                     turn_error_shown = true;
                     result.push(row(
                         format!("{id}:error"),
                         SessionChatRole::System,
-                        text_block(&text),
+                        text_block(&error_text(&message["error"])),
                         timestamp,
                         turn.as_deref(),
                     ));
@@ -237,10 +236,11 @@ pub(crate) fn decode_messages(messages: &[Value]) -> Vec<SessionChatMessage> {
                     && !message["error"].is_null()
                     && !turn_error_shown =>
             {
+                turn_error_shown = true;
                 result.push(row(
                     format!("{id}:error"),
                     SessionChatRole::System,
-                    text_block(&super::with_neon_setup_help(error_text(&message["error"]))),
+                    text_block(&error_text(&message["error"])),
                     timestamp,
                     turn.as_deref(),
                 ));
