@@ -570,6 +570,7 @@ impl GhostexGpuiApp {
                 agent_hook_status_request_in_flight: false,
                 agent_hook_status_request_queued: None,
                 native_sidebar: Default::default(),
+                swipe_keys: Default::default(),
                 native_docs: Default::default(),
                 canvas: Default::default(),
                 native_kanban: Default::default(),

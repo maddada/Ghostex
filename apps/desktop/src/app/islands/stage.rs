@@ -89,6 +89,8 @@ pub(crate) struct IslandsStage {
     /// Where the stage was last drawn in the window.
     pub(super) origin: gpui::Point<Pixels>,
     pub(super) size: gpui::Size<Pixels>,
+    /// Over the whole stage as it was last drawn, above the islands.
+    pub(super) lid: Option<gpui::Hitbox>,
     /// When fingers last pinched, while they are.
     pub(super) pinched: Option<Instant>,
     faces: HashMap<ContentId, Face>,
@@ -138,6 +140,7 @@ impl IslandsStage {
             hovered_tab: None,
             origin: gpui::Point::default(),
             size: gpui::Size::default(),
+            lid: None,
             pinched: None,
             faces: HashMap::new(),
             chat_comes: true,

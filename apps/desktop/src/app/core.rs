@@ -1084,6 +1084,8 @@ pub struct GhostexGpuiApp {
     /// A status walk asked for while one was running (`Some(None)` = every agent), run when it ends.
     pub(crate) agent_hook_status_request_queued: Option<Option<Vec<String>>>,
     pub(crate) native_sidebar: crate::app::native_sidebar::state::NativeSidebarState,
+    /// The swipe or spin of the wheel under way (app/swipe_keys.rs).
+    pub(crate) swipe_keys: crate::app::swipe_keys::SwipeKeys,
     /// The native Kanban board's state; see app/native_kanban/.
     /// The native Docs view's state; see app/native_docs/.
     pub(crate) native_docs: crate::app::native_docs::state::NativeDocsState,

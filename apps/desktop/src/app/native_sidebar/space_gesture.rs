@@ -135,22 +135,43 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if !event.modifiers.control && !event.modifiers.shift && self.swipe_native_space(event, cx)
+        {
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+
+    /// The sidebar with the Spaces a swipe goes between; `None` while it goes nowhere.
+    pub(crate) fn swipeable_spaces(
+        &self,
+        cx: &gpui::Context<Self>,
+    ) -> Option<&Arc<NativeSidebarSnapshot>> {
         // Bots mode draws no Space, so there is nothing to swipe between.
-        let Some(snapshot) = self
-            .native_sidebar
+        self.native_sidebar
             .snapshot
             .as_ref()
             .filter(|snapshot| snapshot.spaces_enabled && !snapshot.bots_mode)
-        else {
-            return;
-        };
-        if event.modifiers.control
-            || event.modifiers.shift
-            || cx.has_active_drag()
-            || self.native_sidebar.menu.is_some()
-        {
-            return;
+            .filter(|_| !cx.has_active_drag() && self.native_sidebar.menu.is_none())
+    }
+
+    /// One Space on or back, for a notch of a mouse wheel.
+    pub(crate) fn step_to_next_native_space(&mut self, on: bool, cx: &mut gpui::Context<Self>) {
+        if let Some(snapshot) = self.swipeable_spaces(cx).cloned() {
+            self.step_native_space(snapshot, if on { 1.0 } else { -1.0 }, cx);
         }
+    }
+
+    /// Two fingers sideways, over the sidebar or anywhere while the keys for it are held
+    /// (app/swipe_keys.rs): one Space on or back each time. Returns whether it goes sideways.
+    pub(crate) fn swipe_native_space(
+        &mut self,
+        event: &ScrollEvent,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(snapshot) = self.swipeable_spaces(cx).cloned() else {
+            return false;
+        };
         let gesture = &mut self.native_sidebar.space_gesture;
         let now = Instant::now();
         if event.touch_phase == TouchPhase::Started {
@@ -171,24 +192,22 @@ impl GhostexGpuiApp {
             ScrollDelta::Lines(delta) => (-delta.x * 16.0, -delta.y * 16.0),
         };
         if x.abs() < 2.0 || x.abs() <= y.abs() * SIDEWAYS_RATIO {
-            return;
+            return false;
         }
-        window.prevent_default();
-        cx.stop_propagation();
         if x.abs() < 6.0 || gesture.locked {
-            return;
+            return true;
         }
         if x.signum() != gesture.delta.signum() {
             gesture.delta = 0.0;
         }
         gesture.delta += x;
         if gesture.delta.abs() < SWITCH_DISTANCE {
-            return;
+            return true;
         }
         gesture.locked = true;
         let direction = gesture.delta.signum();
-        let snapshot = snapshot.clone();
         self.step_native_space(snapshot, direction, cx);
+        true
     }
 
     /// CDXC:Spaces 2026-10-06 DECISION:
