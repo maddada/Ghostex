@@ -230,6 +230,37 @@ fn retry_status(retry: Option<&Value>, now_ms: i64, context: &ChatContext) -> (V
     }
 }
 
+/// Whether an `agentError` notice tells of the failure the error card already shows: the card
+/// stands for the failure and the notice's raw words are the card's.
+///
+/// CDXC:SessionChat 2026-12-24 WHY: a Native Claude chat that ended on "API Error: Repeated 529 Overloaded errors" drew two cards with opposite advice, "Ghostex keeps retrying" and below it "Try sending again, or pick a different model": the server files a failure that is not a lost connection as `agentError`, which only `streamError` was hidden for. The words are compared because an `agentError` can also be news the failed row does not tell.
+pub fn card_covers_agent_error(state: &ChatState) -> bool {
+    let notice = state.session.terminal_notice.as_ref();
+    let Some(told) = notice
+        .and_then(|notice| notice["details"].as_str())
+        .map(str::trim)
+        .filter(|told| !told.is_empty())
+    else {
+        return false;
+    };
+    let retry = state.session.api_retry.value();
+    let recorded = state
+        .messages
+        .composed
+        .iter()
+        .rev()
+        .find(|message| is_transient(message))
+        .map(|message| message_text(message));
+    let retried = retry
+        .and_then(|retry| retry["errorText"].as_str())
+        .map(|text| text.trim().to_string());
+    card_covers_stream_notice(state)
+        && [recorded, retried]
+            .iter()
+            .flatten()
+            .any(|text| text == told)
+}
+
 /// Whether the error card stands for the session's failure, so the screen's `streamError` notice
 /// about the same failure is not drawn as a second card. That holds from the failure until the
 /// agent really replies: the screen keeps the old error line while a continuation is running, and
