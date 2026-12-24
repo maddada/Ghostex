@@ -694,6 +694,7 @@ fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: 
     let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
     let session_ref = record["sessionRef"].as_str().unwrap_or_default();
     let (project, session) = crate::agent_hooks::probing::parse_global_session_ref(session_ref);
+    let own_chat = project.clone().zip(session.clone());
     let target = project
         .clone()
         .zip(session.clone())
@@ -704,8 +705,18 @@ fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: 
         .or_else(|| crate::chief::chief_key(&state.paths));
     let (title, body) = notice_words(key, reason);
     let ping = target.and_then(|(project_id, session_id)| {
-        let port = state.config.listeners.local.port;
-        let detail = format!("{body} [Open page](http://127.0.0.1:{port}/visual/{id})");
+        // A page whose change was not sent waits in its chat's Inbox again, which hides a to-do that
+        // links to a page it lists (gx-chat-core work_cards/dock.rs): this one names the page.
+        let listed = change_send::is_change_job(key)
+            && own_chat.as_ref() == Some(&(project_id.clone(), session_id.clone()))
+            && super::questions::stored_page_asks(&state.paths.root_dir, id) == Some(true);
+        let detail = if listed {
+            let page = record["title"].as_str().unwrap_or("Live page");
+            format!("\u{201c}{page}\u{201d}: {body}")
+        } else {
+            let port = state.config.listeners.local.port;
+            format!("{body} [Open page](http://127.0.0.1:{port}/visual/{id})")
+        };
         let tag = crate::session_needs_you::add_ghostex_item(
             state,
             &db,
