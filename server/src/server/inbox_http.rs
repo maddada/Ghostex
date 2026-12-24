@@ -96,6 +96,19 @@ fn take_to_send(answer_id: &str) -> Option<Answering> {
     }
 }
 
+/// The mark of an answer that was refused before it could wait, forgotten so it can be given again;
+/// `None` when it was undone.
+fn take_refused(answer_id: &str) -> Option<Answering> {
+    let mut undoable = undoable();
+    if !matches!(undoable.get(answer_id), Some(Undoable::Waiting(_))) {
+        return None;
+    }
+    match undoable.remove(answer_id) {
+        Some(Undoable::Waiting(mark)) => Some(mark),
+        _ => None,
+    }
+}
+
 struct Answer {
     project_id: String,
     session_id: String,
@@ -239,7 +252,7 @@ async fn answer(
     // Refused now, while the reader looks at it, rather than after the wait.
     if let Err(words) = checked_chat(state, &answer).await {
         // An answer undone meanwhile has nothing left to refuse.
-        let Some(mark) = take_to_send(&answer_id) else {
+        let Some(mark) = take_refused(&answer_id) else {
             return inbox_list::refresh(state).await;
         };
         drop(mark);
