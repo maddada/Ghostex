@@ -97,6 +97,7 @@
 - **A Browser page that stays blank repairs itself.** Ghostex draws it again, and opens it anew once if that didn't help. It waits while you have text typed there.
 - **A Browser page that crashes says so.** A card takes its place, with Reload to open it again. Before, the page stayed empty.
 - **Mute a Browser tab.** A tab that plays sound shows a speaker. Click it to mute the tab, and again to hear it, or right-click the tab.
+- **"After your approval" work starts only on a clear yes.** After No, Skip or "Not yet" a coordinator's work now waits on an Inbox card, **Work waits for your yes**. Press **Start** there when you want it. A page with several questions starts it only when every answer is a yes.
 
 ## 14.1.0 - 2026-12-23
 
