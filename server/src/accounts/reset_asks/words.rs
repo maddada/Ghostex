@@ -196,7 +196,7 @@ pub(super) fn question(provider: Provider, shown: &[Shown], auto_redeem: bool) -
             Answer::Plan => "Opens Ghostex AI with a message you can change.".to_string(),
             Answer::Use => used.clone(),
             Answer::Expire => format!(
-                "Nothing uses {} by itself, not even Auto-redeem.",
+                "Nothing uses {} on its own, not even Auto-redeem.",
                 if one { "it" } else { "them" }
             ),
             _ => continue,
