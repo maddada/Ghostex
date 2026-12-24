@@ -1,10 +1,19 @@
 //! The session terminal in the work area: the desktop's `TerminalView`, attached to the session's daemon through gxserver.
+use futures::StreamExt as _;
 use ghostex_gx_core::SessionKey;
-use gpui::{AppContext as _, Entity, px};
+use gpui::{
+    AnyElement, AppContext as _, Corners, Entity, Hsla, IntoElement as _, ParentElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+};
 
 use crate::GhostexGpuiApp;
+use crate::app::helpers::{
+    chrome_uses_light_appearance, floating_glass_active, floating_glass_backdrop,
+    titlebar_active_text_color, titlebar_popup_menu_background, titlebar_popup_menu_border_color,
+    titlebar_text_color,
+};
 use crate::terminal_element::{TerminalFontConfig, TerminalView, TerminalViewEvent};
-use crate::terminal_model::{TerminalAttachConfig, TerminalModel};
+use crate::terminal_model::{TerminalAttachConfig, TerminalLinkState, TerminalModel};
 
 impl GhostexGpuiApp {
     pub(crate) fn ensure_terminal(
@@ -25,10 +34,30 @@ impl GhostexGpuiApp {
         let escape_endpoint = endpoint.clone();
         let escape_project_id = session.project_id.clone();
         let escape_session_id = session.session_id.clone();
+        // The notice over the terminal follows its connection.
+        let (link_changed, mut link_changes) = futures::channel::mpsc::unbounded::<()>();
+        cx.spawn(async move |app, cx| {
+            while link_changes.next().await.is_some() {
+                if app.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        let machine = session.machine.clone();
         let model = TerminalModel::attach(
             TerminalAttachConfig {
-                base_url: endpoint.base_url,
-                auth_token: endpoint.auth_token,
+                // A Cloud Box's address and sign-in change while it sleeps and wakes.
+                endpoint: Box::new(move || {
+                    let endpoint = match machine.remote_id() {
+                        Some(machine_id) => crate::app::gx_store::cloud_box_endpoint(machine_id)?,
+                        None => endpoint.clone(),
+                    };
+                    Some((endpoint.base_url, endpoint.auth_token))
+                }),
+                link_changed: Box::new(move || {
+                    let _ = link_changed.unbounded_send(());
+                }),
                 project_id: session.project_id.clone(),
                 session_id: session.session_id.clone(),
                 // Provisional: the element's first prepaint resizes to the real bounds.
@@ -92,6 +121,78 @@ impl GhostexGpuiApp {
         .detach();
         self.terminals.insert(session.clone(), view.clone());
         Some(view)
+    }
+
+    /// The notice over `session`'s terminal while its connection is down: what happened, and what
+    /// happens to what is typed.
+    pub(crate) fn render_web_terminal_notice(
+        &self,
+        session: &SessionKey,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<AnyElement> {
+        let (title, body) = match self.terminals.get(session)?.read(cx).model().link_state() {
+            TerminalLinkState::Fine => return None,
+            TerminalLinkState::Reconnecting => (
+                "Reconnecting the terminal…",
+                "It comes back by itself. What you type meanwhile isn't sent.",
+            ),
+            TerminalLinkState::NotRunning => (
+                "The terminal isn't running",
+                "It shows here again once the agent runs.",
+            ),
+            TerminalLinkState::Gone => (
+                "This terminal is gone",
+                "Open the agent again from the sidebar.",
+            ),
+            TerminalLinkState::Refused => {
+                ("The terminal can't connect", "Reload this page to go on.")
+            }
+        };
+        let fill = Hsla::from(titlebar_popup_menu_background());
+        let backdrop = floating_glass_active(window)
+            .then(|| {
+                floating_glass_backdrop(Corners::all(px(8.0)), fill, chrome_uses_light_appearance())
+            })
+            .flatten();
+        Some(
+            div()
+                .absolute()
+                .bottom(px(16.0))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .relative()
+                        .max_w(px(420.0))
+                        .font_family(crate::ui_fonts::UI_FONT)
+                        .px(px(14.0))
+                        .py(px(8.0))
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(titlebar_popup_menu_border_color())
+                        .shadow_lg()
+                        .when(backdrop.is_none(), |card| card.bg(fill.opacity(1.0)))
+                        .children(backdrop)
+                        .child(
+                            div()
+                                .relative()
+                                .text_size(px(13.0))
+                                .text_color(titlebar_active_text_color())
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .relative()
+                                .text_size(px(12.0))
+                                .text_color(titlebar_text_color())
+                                .child(body),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Tells each terminal this page keeps attached what its zmx client is: `visible` for the open

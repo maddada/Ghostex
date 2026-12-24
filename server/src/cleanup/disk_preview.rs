@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
@@ -139,13 +139,14 @@ fn retention_date_from_mtime(path: &Path, retention_days: u32) -> String {
 }
 
 fn list_git_worktrees(repo_path: &Path) -> Vec<(PathBuf, Option<String>)> {
-    let output = Command::new("git")
-        .args(["--no-optional-locks", "worktree", "list", "--porcelain"])
-        .current_dir(repo_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output();
+    let output = crate::platform::git_program::git_command(
+        repo_path,
+        &["--no-optional-locks", "worktree", "list", "--porcelain"],
+    )
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .output();
     let Ok(out) = output else {
         return Vec::new();
     };

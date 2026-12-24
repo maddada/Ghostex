@@ -138,6 +138,8 @@ pub struct ComposerState {
     /// `delivery_card::RETRIED_LIMIT`: one that fails again says "Still not sent" and leads with
     /// Fix it (`composer/delivery_card.rs`).
     pub retried_prompt_ids: Vec<String>,
+    /// The "Not sent" card whose Details are open, by its `promptId` (`composer/delivery_card.rs`).
+    pub delivery_details_open: Option<String>,
     /// The suggested next message Esc hid (`composer/next_message.rs`), until the agent makes
     /// another.
     pub next_message_dismissed: Option<String>,

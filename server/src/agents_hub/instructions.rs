@@ -88,10 +88,9 @@ fn file_row(file: PathBuf, project: &Path, agents: &[HubAgent]) -> HubInstructio
 /// AGENTS.md and CLAUDE.md files in folders inside `project` (not its top folder): from git when
 /// the project is a repository (so ignored folders stay out), else a short walk.
 fn folder_files(project: &Path) -> Vec<PathBuf> {
-    let from_git = crate::platform::process::background_command("git")
-        .arg("-C")
-        .arg(project)
-        .args([
+    let from_git = crate::platform::git_program::git_command(
+        project,
+        &[
             "ls-files",
             "--cached",
             "--others",
@@ -99,10 +98,11 @@ fn folder_files(project: &Path) -> Vec<PathBuf> {
             "--",
             ":(glob)**/AGENTS.md",
             ":(glob)**/CLAUDE.md",
-        ])
-        .output()
-        .ok()
-        .filter(|output| output.status.success());
+        ],
+    )
+    .output()
+    .ok()
+    .filter(|output| output.status.success());
     let mut files: Vec<PathBuf> = match from_git {
         Some(output) => String::from_utf8_lossy(&output.stdout)
             .lines()

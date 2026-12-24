@@ -96,6 +96,7 @@ impl Element for StageElement {
         ))]
         super::control::count_frame();
         let cursor = window.last_cursor_style();
+        crate::app::window::toast::begin_toast_frame(self.stage.entity_id());
         let mut strip = self.stage.update(cx, |stage, cx| {
             stage.settle_into(bounds, cx);
             stage.strip(window, cx)
