@@ -367,8 +367,11 @@ impl Engine<'_> {
     /// CDXC:SettingsSync 2026-11-08 WHY:
     /// Until then a project's playbook key falls back to its folder name (`dir:trading`), so the first step after every start deleted each repository's playbook key on every computer and wrote `dir:` copies; found proving #488's follow-up on two throwaway gxservers.
     fn category_ready(&self, prefix: &str) -> Result<bool, DomainStateError> {
-        if prefix != "coordinator" {
-            return Ok(true);
+        match prefix {
+            "coordinator" => {}
+            "skills" => return Ok(super::lists_bridge::skills_folder_readable(self.state)),
+            BOOSTS_CATEGORY => return Ok(crate::boosts::saved_file_readable(&self.state.paths)),
+            _ => return Ok(true),
         }
         let keys = project_repo_keys(
             self.db,
@@ -412,7 +415,14 @@ impl Engine<'_> {
             if !self.category_ready(prefix)? {
                 continue;
             }
-            let (current, mut defaults) = self.category_values(prefix)?;
+            // The Boosts file stays once it is written, so a damaged or missing one is a loss, not
+            // the user deleting every Boost: the entries give them back in the import.
+            if prefix == BOOSTS_CATEGORY && crate::boosts::saved_file_lost(&self.state.paths) {
+                if let Some(baseline) = self.store.value_baselines.get_mut(prefix) {
+                    baseline.clear();
+                }
+            }
+            let (mut current, mut defaults) = self.category_values(prefix)?;
             // CDXC:Spaces 2026-12-12 WHY: the catalog keeps true for older profiles. A new
             // computer's initial false must not turn Spaces off on those computers when it
             // joins sync. Once a baseline exists, changes in either direction are real edits.
@@ -485,11 +495,25 @@ impl Engine<'_> {
                     // turned off or once it is known to be one (lists_bridge.rs): it goes from
                     // the baseline without a deletion, so no other computer loses it.
                     let extension_skills = super::lists_bridge::extension_skill_names(self.state);
-                    for key in baseline.keys().filter(|key| !current.contains_key(*key)) {
-                        if super::lists_bridge::is_extension_skill_key(key, &extension_skills) {
+                    // CDXC:SettingsSync 2026-12-24 WHY: a skill that is still here but can't be
+                    // sent (too large, a linked folder, unreadable) read as deleted, and every
+                    // other computer removed it. It keeps its place in the baseline, so only its
+                    // folder going away is a deletion.
+                    let unsent = match prefix {
+                        "skills" => super::lists_bridge::unsent_skill_keys(self.state, &current),
+                        _ => Default::default(),
+                    };
+                    for (key, value) in baseline {
+                        if current.contains_key(&key)
+                            || super::lists_bridge::is_extension_skill_key(&key, &extension_skills)
+                        {
                             continue;
                         }
-                        self.edit(key, None);
+                        if unsent.contains(&key) {
+                            current.insert(key, value);
+                        } else {
+                            self.edit(&key, None);
+                        }
                     }
                 }
             }
@@ -510,6 +534,10 @@ impl Engine<'_> {
             }
             let (current, _) = self.category_values(prefix)?;
             let extension_skills = super::lists_bridge::extension_skill_names(self.state);
+            let unsent_skills = match prefix {
+                "skills" => super::lists_bridge::unsent_skill_keys(self.state, &current),
+                _ => Default::default(),
+            };
             let wanted: Vec<(String, Option<Value>, String)> = self
                 .store
                 .entries
@@ -523,6 +551,8 @@ impl Engine<'_> {
                 .filter(|entry| {
                     !super::lists_bridge::is_extension_skill_key(&entry.key, &extension_skills)
                 })
+                // Nor is the folder of a skill this computer can't send replaced by an older copy.
+                .filter(|entry| !unsent_skills.contains(&entry.key))
                 .map(|entry| {
                     (
                         entry.key.clone(),

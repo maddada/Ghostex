@@ -274,7 +274,10 @@ pub(crate) fn handle_refresh_http(
             fs::read_to_string(source)
                 .map_err(|error| format!("Could not read {}: {error}", source.display()))
         })
-        .and_then(|html| prepare_page(&html, source.parent().unwrap_or(Path::new("/"))));
+        .and_then(|html| match super::doubled_page_refusal(&html) {
+            Some(refusal) => Err(refusal),
+            None => prepare_page(&html, source.parent().unwrap_or(Path::new("/"))),
+        });
     let prepared = match prepared {
         Ok(prepared) => prepared,
         Err(message) => return refused(endpoint_path, request_id, "badRequest", &message),
