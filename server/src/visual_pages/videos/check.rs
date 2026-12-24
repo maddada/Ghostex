@@ -13,12 +13,8 @@ use serde_json::{json, Value};
 
 use crate::server::{AppState, RoutedResponse};
 
-use super::{
-    super::{answers::reply, serve::VISUAL_PAGE_ROUTE_PREFIX, store::page_exists},
-    convert::Converter,
-    files,
-    separate::normal_range_copy,
-};
+use super::super::{answers::reply, serve::VISUAL_PAGE_ROUTE_PREFIX, store::page_exists};
+use super::{convert::Converter, files, separate::normal_range_copy};
 
 const SUFFIX: &str = "/video-check";
 const BODY_MAX_BYTES: usize = 4 * 1024;
