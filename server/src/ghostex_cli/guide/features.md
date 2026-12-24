@@ -5233,7 +5233,8 @@ your phone records or mirrors its screen, and then off again when that stops,
 unless you changed it in between; "Turn off for now" lets it turn on again the
 next time. To stop that, turn off "Turn on Broadcast mode automatically" in
 Settings > Interface > Broadcast Mode (`broadcastAutoOn`, on by default); then a click
-on the pill turns Broadcast mode off right away. While it is on, each agent turn
+on the pill turns Broadcast mode off right away. Newer phone apps have the same switch in the
+phone's Settings > Privacy & Analytics. While Broadcast mode is on, each agent turn
 carries a one-line note asking the agent not to print keys, emails or IPs in
 full. An agent can turn it on or off with `ghostex broadcast on|off` or
 `ghostex settings set screenshotMode true` (or `false`), and check it with
