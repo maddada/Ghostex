@@ -933,6 +933,7 @@ async fn create_new_for_move(
     made.checkout = Some(PreparedWorktreeCheckout {
         branch: target.branch.clone(),
         created: true,
+        created_branch: true,
         path: target.path.clone(),
     });
     let create = run_project_worktree_action(
