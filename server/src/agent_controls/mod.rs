@@ -713,10 +713,15 @@ async fn answer(
                 .ok_or_else(|| bad("Say from before when."))?;
             unused_projects(state, before)?
         }
-        "phones" => json!({
-            "phones": crate::remote_access::phone_apps::phone_apps_json(),
-            "computerVersion": crate::constants::GXSERVER_VERSION,
-        }),
+        "phones" => {
+            let db = open_db(state)?;
+            let devices = crate::remote_access::paired_devices::list_paired_devices_json(&db)
+                .map_err(|error| bad(error.to_string()))?;
+            json!({
+                "phones": crate::remote_access::phone_apps::phone_apps_json(&devices),
+                "computerVersion": crate::constants::GXSERVER_VERSION,
+            })
+        }
         "spaces" => internal_rpc(state, "/api/readSidebarSpaces", json!({}))
             .await
             .map_err(bad)?,
