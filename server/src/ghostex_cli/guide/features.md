@@ -2580,7 +2580,11 @@ answers Yes only while the chat box is empty; with a draft it sends the draft.
 Once Ghostex has the answer, the row says Approved or Denied (or the words you
 picked, such as "Yes, and don't ask again for …") and the command for a few seconds, then leaves; the list above the chat box is
 the only bar there, with the agent's status on its top line. While the chat box
-is maximized, or a question card is open, the approval shows as its own card.
+is maximized, or a question card is open, the approval shows as its own card. An
+approval that was already answered, by you elsewhere or by Autopilot, leaves
+every list; pressing Allow or Deny just too late says how it ended ("Already
+allowed by Autopilot."). While Autopilot decides, a thread's approval in the
+Inbox says "Autopilot is looking at this." beside Allow and Deny.
 An OMP bash approval keeps Allow and Deny, in the chat, on the phone and in a
 coordinator, when OMP's dialog shows its whole command on one line. An OMP
 approval that Ghostex cannot firmly tie to its request (one that shows only

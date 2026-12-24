@@ -7,16 +7,20 @@ use crate::server::coordinator_remote_runtime::{tick_at, RemoteReport, RemoteSup
 
 const MINUTE: i64 = 60_000;
 
-struct Remote {
+pub(super) struct Remote {
     _temp: tempfile::TempDir,
     _local_temp: tempfile::TempDir,
-    local: Arc<AppState>,
+    pub(super) local: Arc<AppState>,
+    pub(super) remote: Arc<AppState>,
+    /// The thread there, and the coordinator here.
+    pub(super) thread: (String, String),
+    pub(super) coordinator: (String, String),
     transcript: std::path::PathBuf,
 }
 
 /// The thread's computer (S5r, "headless") with one Claude session that its hooks left working,
 /// its transcript holding `transcript`; and this computer (S6l) with a coordinator linked to it.
-async fn remote_thread(transcript: &str) -> Remote {
+pub(super) async fn remote_thread(transcript: &str) -> Remote {
     let remote_temp = tempfile::tempdir().expect("tempdir");
     let remote_paths = get_gxserver_paths(Some(remote_temp.path().to_path_buf()));
     std::fs::create_dir_all(remote_paths.config_file.parent().expect("config directory"))
@@ -143,21 +147,34 @@ async fn remote_thread(transcript: &str) -> Remote {
         .expect("coordinator");
     crate::coordinators::link_remote_thread(
         &db,
-        &("S5r".to_string(), project_id, session_id),
-        &(local_project_id, coordinator_id),
+        &("S5r".to_string(), project_id.clone(), session_id.clone()),
+        &(local_project_id.clone(), coordinator_id.clone()),
         "Bisect the kernel",
         "Bisect the kernel",
     )
     .expect("link");
+    // The thread's computer keeps which coordinator started it.
+    let remote_db = crate::storage::open_gxserver_database(&remote_paths).expect("db");
+    let started_by =
+        crate::ids::create_global_session_ref("S6l", &local_project_id, &coordinator_id);
+    remote_db
+        .execute(
+            "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.remoteCoordinatorThreadOf', ?1) WHERE sessionId = ?2",
+            [&started_by, &session_id],
+        )
+        .expect("started by the coordinator");
     Remote {
         _temp: remote_temp,
         _local_temp: local_temp,
         local,
+        remote,
+        thread: (project_id, session_id),
+        coordinator: (local_project_id, coordinator_id),
         transcript: transcript_path,
     }
 }
 
-async fn pass(
+pub(super) async fn pass(
     remote: &Remote,
     memory: &Arc<Mutex<RemoteSupervisorMemory>>,
     now: i64,
