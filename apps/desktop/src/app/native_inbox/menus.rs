@@ -115,7 +115,7 @@ pub(super) fn item_menu(
         // Sending, answered elsewhere, or from a Ghostex that lists no menu with its items yet.
         let dismiss = &row["dismiss"];
         let label = text(dismiss, "label");
-        let dismiss = (on_screen && !answered && dismiss.is_object())
+        let dismiss = (!answered && dismiss.is_object())
             .then(|| item(label, "x", run("notNeeded", label, &dismiss["command"])))
             .flatten();
         return item("Open chat", "message", chat)
