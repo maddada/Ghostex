@@ -87,8 +87,8 @@ async fn run_once(state: &Arc<AppState>, last_looked_at: &mut Option<SessionKey>
     else {
         return;
     };
-    if let Some(last) = last_looked_at {
-        let next = marked.partition_point(|key| &*key <= last);
+    if let Some(last) = last_looked_at.as_ref() {
+        let next = marked.partition_point(|key| key <= last);
         marked.rotate_left(next);
     }
     let (mut looks, mut closes) = (0, 0);
