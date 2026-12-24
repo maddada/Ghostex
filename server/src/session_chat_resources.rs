@@ -1440,6 +1440,9 @@ mod tests {
         let v2 = crate::session_chat_queue::bump_inbox_version("p-test", "s-test");
         let v3 = crate::session_chat_queue::bump_inbox_version("p-test", "s-test");
         assert!(v2 > v1 && v3 > v2);
+        // And a later gxserver run starts ahead of every version this one can reach, so a client
+        // that kept a sleeping chat never takes the new run's Inbox for an old one.
+        assert!(v1 > 1_700_000_000_000);
 
         // Forgetting restores waiting state (for Mark as unread on seen-only pages).
         forget_page_answered_immediately(page_id);
