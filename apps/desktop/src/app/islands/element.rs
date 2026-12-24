@@ -117,6 +117,8 @@ impl Element for StageElement {
     ) {
         // Before the islands, so the strip hears everything before a chat or a terminal does.
         pointer::listen(&self.stage, lid.clone(), window);
+        self.stage
+            .update(cx, |stage, _| stage.lid = Some(lid.clone()));
         strip.paint(window, cx);
         let stage = self.stage.read(cx);
         match stage.held.as_ref().map(|hold| hold.what) {
