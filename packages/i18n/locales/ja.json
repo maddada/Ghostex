@@ -8874,5 +8874,7 @@
  "Couldn't apply the permission level everywhere": "権限レベルをすべてには適用できませんでした",
  "The lower level is saved but isn't in effect everywhere yet. Ghostex keeps trying, or restart Ghostex to apply it.": "低いほうのレベルを保存しましたが、まだすべてには反映されていません。Ghostex は再試行を続けます。すぐに適用するには Ghostex を再起動してください。",
  "Kept your lower permission level": "低いほうの権限レベルを維持しました",
- "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "どちらの権限レベルが新しいか判断できなかったため、Ghostex は低いほうを維持しました。上げるには「設定 > エージェントの権限」を開いてください。"
+ "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "どちらの権限レベルが新しいか判断できなかったため、Ghostex は低いほうを維持しました。上げるには「設定 > エージェントの権限」を開いてください。",
+ "unsend": "送信取り消し",
+ "send now": "今すぐ送信"
 }

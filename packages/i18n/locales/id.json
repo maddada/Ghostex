@@ -8869,5 +8869,7 @@
  "Couldn't apply the permission level everywhere": "Tidak dapat menerapkan tingkat izin di semua tempat",
  "The lower level is saved but isn't in effect everywhere yet. Ghostex keeps trying, or restart Ghostex to apply it.": "Tingkat yang lebih rendah sudah disimpan, tetapi belum berlaku di semua tempat. Ghostex terus mencoba, atau mulai ulang Ghostex untuk menerapkannya.",
  "Kept your lower permission level": "Tingkat izin Anda yang lebih rendah dipertahankan",
- "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex tidak dapat memastikan tingkat izin mana yang lebih baru, jadi tingkat yang lebih rendah dipertahankan. Untuk menaikkannya, buka Pengaturan > Izin Agen."
+ "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex tidak dapat memastikan tingkat izin mana yang lebih baru, jadi tingkat yang lebih rendah dipertahankan. Untuk menaikkannya, buka Pengaturan > Izin Agen.",
+ "unsend": "batal kirim",
+ "send now": "kirim sekarang"
 }

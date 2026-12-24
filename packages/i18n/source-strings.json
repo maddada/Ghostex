@@ -8994,6 +8994,8 @@
  "instead.",
  "macOS permissions",
  "seconds",
+ "send now",
+ "unsend",
  "with another device",
  "{agent} didn't send its model list. Check that it is installed and signed in, then try again.",
  "{extension} didn't finish",

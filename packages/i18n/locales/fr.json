@@ -8870,5 +8870,7 @@
  "Couldn't apply the permission level everywhere": "Impossible d'appliquer le niveau d'autorisation partout",
  "The lower level is saved but isn't in effect everywhere yet. Ghostex keeps trying, or restart Ghostex to apply it.": "Le niveau inférieur est enregistré, mais ne s'applique pas encore partout. Ghostex continue d'essayer, ou redémarrez Ghostex pour l'appliquer.",
  "Kept your lower permission level": "Votre niveau d'autorisation inférieur est conservé",
- "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex n'a pas pu déterminer quel niveau d'autorisation est le plus récent et a donc gardé le plus bas. Pour l'augmenter, ouvrez Paramètres > Autorisations des agents."
+ "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex n'a pas pu déterminer quel niveau d'autorisation est le plus récent et a donc gardé le plus bas. Pour l'augmenter, ouvrez Paramètres > Autorisations des agents.",
+ "unsend": "annuler l'envoi",
+ "send now": "envoyer maintenant"
 }

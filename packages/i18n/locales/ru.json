@@ -8873,5 +8873,7 @@
  "Couldn't apply the permission level everywhere": "Не удалось применить уровень разрешений везде",
  "The lower level is saved but isn't in effect everywhere yet. Ghostex keeps trying, or restart Ghostex to apply it.": "Более низкий уровень сохранён, но действует ещё не везде. Ghostex продолжает попытки, или перезапустите Ghostex, чтобы применить его.",
  "Kept your lower permission level": "Сохранён более низкий уровень разрешений",
- "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex не смог определить, какой уровень разрешений новее, поэтому оставил более низкий. Чтобы повысить его, откройте Настройки > Разрешения агентов."
+ "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex не смог определить, какой уровень разрешений новее, поэтому оставил более низкий. Чтобы повысить его, откройте Настройки > Разрешения агентов.",
+ "unsend": "отменить отправку",
+ "send now": "отправить сейчас"
 }

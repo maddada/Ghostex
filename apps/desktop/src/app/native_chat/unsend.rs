@@ -1,12 +1,20 @@
-//! Unsend in the chat: the arrow, the countdown and the three dots beside a message that still
-//! waits to leave, and the keys that take it back. The waiting itself is the chat core's
+//! Unsend in the chat: the three dots, the arrow and the countdown beside a message that still
+//! waits to leave, and the keys that take it back or send it now, named under it. The waiting itself is the chat core's
 //! (packages/gx-chat-core/src/composer/unsend.rs, with the user's words).
-//! SEE-ALSO: apps/mobile/app/src/chat/native/transcript/UnsendControls.tsx draws the same.
+//!
+//! CDXC:SessionChat 2026-12-24 DECISION:
+//! User: "we need to show the hotkey to unsend the sent message somehow on screen easily no in the
+//! tooltip" and "i dont like the order of the buttons". Picked on the Live page: "A line under the
+//! message" (both keys in words, beside the time) and the order dots, Unsend, countdown, with the
+//! countdown beside the message.
+//! SEE-ALSO: apps/mobile/app/src/chat/native/transcript/UnsendControls.tsx draws the same buttons
+//! (no keys on the phone).
 
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::native_chat::cursor::ChatCursor as _;
 use ghostex_gx_chat_core::composer::unsend as rules;
+use ghostex_gx_chat_core::transcript::chat_look::UserStyle;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -25,6 +33,8 @@ const SEND_NOW_HOTKEY: &str = "sendWaitingNow";
 const GROUP: &str = "native-chat-unsend";
 /// Marks these buttons for the keyboard (`presses_control`).
 const KEY_CONTEXT: &str = "NativeChatUnsend";
+/// What keeps the countdown, which sends, apart from Unsend beside it.
+const APART: f32 = 5.0;
 
 /// How long a message sent from this chat box waits, in ms; 0 while Unsend is off.
 pub(super) fn wait_ms() -> u64 {
@@ -179,16 +189,17 @@ impl NativeChatView {
             .is_some_and(|waiting| !waiting.is_empty())
     }
 
-    /// Beside a message that waits out its Unsend: the arrow, the countdown (a click sends it
-    /// now) and the three dots. While its picture uploads, the caller's `spinner` stands in the
-    /// countdown's place. Answers how many 24px slots that is (`delivery_indicator`).
+    /// Beside a message that waits out its Unsend: the three dots, the arrow and, next to the
+    /// message, the countdown (a click sends it now). A bubble at the left has them on its right,
+    /// so there the order is mirrored. While its picture uploads, the caller's `spinner` stands in
+    /// the countdown's place. Answers its width too (`delivery_indicator`).
     pub(super) fn unsend_indicator(
         &self,
         message: &Value,
         spinner: impl FnOnce() -> Option<AnyElement>,
         p: &ChatAppearance,
         cx: &Context<Self>,
-    ) -> Option<(AnyElement, usize)> {
+    ) -> Option<(AnyElement, f32)> {
         let id = text(message, "id");
         let waiting = self.unsending(&id).filter(|_| !self.in_subagent)?;
         let s = p.scale;
@@ -228,15 +239,14 @@ impl NativeChatView {
                 chat.invoke(json!({"type":"unsend","messageId":taken}), cx);
             }));
         let sent = id.clone();
-        let middle = if waiting["attaching"] == true {
+        let last = if waiting["attaching"] == true {
             spinner()
         } else {
             Some(
                 SendNowTimer {
                     button: button("unsend-send-now", "Send now")
                         .tooltip(|window, cx| {
-                            crate::app::screenshot_mode::tooltip(send_now_tooltip())
-                                .build(window, cx)
+                            crate::app::screenshot_mode::tooltip("Send now").build(window, cx)
                         })
                         .on_click(cx.listener(move |chat, _, _, cx| {
                             chat.invoke(json!({"type":"sendWaitingNow","messageId":sent}), cx);
@@ -249,7 +259,7 @@ impl NativeChatView {
                 .into_any_element(),
             )
         };
-        let slots = 2 + usize::from(middle.is_some());
+        let width = if last.is_some() { 78.0 + APART } else { 50.0 };
         let more = button("unsend-more", "More actions")
             .child(icon("titlebar/dots.svg", 13.0, p.muted))
             .on_click(
@@ -273,17 +283,71 @@ impl NativeChatView {
                     }
                 }),
             );
-        Some((
+        let mirrored = p.left_aligned() && p.chat_look.user_style == UserStyle::Default;
+        let row = div().flex().items_center().gap(px(2.0 * s));
+        let row = if mirrored {
+            row.children(last.map(|last| div().mr(px(APART * s)).child(last)))
+                .child(arrow)
+                .child(more)
+        } else {
+            row.child(more)
+                .child(arrow)
+                .children(last.map(|last| div().ml(px(APART * s)).child(last)))
+        };
+        Some((row.into_any_element(), width))
+    }
+
+    /// The keys under the message they act on, in words, while it waits: Esc unsends the newest
+    /// waiting message, so only that one has them. Send now's key shows while a press would send,
+    /// which takes an empty chat box ([`Self::send_waiting_on_key`]).
+    pub(super) fn unsend_keys(&self, id: &str, p: &ChatAppearance) -> Option<AnyElement> {
+        let newest = self.snapshot["unsending"].as_array()?.last()?;
+        if newest["id"] != id || self.in_subagent {
+            return None;
+        }
+        let s = p.scale;
+        let key = |label: String, words: gpui::SharedString| {
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(5.0 * s))
+                .whitespace_nowrap()
+                .child(
+                    div()
+                        .px(px(4.0 * s))
+                        .rounded(px(4.0 * s))
+                        .border_1()
+                        .border_color(p.border)
+                        .text_size(px(11.0 * s))
+                        .line_height(px(15.0 * s))
+                        .text_color(p.foreground)
+                        .child(label),
+                )
+                .child(words)
+        };
+        let sends = newest["attaching"] != true
+            && self.draft.is_empty()
+            && !self.attachments_on_their_way();
+        let send_now = sends
+            .then(|| configured_label(SEND_NOW_HOTKEY))
+            .flatten()
+            .map(|label| key(label, ghostex_i18n::tr("send now").into()));
+        Some(
             div()
                 .flex()
                 .items_center()
-                .gap(px(2.0 * s))
-                .child(arrow)
-                .children(middle)
-                .child(more)
+                .gap(px(12.0 * s))
+                .mr(px(8.0 * s))
+                .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME * s))
+                .text_color(p.muted)
+                .child(key(
+                    super::keyboard::chat_chord_label("escape"),
+                    ghostex_i18n::tr("unsend").into(),
+                ))
+                .children(send_now)
                 .into_any_element(),
-            slots,
-        ))
+        )
     }
 
     /// Esc while a message waits: it comes back to the chat box and the agent keeps working, so
@@ -366,21 +430,20 @@ fn hotkey(id: &str, cx: &App) -> Option<gpui::Keystroke> {
     gpui::Keystroke::parse_with_os(&key, cx.platform_info().os).ok()
 }
 
-/// "Unsend  Esc", the key in the user's own keycaps.
+/// "Unsend (Ctrl+Z)": the other key, since Esc stands under the message; the word alone where the
+/// user took the hotkey away.
 fn unsend_tooltip() -> String {
-    format!(
-        "{} ({})",
-        ghostex_i18n::tr("Unsend"),
-        super::keyboard::chat_chord_label("escape")
-    )
+    let name = ghostex_i18n::tr("Unsend");
+    match configured_label(HOTKEY) {
+        Some(key) => format!("{name} ({key})"),
+        None => name.to_string(),
+    }
 }
 
-/// The key alone, since the arrow under the pointer already says what a click does; the words only
-/// where the user took the key away.
-fn send_now_tooltip() -> String {
+/// A hotkey as the user has it now, in this keyboard's keycaps; `None` where they took it away.
+fn configured_label(id: &str) -> Option<String> {
     let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
-    crate::app::hotkeys::gpui_configured_hotkey_key_in(&snapshot, SEND_NOW_HOTKEY)
+    crate::app::hotkeys::gpui_configured_hotkey_key_in(&snapshot, id)
         .filter(|chord| !chord.is_empty())
         .map(|chord| super::keyboard::chat_chord_label(&chord))
-        .unwrap_or_else(|| ghostex_i18n::tr("Send now").to_string())
 }

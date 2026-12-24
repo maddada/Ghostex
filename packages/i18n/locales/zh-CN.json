@@ -8876,5 +8876,7 @@
  "Couldn't apply the permission level everywhere": "无法在所有地方应用权限级别",
  "The lower level is saved but isn't in effect everywhere yet. Ghostex keeps trying, or restart Ghostex to apply it.": "较低的级别已保存，但尚未在所有地方生效。Ghostex 会继续尝试，你也可以重启 Ghostex 来应用它。",
  "Kept your lower permission level": "已保留较低的权限级别",
- "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex 无法判断哪个权限级别更新，因此保留了较低的级别。要提高它，请打开 设置 > 智能体权限。"
+ "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex 无法判断哪个权限级别更新，因此保留了较低的级别。要提高它，请打开 设置 > 智能体权限。",
+ "unsend": "撤回",
+ "send now": "立即发送"
 }
