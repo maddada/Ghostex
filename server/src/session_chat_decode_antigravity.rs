@@ -15,6 +15,8 @@ step log. One mirror row per rendered message, in this shape:
     {"stepIndex": 2, "part": "tool", "createdAt": "…", "toolType": "GENERIC",
      "text": "The command exited with code 0.\nOutput:\npong", "isError": true}
     {"stepIndex": 64, "part": "compaction", "createdAt": "…", "endsTurn": true}
+    {"stepIndex": 65, "part": "error", "createdAt": "…", "text": "Antigravity stopped at its usage limit.",
+     "usageLimit": true}
 
 `stepIndex` is the CLI's own trajectory index, so ids are stable across mirror
 rewrites; a planner step's reasoning row (its thinking) and message row share
@@ -311,6 +313,17 @@ pub fn decode_antigravity_transcript_line(
             }
             Some(message(SessionChatRole::Assistant, blocks))
         }
+        // The error a turn ended on, marked like Claude's failed calls.
+        "error" => {
+            let code = if record.get("usageLimit") == Some(&Value::Bool(true)) {
+                "rate_limit"
+            } else {
+                "unknown"
+            };
+            let mut failed = message(SessionChatRole::Assistant, vec![text_block(text?)]);
+            failed.api_error = Some(code.to_string());
+            Some(failed)
+        }
         "tool" => {
             let is_error = (record.get("isError") == Some(&Value::Bool(true))).then_some(true);
             Some(message(
@@ -333,6 +346,7 @@ planner step that answers in prose WITHOUT asking for tools is the turn's last
 step (a step with tool calls is always followed by the tool's result and
 another planner step), unless the mirror marked it `awaitsBackgroundTasks`.
 A `/compact` gets no reply: its compaction row, marked `endsTurn`, closes it.
+An `error` row is the error the turn ended on.
 Interrupts write no closing row, so ready-state recovery for them rides the
 agent-hook activity signal like Pi's.
 */
@@ -375,6 +389,11 @@ pub fn decode_antigravity_turn_lifecycle(
                 timestamp,
             })
         }
+        "error" => Some(SessionChatTurnLifecycle {
+            state: SessionChatTurnLifecycleState::Completed,
+            turn_id,
+            timestamp,
+        }),
         _ => None,
     }
 }

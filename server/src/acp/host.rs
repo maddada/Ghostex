@@ -362,6 +362,8 @@ pub(super) struct HostArgs {
     pub(super) model: Option<String>,
     pub(super) effort: Option<String>,
     pub(super) channel_secret_file: Option<String>,
+    /// Open a resumed conversation now instead of at the first message (`driver_codex.rs`).
+    pub(super) open_now: bool,
     pub(super) profile: AcpLaunchProfile,
 }
 
@@ -376,6 +378,7 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
     let mut model = None;
     let mut effort = None;
     let mut channel_secret_file = None;
+    let mut open_now = false;
     let mut wrapper_bin: Option<String> = None;
     let mut wrapper_slot: Option<String> = None;
     let mut profile = AcpLaunchProfile::default();
@@ -511,6 +514,7 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                 i += 1;
                 channel_secret_file = args.get(i).cloned();
             }
+            super::OPEN_NOW_FLAG => open_now = true,
             other => return Err(format!("Unknown acp-host option: {other}")),
         }
         i += 1;
@@ -542,6 +546,7 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
         model,
         effort,
         channel_secret_file,
+        open_now,
         profile,
     })
 }
@@ -2761,10 +2766,14 @@ fn run_generic(
         wanted
     };
     if spec.family == "antigravity" {
-        crate::ghostex_tools::ensure_antigravity_acp_cli_sandbox_read_allow(
-            &crate::resume_lookup::home_dir(),
-            private_profile,
-        );
+        let home = crate::resume_lookup::home_dir();
+        if private_profile {
+            crate::ghostex_tools::ensure_antigravity_acp_cli_sandbox_read_allow(
+                &super::antigravity_profile::app_data_dir(&home).join("settings.json"),
+            );
+        } else {
+            super::antigravity_rules::prepare(&home, parsed.read_only, &mut argv);
+        }
     }
     let record_target = endpoint
         .as_ref()

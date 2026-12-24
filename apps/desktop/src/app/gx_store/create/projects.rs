@@ -60,8 +60,8 @@ impl GhostexGpuiApp {
                 let _ = this.update(cx, |this, cx| {
                     this.gx_store_create_toast(
                         "error",
-                        "Couldn't remove the project",
-                        Some("It's still in the sidebar. Try again, or restart Ghostex if it keeps happening."),
+                        ghostex_i18n::tr("Couldn't remove the project"),
+                        Some(ghostex_i18n::tr("It's still in the sidebar. Try again, or restart Ghostex if it keeps happening.")),
                         cx,
                     )
                 });
@@ -211,8 +211,8 @@ impl GhostexGpuiApp {
                 let _ = this.update(cx, |this, cx| {
                     this.gx_store_create_toast(
                         "error",
-                        "Couldn't close the project",
-                        Some("It's still in the sidebar. Try again, or restart Ghostex if it keeps happening."),
+                        ghostex_i18n::tr("Couldn't close the project"),
+                        Some(ghostex_i18n::tr("It's still in the sidebar. Try again, or restart Ghostex if it keeps happening.")),
                         cx,
                     )
                 });
