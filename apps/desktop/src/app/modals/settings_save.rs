@@ -394,6 +394,7 @@ impl GhostexGpuiApp {
         self.apply_gpui_command_pane_side_from_saved_settings(settings_snapshot);
         if self.is_lead_window() {
             self.ghostex_capture_settings_changed(settings_snapshot, cx);
+            self.hey_ghostex_settings_changed(settings_snapshot, cx);
         }
         // Scrollbars redraws every window, cached chat and Beads views included. Back on System,
         // the computer's answer is read again: it was not followed while Always or While scrolling.

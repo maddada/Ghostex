@@ -1216,6 +1216,10 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Hotkey mode** `dictateHotkeyMode` (one of auto | toggle | hold; default auto): Auto: tap to start and tap again to stop, or hold for 300 ms or more and it stops when you let go. Toggle: every press starts or stops. Hold: it records only while you hold the keys. Escape cancels. Option labels: auto = Auto, toggle = Toggle, hold = Hold.
 - **Microphone** `dictateMicrophone` (text, default (empty)): The microphone this computer records dictation from. System default follows the input device chosen in your sound settings.
 - **Insert with spacing** `dictateInsertSpacing` (boolean, default true): Adds a space before or after the text when the characters next to the caret need one.
+### Hey Ghostex
+
+- **Listen for “Hey Ghostex”** `heyGhostexEnabled` (boolean, default false) [not agent-writable]: Say the name in any app, talk, circle things on the screen and end with “over”. It goes to the right coordinator, with a picture of each circle. Your microphone stays on, and only this computer listens.
+- **Your voice** `heyGhostexSetup` (Settings UI row without a settings key; use `ghostex settings open`): Say the name three times again, for example when it often misses you.
 ### Past recordings
 
 - **Dictation history** `voiceAgentDictationHistory` (Settings UI row without a settings key; use `ghostex settings open`): Every recording you made with the dictation microphone, newest first, with its text and the engine that made it. Play, download or delete a recording, copy its text, recover one you cancelled, or transcribe one that failed (the text is copied to your clipboard too). Recordings stay on this computer for 60 days, or until you delete them.

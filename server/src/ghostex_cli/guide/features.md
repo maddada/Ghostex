@@ -2869,6 +2869,34 @@ your recording is safe with Try again (or Open settings); the microphone is
 greyed while that computer's engine can't transcribe, and a long press on it
 offers Transcribe previous.
 Settings: `dictateHotkeyMode`, `dictateMicrophone`, `dictateInsertSpacing` (this computer's own); Dictate's engine and language are saved by each computer's gxserver and changed in Settings > Dictation (`ghostex settings open --tab dictation`). Hotkey: Dictate (`toggleDictation`).
+Hey Ghostex lets you talk to a coordinator from any app, without opening Ghostex. It
+is off until you turn it on in Settings > Dictation > Hey Ghostex (Listen for “Hey
+Ghostex”), on macOS, Windows and Linux. It needs Hex, which writes down what you say
+on this computer. Turning it on asks you to say the name three times, so it learns
+your voice, and on a Mac it asks for Screen Recording, so you can circle things. Then
+say "Hey Ghostex" and keep talking. A card at the bottom of the screen shows your
+words, and you can draw on the screen right away: circle something and it becomes a
+numbered picture, placed in the sentence where you were. Press the arrow on the card
+to use the mouse in your apps again, and the pen to draw again. End with "over": it
+goes out after three quiet seconds, and "over" in the middle of a sentence changes
+nothing. Say "cancel" or press ✕ to stop. If the name was heard by mistake, the card
+goes away by itself after a few seconds and nothing is sent. Your words and the
+pictures go to a coordinator: the one you name, the main coordinator of the project
+you name, or the one Ghostex's Background model picks from your words and the app on
+your screen. When it could be several, the card asks "Which project is this for?";
+click one or say its name. After "Sent to …" you have ten seconds to press Undo; Open
+shows that coordinator. If there is no coordinator yet, start one first. A small tab
+at the edge of the screen shows that it listens: click it to pause or listen again,
+and drag it to another height, the other edge or another screen. While it is on, the
+microphone stays open, and only this computer listens: the sound is kept in memory
+for a few seconds and thrown away until you say the name. It stays quiet while you
+dictate, talk with the voice agent or have the computer locked. It uses Dictation's
+Microphone; with none picked it prefers the computer's own over a Bluetooth headset,
+whose sound gets worse while its microphone is open. If it often misses you, press
+Say it again under Your voice. What you said is kept in Past recordings, except when
+the name was heard by mistake. It is set for each computer, and there is no phone
+version.
+Setting: `heyGhostexEnabled` (only the user turns it on, in the Settings window).
 Read aloud speaks the agent's replies, so you can follow a session while you
 drive or walk. It is in beta and off by default: switch on Read aloud in
 Settings > Extensions > Staff picks (or the Beta tab). On the computer, point at an
@@ -3239,8 +3267,12 @@ approval Antigravity shows on its own screen (a chat that is not Native): it
 leaves every one for you.
 Mode in the model list switches Antigravity between Default, Accept edits, Auto (edits and safe
 commands run without asking) and Plan, and the row always shows the mode
-Antigravity is really in. The context meter shows how many tokens Antigravity's
-latest step filled; Antigravity does not report its window size, so the meter
+Antigravity is really in. A Native Antigravity chat also follows the `allow`,
+`deny` and `ask` permission rules saved in Antigravity's own settings
+(`~/.gemini/antigravity-cli/settings.json`), and picks up a changed rule the
+next time it starts; a read-only chat leaves the `allow` rules out. The context
+meter shows how many tokens Antigravity's latest step filled; Antigravity does
+not report its window size, so the meter
 shows no percentage. When Antigravity hits a usage quota or rate limit, its chat
 shows a quota card with the reset countdown and **Wait for reset**, **Switch model**,
 **Terminal view**, and **Dismiss** buttons, while its sidebar row shows a red dot
@@ -5229,7 +5261,8 @@ your phone records or mirrors its screen, and then off again when that stops,
 unless you changed it in between; "Turn off for now" lets it turn on again the
 next time. To stop that, turn off "Turn on Broadcast mode automatically" in
 Settings > Interface > Broadcast Mode (`broadcastAutoOn`, on by default); then a click
-on the pill turns Broadcast mode off right away. While it is on, each agent turn
+on the pill turns Broadcast mode off right away. Newer phone apps have the same switch in the
+phone's Settings > Privacy & Analytics. While Broadcast mode is on, each agent turn
 carries a one-line note asking the agent not to print keys, emails or IPs in
 full. An agent can turn it on or off with `ghostex broadcast on|off` or
 `ghostex settings set screenshotMode true` (or `false`), and check it with
@@ -5486,6 +5519,8 @@ waits until the hub lists the new model. Chats already running or resumed keep t
 model typed with `/model` or `--model` runs as typed, and the saved choice itself is not
 rewritten. Turn it off with **Follow new model versions** under Defaults
 (`agentModelsFollowNewest`).
+New Codex chats start on the model set in Codex's own `config.toml`, else on the newest GPT Sol.
+A Default model, or a model you picked in chat since you last changed that file, comes first.
 An agent set to Native needs no session resume hook, so its row and expanded panel
 show nothing about hooks, starting it never asks for one, and `ghostex agent-hooks
 status` lists its hook as not needed; switching it back to Terminal-based brings them back.
