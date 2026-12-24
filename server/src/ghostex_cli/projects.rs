@@ -12,6 +12,9 @@ use super::output::print_json;
 use super::rpc::{call_gxserver_rpc, CliResult};
 
 pub(crate) fn run(args: &[String]) -> CliResult<()> {
+    if let Some(verb @ ("close" | "reopen")) = args.first().map(String::as_str) {
+        return super::agent_controls::projects(verb, &args[1..]);
+    }
     let parsed = parse_args(args);
     let flags = &parsed.flags;
     let all = flags.truthy("all");

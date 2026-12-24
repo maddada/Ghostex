@@ -21,8 +21,9 @@ use super::card;
 use super::floating::{Floating, watch};
 use super::flow::render_image;
 use super::picture::{self, INK, PEN};
+use super::said::Said;
 use super::screens;
-use super::state::{Circle, Stage};
+use super::state::{Circle, Stage, Stroke};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::placement::Screen;
 use crate::app::ghostex_capture::{grab, platform};
@@ -103,6 +104,7 @@ impl GhostexGpuiApp {
         let places: Vec<Screen> = shots.iter().map(|(screen, ..)| screen.clone()).collect();
         if places.is_empty() {
             talk.no_pen = true;
+            self.hey_ghostex.early = None;
             self.show_hey_ghostex_card(cx);
             return;
         }
@@ -121,6 +123,7 @@ impl GhostexGpuiApp {
             .collect();
         let round = talk.pen_round;
         let app = cx.weak_entity();
+        self.hey_ghostex_pen_opens();
         cx.defer(move |cx| {
             for (index, screen) in places.into_iter().enumerate() {
                 let owner = app.clone();
@@ -157,11 +160,13 @@ impl GhostexGpuiApp {
                     app.redraw_hey_ghostex(cx);
                 });
             }
+            let _ = app.update(cx, |app, cx| app.follow_hey_ghostex_early(cx));
         });
     }
 
     /// The arrow button: the mouse works in the apps again.
     pub(super) fn hey_ghostex_mouse(&mut self, cx: &mut Context<Self>) {
+        self.hey_ghostex.early = None;
         self.close_hey_ghostex_screens(cx);
         self.show_hey_ghostex_card(cx);
     }
@@ -183,39 +188,62 @@ impl GhostexGpuiApp {
         begin: bool,
         cx: &mut Context<Self>,
     ) {
+        if begin {
+            self.end_hey_ghostex_early(index, at, cx);
+        }
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
         match &mut talk.stroke {
-            Some((screen, points)) if !begin => {
-                if *screen == index && points.last() != Some(&at) {
-                    points.push(at);
+            Some(stroke) if !begin => {
+                if stroke.screen == index && stroke.points.last() != Some(&at) {
+                    stroke.points.push(at);
                 }
             }
-            stroke if begin => *stroke = Some((index, vec![at])),
+            stroke if begin => {
+                *stroke = Some(Stroke {
+                    screen: index,
+                    points: vec![at],
+                    began: Instant::now(),
+                });
+            }
             _ => return,
         }
         self.redraw_hey_ghostex(cx);
     }
 
     fn end_hey_ghostex_stroke(&mut self, cx: &mut Context<Self>) {
+        self.redraw_hey_ghostex(cx);
+        let stroke = self
+            .hey_ghostex
+            .talk
+            .as_mut()
+            .and_then(|talk| talk.stroke.take());
+        if let Some(stroke) = stroke {
+            self.add_hey_ghostex_circle(stroke, Instant::now(), cx);
+        }
+    }
+
+    pub(super) fn add_hey_ghostex_circle(
+        &mut self,
+        stroke: Stroke,
+        ended: Instant,
+        cx: &mut Context<Self>,
+    ) {
         let scale = self.hey_ghostex_scale();
         self.redraw_hey_ghostex(cx);
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
-        let Some((index, points)) = talk.stroke.take() else {
-            return;
-        };
+        let index = stroke.screen;
         let Some(entry) = talk.screens.get(index) else {
             return;
         };
-        let after = ghostex_hey_ghostex::words::count(&talk.words);
-        let at = talk
-            .recording
-            .as_ref()
-            .map_or(Duration::ZERO, |recording| recording.sound());
-        let mut strokes = vec![points];
+        let mut after = ghostex_hey_ghostex::words::count(&talk.words);
+        let halfway = stroke.began + ended.saturating_duration_since(stroke.began) / 2;
+        let mut at = halfway.saturating_duration_since(talk.sound_began);
+        let mut said = Said::Waiting;
+        let mut strokes = vec![stroke.points];
         let Some(drawn) = picture::around(&strokes) else {
             return;
         };
@@ -226,7 +254,7 @@ impl GhostexGpuiApp {
         let round = talk.pen_round;
         let joins = talk.circles.last().is_some_and(|last| {
             (last.round, last.screen) == (round, index)
-                && last.drawn.elapsed() < JOINS
+                && stroke.began.saturating_duration_since(last.drawn) < JOINS
                 && picture::around(&last.strokes)
                     .is_some_and(|last| last.dilate(px(NEAR)).intersects(&drawn))
         });
@@ -234,6 +262,8 @@ impl GhostexGpuiApp {
             let mut last = talk.circles.pop().expect("a circle to join");
             last.strokes.append(&mut strokes);
             strokes = last.strokes;
+            // It belongs to the word it was begun at.
+            (after, at, said) = (last.after, last.at, last.said);
             last.number
         } else if talk.circles.len() >= MOST_CIRCLES {
             return;
@@ -254,7 +284,8 @@ impl GhostexGpuiApp {
             strokes,
             after,
             at,
-            drawn: Instant::now(),
+            said,
+            drawn: ended,
             picture: Arc::new(cut),
             preview: render_image(&preview),
         });
@@ -374,8 +405,11 @@ impl Render for PenView {
             .iter()
             .flat_map(|circle| circle.strokes.clone())
             .collect();
-        let drawing = talk.stroke.as_ref().filter(|(screen, _)| *screen == index);
-        strokes.extend(drawing.map(|(_, points)| points.clone()));
+        let drawing = talk.stroke.as_ref().filter(|stroke| stroke.screen == index);
+        strokes.extend(drawing.map(|stroke| stroke.points.clone()));
+        if let Some(early) = &app.hey_ghostex.early {
+            strokes.extend(early.ink(entry.screen.bounds));
+        }
         let viewport = window.viewport_size();
         root.child(
             img(ImageSource::Render(entry.render.clone()))

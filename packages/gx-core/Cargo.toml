@@ -17,3 +17,6 @@ ghostex-i18n = { path = "../i18n" }
 ghostex-settings-catalog = { path = "../settings-catalog" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# How many characters fit on a computer's icon (computer_letters.rs).
+unicode-segmentation = "1"
+unicode-width = "0.2"

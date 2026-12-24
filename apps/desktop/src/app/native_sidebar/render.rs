@@ -59,11 +59,10 @@ impl GhostexGpuiApp {
         }
         // Its row reports itself again as it lays out this frame.
         self.native_sidebar.main_hub_card_row.set(false);
-        // So do the chat rows a toast may sit beside (window/toast/placement.rs).
-        crate::app::window::toast::sidebar_rows_start(window);
         let Some(snapshot) = self.native_sidebar.snapshot.clone() else {
             return div().size_full().into_any_element();
         };
+        let bare = std::mem::take(&mut self.native_sidebar.bare);
         self.native_sidebar.focus_stops.begin_frame();
         let entry_handle = self.native_sidebar.focus_stops.entry_handle(cx);
         // The list keeps showing the outgoing Space while its exit fade runs; the selector row above it already shows the new one.
@@ -323,10 +322,12 @@ impl GhostexGpuiApp {
             }))
             .size_full()
             .min_h_0()
-            .bg(crate::app::helpers::sidebar_chrome_fill(
-                appearance.glass,
-                180.0,
-            ))
+            .when(!bare, |sidebar| {
+                sidebar.bg(crate::app::helpers::sidebar_chrome_fill(
+                    appearance.glass,
+                    180.0,
+                ))
+            })
             .text_color(appearance.foreground)
             .text_size(px(super::appearance::SIDEBAR_TEXT_SIZE * appearance.scale))
             .font_family(crate::ui_fonts::UI_FONT)

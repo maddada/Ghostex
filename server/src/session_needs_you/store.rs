@@ -49,6 +49,10 @@ pub(crate) struct NeedsYouItem {
     /// as an `item ask`'s is. Additive: older clients ignore it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) recommended: String,
+    /// Which of `answers` go on in the chat (Ghostex's own questions only): the all-projects Inbox
+    /// opens the chat on them. Additive: older clients ignore it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) opens_chat: Vec<String>,
     /// A short description per answer (`--answer-detail`), keyed by its label; every Inbox shows
     /// it behind an "i" on that answer's button (answer_details.rs). Additive: older clients
     /// ignore it.
@@ -127,6 +131,8 @@ pub(crate) struct SettledItem {
     pub(crate) answers: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) recommended: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) opens_chat: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) answer_details: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -272,8 +278,10 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
-/// Unseen statuses one session may hold (a guard against a looping agent).
+/// Unseen statuses an agent may post in one session (a guard against a looping agent).
 const MAX_UNSEEN_STATUSES: usize = 50;
+/// Unseen statuses one session holds once Ghostex's own cards are counted too.
+const MAX_UNSEEN_CARDS: usize = 100;
 /// Seen statuses kept for Recent, newest last.
 const SEEN_STATUSES_KEEP: usize = 20;
 const MAX_STATUS_DETAIL_CHARS: usize = 4_000;
@@ -306,7 +314,50 @@ impl NeedsYouRecord {
         at: &str,
         kind: &str,
     ) -> Result<StatusNote, DomainStateError> {
+        // A finished item's card (`item`) is Ghostex's own and takes no room from the agent's.
+        let unseen = self
+            .statuses
+            .iter()
+            .filter(|note| note.seen_at.is_empty() && note.item.is_empty())
+            .count();
+        if unseen >= MAX_UNSEEN_STATUSES {
+            return Err(DomainStateError::bad_request(format!(
+                "This session already has {MAX_UNSEEN_STATUSES} unseen statuses. Wait for the user to read them."
+            )));
+        }
         self.add_status_inner(title, detail, thread, at, kind, false)
+    }
+
+    /// Adds a card Ghostex posts itself (finished work, a reply's suggestion). It is never refused
+    /// for want of room: past `MAX_UNSEEN_CARDS` the oldest unseen one goes to Recent.
+    ///
+    /// CDXC:Coordinators 2026-12-24 WHY:
+    /// GitHub #2130: these cards shared the agent's limit of 50 and nobody was told about the refusal, so once 50 lay unread every newer result was lost without a word.
+    pub(crate) fn add_card(
+        &mut self,
+        title: &str,
+        detail: &str,
+        thread: &str,
+        at: &str,
+        kind: &str,
+    ) -> Result<StatusNote, DomainStateError> {
+        let note = self.add_status_inner(title, detail, thread, at, kind, false)?;
+        let unseen = self
+            .statuses
+            .iter()
+            .filter(|note| note.seen_at.is_empty())
+            .count();
+        if unseen > MAX_UNSEEN_CARDS {
+            if let Some(oldest) = self
+                .statuses
+                .iter_mut()
+                .find(|note| note.seen_at.is_empty() && !note.is_suggestion())
+            {
+                oldest.seen_at = at.to_string();
+            }
+            self.prune_seen_statuses();
+        }
+        Ok(note)
     }
 
     /// Adds a status already marked seen at `at` (logged straight into Inbox > Recent without
@@ -352,18 +403,6 @@ impl NeedsYouRecord {
             return Err(DomainStateError::bad_request(format!(
                 "Keep --detail under {MAX_STATUS_DETAIL_CHARS} characters. A longer report belongs on a Live page (`ghostex visual guide`)."
             )));
-        }
-        if !pre_seen {
-            let unseen = self
-                .statuses
-                .iter()
-                .filter(|note| note.seen_at.is_empty())
-                .count();
-            if unseen >= MAX_UNSEEN_STATUSES {
-                return Err(DomainStateError::bad_request(format!(
-                    "This session already has {MAX_UNSEEN_STATUSES} unseen statuses. Wait for the user to read them."
-                )));
-            }
         }
         self.status_last += 1;
         let note = StatusNote {
@@ -463,6 +502,7 @@ impl NeedsYouRecord {
             command: item.command.clone(),
             answers: item.answers.clone(),
             recommended: item.recommended.clone(),
+            opens_chat: item.opens_chat.clone(),
             answer_details: item.answer_details.clone(),
             asked_at: item.asked_at.clone(),
             screen_target: item.screen_target.clone(),
@@ -510,6 +550,7 @@ impl NeedsYouRecord {
             command: settled.command,
             answers: settled.answers,
             recommended: settled.recommended,
+            opens_chat: settled.opens_chat,
             answer_details: settled.answer_details,
             asked_at: if settled.asked_at.is_empty() {
                 settled.at
@@ -785,6 +826,7 @@ pub(crate) fn add(
         command: new.command,
         answers: new.answers,
         answer_details,
+        opens_chat: Vec::new(),
         recommended: new.recommended,
         asked_at: at.to_string(),
         notified: false,
@@ -912,6 +954,9 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             }
             if !item.answer_details.is_empty() {
                 value["answerDetails"] = json!(item.answer_details);
+            }
+            if !item.opens_chat.is_empty() {
+                value["opensChat"] = json!(item.opens_chat);
             }
             if is_snooze_active(item.snoozed_until.as_deref()) {
                 if let Some(until) = &item.snoozed_until {

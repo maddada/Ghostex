@@ -341,6 +341,9 @@ pub struct GroupCore {
     pub folded_worktrees: Vec<FoldedWorktree>,
     /// The group is a lane of Ghostex Flow, or its chats without one (`lanes.rs`).
     pub lane: Option<LaneView>,
+    /// The one most urgent dot of all its chats, also of those a tag filter leaves out
+    /// (`narrow_column.rs`).
+    pub all: FoldedStatus,
 }
 
 /// What a lane's header draws, where a project's has its icon and its folder's facts.
@@ -762,6 +765,18 @@ impl FoldedStatus {
             self.attention = false;
         }
         self.background_work |= row.shows_background_work();
+    }
+
+    /// The one dot of both.
+    pub(crate) fn and(self, other: Self) -> Self {
+        Self {
+            working: self.working || other.working,
+            attention: self.attention || other.attention,
+            background_work: self.background_work || other.background_work,
+            question: self.question || other.question,
+            approval: self.approval || other.approval,
+        }
+        .most_urgent()
     }
 
     /// One dot at most: what waits for the user first, then what runs.

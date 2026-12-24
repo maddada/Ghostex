@@ -242,6 +242,10 @@ pub fn classify_thread_session(
             )
         )
         && !is_antigravity_session(session)
+        // A Native chat asks only through a card (caught above) and has no screen to look at, so
+        // attention without a card asks nothing (CDXC:Coordinators 2026-12-24 in
+        // server/coordinator_remote_runtime.rs).
+        && !crate::acp::session_is_non_cli(session)
     {
         return ThreadState::Waiting;
     }

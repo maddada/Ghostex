@@ -2,7 +2,7 @@
 //! CHAR per UTF-16 unit of the text it types, a key-up a KEYUP.
 //!
 //! CDXC:Extensions 2026-12-09 WHY:
-//! The tables follow opencode-rune's browser engine (apps/browser-engine/src/handlers.rs and keys.rs, which the user pointed at for this work): `windows_key_code` is the US-layout VKEY, `native_key_code` is what each OS's Chromium reads for `KeyboardEvent.code` (a macOS virtual key code, an XKB keycode on Linux, the `WM_KEYDOWN` lParam scan code on Windows), and a CHAR carries the UTF-16 unit in `windows_key_code` on Windows only (Linux CEF maps that field through `XKeysymForWindowsKeyCode` and reads the character from `character`). A slot is a small strip of buttons and short fields, so an input method's composition (Chinese, Japanese, dead keys) is not forwarded: that needs the window's text input handler wired to CEF's `ime_*` calls.
+//! The tables follow opencode-rune's browser engine (apps/browser-engine/src/handlers.rs and keys.rs, which the user pointed at for this work): `windows_key_code` is the US-layout VKEY (on Windows the one of the user's layout, `character_vk`), `native_key_code` is what each OS's Chromium reads for `KeyboardEvent.code` (a macOS virtual key code, an XKB keycode on Linux, a raw scan code on Windows), and a CHAR carries the UTF-16 unit in `windows_key_code` on Windows only (Linux CEF maps that field through `XKeysymForWindowsKeyCode` and reads the character from `character`). A slot is a small strip of buttons and short fields, so an input method's composition (Chinese, Japanese, dead keys) is not forwarded: that needs the window's text input handler wired to CEF's `ime_*` calls.
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,7 +241,10 @@ fn native_key_code(vk: i32, _mac: i32) -> i32 {
     }
 }
 
-/// The `WM_KEYDOWN` lParam with the key's scan code (bit 24 marks extended keys).
+/// The key's raw scan code: `0x00nn`, or `0xE0nn` for the extended keys.
+///
+/// CDXC:Browser 2026-12-24 WHY:
+/// CEF 158 hands this value straight to Chromium's scan code table (`GetLegacyUiKeyEvent` in libcef/browser/key_event_util_aura.cc) and unpacks no `WM_KEYDOWN` lParam, so the packed lParam sent before gave pages an empty `KeyboardEvent.code`. `MapVirtualKeyW` answers the arrows, Home, End, Page Up, Page Down, Insert and Delete with their number pad twins' codes, without the `0xE0` that tells them apart. Found by opencode (anomalyco/opencode baa341e9b2, MIT).
 #[cfg(target_os = "windows")]
 fn native_key_code(vk: i32, _mac: i32) -> i32 {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC_EX, MapVirtualKeyW};
@@ -250,11 +253,46 @@ fn native_key_code(vk: i32, _mac: i32) -> i32 {
     }
     // SAFETY: a plain table lookup with no pointers.
     let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC_EX) };
-    if scan == 0 {
-        return 0;
+    match (vk, scan) {
+        (_, 0) => 0,
+        (0x21..=0x28 | 0x2D | 0x2E, scan) => ((scan & 0xFF) | 0xE000) as i32,
+        (_, scan) => (scan & 0xFFFF) as i32,
     }
-    let extended = u32::from(scan & 0xFF00 == 0xE000) << 24;
-    (((scan & 0xFF) << 16) | extended | 1) as i32
+}
+
+/// The VKEY of the key that types `ch`: on Windows the one on the user's own keyboard layout,
+/// elsewhere the US one.
+#[cfg(not(target_os = "windows"))]
+fn character_vk(ch: char) -> i32 {
+    ascii_vk(ch)
+}
+
+/// CDXC:Browser 2026-12-24 WHY:
+/// GPUI names a key by the character the user's layout puts on it, and Windows gives scan codes for that layout's VKEYs, so the US table names the wrong place for `;` on a German keyboard, `&` on a French one and nothing for `ф` or `ü`. This undoes GPUI's own naming (`get_keystroke_key` in crates/gpui_windows/src/keyboard.rs): the character a key types alone, else the one it types with Shift.
+#[cfg(target_os = "windows")]
+fn character_vk(ch: char) -> i32 {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        MAPVK_VK_TO_CHAR, MapVirtualKeyW, VkKeyScanW,
+    };
+    let ch = ch.to_ascii_lowercase();
+    // The letters, digits and OEM keys: the number pad types digits and signs too.
+    let alone = (0x30..=0x5A).chain(0xBA..=0xE2).find(|&vk| {
+        // SAFETY: a plain table lookup with no pointers. The high bit marks a dead key.
+        let typed = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) } & 0xFFFF;
+        char::from_u32(typed).is_some_and(|typed| typed.to_ascii_lowercase() == ch)
+    });
+    if let Some(vk) = alone {
+        return vk as i32;
+    }
+    let mut units = [0; 2];
+    let [unit] = ch.encode_utf16(&mut units) else {
+        return 0;
+    };
+    // SAFETY: a plain table lookup with no pointers; -1 when no key types it.
+    match unsafe { VkKeyScanW(*unit) } {
+        -1 => ascii_vk(ch),
+        found => i32::from(found & 0xFF),
+    }
 }
 
 /// The `windows_key_code` of a CHAR event (see the module's WHY).
@@ -280,7 +318,7 @@ pub fn offscreen_key_events(keystroke: &gpui::Keystroke, down: bool) -> Vec<Offs
                 chars.next().filter(|_| chars.next().is_none())
             };
             match ch {
-                Some(ch) => (ascii_vk(ch), mac_key_code(ch), None),
+                Some(ch) => (character_vk(ch), mac_key_code(ch), None),
                 None => (0, 0, None),
             }
         }

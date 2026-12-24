@@ -260,12 +260,16 @@ try {
   await sleep(wait);
   const mouse = (type, x, y, button = 'left', extra = {}) =>
     send('Input.dispatchMouseEvent', { type, x, y, button, clickCount: 1, pointerType: 'mouse', ...extra });
+  // CDXC:WebGpui 2026-12-24 WHY: headless Chrome on a busy computer can go half a minute without drawing a frame. The canvas then still has the layout it last drew, so a click on something that appeared since hits nothing, while the screenshot (which forces a frame) shows it there. Taking a one-pixel picture makes the page draw before the press; `requestAnimationFrame` does not, it waits for the same frame.
+  const drawFrame = () =>
+    send('Page.captureScreenshot', { format: 'jpeg', clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } });
   for (const [kind, value] of steps) {
     if (kind === 'click' || kind === 'rightclick' || kind === 'move') {
       const [x, y] = value.split(',').map(Number);
       await mouse('mouseMoved', x, y, 'none');
       await sleep(80);
       if (kind !== 'move') {
+        await drawFrame();
         const button = kind === 'click' ? 'left' : 'right';
         await mouse('mousePressed', x, y, button);
         await mouse('mouseReleased', x, y, button);

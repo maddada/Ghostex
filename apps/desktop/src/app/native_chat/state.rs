@@ -436,6 +436,11 @@ pub(crate) struct NativeChatView {
     /// keep this frame while one slides (`render.rs` `hold_text_width_while_sliding`).
     pub(super) settled_text_width: Option<f32>,
     pub(super) held_text_width: Option<f32>,
+    /// What the pane was yet to get in width after the last frame drawn, or `None` where nobody
+    /// says (`set_shared_width_to_come`).
+    pub(super) width_to_come: Option<f32>,
+    /// The same for the frame being drawn, with the width the panes share in it.
+    pub(super) shared_width_to_come: (f32, f32),
     /// The transcript rows' natural text width (`transcript_text_width`) measured by this frame's
     /// render, before the transcript list lays out. A row reads this instead of measuring: a row is
     /// drawn from inside the list's own layout, which holds the list's state, so a row that asks the
@@ -842,6 +847,7 @@ impl NativeChatView {
         error: Option<String>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let in_flow = config.in_flow;
         Self::release_chat_images_with_view(cx);
         let list = gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(400.0));
         list.set_follow_mode(gpui::FollowMode::Tail);
@@ -1073,6 +1079,9 @@ impl NativeChatView {
             bounds: Default::default(),
             settled_text_width: None,
             held_text_width: None,
+            // Flow lays its islands out for the size they come to rest at.
+            width_to_come: in_flow.then_some(0.0),
+            shared_width_to_come: (0.0, 0.0),
             frame_text_width: 0.0,
             window_width: 0.0,
             scrollbar_track: Default::default(),
