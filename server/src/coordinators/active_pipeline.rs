@@ -23,13 +23,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::playbook::{read_metadata, write_metadata};
-use super::records::{now_iso, SessionKey};
+use super::records::{now_iso, sql_error, SessionKey};
 use super::work::WorkItem;
+use crate::domain::DomainStateError;
 
 const OUTCOME_KEY_PREFIX: &str = "coordinatorItemOutcome/v1";
 const UNOWNED_WAKE_KEY: &str = "coordinators.unownedWake.v1";
@@ -162,22 +163,29 @@ fn write_item_outcomes(db: &Connection, coord: &SessionKey, map: &HashMap<i64, I
 
 /// Prunes `coordinatorItemOutcome` entries whose item numbers are no longer in the coordinator's
 /// active work-items table (`coordinator_work_items`), deleting the metadata row when empty (Q1131).
-pub fn prune_item_outcomes(
-    db: &Connection,
-    coord: &SessionKey,
-    live_item_numbers: &HashSet<i64>,
-) -> usize {
-    let mut map = read_item_outcomes(db, coord);
-    if map.is_empty() {
-        return 0;
-    }
-    let before = map.len();
-    map.retain(|num, _| live_item_numbers.contains(num));
-    let removed = before.saturating_sub(map.len());
-    if removed > 0 {
-        write_item_outcomes(db, coord, &map);
-    }
-    removed
+///
+/// CDXC:Coordinators 2026-12-24 WHY:
+/// The items and their notes are compared and written in one statement. Read apart, an item another connection adds in between looks gone and loses its notes, and a failed read of the items would clear the notes of every open one.
+pub fn prune_item_outcomes(db: &Connection, coord: &SessionKey) -> Result<(), DomainStateError> {
+    let key = outcome_storage_key(coord);
+    db.execute(
+        "UPDATE metadata SET updatedAt = ?4, value = ( \
+           SELECT json_group_object(note.key, json(note.value)) FROM json_each(metadata.value) note \
+           WHERE CAST(note.key AS INTEGER) IN (SELECT itemNumber FROM coordinator_work_items \
+             WHERE coordinatorProjectId = ?2 AND coordinatorSessionId = ?3)) \
+         WHERE key = ?1 AND CASE WHEN json_valid(value) THEN EXISTS ( \
+           SELECT 1 FROM json_each(metadata.value) note \
+           WHERE CAST(note.key AS INTEGER) NOT IN (SELECT itemNumber FROM coordinator_work_items \
+             WHERE coordinatorProjectId = ?2 AND coordinatorSessionId = ?3)) ELSE 0 END",
+        params![key, coord.0, coord.1, now_iso()],
+    )
+    .map_err(sql_error)?;
+    db.execute(
+        "DELETE FROM metadata WHERE key = ?1 AND value = '{}'",
+        [&key],
+    )
+    .map_err(sql_error)?;
+    Ok(())
 }
 
 /// Deletes `coordinatorItemOutcome/v1/*` metadata rows whose coordinator record no longer exists.
@@ -200,11 +208,9 @@ pub fn prune_orphaned_item_outcome_rows(db: &Connection) -> usize {
         let Some((pid, sid)) = rest.split_once('/') else {
             continue;
         };
-        let exists = super::records::read_coordinator(db, pid, sid)
-            .ok()
-            .flatten()
-            .is_some();
-        if !exists
+        // A coordinator that could not be read may well exist: its notes stay.
+        let gone = matches!(super::records::read_coordinator(db, pid, sid), Ok(None));
+        if gone
             && db
                 .execute("DELETE FROM metadata WHERE key = ?1", [&key])
                 .is_ok()

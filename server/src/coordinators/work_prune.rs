@@ -39,15 +39,7 @@ pub fn prune(db: &Connection, key: &SessionKey) -> Result<(), DomainStateError> 
             return Err(error);
         }
     }
-    if let Ok(mut stmt) = db.prepare_cached(
-        "SELECT number FROM coordinator_work_items \
-         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2",
-    ) {
-        if let Ok(rows) = stmt.query_map(params![key.0, key.1], |row| row.get::<_, i64>(0)) {
-            let live: std::collections::HashSet<i64> = rows.flatten().collect();
-            super::active_pipeline::prune_item_outcomes(db, key, &live);
-        }
-    }
+    super::active_pipeline::prune_item_outcomes(db, key)?;
     Ok(())
 }
 
