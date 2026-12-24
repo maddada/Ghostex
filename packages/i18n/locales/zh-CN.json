@@ -8475,7 +8475,7 @@
  "Whole": "完整",
  "Whole conversation": "整个对话",
  "Whole team": "整个团队",
- "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.": "完整：智能体用平白的语言说出一个问题和每个选项，并概述其中的代码、路径、命令和链接。摘要：用几个词概括要点。省略：只说有问题在等待；你按选项编号或在应用中回答。提供商仍会获得问题的文本。较长的问题和选项可能会被缩短。智能体列出的会话所等待的内容，可以完整带有问题的原文。",
+ "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. What cards and Needs you to-dos ask is not sent then. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.": "完整：智能体用平白的语言说出一个问题和每个选项，并概述其中的代码、路径、命令和链接。摘要：用几个词概括要点。省略：只说有问题在等待；你按选项编号或在应用中回答。提供商仍会获得问题的文本。此时不会发送卡片和“待你处理”待办所问的内容。较长的问题和选项可能会被缩短。智能体列出的会话所等待的内容，可以完整带有问题的原文。",
  "Width restored when double-clicking the sidebar resize handle.": "双击侧边栏调整手柄时恢复的宽度。",
  "Window": "窗口",
  "Window & Layout": "窗口与布局",
