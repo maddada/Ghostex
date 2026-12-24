@@ -8445,6 +8445,14 @@ something it asks first (on Linux and Windows the question shows in the panel
 with Allow and Don't allow). On Windows it types one character at a time and
 pauses if you use the keyboard or mouse or another window comes to the front. Stop ends what it is doing; the X turns it off.
 
+If this computer has the Cua driver (the tool your agents use to control apps
+and browsers) and it is out of date, Freefall says so once in its panel, in
+Settings > Extensions > Freefall and on your phone. Update gets the new version
+from its official source and checks the download; it interrupts agents that are
+using the driver at that moment. Not now puts the notice away for at least two
+weeks, until a newer version is out. Without a Cua driver, or with a current
+one, nothing shows.
+
 Settings > Extensions > Freefall picks how it starts (Live or Ask), the live voice model, the
 model that works out the steps (or your own with Custom), the quick checks
 model, how it acts, Allow Drive, and an app to keep it to (not on Linux yet). Its API keys are
