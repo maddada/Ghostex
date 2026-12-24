@@ -267,6 +267,17 @@ pub(crate) fn is_presentation_git_action(value: &str) -> bool {
     )
 }
 
+/// What a stored session row asks of the user, in any lifecycle state: its open questions and its
+/// open Needs you to-dos (session_needs_you/, CDXC:Notifications 2026-11-16). The questions are the
+/// open ```questions forms and question pages, counted while the agent works as well
+/// (CDXC:SessionStatus 2026-10-20 in server/src/session_chat_open_questions.rs), and Codex's
+/// asynchronous ones. The pink dot and the voice call (voice_agent/sessions.rs) both count here.
+pub(crate) fn unanswered_asks(session: &Value) -> (usize, usize) {
+    let questions = crate::session_chat_async_questions::pending_question_count(session)
+        + crate::session_chat_open_questions::open_question_count(session);
+    (questions, crate::session_needs_you::open_count(session))
+}
+
 pub(crate) fn project_presentation_session(
     project: &Value,
     group_id: &str,
@@ -307,18 +318,12 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         // A GBot's chat: its bot and who opened it (server/src/gbots/presentation.rs).
         crate::gbots::insert_gbots_session_presentation(session, &mut output);
     }
-    // The open ```questions forms and question pages count too, while the agent works as well
-    // (CDXC:SessionStatus 2026-10-20 in server/src/session_chat_open_questions.rs). Only a running
-    // session publishes them; `attention.kind` reads them in every lifecycle state.
-    // Open Needs you to-dos count too (session_needs_you/, CDXC:Notifications 2026-11-16).
-    let unanswered_question_count =
-        crate::session_chat_async_questions::pending_question_count(session)
-            + crate::session_chat_open_questions::open_question_count(session)
-            + crate::session_needs_you::open_count(session);
+    // Only a running session publishes them; `attention.kind` reads them in every lifecycle state.
+    let (questions, needs_you) = unanswered_asks(session);
     output.insert(
         "pendingQuestionCount".to_string(),
         Value::from(if lifecycle_state == "running" {
-            unanswered_question_count
+            questions + needs_you
         } else {
             0
         }),
@@ -733,7 +738,7 @@ pub(crate) fn project_presentation_session_with_local_lookups(
                 &activity,
                 attention_kind.as_deref(),
                 awaiting_approval,
-                unanswered_question_count,
+                questions + needs_you,
             )
         });
         if let Some(program_status) = program_status {

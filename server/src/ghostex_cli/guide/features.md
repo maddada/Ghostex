@@ -1328,7 +1328,15 @@ project's sessions only; its browser tabs are slept and closed from the tab
 strip above the view, where they live.
 Sleep Inactive and Close Inactive leave sessions with unanswered question cards
 awake, for every agent, as well as sessions that are working, waiting for
-approval or running a background shell. A session's More > Sleep Below
+approval or running a background shell. On this computer's sidebar they also
+leave a coordinator alone while one of its threads is working, shown as waiting on
+you or shown with a background shell (a grey dot), or a coordinator sleeping under it has
+something open for you. They also leave any chat stopped with a red dot alone (it waits for
+Continue, every account is out of usage, or an error stopped it), and a stopped
+thread's coordinator with it. A coordinator whose cards you marked read is taken
+like any idle session. Both are greyed out when they would take nothing. Close
+on a row itself still closes it, a
+coordinator with its threads. A session's More > Sleep Below
 also skips unanswered question cards, approvals and background shells.
 **Dragging a chat to another project** changes only where it stands in the list:
 drop it on the project's header or its rows. It keeps working in its own project,
@@ -6233,7 +6241,8 @@ version of the Projects features in Cursor and Claude Code.
   coordinator takes its threads along. Right-click the coordinator and choose
   **Coordinator > Sleep Inactive Threads** to put its idle threads to sleep in one go: threads
   that are working, waiting on a question or approval, or running a background
-  shell stay awake, and so does the coordinator (the item is greyed out when no
+  shell stay awake, and so do ones stopped with a red dot, ones that coordinate
+  threads that are still busy, and the coordinator itself (the item is greyed out when no
   thread can be slept). On the phone, long-press the coordinator for the same
   item; `ghostex coordinator sleep-inactive-threads` does it from a terminal.
 - **Main coordinator**: each project has one main coordinator on each
@@ -6375,7 +6384,7 @@ version of the Projects features in Cursor and Claude Code.
   Ghostex alerts you once from the coordinator (bell row, Needs You sound, system banner, and phone
   push opening the coordinator), even while `workerNotifications` is Off and whether the coordinator
   is running or sleeping; sleeping coordinators also keep their pink dot for open asks and Live
-  pages. `workerNotifications` decides whether other worker news (finished turns, stalls, errors,
+  pages until you answer, snooze or mark them as read. `workerNotifications` decides whether other worker news (finished turns, stalls, errors,
   and the first minute of built-in questions) reaches the bell or alerts.
 - **Work items**: a coordinator keeps each line of work as one work item (W7),
   named the way you would name it, with one line saying where it stands, who has
@@ -6417,7 +6426,8 @@ version of the Projects features in Cursor and Claude Code.
   every ping's title and clears the pink number and the sidebar's pink dot, as
   in email: nothing is answered or dismissed, the pings stay in the list, a
   ping that arrives later counts again, and the computer and the phone agree on
-  what is read. Approvals and other waits that can't be snoozed
+  what is read. The bell's alert of a thread's question is read with them.
+  Approvals and other waits that can't be snoozed
   stay put. A Live page leaves Pings by itself once its question is over: the
   pull request it asks you to merge was merged, or the release it is about came
   out. It goes to Recent with the reason, still opens and takes answers, and
@@ -8366,11 +8376,34 @@ waiting on a question or an approval, but not about a coordinator's threads
 on this computer (their approvals included; a call about the coordinator still
 hears those). On a connected computer it can't tell threads from sessions: it
 lists a coordinator's threads there as sessions of their own and tells you
-about them like any session, approvals included. A
-session that finished its turn counts as waiting on a question only for the
-questions that turn asked: open questions from earlier turns, after you
-moved the session on, leave it idle (the sidebar's pink dot still shows them,
-and the agent mentions them when you ask about open questions). The conversation keeps going while you
+about them like any session, approvals included. A session counts as waiting on
+you whenever its pink dot does: open questions in its chat (however many
+messages came after them), its Needs you to-dos and, on a coordinator, its open
+cards (also from finished work); snoozed ones, ones put off for later and ones
+you marked read, cards included, don't count. An approval that only the agent's
+screen shows counts too; the agent tells you to answer it in Ghostex. The list
+says how many of each, never what they ask, also for a session that is still
+working, which it still calls working. Asked about one, the agent reads what its
+cards and to-dos ask, with the explanation under them (cut short when it is long), unless you
+set questions to be left out of the read-out,
+and tells you to answer them in the app. A sleeping coordinator on this computer
+is named too, as asleep, with what its pink dot counts. Other sleeping sessions'
+open items aren't counted, nor are a coordinator's cards on a connected computer
+or anything in one that sleeps there. When an agent in a terminal chat only
+rings, the call first looks what for. It says the session is waiting for your
+approval when the agent's program says so itself (Codex 0.164 and later) or, for
+Grok and Copilot, when the session's screen shows it; your computer reads that
+screen only during a call, at most every five seconds, and sends none of its
+text for this. Otherwise, and always for one on a connected computer, it says the session
+needs a look and may be waiting for your approval. A session that needs a sign-in is said to need a
+look; one whose agent exited or that is at its usage limit is called just that, with what else
+waits there. A chat stopped with a red dot (by an error, a restart or too little memory, or it
+waits for Continue) needs a look too, and when it sleeps that is said as well; asked about it, the
+agent gives the reason its red dot gives. One asleep at its usage limit is only called sleeping. A chat that is
+not moving or whose model change, message or agent failed also has a red dot, but the call doesn't
+name that. Otherwise announcements stay with a
+finished turn, a new question from that turn or an approval. The conversation
+keeps going while you
 switch projects and chats. A small panel under the header shows what it is
 doing, live captions of both sides and the tools it runs, with a microphone
 button (mutes you), a speaker button (mutes the agent's voice for this call: its
@@ -8489,6 +8522,7 @@ the next summary only if every kind you set to Omit now was also omitted while
 they were made; otherwise they are left out, and on Continue or a recall the
 agent says so. For questions, code, file paths and long answers, Omit only
 tells the agent not to say them: the provider still gets the text they are in.
+What cards and Needs you to-dos ask is not sent to the provider at all then.
 With Questions and options set to Omit the agent says that a question waits
 and you answer by the option's number or in the app. When a session's agent
 writes a command or a diff into its own chat message, that text can still
@@ -10567,8 +10601,8 @@ or a connected computer) finishing its work never alerts and leaves no Finished 
 Notifications while Workers (`workerNotifications`, Off by default) is Off: it reports
 to its coordinator. Any worker question sent to the coordinator's Inbox (Blocked asks, Pings, Live
 pages, or a built-in question still waiting after a minute) still alerts you once from the
-coordinator even while Workers is Off, and sleeping coordinators keep their pink dot until those
-questions are answered. A coordinator that finishes a turn
+coordinator even while Workers is Off, and sleeping coordinators keep their pink dot until you
+answer, snooze or mark those questions as read. A coordinator that finishes a turn
 while any of its threads is still working gets no blue dot and stays quiet; the turn
 that ends with no thread working gets the dot and one notification. While threads
 work, a coordinator still alerts when it needs you: it asks you something, opens an

@@ -8512,7 +8512,7 @@
  "Whole": "全体",
  "Whole conversation": "会話全体",
  "Whole team": "チーム全体",
- "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.": "全体: エージェントは質問とすべての選択肢を、コード、パス、コマンド、リンクを要約しながら、平易な言葉で言います。要約: 数語で要点を伝えます。省略: 質問が待っていることだけを伝え、あなたは選択肢の番号またはアプリで回答します。プロバイダーには質問のテキストが引き続き送られます。長い質問や選択肢は短縮されることがあります。エージェントが一覧するセッションの待機内容には、質問の言葉がそのまま含まれることがあります。",
+ "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. What cards and Needs you to-dos ask is not sent then. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.": "全体: エージェントは質問とすべての選択肢を、コード、パス、コマンド、リンクを要約しながら、平易な言葉で言います。要約: 数語で要点を伝えます。省略: 質問が待っていることだけを伝え、あなたは選択肢の番号またはアプリで回答します。プロバイダーには質問のテキストが引き続き送られます。その場合、カードと「要対応」の To-Do の質問内容は送られません。長い質問や選択肢は短縮されることがあります。エージェントが一覧するセッションの待機内容には、質問の言葉がそのまま含まれることがあります。",
  "Width restored when double-clicking the sidebar resize handle.": "サイドバーのリサイズハンドルをダブルクリックしたときに復元される幅。",
  "Window": "ウィンドウ",
  "Window & Layout": "ウィンドウとレイアウト",

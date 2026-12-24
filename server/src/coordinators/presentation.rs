@@ -137,7 +137,7 @@ pub fn insert_coordinator_presentation_payload(
                 } else {
                     add_coordinator_open_questions(
                         session,
-                        super::work::open_unsnoozed_ask_count(db, &key),
+                        super::open_unsnoozed_ask_count(db, &key),
                         raw.as_ref(),
                     );
                     set_session_coordinator_turn_needs_you(session, db, &key);
@@ -175,7 +175,7 @@ pub fn insert_coordinator_presentation_payload(
     let generated_at = now_iso();
     let chief = crate::chief::read_record(db).map(|record| record.key());
     let mains = super::main_coordinator::main_coordinators(db, repository);
-    let unsnoozed_asks = super::work::open_unsnoozed_ask_counts(db);
+    let unsnoozed_asks = super::open_unsnoozed_ask_counts(db);
     for session in sessions {
         let key = session_key(session);
         let thread = threads.get(&(key.0.as_str(), key.1.as_str())).copied();
@@ -228,6 +228,15 @@ fn silence_presentation_coordinator(session: &mut Value) {
     }
 }
 
+/// What the row of a sleeping coordinator says waits on the user, in its pink dot and in a voice
+/// call alike: the open questions in its chat and its Needs you to-dos.
+pub(crate) fn sleeping_asks(session: &Value) -> (usize, usize) {
+    (
+        crate::session_chat_open_questions::open_question_count(session),
+        crate::session_needs_you::open_count(session),
+    )
+}
+
 /// Adds a running or sleeping coordinator's open unsnoozed work-item asks (and, while sleeping,
 /// its open Live pages/forms and Needs you to-dos that `session_projection` zeroes for non-running
 /// sessions) to `pendingQuestionCount` so every client (desktop, web, and 11.2.1+ phones) keeps
@@ -242,11 +251,8 @@ fn add_coordinator_open_questions(
     let extra = match lifecycle {
         Some("running") => unsnoozed_asks,
         Some("sleeping") => {
-            let raw_open = raw_session.map_or(0, |raw| {
-                crate::session_chat_open_questions::open_question_count(raw)
-                    + crate::session_needs_you::open_count(raw)
-            });
-            unsnoozed_asks.saturating_add(raw_open)
+            let (questions, needs_you) = raw_session.map_or((0, 0), sleeping_asks);
+            unsnoozed_asks.saturating_add(questions + needs_you)
         }
         _ => return,
     };
@@ -348,7 +354,7 @@ pub fn insert_coordinator_session_projection(
         } else {
             add_coordinator_open_questions(
                 presentation_session,
-                super::work::open_unsnoozed_ask_count(db, &key),
+                super::open_unsnoozed_ask_count(db, &key),
                 Some(raw_session),
             );
             set_session_coordinator_turn_needs_you(presentation_session, db, &key);

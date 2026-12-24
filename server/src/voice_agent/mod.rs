@@ -6,6 +6,7 @@
 
 mod announcements;
 mod approvals;
+mod attention;
 pub(crate) mod call_language;
 mod chatgpt_signin;
 mod clip;
@@ -27,6 +28,7 @@ mod gbot_call;
 mod hex_waiting;
 mod hey_ghostex;
 mod http;
+mod inbox;
 mod interrupted;
 mod keys;
 mod loopback;

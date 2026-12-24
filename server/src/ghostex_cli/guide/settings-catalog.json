@@ -17992,7 +17992,7 @@
     {
       "key": "voiceAgentReadQuestions",
       "title": "Questions and options",
-      "subtitle": "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.",
+      "subtitle": "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. What cards and Needs you to-dos ask is not sent then. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.",
       "tab": "voiceAgent",
       "tabTitle": "Voice Agent",
       "section": "readOut",

@@ -137,7 +137,8 @@ fn session(project: &str, id: &str, title: &str) -> SessionInfo {
         thread_of: None,
         threads: None,
         computer: None,
-        older_open_questions: 0,
+        for_you: Default::default(),
+        shown: Default::default(),
     }
 }
 

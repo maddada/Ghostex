@@ -266,6 +266,14 @@ pub fn classify_thread_session(
 /// server/src/server/coordinator_runtime.rs), which `thread_needs_user_approval` counts as an
 /// approval.
 pub fn waits_only_on_bare_attention(session: &Value) -> bool {
+    rang_without_a_prompt(session)
+        && !crate::session_approval::session_has_question(session)
+        && session_usage_limit_info(session, None, false).is_none()
+}
+
+/// True when a running session is in an attention that no card and no screen reading explains, also
+/// with an earlier question open or at a usage limit.
+pub fn rang_without_a_prompt(session: &Value) -> bool {
     effective_lifecycle_state(session) == "running"
         && presentation_activity(session, &crate::presentation::now_iso()) == "attention"
         && !matches!(
@@ -278,8 +286,6 @@ pub fn waits_only_on_bare_attention(session: &Value) -> bool {
         && recorded_screen_wait(session).is_none()
         && !session_has_pending_secret(session)
         && thread_prompt(session).is_none()
-        && !crate::session_approval::session_has_question(session)
-        && session_usage_limit_info(session, None, false).is_none()
 }
 
 fn session_has_seen_working(session: &Value) -> bool {

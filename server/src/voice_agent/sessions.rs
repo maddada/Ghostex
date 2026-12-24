@@ -8,11 +8,13 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+use super::attention::{self, Attention};
 use super::computers::{self, Computer, Unavailable};
 use crate::coordinators::{
     classify_thread_session, thread_needs_user_approval, thread_prompt, ThreadProgress, ThreadState,
 };
 use crate::domain::DomainRepository;
+use crate::presentation::attention_alerts::blocked_state;
 use crate::server::AppState;
 use crate::storage::open_gxserver_database;
 
@@ -46,6 +48,10 @@ impl VoiceState {
             Self::Sleeping => 4,
         }
     }
+
+    pub(super) fn waits(self) -> bool {
+        matches!(self, Self::WaitingOnQuestion | Self::WaitingOnApproval)
+    }
 }
 
 /// What a session waits on, in words, and the approval it is when it is one.
@@ -56,13 +62,69 @@ pub(super) struct Waiting {
     pub(super) approval: Option<super::read_out::Approval>,
 }
 
-impl Waiting {
-    fn said(text: String) -> Self {
-        Self {
-            text,
-            approval: None,
+/// What waits on the user in a session, counted as its pink dot counts it
+/// (`pendingQuestionCount`): while it sleeps, only a coordinator's.
+///
+/// CDXC:VoiceMode 2026-12-23 WHY: The call said nobody waits while cards and to-dos were open in the Inbox, and called a session idle whose questions later messages had pushed down. What the call lists now follows the pink dot, so the two always agree; it says how many of each, and a working session keeps its working state beside them. This supersedes the earlier rule, only the questions of the latest turn, for the list; the announcements keep it (`SessionInfo::state`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ForYou {
+    /// Open questions in its chat (forms, question pages, Codex's asynchronous questions).
+    pub(super) questions: usize,
+    /// A coordinator's open cards; never known of a session on a connected computer.
+    pub(super) cards: usize,
+    pub(super) needs_you: usize,
+}
+
+impl ForYou {
+    pub(super) fn total(self) -> usize {
+        self.questions + self.cards + self.needs_you
+    }
+
+    /// "2 open questions, 1 card and 1 Needs you to-do"; empty when nothing waits.
+    pub(super) fn said(self) -> String {
+        let parts: Vec<String> = [
+            (self.questions, "open question"),
+            (self.cards, "card"),
+            (self.needs_you, "Needs you to-do"),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, one)| format!("{count} {one}{}", if count == 1 { "" } else { "s" }))
+        .collect();
+        match parts.as_slice() {
+            [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => parts.concat(),
         }
     }
+
+    /// `waitingForYou` of a tool result: the counts that are not zero; `None` when nothing waits.
+    pub(super) fn to_value(self) -> Option<Value> {
+        let counts: serde_json::Map<String, Value> = [
+            ("openQuestions", self.questions),
+            ("cards", self.cards),
+            ("needsYou", self.needs_you),
+        ]
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(key, count)| (key.to_string(), json!(count)))
+        .collect();
+        (!counts.is_empty()).then_some(Value::Object(counts))
+    }
+}
+
+/// What the call lists beside `SessionInfo::state`, which alone decides announcements, Stop and a
+/// GBot call's progress.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Shown {
+    /// The state it is listed in whatever `state` says: an approval waits there, as its red dot
+    /// says, also one only its agent's screen shows, or its agent rang and said what for.
+    pub(super) state: Option<VoiceState>,
+    /// Why it waits without a question or an approval to answer ([`SessionInfo::attention`]).
+    pub(super) attention: Option<Attention>,
+    /// Its turn is over, so only what waits on the user ([`ForYou`]) keeps it from being idle.
+    pub(super) turn_over: bool,
+    /// Its agent's own question card is open while its title still says working.
+    pub(super) question_card: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -72,6 +134,8 @@ pub(super) struct SessionInfo {
     pub(super) title: String,
     pub(super) project: String,
     pub(super) agent: String,
+    /// Its state as its turn left it, waiting only on what that turn asked, an approval or a card
+    /// of its agent. The call lists it as [`SessionInfo::shown_state`].
     pub(super) state: VoiceState,
     /// What it waits on, when it waits ("It asked which branch to use.").
     pub(super) waiting: Option<Waiting>,
@@ -87,9 +151,8 @@ pub(super) struct SessionInfo {
     pub(super) threads: Option<usize>,
     /// The connected computer it runs on, when that is not this one (`computers.rs`).
     pub(super) computer: Option<Computer>,
-    /// Open questions in its chat from earlier turns, when it is idle (turn finished) because
-    /// none is from the turn that just finished (`session_info`).
-    pub(super) older_open_questions: usize,
+    pub(super) for_you: ForYou,
+    pub(super) shown: Shown,
 }
 
 #[derive(Clone, Debug)]
@@ -101,6 +164,60 @@ pub(super) struct ThreadParent {
 }
 
 impl SessionInfo {
+    /// The state the call lists it in: a finished turn with something waiting on the user
+    /// ([`ForYou`]) waits on a question, one with nothing left there is idle. A coordinator's
+    /// thread has no dot of its own and keeps its turn's state.
+    pub(super) fn shown_state(&self) -> VoiceState {
+        match self.shown.state {
+            Some(state) => state,
+            None if !self.shown.turn_over || self.thread_of.is_some() => self.state,
+            None if self.for_you.total() > 0 => VoiceState::WaitingOnQuestion,
+            None => VoiceState::Finished,
+        }
+    }
+
+    /// Its place in a list that starts with the waiting sessions: a sleeping coordinator with
+    /// something open and a chat that does not go on by itself are among them.
+    fn order(&self) -> u8 {
+        match self.shown_state() {
+            VoiceState::Sleeping | VoiceState::Finished if self.waits_on_user() => {
+                VoiceState::WaitingOnQuestion.order()
+            }
+            state => state.order(),
+        }
+    }
+
+    /// Why it is listed in words of its own instead of [`SessionInfo::shown_state`]'s. An approval
+    /// or a question that is there to answer goes first, unless its agent exited. A question at a
+    /// usage limit does not: answered, the session still would not go on.
+    pub(super) fn attention(&self) -> Option<Attention> {
+        let asks = self.shown.turn_over && self.shown_state() == VoiceState::WaitingOnQuestion;
+        self.shown.attention.filter(|attention| match attention {
+            Attention::AgentExited => true,
+            Attention::AtUsageLimit { .. } => self.shown.state.is_none(),
+            _ => !(self.shown.state.is_some() || asks),
+        })
+    }
+
+    /// Whether its own question card is open behind a title that still says working.
+    pub(super) fn asks_while_working(&self) -> bool {
+        self.shown.question_card
+            && self.thread_of.is_none()
+            && self.shown_state() == VoiceState::Working
+    }
+
+    /// Whether anything there waits on the user, also while it works. A coordinator's thread has no
+    /// dot of its own and counts only with an approval, which turns its coordinator's badge red.
+    pub(super) fn waits_on_user(&self) -> bool {
+        if self.thread_of.is_some() {
+            return self.shown_state() == VoiceState::WaitingOnApproval;
+        }
+        self.for_you.total() > 0
+            || self.asks_while_working()
+            || self.shown_state().waits()
+            || self.attention().is_some_and(Attention::waits)
+    }
+
     /// `projectId:sessionId` on this computer; the global `serverId:projectId:sessionId` on
     /// another, since ids are only unique per computer.
     pub(super) fn reference(&self) -> String {
@@ -139,7 +256,7 @@ impl SessionInfo {
             "title": self.title,
             "project": self.project,
             "agent": self.agent,
-            "state": self.state.as_str(),
+            "state": attention::listed_as(self.attention(), self.shown_state()),
         });
         if let Some(computer) = &self.computer {
             value["computer"] = json!(computer.name);
@@ -147,8 +264,11 @@ impl SessionInfo {
         if let Some(waiting) = &self.waiting {
             value["waitingOn"] = json!(waiting.text);
         }
-        if self.older_open_questions > 0 {
-            value["olderOpenQuestions"] = json!(self.older_open_questions);
+        if let Some(for_you) = self.for_you.to_value() {
+            value["waitingForYou"] = for_you;
+        }
+        if self.asks_while_working() {
+            value["questionCardOpen"] = json!(true);
         }
         if let Some(parent) = &self.thread_of {
             value["subThreadOf"] = json!(parent.title);
@@ -227,12 +347,21 @@ fn agent_label(agent: &str) -> String {
 /// the runtime.
 pub(super) fn list_sessions(state: &AppState) -> Result<Vec<SessionInfo>, String> {
     let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
-    list_sessions_in(&db, state.metadata.server_id.as_str())
+    let server_id = state.metadata.server_id.as_str();
+    let mut bells = Vec::new();
+    let rows = list_sessions_in(&db, server_id, &mut bells)?;
+    // An approval found on a screen is marked on its session, which is read again for it.
+    if attention::look_at_screens(state, bells) {
+        return list_sessions_in(&db, server_id, &mut Vec::new());
+    }
+    Ok(rows)
 }
 
+/// `bells` takes the sessions only a look at their screen can tell about.
 fn list_sessions_in(
     db: &rusqlite::Connection,
     server_id: &str,
+    bells: &mut Vec<attention::Bell>,
 ) -> Result<Vec<SessionInfo>, String> {
     let repository = DomainRepository::new(db, server_id);
     let projects: Vec<ProjectInfo> = project_rows(&repository)?;
@@ -247,21 +376,41 @@ fn list_sessions_in(
             .map(|record| format!("{}:{}", record.project_id, record.session_id))
             .collect();
     let now = crate::presentation::now_iso();
-    let rows = sorted(
-        sessions
-            .iter()
-            .filter_map(|session| session_info(session, &projects, &now))
-            .collect(),
-    );
+    let mut rows: Vec<SessionInfo> = sessions
+        .iter()
+        .filter_map(|session| {
+            let mut row = session_info(session, &projects, &now)?;
+            if row.state == VoiceState::Sleeping && orchestrators.contains(&row.reference()) {
+                (row.for_you.questions, row.for_you.needs_you) =
+                    crate::coordinators::sleeping_asks(session);
+            }
+            bells.extend(attention::name_bell(session, &mut row.shown));
+            Some(row)
+        })
+        .collect();
+    // A coordinator's dot adds its open cards, also while it sleeps; a v1 coordinator kept as a
+    // silenced backup shows no dot at all (`insert_coordinator_presentation_payload` in
+    // coordinators/presentation.rs).
+    let cards = crate::coordinators::open_unsnoozed_ask_counts(db);
+    let coordinators = rows
+        .iter_mut()
+        .filter(|row| orchestrators.contains(&row.reference()));
+    for row in coordinators {
+        let key = (row.project_id.clone(), row.session_id.clone());
+        if crate::coordinators::is_v1_silenced(db, &key) {
+            row.for_you = ForYou::default();
+        } else {
+            row.for_you.cards = cards.get(&key).copied().unwrap_or(0);
+        }
+    }
     Ok(nest_threads(rows, &thread_links, &orchestrators))
 }
 
 /// Waiting sessions first, then the most recently active.
 pub(super) fn sorted(mut rows: Vec<SessionInfo>) -> Vec<SessionInfo> {
     rows.sort_by(|a, b| {
-        a.state
-            .order()
-            .cmp(&b.state.order())
+        a.order()
+            .cmp(&b.order())
             .then_with(|| b.last_active_at.cmp(&a.last_active_at))
     });
     rows
@@ -288,27 +437,17 @@ pub(super) fn session_info(
         now,
         false,
     );
-    let open_questions = crate::session_chat_open_questions::open_question_count(session);
     let latest_questions = crate::session_chat_open_questions::latest_open_question_count(session)
-        .unwrap_or(open_questions);
-    let mut older_open_questions = 0;
+        .unwrap_or_else(|| crate::session_chat_open_questions::open_question_count(session));
     let (state, waiting) = match thread {
         ThreadState::Working => (VoiceState::Working, None),
-        // A finished turn that left questions in its chat waits on the user too
-        // (server/src/session_chat_open_questions.rs), but only for the questions of that turn:
+        // For the announcements a finished turn that left questions in its chat waits on the user
+        // too (server/src/session_chat_open_questions.rs), but only for the questions of that turn:
         // questions from earlier turns are old, the user moved the session on after them. A record
-        // from an older gxserver has no turn and counts them all, as before.
-        ThreadState::Finished if latest_questions > 0 => (
-            VoiceState::WaitingOnQuestion,
-            Some(Waiting::said(match latest_questions {
-                1 => "It has 1 open question in its chat.".to_string(),
-                count => format!("It has {count} open questions in its chat."),
-            })),
-        ),
-        ThreadState::Finished => {
-            older_open_questions = open_questions;
-            (VoiceState::Finished, None)
-        }
+        // from an older gxserver has no turn and counts them all, as before. What the call lists
+        // counts every one (`ForYou`).
+        ThreadState::Finished if latest_questions > 0 => (VoiceState::WaitingOnQuestion, None),
+        ThreadState::Finished => (VoiceState::Finished, None),
         ThreadState::Sleeping => (VoiceState::Sleeping, None),
         ThreadState::Waiting => {
             let summary = thread_prompt(session).map(|prompt| Waiting {
@@ -322,6 +461,32 @@ pub(super) fn session_info(
             }
         }
         ThreadState::Closed | ThreadState::Done => return None,
+    };
+    let (questions, needs_you) = crate::presentation::unanswered_asks(session);
+    let for_you = match state {
+        VoiceState::Sleeping => ForYou::default(),
+        _ => ForYou {
+            questions,
+            cards: 0,
+            needs_you,
+        },
+    };
+    let shown = Shown {
+        state: crate::session_approval::session_awaits_approval(session, now)
+            .then_some(VoiceState::WaitingOnApproval),
+        attention: attention::attention(session, thread),
+        turn_over: thread == ThreadState::Finished,
+        question_card: crate::session_approval::session_awaits_answer(session)
+            && !crate::model_switch_question::writes_summary(session),
+    };
+    let waiting = match shown.attention {
+        Some(Attention::Blocked | Attention::NeedsALook) => blocked_state(session)
+            .map(|(_, text)| Waiting {
+                text,
+                approval: None,
+            })
+            .or(waiting),
+        _ => waiting,
     };
     let project = projects
         .iter()
@@ -345,7 +510,8 @@ pub(super) fn session_info(
         thread_of: None,
         threads: None,
         computer: None,
-        older_open_questions,
+        for_you,
+        shown,
     })
 }
 
@@ -362,16 +528,15 @@ pub(super) fn merge(local: Vec<SessionInfo>, remote: Vec<SessionInfo>) -> Vec<Se
     groups.extend(remote.into_iter().map(|row| vec![row]));
     // Stable: this computer's rows keep their order among equals.
     groups.sort_by(|a, b| {
-        a[0].state
-            .order()
-            .cmp(&b[0].state.order())
+        a[0].order()
+            .cmp(&b[0].order())
             .then_with(|| b[0].last_active_at.cmp(&a[0].last_active_at))
     });
     groups.into_iter().flatten().collect()
 }
 
-/// Marks each open thread of an open orchestrator and moves it right after that orchestrator,
-/// keeping the waiting-first order among the threads. A thread whose orchestrator is not open
+/// The rows waiting first, each open thread of an open orchestrator marked and right after that
+/// orchestrator, in the same order among the threads. A thread whose orchestrator is not open
 /// stays a top-level session, as in the sidebar.
 fn nest_threads(
     rows: Vec<SessionInfo>,
@@ -382,7 +547,7 @@ fn nest_threads(
         .iter()
         .map(|row| (row.reference(), row.title.clone()))
         .collect();
-    let (mut threads, top): (Vec<SessionInfo>, Vec<SessionInfo>) = rows
+    let marked = rows
         .into_iter()
         .map(|mut row| {
             let reference = row.reference();
@@ -403,6 +568,10 @@ fn nest_threads(
                 });
             row
         })
+        .collect();
+    // Sorted once marked: a thread is listed by its own state (`shown_state`).
+    let (mut threads, top): (Vec<SessionInfo>, Vec<SessionInfo>) = sorted(marked)
+        .into_iter()
         .partition(|row| row.thread_of.is_some());
     let mut nested = Vec::with_capacity(top.len() + threads.len());
     for mut row in top {
@@ -649,45 +818,45 @@ pub(super) fn match_session(sessions: &[SessionInfo], query: &str) -> Match<Sess
         .iter()
         .find(|session| session.reference() == trimmed)
         .or_else(|| {
-            sessions.iter().find(|session| {
-                session.session_id == trimmed
-                    || trimmed.ends_with(&format!(":{}", session.reference()))
-            })
+            // This computer's first, wherever the list puts it.
+            sessions
+                .iter()
+                .filter(|session| {
+                    session.session_id == trimmed
+                        || trimmed.ends_with(&format!(":{}", session.reference()))
+                })
+                .min_by_key(|session| session.computer.is_some())
         })
     {
         return Match::One(found.clone());
     }
-    match pick(
-        sessions
-            .iter()
-            .map(|session| {
-                let context = format!(
-                    "{} {} {}",
-                    session.project,
-                    session.agent,
-                    computer_name(&session.computer)
-                );
-                (score(trimmed, &session.title, &context), session.clone())
-            })
-            .collect(),
-    ) {
-        // A name that fits top-level sessions and threads alike means a top-level one: the user
-        // names a thread clearly when they want it.
-        Match::Ambiguous(candidates)
-            if candidates.iter().any(|session| session.thread_of.is_none()) =>
-        {
-            let mut top: Vec<SessionInfo> = candidates
-                .into_iter()
-                .filter(|session| session.thread_of.is_none())
-                .collect();
-            if top.len() == 1 {
-                Match::One(top.remove(0))
-            } else {
-                Match::Ambiguous(top)
-            }
-        }
-        other => other,
+    let mut scored: Vec<(u32, SessionInfo)> = sessions
+        .iter()
+        .map(|session| {
+            let context = format!(
+                "{} {} {}",
+                session.project,
+                session.agent,
+                computer_name(&session.computer)
+            );
+            (score(trimmed, &session.title, &context), session.clone())
+        })
+        .collect();
+    // A name that fits top-level sessions and threads alike means a top-level one: the user names
+    // a thread clearly when they want it. The threads go before `pick` cuts the candidates to
+    // five, or many threads of one name leave a single top-level session standing, taken without
+    // asking although another one fits too.
+    let best = scored.iter().map(|(points, _)| *points).max().unwrap_or(0);
+    let close = |points: u32| match best {
+        1000.. => points >= 1000,
+        _ => points > 0 && points + 60 > best,
+    };
+    let top =
+        |(points, session): &(u32, SessionInfo)| close(*points) && session.thread_of.is_none();
+    if scored.iter().any(top) {
+        scored.retain(top);
     }
+    pick(scored)
 }
 
 pub(super) fn match_project(projects: &[ProjectInfo], query: &str) -> Match<ProjectInfo> {

@@ -341,7 +341,8 @@ pub(crate) fn mark_session_notifications_read(
         "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1), deferredAt = NULL WHERE sessionId = ?2 AND readAt IS NULL"
     } else {
         // Attention ending on its own says nothing about a message that was not sent, nor about a
-        // worker's question: that one is read once it is answered (`mark_worker_ask_notifications_read`).
+        // worker's question: that one is read once it is answered, snoozed or marked read
+        // (`mark_worker_ask_notifications_read`).
         "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND deferredAt IS NULL AND kind <> 'sendFailed' AND COALESCE(attentionEventId, '') NOT LIKE 'worker-ask:%'"
     };
     db.execute(sql, params![now_iso(), session_id])

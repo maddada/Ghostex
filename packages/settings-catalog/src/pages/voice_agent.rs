@@ -59,13 +59,13 @@ pub(crate) fn provider() -> Section {
     )
 }
 
-/// CDXC:VoiceMode 2026-11-28 SEE-ALSO: what each level does, the defaults (today's read-out) and why "omit" withholds only an approval's diff or command from the provider are in server/src/voice_agent/read_out.rs, which reads these six keys and checks them for `/api/setVoiceAgentSettings`.
+/// CDXC:VoiceMode 2026-11-28 SEE-ALSO: what each level does, the defaults (today's read-out) and why "omit" withholds only an approval's diff or command and what cards and Needs you to-dos ask from the provider are in server/src/voice_agent/read_out.rs, which reads these six keys and checks them for `/api/setVoiceAgentSettings`.
 pub(crate) fn read_out() -> Section {
     section(
         "readOut",
         "Read-out",
         vec![
-            row("voiceAgentReadQuestions", "Questions and options", "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.").options(&[
+            row("voiceAgentReadQuestions", "Questions and options", "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. What cards and Needs you to-dos ask is not sent then. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.").options(&[
                 opt("Whole", "whole"), opt("Summarize", "summarize"), opt("Omit", "omit"),
             ]),
             row("voiceAgentReadDiffs", "Diffs", "Summarize: the agent says in a few words what an approval would change. Omit: Ghostex doesn't send an approval's change to the voice provider, and the agent says it is hidden. Where the approval can be answered by voice, you can still approve or deny it without hearing it; some approvals can only be answered in the terminal. Chat text still reaches the provider and can contain the change: a session's own messages, which the agent reads when you ask and, in a call about one session, at its start.").options(&[

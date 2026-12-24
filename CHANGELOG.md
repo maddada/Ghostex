@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Voice call status matches the pink dot.** Asked who is waiting, the voice agent now names every session the pink dot counts, with how many open questions, cards and Needs you to-dos each holds, including coordinators whose cards wait in your Inbox, also while they sleep, and questions that later messages pushed down. Ask what a card is about and it also reads the explanation under it. It no longer answers “nothing is waiting” for a session with open cards.
+- **The voice agent says what is.** When an agent only rings, it looks what for before it says “waiting for your approval”, and otherwise says the session needs a look. A session that needs a sign-in, whose agent exited or that is at its usage limit is no longer called waiting for your approval or on a question. A chat stopped with a red dot, by an error or a restart for example, is no longer called idle or only sleeping, and asked about it the agent says why.
+- **Cards you marked read leave the pink dot**, on the computer and the phone, as questions and to-dos already did. The bell's alert of a thread's question is then read too; a new question rings again.
+- **Close Inactive and Sleep Inactive leave a coordinator alone** while one of its threads works, shows that it waits on you or shows a background shell, or a sleeping coordinator under it has something open for you. They also leave any chat stopped with a red dot alone, such as one that waits for Continue, and a stopped thread's coordinator with it. A coordinator's Sleep Inactive Threads follows the same rule, and the project's two commands are grey when they would take nothing.
+
 ## 14.2.0 - 2026-12-25
 
 **Ghostex 14.2.0 is out.** Keep one chat when you change its agent, project or computer, take a message back before the agent gets it, and clear what waits for you in every project from one Inbox.

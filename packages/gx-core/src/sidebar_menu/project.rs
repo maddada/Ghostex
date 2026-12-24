@@ -40,6 +40,21 @@ pub struct ProjectMenuInput<'a> {
     /// The worktrees whose sessions this project lists (`sidebar_view/worktree_fold.rs`), as
     /// `(label, group id)`: they have no header of their own, so their Delete Worktree is here.
     pub folded_worktrees: &'a [(String, String)],
+    /// Sleep Inactive, or Close Inactive, would leave every session alone, also where a drawn row
+    /// looks inactive: a coordinator with work left under it, say.
+    pub sleeps_nothing: bool,
+    pub closes_nothing: bool,
+}
+
+/// Whether a drawn row looks like one Sleep Inactive takes.
+pub(super) fn looks_inactive(session: &SessionView) -> bool {
+    let row = &session.row;
+    row.session_kind.as_deref() == Some("terminal")
+        && !row.is_native_chat
+        && row.lifecycle_state == "running"
+        && row.activity != "working"
+        && row.activity != "attention"
+        && !row.has_background_work
 }
 
 /// [`ProjectMenuInput::remote_workspace`].
@@ -217,15 +232,7 @@ struct ProjectPlaces<'i, 'a> {
 
 impl ProjectPlaces<'_, '_> {
     fn has_inactive(&self) -> bool {
-        self.input.sessions.iter().any(|session| {
-            let row = &session.row;
-            row.session_kind.as_deref() == Some("terminal")
-                && !row.is_native_chat
-                && row.lifecycle_state == "running"
-                && row.activity != "working"
-                && row.activity != "attention"
-                && !row.has_background_work
-        })
+        self.input.sessions.iter().any(looks_inactive)
     }
 
     fn fill(&self, place: &str) -> Vec<MenuItem> {
@@ -342,7 +349,7 @@ impl ProjectPlaces<'_, '_> {
                         message::sleep_inactive_project_sessions(group_id)
                     }),
                 )
-                .with_disabled(!all_sleeping && !self.has_inactive())]
+                .with_disabled(!all_sleeping && (input.sleeps_nothing || !self.has_inactive()))]
             }
             // The session menu's Full Reload, without its key: the key reloads one session.
             "fullReload" if !input.sessions.is_empty() => vec![MenuItem {
@@ -375,7 +382,7 @@ impl ProjectPlaces<'_, '_> {
                 false,
                 command(message::close_inactive_project_sessions(group_id)),
             )
-            .with_disabled(!self.has_inactive())],
+            .with_disabled(input.closes_nothing || !self.has_inactive())],
             "closeProject" => vec![entry_row(
                 "closeProject",
                 false,

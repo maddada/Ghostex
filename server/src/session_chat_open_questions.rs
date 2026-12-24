@@ -357,11 +357,7 @@ pub(crate) fn open_question_ids(session: &Value) -> Vec<String> {
 /// (`OpenAsker::latest_turn`), as last recorded and filtered the same way; `None` when the record
 /// predates `latestIds` (written by an older gxserver, here or on a connected computer).
 ///
-/// CDXC:VoiceMode 2026-11-26 WHY: the voice agent called an idle session "waiting on a question"
-/// for questions from earlier turns, after the user had moved the session on. It now counts a
-/// finished session as waiting only for the questions of the turn that just finished, the rule
-/// the notifications already follow ("Questions from earlier turns never notify again", the
-/// Notifications DECISION at the top of this file). The pink dot still counts every open question.
+/// CDXC:VoiceMode 2026-12-23 WHY: the voice agent announces a finished turn as waiting on a question only for the questions of that turn, the rule the notifications already follow ("Questions from earlier turns never notify again", the Notifications DECISION at the top of this file). What it lists counts every open question, as the pink dot does (`ForYou` in voice_agent/sessions.rs).
 pub(crate) fn latest_open_question_count(session: &Value) -> Option<usize> {
     let Some(record) = session.pointer(&format!("/runtimeSettings/{RUNTIME_KEY}")) else {
         return Some(0);
@@ -1476,7 +1472,8 @@ fn read_ping_question_ids(session: &Value) -> Vec<String> {
 /// The pings stay listed but leave the count (the pink dot and the Inbox's pink number), as an
 /// opened page does; nothing reaches the agent (gx-chat-core extras/inbox_pings.rs, where the
 /// decision lives). With `unread`, `kind: "pingsUnread"`: the Undo of that Mark all read takes the
-/// keys off the list again, so they count and stand out once more. Blocking.
+/// keys off the list again, so they count and stand out once more. Once no card waits, the alert
+/// of a thread's question is read too, as when it is snoozed; Undo does not bring it back. Blocking.
 pub(crate) fn set_pings_read(
     state: &AppState,
     project_id: &str,
@@ -1505,6 +1502,8 @@ pub(crate) fn set_pings_read(
     // The write's own frame carries the list to the chats; the sidebar's pink dot
     // (`pendingQuestionCount`) is counted again from the session.
     write_id_list(state, &db, project_id, session_id, READ_PINGS_KEY, &read)?;
+    let key = (project_id.to_string(), session_id.to_string());
+    crate::notification_feed::clear_coordinator_worker_ask_if_none_open(state, &db, &key);
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     crate::server::schedule_presentation_session_delta(
         state,

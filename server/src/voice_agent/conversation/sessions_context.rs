@@ -17,9 +17,10 @@
 //! unasked, and the read-out rules forbid saying them anyway (`get_pending_prompt` reads them when
 //! the user asks). The bounds keep the model's context small (at most `MODEL_ROWS` rows and
 //! `MODEL_BYTES` bytes, names cut short) and the frame small (`CLIENT_ROWS`); a longer list ends with
-//! how many were left out, and the model reads those with `list_sessions`. A state counts as
-//! changed only once two lists in a row agree, as the announcements do, so a turn that flickers
-//! idle between tool calls changes nothing; the model hears changes at most every `CHANGES_EVERY`.
+//! how many were left out, and the model reads those with `list_sessions`. A turn's state
+//! counts as changed only once two lists in a row agree, as the announcements do, so a turn that
+//! flickers idle between tool calls changes nothing; a card or an approval counts at once. The
+//! model hears changes at most every `CHANGES_EVERY`.
 //!
 //! CDXC:VoiceMode 2026-11-26 WHY: changes are worked out against what the model actually got, never
 //! against a message still waiting: until the first list reached it, only the whole list goes (the
@@ -45,13 +46,19 @@
 //! counting the rows left out kept free when some are, and the notes take what is left: in full,
 //! as a line that only counts the computers, or not at all (`unreachable_lines`). The client frame
 //! still names every unreachable computer.
+//!
+//! CDXC:VoiceMode 2026-12-23 WHY: working sessions stand after the idle ones, so with many sessions
+//! one that works with a card open fell past the bound, was only counted, and the call said nobody
+//! waits. The line counting the rows left out is followed by one naming those that wait on the user
+//! (`waiting_left_out`), and a change in it sends the whole list again.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::super::sessions::{SessionInfo, SessionsRead, VoiceState};
+use super::super::attention::{listed_as, Attention};
+use super::super::sessions::{ForYou, SessionInfo, SessionsRead, VoiceState};
 use super::{Conversation, Ended};
 
 /// Rows the model gets at most in a `[Ghostex sessions]` message.
@@ -59,7 +66,7 @@ pub(in crate::voice_agent) const MODEL_ROWS: usize = 25;
 /// Bytes a `[Ghostex sessions]` message holds at most; the rows past it are counted, like those
 /// past `MODEL_ROWS`.
 pub(in crate::voice_agent) const MODEL_BYTES: usize = 8_000;
-/// Rows a `sessions` frame carries at most.
+/// Rows a `sessions` frame carries at most, beside those past them that wait on the user.
 pub(in crate::voice_agent) const CLIENT_ROWS: usize = 40;
 /// Characters of a title the model gets.
 const TITLE_CHARS: usize = 60;
@@ -69,6 +76,8 @@ const NAME_CHARS: usize = 40;
 const REASON_CHARS: usize = 240;
 /// Room kept in `MODEL_BYTES` for the line that counts the rows left out, when some are.
 const LEFT_LINE_BYTES: usize = 100;
+/// Bytes the line naming the ones left out that wait on the user holds at most.
+const WAITING_LEFT_BYTES: usize = 1_500;
 /// Connected computers that could not be read the model gets by name at most; the rest are
 /// counted.
 const COMPUTERS_NAMED: usize = 3;
@@ -94,16 +103,21 @@ struct Row {
     project: String,
     agent: String,
     state: VoiceState,
+    attention: Option<Attention>,
     sub_threads: Option<usize>,
-    older_open_questions: usize,
+    for_you: ForYou,
+    question_card: bool,
 }
+
+/// What a session is listed with: its state, why it waits without asking, what waits there.
+type Listed = (VoiceState, Option<Attention>, ForYou);
 
 fn cut(text: &str, chars: usize) -> String {
     text.chars().take(chars).collect()
 }
 
 impl Row {
-    fn of(session: &SessionInfo, state: VoiceState) -> Self {
+    fn of(session: &SessionInfo, (state, attention, for_you): Listed) -> Self {
         Self {
             reference: session.reference(),
             project_id: session.project_id.clone(),
@@ -114,9 +128,19 @@ impl Row {
             project: session.project.clone(),
             agent: session.agent.clone(),
             state,
+            attention,
             sub_threads: session.threads,
-            older_open_questions: session.older_open_questions,
+            for_you,
+            question_card: state == VoiceState::Working && session.asks_while_working(),
         }
+    }
+
+    /// Whether anything there waits on the user, also while it works.
+    fn waits(&self) -> bool {
+        self.for_you.total() > 0
+            || self.question_card
+            || self.state.waits()
+            || self.attention.is_some_and(Attention::waits)
     }
 
     /// `"Title" (project, on Omarchy, a coordinator running 3 sub-threads)`.
@@ -158,19 +182,14 @@ impl Row {
         }
     }
 
-    /// Its state in words.
+    /// Its state in words, with how many of each kind wait on the user.
     fn spoken_state(&self) -> String {
-        let mut state = self.state.as_str().to_string();
-        if self.older_open_questions > 0 {
-            state.push_str(&format!(
-                " ({} older open question{} in its chat)",
-                self.older_open_questions,
-                if self.older_open_questions == 1 {
-                    ""
-                } else {
-                    "s"
-                }
-            ));
+        let mut state = listed_as(self.attention, self.state);
+        if self.question_card {
+            state.push_str(", with a question card open");
+        }
+        if self.for_you.total() > 0 {
+            state.push_str(&format!(" ({} waiting for you)", self.for_you.said()));
         }
         state
     }
@@ -188,7 +207,7 @@ impl Row {
             "title": self.title,
             "project": self.project,
             "agent": self.agent,
-            "state": client_state(self.state),
+            "state": self.client_state(),
             // A call can be about one session of this computer only (`FocusScope::from_sessions`).
             "focusable": self.server_id.is_none(),
         });
@@ -201,18 +220,36 @@ impl Row {
         if let Some(threads) = self.sub_threads {
             value["subThreads"] = json!(threads);
         }
+        if let Some(attention) = self.attention {
+            value["attention"] = json!(attention.key());
+        }
         value
     }
-}
 
-/// The `state` of a `sessions` frame row.
-fn client_state(state: VoiceState) -> &'static str {
-    match state {
-        VoiceState::Working => "working",
-        VoiceState::WaitingOnQuestion => "waitingOnQuestion",
-        VoiceState::WaitingOnApproval => "waitingOnApproval",
-        VoiceState::Finished => "idle",
-        VoiceState::Sleeping => "sleeping",
+    /// The `state` of a `sessions` frame row, one an app of any version knows (it drops a row with
+    /// another): `attention` beside it says what it is. What may wait on the user never reads as
+    /// idle or asleep.
+    fn client_state(&self) -> &'static str {
+        match self.attention {
+            Some(Attention::Rang) => return "waitingOnApproval",
+            Some(Attention::Blocked) => return "waitingOnQuestion",
+            Some(Attention::AgentExited | Attention::AtUsageLimit { .. }) => {
+                return if self.for_you.total() > 0 {
+                    "waitingOnQuestion"
+                } else {
+                    "idle"
+                }
+            }
+            Some(Attention::NeedsALook) | None => {}
+        }
+        match self.state {
+            VoiceState::Working => "working",
+            VoiceState::WaitingOnQuestion => "waitingOnQuestion",
+            VoiceState::WaitingOnApproval => "waitingOnApproval",
+            VoiceState::Finished => "idle",
+            VoiceState::Sleeping if self.for_you.total() > 0 => "waitingOnQuestion",
+            VoiceState::Sleeping => "sleeping",
+        }
     }
 }
 
@@ -225,6 +262,8 @@ struct Told {
     counted: HashSet<String>,
     /// How many those are, and how many of them sleep.
     left: (usize, usize),
+    /// What it says of those that wait on the user.
+    waiting_left: String,
     /// The connected computers that could not be read, with why, by name.
     unavailable: Vec<(String, String)>,
     /// The connected computers with sessions in the list, by server id.
@@ -244,9 +283,11 @@ struct Pending {
 /// The list the call follows, and what the model and the client last got of it.
 #[derive(Default)]
 pub(super) struct SessionsContext {
-    /// Each session's state as last read, and the state that held for two reads.
+    /// Each session's turn state as last read, and the state it is listed in with what waits there.
+    /// Both follow a change of that turn state together once it held for two reads, so a card that
+    /// opens as a turn begins is never said of an idle session.
     seen: HashMap<String, VoiceState>,
-    settled: HashMap<String, VoiceState>,
+    settled: HashMap<String, Listed>,
     /// The settled list, in the watcher's order (waiting first); `None` before the first list.
     rows: Option<Vec<Row>>,
     /// The connected computers the last read could not reach, with why, by name.
@@ -281,10 +322,12 @@ impl SessionsContext {
         {
             let reference = session.reference();
             let previous = self.seen.insert(reference.clone(), session.state);
+            let shown = (session.shown_state(), session.attention(), session.for_you);
             let settled = match (previous, self.settled.get(&reference)) {
                 // A session seen for the first time is listed as it is.
-                (None, _) | (_, None) => session.state,
-                (Some(previous), _) if previous == session.state => session.state,
+                (None, _) | (_, None) => shown,
+                // Only its turn can flicker; a card or an approval counts at once.
+                (Some(previous), _) if previous == session.state => shown,
                 (_, Some(settled)) => *settled,
             };
             self.settled.insert(reference, settled);
@@ -393,10 +436,13 @@ impl SessionsContext {
 
     fn client_frame(&self) -> Option<Value> {
         let rows = self.rows.as_ref()?;
+        let past_the_bound = rows.iter().skip(CLIENT_ROWS).filter(|row| row.waits());
+        let listed = rows.iter().take(CLIENT_ROWS).chain(past_the_bound);
+        let listed: Vec<Value> = listed.map(Row::client_value).collect();
         let mut frame = json!({
             "type": "sessions",
-            "sessions": rows.iter().take(CLIENT_ROWS).map(Row::client_value).collect::<Vec<_>>(),
-            "more": rows.len().saturating_sub(CLIENT_ROWS),
+            "sessions": listed,
+            "more": rows.len() - listed.len(),
         });
         // Optional: a client that doesn't know it shows the rows it got, as before.
         if !self.unavailable.is_empty() {
@@ -411,9 +457,10 @@ impl SessionsContext {
 }
 
 /// The whole list for the model, at most `MODEL_ROWS` rows and `MODEL_BYTES` bytes in all, and
-/// what it tells. The sessions come first and take the bytes they need, only the line that counts
-/// the rows left out kept free when some are; the notes on connected computers that could not be
-/// read (`unreachable_lines`) take what the sessions leave.
+/// what it tells. The sessions come first and take the bytes they need, only the lines that count
+/// the rows left out and name the waiting ones among them kept free when there are some; the notes
+/// on connected computers that could not be read (`unreachable_lines`) take what the sessions
+/// leave.
 fn model_list(
     rows: &[Row],
     unavailable: &[(String, String)],
@@ -427,6 +474,10 @@ fn model_list(
     let mut fitting = rows_within(rows, room);
     if fitting < rows.len() {
         fitting = rows_within(rows, room.saturating_sub(LEFT_LINE_BYTES));
+        if rows[fitting..].iter().any(Row::waits) {
+            let kept = LEFT_LINE_BYTES + WAITING_LEFT_BYTES;
+            fitting = rows_within(rows, room.saturating_sub(kept));
+        }
     }
     let listed: Vec<Row> = rows[..fitting].to_vec();
     for row in &listed {
@@ -445,13 +496,16 @@ fn model_list(
             left.len()
         )
     };
-    let room = MODEL_BYTES.saturating_sub(text.len() + left_line.len());
+    let waiting_left = waiting_left_out(left);
+    let room = MODEL_BYTES.saturating_sub(text.len() + left_line.len() + waiting_left.len());
     text.push_str(&unreachable_lines(unavailable, room));
     text.push_str(&left_line);
+    text.push_str(&waiting_left);
     let told = Told {
         listed,
         counted: left.iter().map(|row| row.reference.clone()).collect(),
         left: (left.len(), sleeping),
+        waiting_left,
         unavailable: unavailable.to_vec(),
         computers: rows
             .iter()
@@ -460,6 +514,37 @@ fn model_list(
         threads: threads.clone(),
     };
     (text, told)
+}
+
+/// The line that names those of `left` that wait on the user, within `WAITING_LEFT_BYTES`; the ones
+/// past it are counted. Nothing when none wait.
+fn waiting_left_out(left: &[Row]) -> String {
+    let waiting: Vec<&Row> = left.iter().filter(|row| row.waits()).collect();
+    let mut line = String::new();
+    let mut named = 0;
+    for row in &waiting {
+        let entry = format!(
+            "{} {}: {}",
+            if named == 0 {
+                "\nOf those, these wait on the user:"
+            } else {
+                ";"
+            },
+            row.named_with(false),
+            row.spoken_state()
+        );
+        // Room for the words that count the rest.
+        if line.len() + entry.len() + 20 > WAITING_LEFT_BYTES {
+            break;
+        }
+        line.push_str(&entry);
+        named += 1;
+    }
+    match waiting.len() - named {
+        0 if named == 0 => line,
+        0 => line + ".",
+        more => format!("{line}; and {more} more."),
+    }
 }
 
 /// How many of the first `MODEL_ROWS` rows fit in `room` bytes, in order.
@@ -518,11 +603,15 @@ fn unreachable_counted(named: usize, counted: usize) -> String {
 /// What changed for the model between what it was told (`known`) and what a whole list would tell
 /// it now: sessions that opened, were renamed, changed state or their number of sub-threads, or
 /// closed among the rows it gets. `None` when only the whole list says it right: the rows at the
-/// bound, the number left out, the computers that could not be read changed, a session became a
-/// thread or a thread a session (neither opened nor closed), or a connected computer's sessions are
-/// all gone (it was disconnected, which says nothing about its sessions).
+/// bound, the number left out, those of them that wait on the user, the computers that could not be
+/// read changed, a session became a thread or a thread a session (neither opened nor closed), or a
+/// connected computer's sessions are all gone (it was disconnected, which says nothing about its
+/// sessions).
 fn model_changes(known: &Told, now: &Told) -> Option<Vec<String>> {
-    if known.left != now.left || known.unavailable != now.unavailable {
+    if known.left != now.left
+        || known.waiting_left != now.waiting_left
+        || known.unavailable != now.unavailable
+    {
         return None;
     }
     let mut changes = Vec::new();
@@ -547,7 +636,9 @@ fn model_changes(known: &Told, now: &Told) -> Option<Vec<String>> {
                     ));
                 }
                 if before.state != row.state
-                    || before.older_open_questions != row.older_open_questions
+                    || before.attention != row.attention
+                    || before.for_you != row.for_you
+                    || before.question_card != row.question_card
                 {
                     changes.push(format!("{} is now {}.", row.named(), row.spoken_state()));
                 }
