@@ -8,13 +8,32 @@ use ghostex_paths::git_safety::{AskedBy, folder_to_ask, git_command};
 use super::*;
 use crate::app::helpers::*;
 
+/// Windows has no fixed place for Git, so the one on PATH is asked.
+const GIT_PROGRAM: &str = if cfg!(windows) { "git" } else { "/usr/bin/git" };
+
 pub(crate) fn manage_run_git(arguments: &[&str], cwd: &Path) -> Option<(i32, Vec<u8>)> {
-    let output = git_command(AskedBy::Ghostex, "/usr/bin/git", cwd, arguments)
+    let mut command = git_command(AskedBy::Ghostex, GIT_PROGRAM, cwd, arguments);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = command
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
         .ok()?;
     Some((output.status.code().unwrap_or(-1), output.stdout))
+}
+
+/// `path` as Git names it: a `<commit>:<path>` with Windows' `\` finds nothing.
+fn path_in_git(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.into_owned()
+    }
 }
 
 pub(crate) fn manage_git_trimmed_output(stdout: &[u8]) -> String {
@@ -87,7 +106,7 @@ pub(crate) fn manage_git_baseline_payload(
     let Ok(git_path) = file.strip_prefix(&repo_root) else {
         return manage_unavailable_git_baseline("not-repo");
     };
-    let git_path = git_path.to_string_lossy().to_string();
+    let git_path = path_in_git(git_path);
     if git_path.is_empty() {
         return manage_unavailable_git_baseline("not-repo");
     }
