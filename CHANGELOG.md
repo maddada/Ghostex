@@ -26,6 +26,8 @@
 - **Flow: Back and Forward go through the chats you opened there,** one by one and across lanes. Classic and Flow each keep their own way back.
 - **Flow starts with the chat you had open.** The first switch showed an empty new chat instead.
 - **Flow: a question you open from the Inbox lands over its own chat,** also while the lane still slides there.
+- **Flow: Undo puts a moved chat back where it was in its lane.** It came back as the last one.
+- **Flow: a new terminal takes dictation and emoji right away.** After a visit to Classic the first one needed a click before.
 - **Popout works in Flow.** Right-click an island or a chat in the sidebar and choose Popout to give a chat or terminal a window of its own, as in Classic. It stays open whichever lane or Space you go to, and when you switch between Flow and Classic. Bring Back puts it in its lane again.
 - **You can type in a popped-out terminal after clicking it.** The click gave the keyboard to the window around it.
 - **Go between Spaces without the sidebar.** Hold Cmd + Ctrl + Shift (Ctrl + Alt + Shift on Windows and Linux) and swipe sideways, or turn the mouse wheel. Change these keys, or turn them off, in Settings > Hotkeys > Swipe and scroll.
