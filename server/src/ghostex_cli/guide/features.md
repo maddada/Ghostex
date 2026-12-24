@@ -8155,8 +8155,10 @@ screen shows counts too; the agent tells you to answer it in Ghostex. The list
 says how many of each, never what they ask, also for a session that is still
 working, which it still calls working. Asked about one, the agent reads what its
 cards and to-dos ask, unless you set questions to be left out of the read-out,
-and tells you to answer them in the app. A sleeping session's open items and a
-coordinator's cards on a connected computer aren't counted. When an agent only
+and tells you to answer them in the app. A sleeping coordinator on this computer
+is named too, as asleep, with what its pink dot counts. Other sleeping sessions'
+open items aren't counted, nor are a coordinator's cards on a connected computer
+or anything in one that sleeps there. When an agent only
 rings, the call first looks what for. It says the session is waiting for your
 approval when the agent's program says so itself (Codex 0.164 and later) or, for
 Grok and Copilot, when the session's screen shows it; your computer reads that

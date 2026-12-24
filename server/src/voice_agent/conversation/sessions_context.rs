@@ -227,7 +227,7 @@ impl Row {
 
     /// The `state` of a `sessions` frame row, one an app of any version knows (it drops a row with
     /// another): `attention` beside it says what it is. What may wait on the user never reads as
-    /// idle.
+    /// idle or asleep.
     fn client_state(&self) -> &'static str {
         match self.attention {
             Some(Attention::Rang) => return "waitingOnApproval",
@@ -245,6 +245,7 @@ impl Row {
             VoiceState::WaitingOnQuestion => "waitingOnQuestion",
             VoiceState::WaitingOnApproval => "waitingOnApproval",
             VoiceState::Finished => "idle",
+            VoiceState::Sleeping if self.for_you.total() > 0 => "waitingOnQuestion",
             VoiceState::Sleeping => "sleeping",
         }
     }

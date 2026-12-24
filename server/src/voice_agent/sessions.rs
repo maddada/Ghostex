@@ -62,7 +62,7 @@ pub(super) struct Waiting {
 }
 
 /// What waits on the user in a session, counted as its pink dot counts it
-/// (`pendingQuestionCount`): nothing while it sleeps.
+/// (`pendingQuestionCount`): while it sleeps, only a coordinator's.
 ///
 /// CDXC:VoiceMode 2026-12-23 WHY: The call said nobody waits while cards and to-dos were open in the Inbox, and called a session idle whose questions later messages had pushed down. What the call lists now follows the pink dot, so the two always agree; it says how many of each, and a working session keeps its working state beside them. This supersedes the 2026-11-26 rule for the list; the announcements keep it (`SessionInfo::state`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -172,6 +172,15 @@ impl SessionInfo {
             None if !self.shown.turn_over || self.thread_of.is_some() => self.state,
             None if self.for_you.total() > 0 => VoiceState::WaitingOnQuestion,
             None => VoiceState::Finished,
+        }
+    }
+
+    /// Its place in a list that starts with the waiting sessions: a sleeping coordinator with
+    /// something open is one of them.
+    fn order(&self) -> u8 {
+        match self.shown_state() {
+            VoiceState::Sleeping if self.waits_on_user() => VoiceState::WaitingOnQuestion.order(),
+            state => state.order(),
         }
     }
 
@@ -362,17 +371,22 @@ fn list_sessions_in(
         .iter()
         .filter_map(|session| {
             let mut row = session_info(session, &projects, &now)?;
+            if row.state == VoiceState::Sleeping && orchestrators.contains(&row.reference()) {
+                (row.for_you.questions, row.for_you.needs_you) =
+                    crate::coordinators::sleeping_asks(session);
+            }
             bells.extend(attention::name_bell(session, &mut row.shown));
             Some(row)
         })
         .collect();
-    // A coordinator's dot adds its open cards; a v1 coordinator kept as a silenced backup shows no
-    // dot at all (`insert_coordinator_presentation_payload` in coordinators/presentation.rs).
+    // A coordinator's dot adds its open cards, also while it sleeps; a v1 coordinator kept as a
+    // silenced backup shows no dot at all (`insert_coordinator_presentation_payload` in
+    // coordinators/presentation.rs).
     let cards = crate::coordinators::open_unsnoozed_ask_counts(db);
-    let awake = rows
+    let coordinators = rows
         .iter_mut()
-        .filter(|row| row.state != VoiceState::Sleeping);
-    for row in awake.filter(|row| orchestrators.contains(&row.reference())) {
+        .filter(|row| orchestrators.contains(&row.reference()));
+    for row in coordinators {
         let key = (row.project_id.clone(), row.session_id.clone());
         if crate::coordinators::is_v1_silenced(db, &key) {
             row.for_you = ForYou::default();
@@ -386,9 +400,8 @@ fn list_sessions_in(
 /// Waiting sessions first, then the most recently active.
 pub(super) fn sorted(mut rows: Vec<SessionInfo>) -> Vec<SessionInfo> {
     rows.sort_by(|a, b| {
-        a.shown_state()
-            .order()
-            .cmp(&b.shown_state().order())
+        a.order()
+            .cmp(&b.order())
             .then_with(|| b.last_active_at.cmp(&a.last_active_at))
     });
     rows
@@ -496,9 +509,8 @@ pub(super) fn merge(local: Vec<SessionInfo>, remote: Vec<SessionInfo>) -> Vec<Se
     groups.extend(remote.into_iter().map(|row| vec![row]));
     // Stable: this computer's rows keep their order among equals.
     groups.sort_by(|a, b| {
-        a[0].shown_state()
-            .order()
-            .cmp(&b[0].shown_state().order())
+        a[0].order()
+            .cmp(&b[0].order())
             .then_with(|| b[0].last_active_at.cmp(&a[0].last_active_at))
     });
     groups.into_iter().flatten().collect()
