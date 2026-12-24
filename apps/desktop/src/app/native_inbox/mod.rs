@@ -15,6 +15,7 @@
 //! apps/mobile/app/src/inbox/ (the phone's page).
 
 mod menus;
+mod motion;
 mod page;
 mod parts;
 mod render;

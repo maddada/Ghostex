@@ -135,6 +135,11 @@ pub(crate) struct CatchUpLook {
     whole_since: Option<Instant>,
     /// Wakes the card once it was seen long enough, and once the page took too long.
     wake: Option<gpui::Task<()>>,
+    /// How far the whole room stands out of its place to the right, on its way in or out
+    /// (native_inbox/motion.rs). The room and the card are noted where they rest.
+    aside: Pixels,
+    /// The card on screen came in with the room, so it has no way of its own to come.
+    came_with_room: bool,
 }
 
 impl CatchUpLook {
@@ -142,6 +147,19 @@ impl CatchUpLook {
     pub(crate) fn list_share(&self) -> f32 {
         let t = progress(self.whole_since, GROW);
         if self.whole { 1.0 - t } else { t }
+    }
+
+    pub(crate) fn stand_aside(&mut self, aside: Pixels) {
+        self.aside = aside;
+    }
+
+    /// How far the card on screen has come from the deck.
+    fn arrived(&self) -> f32 {
+        if self.came_with_room {
+            1.0
+        } else {
+            progress(self.came_at, ARRIVE)
+        }
     }
 
     fn moving_whole(&self) -> bool {
@@ -460,6 +478,7 @@ pub(crate) trait CardDeck: Sized + 'static {
             return;
         }
         let first = std::mem::replace(&mut look.card, card).is_empty();
+        look.came_with_room = first && look.aside > px(0.0);
         let still = cx.reduce_motion();
         let now = Instant::now();
         look.leaving = look
@@ -485,9 +504,10 @@ pub(crate) trait CardDeck: Sized + 'static {
         });
     }
 
-    /// Asks for the next frame while anything moves, from inside the view that draws the card.
-    fn catch_up_pulse(&self) -> Option<AnyElement> {
-        self.look().moving().then(|| {
+    /// Asks for the next frame while anything moves, the view's own things too when it says so
+    /// with `moves`, from inside the view that draws the card.
+    fn catch_up_pulse(&self, moves: bool) -> Option<AnyElement> {
+        (moves || self.look().moving()).then(|| {
             gpui::canvas(
                 |_, window, _| window.request_animation_frame(),
                 |_, _, _, _| {},
@@ -502,11 +522,20 @@ pub(crate) trait CardDeck: Sized + 'static {
     fn catch_up_room(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         self.look_mut().room_share = self.look().list_share();
         let room = self.look().room.clone();
+        let aside = self.look().aside;
         let chat = cx.weak_entity();
         div().relative().flex_1().min_h_0().w_full().child(
             gpui::canvas(
-                move |bounds, _, cx| {
-                    if room.replace(Some(bounds)) != Some(bounds) {
+                move |mut bounds, _, cx| {
+                    bounds.origin.x -= aside;
+                    let near = |was: Bounds<Pixels>| {
+                        // The way in ends a rounding away from where the room rests.
+                        (was.origin.x - bounds.origin.x).abs() < px(0.5)
+                            && was.origin.y == bounds.origin.y
+                            && was.size == bounds.size
+                    };
+                    if !room.get().is_some_and(near) {
+                        room.set(Some(bounds));
                         let chat = chat.clone();
                         cx.defer(move |cx| {
                             let _ = chat.update(cx, |chat, cx| chat.redraw_deck(cx));
@@ -588,8 +617,12 @@ pub(crate) trait CardDeck: Sized + 'static {
 
     /// Notes where the card is drawn, so it can leave from there.
     fn catch_up_card_mark(&self) -> AnyElement {
-        let at = self.look().card_at.clone();
-        gpui::canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
+        let (at, aside) = (self.look().card_at.clone(), self.look().aside);
+        let mark = move |mut bounds: Bounds<Pixels>, _: &mut Window, _: &mut gpui::App| {
+            bounds.origin.x -= aside;
+            at.set(Some(bounds));
+        };
+        gpui::canvas(mark, |_, _, _, _| {})
             .absolute()
             .inset_0()
             .into_any_element()
@@ -604,7 +637,7 @@ pub(crate) trait CardDeck: Sized + 'static {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let t = progress(self.look().came_at, ARRIVE);
+        let t = self.look().arrived();
         let inset = px(PEEK * s * (1.0 - t));
         let peeks = self.catch_up_peeks(1.0, p, cx, |peek, out| {
             peek.left(px(out))
@@ -708,7 +741,8 @@ pub(crate) trait CardDeck: Sized + 'static {
             return self.catch_up_room(cx).into_any_element();
         };
         let (t, at_rest) = self.step_catch_up_growth();
-        let arrive = progress(self.look().came_at, ARRIVE);
+        let arrive = self.look().arrived();
+        let aside = self.look().aside;
         // The room without the list's slide, so the page is laid out once for where it ends up.
         let whole = self.look().whole;
         let share = self.look().list_share();
@@ -798,7 +832,7 @@ pub(crate) trait CardDeck: Sized + 'static {
         let waiting = waiting.map(|live| {
             div()
                 .absolute()
-                .left(-(room.origin.x + slot.width + px(40.0)))
+                .left(-(room.origin.x + aside + slot.width + px(40.0)))
                 .top(settled.origin.y + head)
                 .w(slot.width)
                 .h(slot.height)

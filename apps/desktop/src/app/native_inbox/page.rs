@@ -13,6 +13,7 @@ use gpui::{
 use serde_json::Value;
 use web_time::{Duration, Instant};
 
+use super::motion::SplitMotion;
 use super::parts::letter_tile;
 use super::run::RunView;
 use crate::GhostexGpuiApp;
@@ -45,6 +46,7 @@ pub(crate) struct InboxPage {
     pub(super) projects_button: crate::app::native_sidebar::menus::MenuOwner,
     pub(super) page_bounds: crate::app::native_sidebar::menus::MenuOwner,
     pub(super) run_view: RunView,
+    pub(super) split: SplitMotion,
     /// The run's cards and their background (run/deck.rs). Kept between runs, so the next one opens
     /// on its background at once.
     pub(super) deck: crate::app::native_chat::card_deck::CatchUpLook,
@@ -93,6 +95,7 @@ impl InboxPage {
             projects_button: Default::default(),
             page_bounds: Default::default(),
             run_view: Default::default(),
+            split: Default::default(),
             deck: Default::default(),
         }
     }

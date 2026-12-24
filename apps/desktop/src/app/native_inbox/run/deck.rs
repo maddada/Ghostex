@@ -40,11 +40,11 @@ impl CardDeck for InboxPage {
     }
 
     fn deck_is_open(&self, cx: &gpui::App) -> bool {
-        self.run(cx).is_some()
+        self.run_drawn(cx).is_some()
     }
 
     fn cards_to_come(&self, cx: &gpui::App) -> usize {
-        self.run(cx).map_or(0, |run| run.to_come())
+        self.run_drawn(cx).map_or(0, |run| run.to_come())
     }
 
     fn deck_list_width(&self) -> f32 {
@@ -67,7 +67,7 @@ impl CardDeck for InboxPage {
     ) -> AnyElement {
         let p = self.palette(cx);
         let failed = self.live_page_failed();
-        let session = self.run(cx).and_then(|run| {
+        let session = self.run_drawn(cx).and_then(|run| {
             let step = run.step()?;
             run.session(step.entries.first()?)
         });

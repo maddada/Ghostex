@@ -15,6 +15,7 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
 use super::menus::item_menu;
+use super::motion::{Rows, row_name};
 use super::page::{InboxPage, row_key, session_of};
 use super::parts::{ROW_TEXT, SMALL_TEXT, age, small_button};
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
@@ -72,6 +73,7 @@ impl InboxPage {
         row: &Value,
         // In the Urgent group, whose rows say which project they are from.
         urgent: bool,
+        rows: &Rows,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -102,7 +104,7 @@ impl InboxPage {
         let menu_name = format!("inbox-row-menu-{key}");
         let refused = text(row, "refused").to_string();
         let group = SharedString::from(format!("inbox-row-group-{key}"));
-        v_flex()
+        let line = v_flex()
             .id(SharedString::from(format!("inbox-row-{key}")))
             .group(group.clone())
             .w_full()
@@ -221,8 +223,8 @@ impl InboxPage {
                         .text_color(hsla(p.destructive))
                         .child(masked_string(refused)),
                 )
-            })
-            .into_any_element()
+            });
+        rows.row(row_name(&key), (54.0, 18.0), line)
     }
 
     /// What an approval lets the agent do, whole or with its cut said; `alone` when it is the one

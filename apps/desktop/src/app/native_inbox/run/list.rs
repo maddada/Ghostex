@@ -7,16 +7,16 @@ use ghostex_gx_core::{
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, FontWeight, InteractiveElement as _,
+    AnyElement, Context, FontWeight, InteractiveElement as _,
     IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
     Styled as _, div, px,
 };
 use gpui_component::{ElementExt as _, h_flex, v_flex};
-use web_time::Duration;
 
 use super::parts::tick_box;
 use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
 use crate::app::element::count_badge;
+use crate::app::native_inbox::motion::{Rows, Side, SplitFrame, finished_name, head_name, row_name};
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{SMALL_TEXT, age, urgent_tile};
 use crate::app::native_inbox::rows::{mark, text};
@@ -30,8 +30,9 @@ use crate::app::window::native_modal_kit::{
 const TEXT: f32 = 13.0;
 const HEAD: f32 = 32.0;
 const ROW: f32 = 30.0;
-/// The list moves aside in this time.
-const MOVES_IN: Duration = Duration::from_millis(280);
+/// Where a row's title and a head's name start, and the middle of their lines.
+const ROW_TITLE: (f32, f32) = (30.0, ROW / 2.0);
+const HEAD_NAME: (f32, f32) = (32.0, HEAD / 2.0);
 
 impl InboxPage {
     pub(super) fn run_list_width(&self) -> f32 {
@@ -45,13 +46,15 @@ impl InboxPage {
     pub(super) fn render_run_list(
         &self,
         run: &InboxRun,
+        split: &SplitFrame,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let width = self.run_list_width();
+        let place = (self.split).rows(Side::Beside, split, &self.run_view.list_scroll);
         let sections = run.sections();
         let count = sections.len();
-        let mut column = v_flex().w_full().px(px(8.0)).py(px(4.0));
+        let mut column = v_flex().w(px(width)).px(px(8.0)).py(px(4.0));
         for (at, section) in sections.iter().enumerate() {
             column = column.child(
                 v_flex()
@@ -60,35 +63,26 @@ impl InboxPage {
                     .when(at + 1 < count, |section| {
                         section.border_b_1().border_color(hsla(p.hairline))
                     })
-                    .children(self.run_section(run, section, p, cx)),
+                    .children(self.run_section(run, section, &place, p, cx)),
             );
         }
-        let from = self.page_width().min(4_000.0);
-        let still = cx.reduce_motion()
-            || self.page_bounds.get().is_none()
-            || (self.run_view.began).is_none_or(|began| began.elapsed() > MOVES_IN);
-        let list = div()
+        div()
             .relative()
             .flex_shrink_0()
             .h_full()
+            // On its way the room it is in is as wide as the edge leaves it.
+            .when(split.moving(), |list| list.w_full())
+            .when(!split.moving(), |list| list.w(px(width)))
             .child(
                 div()
                     .id("inbox-run-list")
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.run_view.list_scroll)
-                    .child(column),
+                    .child(place.content(column)),
             )
-            .child(app_vertical_scrollbar(&self.run_view.list_scroll));
-        if still {
-            return list.w(px(width)).into_any_element();
-        }
-        list.with_animation(
-            "inbox-run-list-in",
-            Animation::new(MOVES_IN).with_easing(gpui::ease_out_quint()),
-            move |list, at| list.w(px(from + (width - from) * at)),
-        )
-        .into_any_element()
+            .child(app_vertical_scrollbar(&self.run_view.list_scroll))
+            .into_any_element()
     }
 
     /// A section's head and its rows; the head alone for a project that is done or left out.
@@ -96,30 +90,33 @@ impl InboxPage {
         &self,
         run: &InboxRun,
         section: &InboxRunSection<'_>,
+        place: &Rows,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let starting = run.phase == InboxRunPhase::Start;
         let state = run.section_state(section);
+        let name = head_name(section.project.map(|project| project.key.as_str()));
+        let head = |line: AnyElement| place.row(name.clone(), HEAD_NAME, line);
         if starting {
             let off = section
                 .project
                 .is_some_and(|project| run.is_off(&project.key));
-            let mut lines = vec![self.run_start_head(run, section, false, p, cx)];
+            let mut lines = vec![head(self.run_start_head(run, section, false, p, cx))];
             if !off {
-                lines.extend(self.run_rows(run, section, p, cx));
+                lines.extend(self.run_rows(run, section, place, p, cx));
             }
             return lines;
         }
         match state {
             InboxSectionState::Open => {
-                let mut lines = vec![self.run_head(run, section, p, cx)];
-                lines.extend(self.run_rows(run, section, p, cx));
+                let mut lines = vec![head(self.run_head(run, section, p, cx))];
+                lines.extend(self.run_rows(run, section, place, p, cx));
                 lines
             }
-            InboxSectionState::Skipped => vec![self.run_fold(run, section, None, p, cx)],
+            InboxSectionState::Skipped => vec![head(self.run_fold(run, section, None, p, cx))],
             InboxSectionState::Done(words) => {
-                vec![self.run_fold(run, section, Some(words), p, cx)]
+                vec![head(self.run_fold(run, section, Some(words), p, cx))]
             }
         }
     }
@@ -412,6 +409,7 @@ impl InboxPage {
         &self,
         run: &InboxRun,
         section: &InboxRunSection<'_>,
+        place: &Rows,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -422,12 +420,24 @@ impl InboxPage {
             .partition(|entry| entry.part == InboxPart::Finished && section.project.is_some());
         let mut rows: Vec<AnyElement> = asked
             .into_iter()
-            .map(|entry| self.run_row(run, entry, p, cx))
+            .map(|entry| {
+                let row = self.run_row(run, entry, p, cx);
+                place.row(row_name(&entry.key), ROW_TITLE, row)
+            })
             .collect();
         match (finished.as_slice(), section.project) {
-            ([only], _) => rows.push(self.run_row(run, only, p, cx)),
+            ([only], _) => {
+                let row = self.run_row(run, only, p, cx);
+                // Folded in the other list, it comes out of the line it is folded into.
+                let name = match only.project.as_str() {
+                    project if !self.finished.contains(project) => finished_name(project),
+                    _ => row_name(&only.key),
+                };
+                rows.push(place.row(name, ROW_TITLE, row));
+            }
             ([_, ..], Some(project)) => {
-                rows.push(self.run_finished_row(run, project, &finished, p, cx))
+                let row = self.run_finished_row(run, project, &finished, p, cx);
+                rows.push(place.row(finished_name(&project.key), ROW_TITLE, row));
             }
             _ => {}
         }
@@ -451,9 +461,10 @@ impl InboxPage {
         let wash = ui_hover_wash(p.foreground);
         let ring = p.focus_border;
         let opens = run.opens(&id);
-        let (reveal, scroll) = (
+        let (reveal, scroll, scroll_to) = (
             self.run_view.reveal.clone(),
             self.run_view.list_scroll.clone(),
+            self.run_view.scroll_to.clone(),
         );
         h_flex()
             .id(SharedString::from(name))
@@ -498,7 +509,7 @@ impl InboxPage {
                             } else {
                                 return;
                             }
-                            scroll.set_offset(offset);
+                            scroll_to.set(Some(f32::from(offset.y)));
                             window.refresh();
                         }),
                 )
