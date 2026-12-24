@@ -80,7 +80,6 @@ mod rename_session_modal_lifecycle;
 mod rename_worktree_modal_lifecycle;
 pub(crate) mod render;
 pub(crate) mod screenshot_mode;
-pub(crate) mod session_handoff_modal_lifecycle;
 mod session_note_modal_lifecycle;
 pub(crate) mod session_notes;
 mod work_link_picker_modal_lifecycle;

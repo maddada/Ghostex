@@ -263,6 +263,36 @@ impl NativeChatView {
                 cx,
             )));
         }
+        // What the agent asked to have checked, under a small label of its own.
+        let what = text(&row["review"], "what");
+        if !what.is_empty() {
+            column = column.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .mt(px(if first_body { body_lead } else { 10.0 } * s))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0 * s))
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(p.foreground)
+                            .child(text(&row["review"], "whatLabel")),
+                    )
+                    .child(self.ask_markdown(
+                        &format!("dock-ask-review:{key}"),
+                        &what,
+                        None,
+                        p.card_muted,
+                        PROSE_SIZE,
+                        PROSE_LINE_HEIGHT,
+                        p,
+                        cx,
+                    )),
+            );
+            first_body = false;
+        }
         let details_body = text(&row, "detailsBody");
         let details_open = self.row_card_details_open(look, &key);
         if !details_body.is_empty() && details_open {

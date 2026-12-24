@@ -170,7 +170,7 @@ pub fn offer_of(item: &Value) -> String {
     .to_string()
 }
 
-/// Whether `command` is one `item` offers: an answer, its Read or its Unsnooze.
+/// Whether `command` is one `item` offers: an answer, its Read, its Approve or its Unsnooze.
 pub fn offers(item: &Value, command: &Value) -> bool {
     command.is_object()
         && (item["answers"]
@@ -179,5 +179,6 @@ pub fn offers(item: &Value, command: &Value) -> bool {
             .flatten()
             .any(|answer| answer["command"] == *command)
             || item["read"] == *command
+            || item["review"]["approve"]["command"] == *command
             || item["unsnooze"] == *command)
 }

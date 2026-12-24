@@ -1,5 +1,5 @@
 //! The model pill's OpenCode tab in a thread of another agent (issue #390): it is there with and
-//! without the lineup gxserver serves, its models can be starred, and a pick hands the thread to
+//! without the lineup gxserver serves, its models can be starred, and a pick switches the thread to
 //! OpenCode.
 
 use ghostex_gx_chat_core::menus::catalog::{
@@ -222,19 +222,23 @@ fn picking_an_opencode_model_in_a_claude_draft_switches_it_and_then_queues_that_
 }
 
 #[test]
-fn picking_an_opencode_model_in_a_started_claude_thread_hands_it_off() {
+fn picking_an_opencode_model_in_a_started_claude_thread_switches_the_same_chat() {
     let mut state = claude_draft();
-    state.session.available_agents = None;
+    state.session.chat_agents = state.session.available_agents.take();
     settle(&mut state, Event::Tick);
-    let effects = pick(&mut state, "opencode:opencode/big-pickle");
-    assert!(effects.iter().any(|effect| matches!(
-        effect,
-        Effect::HostAction { action, params }
-            if action == "handoffToModel"
-                && params["provider"] == "opencode"
-                && params["model"] == "opencode/big-pickle"
-    )));
-    assert!(state.pickers.draft_handoff_model.is_none());
+    pick(&mut state, "opencode:opencode/big-pickle");
+    let switch = state
+        .menus
+        .draft_agent_switch
+        .clone()
+        .expect("a switch of this chat");
+    assert_eq!(switch.agent_id, "opencode");
+    let waiting = state
+        .pickers
+        .draft_handoff_model
+        .clone()
+        .expect("the model waits");
+    assert_eq!(waiting.selection.model, "opencode/big-pickle");
 }
 
 #[test]

@@ -182,7 +182,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     ),
     keyed(row("note", "Note", "note"), "sessionNote"),
     row("closeAfterDone", "Close After Done", "clock"),
-    row("export", "Handoff / Export", "file-export"),
+    row("export", "Export", "file-export"),
     row("linkTo", "Link to", "link"),
     row("branches", "Branches", "git-branch"),
     row("makeCoordinator", "Make Coordinator", "users-group"),
