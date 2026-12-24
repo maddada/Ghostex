@@ -31,6 +31,7 @@ mod markup;
 mod media;
 mod mentions;
 mod notice;
+mod over;
 mod pick_markdown;
 mod prepare;
 mod publish;
@@ -98,13 +99,17 @@ pub(crate) use linked::{follow as follow_page_link, is_link_route};
 pub(crate) use markup::has_element;
 pub(crate) use mentions::{is_mentions_route, read as read_page_mentions};
 pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
+pub(crate) use over::{
+    forget_over_reason, note_page_over, over_page_waits, page_asks, page_markup, PageAsks,
+};
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
 pub(crate) use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use publish::{
-    handle_publish_visual_page_http, publish_page, publish_system_page, published_page_metadata,
-    published_page_summary, read_published_page_summary, rewrite_stored_page_tags,
-    visual_block_for_published_page, PublishedPageSummary, PublishedPageSummaryRead,
-    PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES, PUBLISH_VISUAL_PAGE_ENDPOINT,
+    handle_publish_visual_page_http, note_pictures_of_unread_pages, publish_page,
+    publish_system_page, published_page_metadata, published_page_summary,
+    read_published_page_summary, rewrite_stored_page_tags, visual_block_for_published_page,
+    PublishedPageSummary, PublishedPageSummaryRead, PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES,
+    PUBLISH_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use question_numbers::{number_opened_page, number_stored_page};
 pub(crate) use questions::{
