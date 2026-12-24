@@ -283,7 +283,7 @@ pub fn extract_recent_conversation(
                 if raw.is_empty() {
                     continue;
                 }
-                let cleaned = ghostex_gx_chat_core::session::appended_notes::without_notes(&raw);
+                let cleaned = ghostex_gx_chat_core::transcript::internal_wake::shown_words(&raw);
                 let trimmed = cleaned.trim();
                 if trimmed.is_empty()
                     || trimmed.starts_with('/')

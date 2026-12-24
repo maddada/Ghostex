@@ -88,7 +88,7 @@ pub(crate) struct NewNotificationFeedRow {
 /// hidden Ghostex notes (`<ghostex-system>`, `<ghostex-page-withdrawn>`) are stripped.
 pub(crate) fn bounded_notification_body(text: &str) -> String {
     let cleaned = ghostex_gx_chat_core::transcript::page_change::preview_line(
-        &ghostex_gx_chat_core::session::appended_notes::without_notes(text),
+        &ghostex_gx_chat_core::session::appended_notes::without_added_notes(text),
     );
     let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.chars().count() <= NOTIFICATION_FEED_BODY_MAX_CHARS {

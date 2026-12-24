@@ -87,7 +87,26 @@ const INJECTED_PROMPT_PREFIXES: &[&str] = &[
     "You write concise git commit messages.",
 ];
 
+/// The words of a user-role record that the user sees as a prompt: none for what Ghostex wrote to
+/// the agent by itself, and only the user's part of a message that holds both, the chat's own rule
+/// (`transcript/internal_wake.rs` in gx-chat-core). A prompt with nothing of Ghostex's in it keeps
+/// its exact text, which its star is saved by (`favorites.rs`).
 pub(super) fn visible_user_prompt(text: &str) -> Option<String> {
+    use ghostex_gx_chat_core::transcript::{ghostex_words::Words, internal_wake::read};
+    match read(text) {
+        Words::Hidden => None,
+        Words::Mixed(kept) => prompt_text(&kept),
+        Words::Shown => prompt_text(text),
+    }
+}
+
+/// Whether a user-role record starts a turn, whoever wrote it: the reply after one of Ghostex's own
+/// messages answers that message, not the user's prompt before it.
+pub(super) fn starts_a_turn(text: &str) -> bool {
+    prompt_text(text).is_some()
+}
+
+fn prompt_text(text: &str) -> Option<String> {
     let trimmed = text.trim_matches(|ch: char| ch.is_whitespace() || ch.is_control());
     if trimmed.is_empty()
         || starts_with_injected_provider_envelope(trimmed)
@@ -229,7 +248,20 @@ fn unwrap_one_page_card(text: &str) -> Option<(String, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::visible_user_prompt;
+    use super::{starts_a_turn, visible_user_prompt};
+
+    #[test]
+    fn only_the_users_part_of_a_message_ghostex_sent_is_a_prompt() {
+        let guide = "Read and adhere to this skill: run `ghostex coordinator guide` and follow what it prints for the whole session.";
+        assert_eq!(visible_user_prompt(guide), None);
+        assert!(starts_a_turn(guide));
+        assert_eq!(
+            visible_user_prompt(&format!("{guide}\n\nClean up the release notes.")).as_deref(),
+            Some("Clean up the release notes.")
+        );
+        let quoted = format!("What does this mean?\n\n{guide}");
+        assert_eq!(visible_user_prompt(&quoted), Some(quoted.clone()));
+    }
 
     #[test]
     fn visible_user_prompt_unwraps_page_change_and_drops_withdrawn() {

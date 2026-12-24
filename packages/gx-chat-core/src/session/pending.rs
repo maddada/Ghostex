@@ -655,10 +655,15 @@ pub fn pending_sends_as_messages(pending: &[PendingSend]) -> Vec<ChatRow> {
                 })
                 .collect();
             // Startup queue echoes and restored pending sends join after transcript filtering.
+            // Words of Ghostex's own in it go as they do from the recorded row (`shown_message`).
             let plain = crate::session::appended_notes::without_system_blocks(&entry.text);
             if plain.as_deref() == Some("") && blocks.is_empty() {
                 return None;
             }
+            let plain = match crate::transcript::internal_wake::read(&entry.text) {
+                crate::transcript::ghostex_words::Words::Mixed(kept) => Some(kept),
+                _ => plain,
+            };
             let text = plain.as_deref().unwrap_or(&entry.text);
             if !text.trim().is_empty() {
                 blocks.push(ChatBlock::Text {
