@@ -498,11 +498,13 @@ pub(crate) fn reconcile_failure_notice(previous: &Value, next: &mut Value) {
 
 /// The digest an agent's prompt-submit hook forwards as `promptDigest` instead of the prompt
 /// (agent_hooks/notify_runtime.rs), and Ghostex keeps of the continuation it types: SHA-256 of the
-/// prompt with its whitespace collapsed.
+/// prompt without the notes Ghostex adds under it (its mark: ghostex_mark.rs), its whitespace
+/// collapsed.
 pub(crate) fn prompt_digest(prompt: &str) -> String {
     use sha2::{Digest, Sha256};
+    let sent = ghostex_gx_chat_core::session::appended_notes::without_added_notes(prompt);
     hex::encode(Sha256::digest(
-        crate::agent_hooks::probing::normalize_prompt_text(prompt).as_bytes(),
+        crate::agent_hooks::probing::normalize_prompt_text(&sent).as_bytes(),
     ))
 }
 
@@ -1225,7 +1227,7 @@ mod failure_notice_tests {
         session.try_that_fails(QUICK_TRIES + 1);
         session.try_that_fails(QUICK_TRIES + 2);
         let mut gave_up = state("needsAttention", QUICK_TRIES + 2);
-        gave_up["reason"] = json!("A queued message needs review before recovery can continue.");
+        gave_up["reason"] = json!(super::super::recovery::QUEUED_MESSAGE_NEEDS_REVIEW);
         session.save(gave_up);
         assert_eq!(session.failed_rows(), 1);
         // The row says nothing of the error text recovery keeps.

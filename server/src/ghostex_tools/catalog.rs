@@ -172,7 +172,7 @@ pub(super) const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "needs_you_status",
-        about: "Send the user a short report that asks nothing. It waits under Statuses in their Inbox.",
+        about: "Send the user a short report that asks nothing. It waits under Review or Finished in their Inbox.",
         command: &["needs-you", "status"],
         words: &[word("title", true, "What happened, in a few words.")],
         flags: &[

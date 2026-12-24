@@ -25,6 +25,23 @@
   });
   offer('__ghostexHostSubmit', 'submit', MIB);
   offer('__ghostexHostChange', 'change', 24 * MIB);
+  // "Ask for changes" opens the app's own chat box under the page (app/page_change_box.rs). The page
+  // says it was asked for and brings the reader's answers so far; it hears nothing of the box.
+  Object.defineProperty(window, '__ghostexHostChangeBox', {
+    value: (message) => {
+      try {
+        if (typeof message !== 'string' || message.length > 24 * MIB || typeof window.__ghostexPageBridge !== 'function') return false;
+        const { type, path, title, toggle, answers } = JSON.parse(message);
+        if (type !== 'askChanges' && type !== 'askChangesAnswers') return false;
+        window.__ghostexPageBridge(JSON.stringify({ type, path, title, toggle, answers }));
+        return true;
+      } catch (_) {
+        return false;
+      }
+    },
+  });
+  // A page that was set up before this ran hears that the app has a box (visual_pages/kit/setup.js).
+  window.dispatchEvent(new Event('ghostexHostChangeBox'));
 })();
 
 // Tells the window the page's HTML is in and read (DOMContentLoaded), so the window shows the page

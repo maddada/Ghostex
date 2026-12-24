@@ -168,13 +168,21 @@ impl GhostexGpuiApp {
         let user_spaces: Vec<_> = snapshot
             .spaces
             .iter()
-            .filter(|space| space.id != "other" && space.id != ghostex_gx_core::ACTIVE_SPACE_ID)
+            .filter(|space| {
+                space.id != "other"
+                    && space.id != ghostex_gx_core::HOME_SPACE_ID
+                    && space.id != ghostex_gx_core::ACTIVE_SPACE_ID
+            })
             .collect();
-        // The Active projects star leads the Spaces and never folds into More (active_projects.rs).
-        let star = snapshot
-            .spaces
-            .iter()
-            .find(|space| space.id == ghostex_gx_core::ACTIVE_SPACE_ID);
+        // Home and then the Active projects star lead the Spaces and never fold into More (gx-core
+        // home_space.rs, active_projects.rs).
+        let first: Vec<_> = [
+            ghostex_gx_core::HOME_SPACE_ID,
+            ghostex_gx_core::ACTIVE_SPACE_ID,
+        ]
+        .into_iter()
+        .filter_map(|id| snapshot.spaces.iter().find(|space| space.id == id))
+        .collect();
         // The computers come first (machines.rs). Sharing the row, the computer tiles and the Space
         // tiles may narrow from 28 to `SHARED_ROW_TILE_MIN`; the computers fold into one button
         // only when every Space and Other still cannot fit beside them at that, and after that the
@@ -189,6 +197,7 @@ impl GhostexGpuiApp {
             28.0
         };
         let pitch_min = tile_min + 4.0;
+        let first_room = first.len() as f32 * pitch_min;
         let computers_room = |shown: usize| {
             if machines == 0 {
                 0.0
@@ -209,15 +218,13 @@ impl GhostexGpuiApp {
             110.0 + 4.0 + tile_min
         } else {
             (user_spaces.len() + 1) as f32 * pitch_min - 4.0 + plus_room
-        } + if star.is_some() { pitch_min } else { 0.0 };
+        } + first_room;
         let folded =
             machines > 0 && row_room - computers_room(machines) - workspace_room < spaces_need;
         let leading = computers_room(if folded { 1 } else { machines }) + workspace_room;
-        let capacity =
-            ((row_room + 4.0 - leading - plus_room - if star.is_some() { pitch_min } else { 0.0 })
-                / pitch_min)
-                .floor()
-                .max(2.0) as usize;
+        let capacity = ((row_room + 4.0 - leading - plus_room - first_room) / pitch_min)
+            .floor()
+            .max(2.0) as usize;
         let overflow = user_spaces.len() + 1 > capacity;
         let row_cut = if overflow {
             capacity - 2
@@ -249,10 +256,10 @@ impl GhostexGpuiApp {
         // From one tile's start to the next's, which a dropped Space reads to find its place: the
         // tiles that stretch (the shown Spaces, Other and the More tile) share what the Create
         // button and the Bots slot leave of the row.
-        let stretched = visible.len() + 1 + usize::from(overflow) + usize::from(star.is_some());
+        let stretched = visible.len() + 1 + usize::from(overflow) + first.len();
         let shared = row_room - leading - plus_room + 4.0;
         let pitch = (shared / stretched as f32).max(pitch_min);
-        let spaces_leading = leading + if star.is_some() { pitch } else { 0.0 } + plus_room;
+        let spaces_leading = leading + first.len() as f32 * pitch + plus_room;
         let computers = if machines > 0 {
             self.render_native_machine_icons(snapshot, appearance, folded, cx)
         } else {
@@ -267,7 +274,7 @@ impl GhostexGpuiApp {
                 .when(machines > 0, |row| row.child(div().flex_shrink_0().w(px(1.0)).h(px(16.0 * scale)).bg(appearance.foreground.opacity(0.12))))
                 .children(workspace_tile)
                 .when(has_workspace_tile, |row| row.child(div().flex_shrink_0().w(px(1.0)).h(px(16.0 * scale)).bg(appearance.foreground.opacity(0.12))))
-                .children(star.map(|space| self.render_native_sidebar_space(space, &visible_ids, (pitch, leading, tile_min), appearance, cx)))
+                .children(first.into_iter().map(|space| self.render_native_sidebar_space(space, &visible_ids, (pitch, leading, tile_min), appearance, cx)))
                 // Words give way first: on a narrow row Create space keeps its plus and loses its label.
                 .when(user_spaces.is_empty(), |row| row.child(h_flex().id("native-sidebar-create-space").role(gpui::Role::Button).aria_label("Create space").flex_shrink(1.0).min_w(px(28.0 * scale)).overflow_hidden().h(px(28.0 * scale)).px(px(10.0 * scale)).gap(px(6.0 * scale)).rounded(px(radius * scale)).border_1().border_color(appearance.muted.opacity(0.25)).text_size(px(12.0 * scale))
                     .text_color(appearance.chrome_label).child(div().flex_shrink_0().child(titlebar_svg_icon("titlebar/plus.svg", 14.0 * scale, appearance.chrome_icon))).child(div().min_w_0().whitespace_nowrap().overflow_hidden().child(ghostex_i18n::tr("Create space")))
@@ -278,7 +285,7 @@ impl GhostexGpuiApp {
                     .child(titlebar_svg_icon("titlebar/plus.svg", 14.0 * scale, appearance.chrome_icon))
                     .on_click(cx.listener(|app, _, _, cx| { cx.stop_propagation(); app.dispatch_native_sidebar_ui(json!({"type": "editSpace"}), cx); }))
                     .map(|button| self.sidebar_focus_stop(button, "space:create", super::focus_order::SidebarStopPlace::Fixed, appearance, cx))))
-                // A dragged Space finds its place after the star's tile too.
+                // A dragged Space finds its place after the first tiles too.
                 .children(visible.into_iter().chain(snapshot.spaces.iter().filter(|space| space.id == "other")).map(|space| self.render_native_sidebar_space(space, &visible_ids, (pitch, spaces_leading, tile_min), appearance, cx)))
                 .when(overflow, |row| row.child(div().id("native-sidebar-more-spaces").on_prepaint(super::menus::record_menu_owner(&more_owner)).role(gpui::Role::Button).aria_label("More spaces").h(px(28.0 * scale)).flex_1().min_w(px(tile_min * scale)).flex().items_center().justify_center().rounded(px(radius * scale)).hover(|row| row.bg(appearance.hover))
                     .child(titlebar_svg_icon("titlebar/dots.svg", 16.0 * scale, appearance.chrome_icon))
@@ -338,6 +345,8 @@ impl GhostexGpuiApp {
         let drag_id = id.clone();
         // The Active projects star: no drag, no project drops, its own menu (active_projects.rs).
         let is_star = id == ghostex_gx_core::ACTIVE_SPACE_ID;
+        // Home stays first, and a chat can be held over it (gx-core home_space.rs).
+        let is_home = id == ghostex_gx_core::HOME_SPACE_ID;
         // A joined workspace's Space names its workspace on the hover card's second line (Q5012 A).
         let name = match &space.joined_workspace {
             Some((_, workspace)) => format!("{}\n{workspace} workspace", space.name),
@@ -494,7 +503,7 @@ impl GhostexGpuiApp {
                     )
                 },
             )
-            .when(id != "other" && !is_star, |row| {
+            .when(id != "other" && !is_star && !is_home, |row| {
                 row.sidebar_drag_source(dragged, cx)
             })
             .when(!is_star, |row| {
@@ -541,7 +550,7 @@ impl GhostexGpuiApp {
         let mut items = Vec::new();
         // CDXC:Spaces 2026-09-22 DECISION: User: a Space icon's menu is two labelled groups: "Manage" at the top (Edit Space, New Space) and "Sleep" at the bottom, and the Sleep group shows only Sleep Inactive. This supersedes the same-day request for Sleep Space and Sleep Others on this menu. Sleep Inactive is the Space's idle sessions only. The Other button offers the same rows for the projects no Space claims.
         items.push(json!({"label": "Manage", "heading": true}));
-        if space_id != "other" {
+        if space_id != "other" && space_id != ghostex_gx_core::HOME_SPACE_ID {
             items.push(json!({"label": "Edit Space", "icon": "pencil", "command": {"type": "editSpace", "spaceId": space_id}}));
         }
         #[cfg(not(ghostex_web))]

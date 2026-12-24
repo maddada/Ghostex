@@ -684,6 +684,10 @@ fn submit(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> 
         return Vec::new();
     }
     state.composer.submissions_received += 1;
+    if crate::composer::page_box::is_page_box(state) {
+        let version = draft_version(action);
+        return crate::composer::page_box::submit(state, context, action, version, named);
+    }
     // A message from a chat box that offers Unsend waits first (unsend.rs).
     if let Some(effects) =
         crate::composer::unsend::intercept(state, context, action, named.as_deref())

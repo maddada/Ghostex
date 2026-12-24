@@ -96,7 +96,13 @@ impl GhostexGpuiApp {
             let last = chats.max_by_key(|chat| chat.last_used_ms)?;
             Some(last.row.as_ref()?.key.as_ref()?.project_key())
         };
-        let project = projects.into_iter().next().or_else(last_chat);
+        // A chat's own lane works where that chat does.
+        let lead = || {
+            let lead = lane.coordinator.as_ref().filter(|_| lane.own)?;
+            Some(lead.row.as_ref()?.key.as_ref()?.project_key())
+        };
+        let project = projects.into_iter().next();
+        let project = project.or_else(lead).or_else(last_chat);
         let project = project.or_else(|| self.gx_store_no_project());
         let chat = FlowNewChat {
             lane: Some(lane.id.clone()),
@@ -108,8 +114,8 @@ impl GhostexGpuiApp {
     }
 
     /// New chat, from its button or its key: in the project of the open chat, and beside it in its
-    /// lane, or in no lane as it is. When that is a lane of another Space, it goes in the lane used
-    /// last in this one.
+    /// lane, or in no lane as it is. When that is in another Space, it goes in the lane used last in
+    /// this one, or to Home when this one has no lanes.
     pub(crate) fn gx_store_start_flow_chat_beside_open(&mut self, cx: &mut gpui::Context<Self>) {
         let project = self
             .gx_store_new_session_default_group_id()
@@ -130,8 +136,11 @@ impl GhostexGpuiApp {
                     |lane: &&FlowLane| flow_lane_projects(presentation, lane).contains(&project);
                 Some(list.lanes().find(has)?.id.clone())
             };
-            let goes_in = lane.clone().unwrap_or_else(home);
-            if goes_in.is_some_and(|lane| !scope.has(&list, &lane)) {
+            let shows = match lane.clone().unwrap_or_else(home) {
+                Some(lane) => scope.has(&list, &lane),
+                None => scope.has_home(),
+            };
+            if !shows {
                 let lanes = scope.lanes(&list, now_ms()).into_iter();
                 let last = lanes.max_by_key(|lane| lane.last_used_ms);
                 if let Some(last) = last.map(|lane| lane.id.clone()) {
@@ -274,6 +283,16 @@ impl GhostexGpuiApp {
         self.start_new_agent_session_in_group(group, cx);
     }
 
+    /// What is started next in the project of `group` goes in `lane`.
+    pub(crate) fn gx_store_flow_starts_in(&mut self, group: &str, lane: String) {
+        self.gx_store.flow_lanes.new_chats.making =
+            ProjectKey::parse_sidebar_group_id(group).map(|project| Making {
+                project,
+                chat: in_lane(Some(lane)),
+                since: Instant::now(),
+            });
+    }
+
     /// Opens a chat as a click on its row does.
     pub(crate) fn open_flow_chat(
         &mut self,
@@ -388,6 +407,7 @@ impl GhostexGpuiApp {
             session_id: row.clone(),
             // Only reveal requests of the sidebar snapshot are numbered.
             request_id: 0,
+            follows: false,
         });
         self.native_sidebar.scroll_animation = None;
         self.gx_store.flow_lanes.sidebar.reveal = Some(row);
@@ -399,7 +419,7 @@ impl GhostexGpuiApp {
         made.get(session).is_some_and(|made| made.chat.leads)
     }
 
-    /// The lane `session` goes in: `Some(None)` for Ungrouped, `None` when nobody can say yet.
+    /// The lane `session` goes in: `Some(None)` for none, `None` when nobody can say yet.
     pub(crate) fn gx_store_flow_lane_of(&self, session: &SessionKey) -> Option<Option<String>> {
         let made = &self.gx_store.flow_lanes.new_chats.made;
         let asked = made.get(session).and_then(|made| made.chat.lane.as_deref());

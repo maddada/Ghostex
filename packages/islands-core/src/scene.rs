@@ -246,6 +246,8 @@ pub struct Scene {
     pub(crate) swipe: Swipe,
     /// What the user took to another lane (`take_moved`).
     pub(crate) moved: Vec<ContentId>,
+    /// Where things stood in the lanes they were taken out of (`note_left`).
+    pub(crate) left: Vec<Was>,
     /// The stage has a size and the islands are in it.
     started: bool,
     /// Something was on its way at the last tick.
@@ -282,6 +284,7 @@ impl Scene {
             gap_blurred: false,
             swipe: Swipe::default(),
             moved: Vec::new(),
+            left: Vec::new(),
             started: false,
             moving: false,
         }

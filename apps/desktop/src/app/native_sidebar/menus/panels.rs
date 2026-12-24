@@ -3,6 +3,7 @@ use super::*;
 use crate::app::native_sidebar::hover_actions::{SESSION_HOVER_BUTTON, SESSION_HOVER_ICON};
 use crate::app::native_sidebar::menu_state::{
     QUICK_BUTTON_MIN_WIDTH, SIDEBAR_MENU_SEARCH_HEIGHT, SIDEBAR_MENU_SEPARATOR_HEIGHT,
+    row_has_arrow,
 };
 use crate::app::window::native_modal_kit::modal_typed_filter_field;
 use gpui::FontWeight;
@@ -166,6 +167,11 @@ impl GhostexGpuiApp {
                 panel.items.as_slice()
             };
             let letters = panel.letters();
+            // A menu with an arrow or a tick keeps that column in every row with a key, so the keys
+            // line up.
+            let marks = rows
+                .iter()
+                .any(|item| row_has_arrow(item) || item["checked"] == true);
             for (item_index, item) in rows.iter().enumerate() {
                 if item["separator"] == true {
                     content = content.child(
@@ -238,10 +244,13 @@ impl GhostexGpuiApp {
                                         .line_clamp(2)
                                         .text_size(px(11.0 * scale))
                                         .line_height(px(14.0 * scale))
-                                        .child(lettered_label(
-                                            label,
-                                            letters.letter(item_index, Some(button_index)),
-                                        )),
+                                        .child(label),
+                                )
+                                .relative()
+                                .children(
+                                    letters
+                                        .letter(item_index, Some(button_index))
+                                        .map(|letter| menu_tile_letter(letter, foreground, scale)),
                                 )
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     cx.stop_propagation();
@@ -339,9 +348,19 @@ impl GhostexGpuiApp {
                 // that had one; the release smoke test drives Move to New Group, Ungroup, Close
                 // Group, Snooze, Park and Advanced from here. Headings stay out: they act on nothing.
                 let order_value = super::menu_state::order_menu_command(item).is_some();
-                let accessible_label = (!heading).then(|| match item["suffix"].as_str() {
-                    Some(suffix) => format!("{label} {}", menu_text(suffix)),
-                    None => label.clone(),
+                let row_key = menu_row_key(
+                    letter,
+                    item["keyLabel"]
+                        .as_str()
+                        .filter(|_| !panel.row_confirm_is_armed(item)),
+                );
+                // A row without a key gives the arrow's column to its label.
+                let has_key = row_key.is_some();
+                let accessible_label = (!heading).then(|| {
+                    match item["suffix"].as_str().or(item["keyLabel"].as_str()) {
+                        Some(suffix) => format!("{label} {}", menu_text(suffix)),
+                        None => label.clone(),
+                    }
                 });
                 content = content.child(
                     h_flex()
@@ -446,7 +465,7 @@ impl GhostexGpuiApp {
                                                 .when(item["suffix"].is_string(), |label| {
                                                     label.flex_shrink_0()
                                                 })
-                                                .child(lettered_label(label, letter)),
+                                                .child(label),
                                         )
                                         // A row's small chip ("New" on Import Chats...), in the
                                         // onboarding New chip's look: neutral, never a colour.
@@ -511,6 +530,7 @@ impl GhostexGpuiApp {
                                     },
                                 ),
                         )
+                        .children(row_key.map(|key| menu_key_cell(key, foreground, scale)))
                         // A row's (i) (Remove Active projects' way back): its note as a
                         // tooltip on the icon alone, never a second line under the label.
                         .when_some(
@@ -774,17 +794,21 @@ impl GhostexGpuiApp {
                                 foreground,
                             ))
                         })
+                        .when(row_has_arrow(item), |row| {
+                            row.child(titlebar_svg_icon(
+                                "titlebar/chevron-right.svg",
+                                14.0 * scale,
+                                foreground,
+                            ))
+                        })
                         .when(
-                            item.get("children").is_some()
-                                || item["command"]["type"] == "sessionAccounts"
-                                    && item["command"]["action"] == "load",
-                            |row| {
-                                row.child(titlebar_svg_icon(
-                                    "titlebar/chevron-right.svg",
-                                    14.0 * scale,
-                                    foreground,
-                                ))
-                            },
+                            marks
+                                && !heading
+                                && !row_has_arrow(item)
+                                && has_key
+                                && item["checked"] != true
+                                && item.get("secondary").is_none(),
+                            |row| row.child(div().flex_none().w(px(14.0 * scale))),
                         )
                         .on_click(cx.listener(move |app, _, window, cx| {
                             cx.stop_propagation();

@@ -42,6 +42,11 @@ impl GhostexGpuiApp {
         if self.islands_on() && self.gx_store_flow_list().is_none() {
             return;
         }
+        // Nor before Ghostex Classic knows where chats were put: a start would open the Space of the
+        // restored chat's own project instead of the one it stands in.
+        if !self.gx_store_chat_places_known() {
+            return;
+        }
         let focused = self
             .gx_store
             .core

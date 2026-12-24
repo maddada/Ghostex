@@ -806,6 +806,8 @@ pub struct GhostexGpuiApp {
     Startup and Settings-open hydration may both ask local gxserver for canonical agent policy. Keep only a runtime in-flight guard here so a missing daemon row is not seeded twice concurrently; the persisted values still live only in gxserver plus the central shared Settings render cache.
     */
     pub(crate) gxserver_agent_settings_reconciliation_in_flight: bool,
+    /// A lower permission level is being sent again (modals/settings_save.rs).
+    pub(crate) gxserver_unsent_level_retrying: bool,
     pub(crate) workspace_drop_feedback: Option<WorkspaceDropFeedback>,
     pub(crate) command_drop_feedback: Option<CommandPaneDropFeedback>,
     pub(crate) workspace_tab_drag_active: bool,
@@ -1103,6 +1105,7 @@ pub struct GhostexGpuiApp {
     pub(crate) native_beads: Option<gpui::Entity<crate::app::native_beads::BeadsView>>,
     pub(crate) floating_reveal: crate::app::floating_reveal::model::FloatingRevealState,
     pub(crate) ghostex_capture: crate::app::ghostex_capture::GhostexCaptureState,
+    pub(crate) hey_ghostex: crate::app::hey_ghostex::HeyGhostex,
     pub(crate) panel_motion: crate::app::panel_motion::PanelMotions,
     pub(crate) gx_store: crate::app::gx_store::GxStoreHost,
     pub(crate) quick_access: crate::app::quick_access::host::QuickAccessHost,

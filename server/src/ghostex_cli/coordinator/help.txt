@@ -14,6 +14,7 @@ USAGE
   ghostex coordinator make-main <session-ref> [--computer <name>] [--json]
   ghostex coordinator options [--json]
   ghostex coordinator list [--project-id <id>] [--json]
+  ghostex coordinator inbox [--coordinator <ref>] [--json]
   ghostex coordinator status [--coordinator <ref> | --project-id <id> [--computer <name>]] [--full] [--json]
   ghostex coordinator status threads [--sleeping | --all] | thread <ref> | memory | usage
   ghostex coordinator answer "<subject>: <short answer>" --detail "<markdown>" [--link <url|label=url>]
@@ -35,7 +36,9 @@ USAGE
                               [--worktree [--base-branch <branch>]]
                               [--project-id <id> | --path <folder>] [--computer <name|auto>]
                               [--light] [--read-only] [--chrome] [--page "<page title>" [--page-ask "<the user's words>"]]
-                              [--card <page id>#<Q12>]
+                              [--card <page id>#<Q12>] [--item <W7> [--new-thread] | --no-item]
+                              [--from <R12>] [--parent <W10>] [--target "<device|dest>"]
+                              [--done-when "<outcome>"] [--link <url|path>]...
                               [--coordinator <ref>] [--json]
   ghostex coordinator page add "<page title>" [--ask "<the user's words>"] [--json]
   ghostex coordinator page list [--json]
@@ -194,9 +197,8 @@ CREATE
   exist, and starts the coordinator there). Nothing but a GBot's own chats
   starts in a GBot's project, so from a GBot chat pass --path or --project-id;
   the same goes for start-thread and `ghostex agents create`.
-  --agent takes an id from `ghostex agents types`; it must be a Claude, Codex,
-  ZCode, Cursor, Grok, Copilot, Antigravity, Pi, OMP, OpenCode or DeepSeek
-  Harness (dsh) agent, and
+  --agent takes an id from `ghostex agents types`; any agent there except
+  Claude (cloud) can run a coordinator. It
   defaults to the first configured one, preferring Claude. --model picks its model (a value from
   the agent's model list, such as sonnet or opus[1m]). Without --model or --effort it starts on the
   model and effort you last switched a coordinator of that agent to; until then a Claude
@@ -215,7 +217,7 @@ CREATE
   levels from Low up to its highest below Max), and the line its first message starts with.
 
 PROMOTE
-  promote makes a session that already exists (of an agent create accepts) an
+  promote makes a session that already exists (of an agent create accepts) a
   coordinator, keeping its conversation: the sidebar's More > Make
   Coordinator does the same. Without <session-ref> it promotes the session it runs in. It never
   restarts or interrupts the agent: Ghostex queues a message that starts with
@@ -327,8 +329,9 @@ THREADS
   leave the mode, that is an approval card for the user, never for you. An
   agent with no read-only mode is refused, and so is another computer whose
   Ghostex is too old to start one (nothing is left running there).
-  --chrome starts a Claude Code thread with `--chrome` so its Claude in Chrome
-  browser tools are connected (refused for non-Claude agents).
+  --chrome is accepted and changes nothing: every Claude Code thread gets
+  Claude in Chrome browser tools unless it is turned off in Settings > Agents >
+  Claude Code. Refused for non-Claude agents.
   A brief that holds code, backticks, $ or quotes goes in a quoted heredoc,
   --body-file - <<'EOF', never in --task "...": the shell runs a `command` or
   $(command) inside double quotes first, and start-thread waits for it.
@@ -490,7 +493,7 @@ WORK ITEMS
                rebuild) or something outside
     Later      nobody is on it yet (next, held for a release, parked, backlog)
     Finished   done; today's show, older ones compact into a searchable
-               one-line archive after 14 days (`item list --search`, `item restore`)
+               one-line archive after 7 days (`item list --search`, `item restore`)
   Ghostex works the status out: a working thread makes its item In progress, a
   thread waiting on a question or approval makes it Needs you, and a wait on
   another item, a question (an ask, or a tag a page or form asked in the
@@ -521,12 +524,13 @@ WORK ITEMS
   answered, or held by another item's ask or a to-do, is refused). Only the
   answer to its own question settles an ask: with --tag, the chat's form or
   page answer; otherwise its own card, never a form or page that shares the
+  tag.
   The same question asked again on an item while it is still open (the same
   title, case and punctuation aside, and the same answers) is not asked twice:
   item ask prints the open one's tag ("already asks this as Q12") and exits 0,
   so re-running an ask whose output was cut off is safe. The same title with
   other answers is refused: withdraw the open one first (--withdraw Q12).
-  tag. Asking on a finished item moves it back to Needs you. next-tag prints
+  Asking on a finished item moves it back to Needs you. next-tag prints
   the next free tag, one past every tag the chat, an ask, a to-do or an earlier
   next-tag used, and takes it so no one else gets it: take it after a context
   compaction, never reuse a tag. The user reads the row with
@@ -538,13 +542,14 @@ WORK ITEMS
   refuses them in titles). Never point at a Live page or Ghostex form
   ("Pick on the Live page", "See the form"): those ask their own questions
   and item ask refuses pointer questions. Every ask requires --detail of at
-  least 120 characters, in plain words and Markdown, detailed enough to
+  least 120 and at most 700 characters, no paragraph over 360, in plain
+  words and Markdown, detailed enough to
   decide without any other context: what it is, what each answer does, what
   you recommend and why, any risks, and links. Ask the
   user only this way, with a ```questions form or with a page: never with
   answer links (ghostex-answer:) in your reply. One-click answers
-  with --answers (commas split them; write \, for a comma inside an answer,
-  or give each with --answer "Too small to read, simplify it"); at most 4
+  with --answers (commas split them; for a comma inside an answer give each
+  with its own --answer "Too small to read, simplify it", or write \,); at most 4
   answers of about 40 characters each (item ask refuses more or longer:
   explain each in --detail, or put choices that need a sentence each on a
   Live page). --answer-detail "<label>=<text>" (repeated, up to 200

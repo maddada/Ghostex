@@ -45,6 +45,8 @@ pub(crate) struct ChiefAgents {
     pub(crate) agents: Vec<ChiefAgent>,
     /// The agent its Ghostex AI runs on now.
     pub(crate) current: Option<String>,
+    /// Its gxserver gives the same chat to the picked agent; an older one starts a new chat.
+    pub(super) in_place: bool,
     reading: bool,
     /// `None` before the first read ended, else whether the last one was answered.
     answered: Option<bool>,
@@ -175,6 +177,7 @@ impl GhostexGpuiApp {
             .or_default();
         known.agents = agents;
         known.current = text(&status["chief"], "agentId");
+        known.in_place = status["changesAgentInPlace"] == true;
         known.answered = Some(true);
         self.refill_open_chief_agents_menu(machine_id);
     }
@@ -352,7 +355,7 @@ impl GhostexGpuiApp {
                 if let Some(effort) = effort {
                     params["agentEffort"] = json!(effort);
                 }
-                app.ask_before_native_sidebar_chief_new_chat(machine, params, cx);
+                app.change_native_sidebar_chief_agent(machine, params, cx);
             });
         })
         .detach();

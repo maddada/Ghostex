@@ -209,12 +209,18 @@ pub fn api_write_turns_on_claude_in_chrome(
         && current.get(key) == Some(&serde_json::Value::Bool(false))
 }
 
+/// Hey Ghostex (apps/desktop/src/app/hey_ghostex/).
+///
+/// CDXC:HeyGhostex 2026-12-24 WHY: it keeps the user's microphone open, so only the user turns it on, in Ghostex's Settings window.
+pub const HEY_GHOSTEX_SETTING: &str = "heyGhostexEnabled";
+
 fn agent_denied_key(key: &str) -> bool {
     if key == "analyticsEnabled"
         || key == AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING
         || VOICE_READ_OUT_SETTINGS.contains(&key)
         || key == CHAT_STATUS_LINE_COMMAND_SETTING
         || BROADCAST_USER_ONLY_SETTINGS.contains(&key)
+        || key == HEY_GHOSTEX_SETTING
     {
         return true;
     }
@@ -479,7 +485,12 @@ pub fn catalog() -> Catalog {
                 tab: (page.id, page.title),
                 group: None,
                 section: section.id.to_string(),
-                section_title: section.title.to_string(),
+                // Each Devices section is a page in the Devices list, so a path names the page.
+                section_title: (page.id == "remote")
+                    .then(|| crate::devices_page_title(section.id))
+                    .flatten()
+                    .unwrap_or(section.title)
+                    .to_string(),
             };
             for row in &section.settings {
                 push(catalog_entry(row, &location), &mut entries);
