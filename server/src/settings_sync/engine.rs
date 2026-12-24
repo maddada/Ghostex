@@ -549,6 +549,7 @@ impl Engine<'_> {
             .entries
             .get(&tag_list_key)
             .and_then(|entry| entry.value.clone());
+        let dropped = self.settings_dropped_by(&incoming);
         let outcome = merge_entries(&mut self.store.entries, incoming);
         if outcome.changed.contains(&tag_list_key) {
             self.keep_status_entries_merged(tag_list_before);
@@ -560,7 +561,8 @@ impl Engine<'_> {
         }
         self.take_over_late(&outcome.changed);
         let at_ms = now_ms();
-        let conflicts = self.settle_for_primary(outcome.conflicts);
+        let conflicts = self.keep_dropped_settings(dropped, outcome.conflicts);
+        let conflicts = self.settle_for_primary(conflicts);
         let notes = conflicts
             .into_iter()
             // A value a computer only seeded (CDXC:SettingsSync in categories.rs) was never an edit

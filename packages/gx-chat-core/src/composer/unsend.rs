@@ -36,12 +36,19 @@
 //! this device keeps a record until the message is delivered: the next chat to open asks gxserver
 //! what became of it (`op: "check"`), and one that never went out (gxserver was restarted too, or
 //! could not be reached) comes back into the chat box.
+//!
+//! CDXC:SessionChat 2026-12-24 WHY:
+//! The record held only messages that had waited out an Unsend. One sent with Unsend off or with
+//! Send now, still waiting for a gxserver that was away, was lost when the app closed: its draft
+//! was already spent and the chat even showed it as sent. Every message on its way is on the
+//! record now, and so is every row that was not sent (`delivery::KeptUnsent`).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::action::{ActionKind, UserAction};
 use crate::composer::attaching::{AttachingHold, AttachmentSlot};
+use crate::composer::delivery::KeptUnsent;
 use crate::composer::queue::DraftVersion;
 use crate::composer::queue_take_back::{QueueTakeBack, QueueTakeBackStage};
 use crate::composer::send::SendPhase;
@@ -164,6 +171,9 @@ struct Kept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     echo: Option<String>,
     until_ms: i64,
+    /// It failed for good: it comes back as its row, not into the chat box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unsent: Option<KeptUnsent>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -181,8 +191,8 @@ pub struct UnsendState {
     /// What an earlier run left waiting.
     left_over: Vec<LeftOver>,
     record_read: bool,
-    /// The ids on the record as it was last written.
-    recorded: Vec<(String, String)>,
+    /// The ids on the record as it was last written, their words, and whether each failed.
+    recorded: Vec<(String, String, bool)>,
 }
 
 impl UnsendState {
@@ -1029,6 +1039,12 @@ fn settle_rpc(
             return Vec::new();
         }
         let left = unsend.left_over.remove(at).kept;
+        // An older gxserver can't say what became of a message that had already left. It most
+        // likely went, and its bubble is still in the chat: handing the words back would invite a
+        // second send. One that was still waiting out its Unsend never left.
+        if matches!(outcome, RpcOutcome::Err { .. }) && left.until_ms == 0 {
+            return Vec::new();
+        }
         let sent = matches!(outcome, RpcOutcome::Ok { result } if result["sent"] == true)
             || left
                 .version
@@ -1133,7 +1149,7 @@ fn record_key(state: &ChatState) -> StorageKey {
     }
 }
 
-/// What the record should hold: every message that waited and is not delivered yet.
+/// What the record should hold: every message that left the chat box and is not delivered yet.
 fn kept(state: &ChatState) -> Vec<Kept> {
     let composer = &state.composer;
     let on_their_way = composer
@@ -1141,46 +1157,79 @@ fn kept(state: &ChatState) -> Vec<Kept> {
         .iter()
         .chain(composer.waiting.iter())
         .filter_map(|submission| {
-            let ticket = submission.unsend.as_ref()?;
+            // A handoff stays in the chat box, and a side chat's question is not this chat's.
+            let sends = !submission.handoff
+                && crate::composer::side_chat::side_chat_question(&submission.text).is_none();
+            let id = match &submission.unsend {
+                Some(ticket) => &ticket.id,
+                None => submission.send_request_id.as_ref().filter(|_| sends)?,
+            };
             Some(Kept {
-                id: ticket.id.clone(),
+                id: id.clone(),
                 text: masked(submission.typed_text()),
                 version: submission.version.clone(),
                 echo: submission.pending_id.clone(),
                 until_ms: 0,
+                unsent: None,
             })
         });
+    let not_sent = composer.unsent.iter().map(|unsent| {
+        let text = masked(&unsent.typed);
+        // A Retry must send what was typed, so words that are kept masked come back into the
+        // chat box instead, for the reader to put right.
+        let whole = text == unsent.typed && masked(&unsent.text) == unsent.text;
+        Kept {
+            id: unsent
+                .send_request_id
+                .clone()
+                .unwrap_or_else(|| unsent.echo.id.clone()),
+            text,
+            version: None,
+            echo: None,
+            until_ms: 0,
+            unsent: whole.then(|| KeptUnsent::of(unsent)),
+        }
+    });
     let waiting = composer.unsend.waiting.iter().map(|waiting| Kept {
         id: waiting.id.clone(),
         text: masked(text_of(&waiting.action)),
         version: version_of(&waiting.action),
         echo: waiting.pending_id.clone(),
         until_ms: waiting.due_ms + COPY_GRACE_MS,
+        unsent: None,
     });
     composer
         .unsend
         .left_over
         .iter()
         .map(|left| left.kept.clone())
+        .chain(not_sent)
         .chain(on_their_way)
         .chain(waiting)
         .collect()
 }
 
-/// Writes the record when a message joined it, changed its words or left it.
+/// What tells one state of the record from the next.
+fn marks(kept: &[Kept]) -> Vec<(String, String, bool)> {
+    kept.iter()
+        .map(|kept| (kept.id.clone(), kept.text.clone(), kept.unsent.is_some()))
+        .collect()
+}
+
+/// Writes the record when a message joined it, changed its words, failed or left it.
 fn sync_record(state: &mut ChatState) -> Vec<Effect> {
     let composer = &state.composer;
     if composer.unsend.recorded.is_empty()
         && composer.unsend.waiting.is_empty()
         && composer.unsend.left_over.is_empty()
+        && composer.submitting.is_none()
+        && composer.waiting.is_empty()
+        && composer.unsent.is_empty()
     {
         return Vec::new();
     }
     let kept = kept(state);
-    let now: Vec<(String, String)> = kept
-        .iter()
-        .map(|kept| (kept.id.clone(), kept.text.clone()))
-        .collect();
+    let now = marks(&kept);
     if now == state.composer.unsend.recorded {
         return Vec::new();
     }
@@ -1200,6 +1249,7 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str
         .unwrap_or_default();
     let now = context.now_millis();
     let mut wait: i64 = 0;
+    let mut restored = false;
     for kept in stored {
         let known = state.composer.taken_send_ids.contains(&kept.id)
             || state
@@ -1211,6 +1261,11 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str
         if known || kept.text.trim().is_empty() {
             continue;
         }
+        if let Some(unsent) = kept.unsent {
+            crate::composer::delivery::restore_unsent(state, unsent, kept.text);
+            restored = true;
+            continue;
+        }
         // A clock that was set back never makes this wait longer than a copy can.
         wait = wait.max((kept.until_ms - now).clamp(0, MAX_WAIT_MS as i64 + COPY_GRACE_MS));
         state.composer.unsend.left_over.push(LeftOver {
@@ -1218,11 +1273,11 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str
             request: None,
         });
     }
-    if !state.composer.unsend.left_over.is_empty() {
-        state.composer.unsend.recorded = kept(state)
-            .into_iter()
-            .map(|kept| (kept.id, kept.text))
-            .collect();
+    let left_over = !state.composer.unsend.left_over.is_empty();
+    if left_over || restored {
+        state.composer.unsend.recorded = marks(&kept(state));
+    }
+    if left_over {
         state
             .core
             .timers
