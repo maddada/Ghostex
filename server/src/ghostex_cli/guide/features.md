@@ -6459,10 +6459,13 @@ version of the Projects features in Cursor and Claude Code.
   shows as **Image #1**: hover it to see the picture, click it (tap it on the
   phone) to open it. On a wide screen
   the list beside the card highlights the current item. Click another item to jump
-  to it, or expand **Done** to see what you handled. A status with a Live page
-  shows the page itself, to read and scroll right there
-  (on the phone, tap **Open page**); Cmd+F (Ctrl+F on Windows and Linux) finds text in
-  it, and the bar's Reply and Seen stand in for the page's own. A bar at the
+  to it, or expand **Done** to see what you handled. Each item is a card, and a Live
+  page opens out of its card to read, scroll and answer right there, on the phone
+  too. On a wide screen the page stands beside the list; **Fill the window** at the
+  page's top right gives it the whole window, and **Show the list** brings the list
+  back. Cmd+F (Ctrl+F on Windows and Linux) finds text in
+  it. On a status, the bar's Reply and Seen stand in for the page's own; a page with
+  questions keeps its own **Submit**. A bar at the
   card's bottom holds every action:
   → or **Seen** (**Approve** on something to review; swipe right on the phone) marks a status seen, ← or **Later** (swipe
   left) keeps it in the Inbox, **Snooze** (S) works on every item, finished ones
