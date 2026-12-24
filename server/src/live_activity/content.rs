@@ -205,7 +205,8 @@ const AGENT_NAME_ALIASES: &[(&str, &str)] = &[
     ("π", "pi"),
     ("opencode", "opencode"),
     ("open code", "opencode"),
-    // The phone ships no Neon artwork yet, so Neon Hub shows the logo of the CLI it runs.
+    // The installed iPhone extension has no Neon artwork, so Neon Hub shows the logo of the CLI it
+    // runs, as the phone does itself (`liveActivityArt` in its src/notifications/contentState.ts).
     ("neon", "opencode"),
     ("neon-hub", "opencode"),
     ("copilot", "copilot"),

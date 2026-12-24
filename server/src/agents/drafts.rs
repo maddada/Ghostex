@@ -350,7 +350,8 @@ pub(crate) fn available_draft_agents(project: &Value) -> Value {
             let agent_id = read_text_from_map(agent, "agentId")?;
             let icon = read_text_from_map(agent, "icon")?;
             let base_agent_id = chat_supported_base_agent_id(Some(&agent_id))
-                .or_else(|| chat_supported_base_agent_id(Some(&icon)))?;
+                .or_else(|| chat_supported_base_agent_id(Some(&icon)))
+                .or_else(|| ghostex_gx_protocol::session_chat_icon_family(&icon))?;
             Some(AvailableDraftAgent {
                 agent_id,
                 base_agent_id: base_agent_id.to_string(),

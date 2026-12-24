@@ -63,14 +63,15 @@ pub fn is_sidebar_agent_icon(candidate: Option<&str>) -> bool {
     }
 }
 
-/// `resolveSessionChatTranscriptAgent`: the transcript family an agent label belongs to, from the
-/// one chat agent table (`SESSION_CHAT_AGENTS` in gx-protocol).
-pub fn transcript_agent(candidates: [Option<&str>; 2]) -> Option<&'static str> {
-    candidates.into_iter().flatten().find_map(|candidate| {
-        ghostex_gx_protocol::session_chat_transcript_family(
-            &crate::extras::agent_tasks::js_trim(candidate).to_lowercase(),
-        )
-    })
+/// `resolveSessionChatTranscriptAgent`: the transcript family an agent label, or else its icon,
+/// belongs to, from the one chat agent table (`SESSION_CHAT_AGENTS` in gx-protocol).
+pub fn transcript_agent([label, icon]: [Option<&str>; 2]) -> Option<&'static str> {
+    let normalized = |value: &str| crate::extras::agent_tasks::js_trim(value).to_lowercase();
+    label
+        .and_then(|label| ghostex_gx_protocol::session_chat_transcript_family(&normalized(label)))
+        .or_else(|| {
+            icon.and_then(|icon| ghostex_gx_protocol::session_chat_icon_family(&normalized(icon)))
+        })
 }
 
 /// `resolveSessionChatDisplayAgent`: OMP transcripts use Pi's format, but OMP stays its own product

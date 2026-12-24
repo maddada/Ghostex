@@ -27,7 +27,7 @@ pub const SESSION_CHAT_AGENTS: [SessionChatAgent; 16] = [
     },
     SessionChatAgent {
         family: "opencode",
-        labels: &["opencode", "neon-hub"],
+        labels: &["opencode", "neon-hub", "neon hub"],
         names: &["OpenCode"],
     },
     SessionChatAgent {
@@ -111,6 +111,16 @@ pub fn session_chat_transcript_family(label: &str) -> Option<&'static str> {
         .or_else(|| is_local_acp_agent_label(label).then_some("acp"))
 }
 
+/// The transcript family of the agent whose icon id is `icon` (trimmed and lower-cased). Neon Hub's
+/// icon, `neon`, is an agent only as an icon: as a name or an id the word is also Google's model
+/// that Antigravity runs, so [`session_chat_transcript_family`] does not know it.
+pub fn session_chat_icon_family(icon: &str) -> Option<&'static str> {
+    if icon == crate::agent_presets::NEON_HUB_ICON {
+        return Some(crate::agent_presets::NEON_HUB_FAMILY);
+    }
+    session_chat_transcript_family(icon)
+}
+
 /// A saved local ACP command's agent id (`acp-<id>`), which Chat View reads through the `acp`
 /// family's mirror.
 pub fn is_local_acp_agent_label(label: &str) -> bool {
@@ -134,5 +144,26 @@ pub fn session_chat_agent_names_text() -> String {
         Some((last, [])) => (*last).to_string(),
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The desktop and the phone know a session's agent by its icon id; without `neon` here a Neon
+    /// Hub chat opened as a terminal.
+    #[test]
+    fn neon_is_a_chat_agent_as_an_icon_only() {
+        assert_eq!(session_chat_icon_family("neon"), Some("opencode"));
+        assert_eq!(session_chat_icon_family("opencode"), Some("opencode"));
+        assert_eq!(
+            session_chat_icon_family("antigravity-cli"),
+            Some("antigravity")
+        );
+        assert_eq!(session_chat_icon_family("terminal"), None);
+        assert_eq!(session_chat_transcript_family("neon-hub"), Some("opencode"));
+        assert_eq!(session_chat_transcript_family("neon hub"), Some("opencode"));
+        assert_eq!(session_chat_transcript_family("neon"), None);
     }
 }

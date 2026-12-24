@@ -246,3 +246,39 @@ fn a_coordinator_thread_on_neon_hub_takes_only_the_gateways_models() {
         .contains("Neon Hub runs the models of Neon's AI Gateway"));
     assert!(start("opencode", "openai/gpt-6-luna").is_ok());
 }
+
+/// The desktop and the phone open a session's chat by the icon and the name gxserver sends, so a
+/// change here needs the phone's `agentIcons.ts` and `session-chat-agents.generated.ts` too.
+#[test]
+fn clients_get_its_icon_id_and_name() {
+    // Turning it on in Settings saves its row, with the icon; without a row the icon is the id.
+    let turned_on = json!([{
+        "agentId": "neon-hub", "command": "opencode", "icon": "neon", "isDefault": true, "name": "Neon Hub"
+    }]);
+    for (saved, icon) in [(turned_on, "neon"), (json!([]), "neon-hub")] {
+        let (_temp, db) = open_test_database();
+        let (project, session, _) = created(&db, "neon-hub", saved);
+        let row = crate::presentation::project_presentation_session(
+            &project,
+            "group",
+            &session,
+            "2026-12-24T12:00:00Z",
+        );
+        assert_eq!(row["agentId"], "neon-hub");
+        assert_eq!(row["agentIcon"], icon);
+        assert_eq!(row["agentName"], "Neon Hub");
+    }
+}
+
+#[test]
+fn a_custom_agent_with_the_neon_logo_has_opencodes_chat() {
+    let (_temp, db) = open_test_database();
+    let saved = json!([{
+        "agentId": "custom-gateway-1", "command": "opencode", "icon": "neon", "name": "Gateway"
+    }]);
+    let (_, session, _) = created(&db, "custom-gateway-1", saved);
+    assert_eq!(
+        crate::session_chat_follower::session_chat_agent_for_session(&session).as_deref(),
+        Some("opencode")
+    );
+}

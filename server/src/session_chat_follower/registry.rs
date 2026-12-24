@@ -28,7 +28,9 @@ pub(crate) fn session_chat_agent_for_session(session: &Value) -> Option<String> 
         .and_then(Value::as_object)
         .and_then(|settings| settings.get("icon"))
         .and_then(Value::as_str);
-    crate::session_chat::session_chat_transcript_agent_id(agent_icon).map(str::to_string)
+    crate::session_chat::session_chat_transcript_agent_id(agent_icon)
+        .or_else(|| ghostex_gx_protocol::session_chat_icon_family(agent_icon?))
+        .map(str::to_string)
 }
 
 /// CDXC:SessionChat 2026-10-01 DECISION:

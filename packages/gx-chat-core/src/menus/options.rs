@@ -9,6 +9,8 @@
 use serde::Serialize;
 use serde_json::Value;
 
+use ghostex_gx_protocol::agent_presets::NEON_HUB_ICON;
+
 use crate::menus::accounts_data::AccountsState;
 use crate::menus::option_catalog::{
     session_option_catalog, OptionDescriptor, OptionDispatch, SessionOptionCatalog,
@@ -219,12 +221,15 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
     };
     let option_menus =
         native_option_menus(catalog.as_ref(), &values, &option_descriptors, &menu_params);
-    let pill_values = option_pill_values(
+    let mut pill_values = option_pill_values(
         &menus.model_catalog,
         catalog.as_ref(),
         &option_descriptors,
         &values,
     );
+    if crate::extras::welcome::is_neon_hub_chat(state) {
+        pill_values.agent_icon = Some(NEON_HUB_ICON.to_string());
+    }
     let sections = option_menu_sections(
         &visible_options(
             &option_descriptors,

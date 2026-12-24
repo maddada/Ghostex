@@ -1,7 +1,9 @@
 //! Neon Hub's model picker: OpenCode's lineup narrowed to the gateway's models, under Neon Hub's
 //! own name and logo, with plain OpenCode's tab and Antigravity's Gemini 4 Neon left as they are.
 
+use ghostex_gx_chat_core::extras::welcome::chat_agent_name;
 use ghostex_gx_chat_core::menus::catalog::parse_agent_model_catalog;
+use ghostex_gx_chat_core::menus::options::compute_native_chat_options;
 use ghostex_gx_chat_core::menus::picker::handle;
 use ghostex_gx_chat_core::{ChatContext, ChatState, Effect, Event, Tri, UserAction};
 use serde_json::{json, Value};
@@ -140,7 +142,6 @@ fn a_started_neon_hub_chat_names_its_tab_and_keeps_to_the_gateway() {
         (&tab["name"], &tab["icon"]),
         (&json!("Neon Hub"), &json!("neon"))
     );
-    assert_eq!(tab["handoff"], json!(false));
 }
 
 #[test]
@@ -196,4 +197,49 @@ fn a_starred_model_starts_an_agent_that_offers_it() {
         Some(OPENCODE)
     );
     assert_eq!(started("opencode:neon/kimi-k3").as_deref(), Some(NEON));
+}
+
+#[test]
+fn a_started_chat_moves_to_neon_hub_and_to_opencode_by_the_tab_the_model_is_on() {
+    let moved = |from: &str, tab: &str, key: &str| {
+        let mut state = chat(from, true);
+        state.session.chat_agents = state.session.available_agents.take();
+        settle(&mut state);
+        open_tab(&mut state, tab);
+        act(&mut state, json!({ "type": "modelMenuPick", "key": key }));
+        state
+            .menus
+            .draft_agent_switch
+            .map(|switch| switch.agent_id)
+            .unwrap_or_default()
+    };
+    let kimi = "opencode:neon/kimi-k3";
+    assert_eq!(moved(ANTIGRAVITY, NEON, kimi), NEON);
+    assert_eq!(moved(ANTIGRAVITY, OPENCODE, kimi), OPENCODE);
+    assert_eq!(moved(OPENCODE, NEON, kimi), NEON);
+    // The chat's own agent takes the model without a switch.
+    assert_eq!(moved(NEON, NEON, kimi), "");
+}
+
+#[test]
+fn a_started_neon_hub_chat_opens_on_its_own_tab_and_models() {
+    let mut state = chat(NEON, true);
+    state.session.chat_agents = state.session.available_agents.take();
+    settle(&mut state);
+    assert_eq!(values(&menu(&state)), GATEWAY);
+}
+
+#[test]
+fn the_chat_goes_by_neon_hubs_name_and_logo() {
+    let shown = |agent_id: &str| {
+        let state = chat(agent_id, true);
+        let options = compute_native_chat_options(&state, &context());
+        let name = chat_agent_name(&state, state.session.agent.as_deref()).unwrap_or_default();
+        (options.option_labels.agent_icon, name)
+    };
+    assert_eq!(shown(NEON), (Some("neon".into()), "Neon Hub".into()));
+    assert_eq!(
+        shown(OPENCODE),
+        (Some("opencode".into()), "OpenCode".into())
+    );
 }

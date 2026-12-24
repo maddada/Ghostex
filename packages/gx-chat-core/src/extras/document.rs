@@ -1,12 +1,13 @@
 //! Family f's part of the document: the panels, the working strip, the terminal tail, the subagent
 //! viewer, transcript search, the Save to Markdown sheet, the empty state and the loading stage.
 
+use ghostex_gx_protocol::agent_presets::NEON_HUB_ICON;
 use ghostex_gx_protocol::Tri;
 use serde_json::Value;
 
 use crate::document::{Document, NewSessionWelcome};
 use crate::extras::welcome::{
-    chat_agent_name, empty_state_copy, loading_notice, new_session_welcome_title,
+    chat_agent_name, empty_state_copy, is_neon_hub_chat, loading_notice, new_session_welcome_title,
     shows_new_session_welcome, welcome_agent_icon,
 };
 use crate::extras::{
@@ -250,7 +251,10 @@ pub fn document_with_board(
             } else {
                 new_session_welcome_title(agent_name.as_deref())
             },
-            icon: welcome_agent_icon(state.session.agent.as_deref(), None),
+            icon: welcome_agent_icon(
+                state.session.agent.as_deref(),
+                is_neon_hub_chat(state).then_some(NEON_HUB_ICON),
+            ),
             // The welcome drops its headline once a notice or question card takes the space below
             // it; both cards are family c's, so the flag reads their published state. Ask Ghostex
             // AI's card replaces the headline and the tips, which follow this flag.
