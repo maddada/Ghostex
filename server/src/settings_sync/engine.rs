@@ -57,14 +57,14 @@ pub(super) fn with_engine<T>(
     // The sign-ins choice and the outside-chats switch as gxserver holds them, so a settings file
     // the app hasn't updated yet (or copied back over, on Windows with WSL) never reads as an edit
     // made here (held_settings.rs). Held values locked by another process: this step waits.
-    let settings = crate::held_settings::with_held(
-        &state.paths,
-        crate::session_lifecycle::read_sidebar_settings(&state.paths),
-    )
-    .map_err(|error| DomainStateError {
-        code: "unavailable",
-        message: format!("Settings sync waits: {error}"),
-    })?;
+    // A settings file the system refuses to read waits too: read as missing, every synced setting
+    // would go out as its default.
+    let settings = crate::shared_settings_file::read_shared_settings_checked(&state.paths)
+        .and_then(|settings| crate::held_settings::with_held(&state.paths, settings))
+        .map_err(|error| DomainStateError {
+            code: "unavailable",
+            message: format!("Settings sync waits: {error}"),
+        })?;
     let existed = SyncStore::exists(&db)?;
     let mut loaded = SyncStore::load(&db)?;
     let loaded_text = serde_json::to_string(&loaded).ok();
