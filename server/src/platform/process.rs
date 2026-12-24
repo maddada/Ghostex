@@ -6,10 +6,10 @@ pub(crate) use run::*;
 
 /// The child gets a console of its own that is never shown.
 #[cfg(windows)]
-pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// The child leads its own Ctrl+C group, so a console signal to the parent does not reach it.
 #[cfg(windows)]
-pub(crate) const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
 /// CDXC:PlatformSupport 2026-10-09 WHY:
 /// Every console program Ghostex starts for its own work (git, gh, wmx helpers, PowerShell probes, agent CLIs, tailcat) runs in the user's desktop session. A console program whose parent has no console (the desktop app is a GUI program; a daemon started without one) gets a fresh console, and with Windows Terminal as the default terminal that console opens as a Terminal window that flashes on the user's screen; `-WindowStyle Hidden` hides it only after it has appeared, and piping the output does not stop it. So every background start opts out when the process is created, through this one helper. Starts the user asked to see (UAC prompts, installers, an editor or terminal they opened) do not use it.
