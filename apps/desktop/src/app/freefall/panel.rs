@@ -7,6 +7,7 @@
 //!
 //! CDXC:Freefall 2026-12-15 DECISION: User (Q1656 note): "allow switching to the non-live mode anytime from the dialog (should be a smal dropdown or setting button that shows dropdown there". The mode is a small "Live ▾" / "Ask ▾" button in the header that opens the app's shared dropdown, which also holds the input mode and Settings.
 
+use ghostex_gx_protocol::freefall::FreefallCuaDriver;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, Hsla, InteractiveElement as _,
@@ -22,6 +23,7 @@ use crate::app::context_menu::GpuiContextMenu;
 use crate::app::helpers::*;
 use crate::app::render::workarea_header::workarea_header_bottom_y;
 use crate::app::window::resources_style::resource_glass_washes;
+use crate::app::window::settings_modal::tabs::freefall::CuaDriverNotice;
 
 const PANEL_WIDTH: f32 = 340.0;
 const PANEL_MAX_BODY: f32 = 300.0;
@@ -87,6 +89,7 @@ struct View {
     partial: Option<FreefallRow>,
     missing_permissions: Vec<&'static str>,
     confirm: Option<super::FreefallConfirm>,
+    cua_driver: Option<FreefallCuaDriver>,
 }
 
 pub(crate) struct FreefallPanel {
@@ -182,6 +185,7 @@ impl FreefallPanel {
             partial: state.partial.clone(),
             missing_permissions: state.missing_permissions.clone(),
             confirm: state.confirm.clone(),
+            cua_driver: CuaDriverNotice::get(cx).cloned(),
         })
     }
 
@@ -581,6 +585,65 @@ impl FreefallPanel {
             .into_any_element()
     }
 
+    /// This computer's Cua driver is behind: one quiet card under the header, with the update's
+    /// progress and result in its place. A step waiting for an answer comes first, so the card
+    /// stays away while one shows.
+    fn cua_driver_card(&self, view: &View, colors: &Colors) -> Option<AnyElement> {
+        if view.phase != FreefallPhase::On || view.confirm.is_some() {
+            return None;
+        }
+        let notice = view.cua_driver.as_ref()?;
+        let dismiss = notice.dismiss_label().map(|label| {
+            Self::button(
+                "freefall-cua-driver-dismiss",
+                label,
+                false,
+                colors,
+                Self::on_app(self.app.clone(), |app, cx| app.dismiss_cua_driver(cx)),
+            )
+        });
+        let update = notice.update_label().map(|label| {
+            Self::button(
+                "freefall-cua-driver-update",
+                label,
+                true,
+                colors,
+                Self::on_app(self.app.clone(), |app, cx| app.update_cua_driver(cx)),
+            )
+        });
+        let buttons = dismiss.is_some() || update.is_some();
+        Some(
+            v_flex()
+                .id("freefall-cua-driver")
+                .role(gpui::Role::Group)
+                .aria_label(SharedString::new_static(notice.title()))
+                .flex_shrink_0()
+                .p(px(12.0))
+                .gap(px(4.0))
+                .border_b_1()
+                .border_color(colors.border)
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.text)
+                        .child(notice.title()),
+                )
+                .child(Self::paragraph(notice.body(), colors.muted))
+                .when(buttons, |this| {
+                    this.child(
+                        h_flex()
+                            .pt(px(4.0))
+                            .gap(px(8.0))
+                            .justify_end()
+                            .children(dismiss)
+                            .children(update),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
     /// A step Freefall asks about first (Linux and Windows; a Mac asks in Freefall's own overlay).
     fn confirm_card(&self, confirm: &super::FreefallConfirm, colors: &Colors) -> AnyElement {
         let answer = |approved: bool| {
@@ -803,6 +866,7 @@ impl Render for FreefallPanel {
             })
             .flatten();
         let header = self.header(&view, &colors);
+        let cua_driver = self.cua_driver_card(&view, &colors);
         let body = self.body(&view, &colors, cx);
         let footer = self.footer(&view, &colors);
         // The panel never runs past the window's bottom: the transcript shrinks
@@ -829,6 +893,7 @@ impl Render for FreefallPanel {
             })
             .children(backdrop)
             .child(header)
+            .children(cua_driver)
             .child(body)
             .children(footer)
             .into_any_element()

@@ -1,8 +1,8 @@
 //! Whether a session has no conversation yet, so another agent or model takes it over in place
-//! (`/api/switchDraftAgent`) instead of through a handover.
+//! (`/api/switchDraftAgent`) with nothing to carry over.
 //!
 //! CDXC:Drafts 2026-11-21 DECISION:
-//! User, after picking Antigravity in the model picker of a new Claude coordinator whose first message was still unsent and getting the Handoff / Export dialog: "It shouldn't show handover. I still didn't send the first message... In this case, it should just switch the models directly. Please make sure this is applied for all cases like this, not just for this case." A session with no conversation switches agent (any pair) or model in place: the same session restarts on the new agent, the chat box keeps its text, and the session keeps its place, title, project and coordinator role. The handover stays for sessions that have a conversation. gxserver decides here, and the chat read hands such a session the agent list (`availableAgents`) that makes every chat (desktop, web build, phone, phones already out) switch instead of offering the handover.
+//! User, after picking Antigravity in the model picker of a new Claude coordinator whose first message was still unsent and getting the Handoff / Export dialog: "It shouldn't show handover. I still didn't send the first message... In this case, it should just switch the models directly. Please make sure this is applied for all cases like this, not just for this case." A session with no conversation switches agent (any pair) or model in place: the same session restarts on the new agent, the chat box keeps its text, and the session keeps its place, title, project and coordinator role. gxserver decides here, and the chat read hands such a session the agent list (`availableAgents`) that makes every chat (desktop, web build, phone, phones already out) switch. A session that has a conversation switches in place too since 2026-12-23 (joined_chat/switch.rs, `chatAgents`); phones from before that still start a second chat for it, which is why the two lists are separate.
 //!
 //! "No conversation yet" is positively known, never guessed from a missing signal:
 //! 1. A draft (`draftStatus`, agents/drafts.rs): the user has sent nothing.
@@ -30,7 +30,9 @@ pub(crate) fn session_has_no_conversation(db: &Connection, session: &Value) -> b
     if session_is_draft(session) {
         return true;
     }
+    // A joined chat has a conversation while its new agent has said nothing (joined_chat/).
     if session.get("kind").and_then(Value::as_str) != Some("agent")
+        || crate::joined_chat::record::JoinedChat::of_session(session).is_some()
         || crate::agentbox::is_agentbox_session(session)
     {
         return false;
