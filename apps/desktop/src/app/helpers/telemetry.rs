@@ -244,8 +244,16 @@ pub(crate) fn record_gpui_surface_opened_telemetry(
 }
 
 /// Zero-PII onboarding milestone (`server/src/telemetry/taxonomy.rs` `ONBOARDING_STEPS`).
-pub(crate) fn record_gpui_onboarding_step_telemetry(step: &'static str) {
-    record_gpui_client_event_on_thread("onboarding.step", serde_json::json!({ "step": step }));
+/// `screen` is the setup screen `completed` or `skipped` ended on.
+pub(crate) fn record_gpui_onboarding_step_telemetry(
+    step: &'static str,
+    screen: Option<&'static str>,
+) {
+    let mut properties = serde_json::json!({ "step": step });
+    if let Some(screen) = screen {
+        properties["screen"] = screen.into();
+    }
+    record_gpui_client_event_on_thread("onboarding.step", properties);
 }
 
 /// One of Ghostex's own features used where gxserver cannot see it (a saved prompt inserted). gxserver
@@ -278,7 +286,7 @@ pub(crate) fn record_gpui_built_in_extension_toggled_telemetry(id: &str, enabled
 pub(crate) fn record_gpui_project_opened_telemetry() {
     static SENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !SENT.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        record_gpui_onboarding_step_telemetry("project_opened");
+        record_gpui_onboarding_step_telemetry("project_opened", None);
     }
 }
 

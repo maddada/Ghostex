@@ -538,7 +538,12 @@ impl GhostexGpuiApp {
                     .into_any_element(),
             })
             .when(lane.as_ref().is_some_and(|lane| lane.view.draft), |row| {
-                row.child(super::decorations::composer_draft_dot(scale))
+                let dot = super::decorations::composer_draft_dot(scale);
+                row.child(match has_tile {
+                    // On the tile's corner, clear of its letters.
+                    true => dot.left(px(20.5 * scale)).top(px(2.5 * scale)),
+                    false => dot,
+                })
             })
             .when(show_icon, |row| {
                 row.child(match icon_image {

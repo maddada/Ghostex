@@ -159,6 +159,7 @@ fn lane_group(lane: &FlowLane, state: &FlowSidebarState) -> LaneGroup {
         plan: LanePlan {
             lead: lane.coordinator.as_ref().and_then(row_id),
             hidden: lane.hidden,
+            out_of_reach: lane.is_out_of_reach(),
             ..LanePlan::default()
         },
         open: state.is_open(&FlowFold::Lane(lane.id.clone())),

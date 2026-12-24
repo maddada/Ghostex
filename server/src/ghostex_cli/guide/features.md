@@ -12110,11 +12110,12 @@ changes nothing in either, and each window remembers what was open in it. The fi
 Flow opens with the chat you had open in Classic.
 
 Lanes in the sidebar: Flow lists the lanes of the Space you picked, the same Spaces as in
-Classic, each with its chats under it. Projects you put in a Group are one lane, and dropping a
-project on another in Classic makes them one. They come in the order Classic has their
-projects until you drag one. In front of a lane stands a square with two letters of its name, in a
-colour that tells it from the other lanes of its Space; another computer with the same lanes shows
-the same ones. A lane's row is its coordinator: a
+Classic, each with its chats under it. Every project is a lane, also one in a Group, and Groups
+themselves are not shown. They come in the order Classic has their projects until you drag one.
+The chats of a computer that is not connected stay in the list, faded, and can't be opened until
+it is back. In front of a lane stands a square with two letters of its name, in a colour that tells
+it from the other lanes of its Space; another computer with the same lanes shows the same ones. A
+lane's row is its coordinator: a
 click on it goes to the lane and opens the coordinator. A lane without one opens an empty
 chat, and your first message there starts its coordinator. Other coordinators in the lane are listed
 among its chats, with a white crown. Point at the square and click the
@@ -12138,6 +12139,11 @@ lane, and its right-click menu has **Sleep Inactive** and **Close Inactive**.
 a row for each computer, and under **No project** the chats without a lane, listed as in Classic,
 and under **Web pages** the pages open in no lane. Point at a lane or at No project and click **+** for a new
 chat there. **New chat** in another Space starts one in the project you are in.
+
+**New pane**, right under New chat at the top of the Flow sidebar, opens a movable view island next
+to your chats where you can pick Files, Changes, Browser, Code, Project Board, Automate, or an
+extension. Use **+** in the island's bar to add more views as tabs inside that same island, drag a
+tab out to split it into its own island, or drag the island anywhere in the lane or to another lane.
 
 The rail's **Hermes**, **GBots** and **Autopilot** buttons work as in Classic: their list takes the
 place of the lanes, and a chat you click there opens as an island. The same button again, or the

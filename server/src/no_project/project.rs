@@ -39,33 +39,41 @@ fn folder_key(path: &str) -> String {
     }
 }
 
-/// This gxserver's No project folder as written and as the file system resolves it.
+/// The No project folder of the gxserver at `paths`: as written, where it was before the profile
+/// moved to the platform folders, and as the file system resolves it.
+fn folder_keys_at(paths: &GxserverPaths) -> Vec<String> {
+    let folder = no_project_folder(paths);
+    let mut keys = vec![folder_key(&folder.to_string_lossy())];
+    if let Some(previous) =
+        ghostex_paths::home_layout::previous_state_path(&paths.home_dir, &paths.app_state_dir)
+    {
+        keys.push(folder_key(&previous.join("no-project").to_string_lossy()));
+    }
+    if let Ok(real) = std::fs::canonicalize(&folder) {
+        let real = folder_key(&real.to_string_lossy());
+        if !keys.contains(&real) {
+            keys.push(real);
+        }
+    }
+    keys
+}
+
+/// This gxserver's No project folder, in every form a project may have it stored.
 #[cfg(not(test))]
 fn folder_keys() -> &'static Vec<String> {
     static KEYS: OnceLock<Vec<String>> = OnceLock::new();
-    KEYS.get_or_init(|| {
-        let paths = crate::paths::get_gxserver_paths(None);
-        let folder = no_project_folder(&paths);
-        let mut keys = vec![folder_key(&folder.to_string_lossy())];
-        if let Some(previous) =
-            ghostex_paths::home_layout::previous_state_path(&paths.home_dir, &paths.app_state_dir)
-        {
-            keys.push(folder_key(&previous.join("no-project").to_string_lossy()));
-        }
-        if let Ok(real) = std::fs::canonicalize(&folder) {
-            let real = folder_key(&real.to_string_lossy());
-            if !keys.contains(&real) {
-                keys.push(real);
-            }
-        }
-        keys
-    })
+    KEYS.get_or_init(|| folder_keys_at(&crate::paths::get_gxserver_paths(None)))
 }
 
 #[cfg(test)]
 fn folder_keys() -> &'static Vec<String> {
     static KEYS: OnceLock<Vec<String>> = OnceLock::new();
     KEYS.get_or_init(|| vec!["/nonexistent/ghostex-no-project-test".to_string()])
+}
+
+/// Whether `path` is the No project folder of the gxserver at `paths`.
+pub(crate) fn is_no_project_path(paths: &GxserverPaths, path: &str) -> bool {
+    folder_keys_at(paths).contains(&folder_key(path))
 }
 
 /// Whether `project` is the No project project.

@@ -60,7 +60,8 @@ pub fn record_client_event(body: &Value) {
         }
         EVENT_ONBOARDING_STEP => {
             if let Some(step) = enum_property(properties, "step", taxonomy::ONBOARDING_STEPS) {
-                capture::onboarding_step(step);
+                let screen = enum_property(properties, "screen", taxonomy::ONBOARDING_SCREENS);
+                capture::onboarding_step(step, screen);
             }
         }
         EVENT_RELIABILITY_ERROR => {
