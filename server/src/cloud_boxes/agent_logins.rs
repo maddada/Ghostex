@@ -26,6 +26,7 @@ use crate::accounts::model::Provider;
 use crate::accounts::setup_terminal::{LoginTerminal, COLS, ROWS};
 use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
+use crate::platform::kept_file::read_json_to_change;
 use crate::server::AppState;
 use crate::storage::open_gxserver_database;
 
@@ -176,7 +177,7 @@ fn update_store(paths: &GxserverPaths, change: impl FnOnce(&mut Store)) -> Resul
     let _guard = store_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut store = read_store(paths);
+    let mut store: Store = read_json_to_change(&store_path(paths))?;
     change(&mut store);
     write_store(paths, &store)
 }
