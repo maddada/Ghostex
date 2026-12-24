@@ -211,6 +211,12 @@ impl SidebarViewModel {
             .unwrap_or_default()
     }
 
+    /// The projects chats can be put with, in every Space, in the list's order.
+    pub(crate) fn placeable(&self) -> &[super::placed_chats::NamedProject] {
+        let state = self.state.as_ref();
+        state.map_or(&[], |state| state.placeable.as_slice())
+    }
+
     /// The group a row is in, in whichever Space, and the row.
     pub(crate) fn group_of_row(&self, sidebar_session_id: &str) -> Option<(&str, &SessionRow)> {
         let groups = &self.state.as_ref()?.groups;

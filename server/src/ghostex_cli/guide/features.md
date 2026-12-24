@@ -1315,8 +1315,9 @@ Drop it between two projects, at the edge of one or in the empty space under the
 list, and it stands on a line of its own, with the threads it started. Coordinators
 and threads can go too. The notice after it has Undo, and a drop on the chat's own
 project, or **Back to** with that project's name in its right-click menu, puts it
-back. The menu has **Its own line** as well. To make a chat work in another project,
-use **Move to project** in that menu.
+back. The same menu has **Show under project**, a list of your projects and No project
+to put the chat with, and **Its own line**. To make a chat work in another project, use
+**Move to project** in that menu.
 Click a project header (or the chevron beside it) or a group header to expand
 or collapse it; rename a group from its right-click menu.
 Sessions groups gather some of a project's sessions under a header of their

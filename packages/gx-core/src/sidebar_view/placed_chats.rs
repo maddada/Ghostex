@@ -258,7 +258,7 @@ fn owners_of(plans: &[GroupPlan]) -> Vec<usize> {
 }
 
 /// A project of the list, by its group, and the computer that is on.
-pub(super) type NamedProject = (String, MachineId, Arc<ProjectContextInput>);
+pub(crate) type NamedProject = (String, MachineId, Arc<ProjectContextInput>);
 
 pub(super) fn named_projects(plans: &[GroupPlan]) -> Vec<NamedProject> {
     let projects = plans.iter().filter(|plan| plan.kind == GroupKind::Project);

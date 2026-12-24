@@ -244,9 +244,9 @@ pub use crate::sidebar_drag::{
     sidebar_project_group_order, sidebar_project_order, AddedProjectPlacement,
     NewProjectPlaceChoice, NewProjectPlacement, OrderWrite, OrderWritePlan, PinnedReorder,
     ProjectMovePlan, ProjectWrite, SessionDrop, SessionMovePlan, SessionPlace, SessionPlaceCheck,
-    SessionPlaceLands, SessionPlaceMenu, ORDER_WRITE_MESSAGE_TYPES, PROJECT_MOVE_COMMAND_TYPES,
-    PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_ABOVE, SESSION_DROP_ZONE_BELOW,
-    SESSION_DROP_ZONE_LIST_END,
+    SessionPlaceLands, SessionPlaceMenu, SessionPlaceProject, SessionPlaceTo,
+    ORDER_WRITE_MESSAGE_TYPES, PROJECT_MOVE_COMMAND_TYPES, PROJECT_ORDER_MESSAGE_TYPE,
+    SESSION_DROP_ZONE_ABOVE, SESSION_DROP_ZONE_BELOW, SESSION_DROP_ZONE_LIST_END,
 };
 pub use crate::sidebar_menu::{
     agent_launcher_items, agent_launcher_items_with_accounts, agent_logo_color, agent_logo_icons,
