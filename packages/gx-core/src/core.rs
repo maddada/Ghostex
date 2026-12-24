@@ -103,6 +103,11 @@ pub enum Intent {
     ClearSessionPatch {
         session: SessionKey,
     },
+    /// The request that showed `refused` failed: only what it showed goes.
+    TakeBackSessionPatch {
+        session: SessionKey,
+        refused: SessionPatch,
+    },
     /// The user saw the session: acknowledge its attention now, or once it has been visible for
     /// the minimum time (`attention.rs`).
     AcknowledgeAttention {
@@ -934,6 +939,11 @@ impl Core {
             }
             Intent::ClearSessionPatch { session } => {
                 output.changes = self.presentation.clear_session_patch(&session);
+            }
+            Intent::TakeBackSessionPatch { session, refused } => {
+                output.changes = self
+                    .presentation
+                    .take_back_session_patch(&session, &refused);
             }
             Intent::AcknowledgeAttention { session } => crate::attention::acknowledge(
                 &mut self.attention,

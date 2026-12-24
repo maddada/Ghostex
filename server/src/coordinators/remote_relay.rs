@@ -164,7 +164,7 @@ fn answered_lately(thread: &SessionKey) -> bool {
 }
 
 /// `/api/readRemoteThreadWait`, from the coordinator's computer (`senderServerId`, set by gxserver
-/// from the peer's token): `{ state, wait, needsApproval, card }` for a thread its coordinator
+/// from the peer's token): `{ state, wait, needsApproval, card, jobRuns }` for a thread its coordinator
 /// started here, read the way the coordinator's panel reads a thread on its own computer.
 pub fn read_remote_thread_wait(
     repository: &DomainRepository<'_>,
@@ -230,6 +230,9 @@ pub(crate) fn peer_read(thread: SessionKey, session: &Value) -> Value {
         "wait": wait,
         "needsApproval": state == ThreadState::Waiting && thread_needs_user_approval(session),
         "card": card,
+        // Its background job still runs, so its coordinator's computer does not remind it of it.
+        "jobRuns": crate::presentation::session_background_work_detected_at(session).is_some()
+            || crate::session_details::native_claude_job_runs(session),
     })
 }
 

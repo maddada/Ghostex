@@ -128,7 +128,10 @@ fn remote_session_agent(session: &Value) -> Option<&str> {
 ///
 /// CDXC:RemoteMachines 2026-11-10 WHY:
 /// GitHub #538: a computer on Ghostex 11.2.1 reads OpenCode's working only from its TUI plugin, which reports nothing while the TUI shows another page, so its row said idle and the coordinator here listed the thread as Finished for the 15 minutes it went on working. That computer's own fix (opencode_turn_activity.rs, which reports working from the service) needs it updated; until then this side checks the service's record through the chat before it reports such a thread finished. The check runs only on the pass that would report it, and an unreadable chat leaves the report as it was.
-fn remote_opencode_turn_running(computer: &ConnectedComputer, thread: &RemoteThreadRecord) -> bool {
+///
+/// CDXC:Coordinators 2026-12-24 WHY:
+/// Every agent's transcript is asked now, as the local supervisor asks it (`read_turn` in coordinator_runtime.rs): a Claude thread whose status left "working" in the middle of a long command was reported as finished. A turn that was cut off never ends in its transcript, so for the others this holds a report back for one idle round only.
+fn remote_turn_running(computer: &ConnectedComputer, thread: &RemoteThreadRecord) -> bool {
     remote_rpc(
         computer,
         "/api/readSessionChat",
@@ -168,6 +171,36 @@ pub(super) fn last_assistant_message(chat: &Value) -> Option<(Option<String>, St
         })
 }
 
+/// Whether nothing but a compaction followed the chat's last reply: no turn ran, whatever its row
+/// showed meanwhile (CDXC:Coordinators 2026-12-23 in notification_feed/body.rs).
+fn only_compacted_since_reply(chat: &Value) -> bool {
+    use ghostex_gx_chat_core::transcript::noise::is_compaction_user_text;
+    let Some(messages) = chat.get("messages").and_then(Value::as_array) else {
+        return false;
+    };
+    let mut compacted = false;
+    for message in messages.iter().rev() {
+        if message.get("queued").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let text = message
+            .get("blocks")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join(" ");
+        match message.get("role").and_then(Value::as_str) {
+            Some("system") => {}
+            Some("user") if is_compaction_user_text(&text) => compacted = true,
+            Some("assistant") if !text.trim().is_empty() => return compacted,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// When the row last moved: the later of its meaningful-activity and last-active times. It only
 /// moves forward, so a turn that ended between two passes still shows as newer than the last
 /// report.
@@ -186,26 +219,76 @@ fn iso_ms(value: &str) -> Option<i64> {
 }
 
 /// The question a `readSessionChat` answer shows, with the key it is reported once by.
-pub(super) fn waiting_prompt(chat: &Value) -> (String, String) {
-    match chat.get("prompt") {
-        Some(prompt) if !prompt.is_null() => {
-            let key = {
-                use sha2::{Digest, Sha256};
-                hex::encode(Sha256::digest(prompt.to_string().as_bytes()))
-                    .chars()
-                    .take(16)
-                    .collect::<String>()
-            };
-            let summary = serde_json::from_value::<SessionChatInteractivePrompt>(prompt.clone())
-                .map(|prompt| prompt_summary(&prompt))
-                .unwrap_or_else(|_| "It is waiting on an answer in its chat.".to_string());
-            (format!("prompt:{key}"), summary)
-        }
-        _ => (
-            "remote-question".to_string(),
-            "It asked a question in its chat.".to_string(),
-        ),
+pub(super) fn waiting_prompt(chat: &Value) -> Option<(String, String)> {
+    let prompt = chat.get("prompt").filter(|prompt| !prompt.is_null())?;
+    let summary = serde_json::from_value::<SessionChatInteractivePrompt>(prompt.clone())
+        .map(|prompt| prompt_summary(&prompt))
+        .unwrap_or_else(|_| "It is waiting on an answer in its chat.".to_string());
+    Some((
+        format!("prompt:{}", short_hash(&prompt.to_string())),
+        summary,
+    ))
+}
+
+/// What a waiting thread there really asks, with the key it is reported once by, when no card of
+/// its chat says it: `None` when nothing names a question or an approval, so nothing is reported.
+///
+/// CDXC:Coordinators 2026-12-24 WHY:
+/// "It asked a question in its chat." was the wording for everything without a card, so threads that asked nothing were reported as waiting for an answer: two finished ones with an old open page while their computer's link came back after a restart (the chat could not be read), and one in the middle of a ten-minute command whose status had left "working" (a Native chat, whose every question is a card). An unreadable chat now says nothing: the next pass reads it again, and the key of the report already made stays.
+/// `chat_read` says the thread's chat was read; `read` is its computer's own reading of its wait.
+pub(super) fn wait_without_prompt(
+    session: Option<&Value>,
+    chat_read: bool,
+    read: Option<&Value>,
+) -> Option<(String, String)> {
+    // An open page or form is reported as the reply that holds it, and a question card in the
+    // card's own words, so both need the chat.
+    if !chat_read && session.is_some_and(|session| remote_wait_kind(session) == Some("question")) {
+        return None;
     }
+    let summary = read
+        .and_then(|read| read["wait"]["summary"].as_str())
+        .map(str::trim)
+        .filter(|summary| !summary.is_empty())
+        .map(str::to_string);
+    if let Some(card) = read.and_then(|read| read["card"]["key"].as_str()) {
+        return Some((
+            format!("relay:{card}"),
+            summary.unwrap_or_else(|| "It asked a question in its chat.".to_string()),
+        ));
+    }
+    let key = "remote-question".to_string();
+    if session.is_some_and(|session| remote_wait_kind(session) == Some("approval")) {
+        return Some((
+            key,
+            summary
+                .unwrap_or_else(|| "It is waiting for an approval on its own screen.".to_string()),
+        ));
+    }
+    if session.is_some_and(|session| remote_wait_kind(session) == Some("question")) {
+        return Some((key, "It asked a question in its chat.".to_string()));
+    }
+    // A wait only its computer can name: a usage limit, a sign-in, a secret, an agent that
+    // exited, or a terminal prompt.
+    (read.is_some_and(|read| read["state"] == "waiting") && !native_asks_nothing(session, read))
+        .then_some(summary)
+        .flatten()
+        .map(|summary| (key, summary))
+}
+
+/// A Native chat its computer calls waiting although no question, approval or notice of it is
+/// open: only its status left "working". Computers from before 2026-12-24 say so.
+fn native_asks_nothing(session: Option<&Value>, read: Option<&Value>) -> bool {
+    session.is_some_and(|session| {
+        session.get("nonCliMode").and_then(Value::as_bool) == Some(true)
+            && remote_wait_kind(session).is_none()
+    }) && read.is_some_and(|read| {
+        read["card"].is_null()
+            && matches!(
+                read["wait"]["kind"].as_str(),
+                None | Some("approval" | "question")
+            )
+    })
 }
 
 /// The first 16 hex characters of the text's SHA-256.
@@ -880,6 +963,10 @@ fn tick_computer(
             .as_ref()
             .and_then(|session| session.get("agentId"))
             .and_then(Value::as_str);
+        // A pass between two reads goes by the last one, or its idle cue would speak over a job.
+        let mut job_runs = observation == RemoteObservation::Idle
+            && crate::coordinators::remote_thread_read(&key)
+                .is_some_and(|read| read["jobRuns"] == true);
         let asks_on_screen = observation == RemoteObservation::Working
             && (crate::session_chat_options::session_chat_questions_only_on_screen(agent)
                 || agent == Some("antigravity"));
@@ -892,10 +979,14 @@ fn tick_computer(
             && crate::coordinators::remote_read_due(&key, observation == RemoteObservation::Idle)
         {
             let read = read_thread_wait(&computer, &thread);
-            if read
+            let known = read
                 .clone()
-                .or_else(|| crate::coordinators::remote_thread_read(&key))
+                .or_else(|| crate::coordinators::remote_thread_read(&key));
+            job_runs = known.as_ref().is_some_and(|read| read["jobRuns"] == true);
+            if known
+                .as_ref()
                 .is_some_and(|read| read["state"] == "waiting")
+                && !native_asks_nothing(session.as_ref(), known.as_ref())
             {
                 observation = RemoteObservation::Waiting;
             }
@@ -971,34 +1062,47 @@ fn tick_computer(
                 }
                 RemoteObservation::Idle => {
                     let round_ms = crate::coordinators::idle_round_ms();
-                    guard.remote_idles.get(&key).and_then(|watch| {
-                        let next_round = watch.reported_rounds.saturating_add(1);
-                        let elapsed = now.saturating_sub(watch.since);
-                        (elapsed >= i64::from(next_round) * round_ms).then_some(
-                            RemoteReport::IdleCue {
-                                round: next_round,
-                                since: watch.since,
-                                cue: watch.cue,
-                            },
-                        )
-                    })
+                    guard
+                        .remote_idles
+                        .get(&key)
+                        .filter(|_| !job_runs)
+                        .and_then(|watch| {
+                            let next_round = watch.reported_rounds.saturating_add(1);
+                            let elapsed = now.saturating_sub(watch.since);
+                            (elapsed >= i64::from(next_round) * round_ms).then_some(
+                                RemoteReport::IdleCue {
+                                    round: next_round,
+                                    since: watch.since,
+                                    cue: watch.cue,
+                                },
+                            )
+                        })
                 }
                 RemoteObservation::Sleeping => None,
             }
         };
+        let opencode = session
+            .as_ref()
+            .is_some_and(|session| remote_session_agent(session) == Some("opencode"));
         let report = if matches!(report, Some(RemoteReport::Finished))
-            && session
-                .as_ref()
-                .is_some_and(|session| remote_session_agent(session) == Some("opencode"))
-        {
-            let still_running = remote_opencode_turn_running(&computer, &thread);
-            if still_running {
-                observed_working = true;
-                memory
+            && (opencode
+                || memory
                     .lock()
                     .unwrap_or_else(|error| error.into_inner())
                     .not_working_since
-                    .remove(&key);
+                    .get(&key)
+                    .is_some_and(|since| now - since < crate::coordinators::idle_round_ms()))
+        {
+            let still_running = remote_turn_running(&computer, &thread);
+            if still_running {
+                observed_working = true;
+                if opencode {
+                    memory
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .not_working_since
+                        .remove(&key);
+                }
                 None
             } else {
                 report
@@ -1447,10 +1551,11 @@ async fn deliver(
             )
         }
         RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
+            let only_compacted = chat.as_ref().is_some_and(only_compacted_since_reply);
             let reply = finished_reply(
                 chat.as_ref().and_then(last_assistant_message),
                 report.thread.reported_message_id.as_deref(),
-                report.thread.observed_working,
+                report.thread.observed_working && !only_compacted,
             );
             // While the coordinator is compacting, let plain-text Needs you / question / Blocked
             // reports skip the compaction queue just like local threads; hold non-urgent turns
@@ -1482,6 +1587,31 @@ async fn deliver(
                 return;
             }
             let Some(reply) = reply else {
+                if only_compacted {
+                    let settled_state = state.clone();
+                    let settled_key = key.clone();
+                    let settled_coordinator = report.thread.coordinator_key();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        if let Ok(db) = open_gxserver_database(&settled_state.paths) {
+                            if record_remote_thread_progress(&db, &settled_key, false, "finished")
+                                .unwrap_or(false)
+                            {
+                                let (project_id, session_id) = settled_coordinator;
+                                let _ = schedule_presentation_session_delta(
+                                    &settled_state,
+                                    &db,
+                                    &DomainRepository::new(
+                                        &db,
+                                        settled_state.metadata.server_id.as_str(),
+                                    ),
+                                    &project_id,
+                                    &session_id,
+                                );
+                            }
+                        }
+                    })
+                    .await;
+                }
                 note_activity_checked(&state, &key, report.marker).await;
                 if let Ok(mut memory) = memory.lock() {
                     memory.in_flight.remove(&key);
@@ -1590,10 +1720,6 @@ async fn deliver(
             (body, Some(prompt_key), text)
         }
         RemoteReport::Waiting => {
-            let (prompt_key, summary) = chat
-                .as_ref()
-                .map(waiting_prompt)
-                .unwrap_or_else(|| waiting_prompt(&Value::Null));
             // A screen wait its computer read (a usage limit, a sign-in, a screen question) has no
             // chat prompt: the report names that wait, keyed by its card, as a local thread's does.
             let read = crate::coordinators::remote_thread_read(&key);
@@ -1601,20 +1727,14 @@ async fn deliver(
                 .as_ref()
                 .and_then(|read| read["card"]["key"].as_str())
                 .map(str::to_string);
-            let has_chat_prompt = chat
-                .as_ref()
-                .is_some_and(|chat| chat.get("prompt").is_some_and(|prompt| !prompt.is_null()));
-            let (prompt_key, summary) = match (&card_key, has_chat_prompt) {
-                (Some(card_key), false) => (
-                    format!("relay:{card_key}"),
-                    read.as_ref()
-                        .and_then(|read| read["wait"]["summary"].as_str())
-                        .map(str::trim)
-                        .filter(|summary| !summary.is_empty())
-                        .map(str::to_string)
-                        .unwrap_or(summary),
-                ),
-                _ => (prompt_key, summary),
+            let asks = chat.as_ref().and_then(waiting_prompt).or_else(|| {
+                wait_without_prompt(report.session.as_ref(), chat.is_some(), read.as_ref())
+            });
+            let Some((prompt_key, summary)) = asks else {
+                if let Ok(mut memory) = memory.lock() {
+                    memory.in_flight.remove(&key);
+                }
+                return;
             };
             if report.thread.reported_prompt_key.as_deref() == Some(prompt_key.as_str()) {
                 if let Ok(mut memory) = memory.lock() {
@@ -2083,11 +2203,77 @@ mod tests {
             Some((Some("m1".to_string()), Some("reply m1".to_string())))
         );
         assert_eq!(last_assistant_message(&json!({"messages": []})), None);
-        let (first_key, summary) = waiting_prompt(&json!({"prompt": {"kind": "unknown"}}));
+        let (first_key, summary) =
+            waiting_prompt(&json!({"prompt": {"kind": "unknown"}})).expect("a question");
         assert!(first_key.starts_with("prompt:"));
         assert!(!summary.is_empty());
-        let (second_key, _) = waiting_prompt(&json!({"prompt": {"kind": "other"}}));
+        let (second_key, _) =
+            waiting_prompt(&json!({"prompt": {"kind": "other"}})).expect("a question");
         assert_ne!(first_key, second_key, "a new question is reported again");
-        assert_eq!(waiting_prompt(&json!({})).0, "remote-question");
+        assert_eq!(waiting_prompt(&json!({})), None);
+    }
+
+    #[test]
+    fn a_compaction_after_the_last_reply_is_no_finished_turn() {
+        let row = |role: &str, text: &str| json!({"role": role, "blocks": [{"type": "text", "text": text}]});
+        let mut messages = vec![
+            row("assistant", "Done: all green."),
+            row("system", "Conversation compacted"),
+            row("user", "<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>"),
+            row("user", "<local-command-stdout>Compacted PreCompact ['/opt/ghostex/gxserver/bin/gxserver' acp-claude-session-start] completed successfully\nPostCompact [GHOSTEX_AGENT='claude' /bin/bash '/home/u/.local/share/ghostex/hooks/agent-shell-notify.sh'] completed successfully: {\"continue\":true}</local-command-stdout>"),
+        ];
+        assert!(only_compacted_since_reply(&json!({ "messages": messages })));
+        // A turn that ran and left no reply is still reported.
+        messages.push(row("user", "Carry on"));
+        assert!(!only_compacted_since_reply(
+            &json!({ "messages": messages })
+        ));
+        assert!(!only_compacted_since_reply(
+            &json!({ "messages": messages[..1] })
+        ));
+    }
+
+    #[test]
+    fn only_a_real_question_or_approval_is_reported_as_waiting() {
+        let page = json!({"lifecycleState": "running", "activity": "idle", "pendingQuestionCount": 1, "nonCliMode": true});
+        // A finished thread with an old open page while its chat can't be read (its link is back
+        // from a restart): nothing is said, and the next pass reads it again.
+        let idle = json!({"state": "finished", "wait": null, "needsApproval": false, "card": null});
+        assert_eq!(wait_without_prompt(Some(&page), false, None), None);
+        assert_eq!(wait_without_prompt(Some(&page), false, Some(&idle)), None);
+        let asked = json!({"state": "waiting", "wait": {"kind": "question", "summary": "Asked a question"}, "card": null});
+        assert_eq!(wait_without_prompt(Some(&page), false, Some(&asked)), None);
+        // A Native chat in the middle of a command whose status only left "working".
+        let native = json!({"lifecycleState": "running", "activity": "attention", "pendingQuestionCount": 0, "nonCliMode": true});
+        let attention = json!({"state": "waiting", "wait": {"kind": "approval", "summary": "Waiting for approval"}, "needsApproval": true, "card": null});
+        assert!(native_asks_nothing(Some(&native), Some(&attention)));
+        assert_eq!(
+            wait_without_prompt(Some(&native), true, Some(&attention)),
+            None
+        );
+        // The same attention of a terminal chat is a prompt on its screen.
+        let terminal = json!({"lifecycleState": "running", "activity": "attention", "pendingQuestionCount": 0});
+        assert_eq!(
+            wait_without_prompt(Some(&terminal), true, Some(&attention)),
+            Some((
+                "remote-question".to_string(),
+                "Waiting for approval".to_string()
+            ))
+        );
+        // Real waits, whether or not the chat could be read.
+        let approval = json!({"lifecycleState": "running", "activity": "attention", "awaitingApproval": true, "nonCliMode": true});
+        assert!(!native_asks_nothing(Some(&approval), Some(&attention)));
+        assert!(wait_without_prompt(Some(&approval), false, None).is_some());
+        let limit = json!({"state": "waiting", "wait": {"kind": "usageLimit", "summary": "Paused on usage limit"}, "card": null});
+        assert_eq!(
+            wait_without_prompt(Some(&native), true, Some(&limit)).map(|wait| wait.1),
+            Some("Paused on usage limit".to_string())
+        );
+        let card = json!({"state": "waiting", "wait": {"kind": "question", "summary": "Which one?"}, "card": {"key": "k1"}});
+        assert!(!native_asks_nothing(Some(&native), Some(&card)));
+        assert_eq!(
+            wait_without_prompt(Some(&native), false, Some(&card)),
+            Some(("relay:k1".to_string(), "Which one?".to_string()))
+        );
     }
 }

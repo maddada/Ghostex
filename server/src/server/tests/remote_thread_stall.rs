@@ -276,3 +276,44 @@ async fn a_remote_thread_quiet_mid_turn_is_reported_not_moving_until_it_writes_a
     assert!(pass(&remote, &memory, start + 16 * MINUTE).await.is_empty());
     crate::connected_computers::tests::reset();
 }
+
+/// G9fp2, 2026-12-24: a Native thread in the middle of a ten-minute command whose status left
+/// "working" was reported as "It asked a question in its chat.", and then as finished.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_native_remote_thread_mid_command_neither_asks_nor_finishes() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let transcript = format!(
+        "{PROMPT}{}",
+        "{\"type\":\"assistant\",\"uuid\":\"a1\",\"timestamp\":\"2026-11-06T10:01:00.000Z\",\"message\":{\"id\":\"m1\",\"role\":\"assistant\",\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Bash\",\"input\":{\"command\":\"make wait\",\"timeout\":600000}}]}}\n"
+    );
+    let remote = remote_thread(&transcript).await;
+    let memory = Arc::new(Mutex::new(RemoteSupervisorMemory::default()));
+    let start = 1_000 * MINUTE;
+    assert!(pass(&remote, &memory, start).await.is_empty());
+    let coordinator = {
+        let db = crate::storage::open_gxserver_database(&remote.local.paths).expect("db");
+        let thread = crate::coordinators::list_remote_threads(&db).expect("threads")[0].clone();
+        let (project, session) = thread.coordinator_key();
+        crate::ids::create_global_session_ref("S6l", &project, &session)
+    };
+    let paths = get_gxserver_paths(Some(remote._temp.path().to_path_buf()));
+    crate::storage::open_gxserver_database(&paths)
+        .expect("db")
+        .execute(
+            "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.nonCliMode', json('true'), '$.remoteCoordinatorThreadOf', ?1, '$.agentActivity', json('{\"activity\":\"attention\",\"agentName\":\"claude\",\"hasSeenWorking\":true}'))",
+            [&coordinator],
+        )
+        .expect("leave working");
+    assert!(pass(&remote, &memory, start + 10_000).await.is_empty());
+    assert!(pass(&remote, &memory, start + 20_000).await.is_empty());
+    assert!(pass(&remote, &memory, start + 9 * MINUTE).await.is_empty());
+    // Its command and its turn end: reported at once.
+    let ended = "{\"type\":\"user\",\"uuid\":\"r1\",\"timestamp\":\"2026-11-06T10:11:00.000Z\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"ok\"}]}}\n{\"type\":\"assistant\",\"uuid\":\"a2\",\"timestamp\":\"2026-11-06T10:11:05.000Z\",\"message\":{\"id\":\"m2\",\"role\":\"assistant\",\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"Built.\"}]}}\n";
+    std::fs::write(&remote.transcript, format!("{transcript}{ended}")).expect("end turn");
+    assert_eq!(
+        pass(&remote, &memory, start + 9 * MINUTE + 5_000).await,
+        vec!["finished".to_string()]
+    );
+    crate::connected_computers::tests::reset();
+}
