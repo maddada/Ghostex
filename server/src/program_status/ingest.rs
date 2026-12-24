@@ -374,6 +374,11 @@ pub(crate) fn apply_program_status(
                 &output.result,
             );
         }
+        crate::model_switch_question::look_for_terminal_menu(
+            state,
+            &session,
+            derived.record.as_ref(),
+        );
         crate::session_chat_question_resend::observe_turn_end(state, &params, &output.result);
         crate::session_chat_open_questions::observe_activity(state, &params, &output.result);
         if let Some(event_id) = output

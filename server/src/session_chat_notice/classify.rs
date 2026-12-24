@@ -735,7 +735,7 @@ fn notice_from_picker(
         }
         SessionChatTerminalPickerKind::SessionPaused => (
             SESSION_CHAT_NOTICE_SESSION_PAUSED_PROMPT,
-            "Paused by safeguards",
+            crate::model_switch_question::TERMINAL_MENU_TITLE,
         ),
         SessionChatTerminalPickerKind::PermissionPrompt
         | SessionChatTerminalPickerKind::AntigravityPermission
