@@ -74,6 +74,10 @@ pub struct OpenQuestions {
     /// The picked filter's id (`all`, `html`, `qa`, `charts`); `questionListFilter` picks one.
     #[serde(default)]
     pub filter: String,
+    /// The words in the list's search field (`questionListSearch`); `sections` holds only the rows
+    /// that match them.
+    #[serde(default)]
+    pub query: String,
     /// How many rows `sections` leaves out (`page_sections`); the list ends in a "Show more" row
     /// while this is above zero, and `questionListMore` adds a page.
     #[serde(default)]
@@ -168,6 +172,8 @@ pub struct OpenQuestionsState {
     pub jump: Option<OpenQuestionJump>,
     /// The list's picked filter; empty is All.
     pub filter: String,
+    /// The words in the list's search field; empty when nothing is searched.
+    pub query: String,
     /// How many pages of the long sections the list shows; 0 is the first page.
     pub pages: u32,
 }
@@ -243,12 +249,42 @@ pub fn more(state: &mut ChatState) {
     state.core.request_publish();
 }
 
-/// `questionListReset`: back to the first page (the panel closed).
+/// `questionListReset`: back to the first page, with nothing searched (the panel closed).
 pub fn reset_pages(state: &mut ChatState) {
-    if state.questions.open_questions.pages != 0 {
-        state.questions.open_questions.pages = 0;
+    let list = &mut state.questions.open_questions;
+    if list.pages != 0 || !list.query.is_empty() {
+        list.pages = 0;
+        list.query.clear();
         state.core.request_publish();
     }
+}
+
+/// `questionListSearch {text}`: the list shows only the rows that match, from its first page.
+///
+/// CDXC:SessionChat 2026-12-24 DECISION:
+/// User, of the Chat Resources list: "we need also a search field i think at the top there that i type in and it filters as fast as possible (prefereably instantly) in the restults shown there". Every key press filters the rows kept by [`project_with`], under the picked filter; nothing is read again or asked of gxserver.
+pub fn search(state: &mut ChatState, text: &str) {
+    let list = &mut state.questions.open_questions;
+    if list.query != text {
+        list.query = text.to_string();
+        list.pages = 0;
+        state.core.request_publish();
+    }
+}
+
+/// Whether `row` holds every one of `words` (lowercase) in its title, the name of the thread that
+/// posted it or its question tags.
+fn row_matches(row: &QuestionListRow, words: &[String]) -> bool {
+    if words.is_empty() {
+        return true;
+    }
+    let title = row.title.to_lowercase();
+    let thread = row.thread.to_lowercase();
+    words.iter().all(|word| {
+        title.contains(word)
+            || thread.contains(word)
+            || row.tags.iter().any(|tag| tag.to_lowercase() == *word)
+    })
 }
 
 /// `questionListFilter {filter}`: the list shows what the filter picks, from its first page.
@@ -1264,7 +1300,13 @@ pub fn project_with(
         .collect();
     // `page_sections` over the filtered sections, copying only the rows the page keeps.
     let budget = (state.questions.open_questions.pages as usize + 1) * LIST_PAGE;
-    let is_all_filter = !matches!(filter, "starred" | "html" | "qa" | "charts");
+    let query = state.questions.open_questions.query.as_str();
+    let words: Vec<String> = query
+        .to_lowercase()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    let is_all_filter = words.is_empty() && !matches!(filter, "starred" | "html" | "qa" | "charts");
     let mut remaining = 0u32;
     let mut sections: Vec<QuestionListSection> = all
         .iter()
@@ -1289,7 +1331,7 @@ pub fn project_with(
                 let mut rows = Vec::new();
                 for row in &section.rows {
                     let is_starred = starred(row);
-                    if !filter_shows(filter, &row.kind, is_starred) {
+                    if !filter_shows(filter, &row.kind, is_starred) || !row_matches(row, &words) {
                         continue;
                     }
                     count += 1;
@@ -1361,6 +1403,7 @@ pub fn project_with(
         } else {
             filter.to_string()
         },
+        query: query.to_string(),
         sections,
         remaining,
     }
@@ -2229,6 +2272,49 @@ mod tests {
             state.questions.open_questions.filter, "",
             "an unknown filter is All"
         );
+    }
+
+    /// The search field: every word must be in the title, the thread's name or the tags, whatever
+    /// the case, under the picked filter; the counts stay the whole list's, and closing the list
+    /// clears it.
+    #[test]
+    fn the_search_field_shows_only_the_rows_that_match() {
+        let mut entries: Vec<serde_json::Value> = (0..800)
+            .map(|n| indexed(&format!("p{n}"), "page", "answered", 1_000 + n))
+            .collect();
+        entries[700]["title"] = serde_json::json!("Weekly Churn proposals");
+        entries[10]["title"] = serde_json::json!("Release notes");
+        entries[10]["fromThread"] =
+            serde_json::json!({"title": "Churn worker", "projectId": "p", "sessionId": "s"});
+        let mut waiting = indexed("open", "page", "waiting", 5_000);
+        waiting["title"] = serde_json::json!("Merge it?");
+        waiting["tags"] = serde_json::json!(["Q2569"]);
+        entries.push(waiting);
+        let mut state = ChatState::default();
+        *state.session.resource_index = entries.into();
+        let mut kept = None;
+        let mut find = |state: &mut ChatState, text: &str| {
+            search(state, text);
+            let pill = project_with(state, &ChatContext::default(), &mut kept, &[], 0);
+            let ids: Vec<String> = pill
+                .sections
+                .iter()
+                .flat_map(|section| section.rows.iter().map(|row| row.id.clone()))
+                .collect();
+            (ids, pill)
+        };
+        let (ids, pill) = find(&mut state, "  CHURN ");
+        assert_eq!(ids, ["p700", "p10"], "a title and a thread's name");
+        assert_eq!((pill.total, pill.count), (801, 1), "the counts stay");
+        assert_eq!(pill.query, "  CHURN ", "the field keeps what was typed");
+        assert_eq!(find(&mut state, "churn weekly").0, ["p700"]);
+        assert_eq!(find(&mut state, "q2569").0, ["open"]);
+        assert!(find(&mut state, "nothing like this").0.is_empty());
+        pick_filter(&mut state, "qa");
+        assert!(find(&mut state, "churn").0.is_empty(), "no form matches it");
+        pick_filter(&mut state, "all");
+        reset_pages(&mut state);
+        assert_eq!(state.questions.open_questions.query, "");
     }
 
     #[test]

@@ -10096,6 +10096,8 @@ sit in two folding groups, each newest first: Unanswered lists the questions tha
 for you, then your For later items; Earlier holds everything else, such as answered
 forms, visuals and pages that ask nothing. Each row has its icon, title and time;
 click it to open or jump to it.
+The search field at the top filters the list as you type, by title, Worker name or Q
+number.
 On the computer the list opens when you rest the pointer on the pill, and a click
 on the pill still steps to the previous unanswered question; on the phone a tap
 opens it. The pill says just Resources and stays while the chat has anything to
