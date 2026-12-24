@@ -1739,6 +1739,8 @@ dependencies = [
  "ghostex-settings-catalog",
  "serde",
  "serde_json",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
