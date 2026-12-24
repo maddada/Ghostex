@@ -209,7 +209,7 @@ fn percent(view: &Value) -> Option<u8> {
 }
 
 /// Where to allow the microphone, and the button that opens that place.
-fn microphone_off_words() -> (String, Option<&'static str>) {
+pub(crate) fn microphone_off_words() -> (String, Option<&'static str>) {
     if cfg!(target_os = "macos") {
         (
             "Turn on Ghostex in System Settings, then come back. This dialog notices by itself."
@@ -633,7 +633,7 @@ fn flatten(result: Result<Result<Value, String>, oneshot::Canceled>) -> Result<V
     result.unwrap_or_else(|_| Err("Ghostex's service didn't answer. Try again.".to_string()))
 }
 
-fn open_microphone_settings(cx: &gpui::App) {
+pub(crate) fn open_microphone_settings(cx: &gpui::App) {
     #[cfg(target_os = "macos")]
     gpui_open_external_url(
         "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",

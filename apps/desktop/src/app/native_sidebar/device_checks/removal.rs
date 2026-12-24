@@ -56,8 +56,7 @@ impl GhostexGpuiApp {
         if self.is_this_computer(id) {
             self.native_sidebar.checks.notice =
                 Some("This entry points to this computer. It can’t be removed here.".into());
-            self.native_sidebar.checks.controls = Default::default();
-            cx.notify();
+            self.return_to_overview(cx);
             return;
         }
         let mut list = saved();
@@ -66,8 +65,7 @@ impl GhostexGpuiApp {
             checks.notice = Some(
                 "No unique saved computer here. Refresh Saved computers to check the entry.".into(),
             );
-            checks.controls = Default::default();
-            cx.notify();
+            self.return_to_overview(cx);
             return;
         };
         let machine = list.swap_remove(idx);
@@ -193,7 +191,8 @@ impl GhostexGpuiApp {
                     if answer.is_ok_and(|v|v["ok"]==true||v["accepted"]==true){
                         c.notice=Some(format!("Request sent. On the host, open {} under Settings → Devices → Saved computers and confirm removal there. Then recheck here.",r.name));
                         c.removal=None;
-                        c.controls=Default::default();
+                        app.return_to_overview(cx);
+                        return;
                     }else{r.saving=false;r.failed=true}
                     cx.notify();
                 });
@@ -213,7 +212,6 @@ impl GhostexGpuiApp {
         };
         if ok {
             c.notice = Some(format!("Removed {} from this computer.", remove.name));
-            c.controls = Default::default();
             c.removal = None;
             c.stale = true;
             if c.busy || c.running.is_some() {
@@ -223,6 +221,7 @@ impl GhostexGpuiApp {
                 c.sources.clear();
                 self.request_device_checks(false, cx)
             }
+            self.return_to_overview(cx);
         } else {
             remove.saving = false;
             remove.failed = true;

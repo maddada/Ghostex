@@ -16216,7 +16216,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "yourComputers",
-      "sectionTitle": "Your computers",
+      "sectionTitle": "Overview",
       "type": "ui",
       "agentWritable": false
     },
@@ -16227,7 +16227,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "yourComputers",
-      "sectionTitle": "Your computers",
+      "sectionTitle": "Overview",
       "type": "ui",
       "agentWritable": false
     },
@@ -16238,7 +16238,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "The computer you're on",
+      "sectionTitle": "This computer",
       "type": "ui",
       "agentWritable": false
     },
@@ -16249,7 +16249,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "The computer you're on",
+      "sectionTitle": "This computer",
       "type": "ui",
       "agentWritable": false
     },
@@ -16260,7 +16260,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "The computer you're on",
+      "sectionTitle": "This computer",
       "type": "ui",
       "agentWritable": false
     },
@@ -16282,7 +16282,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "The computer you're on",
+      "sectionTitle": "This computer",
       "type": "ui",
       "agentWritable": false
     },
@@ -16293,7 +16293,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "easyConnect",
-      "sectionTitle": "Phones and computers that can reach this machine",
+      "sectionTitle": "Pairing & access",
       "type": "ui",
       "agentWritable": false
     },
@@ -16304,7 +16304,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "easyConnect",
-      "sectionTitle": "Phones and computers that can reach this machine",
+      "sectionTitle": "Pairing & access",
       "type": "ui",
       "agentWritable": false
     },
@@ -16315,7 +16315,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "easyConnect",
-      "sectionTitle": "Phones and computers that can reach this machine",
+      "sectionTitle": "Pairing & access",
       "type": "ui",
       "agentWritable": false
     },
@@ -16371,7 +16371,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16382,7 +16382,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16393,7 +16393,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16404,7 +16404,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16415,7 +16415,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16426,7 +16426,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16437,7 +16437,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16448,7 +16448,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16459,7 +16459,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16470,7 +16470,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16671,7 +16671,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Power User Flags",
+      "sectionTitle": "Advanced",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -16683,7 +16683,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Power User Flags",
+      "sectionTitle": "Advanced",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -16695,7 +16695,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Power User Flags",
+      "sectionTitle": "Advanced",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -16707,7 +16707,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Power User Flags",
+      "sectionTitle": "Advanced",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -16719,7 +16719,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Power User Flags",
+      "sectionTitle": "Advanced",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -16731,7 +16731,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Power User Flags",
+      "sectionTitle": "Advanced",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -16743,7 +16743,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Power User Flags",
+      "sectionTitle": "Advanced",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -17578,6 +17578,29 @@
       "type": "boolean",
       "default": true,
       "agentWritable": true
+    },
+    {
+      "key": "heyGhostexEnabled",
+      "title": "Listen for “Hey Ghostex”",
+      "subtitle": "Say the name in any app, talk, circle things on the screen and end with “over”. It goes to the right coordinator, with a picture of each circle. Your microphone stays on, and only this computer listens.",
+      "tab": "dictation",
+      "tabTitle": "Dictation",
+      "section": "heyGhostex",
+      "sectionTitle": "Hey Ghostex",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "heyGhostexSetup",
+      "title": "Your voice",
+      "subtitle": "Say the name three times again, for example when it often misses you.",
+      "tab": "dictation",
+      "tabTitle": "Dictation",
+      "section": "heyGhostex",
+      "sectionTitle": "Hey Ghostex",
+      "type": "ui",
+      "agentWritable": false
     },
     {
       "key": "voiceAgentDictationHistory",

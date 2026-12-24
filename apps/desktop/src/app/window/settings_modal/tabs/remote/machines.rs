@@ -13,7 +13,6 @@ use super::super::super::fields::{
     ButtonSize, ButtonVariant, full_value_tooltip, icon, is_long_value, settings_button_sized,
     settings_dialog_surface, settings_icon, settings_icon_button, short_version, tooltip_text,
 };
-use super::super::super::model::SettingsTabId;
 use super::RemoteTab;
 use super::easy_connect::path_card;
 use super::model::*;
@@ -81,9 +80,9 @@ impl RemoteTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.store.update(cx, |store, _| {
-            store.open_forms_mut().discard(SettingsTabId::Remote)
-        });
+        let page = self.page;
+        self.store
+            .update(cx, |store, _| store.open_forms_mut().discard(page));
         self.kept_machine_form = None;
         let draft = match machine {
             Some(machine) => machine_draft_from_settings(machine),

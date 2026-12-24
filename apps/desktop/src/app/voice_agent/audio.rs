@@ -7,6 +7,7 @@
 //! (`test_mic.rs`) replaces what any backend hears.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::audio_backend::VoiceAudioBackend;
 use super::test_mic::TestMic;
@@ -75,6 +76,30 @@ impl AudioStartError {
 /// A running microphone (and, for a conversation, speaker). Dropping it stops both.
 pub(crate) struct VoiceAudio {
     backend: Box<dyn VoiceAudioBackend>,
+    _conversation: Option<Conversation>,
+}
+
+/// The open conversations with the voice agent.
+static CONVERSATIONS: AtomicUsize = AtomicUsize::new(0);
+
+struct Conversation;
+
+impl Conversation {
+    fn begin() -> Self {
+        CONVERSATIONS.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for Conversation {
+    fn drop(&mut self) {
+        CONVERSATIONS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// The user is on a call with the voice agent: what the microphone hears is for it.
+pub(crate) fn in_conversation() -> bool {
+    CONVERSATIONS.load(Ordering::Relaxed) > 0
 }
 
 impl VoiceAudio {
@@ -143,7 +168,10 @@ impl VoiceAudio {
             );
             return Err(AudioStartError::Unsupported);
         };
-        Ok(Self { backend })
+        Ok(Self {
+            backend,
+            _conversation: playback.then(Conversation::begin),
+        })
     }
 
     /// Queues agent audio (PCM16 24 kHz mono, little-endian bytes) after what is playing.

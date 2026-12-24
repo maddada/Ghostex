@@ -1687,6 +1687,7 @@ dependencies = [
  "instant",
  "js-sys",
  "log",
+ "markdown",
  "percent-encoding",
  "qrcode",
  "regex",

@@ -656,7 +656,7 @@ impl GpuiTitlebarReadingPanel {
         let title = if item.title.is_empty() {
             "Session".to_string()
         } else {
-            crate::app::screenshot_mode::masked_string(item.title.clone())
+            crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(&item.title))
         };
         let security = item.kind == crate::notification_feed::GpuiNotificationFeedKind::Security;
         let computer_load =
@@ -683,7 +683,7 @@ impl GpuiTitlebarReadingPanel {
             ))
         };
         let body = (!item.body.is_empty())
-            .then(|| crate::app::screenshot_mode::masked_string(item.body.clone()));
+            .then(|| crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(&item.body)));
         let (title_field, title_layout) = Self::notification_field(title.clone(), 2);
         let (body_field, body_layout) = match body.clone() {
             Some(body) => {

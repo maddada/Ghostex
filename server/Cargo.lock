@@ -1453,6 +1453,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghostex-hey-ghostex"
+version = "0.1.0"
+
+[[package]]
 name = "ghostex-i18n"
 version = "0.1.0"
 dependencies = [
@@ -1580,6 +1584,7 @@ dependencies = [
  "ghostex-gx-core",
  "ghostex-gx-protocol",
  "ghostex-gx-visual",
+ "ghostex-hey-ghostex",
  "ghostex-i18n",
  "ghostex-owner-keys",
  "ghostex-pair-route",

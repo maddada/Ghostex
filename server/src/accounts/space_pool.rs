@@ -216,7 +216,7 @@ pub(super) fn is_used_up(
     pool.space.is_some()
         && snapshot.accounts.iter().any(|account| {
             Some(account_id(account).as_str()) == current
-                && account.usage.iter().any(|window| {
+                && account.limits().any(|window| {
                     window.used_percent >= 100.
                         && super::recovery::relevant(window, model)
                         && resets_later(&window.resets_at)
