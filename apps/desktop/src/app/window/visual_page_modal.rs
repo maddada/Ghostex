@@ -41,6 +41,7 @@ pub(crate) use page::{
 pub(crate) use page_submit::PAGE_SUBMIT_SCRIPT;
 
 use super::native_modal_kit::*;
+use crate::app::helpers::menu_letters::menu_letter_reader;
 use crate::app::helpers::web_runtime::{
     WebRuntimeState, web_runtime_download_failure, web_runtime_download_failure_line,
     web_runtime_download_failure_title, web_runtime_loading, web_runtime_loading_message,
@@ -1403,6 +1404,16 @@ impl Render for GpuiVisualPageModalWindow {
             .overflow_hidden()
             .bg(gpui::rgb(page_top))
             .on_key_down(cx.listener(Self::on_key_down))
+            // The ⋯ menu's own windows never take the keyboard: its letters are read here.
+            .when(self.more_menu.is_some(), |root| {
+                let page = cx.weak_entity();
+                root.child(menu_letter_reader(
+                    "visual-page-menu-letters",
+                    move |letter, _, cx| {
+                        let _ = page.update(cx, |this, cx| this.pick_more_letter(letter, cx));
+                    },
+                ))
+            })
             // The Settings hotkey and the question keys while the window's own band has the
             // keyboard (the page's keys arrive as `SettingsRequested` and
             // `QuestionStepRequested` instead).

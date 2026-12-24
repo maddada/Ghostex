@@ -211,7 +211,6 @@ fn page_row_menu(row: &Value) -> Vec<Value> {
             "label": "Snooze",
             "iconPath": "modals/settings/moon.svg",
             "tooltip": "Hide this from the list and the counts until the time you pick, then it comes back by itself, even after a restart. Indefinite keeps it in Snoozed until you bring it back.",
-            "hotkeyAction": "inboxSnooze",
             "children": snooze,
         }));
     }

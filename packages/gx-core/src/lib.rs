@@ -43,6 +43,7 @@ mod inbox_list;
 pub mod indicators;
 mod keys;
 pub mod machine_short_names;
+pub mod menu_letters;
 pub mod navigation_history;
 mod notification_feed;
 mod notification_feeds;
