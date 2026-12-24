@@ -389,7 +389,9 @@ named states behind its buttons, such as `["Working", "Asked first"]`) and
 `script` (JavaScript as a string, a list of lines, or a `.js` file next to the
 spec), which goes at the end of the page and can use `ghostex.picks` and
 `ghostex.example`. Put the example's question in the same section, so its
-cards sit right under the example.
+cards sit right under the example. A report section that shows one choice of a
+question asked further down takes `"pick": {"question": "merge", "choice": "merge"}`
+(that question's `name` and the choice's `value`): it gets that choice's Pick button.
 A section that asks something adds `question` (its text; `tag`, `name`,
 `note` and `multiple` are optional) and either:
 
@@ -611,6 +613,10 @@ overflow, overlap, unpickable cards or repeated lists remain. `--no-check` is
 refused; for a rare emergency pass `--allow-broken --reason "<why>"`. If
 `visual check` can't read an `.html` file, this Ghostex is older than the check:
 skip it.
+
+A file is one page. Both refuse a file that holds a second copy of the page or
+anything after its closing `</html>`, which a script patching the built file
+easily leaves behind. Change the spec and build again instead.
 
 ### No page chrome of your own
 

@@ -11,6 +11,7 @@ mod builtin;
 mod cards;
 pub(crate) mod computer;
 mod delivery;
+mod doubled;
 mod draft_carry;
 mod drafts;
 mod exported;
@@ -64,6 +65,7 @@ pub(crate) use delivery::{
     is_retried_answer_send, plain_reason as plain_send_reason, resume as resume_answer_deliveries,
     retry as retry_answer_delivery, shared_status as shared_answer_status,
 };
+pub(crate) use doubled::doubled_page_refusal;
 pub(crate) use drafts::{is_draft_route, read as read_draft, save as save_draft};
 pub(crate) use exported::{
     download as download_exported_page, handle_export_http as handle_export_visual_page_http,

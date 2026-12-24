@@ -53,7 +53,7 @@ pub(crate) fn page_for_file(
         linked_from(record).is_none()
     }) {
         let published = record.get("sourceModifiedMs").and_then(Value::as_u64);
-        if published != modified {
+        if published != modified && !doubled(&source) {
             let prepared = prepare()?;
             replace_page_html(gxserver_state_dir, &id, &prepared.html, modified)
                 .map_err(|_| "Could not save the page.".to_string())?;
@@ -67,6 +67,9 @@ pub(crate) fn page_for_file(
                 .to_string(),
             answerable: has_session(&record),
         }));
+    }
+    if let Some(refusal) = super::doubled_page_refusal(&source) {
+        return Err(refusal);
     }
     let prepared = prepare()?;
     let title = prepared.title.clone().unwrap_or_else(|| {
@@ -88,6 +91,12 @@ pub(crate) fn page_for_file(
         title,
         answerable: false,
     }))
+}
+
+/// Whether an edit left the file holding its page twice (doubled.rs). A page already made from it
+/// then keeps its last good version until the file is repaired.
+fn doubled(source: &str) -> bool {
+    super::doubled_page_refusal(source).is_some()
 }
 
 /// The canonical path, the text and the modification time of a Ghostex page file (an `.html` file
@@ -193,7 +202,9 @@ pub(super) fn page_for_cover_link(
         shown_by_a_session(record) && has_session(record)
     }) {
         if let Some((_, source, modified)) = read_page_file(&canonical) {
-            if record.get("sourceModifiedMs").and_then(Value::as_u64) != modified {
+            if record.get("sourceModifiedMs").and_then(Value::as_u64) != modified
+                && !doubled(&source)
+            {
                 let prepared = prepare_page(&source, canonical.parent().unwrap_or(Path::new("/")))?;
                 let owner = record.get("sessionRef").and_then(Value::as_str);
                 let html = number(
@@ -221,7 +232,7 @@ pub(super) fn page_for_cover_link(
     if let Some((id, record)) = published_from(gxserver_state_dir, &file, |record| {
         linked_from(record) == Some(cover_id)
     }) {
-        if record.get("sourceModifiedMs").and_then(Value::as_u64) != modified {
+        if record.get("sourceModifiedMs").and_then(Value::as_u64) != modified && !doubled(&source) {
             let prepared = prepare()?;
             let html = number(&session_ref, &id, &prepared.html, &file);
             replace_page_html(gxserver_state_dir, &id, &html, modified)
@@ -239,6 +250,9 @@ pub(super) fn page_for_cover_link(
     // read-only, as a file nobody published (the caller's fallback).
     if pages_linked_from(gxserver_state_dir, cover_id) >= LINKED_PAGES_PER_COVER {
         return Ok(None);
+    }
+    if let Some(refusal) = super::doubled_page_refusal(&source) {
+        return Err(refusal);
     }
     let prepared = prepare()?;
     let title = prepared.title.clone().unwrap_or_else(|| {
@@ -581,5 +595,21 @@ mod tests {
         assert_eq!(page.id, published);
         let served = super::super::store::read_page(state.path(), &published).unwrap();
         assert!(String::from_utf8(served).unwrap().contains("changed"));
+        // An edit that doubles the file leaves the last good page.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(
+            &file,
+            PAGE.replace("<gx-card>x", "<gx-card>twice").repeat(2),
+        )
+        .unwrap();
+        assert_eq!(
+            page_for_file(state.path(), &file).unwrap().unwrap().id,
+            published
+        );
+        let served = super::super::store::read_page(state.path(), &published).unwrap();
+        assert!(!String::from_utf8(served).unwrap().contains("twice"));
+        // A doubled file no page was made from makes none.
+        let fresh = write(files.path(), "fresh.html", &PAGE.repeat(2));
+        assert!(page_for_file(state.path(), &fresh).is_err());
     }
 }
