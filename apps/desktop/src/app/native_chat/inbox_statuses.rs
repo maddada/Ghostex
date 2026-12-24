@@ -397,7 +397,6 @@ impl NativeChatView {
         let seen_label = Some(text(row, "seenLabel"))
             .filter(|label| !label.is_empty())
             .unwrap_or_else(|| "Seen".to_string());
-        let context_seen_label = seen_label.clone();
         let thread = text(row, "thread");
         let sent = text(row, "age");
         let sent_title = text(row, "sentTitle");
@@ -522,31 +521,7 @@ impl NativeChatView {
             })
             .child(end)
         };
-        let mut context_rows = Vec::new();
-        if row["askForChanges"].is_object() {
-            context_rows.push(serde_json::json!({
-                "label": "Ask for changes\u{2026}",
-                "iconPath": "titlebar/edit.svg",
-                "command": {
-                    "type": "replyToSelection",
-                    "question": row["askForChanges"],
-                },
-            }));
-        }
-        if row["withdraw"].is_object() {
-            context_rows.push(serde_json::json!({
-                "label": "Withdraw page",
-                "iconPath": "titlebar/file-minus.svg",
-                "command": row["withdraw"],
-            }));
-        }
-        if !context_rows.is_empty() && row["seen"].is_object() {
-            context_rows.push(serde_json::json!({
-                "label": context_seen_label,
-                "iconPath": "titlebar/check.svg",
-                "command": row["seen"],
-            }));
-        }
+        let context_rows = Self::row_menu(row);
         let line = div()
             .id(gpui::SharedString::from(format!(
                 "dock-status:{key}:{index}"
@@ -611,8 +586,8 @@ impl NativeChatView {
     }
 
     /// One item to review: its blue mark, its title, why it is here, its one button (Open, then
-    /// Approve once opened) and when it came. A press on the row opens it, a right-click has
-    /// Approve and Nothing to check.
+    /// Approve once opened) and when it came. A press on the row opens it; its ⋯ on hover and a
+    /// right-click have its actions (`row_menu`).
     fn dock_review_row(
         &self,
         row: &Value,
@@ -630,7 +605,6 @@ impl NativeChatView {
         let pill = text(review, "pill");
         let button = text(&review["button"], "label");
         let sent = text(row, "age");
-        let sent_title = text(row, "sentTitle");
         let opened = review["opened"] == true;
         let medium = gpui::FontWeight::NORMAL;
         let tail_room = dock_text_width(&pill, 12.0, p, cx)
@@ -696,38 +670,15 @@ impl NativeChatView {
                 }
             }))
         };
-        let stamp = div()
-            .id(gpui::SharedString::from(format!("dock-review-sent:{key}")))
-            .flex_shrink_0()
-            .min_w(px(dock_trail_button() * s))
-            .text_right()
-            .text_color(p.muted)
-            .font_features(gpui::FontFeatures(vec![("tnum".into(), 1)].into()))
-            .child(sent)
-            .when(!sent_title.is_empty(), |stamp| {
-                stamp.tooltip(move |window, cx| {
-                    crate::app::screenshot_mode::tooltip(sent_title.clone()).build(window, cx)
-                })
-            });
-        let menu: Vec<Value> = review["menu"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-            .map(|(at, entry)| {
-                let mut entry = entry.clone();
-                entry["iconPath"] = serde_json::json!(if at == 0 {
-                    "titlebar/check.svg"
-                } else {
-                    "titlebar/eye-off.svg"
-                });
-                entry
-            })
-            .collect();
+        // When it came, and over it on hover the ⋯ with the row's actions, as on a ping.
+        let hover = gpui::SharedString::from(format!("dock-review-hover:{key}"));
+        let stamp = self.row_age_menu(&format!("review:{key}"), &sent, &hover, row, p, cx);
+        let menu = Self::row_menu(row);
         let line = div()
             .id(gpui::SharedString::from(format!(
                 "dock-review:{key}:{index}"
             )))
+            .group(hover)
             .role(gpui::Role::Button)
             .aria_label(title)
             .w_full()

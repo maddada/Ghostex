@@ -48,7 +48,7 @@ enum MoreAction {
     ReferenceInChat,
     AskForChanges,
     SkipAll,
-    WithdrawPage,
+    Dismiss,
     Theme(&'static str),
 }
 
@@ -60,12 +60,15 @@ fn actions(
     reference: (bool, bool),
     ask_for_changes: bool,
     skip_all: bool,
-    withdraw: bool,
+    dismiss: bool,
     theme: Option<&str>,
 ) -> Vec<MoreAction> {
     let mut actions = Vec::with_capacity(10);
     if snooze {
         actions.push(MoreAction::Snooze);
+    }
+    if dismiss {
+        actions.push(MoreAction::Dismiss);
     }
     if star.is_some() {
         actions.push(MoreAction::Star);
@@ -81,9 +84,6 @@ fn actions(
     }
     if skip_all {
         actions.push(MoreAction::SkipAll);
-    }
-    if withdraw {
-        actions.push(MoreAction::WithdrawPage);
     }
     if theme.is_some() {
         actions.extend([MoreAction::Theme("dark"), MoreAction::Theme("light")]);
@@ -118,6 +118,12 @@ impl GpuiVisualPageModalWindow {
     /// session that published it.
     fn can_snooze(&self) -> bool {
         self.questions_left && self.page_session.is_some()
+    }
+
+    /// Whether the menu offers Dismiss: the page is still on a list and gxserver named the session
+    /// that published it.
+    fn can_dismiss(&self) -> bool {
+        self.can_withdraw && self.page_session.is_some()
     }
 
     /// Whether the page is starred, for the menu's Star page or Unstar page; `None` (no row) until
@@ -162,7 +168,7 @@ impl GpuiVisualPageModalWindow {
             self.reference_rows(),
             self.offers_ask_for_changes(),
             self.send_bar.skip_all_folded(),
-            self.can_withdraw,
+            self.can_dismiss(),
             self.page_theme,
         )
     }
@@ -337,7 +343,7 @@ impl GpuiVisualPageModalWindow {
             self.reference_rows(),
             self.offers_ask_for_changes(),
             self.send_bar.skip_all_folded(),
-            self.can_withdraw,
+            self.can_dismiss(),
             self.page_theme,
         )
     }
@@ -492,26 +498,36 @@ impl GpuiVisualPageModalWindow {
                 }
             }
             MoreAction::SkipAll => self.press_send_bar("skip", cx),
-            MoreAction::WithdrawPage => self.withdraw_page(cx),
+            MoreAction::Dismiss => self.dismiss_page(cx),
             MoreAction::Star => self.star_page(cx),
             MoreAction::Snooze => {}
         }
     }
 
-    /// Withdraws the page right away (reversible for 10 seconds from the chat's Undo toast or
-    /// Recent row), then closes this window.
-    fn withdraw_page(&mut self, cx: &mut Context<Self>) {
-        let Some(page_id) = self.page_id.clone() else {
+    /// Dismisses the page as its Inbox row's Dismiss does (gx-chat-core `extras/inbox_menu.rs`),
+    /// then closes this window: gxserver takes it out of every chat that shows it, and Recent keeps
+    /// it for a day with Mark as unread.
+    fn dismiss_page(&mut self, cx: &mut Context<Self>) {
+        let (Some(page_id), Some((project_id, session_id))) =
+            (self.page_id.clone(), self.page_session.clone())
+        else {
             return;
         };
+        // Saved first, so the page keeps what the reader picked for when it comes back.
         self.flush_draft(cx);
         let remote = self.remote.clone();
         let own_window = self.window_handle;
         cx.spawn(async move |this, cx| {
             let answer = gx_rpc(
                 remote,
-                "/api/withdrawVisualPage",
-                json!({ "pageId": page_id }),
+                "/api/answerSessionChatPrompt",
+                json!({
+                    "kind": "questionRemove",
+                    "questionId": page_id,
+                    "dismissed": true,
+                    "projectId": project_id,
+                    "sessionId": session_id,
+                }),
             )
             .await;
             match answer {
@@ -523,7 +539,7 @@ impl GpuiVisualPageModalWindow {
                         (this.host)(
                             VisualPageModalCommand::Notice {
                                 level: "warning",
-                                title: "Could not withdraw page".to_string(),
+                                title: "The page was not dismissed".to_string(),
                                 message: error.message,
                             },
                             cx,

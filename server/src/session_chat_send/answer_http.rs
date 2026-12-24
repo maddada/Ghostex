@@ -846,7 +846,13 @@ async fn answer_session_chat_prompt(
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|name| (remove || restore) && !name.is_empty())
-            .map(str::to_string);
+            .map(str::to_string)
+            // The page's own window knows no Q tags: it says only that the user dismissed it.
+            .or_else(|| {
+                (remove && params.get("dismissed") == Some(&Value::Bool(true)))
+                    .then(|| crate::visual_pages::dismissal_name(state, &question_id))
+                    .flatten()
+            });
         // A Dismiss taken back from Recent's Mark as unread: the agent hears the question is open
         // again when it was already told of the Dismiss (session_chat_dismissed.rs `reopen`).
         let reopened = restore
@@ -875,8 +881,16 @@ async fn answer_session_chat_prompt(
                     &question_id,
                 )?;
                 if let Some(name) = dismissed {
-                    let db = crate::storage::open_gxserver_database(&worker_state.paths)?;
-                    crate::session_chat_dismissed::record(&db, &project_id, &session_id, &name);
+                    {
+                        let db = crate::storage::open_gxserver_database(&worker_state.paths)?;
+                        crate::session_chat_dismissed::record(&db, &project_id, &session_id, &name);
+                    }
+                    crate::visual_pages::dismiss_elsewhere(
+                        &worker_state,
+                        &(project_id, session_id),
+                        &question_id,
+                        &name,
+                    )?;
                 }
                 Ok(())
             } else if restore {
@@ -887,6 +901,14 @@ async fn answer_session_chat_prompt(
                     &question_id,
                 )?;
                 if let Some(name) = dismissed {
+                    if reopened {
+                        crate::visual_pages::reopen_elsewhere(
+                            &worker_state,
+                            &(project_id.clone(), session_id.clone()),
+                            &question_id,
+                            &name,
+                        )?;
+                    }
                     let db = crate::storage::open_gxserver_database(&worker_state.paths)?;
                     if reopened {
                         crate::session_chat_dismissed::reopen(&db, &project_id, &session_id, &name);

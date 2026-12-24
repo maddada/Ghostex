@@ -993,7 +993,7 @@ impl NativeChatView {
         .on_click(
             cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
-                let rows = wrap_menu_rows(this.row_menu(&menu_row, cx));
+                let rows = wrap_menu_rows(Self::row_menu(&menu_row));
                 this.show_dock_row_menu(rows, event.position(), window, cx);
             }),
         );
