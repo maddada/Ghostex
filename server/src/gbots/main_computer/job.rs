@@ -25,6 +25,7 @@ const FINISH_WAIT_MS: u64 = 10 * 60 * 1000;
 const RETRY: Duration = Duration::from_secs(15);
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
+static SETTLING: AtomicBool = AtomicBool::new(false);
 
 fn call(peer: &ConnectedComputer, op: &str, extra: Value) -> Result<Value, DomainStateError> {
     let mut main = json!({ "op": op });
@@ -78,6 +79,7 @@ pub(super) fn start(
             job.message = None;
         }
         main.move_later.remove(from);
+        main.still_paused.remove(from);
     });
     resume(state);
     Ok(())
@@ -87,11 +89,40 @@ pub(super) fn start(
 pub(super) fn cancel(state: &AppState) {
     let job = state::update(&state.paths, |main| main.job.take());
     if let Some(job) = job {
-        if let Some(peer) = reach(&job.from) {
-            let _ = call(&peer, "moveAbort", json!({}));
+        // Without this the routines stayed paused for good when that computer was off, which is
+        // when a waiting move gets cancelled.
+        if !run_routines_again(&job.from) {
+            state::update(&state.paths, |main| main.still_paused.insert(job.from));
+            resume(state);
         }
     }
     super::status::refresh_soon();
+}
+
+/// Tells `server_id` its GBots stay there; `false` when it could not be told.
+fn run_routines_again(server_id: &str) -> bool {
+    reach(server_id).is_some_and(|peer| call(&peer, "moveAbort", json!({})).is_ok())
+}
+
+/// Tells the computers a cancelled move left with paused routines, as soon as each answers.
+fn settle_cancelled(state: &Arc<AppState>) {
+    loop {
+        let waiting = state::read(&state.paths).still_paused;
+        if waiting.is_empty() {
+            return;
+        }
+        // Another main computer may be moving those GBots now, and it pauses them itself.
+        if super::status::main_computer(state).is_some_and(|main| !main.this_computer) {
+            state::update(&state.paths, |main| main.still_paused.clear());
+            return;
+        }
+        for server_id in waiting {
+            if run_routines_again(&server_id) {
+                state::update(&state.paths, |main| main.still_paused.remove(&server_id));
+            }
+        }
+        std::thread::sleep(RETRY);
+    }
 }
 
 fn reach(server_id: &str) -> Option<ConnectedComputer> {
@@ -100,6 +131,18 @@ fn reach(server_id: &str) -> Option<ConnectedComputer> {
 
 /// Runs the saved move, if there is one and nothing runs it yet (after a restart too).
 pub(crate) fn resume(state: &AppState) {
+    if !state::read(&state.paths).still_paused.is_empty() && !SETTLING.swap(true, Ordering::SeqCst)
+    {
+        match super::super::computer::app_state() {
+            Some(state) => {
+                std::thread::spawn(move || {
+                    settle_cancelled(&state);
+                    SETTLING.store(false, Ordering::SeqCst);
+                });
+            }
+            None => SETTLING.store(false, Ordering::SeqCst),
+        }
+    }
     if state::read(&state.paths).job.is_none() || RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -249,7 +292,10 @@ fn move_one(
         let bytes = answer["data"]
             .as_str()
             .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok())
-            .unwrap_or_default();
+            .ok_or_else(|| DomainStateError {
+                code: "internalError",
+                message: format!("{path} did not arrive whole from {}.", peer.name),
+            })?;
         files.insert((root, path), bytes);
     }
     let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
