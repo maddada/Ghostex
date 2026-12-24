@@ -34,9 +34,6 @@ use crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode;
 /// `requestRemoteGxserver`'s default timeout.
 const REMOTE_TIMEOUT: Duration = Duration::from_secs(20);
 
-const REMOTE_PROJECT_IS_BACK: &str =
-    "It's back in the sidebar. Check that its computer is on, then try again.";
-
 impl GhostexGpuiApp {
     /// `removeProject(projectId)`: a machine-scoped id goes down that machine's tunnel.
     pub(super) fn gx_store_remove_project(
@@ -132,7 +129,7 @@ impl GhostexGpuiApp {
                     this.gx_store_create_toast(
                         "warning",
                         ghostex_i18n::tr("Couldn't remove the project"),
-                        Some(ghostex_i18n::tr(REMOTE_PROJECT_IS_BACK)),
+                        Some(ghostex_i18n::tr("It's back in the sidebar. Check that its computer is on, then try again.")),
                         cx,
                     );
                 });
@@ -202,7 +199,7 @@ impl GhostexGpuiApp {
                         this.gx_store_create_toast(
                             "error",
                             ghostex_i18n::tr("Couldn't close the project"),
-                            Some(ghostex_i18n::tr(REMOTE_PROJECT_IS_BACK)),
+                            Some(ghostex_i18n::tr("It's back in the sidebar. Check that its computer is on, then try again.")),
                             cx,
                         );
                     });
