@@ -654,7 +654,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("id", J::Str("islands")),
         ("placement", J::Str("feature")),
         ("settingsKey", J::Str("islandsEnabled")),
-        ("settingKeys", J::Arr(&[J::Str("backgroundModelFlowLanes")])),
+        ("settingKeys", J::Arr(&[J::Str("backgroundModelFlowLanes"), J::Str("flowSwipeKeys"), J::Str("flowSidewaysWheelKeys")])),
         ("settingsKeyEnables", J::Bool(true)),
         ("appWide", J::Bool(true)),
         ("title", J::Str("Ghostex Flow")),

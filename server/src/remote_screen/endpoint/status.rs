@@ -94,6 +94,10 @@ pub(in crate::remote_screen) fn status_json(state: &AppState) -> Value {
         .as_ref()
         .is_some_and(|info| info.agent_controlling);
     let last_stop = helper::last_stop();
+    let stop_problem = raw_session
+        .is_none()
+        .then(|| helper::stop_problem(&state.paths))
+        .flatten();
     let mut status = json!({
         "enabled": snap.enabled,
         "sharingEpoch": snap.sharing_epoch,
@@ -130,6 +134,9 @@ pub(in crate::remote_screen) fn status_json(state: &AppState) -> Value {
         "lockOnEndEnabled": gate::remote_screen_lock_on_end_enabled(&state.paths),
         "idleTimeoutSecs": gate::remote_screen_idle_timeout_secs(&state.paths),
         "lastStopReason": last_stop.map(|(reason, _)| reason),
+        // The helper ended by itself: what to tell whoever watched, and when that was.
+        "stopProblem": stop_problem.as_ref().map(|(problem, _)| problem.json()),
+        "stopProblemAtMs": stop_problem.as_ref().map(|(_, at)| at),
         "scope": session
             .or_else(|| raw_session.as_ref().filter(|info| info.agent_active))
             .and_then(|info| info.scope.clone()),

@@ -175,7 +175,7 @@ async fn submit_inner(
                 }
                 let keys: Vec<(String, String)> = questions
                     .iter()
-                    .map(|question| (question.key.clone(), question.tag.clone()))
+                    .map(|question| (question.key.clone(), sent_tag(&question.tag)))
                     .collect();
                 let message = match autopilot_by.as_deref() {
                     Some(by) => ghostex_gx_visual::questions::page_answers_message_autopilot(
@@ -645,6 +645,16 @@ pub(super) fn answers_message(id: &str, title: &str, answers: &Value) -> String 
     ghostex_gx_visual::questions::page_answers_message(id, title, answers)
 }
 
+/// The tag an answers message gives a question: none for one stored with only a placeholder
+/// (`tag="auto"`, question_numbers.rs), which names nothing.
+fn sent_tag(tag: &str) -> String {
+    if super::question_numbers::is_placeholder(tag) {
+        String::new()
+    } else {
+        tag.to_string()
+    }
+}
+
 /// [`answers_message`] with each question's tag, read from the page's `<gx-questions>` markup
 /// (`questions.rs`), so the chat's answers card can show the tags (CDXC:SessionChat 2026-11-13
 /// in packages/gx-visual/src/questions.rs `page_answers_message_tagged`).
@@ -658,7 +668,7 @@ pub(crate) fn tagged_answers_message(
         .map(|(_, questions)| {
             questions
                 .into_iter()
-                .map(|question| (question.key, question.tag))
+                .map(|question| (question.key, sent_tag(&question.tag)))
                 .collect()
         })
         .unwrap_or_default();
@@ -794,7 +804,7 @@ pub(crate) async fn submit_outside_answers(
     }
     let keys: Vec<(String, String)> = questions
         .into_iter()
-        .map(|question| (question.key, question.tag))
+        .map(|question| (question.key, sent_tag(&question.tag)))
         .collect();
     let message = ghostex_gx_visual::questions::page_answers_message_outside(
         id, &title, &answers, &keys, &name,

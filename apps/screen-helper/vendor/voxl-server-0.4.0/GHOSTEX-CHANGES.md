@@ -251,3 +251,7 @@ Published voxl's web viewer auto-focused `#kbd` on load and on every `#surface` 
 ## View only
 
 Ghostex has no View only for people any more. The page's own command and notices for it are gone; `--read-only` stays for programs that only look, and so does `readOnly` in `hello`. The page still obeys `viewOnly` from desktop apps up to 14.1.0 and ignores access messages it no longer knows.
+
+## A desktop whose picture format can't be read
+
+- `src/linux/wlroots.rs`: the error for a compositor that offers only formats the capture can't read (Sway drawing with OpenGL on an NVIDIA card hands over a 24-bit picture) names the formats it offered.

@@ -38,10 +38,7 @@ impl GhostexGpuiApp {
             "requestDictateDevices" => {
                 self.answer_dictate_devices(cx);
             }
-            // Settings › Dictation's Install Hex and Open Hex (voice_agent/hex_install.rs).
-            "hexInstallRun" => {
-                self.run_hex_install(cx);
-            }
+            // Settings › Dictation's Open Hex (voice_agent/hex_open.rs).
             "hexOpen" => {
                 self.open_hex_app(cx);
             }
