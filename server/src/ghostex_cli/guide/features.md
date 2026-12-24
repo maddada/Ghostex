@@ -10244,7 +10244,8 @@ the phone's Settings name that computer until it is updated. A computer older
 than 11.4.0 knows only on and off: it pushes approvals, questions and waits
 while any of the three is Sound or Silent, and every alert it pushes plays the
 standard sound, so a kind set to Silent or Off can still sound. Settings do not
-name such a computer.
+name such a computer, unless the iPhone app has the update notice described
+below.
 
 An agent starting or working never notifies, and the session you are looking at
 makes no alert or attention sound in the running app; it still shows in the bell
