@@ -804,6 +804,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-10-16 DECISION: User: "please add a setting to enable the behavior ... but keep it disabled by default" and "make it an advanced setting". Picking an answer sends a one-question card only while this is on.
     ("chatSendOnPick", J::Bool(false)),
     ("chatAnswersWaitForIdle", J::Bool(false)),
+    // CDXC:SessionChat 2026-12-23 DECISION: User: "let's please add it set to 3 seconds enabled by default" (packages/gx-chat-core/src/composer/unsend.rs).
+    ("chatUnsend", J::Bool(true)),
+    ("chatUnsendSeconds", J::Num(3.0)),
     ("chatQueueWhileWorking", J::Bool(false)),
     ("chatCopyOnSelect", J::Bool(false)),
     ("chatTypeToReply", J::Bool(true)),
@@ -1058,6 +1061,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
         J::Obj(&[
             ("scrollChatToBottom", J::Str("ctrl+shift+down")),
             ("focusChatComposer", J::Str("")),
+            ("unsendMessage", J::Str("cmd+z")),
+            ("sendWaitingNow", J::Str("cmd+enter")),
             ("replyAddToPrompt", J::Str("alt+enter")),
             ("replySend", J::Str("enter")),
             ("copyLastChatCodeBlock", J::Str("cmd+shift+;")),

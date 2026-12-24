@@ -48,10 +48,10 @@ More: the "Grok Bot" section of `ghostex guide features`."#
 pub(crate) fn run(args: &[String]) -> CliResult<()> {
     let verb = args.first().map(String::as_str).unwrap_or("status");
     let rest = args.get(1..).unwrap_or_default();
-    // `notify`'s words are its message, so only a leading -h/--help asks for help there: an
+    // `notify`'s words are its message, so the bare word help is no request for help there: an
     // unquoted `notify I need help` is sent, never answered with the usage.
     let wants_help = if verb == "notify" || verb == "send" {
-        matches!(rest.first().map(String::as_str), Some("-h" | "--help"))
+        crate::ghostex_cli::args::asks_for_help(rest)
     } else {
         rest.iter()
             .any(|arg| matches!(arg.as_str(), "-h" | "--help" | "help"))

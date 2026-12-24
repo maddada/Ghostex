@@ -402,6 +402,7 @@ pub fn retry_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &st
         retry: None,
         slow: false,
         resend: true,
+        unsend: None,
     };
     let effects = crate::composer::send::start_or_wait(state, context, submission);
     state.core.publish_after(&effects);
