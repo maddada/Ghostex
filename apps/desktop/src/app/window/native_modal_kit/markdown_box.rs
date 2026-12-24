@@ -117,6 +117,10 @@ impl MarkdownBox {
 
 impl RenderOnce for MarkdownBox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Without words there is nothing to frame.
+        if self.markdown.trim().is_empty() {
+            return div();
+        }
         let c = self.colors;
         let key = (
             self.markdown.clone(),
