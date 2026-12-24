@@ -468,6 +468,7 @@ impl Start {
             }
         }
         if self.opts.build_only {
+            self.prune_stale_incremental_caches();
             self.log.finish_step();
             println!(
                 "Built and staged {}; nothing was installed or launched.",
