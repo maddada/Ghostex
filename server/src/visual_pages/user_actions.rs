@@ -47,8 +47,7 @@ const REQUEST_CHANGES_BODY_MAX_BYTES: usize = 256 * 1024;
 const CHANGE_NOTE_MAX_CHARS: usize = 16_000;
 const WITHDRAW_UNDO_WINDOW_MS: i64 = 10_000;
 const WITHDRAW_UNDO_GRACE_MS: i64 = 1_500;
-const CHANGE_DELIVERY_PREFIX: &str = "visual-page-change-";
-const CHANGE_RETRY_DELAYS_SECS: [u64; 5] = [5, 10, 20, 40, 60];
+pub(super) const CHANGE_DELIVERY_PREFIX: &str = "visual-page-change-";
 
 fn withdraw_undo_window_ms() -> i64 {
     std::env::var("GXSERVER_TEST_WITHDRAW_UNDO_MS")
@@ -107,6 +106,23 @@ impl PageTargetInfo {
             "computerName": self.computer_name,
             "canAskForChanges": self.can_ask_for_changes,
         })
+    }
+
+    /// A page whose chat is gone.
+    fn closed() -> Self {
+        Self {
+            server_id: String::new(),
+            project_id: String::new(),
+            session_id: String::new(),
+            title: "Closed chat".to_string(),
+            state: "closed".to_string(),
+            hint: "The original chat is closed.".to_string(),
+            computer_name: None,
+            can_ask_for_changes: false,
+            is_thread_direct: false,
+            is_lead: false,
+            coordinator: None,
+        }
     }
 
     pub(crate) fn target_ref(&self) -> String {
@@ -310,14 +326,7 @@ pub(crate) fn resolve_page_target(
         server_id: local_server_id.to_string(),
         project_id,
         session_id,
-        title: "Closed chat".to_string(),
-        state: "closed".to_string(),
-        hint: "The original chat is closed.".to_string(),
-        computer_name: None,
-        can_ask_for_changes: false,
-        is_thread_direct: false,
-        is_lead: false,
-        coordinator: None,
+        ..PageTargetInfo::closed()
     })
 }
 
@@ -948,7 +957,8 @@ pub(crate) async fn handle_request_changes_http(
         .to_string();
     let draft = params.get("draft").cloned();
     let picked = params.get("pickedSoFar").cloned();
-    match request_page_changes(state, &id, note, draft, picked).await {
+    let change_id = super::change_send::change_id(params.get("changeId"));
+    match request_page_changes(state, &id, note, draft, picked, change_id).await {
         Ok(payload) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,
@@ -987,6 +997,10 @@ pub(crate) async fn submit_request_changes_http(
             );
         }
     };
+    if parsed["discard"] == true {
+        super::change_send::discard(&state, id).await;
+        return json_page_reply(StatusCode::OK, json!({"ok": true}));
+    }
     let note = parsed
         .get("note")
         .or_else(|| parsed.get("change"))
@@ -996,7 +1010,8 @@ pub(crate) async fn submit_request_changes_http(
         .to_string();
     let draft = parsed.get("draft").cloned();
     let picked = parsed.get("pickedSoFar").cloned();
-    match request_page_changes(&state, &id, note, draft, picked).await {
+    let change_id = super::change_send::change_id(parsed.get("changeId"));
+    match request_page_changes(&state, &id, note, draft, picked, change_id).await {
         Ok(mut payload) => {
             if let Some(obj) = payload.as_object_mut() {
                 obj.insert("ok".to_string(), json!(true));
@@ -1038,6 +1053,7 @@ async fn request_page_changes(
     raw_note: String,
     incoming_draft: Option<Value>,
     incoming_picked: Option<Value>,
+    change_id: Option<String>,
 ) -> Result<Value, DomainStateError> {
     let note: String = raw_note
         .trim()
@@ -1054,13 +1070,19 @@ async fn request_page_changes(
     let id_clone = id.to_string();
     let note_clone = note.clone();
     let prepared = tokio::task::spawn_blocking(move || {
-        prepare_change_request_sync(
+        let prepared = prepare_change_request_sync(
             &state_clone,
             &id_clone,
             &note_clone,
             incoming_draft,
             incoming_picked,
-        )
+            change_id.as_deref(),
+        );
+        if let Err(error) = &prepared {
+            let dir = &state_clone.paths.root_dir;
+            super::change_send::keep_refused(dir, &id_clone, &note_clone, &error.message);
+        }
+        prepared
     })
     .await
     .map_err(|_| DomainStateError {
@@ -1068,89 +1090,9 @@ async fn request_page_changes(
         message: "Could not send your change request.".to_string(),
     })??;
 
-    // Deliver `<ghostex-page-change>` durably (background retry on offline remote / transient busy).
-    let deliver_state = state.clone();
-    let deliver_id = id.to_string();
-    let deliver_target = prepared.target.clone();
-    let deliver_message = prepared.message.clone();
-    let deliver_title = prepared.title.clone();
-    let deliver_req_ms = prepared.requested_at_ms;
-
-    let first_err = deliver_change_once(
-        &deliver_state,
-        &deliver_id,
-        &deliver_title,
-        &deliver_target,
-        &deliver_message,
-        deliver_req_ms,
-    )
-    .await
-    .err();
-
-    if let Some(err) = first_err {
-        // Schedule durable retries (important for offline remote computers or busy startup).
-        tokio::spawn(async move {
-            for wait in CHANGE_RETRY_DELAYS_SECS {
-                tokio::time::sleep(Duration::from_secs(wait)).await;
-                // Stop retrying if page was already replaced, answered, or withdrawn.
-                let still_pending = read_record_shared(&deliver_state.paths.root_dir, &deliver_id)
-                    .is_some_and(|r| {
-                        r.pointer("/changeRequest/requestedAtMs")
-                            .and_then(Value::as_i64)
-                            == Some(deliver_req_ms)
-                            && !super::questions::answered_in(&r)
-                            && r.get("retiredAt").is_none()
-                    });
-                if !still_pending {
-                    return;
-                }
-                if deliver_change_once(
-                    &deliver_state,
-                    &deliver_id,
-                    &deliver_title,
-                    &deliver_target,
-                    &deliver_message,
-                    deliver_req_ms,
-                )
-                .await
-                .is_ok()
-                {
-                    let dir = deliver_state.paths.root_dir.clone();
-                    let pid = deliver_id.clone();
-                    let s2 = deliver_state.clone();
-                    let _ = tokio::task::spawn_blocking(move || {
-                        let rec = update_record(&dir, &pid, |record| {
-                            if let Some(cr) = record
-                                .get_mut("changeRequest")
-                                .and_then(Value::as_object_mut)
-                            {
-                                cr.insert("targetState".to_string(), json!("sent"));
-                                return Some(record.clone());
-                            }
-                            None
-                        });
-                        if let (Some(rec), Ok(db)) =
-                            (rec, crate::storage::open_gxserver_database(&s2.paths))
-                        {
-                            let chats = chats_for_page(&db, &pid, &rec);
-                            bump_and_emit_chats(&s2, &chats);
-                        }
-                    })
-                    .await;
-                    return;
-                }
-            }
-            let _ = deliver_state.logger.log(crate::logging::GxserverLogInput {
-                level: crate::logging::LogLevel::Warn,
-                event: "visualPages.changeRequestDeliveryFailed".to_string(),
-                server_id: Some(deliver_state.metadata.server_id.clone()),
-                request_id: None,
-                client: None,
-                duration_ms: None,
-                error: Some(err),
-                details: Some(json!({ "pageId": deliver_id })),
-            });
-        });
+    // Saved with its job (change_send.rs), so the reply doesn't wait for the agent.
+    if let Some(requested_at_ms) = prepared.start_job {
+        super::change_send::start(state.clone(), id, requested_at_ms);
     }
 
     Ok(json!({
@@ -1165,12 +1107,12 @@ async fn request_page_changes(
 }
 
 struct PreparedChangeRequest {
-    title: String,
     target: PageTargetInfo,
     target_state: String,
-    message: String,
     requested_at_ms: i64,
     picked_count: usize,
+    /// The job to start (change_send.rs), or `None` for a request the page already took.
+    start_job: Option<i64>,
 }
 
 fn prepare_change_request_sync(
@@ -1179,70 +1121,88 @@ fn prepare_change_request_sync(
     note: &str,
     incoming_draft: Option<Value>,
     incoming_picked: Option<Value>,
+    change_id: Option<&str>,
 ) -> Result<PreparedChangeRequest, DomainStateError> {
+    let conflict = |message: &str| DomainStateError {
+        code: "conflict",
+        message: message.to_string(),
+    };
     let dir = &state.paths.root_dir;
-    let Some(existing) = read_record(dir, id) else {
+    let Some(mut existing) = read_record(dir, id) else {
         return Err(DomainStateError {
             code: "notFound",
             message: "No such page.".to_string(),
         });
     };
-    if super::questions::answered_in(&existing) {
-        return Err(DomainStateError {
-            code: "conflict",
-            message: "This page is already answered.".to_string(),
-        });
-    }
-    if existing.get("retiredAt").is_some()
-        || existing
-            .get("replacedBy")
-            .and_then(|r| r.get("id"))
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.is_empty())
-    {
-        return Err(DomainStateError {
-            code: "conflict",
-            message: "This page was already replaced or withdrawn.".to_string(),
-        });
-    }
-
     let db =
         crate::storage::open_gxserver_database(&state.paths).map_err(|e| DomainStateError {
             code: "internalError",
             message: e.to_string(),
         })?;
-    let target = resolve_page_target(&db, state.metadata.server_id.as_str(), &existing)
-        .filter(|t| t.can_ask_for_changes)
-        .ok_or_else(|| DomainStateError {
-            code: "conflict",
-            message: "The original chat is closed.".to_string(),
-        })?;
+    let target = resolve_page_target(&db, state.metadata.server_id.as_str(), &existing);
+    // Posted again after a lost reply: it went out the first time, whatever the page did since.
+    let taken = |record: &Value| {
+        super::change_send::already_taken(record, change_id).then(|| {
+            let request = &record["changeRequest"];
+            PreparedChangeRequest {
+                target: target.clone().unwrap_or_else(PageTargetInfo::closed),
+                target_state: request["targetState"]
+                    .as_str()
+                    .unwrap_or("sent")
+                    .to_string(),
+                requested_at_ms: request["requestedAtMs"].as_i64().unwrap_or_else(now_ms),
+                picked_count: 0,
+                start_job: None,
+            }
+        })
+    };
+    if let Some(prepared) = taken(&existing) {
+        return Ok(prepared);
+    }
+    if super::questions::answered_in(&existing) {
+        return Err(conflict("This page is already answered."));
+    }
+    if !super::change_send::still_wanted(&existing) {
+        return Err(conflict("This page was already replaced or withdrawn."));
+    }
+    let Some(target) = target.clone().filter(|t| t.can_ask_for_changes) else {
+        return Err(conflict("The original chat is closed."));
+    };
 
     let target_state = match target.state.as_str() {
         "remote_offline" => "waiting_computer".to_string(),
         "asleep" | "finished_reopen" => "waking".to_string(),
         _ => "sent".to_string(),
     };
-
-    let req_ms = now_ms();
-    let req_iso = now_rfc3339();
     let title = existing
         .get("title")
         .and_then(Value::as_str)
         .unwrap_or("Live page")
         .to_string();
+    let incoming_draft = incoming_draft.filter(Value::is_object);
+    if let Some(draft) = &incoming_draft {
+        existing["draft"] = draft.clone();
+    }
+    let picked_map = extract_picked_so_far(dir, id, &existing, incoming_picked);
+    let picked_count = picked_map.len();
+    let message = format_change_request_message(id, &title, note, &picked_map);
+    if existing.get("changeUnsent").is_some() {
+        super::change_send::forget_unsent(state, id);
+    }
 
+    let req_ms = now_ms();
+    let req_iso = now_rfc3339();
     let updated = update_record(dir, id, |record| {
-        if super::questions::answered_in(record) || record.get("retiredAt").is_some() {
+        if !super::change_send::still_wanted(record)
+            || super::change_send::already_taken(record, change_id)
+        {
             return None;
         }
         // Preserve/update the user's draft on disk so `draft_carry` carries picks onto the
         // replacement page when the agent runs `ghostex show --replaces <id>`.
         if let Some(draft) = incoming_draft {
-            if draft.is_object() {
-                record["draft"] = draft;
-                record["draftEditedAt"] = json!(req_ms);
-            }
+            record["draft"] = draft;
+            record["draftEditedAt"] = json!(req_ms);
         }
         record["changeRequest"] = json!({
             "note": note,
@@ -1253,16 +1213,15 @@ fn prepare_change_request_sync(
             "targetState": target_state,
             "computerName": target.computer_name,
         });
+        super::change_send::add_job(record, req_ms, change_id, note, message);
         Some(record.clone())
-    })
-    .ok_or_else(|| DomainStateError {
-        code: "conflict",
-        message: "Could not record the change request on this page.".to_string(),
-    })?;
-
-    let picked_map = extract_picked_so_far(dir, id, &updated, incoming_picked);
-    let picked_count = picked_map.len();
-    let message = format_change_request_message(id, &title, note, &picked_map);
+    });
+    let Some(updated) = updated else {
+        // Two posts of one request at the same moment: the other one took it.
+        return read_record(dir, id)
+            .and_then(|record| taken(&record))
+            .ok_or_else(|| conflict("Could not record the change request on this page."));
+    };
 
     // Move coordinator work item back to In progress and note an Updating coming page.
     let chats = chats_for_page(&db, id, &updated);
@@ -1291,12 +1250,11 @@ fn prepare_change_request_sync(
     bump_and_emit_chats(state, &chats);
 
     Ok(PreparedChangeRequest {
-        title,
         target,
         target_state,
-        message,
         requested_at_ms: req_ms,
         picked_count,
+        start_job: Some(req_ms),
     })
 }
 
@@ -1378,7 +1336,7 @@ fn format_change_request_message(
     )
 }
 
-async fn deliver_change_once(
+pub(super) async fn deliver_change_once(
     state: &Arc<AppState>,
     id: &str,
     page_title: &str,
@@ -1396,7 +1354,8 @@ async fn deliver_change_once(
             &request_id,
             true,
         )
-        .await;
+        .await
+        .map_err(|reason| reason.replace("your answers", "your change request"));
     }
 
     let thread_key = (target.project_id.clone(), target.session_id.clone());
@@ -1417,7 +1376,10 @@ async fn deliver_change_once(
     )
     .await;
     if let Some(error) = error {
-        return Err(super::delivery::plain_reason(&error));
+        return Err(super::delivery::plain_reason_for(
+            &error,
+            "your change request",
+        ));
     }
 
     if let Some(plan) = reopen_plan {
@@ -1514,6 +1476,10 @@ pub(crate) fn clear_stale_change_requests_for_session(
         }
         let req_ms = cr.get("requestedAtMs").and_then(Value::as_i64).unwrap_or(0);
         if req_ms <= 0 || assistant_ms <= req_ms || now < req_ms + 5_000 {
+            continue;
+        }
+        // The agent finished something else: it has not been told of this one yet.
+        if super::change_send::is_on_its_way(&record, req_ms) {
             continue;
         }
         let cleared = update_record(dir, stem, |rec| {

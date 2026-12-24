@@ -10,7 +10,10 @@ use serde_json::{json, Value};
 
 use crate::server::AppState;
 
-use super::store::{is_page_id, read_record, update_answer_delivery, visual_pages_dir};
+use super::{
+    change_send,
+    store::{is_page_id, read_record, update_answer_delivery, visual_pages_dir},
+};
 
 const REQUEST_PREFIX: &str = "visual-page-delivery-";
 const RETRY_DELAYS: [i64; 5] = [5, 10, 20, 40, 60];
@@ -36,6 +39,10 @@ pub(super) struct Delivery {
     /// ignores this and sends the message at the same moment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
+    /// The user's words of a change request (change_send.rs), put back on the page if it can't be
+    /// sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_note: Option<String>,
     #[serde(skip)]
     pub delivered: bool,
 }
@@ -59,6 +66,7 @@ impl Delivery {
             notice_raised: false,
             ping: None,
             held: false,
+            change_note: None,
             delivered: false,
         }
     }
@@ -93,13 +101,16 @@ impl Drop for Active {
     }
 }
 
-/// These answers already have a durable retry job. A failed chat card would settle the
-/// send ledger as accepted and let the user retry the same answers from two places.
+/// These answers and change requests already have a durable retry job. A failed chat card would
+/// settle the send ledger as accepted and let the user retry the same words from two places.
 pub(crate) fn is_retried_answer_send(params: &serde_json::Map<String, Value>) -> bool {
     params
         .get("sendRequestId")
         .and_then(Value::as_str)
-        .is_some_and(|id| id.starts_with(REQUEST_PREFIX))
+        .is_some_and(|id| {
+            id.starts_with(REQUEST_PREFIX)
+                || id.starts_with(super::user_actions::CHANGE_DELIVERY_PREFIX)
+        })
 }
 
 /// Finds submissions saved before gxserver shut down. New submissions wake their own job directly.
@@ -176,6 +187,11 @@ async fn run(state: Arc<AppState>, guard: Active) {
             }
             return;
         }
+        if change_send::is_change_job(&key) && !change_send::still_wanted(&record) {
+            let _ =
+                tokio::task::spawn_blocking(move || change_send::drop_job(&state, &id, &key)).await;
+            return;
+        }
         let wait = job.next_at - chrono::Utc::now().timestamp_millis();
         if wait > 0 {
             tokio::time::sleep(Duration::from_millis(wait as u64)).await;
@@ -204,8 +220,15 @@ async fn run(state: Arc<AppState>, guard: Active) {
                     true
                 });
             if let Ok(Some(job)) = &saved {
+                let change = change_send::is_change_job(&delivery_id);
                 if let Some(reason) = &job.failure {
+                    if change {
+                        let note = job.change_note.as_deref();
+                        change_send::put_back(&saving, &page_id, &delivery_id, note, reason);
+                    }
                     ensure_notice(&saving, &record, &page_id, &delivery_id, reason);
+                } else if job.delivered && change {
+                    change_send::note_sent(&saving, &page_id, &delivery_id);
                 } else if job.delivered {
                     refresh(&saving, &record);
                 }
@@ -261,6 +284,9 @@ async fn attempt(
     record: &Value,
     job: Delivery,
 ) -> Result<(), String> {
+    if change_send::is_change_job(key) {
+        return change_send::attempt(state, id, key, record, job).await;
+    }
     let owner_ref = record["sessionRef"].as_str().unwrap_or_default().trim();
     if let Some(target) = thread_target(state, record, owner_ref).await {
         return send_to_thread(state, id, key, record, job, target).await;
@@ -612,6 +638,11 @@ fn summarize_answer_picks(message: &str) -> (Option<String>, bool) {
 }
 
 pub(crate) fn plain_reason(error: &str) -> String {
+    plain_reason_for(error, "your answers")
+}
+
+/// `what` is what the chat did not get: "your answers", "your change request".
+pub(super) fn plain_reason_for(error: &str, what: &str) -> String {
     let error = serde_json::from_str::<Value>(error).ok();
     let code = error
         .as_ref()
@@ -619,15 +650,15 @@ pub(crate) fn plain_reason(error: &str) -> String {
         .unwrap_or_default();
     match code {
         "notFound" | "sessionNotFound" => "The original chat could not be found.",
-        "composerNotReady" | "sessionStarting" => "The chat wasn't ready to receive your answers.",
+        "composerNotReady" | "sessionStarting" => "The chat wasn't ready to receive {what}.",
         "sessionInputFailed" | "dependencyUnavailable" => {
-            "Ghostex couldn't enter your answers in the chat."
+            "Ghostex couldn't enter {what} in the chat."
         }
-        "forbidden" => "The chat refused the answers.",
-        "sendOutcomeUnknown" => "Ghostex could not confirm that the chat received your answers.",
-        _ => "The chat could not accept your answers.",
+        "forbidden" => "The chat refused {what}.",
+        "sendOutcomeUnknown" => "Ghostex could not confirm that the chat received {what}.",
+        _ => "The chat could not accept {what}.",
     }
-    .to_string()
+    .replace("{what}", what)
 }
 
 pub(super) fn refresh(state: &AppState, record: &Value) {
@@ -642,7 +673,19 @@ pub(super) fn refresh(state: &AppState, record: &Value) {
     }
 }
 
-const NOTICE_TITLE: &str = "Page answers not sent";
+/// What the notice of a send that failed says.
+fn notice_words(key: &str, reason: &str) -> (&'static str, String) {
+    if change_send::is_change_job(key) {
+        return (
+            "Change request not sent",
+            format!("{reason} What you wrote is kept on the page: open it and send it again."),
+        );
+    }
+    (
+        "Page answers not sent",
+        format!("{reason} Your answers are saved and you can choose Send again on the page."),
+    )
+}
 
 fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: &str) {
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
@@ -659,8 +702,7 @@ fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: 
                 && repo.get_session(project, session).ok().flatten().is_some()
         })
         .or_else(|| crate::chief::chief_key(&state.paths));
-    let body =
-        format!("{reason} Your answers are saved and you can choose Send again on the page.");
+    let (title, body) = notice_words(key, reason);
     let ping = target.and_then(|(project_id, session_id)| {
         let port = state.config.listeners.local.port;
         let detail = format!("{body} [Open page](http://127.0.0.1:{port}/visual/{id})");
@@ -670,7 +712,7 @@ fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: 
             &repo,
             &project_id,
             &session_id,
-            NOTICE_TITLE,
+            title,
             &detail,
         )
         .ok()?;
@@ -680,7 +722,9 @@ fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: 
             tag,
         })
     });
-    if ping.is_none() && !publish_failure(state, &db, record, id, key, body, project, session) {
+    if ping.is_none()
+        && !publish_failure(state, &db, record, id, key, title, body, project, session)
+    {
         return;
     }
     let saved = update_answer_delivery(&state.paths.root_dir, id, key, |job| {
@@ -714,13 +758,41 @@ fn clear_ping(
     );
 }
 
+/// Takes back the notice of a failed send that no longer stands: its item in Pings, or the
+/// ordinary notification a removed chat got.
+pub(super) fn clear_notice(state: &AppState, id: &str, key: &str, job: Option<Delivery>) {
+    clear_raised(state, &notice_id(id, key), job.and_then(|job| job.ping));
+}
+
+fn clear_raised(state: &AppState, event_id: &str, ping: Option<DeliveryPing>) {
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return;
+    };
+    if let Some(ping) = ping {
+        let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+        clear_ping(state, &db, &repo, &ping);
+    }
+    if db
+        .execute(
+            "DELETE FROM notification_feed WHERE attentionEventId = ?1",
+            [event_id],
+        )
+        .unwrap_or_default()
+        > 0
+    {
+        crate::notification_feed::api::broadcast_notification_feed_changed(state);
+    }
+}
+
 /// A removed chat on a computer with no Chief still has an ordinary failed-send notification.
+#[allow(clippy::too_many_arguments)]
 fn publish_failure(
     state: &AppState,
     db: &rusqlite::Connection,
     record: &Value,
     id: &str,
     key: &str,
+    title: &str,
     body: String,
     project_id: Option<String>,
     session_id: Option<String>,
@@ -745,7 +817,7 @@ fn publish_failure(
             project_id: project_id.unwrap_or_else(|| "live-pages".to_string()),
             session_id: session_id.unwrap_or_else(|| id.to_string()),
             kind: NOTIFICATION_FEED_KIND_SEND_FAILED,
-            title: NOTICE_TITLE.to_string(),
+            title: title.to_string(),
             subtitle: record["title"].as_str().unwrap_or("Live page").to_string(),
             body,
             agent_name: None,
@@ -814,31 +886,8 @@ pub(crate) async fn retry(state: Arc<AppState>, id: String, key: String) -> (Sta
                     tokio::time::sleep(Duration::from_millis(25)).await;
                 };
                 let data = (state.clone(), notice_id(&id, &key));
-                let _ = tokio::task::spawn_blocking(move || {
-                    let (state, event_id) = data;
-                    if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-                        if let Some(ping) = ping {
-                            let repo = crate::domain::DomainRepository::new(
-                                &db,
-                                state.metadata.server_id.as_str(),
-                            );
-                            clear_ping(&state, &db, &repo, &ping);
-                        }
-                        if db
-                            .execute(
-                                "DELETE FROM notification_feed WHERE attentionEventId = ?1",
-                                [&event_id],
-                            )
-                            .unwrap_or_default()
-                            > 0
-                        {
-                            crate::notification_feed::api::broadcast_notification_feed_changed(
-                                &state,
-                            );
-                        }
-                    }
-                })
-                .await;
+                let _ =
+                    tokio::task::spawn_blocking(move || clear_raised(&data.0, &data.1, ping)).await;
                 run(state, guard).await;
             });
             (StatusCode::OK, json!({"ok": true, "deliveryPending": true}))
