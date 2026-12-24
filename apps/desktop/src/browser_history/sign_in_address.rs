@@ -109,14 +109,16 @@ fn named_values(parameters: &str) -> impl Iterator<Item = (String, &str)> {
 /// `otp` names nothing else; `code`, `token` and `ticket` also carry words.
 fn looks_made_up(name: &str, value: &str) -> bool {
     let value = decoded(value);
-    name == "otp" || value.len() >= WORD_LENGTH || value.contains(|c: char| c.is_ascii_digit())
+    (name == "otp" && !value.is_empty())
+        || value.len() >= WORD_LENGTH
+        || value.contains(|c: char| c.is_ascii_digit())
 }
 
 /// `https://…` or `/…` with parameters, not a sentence that mentions some.
 fn is_address(text: &str) -> bool {
     text.split_once(['?', '#']).is_some_and(|(path, rest)| {
         rest.contains('=')
-            && (path.starts_with('/') || path.contains("://"))
+            && (path.starts_with(['/', '.']) || path.contains("://"))
             && !path.contains(char::is_whitespace)
     })
 }
