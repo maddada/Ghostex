@@ -301,9 +301,8 @@ mentions `ghostex-answer:`; older versions show plain links.
   Ghostex versions send a question left blank as `"skipped"` (older ones as
   `null`). Don't add your own "Other" choice.
   A form of two or more questions also ends with a notes box for anything
-  else, so don't add your own "Anything else?" question either. Newer Ghostex
-  versions also have a Skip all button; a question the reader leaves blank
-  arrives as `"skipped"`. Don't add your own Skip choice.
+  else, so don't add your own "Anything else?" question either.
+  A question the reader leaves blank arrives as `"skipped"`. Don't add your own Skip choice.
 - The block is one JSON object whose `"questions"` is a list, even of one
   question: never a bare list of questions, a lone question object, or
   `"questions"` holding one object. Newer Ghostex versions read those

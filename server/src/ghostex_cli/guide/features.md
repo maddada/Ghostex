@@ -3625,7 +3625,7 @@ and a box below them where you can add a note or type your own answer. Recommend
 options start picked so you can send them as they are; typing in the box without
 picking a choice sends your text as an "Other" answer, and you can leave any question
 blank or click a choice again to clear it. A question you leave blank is sent to the agent as skipped, so it moves on
-without asking again, and Skip all sends with every question marked skipped (asking first whenever you have picks or notes, with no keyboard shortcut and without wiping your picks or text on the page). A
+without asking again. A
 form with more than one question also ends with an optional notes box
 for anything else you want the agent to know, and every Live page with questions ends
 with an "Anything else?" box just above its **Submit** button (**Send to agent** once
@@ -10183,7 +10183,7 @@ on the chat's ? pill, no notification) but stays answerable, and Back to
 unanswered on the card undoes it. Answering it ends For later by itself. To put
 one off for a while instead, Snooze it for 1 hour, 1 day, a Custom… time or Indefinite (until you bring it
 back): a form
-has Snooze beside Skip all (on its card and in its popup), and a page's floating
+has Snooze beside For later (on its card and in its popup), and a page's floating
 window has Snooze in its ⋯ menu, which also closes the window. A snoozed form or
 page leaves the list of things that need you and the unanswered counts until its
 time is up, then comes back by itself; the agent is not told. The choice is kept

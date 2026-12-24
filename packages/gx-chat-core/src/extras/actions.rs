@@ -140,7 +140,7 @@ pub fn handle_with_ids(
             text(action, "pageId"),
             next_request_id,
         ),
-        // Live page submit lifecycle (Send to agent, Submit, Skip all, Seen/Archive) from floating
+        // Live page submit lifecycle (Send to agent, Submit, Seen/Archive) from floating
         // page window, Catch up embedded page, Files view, web, or phone.
         ActionKind::PageSubmitPending => {
             let page_id = text(action, "pageId").trim().to_ascii_lowercase();

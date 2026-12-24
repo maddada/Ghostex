@@ -74,7 +74,6 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::FormText
         | ActionKind::FormNotes
         | ActionKind::FormSend
-        | ActionKind::FormSkipAll
         | ActionKind::FormToggle
         | ActionKind::InsertDictation
         | ActionKind::InlineAnswer

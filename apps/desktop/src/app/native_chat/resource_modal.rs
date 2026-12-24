@@ -143,9 +143,9 @@ impl NativeChatView {
         });
     }
 
-    /// The reader sent the modal's own form (Send, Skip all or their keys): watch its call.
+    /// The reader sent the modal's own form (Send or its key): watch its call.
     pub(super) fn note_resource_modal_send(&mut self, action: &serde_json::Value) {
-        if !matches!(action["type"].as_str(), Some("formSend" | "formSkipAll")) {
+        if action["type"].as_str() != Some("formSend") {
             return;
         }
         let form = text(action, "form");

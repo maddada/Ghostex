@@ -750,11 +750,11 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// The quiet button beside the primary one (the question form's Skip all): a faint fill of
+    /// The quiet button beside the primary one (the question form's For later): a faint fill of
     /// the foreground and the normal text colour, no border, the primary button's size, with its
     /// shortcut in a quick tooltip (`tooltip`: the title and the chord).
     ///
-    /// CDXC:SessionChat 2026-10-16 DECISION: User: "skip all looks disabled cuz it's darker color"; shown a mockup of options, they picked "soft fill" for Skip all: the foreground at about 10% (hover 15%) on the dark theme and 7% (hover 11%) on the light one, in the normal text colour with no border, clearly a button but clearly second. Send answers keeps the solid fill. Neither footer button carries a keycap; each shows its shortcut in a quick tooltip (the user asked for that earlier the same day). The phone (QuestionForm.tsx, askCard.tsx `SoftButton`) and the page kit (server/src/visual_pages/kit.rs `.gx-skip-all`) match, minus the hover.
+    /// CDXC:SessionChat 2026-10-16 DECISION: User: "skip all looks disabled cuz it's darker color"; shown a mockup of options, they picked "soft fill": the foreground at about 10% (hover 15%) on the dark theme and 7% (hover 11%) on the light one, in the normal text colour with no border, clearly a button but clearly second. Send answers keeps the solid fill. Neither footer button carries a keycap; each shows its shortcut in a quick tooltip (the user asked for that earlier the same day). The phone (QuestionForm.tsx, askCard.tsx `SoftButton`) matches, minus the hover. Skip all itself is gone (2026-12-24, `SKIPPED` in packages/gx-visual/src/questions.rs).
     pub(super) fn ask_soft_button(
         &self,
         id: impl Into<gpui::ElementId>,
@@ -865,7 +865,7 @@ pub(super) const SKIPPED_HINT: &str = "Questions you leave blank are sent as ski
 /// A small (i) icon whose quick tooltip says `hint`, for a footer note that is not worth a line of its
 /// own.
 ///
-/// CDXC:SessionChat 2026-10-24 DECISION: User: "remove the text about skipped (add i icon there for that)". The question form's footer no longer prints "Questions you leave blank are sent as skipped." (five lines on the phone); a small (i) icon stands in its place, before Skip all and Send answers, and shows the sentence in a tooltip on hover here, on a tap on the phone (QuestionForm.tsx `InfoHint`) and on the HTML question pages (server/src/visual_pages/kit.rs `.gx-send-info`). The buttons keep their size and place. Status messages (Sending, Queued, a send error) still print as text.
+/// CDXC:SessionChat 2026-10-24 DECISION: User: "remove the text about skipped (add i icon there for that)". The question form's footer no longer prints "Questions you leave blank are sent as skipped." (five lines on the phone); a small (i) icon stands in its place, before the buttons, and shows the sentence in a tooltip on hover here, on a tap on the phone (QuestionForm.tsx `InfoHint`) and on the HTML question pages (server/src/visual_pages/kit.rs `.gx-send-info`). The buttons keep their size and place. Status messages (Sending, Queued, a send error) still print as text.
 pub(super) fn ask_info_hint(hint: &'static str, p: &ChatAppearance) -> AnyElement {
     let s = p.scale;
     div()

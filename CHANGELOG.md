@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Submit on a Live page is always in reach.** On the computer it floats at the bottom right while you scroll, with a row of its own at the end so it never covers the last answer. The buttons at the top now have the same order from the edge on both sides, and Skip all is gone from Live pages, on the computer and the phone.
+- **Submit on a Live page is always in reach.** On the computer it floats at the bottom right while you scroll, with a row of its own at the end so it never covers the last answer. The buttons at the top now have the same order from the edge on both sides, and Skip all is gone from Live pages and from the questions in a chat, on the computer and the phone. A question you leave blank is still sent as skipped.
 - **One chat, whichever agent or computer it's on.** Pick another agent's model and the same chat goes on with it: same row, same title, same place, everything you both said still there. A line shows where it changed, like "Switched from Claude to Codex". Switch back and the first agent picks up its own conversation, with only what it missed. Ghostex asks first only while the agent is working.
 - **Move a chat to another project or computer.** Click the pill above the chat box that names the project, then the project or the computer. The same chat opens there with its history, unsent text, pictures and files. Your code stays where it is, and Ghostex says so when the branches differ. Dragging a chat onto another project moves it too.
 - **Handoff / Export is now just Export,** under More in a chat's menu. It saves the chat to a Markdown file.

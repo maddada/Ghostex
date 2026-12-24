@@ -69,7 +69,7 @@
 //! (typing without picking a choice answers `"Other"` with that text); a `type="text"` question is
 //! a text box. A question left blank when the answers are
 //! sent goes as `"skipped"` (see the
-//! SessionChat 2026-10-16 DECISION on `SKIPPED` in packages/gx-visual/src/questions.rs). The kit adds the send button, posts the answers with `ghostex.submit`
+//! SessionChat 2026-12-24 DECISION on `SKIPPED` in packages/gx-visual/src/questions.rs). The kit adds the send button, posts the answers with `ghostex.submit`
 //! keyed by each question's `name` (its title when it has none), with a non-empty note as
 //! `"<key> (note)"`, and shows a sent page's answers locked when it is opened again. Until then it
 //! keeps the reader's picks as the page's draft on the host (theme.rs `PAGE_API`), so closing and

@@ -161,7 +161,7 @@ pub struct PanelsState {
     /// Status note ids (lowercased) optimistically marked unread here (`mark_note_seen(..., false)`),
     /// overriding server `seenAt` until the server clears it or the RPC fails.
     pub status_note_reopening: std::collections::BTreeSet<String>,
-    /// Live page submissions (`Send to agent`, `Submit`, `Skip all`, `Seen`, `Archive`) started on
+    /// Live page submissions (`Send to agent`, `Submit`, `Seen`, `Archive`) started on
     /// this client, keyed by lowercased `pageId`: hides the page across Inbox, Work panel, Catch
     /// up, Open Questions, and transcript in the same frame and holds until server confirms or
     /// rolls back cleanly on terminal failure.
@@ -320,7 +320,7 @@ pub struct PendingSecretCall {
     pub kind: String,
 }
 
-/// An optimistic Live page submission (Send to agent, Submit, Skip all, Seen/Archive).
+/// An optimistic Live page submission (Send to agent, Submit, Seen/Archive).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingPageSubmit {
     pub seen_only: bool,

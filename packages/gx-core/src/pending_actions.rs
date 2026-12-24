@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PendingActionKind {
-    /// A Live page's answers (Send answers, Send to agent, Skip all).
+    /// A Live page's answers (Send answers, Send to agent).
     PageSend,
     /// A Live page that asks nothing, archived from its end (Archive).
     PageArchive,

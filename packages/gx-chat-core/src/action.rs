@@ -236,7 +236,6 @@ action_kinds! {
     FormText => "formText",
     FormNotes => "formNotes",
     FormSend => "formSend",
-    FormSkipAll => "formSkipAll",
     FormToggle => "formToggle",
     InsertDictation => "insertDictation",
     InlineAnswer => "inlineAnswer",
