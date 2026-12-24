@@ -502,9 +502,7 @@ impl PageChangeBox {
                 .map(|path| path.to_string_lossy().into_owned())
                 .collect();
             let _ = view.update(cx, |view, cx| {
-                view.attach_dropped_paths(paths, cx);
-                view.focus_requested = true;
-                cx.notify();
+                view.attach_picked_paths(paths, cx);
             });
         })
         .detach();
@@ -512,12 +510,7 @@ impl PageChangeBox {
 
     #[cfg(ghostex_web)]
     fn pick_files(&mut self, _selection: Option<&str>, cx: &mut Context<Self>) {
-        toast(
-            "info",
-            "Attaching files from disk is not available in the browser",
-            "Paste or drop an image into the box, or attach it in the Ghostex app.",
-            cx,
-        );
+        crate::app::web_host::browser_files::pick(self.view.downgrade(), cx);
     }
 
     fn leave_later(&self, cx: &mut Context<Self>) {

@@ -897,11 +897,11 @@ impl GhostexGpuiApp {
                     self.dispatch_gpui_app_modal_toast(level, text, "", cx);
                 }
             }
-            Some("pickAttachments" | "attachPath") => self.web_chat_needs_app_toast(
-                "Attaching files from disk is not available in the browser",
-                "Paste an image into the composer, or attach it in the Ghostex app.",
-                cx,
-            ),
+            Some("pickAttachments" | "attachPath") => {
+                if let Some((_, view)) = self.native_chats.get(session) {
+                    super::web_host::browser_files::pick(view.downgrade(), cx);
+                }
+            }
             Some("promptEditor") => self.web_chat_needs_app_toast(
                 "The prompt editor is not available in the browser",
                 "Open it from the Ghostex app.",

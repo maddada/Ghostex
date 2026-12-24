@@ -269,6 +269,9 @@ async fn upload_once(config: UploadTarget, upload: &Upload) -> Attached {
                 },
             };
         }
+        #[cfg(ghostex_web)]
+        Upload::File(name) => return upload_browser_file(config, name).await,
+        #[cfg(not(ghostex_web))]
         Upload::File(path) => {
             let external_paths = vec![path.clone()];
             let params = json!({"paths":external_paths,"projectId":config.project_id,"sessionId":config.session_id});
@@ -337,6 +340,53 @@ async fn upload_once(config: UploadTarget, upload: &Upload) -> Attached {
             error["message"]
                 .as_str()
                 .unwrap_or("The image could not be attached")
+                .to_owned(),
+        ),
+    }
+}
+
+/// Saves a file the browser holds (`web_host/browser_files.rs`) onto the session's machine.
+#[cfg(ghostex_web)]
+async fn upload_browser_file(config: UploadTarget, name: &str) -> Attached {
+    use crate::app::web_host::browser_files;
+    let failed = |error: String| Attached {
+        paths: Vec::new(),
+        pictures: Vec::new(),
+        error: Some(error),
+    };
+    let bytes = match browser_files::read(name).await {
+        Ok(bytes) => bytes,
+        Err(error) => return failed(error),
+    };
+    let result = super::rpc::request(
+        config.remote.clone(),
+        "/api/saveSessionChatAttachment",
+        &json!({
+            "projectId":config.project_id, "sessionId":config.session_id,
+            "base64Data":base64::engine::general_purpose::STANDARD.encode(&bytes),
+            "suggestedName":name.rsplit('/').next().unwrap_or(name),
+        }),
+    )
+    .await;
+    match result {
+        Ok(value) if value["path"].is_string() => {
+            browser_files::forget(name);
+            let path = value["path"].as_str().unwrap_or_default().to_owned();
+            let picture = picture_format(name).filter(|_| !bytes.is_empty());
+            Attached {
+                pictures: picture
+                    .map(|format| (path.clone(), gpui::Image::from_bytes(format, bytes)))
+                    .into_iter()
+                    .collect(),
+                paths: vec![path],
+                error: None,
+            }
+        }
+        Ok(_) => failed("The session machine did not return a file path".to_owned()),
+        Err(error) => failed(
+            error["message"]
+                .as_str()
+                .unwrap_or("The file could not be attached")
                 .to_owned(),
         ),
     }
@@ -450,9 +500,22 @@ impl NativeChatView {
 
     /// Files dropped on this chat's row in the sidebar (native_sidebar/file_drop.rs), attached as a
     /// drop on the chat box attaches them.
-    #[cfg(not(ghostex_web))]
     pub(crate) fn attach_dropped_paths(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         self.attach_to_composer(Vec::new(), paths, cx);
+    }
+
+    /// Files from the system's picker, after which the chat box has the keyboard again.
+    pub(crate) fn attach_picked_paths(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        self.attach_to_composer(Vec::new(), paths, cx);
+        self.focus_requested = true;
+        cx.notify();
+    }
+
+    #[cfg(ghostex_web)]
+    pub(crate) fn composer_has_keyboard(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.input
+            .as_ref()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
     }
 
     /// Saves pasted pictures, or copies pasted, dropped or picked files, onto the session's
@@ -981,6 +1044,8 @@ impl NativeChatView {
     /// after every reference and count change).
     pub(super) fn release_held_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         super::paste_watch::watch();
+        #[cfg(ghostex_web)]
+        crate::app::web_host::browser_files::note_chat(cx.weak_entity(), window, cx);
         if self.held_send.is_none() || !self.composer_ready {
             return;
         }
@@ -1029,14 +1094,7 @@ pub(super) fn local_pictures(
         .iter()
         .zip(imported)
         .filter_map(|(original, imported)| {
-            let format = image::ImageFormat::from_path(original).ok()?;
-            let format = match format {
-                image::ImageFormat::Png => gpui::ImageFormat::Png,
-                image::ImageFormat::Jpeg => gpui::ImageFormat::Jpeg,
-                image::ImageFormat::Gif => gpui::ImageFormat::Gif,
-                image::ImageFormat::WebP => gpui::ImageFormat::Webp,
-                _ => return None,
-            };
+            let format = picture_format(original)?;
             let size = std::fs::metadata(original).ok()?.len();
             if size == 0
                 || size as usize > crate::app::helpers::clipboard_image::CHAT_IMAGE_MAX_BYTES
@@ -1069,5 +1127,16 @@ mod tests {
                 .to_lowercase()
                 .contains("tap")
         );
+    }
+}
+
+/// The format of a picture the chat box can show, by its file's name.
+fn picture_format(path: &str) -> Option<gpui::ImageFormat> {
+    match image::ImageFormat::from_path(path).ok()? {
+        image::ImageFormat::Png => Some(gpui::ImageFormat::Png),
+        image::ImageFormat::Jpeg => Some(gpui::ImageFormat::Jpeg),
+        image::ImageFormat::Gif => Some(gpui::ImageFormat::Gif),
+        image::ImageFormat::WebP => Some(gpui::ImageFormat::Webp),
+        _ => None,
     }
 }
