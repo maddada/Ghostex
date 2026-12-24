@@ -1,6 +1,6 @@
-//! Why an Antigravity turn failed: the words the chat shows for it, and, on a Native chat whose last
-//! turn failed, the card for a reason the user can act on (Google asking them to verify their
-//! account, or a usage limit).
+//! Why an Antigravity turn failed: the row that closes it in the chat, and, on a Native chat whose
+//! last turn failed, the card that says what to do (Google asking the user to verify their account, a
+//! usage limit, or any other error).
 //!
 //! CDXC:AgentProviders 2026-11-29 DECISION:
 //! User, on the agent GUI comparison page (W1264, item 6): show "the Google account-verification link on a failed turn". On the mockup page (Q5523, Q5524) the user picked the notice card above the chat box, with a button the user presses once they are back: "tell the user what to do after they finish from the browser please.. and button isn't try again should be called something else when they come back from browser that indicates". So the card says to come back and press the button, the button is "I've verified, continue", and it sends "Continue" as the user's next message; nothing is sent until it is pressed.
@@ -22,9 +22,10 @@
 //! message to end the turn. The error steps are read here for both: the mirror writes each as the
 //! turn's closing row (session_chat_antigravity_mirror.rs), and `usage_limit` makes the card a
 //! Terminal chat gets from the same words on its screen. Read from agy 1.6.3's own database: the
-//! payload's field 24.3 holds a title (1), the error (2) and the HTTP status (7), and the step's
-//! `metadata` starts with the time it was written. agy prints the title, or the error when the title
-//! is only "Agent execution terminated due to error."
+//! payload's field 24.3 holds a title (1) and the error (2), and the step's `metadata` starts with the
+//! time it was written. agy prints the title, or the error when the title is only "Agent execution
+//! terminated due to error." Those words are raw output, so the closing row says what happened in
+//! plain ones and the card keeps agy's under Details.
 //!
 //! CDXC:Security 2026-11-29 WHY:
 //! The link comes out of a file an agent's process wrote, and the card tells the user to open it to verify their Google account, so only an `https` link on `accounts.google.com` is shown, the host Google's own error names and the one the sign-in code takes (agent_sign_in.rs). Any other link is left out and the card only says what happened. The first build took every google.com subdomain; the delta review of PR #885 showed that lets through pages anyone can publish (Google Sites, Apps Script, Forms) and redirects (`www.google.com/url?q=…`).
@@ -49,7 +50,8 @@ use crate::session_chat_antigravity_mirror::{
 use crate::session_chat_notice::{
     SessionChatTerminalNotice, SessionChatTerminalNoticeAction,
     SessionChatTerminalNoticeActionKind, SessionChatTerminalNoticeSeverity,
-    SessionChatTerminalNoticeSource, SESSION_CHAT_NOTICE_USAGE_LIMIT,
+    SessionChatTerminalNoticeSource, SESSION_CHAT_NOTICE_AGENT_ERROR,
+    SESSION_CHAT_NOTICE_USAGE_LIMIT,
 };
 use crate::session_chat_status_line::{immutable_uri, side_file};
 
@@ -70,7 +72,6 @@ const MAX_ERROR_PAYLOAD_BYTES: i64 = 1024 * 1024;
 const ERROR_FIELD: [u32; 2] = [24, 3];
 const ERROR_TITLE_FIELD: u32 = 1;
 const ERROR_TEXT_FIELD: u32 = 2;
-const ERROR_STATUS_FIELD: u32 = 7;
 /// The title agy gives an error it has no better words for; it prints the error's own text then.
 const GENERIC_ERROR_TITLE: &str = "Agent execution terminated due to error.";
 const MAX_URL_CHARS: usize = 2048;
@@ -94,19 +95,18 @@ struct Verification {
 #[derive(Clone, PartialEq)]
 pub(crate) struct StepError {
     pub(crate) step_index: u64,
-    /// What agy tells the user.
-    pub(crate) text: String,
+    /// What agy prints for it.
+    text: String,
     /// The error itself, when `text` is only its title.
     full_text: String,
-    pub(crate) http_status: Option<u64>,
     pub(crate) at: DateTime<Utc>,
 }
 
-/// The reason a conversation's last turn failed, when it has a card.
+/// The reason a conversation's last turn failed.
 #[derive(Clone)]
 enum FailedTurn {
     Verification(Verification),
-    UsageLimit(SessionChatTerminalNotice),
+    Error(SessionChatTerminalNotice),
 }
 
 static LAST_READ: Mutex<Option<LruMap<PathBuf, (Stamp, Option<FailedTurn>)>>> = Mutex::new(None);
@@ -177,7 +177,6 @@ fn step_error(step_index: u64, payload: &[u8], metadata: &[u8]) -> Option<StepEr
         step_index,
         text: shown,
         full_text,
-        http_status: field_varint(error, ERROR_STATUS_FIELD),
         at,
     })
 }
@@ -256,6 +255,36 @@ fn usage_limit(error: &StepError) -> Option<SessionChatTerminalNotice> {
             notice.screen_tail = None;
             Some(notice.with_recorded_at(error.at.to_rfc3339_opts(SecondsFormat::Millis, true)))
         })
+}
+
+impl StepError {
+    pub(crate) fn is_usage_limit(&self) -> bool {
+        usage_limit(self).is_some()
+    }
+
+    /// What the chat says where the turn ended.
+    pub(crate) fn closing_text(&self) -> &'static str {
+        if self.is_usage_limit() {
+            "Antigravity stopped at its usage limit."
+        } else {
+            "Antigravity stopped before it could answer."
+        }
+    }
+}
+
+/// The card for an error with no card of its own: the one every Native chat shows for a failed
+/// request (`acp_terminal_notice`), with agy's words under Details.
+fn other_error(error: &StepError) -> SessionChatTerminalNotice {
+    SessionChatTerminalNotice::new(
+        SESSION_CHAT_NOTICE_AGENT_ERROR,
+        SessionChatTerminalNoticeSeverity::Error,
+        SessionChatTerminalNoticeSource::Watchdog,
+        "Antigravity could not finish",
+    )
+    .with_detail("The last request failed. Try sending again, or pick a different model.")
+    .with_details(Some(error.full_text.clone()))
+    .with_input_blocking(false)
+    .with_recorded_at(error.at.to_rfc3339_opts(SecondsFormat::Millis, true))
 }
 
 /// The JSON object that starts at `start` (a `{`), by its braces, strings skipped.
@@ -360,8 +389,8 @@ fn failed_turn(conversation_id: &str) -> Option<FailedTurn> {
             return Some(FailedTurn::Verification(verification));
         }
         step_error(u64::from(step_index), &payload, &metadata)
-            .and_then(|error| usage_limit(&error))
-            .map(FailedTurn::UsageLimit)
+            .map(|error| usage_limit(&error).unwrap_or_else(|| other_error(&error)))
+            .map(FailedTurn::Error)
     });
     if let Ok(mut cache) = LAST_READ.lock() {
         let cache = cache.get_or_insert_with(|| LruMap::new(MAX_CACHED));
@@ -371,7 +400,7 @@ fn failed_turn(conversation_id: &str) -> Option<FailedTurn> {
 }
 
 /// The card for the error a Native Antigravity session's conversation ended on, or `None` when it
-/// did not end on one the user can act on.
+/// did not end on one.
 pub(crate) fn failed_turn_notice(session: &Value) -> Option<SessionChatTerminalNotice> {
     let conversation_id = session
         .pointer("/runtimeSettings/agentSessionId")
@@ -380,7 +409,7 @@ pub(crate) fn failed_turn_notice(session: &Value) -> Option<SessionChatTerminalN
         .filter(|id| !id.is_empty())?;
     Some(match failed_turn(conversation_id)? {
         FailedTurn::Verification(verification) => verification_notice(verification),
-        FailedTurn::UsageLimit(notice) => notice,
+        FailedTurn::Error(notice) => notice,
     })
 }
 

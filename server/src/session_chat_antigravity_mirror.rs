@@ -760,16 +760,13 @@ fn is_compact_command(record: &Map<String, Value>) -> bool {
 
 /// The row that closes a turn agy ended with an error (session_chat_antigravity_turn_error.rs).
 fn error_row(error: &StepError) -> Value {
-    let mut row = json!({
+    json!({
         "stepIndex": error.step_index,
         "part": "error",
         "createdAt": error.at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-        "text": error.text,
-    });
-    if let Some(status) = error.http_status {
-        row["httpStatus"] = Value::from(status);
-    }
-    row
+        "text": error.closing_text(),
+        "usageLimit": error.is_usage_limit(),
+    })
 }
 
 /// The whole mirror for a raw log and the error steps it leaves out. Only complete lines are

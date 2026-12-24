@@ -15,8 +15,8 @@ step log. One mirror row per rendered message, in this shape:
     {"stepIndex": 2, "part": "tool", "createdAt": "…", "toolType": "GENERIC",
      "text": "The command exited with code 0.\nOutput:\npong", "isError": true}
     {"stepIndex": 64, "part": "compaction", "createdAt": "…", "endsTurn": true}
-    {"stepIndex": 65, "part": "error", "createdAt": "…", "text": "Individual quota reached. …",
-     "httpStatus": 429}
+    {"stepIndex": 65, "part": "error", "createdAt": "…", "text": "Antigravity stopped at its usage limit.",
+     "usageLimit": true}
 
 `stepIndex` is the CLI's own trajectory index, so ids are stable across mirror
 rewrites; a planner step's reasoning row (its thinking) and message row share
@@ -313,11 +313,12 @@ pub fn decode_antigravity_transcript_line(
             }
             Some(message(SessionChatRole::Assistant, blocks))
         }
-        // The error a turn ended on, in agy's own words, marked like Claude's failed calls.
+        // The error a turn ended on, marked like Claude's failed calls.
         "error" => {
-            let code = match record.get("httpStatus").and_then(Value::as_u64) {
-                Some(429) => "rate_limit",
-                _ => "unknown",
+            let code = if record.get("usageLimit") == Some(&Value::Bool(true)) {
+                "rate_limit"
+            } else {
+                "unknown"
             };
             let mut failed = message(SessionChatRole::Assistant, vec![text_block(text?)]);
             failed.api_error = Some(code.to_string());
