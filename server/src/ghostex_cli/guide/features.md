@@ -3486,8 +3486,9 @@ from the window's round buttons (at the end of a long page, Submit is also right
 under the last answer), and flat on the bottom edge on a phone, right above the
 keyboard while you type, so one tap on Submit sends (it
 reads "N suggested" until you change something, then "1 answered · 21 suggested",
-counting only the cards you touched yourself, and turns green once you have
-answered every question), along with **Ask for changes** beside Skip all and Submit.
+counting the cards you touched yourself and the suggested picks you kept above
+them, and turns green once you have answered every question; the page's Inbox row
+counts the same), along with **Ask for changes** beside Skip all and Submit.
 In a narrow window, what does not fit moves into the ⋯ menu.
 You can also pick **Ask for changes…** (to send a note with your picks so far so the
 agent publishes a replacement in its place) or **Withdraw page** (to take the page
