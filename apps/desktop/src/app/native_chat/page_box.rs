@@ -331,6 +331,10 @@ impl NativeChatView {
         super::zoom::register(cx);
         self.last_render = Some(web_time::Instant::now());
         self.note_drawn_in(window, cx);
+        if self.focus_requested {
+            // The page the reader pressed "Ask for changes" in still holds the keyboard.
+            window.defer(cx, |window, _| super::focus::reclaim_keyboard_focus(window));
+        }
         self.ensure_input_in_render(window, cx);
         self.release_held_send(window, cx);
         self.sync_chat_zoom();

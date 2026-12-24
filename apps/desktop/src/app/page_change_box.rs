@@ -561,8 +561,8 @@ impl Render for PageChangeBox {
             .w_full()
             .flex()
             .flex_col()
+            // No fill of its own: it stands on the surface that holds the page.
             .font_family(p.font.clone())
-            .bg(p.background)
             .border_t_1()
             .border_color(p.border)
             .child(

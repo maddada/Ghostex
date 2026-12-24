@@ -64,7 +64,9 @@ impl Render for SuggestionPanel {
         // black card on the glass. Glass off, unchanged.
         let lifted =
             !self.windowed && crate::app::helpers::window_glass_active_for(Some(self.source));
-        let popover = if glass {
+        // A browser blurs nothing behind the list, so what is under it (a Live page, the Inbox) would
+        // show through the frosted fill as sharp text.
+        let popover = if glass && !cfg!(ghostex_web) {
             p.menu_surface()
         } else if lifted {
             crate::app::helpers::glass_lifted_from(p.background, p.light)
