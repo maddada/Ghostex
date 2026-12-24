@@ -326,17 +326,13 @@ GhostexGpuiCopyMenuBarStatusProjects(
   return copiedProjects;
 }
 
+// CDXC:StatusPet 2026-12-24 WHY:
+// This only brings the app forward. Which window comes with it is the click handler's choice
+// (`queue_gpui_menu_bar_status_project_click` and `..._session_click` in menu_bar_status.rs): the
+// main window, or the window already showing the session. Raising the first of `NSApp.windows` here
+// put an older window in front too.
 static void GhostexGpuiMenuBarStatusActivateApplication(void) {
   [NSApp unhide:nil];
-  for (NSWindow *window in NSApp.windows) {
-    if (window.isMiniaturized) {
-      [window deminiaturize:nil];
-    }
-    if (window.canBecomeMainWindow) {
-      [window makeKeyAndOrderFront:nil];
-      break;
-    }
-  }
   [NSApp activateIgnoringOtherApps:YES];
 }
 

@@ -30,6 +30,7 @@ mod gbots_main_card;
 pub(crate) mod gbots_rows;
 pub(crate) mod gbots_space;
 pub(crate) mod github_star;
+mod hint_rows;
 mod host;
 pub(crate) mod hover_actions;
 pub(crate) mod icons;

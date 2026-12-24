@@ -305,6 +305,9 @@ impl Scene {
         };
         let (DragSource::Tile(was) | DragSource::Tab(was, _)) = source;
         let away = self.lanes.lane_of(was).is_some_and(|l| l.id != to);
+        if away {
+            self.note_left(&self.contents_of(source));
+        }
         // Take it from where it is; its column stays, empty, so indices still mean the same.
         let Some((tile, from)) = self.take(source) else {
             return;
