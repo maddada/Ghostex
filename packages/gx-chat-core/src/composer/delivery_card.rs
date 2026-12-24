@@ -124,7 +124,7 @@ fn details(prompt_id: &str, open: bool) -> Item {
     Item {
         id: "details",
         label: if open { "Hide details" } else { "Details" },
-        icon: None,
+        icon: Some("info-circle"),
         command: Some(json!({ "type": "toggleDeliveryDetails", "promptId": prompt_id })),
     }
 }

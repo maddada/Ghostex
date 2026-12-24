@@ -28,6 +28,7 @@ fn icon_path(name: &str) -> Option<&'static str> {
         "terminal-2" => "titlebar/terminal-2.svg",
         "trash" => "titlebar/trash.svg",
         "pencil" => "titlebar/pencil.svg",
+        "info-circle" => "titlebar/info-circle.svg",
         _ => return None,
     })
 }
