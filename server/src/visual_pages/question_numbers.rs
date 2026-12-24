@@ -46,29 +46,23 @@ pub(super) fn numbered(
         return html;
     };
     let owner = (project, session);
-    let mut taken: HashMap<String, String> = HashMap::new();
+    let mut taken: Vec<String> = Vec::new();
     if linked {
         let own = page_tags(&stored);
         for tag in page_tags(&html) {
             if !own.contains(&tag)
                 && taken_tag_refusal(state, &owner, &[tag.clone()], Some(file), &[]).is_some()
             {
-                taken.insert(tag, "auto".to_string());
+                taken.push(tag);
             }
         }
     }
-    let freed = with_tags(&html, |question| {
-        taken.get(&question.tag.to_ascii_uppercase()).cloned()
+    let freed = retagged(&html, |question| {
+        taken
+            .contains(&question.tag.to_ascii_uppercase())
+            .then(|| "auto".to_string())
     });
-    let mut out = rewrite_question_tags_if_needed(state, &owner, &freed, Some(file), false, &[]).0;
-    if !taken.is_empty() {
-        let before = parse_questions(&html);
-        for (old, new) in before.iter().zip(parse_questions(&out)) {
-            if taken.contains_key(&old.tag.to_ascii_uppercase()) {
-                out = rename_references(&out, &old.tag, &new.tag);
-            }
-        }
-    }
+    let out = rewrite_question_tags_if_needed(state, &owner, &freed, Some(file), false, &[]).0;
     let highest = page_tags(&out)
         .iter()
         .filter_map(|tag| tag.strip_prefix('Q')?.parse::<u64>().ok())
@@ -120,7 +114,7 @@ pub(super) fn keep_question_numbers(stored: &str, html: &str) -> String {
 }
 
 /// [`keep_question_numbers`]; `always` gives a question its stored number even when `html` writes
-/// another tag for it.
+/// another tag for it, and takes a stored number away from any other question that writes it.
 fn keep(stored: &str, html: &str, always: bool) -> String {
     let mut numbers: HashMap<String, String> = parse_questions(stored)
         .into_iter()
@@ -130,27 +124,66 @@ fn keep(stored: &str, html: &str, always: bool) -> String {
     if numbers.is_empty() {
         return html.to_string();
     }
-    let written = parse_questions(html);
-    let kept = |question: &PageQuestion| always || is_placeholder(&question.tag);
-    // A number the new version gives a question that has none of its own yet is that question's.
-    for question in &written {
-        if !(kept(question) && numbers.contains_key(&question.key)) {
-            numbers.retain(|_, tag| !tag.eq_ignore_ascii_case(&question.tag));
-        }
-    }
-    let mut out = with_tags(html, |question| {
-        kept(question)
-            .then(|| numbers.get(&question.key).cloned())
-            .flatten()
-    });
-    for question in &written {
-        if let Some(number) = numbers.get(&question.key) {
-            if is_number(&question.tag) && kept(question) {
-                out = rename_references(&out, &question.tag, number);
+    if !always {
+        for question in parse_questions(html) {
+            if !is_placeholder(&question.tag) {
+                numbers.retain(|_, tag| !tag.eq_ignore_ascii_case(&question.tag));
             }
         }
     }
+    retagged(html, |question| {
+        if !always && !is_placeholder(&question.tag) {
+            return None;
+        }
+        numbers.get(&question.key).cloned().or_else(|| {
+            numbers
+                .values()
+                .any(|number| number.eq_ignore_ascii_case(&question.tag))
+                .then(|| "auto".to_string())
+        })
+    })
+}
+
+/// `html` with each question given the tag `tag` answers for it, and the rows that name a question
+/// by a tag it loses (`data-question`) naming it by its key instead, which the page reads the same.
+fn retagged(html: &str, tag: impl Fn(&PageQuestion) -> Option<String>) -> String {
+    let renamed: HashMap<String, String> = parse_questions(html)
+        .into_iter()
+        .filter(|question| {
+            is_number(&question.tag) && tag(question).is_some_and(|new| new != question.tag)
+        })
+        .map(|question| (question.tag, question.key))
+        .collect();
+    let mut out = with_tags(html, tag);
+    if renamed.is_empty() {
+        return out;
+    }
+    for quote in ['"', '\''] {
+        let opening = format!("data-question={quote}");
+        let mut parts = out.split(opening.as_str());
+        let mut next = parts.next().unwrap_or_default().to_string();
+        for part in parts {
+            next.push_str(&opening);
+            match part.split_once(quote) {
+                Some((value, rest)) if renamed.contains_key(value.trim()) => {
+                    next.push_str(&escaped(&renamed[value.trim()]));
+                    next.push(quote);
+                    next.push_str(rest);
+                }
+                _ => next.push_str(part),
+            }
+        }
+        out = next;
+    }
     out
+}
+
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// `html` with the tag of each question `tag` answers for set to that answer.
@@ -208,18 +241,6 @@ fn question_places(html: &str) -> Vec<Range<usize>> {
     places
 }
 
-/// The picture and row references (`data-question`) to a question's tag, following it.
-fn rename_references(html: &str, old: &str, new: &str) -> String {
-    html.replace(
-        &format!("data-question=\"{old}\""),
-        &format!("data-question=\"{new}\""),
-    )
-    .replace(
-        &format!("data-question='{old}'"),
-        &format!("data-question='{new}'"),
-    )
-}
-
 /// Whether a written tag only asks for a number (`auto`, `Q?`, or nothing).
 pub(super) fn is_placeholder(tag: &str) -> bool {
     let tag = tag.trim();
@@ -272,7 +293,17 @@ mod tests {
         let again = page("<gx-question tag=\"Q1\" name=\"a\"></gx-question><gx-pick data-question=\"Q1\"></gx-pick>");
         assert_eq!(
             keep(&stored, &again, true),
-            page("<gx-question tag=\"Q5\" name=\"a\"></gx-question><gx-pick data-question=\"Q5\"></gx-pick>")
+            page("<gx-question tag=\"Q5\" name=\"a\"></gx-question><gx-pick data-question=\"a\"></gx-pick>")
+        );
+    }
+
+    #[test]
+    fn a_new_question_on_a_linked_page_never_takes_a_number_another_one_has() {
+        let stored = page("<gx-question tag=\"Q2\" name=\"a\"></gx-question>");
+        let again = page("<gx-question tag=\"Q1\" name=\"a\"></gx-question><gx-question tag=\"Q2\" title=\"B's?\"></gx-question><gx-pick data-question=\"Q2\"></gx-pick><gx-pick data-question='Q1'></gx-pick>");
+        assert_eq!(
+            keep(&stored, &again, true),
+            page("<gx-question tag=\"Q2\" name=\"a\"></gx-question><gx-question tag=\"auto\" title=\"B's?\"></gx-question><gx-pick data-question=\"B&#39;s?\"></gx-pick><gx-pick data-question='a'></gx-pick>")
         );
     }
 }

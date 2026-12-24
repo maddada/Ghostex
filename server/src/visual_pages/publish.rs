@@ -1172,12 +1172,23 @@ pub(super) fn taken_tag_refusal(
     let chat_tags = crate::session_chat_open_questions::asked_question_tags(&key.0, &key.1);
     let published_ids =
         crate::session_chat_open_questions::read_published_page_ids(&db, &key.0, &key.1);
-    let linked_ids = crate::session_chat_open_questions::read_linked_page_ids(&db, &key.0, &key.1);
     let published: Vec<PublishedPageSummary> = published_ids
         .iter()
-        .chain(&linked_ids)
         .filter_map(|id| published_page_summary(&state.paths.root_dir, id, &key.0, &key.1))
         .collect();
+    // The sections opened through links on this chat's pages, each with whether it is this file's
+    // own unanswered page.
+    let linked: Vec<(super::file_page::LinkedPageSummary, bool)> =
+        crate::session_chat_open_questions::read_linked_page_ids(&db, &key.0, &key.1)
+            .iter()
+            .filter_map(|id| {
+                let root = &state.paths.root_dir;
+                let page = super::file_page::linked_page_summary(root, id, &key.0, &key.1)?;
+                let own = !page.answered
+                    && same_source_file(source, page_source_path(root, id).as_deref());
+                Some((page, own))
+            })
+            .collect();
     // Tags on an earlier unanswered copy of this exact file are replaced on republish, not taken.
     let same_file_open_tags: std::collections::HashSet<String> = published
         .iter()
@@ -1189,6 +1200,12 @@ pub(super) fn taken_tag_refusal(
     // Also allow republishing an earlier unanswered page in the transcript from the exact same
     // file when it was published before `sessionChatPublishedPages` existed.
     let mut same_file_open_tags = same_file_open_tags;
+    same_file_open_tags.extend(
+        linked
+            .iter()
+            .filter(|(_, own)| *own)
+            .flat_map(|(page, _)| page.tags.iter().cloned()),
+    );
     // A page named by `--replaces` is retired right after this one is stored, so its open tags
     // pass to the new page instead of making it take new numbers (the reader's answers follow
     // them, draft_carry.rs).
@@ -1247,6 +1264,12 @@ pub(super) fn taken_tag_refusal(
                 } else {
                     format!("{upper} is already on published page “{}”", other.title)
                 });
+            }
+            if let Some((page, _)) = linked
+                .iter()
+                .find(|(page, own)| !*own && page.tags.contains(&upper))
+            {
+                return Some(format!("{upper} is already on page “{}”", page.title));
             }
             match chat_tags.get(&upper) {
                 Some(true) => Some(format!(

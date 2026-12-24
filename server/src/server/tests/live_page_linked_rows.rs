@@ -10,7 +10,7 @@ use ghostex_gx_chat_core::{
 };
 
 const COVER: &str = "<!doctype html><html><head><meta name=\"ghostex-page\" content=\"v2\">\
-    <title>Three looks</title></head><body><a href=\"fixes.html\">The fixes</a><gx-questions>\
+    <title>Three looks</title></head><body><a href=\"fixes.html\">The fixes</a><a href=\"more.html\">More</a><gx-questions>\
     <gx-question tag=\"auto\" name=\"look\" title=\"Which look?\"><gx-choice value=\"a\">A</gx-choice></gx-question>\
     </gx-questions></body></html>";
 
@@ -132,8 +132,12 @@ impl Linked {
 
     /// The user follows the cover's link; the id of the page it opens.
     async fn follow_link(&self) -> String {
+        self.follow("fixes.html").await
+    }
+
+    async fn follow(&self, file: &str) -> String {
         let followed = self
-            .get(&format!("/visual/{}/link?href=fixes.html", self.cover))
+            .get(&format!("/visual/{}/link?href={file}", self.cover))
             .await;
         assert_eq!(followed.status(), StatusCode::SEE_OTHER);
         followed.headers()["location"]
@@ -246,6 +250,29 @@ async fn a_linked_pages_tag_that_another_question_has_is_changed() {
         .expect("newer file");
     assert_eq!(linked.follow_link().await, linked.page);
     assert_eq!(linked.entry().tags, tags);
+}
+
+/// Two sections of one cover that write the same tag: answering one must not settle the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_linked_pages_never_share_a_tag() {
+    let section = FIXES.replacen("tag=\"auto\"", "tag=\"Q7\"", 1);
+    let linked = Linked::with(&section).await;
+    assert_eq!(linked.entry().tags[0], "Q7");
+    std::fs::write(linked.temp.path().join("pages/more.html"), &section).expect("second section");
+    let more = linked.follow("more.html").await;
+    let first = linked.entry().tags;
+    let second = linked
+        .index()
+        .into_iter()
+        .find(|entry| entry["id"] == more.as_str())
+        .expect("the second section's entry");
+    let second: ResourceEntry = serde_json::from_value(second).expect("entry");
+    assert_eq!(second.tags.len(), 2);
+    assert!(
+        second.tags.iter().all(|tag| !first.contains(tag)),
+        "{first:?} {:?}",
+        second.tags
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
