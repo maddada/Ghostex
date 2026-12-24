@@ -1105,6 +1105,7 @@ pub struct GhostexGpuiApp {
     pub(crate) native_beads: Option<gpui::Entity<crate::app::native_beads::BeadsView>>,
     pub(crate) floating_reveal: crate::app::floating_reveal::model::FloatingRevealState,
     pub(crate) ghostex_capture: crate::app::ghostex_capture::GhostexCaptureState,
+    pub(crate) hey_ghostex: crate::app::hey_ghostex::HeyGhostex,
     pub(crate) panel_motion: crate::app::panel_motion::PanelMotions,
     pub(crate) gx_store: crate::app::gx_store::GxStoreHost,
     pub(crate) quick_access: crate::app::quick_access::host::QuickAccessHost,

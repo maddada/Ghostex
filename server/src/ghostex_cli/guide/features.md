@@ -2690,6 +2690,8 @@ Agents Hub for that computer and project).
 Choose ••• > **Attach a file or folder** in the chat box to attach images, files, or folders. On Linux, choose
 **Images or files…** or **Folders…** before selecting items in the system picker;
 the terminal's attachment action offers the same choices.
+In the web app you can attach, paste or drag in images and files up to 32 MB each; folders
+need the desktop app.
 Click a picture in the chat (a thumbnail, or a picture in a reply) to open it
 full size. The viewer goes through every picture in the chat, in order: on the
 computer press the Left and Right arrow keys, or move the pointer near the left
@@ -2869,6 +2871,34 @@ your recording is safe with Try again (or Open settings); the microphone is
 greyed while that computer's engine can't transcribe, and a long press on it
 offers Transcribe previous.
 Settings: `dictateHotkeyMode`, `dictateMicrophone`, `dictateInsertSpacing` (this computer's own); Dictate's engine and language are saved by each computer's gxserver and changed in Settings > Dictation (`ghostex settings open --tab dictation`). Hotkey: Dictate (`toggleDictation`).
+Hey Ghostex lets you talk to a coordinator from any app, without opening Ghostex. It
+is off until you turn it on in Settings > Dictation > Hey Ghostex (Listen for “Hey
+Ghostex”), on macOS, Windows and Linux. It needs Hex, which writes down what you say
+on this computer. Turning it on asks you to say the name three times, so it learns
+your voice, and on a Mac it asks for Screen Recording, so you can circle things. Then
+say "Hey Ghostex" and keep talking. A card at the bottom of the screen shows your
+words, and you can draw on the screen right away: circle something and it becomes a
+numbered picture, placed in the sentence where you were. Press the arrow on the card
+to use the mouse in your apps again, and the pen to draw again. End with "over": it
+goes out after three quiet seconds, and "over" in the middle of a sentence changes
+nothing. Say "cancel" or press ✕ to stop. If the name was heard by mistake, the card
+goes away by itself after a few seconds and nothing is sent. Your words and the
+pictures go to a coordinator: the one you name, the main coordinator of the project
+you name, or the one Ghostex's Background model picks from your words and the app on
+your screen. When it could be several, the card asks "Which project is this for?";
+click one or say its name. After "Sent to …" you have ten seconds to press Undo; Open
+shows that coordinator. If there is no coordinator yet, start one first. A small tab
+at the edge of the screen shows that it listens: click it to pause or listen again,
+and drag it to another height, the other edge or another screen. While it is on, the
+microphone stays open, and only this computer listens: the sound is kept in memory
+for a few seconds and thrown away until you say the name. It stays quiet while you
+dictate, talk with the voice agent or have the computer locked. It uses Dictation's
+Microphone; with none picked it prefers the computer's own over a Bluetooth headset,
+whose sound gets worse while its microphone is open. If it often misses you, press
+Say it again under Your voice. What you said is kept in Past recordings, except when
+the name was heard by mistake. It is set for each computer, and there is no phone
+version.
+Setting: `heyGhostexEnabled` (only the user turns it on, in the Settings window).
 Read aloud speaks the agent's replies, so you can follow a session while you
 drive or walk. It is in beta and off by default: switch on Read aloud in
 Settings > Extensions > Staff picks (or the Beta tab). On the computer, point at an
@@ -3551,7 +3581,11 @@ In a narrow window, what does not fit moves into the ⋯ menu.
 You can also pick **Ask for changes…** (to send a note with your picks so far so the
 agent publishes a replacement in its place; the page closes as soon as you send it and
 the note goes out in the background, and if it can't be sent the page is back in your
-Inbox with what you wrote in the box) or **Withdraw page** (to take the page
+Inbox with what you wrote in the box; the box under the page is the chat box of the
+chat the note goes to, so `@` files, `$` skills, `*` Boosts, `+` agents, pasted or attached
+pictures and files and dictation work as they do there, while `/` lists skills only;
+Enter starts a new line and Cmd+Enter, or Ctrl+Enter on Windows and Linux, sends; a page
+opened in a browser tab or from a shared link has a simple text box instead) or **Withdraw page** (to take the page
 back immediately with a 10-second Undo before telling the agent) from the Inbox row's
 ⋯ menu or the Live page's ⋯ menu. In the
 floating window, clicking outside it, its Hide button beside the close button,
@@ -5827,6 +5861,17 @@ folders left inside skills folders are moved to the same backup folder. The same
 `ghostex agent-sync apply --yes [--agent <id>] [--group <group>...]
 [--prune-lock] [--seed-main-from <agent|path>] [--pointer-policy <replace|prepend|leave-alone>]`; `ghostex agent-sync agents` lists the ids.
 
+A session that another agent opens is a subworker: it is listed under the chat that opened it
+(coordinator, then worker, then subworker), folded until you open that chat's row, on the
+desktop, the web and the phone, and in that chat's Workers list. Finished subworkers wait behind
+an "N finished subworkers" row and close by themselves once the chat that opened them is done,
+never while one works, waits for you or holds changes that are not merged. Closed ones stay
+out of History and search, and open again from the Workers list. One that needs you turns
+its coordinator's dot red and puts its card in the coordinator's chat. A subworker on another
+computer is listed under its worker too, not in that computer's own list. To keep one, right-click it (long-press on the phone) and pick
+Keep as a Normal Session. When you ask an agent to open a chat for you to use, it adds
+`--standalone` (`ghostex agents create`, `ghostex create-agent`), and that chat stays an ordinary one.
+
 Use `ghostex agents --help` to create, message, and close other agent sessions.
 `ghostex agents whoami --json` identifies the caller; `agents types` lists
 configured agent IDs; `agents create <agent-id> --task "<task>"` starts one in
@@ -6657,7 +6702,7 @@ version of the Projects features in Cursor and Claude Code.
   refuses a thread's messages to its own coordinator in the middle of a turn
   and tells it to end its turn with its report.
 - **Threads on another computer**: a coordinator can start a thread on a
-  computer this one is connected to (Settings > Devices > Computers this machine connects to): ask
+  computer this one is connected to (Settings > Devices > Saved computers): ask
   it to, for example "run this on Omarchy". The thread uses that computer's
   project with the same name (or the one you name), its agents and its
   folders, sits under the coordinator in the sidebar with the computer's name
@@ -8192,12 +8237,12 @@ even while typing. It sees a coordinator's threads as part of that
 coordinator: asked what is going on, it reads the coordinator (like Main
 Coordinator) and reads a thread only when you ask for it ("what's the Windows
 popup thread doing"). It also sees the sessions on the other computers you are
-connected to (Settings > Devices > Computers this machine connects to), named with their computer
+connected to (Settings > Devices > Saved computers), named with their computer
 ("Sidebar fix on Omarchy"): it can read them, send them prompts, answer their
 question cards and approvals, stop them, show them and start agents and
 coordinators in that computer's projects. Drafting into a chat on another
 computer and answering Ghostex forms there are not available; it says so. A
-computer whose Agent access is off (in Settings > Devices > Computers this machine connects to, on
+computer whose Agent access is off (in Settings > Devices > Saved computers, on
 either computer) stays out of reach, and the agent tells you why. A call
 about all your sessions reads them when it starts (up to 25, waiting ones
 first, each with its title, project, computer and state, a coordinator's
@@ -8695,8 +8740,10 @@ agents, a connection from either side is enough.
   access, Tailscale on the phone, the code), with a button to Settings >
   Devices > Tailscale, where its code and its switch are; while Tailscale is
   off it says so, and the button leads to where it is turned on.
-  Settings > Devices holds everything about your computers and phones. Pairing & access
-  shows phones and computers that can reach this machine (Easy Connect's switch, Connect a Phone, Connect a Computer and
+  Settings > Devices holds everything about your computers and phones. It has its own
+  icon on Settings' left rail, right above Connect, and its pages are in the list beside
+  it: Overview, Pairing & access, Saved computers, This computer, Tailscale, Remote
+  screen and Advanced. Pairing & access shows phones and computers that can reach this machine (Easy Connect's switch, Connect a Phone, Connect a Computer and
   every paired or waiting device, whether Easy Connect is on or off; while SSH
   access is off it says so with Turn on, and while the Easy Connect helper
   isn't installed it says so with Install, the install's step while it runs,
@@ -8952,10 +8999,10 @@ agents, a connection from either side is enough.
   terminal that can't answer (no keyboard input), it says to approve in the app
   or on a phone.
   Devices brings connection checks and controls together. Overview shows the
-  graph, and the tabs beside it (Pairing & access, Saved computers, This
+  graph, and the pages listed under it (Pairing & access, Saved computers, This
   computer, Tailscale, Remote screen, Advanced) hold the settings. Your
   computers under the graph lists each computer with its status and its ⋯
-  menu. Add computer and a ⋯ menu are at the top. Devices checks your
+  menu. Add computer and a ⋯ menu are at the top of every page. Devices checks your
   computers quietly each time it opens and shows Check now at the top only
   while a connection fails (otherwise it is in the ⋯ menu). Choose a computer
   on the graph to open its screen, edit it or remove it. Remove asks first.
@@ -9608,7 +9655,8 @@ Linux stores saved SSH passwords in the desktop keyring; Windows uses Windows
 Credential Manager.
 
 Related settings: Settings > Devices (all rows are user-only; open them with
-`ghostex settings open --tab remote`) and `keepAwakeAlways` (on by default), which
+`ghostex settings open --tab remote`, or a page by its id: `easyConnect`, `remoteMachines`,
+`currentMachine`, `tailscale`, `remoteScreen`, `remoteAdvanced`) and `keepAwakeAlways` (on by default), which
 keeps a machine that must stay reachable from going to sleep by itself.
 
 ### Remote screen (off by default)
@@ -10022,7 +10070,7 @@ Below what agents may do, Settings > Agent Permissions has the approval parts (t
 
 Settings that are account or pairing state, or hold a key or token (the Devices and Accounts pages), aren't written through `ghostex settings`: change them in Settings. Easy Connect serves only SSH and Ghostex itself, never other ports. Private file links never open keys (such as `~/.ssh`), Ghostex's own data, or a project's hidden files like `.env`.
 
-After updating to 11.1, Ghostex shows a one-time notice: Ghostex went through a big security audit and every phone and computer now gets its own key, so each one pairs once. The notice lists your devices, one row each, with a status (Needs pairing, Waiting for you, Paired, Nothing to do); click one to pair it. A phone on Easy Connect: its page shows the Easy Connect code (scan it, or Copy Easy Connect code and paste it on the phone), then the phone's 4-character PIN to approve (three words on a phone app that doesn't show a PIN yet). A phone that signs in over Tailscale, your network or SSH: open Ghostex on it, then approve its PIN or words. A computer on Easy Connect: on that computer open Settings > Devices > Easy Connect > Show QR > Copy Easy Connect code, paste it on the computer's page here, and approve it there when its PIN matches. Computers you reach over SSH need nothing. Remind me later brings the notice back tomorrow (twice at most); Settings > Devices keeps a Pair again line, counting only devices that still need pairing again, until every one is done. An old pairing that needs nothing (never used, an older pairing of the same phone, or a phone that now signs in over Tailscale or SSH) shows Not needed and isn't counted; Forget on its row (then Forget again to confirm) takes it off the notice without unpairing anything. Phones you already removed don't show at all.
+After updating to 11.1, Ghostex shows a one-time notice: Ghostex went through a big security audit and every phone and computer now gets its own key, so each one pairs once. The notice lists your devices, one row each, with a status (Needs pairing, Waiting for you, Paired, Nothing to do); click one to pair it. A phone on Easy Connect: its page shows the Easy Connect code (scan it, or Copy Easy Connect code and paste it on the phone), then the phone's 4-character PIN to approve (three words on a phone app that doesn't show a PIN yet). A phone that signs in over Tailscale, your network or SSH: open Ghostex on it, then approve its PIN or words. A computer on Easy Connect: on that computer open Settings > Devices > Pairing & access > Show QR > Copy Easy Connect code, paste it on the computer's page here, and approve it there when its PIN matches. Computers you reach over SSH need nothing. Remind me later brings the notice back tomorrow (twice at most); Settings > Devices keeps a Pair again line, counting only devices that still need pairing again, until every one is done. An old pairing that needs nothing (never used, an older pairing of the same phone, or a phone that now signs in over Tailscale or SSH) shows Not needed and isn't counted; Forget on its row (then Forget again to confirm) takes it off the notice without unpairing anything. Phones you already removed don't show at all.
 
 ## macOS Permissions (screen recording, microphone, folders and the rest)
 
@@ -13209,7 +13257,7 @@ terminalViewWidthMode match-chat`.
 - "Use Ghostex from my phone or another computer": see Remote machines, web,
   and mobile, then `ghostex settings open --tab remote`.
 - "Have my coordinator run work on my other computer": connect that computer
-  (Settings > Devices > Computers this machine connects to, Agent access on), then tell the
+  (Settings > Devices > Saved computers, Agent access on), then tell the
   coordinator "run this on <computer name>"; see Coordinators, Threads on
   another computer.
 - "Run an agent on a schedule": see Automations; open the Automate view or

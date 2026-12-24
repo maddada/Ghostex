@@ -51,9 +51,8 @@ pub(super) fn button(
                 .font_weight(FontWeight::SEMIBOLD)
                 .hover(move |s| s.bg(ink.opacity(0.16)).border_color(ink.opacity(0.45)))
                 .focus_visible(move |s| {
-                    s.shadow(super::super::focus_order::sidebar_focus_ring(
-                        ink, 1., false,
-                    ))
+                    // Inside the edge: the fill is see-through, and an outer ring showed as a solid block.
+                    s.shadow(super::super::focus_order::sidebar_focus_ring(ink, 1., true))
                 }),
             Look::Secondary => b
                 .hover(move |s| s.border_color(ink))

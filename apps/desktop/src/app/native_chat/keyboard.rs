@@ -207,6 +207,16 @@ impl NativeChatView {
     ) {
         // React dropped a pending pill open on any key press (`onKeyDownCapture` on its composer).
         self.cancel_composer_reference_open();
+        // A Live page's "Ask for changes" box answers its own keys, and none of the chat's.
+        if self.is_page_box() {
+            self.page_box_key_down(event, window, cx);
+            return;
+        }
+        // That box under Catch up's Live page is a view of its own inside this one, and its keys
+        // pass here first.
+        if self.board.catch_up_page.change_box.has_keyboard(window, cx) {
+            return;
+        }
         // The question keys (Control+Option+Enter, the arrows) reach their app hotkeys, never the
         // chat box's own Enter and arrow handling (question_steps.rs).
         if is_question_step_keystroke(&event.keystroke) {
@@ -1081,6 +1091,15 @@ pub(super) fn interrupt_send_shortcut() -> &'static str {
 }
 
 /// Settings > Chat > Auto List (`chatAutoList`); a missing key reads as its default, off.
+/// Enter in a list line writes the next one's marker; whether it did.
+pub(super) fn continue_list(
+    input: &gpui::Entity<gpui_component::input::TextareaState>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> bool {
+    auto_list_on() && input.update(cx, |input, cx| auto_list(input, window, cx))
+}
+
 fn auto_list_on() -> bool {
     crate::shared_settings::shared_sidebar_settings_snapshot()
         .object()

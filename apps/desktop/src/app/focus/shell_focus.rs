@@ -264,7 +264,18 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        let focus_handle = surface.read(cx).focus_handle.clone();
+        /*
+        CDXC:FocusRouting 2026-12-24 WHY:
+        A transition is delivered a turn after AppKit made it. The click on a Live page's "Ask for
+        changes" makes the page first responder and opens the chat box under it, which takes the
+        keyboard at once; the click's own transition then arrived last and moved GPUI's focus back
+        to the page, so typing went nowhere. Only a page that still has the keyboard gets it.
+        */
+        let surface = surface.read(cx);
+        if !surface.owns_native_focus() {
+            return;
+        }
+        let focus_handle = surface.focus_handle.clone();
         if !focus_handle.is_focused(window) {
             focus_handle.focus(window, cx);
         }

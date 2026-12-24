@@ -133,6 +133,7 @@ impl GhostexGpuiApp {
             initial_snapshot: None,
             initial_presentation: self.initial_session_chat_presentation(Some(&key)),
             in_flow: false,
+            page_box: None,
         };
         let view = cx.new(|cx| NativeChatView::new(config, cx));
         let view_id = view.entity_id();
@@ -159,7 +160,7 @@ impl GhostexGpuiApp {
                             cx.notify();
                         }
                     }
-                    NativeChatEvent::DraftState(_) => {}
+                    NativeChatEvent::DraftState(_) | NativeChatEvent::PageBox(_) => {}
                     // The header names a pane's chat, never the side panel's.
                     NativeChatEvent::WherePillProject => {}
                     NativeChatEvent::SessionDetailsRing | NativeChatEvent::WorkButton => {
