@@ -97,7 +97,7 @@ pub(crate) use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use publish::{
     handle_publish_visual_page_http, publish_page, publish_system_page, published_page_metadata,
     published_page_summary, read_published_page_summary, rewrite_stored_page_tags,
-    visual_block_for_published_page, PublishedPageSummaryRead,
+    visual_block_for_published_page, PublishedPageSummary, PublishedPageSummaryRead,
     PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES, PUBLISH_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use questions::{
