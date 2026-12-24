@@ -25,6 +25,7 @@ mod gbots;
 mod groups;
 #[cfg(test)]
 mod hide_empty_tests;
+pub(crate) mod home_space;
 mod inputs;
 mod lanes;
 mod links;
@@ -100,6 +101,7 @@ pub use folder_problem::{FolderProblemCause, FolderProblemPath, FolderProblemVie
 pub use gbots::{
     gbots_department_storage_id, gbots_section_storage_id, GbotsDepartmentView, GbotsSectionView,
 };
+pub use home_space::{HOME_SPACE_ID, HOME_SPACE_LABEL};
 pub use inputs::{
     project_machine_key, CloseAfterDoneInput, DelayedSendInput, ExtensionDock, MachineTabInput,
     PinnedSessionOrder, ProjectDiffStats, ProjectSessionOrder, SectionCollapse, SectionId,

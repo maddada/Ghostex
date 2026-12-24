@@ -289,13 +289,15 @@ pub struct GroupView {
 }
 
 /// The facts a Space decides a group's visibility from (`space_claims_project`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpaceProject {
     pub project_id: String,
     /// A worktree's parent project, whose Space the worktree follows.
     pub parent_project_id: Option<String>,
     /// The project's collection, which a grouped project takes its Space from.
     pub collection_id: Option<String>,
+    /// Home has it, whatever Space's file says it is a member (`home_space.rs`).
+    pub at_home: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

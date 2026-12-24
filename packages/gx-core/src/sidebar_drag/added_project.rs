@@ -28,6 +28,7 @@ use crate::sidebar_view::spaces::{
     resolve_selected_space, selection_shows_project, SpaceSelection,
 };
 use crate::sidebar_view::text::js_trim;
+use crate::sidebar_view::view::SpaceProject;
 use crate::sidebar_view::SidebarInputs;
 
 use super::project_inventory::{project_section, ProjectSection};
@@ -185,9 +186,12 @@ pub fn plan_new_project_placement(
                     selection_shows_project(
                         selection,
                         &spaces.state,
-                        Some(project_id),
-                        Some(&collection_id),
-                        parent.as_deref(),
+                        Some(&SpaceProject {
+                            project_id: project_id.to_string(),
+                            parent_project_id: parent,
+                            collection_id: Some(collection_id.clone()),
+                            at_home: false,
+                        }),
                     )
                 }
                 _ => true,
@@ -365,11 +369,11 @@ fn group_visible(
         .project_id
         .as_deref()
         .and_then(|project_id| section.collection_of_project(collections, project_id));
-    selection_shows_project(
-        selection,
-        &spaces.state,
-        row.project_id.as_deref(),
-        collection_id.as_deref(),
-        row.parent_project_id.as_deref(),
-    )
+    let project = row.project_id.clone().map(|project_id| SpaceProject {
+        project_id,
+        parent_project_id: row.parent_project_id.clone(),
+        collection_id,
+        at_home: false,
+    });
+    selection_shows_project(selection, &spaces.state, project.as_ref())
 }

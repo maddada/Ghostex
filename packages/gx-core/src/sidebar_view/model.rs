@@ -950,6 +950,9 @@ impl SidebarViewModel {
             true => super::merged::union_documents(store, effective, spaces, collections),
             false => (spaces, collections),
         };
+        let spaces = merged_documents
+            .0
+            .map(|spaces| super::home_space::without_home_only(store, effective, &machine, spaces));
         state.view = assemble(AssembleInput {
             tag_filter_labels,
             plans: &plans,
@@ -958,7 +961,7 @@ impl SidebarViewModel {
             ui: &effective.ui,
             settings: &effective.settings,
             host: &effective.host,
-            spaces: merged_documents.0,
+            spaces,
             joined_spaces: super::workspaces::joined_space_workspaces(store, effective, &machine),
             spaces_enabled: super::machine_spaces::spaces_enabled_on(store, effective, &machine),
             previous_spaces: previous

@@ -182,12 +182,12 @@ fn indexes(list: &FlowList, shown: impl Fn(&FlowSpace) -> bool) -> Vec<usize> {
 
 /// The tile that stands for `space`: its own, or the one with its name.
 pub(super) fn tile_of<'a>(row: &'a SpacesState, space: &FlowSpaceRef) -> Option<&'a String> {
-    if let Some(known) = row.spaces.get(&space.id) {
+    let mut shown = row.order.iter().filter_map(|id| row.spaces.get(id));
+    if let Some(known) = shown.clone().find(|known| known.space_id == space.id) {
         return Some(&known.space_id);
     }
     let name = space.name.trim();
-    row.spaces
-        .values()
+    shown
         .find(|known| !name.is_empty() && known.name.trim().eq_ignore_ascii_case(name))
         .map(|known| &known.space_id)
 }

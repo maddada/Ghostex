@@ -10,6 +10,7 @@ use std::sync::Arc;
 use crate::core::Core;
 use crate::keys::{parse_workspace_subgroup_id, MachineId, SessionKey};
 use crate::sidebar_view::collections::CollectionsState;
+use crate::sidebar_view::home_space::without_home_only;
 use crate::sidebar_view::machine_spaces::spaces_enabled_on;
 use crate::sidebar_view::spaces::SpacesState;
 use crate::sidebar_view::tags::TagCatalog;
@@ -143,7 +144,8 @@ impl<'a> SidebarMenus<'a> {
             spaces: spaces_enabled_on(store, inputs, &machine)
                 .then(|| crate::sidebar_view::window_spaces(store, inputs, &machine))
                 .flatten()
-                .map(|spaces| SpacesState::from_wire(&spaces)),
+                .map(|spaces| SpacesState::from_wire(&spaces))
+                .map(|spaces| without_home_only(store, inputs, &machine, spaces)),
             workspaces: crate::sidebar_view::window_workspace(store, inputs, &machine)
                 .map(|workspace| workspace.state.clone()),
             window_workspace_id: crate::sidebar_view::window_workspace(store, inputs, &machine)
