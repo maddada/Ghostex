@@ -497,6 +497,15 @@ fn lead<'a>(chats: &[&'a Target]) -> Option<&'a Target> {
 /// "Undo" and "bring back the last one", said right after the name instead of a request. Answers
 /// where it should go now, which is mostly empty: "move it to the Website Coordinator".
 pub fn asks_back(text: &str) -> Option<&str> {
+    // What Hex wrote for a spoken "undo" of six voices. They count as one only with nothing after.
+    const UNDO_HEARD: [&str; 6] = [
+        "and do",
+        "and oh",
+        "and do that",
+        "and do it",
+        "on do",
+        "undue",
+    ];
     const ASKS: [&str; 17] = [
         "undo the last one",
         "undo that",
@@ -517,6 +526,10 @@ pub fn asks_back(text: &str) -> Option<&str> {
         "send it",
     ];
     let said = words(text);
+    let whole: Vec<&str> = said.iter().map(|word| word.letters.as_str()).collect();
+    if UNDO_HEARD.contains(&whole.join(" ").as_str()) {
+        return Some("");
+    }
     let ask = ASKS.iter().map(|ask| letters(ask)).find(|ask| {
         ask.len() <= said.len() && said.iter().zip(ask).all(|(word, ask)| word.letters == *ask)
     })?;

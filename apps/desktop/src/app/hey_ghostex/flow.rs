@@ -36,6 +36,8 @@ const CHOICE_PAUSE: Duration = Duration::from_millis(600);
 const CHOICE_BY_VOICE: Duration = Duration::from_secs(60);
 /// "Cancel" on its own, then this long.
 const CANCEL_PAUSE: Duration = Duration::from_millis(1200);
+/// A cancelled request with fewer words is kept in Past recordings only.
+const LEAST_REMEMBERED: usize = 4;
 /// "Undo" or "bring back the last one", then this long.
 const BACK_PAUSE: Duration = Duration::from_millis(1500);
 /// Nothing said after the name: it was a mistake.
@@ -592,7 +594,11 @@ impl GhostexGpuiApp {
                 .background_executor()
                 .spawn(async move { put_away(recording, request) });
             cx.spawn(async move |this, cx| {
-                if let Some(message) = put_away.await {
+                // An "undo" that was misheard and cancelled is not what "the last one" means.
+                if let Some(message) = put_away.await.filter(|message| {
+                    !message.pictures.is_empty()
+                        || message.text.split_whitespace().count() >= LEAST_REMEMBERED
+                }) {
                     let _ = this.update(cx, |app, _| app.remember_hey_ghostex(&message, at, false));
                 }
             })
