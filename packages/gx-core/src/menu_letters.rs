@@ -420,7 +420,7 @@ mod tests {
                 assert!(seen.insert(*label), "{label} is listed twice");
                 for letter in letters.chars() {
                     assert!(
-                        letter_at(label, letter).is_some(),
+                        label.to_ascii_lowercase().contains(letter),
                         "{label} has no {letter}"
                     );
                 }

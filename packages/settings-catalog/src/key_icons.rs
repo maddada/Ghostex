@@ -212,18 +212,27 @@ pub fn icons_in_text(text: &str, mac: bool) -> String {
     while let Some((start, end)) = next_written_hotkey(rest) {
         out.push_str(&rest[..start]);
         let written = &rest[start..end];
-        let for_mac = mac || written.contains("Cmd+") || written.contains("Option+");
+        let for_mac = mac
+            || ["Cmd+", "Option+", "Control+"]
+                .iter()
+                .any(|key| written.contains(key));
         let for_mac = for_mac && !(written.starts_with("Alt+") || written.contains("+Alt+"));
         out.push_str(&chord_icons(written, for_mac));
+        if written.ends_with('+') && !written.ends_with("++") {
+            out.push(' ');
+        }
         rest = &rest[end..];
     }
     out.push_str(rest);
     out
 }
 
-/// Where the first hotkey written in words starts and ends in `text`.
+/// Where the first hotkey written in words starts and ends in `text`. Of `Shift+click` it is the
+/// `Shift+`: what is done while the key is held stays a word.
 fn next_written_hotkey(text: &str) -> Option<(usize, usize)> {
-    const HELD: &[&str] = &["Ctrl+", "Cmd+", "Alt+", "Option+", "Shift+", "Super+"];
+    const HELD: &[&str] = &[
+        "Ctrl+", "Control+", "Cmd+", "Alt+", "Option+", "Shift+", "Super+",
+    ];
     const NAMED: &[&str] = &[
         "Enter",
         "Return",
@@ -254,6 +263,7 @@ fn next_written_hotkey(text: &str) -> Option<(usize, usize)> {
             HELD.iter().any(|held| text[*at..].starts_with(held)) && {
                 let end = after_modifiers(&text[*at..], HELD) + at;
                 key_length(&text[end..], NAMED) > 0
+                    || text[end..].starts_with(|next: char| next.is_ascii_lowercase())
             }
         })?;
     let key = start + after_modifiers(&text[start..], HELD);
@@ -352,8 +362,12 @@ mod tests {
         );
         assert_eq!(icons_in_text("C++ and 1 + 1", false), "C++ and 1 + 1");
         assert_eq!(
-            icons_in_text("Shift+click a link", false),
-            "Shift+click a link"
+            key_words(&icons_in_text("Shift+click a link", false)),
+            "Shift click a link"
+        );
+        assert_eq!(
+            key_words(&icons_in_text("Editor for Control+G", true)),
+            "Editor for Control+G"
         );
     }
 }

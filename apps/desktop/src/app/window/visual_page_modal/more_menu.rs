@@ -355,7 +355,7 @@ impl GpuiVisualPageModalWindow {
         }
     }
 
-    /// An underlined letter pressed while the menu is up: the row it is in, in the Snooze lengths
+    /// A row's letter pressed while the menu is up: the row it is in, in the Snooze lengths
     /// when they show.
     pub(super) fn pick_more_letter(&mut self, letter: char, cx: &mut Context<Self>) {
         let Some(menu) = self.more_menu else {

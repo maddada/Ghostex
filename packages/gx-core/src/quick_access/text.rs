@@ -6,7 +6,7 @@
 //! and compares NFC code points, and `Intl` does not exist (`day-labels.ts` formats by hand for that
 //! reason). The ported model reproduces QuickJS, because that is what the user saw.
 
-use crate::sidebar_view::text::{is_js_whitespace, js_trim, utf16_len};
+use crate::sidebar_view::text::{is_js_whitespace, js_trim};
 
 /// The hotkey label convention: compact glyphs on macOS, words elsewhere.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
