@@ -153,7 +153,7 @@ impl GhostexGpuiApp {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(chat) = self.native_chat_views.get(&session_id).cloned() else {
+        let Some(chat) = self.native_chat_view_for_shell_session(session_id) else {
             return;
         };
         let (opening, details_shown) = {

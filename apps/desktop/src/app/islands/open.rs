@@ -104,20 +104,32 @@ impl GhostexGpuiApp {
 
     /// Opens a session in the strip and gives it the keyboard. One that is open already stays the
     /// chat or the terminal it is. Returns how it is there, if it is.
-    fn islands_open(
+    pub(super) fn islands_open(
         &mut self,
         session: SessionKey,
         wants: Option<GpuiPreferredAgentInterface>,
         wake: bool,
         cx: &mut Context<Self>,
     ) -> Option<Content> {
+        if self.session_popups.containing(&session).is_some() && self.pops_out_now(&session) {
+            self.islands_follow_popups(cx);
+        }
         let open = self.islands.contents.id_of(&session);
         let open = open.and_then(|id| self.island_content(id, cx));
+        if let Some(popped) = open.filter(|content| self.is_popped_out(content.id)) {
+            self.session_popup_bring_forward_for_row(&session.to_sidebar_session_id(), cx);
+            if wake && popped.kind == ContentKind::Terminal {
+                self.wake_island_terminal(shell_id(popped.id), cx);
+            }
+            // The click selected its row; the strip still shows what it had.
+            self.islands_focus_moved(cx);
+            return Some(popped);
+        }
         let Some(kind) = open
             .map(|content| content.kind)
             .or_else(|| self.island_kind(&session, wants))
         else {
-            self.islands_send_to_classic("This claude.ai chat opens in Classic.", cx);
+            self.say_claude_web_opens_in_classic(cx);
             // The click selected its row; the strip still shows what it had.
             self.islands_focus_moved(cx);
             return None;
@@ -141,15 +153,36 @@ impl GhostexGpuiApp {
         Some(content)
     }
 
+    fn say_claude_web_opens_in_classic(&mut self, cx: &mut Context<Self>) {
+        self.islands_send_to_classic("This claude.ai chat opens in Classic.", cx);
+    }
+
+    /// Says so of a session Flow has no view of, which a popup can't show here either.
+    pub(crate) fn island_opens_in_classic(
+        &mut self,
+        session: &SessionKey,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let classic = self.island_kind(session, None).is_none();
+        if classic {
+            self.say_claude_web_opens_in_classic(cx);
+        }
+        classic
+    }
+
     /// The session's id in the strip, given to it now if it has none.
-    fn island_opened(&mut self, session: SessionKey, kind: ContentKind) -> Content {
+    pub(super) fn island_opened(&mut self, session: SessionKey, kind: ContentKind) -> Content {
         let listed = self.gx_store.core.presentation().session(&session);
         let listed = listed.is_some();
         self.islands.contents.opened(session, kind, listed)
     }
 
-    /// How the strip has it open.
-    fn island_content(&self, id: ContentId, cx: &gpui::App) -> Option<Content> {
+    /// How the strip has it open, or a popup has it from there.
+    pub(super) fn island_content(&self, id: ContentId, cx: &gpui::App) -> Option<Content> {
+        if let Some(popped) = self.islands.popped.get(&id) {
+            let kind = popped.kind;
+            return Some(Content { id, kind });
+        }
         let stage = self.islands.stage.as_ref()?.read(cx);
         stage
             .scene
@@ -303,9 +336,12 @@ impl GhostexGpuiApp {
         let Some(stage) = self.islands.stage.clone() else {
             return;
         };
-        stage.update(cx, |stage, cx| {
-            stage.replace_content(content.id, content, cx)
-        });
+        match self.islands.popped.get_mut(&content.id) {
+            Some(popped) => popped.kind = content.kind,
+            None => stage.update(cx, |stage, cx| {
+                stage.replace_content(content.id, content, cx)
+            }),
+        }
         self.islands_reconcile(cx);
         if self.islands.focused == Some(content.id) {
             self.islands_focus_moved(cx);
@@ -341,6 +377,12 @@ impl GhostexGpuiApp {
         self.islands.chats.remove(&island);
         self.host_island_chat(chat.id, &session, view, cx);
         self.refresh_session_chat_runtime_endpoints(false, cx);
+        if let Some(popped) = self.islands.popped.remove(&island) {
+            if let Some(draft) = self.islands.contents.key(island).cloned() {
+                self.session_popup_goes_on_as(&draft, session, cx);
+            }
+            self.islands.popped.insert(chat.id, popped);
+        }
         stage.update(cx, |stage, cx| stage.replace_content(island, chat, cx));
         self.islands_reconcile(cx);
     }

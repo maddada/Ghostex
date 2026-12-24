@@ -65,7 +65,11 @@ impl GhostexGpuiApp {
     /// The Docs window's Ask: Ghostex AI (started first when it never was) gets the question with
     /// the note that says to answer from the docs (gx-chat-core `extras::docs_question`), and its
     /// chat opens in a popup window, the Docs window staying where it is.
-    fn ask_ghostex_ai_from_docs(&mut self, question: String, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn ask_ghostex_ai_from_docs(
+        &mut self,
+        question: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
             let opened =
                 crate::app::gx_store::gx_rpc(None, "/api/chief", json!({ "op": "open" })).await;
@@ -93,10 +97,12 @@ impl GhostexGpuiApp {
                 });
                 return;
             };
-            // The popup shows a chat the main window has open, so Ghostex AI is opened there first,
-            // the way its rail button does, and popped out once that has settled.
+            // In Classic the popup shows a chat the main window has open, so Ghostex AI is opened
+            // there first, the way its rail button does, and popped out once that has settled. In
+            // Flow nothing moves in the main window.
             let _ = this.update(cx, |app, cx| {
-                if created {
+                if app.islands_on() {
+                } else if created {
                     app.gx_store_focus_created_session(
                         &project_id,
                         &session_id,
@@ -142,8 +148,11 @@ impl GhostexGpuiApp {
                     session_id,
                 };
                 match app.docs_ask_chat_frame(cx) {
-                    Some(frame) => app.open_session_popup_floating(key, frame, cx),
-                    None => app.open_session_popup(key, cx),
+                    Some(frame) => app.open_session_popup_floating(key.clone(), frame, cx),
+                    None => app.open_session_popup(key.clone(), cx),
+                }
+                if app.islands_on() {
+                    app.focus_session_in_popup(key, cx);
                 }
             });
         })

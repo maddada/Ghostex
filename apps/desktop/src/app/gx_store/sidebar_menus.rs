@@ -440,8 +440,8 @@ impl GhostexGpuiApp {
         // A row the list no longer draws answers with nothing, which closes the panel, exactly as
         // the TypeScript's empty reply did.
         let items = items.unwrap_or_default();
-        // Classic's own row, which the phone's menu and Flow's never have (app/session_popup/).
-        let items = if action.is_none() && !self.islands_on() {
+        // The desktop's own row, which the phone's menu never has (app/session_popup/).
+        let items = if action.is_none() {
             popup_row_into_quick_row(crate::app::session_popup::with_open_in_new_window_row(
                 items, session_id,
             ))
