@@ -2600,7 +2600,7 @@ Ghostex: Ghostex keeps one copy of it on this computer and shows its thumbnail.
 Press Enter while a pasted, dropped or attached picture is still being saved and
 the message is sent at once: it moves into the chat with a loading tile where the
 picture will be, and goes to the agent the moment the picture is in. When saving
-takes more than a moment, the message gets a spinner and the Back to composer
+takes more than a moment, the message gets a spinner and the Unsend
 arrow beside it; the arrow puts the text back in the
 chat box until the message leaves, and the picture lands there instead. If the
 picture can't be saved, the message comes back to the chat box and its error card
@@ -2909,13 +2909,28 @@ the ids).
 A long message you sent (more than 20 lines or 2,000 characters, such as a
 pasted log) shows its first lines with Show more under them; Show less folds it
 again. Copy still copies the whole message.
+Unsend: every message you send from a chat box waits 3 seconds before the agent gets
+it. It shows in the chat right away, with an arrow, a countdown and three dots beside it.
+Click the arrow (tap it on the phone), or press Esc or Ctrl+Z (Cmd+Z on a Mac), to get it
+back in the chat box with its pictures, files and tags, after anything you typed since. Ctrl+Z does this only while the chat box is empty, since it undoes typing
+otherwise. To send at once, click the countdown (it turns into an up arrow under the
+pointer; on the phone, tap it) or press Cmd+Enter (Ctrl+Enter on Windows and Linux) in the
+empty chat box, which sends everything that waits, in order. Interrupt & Send waits too: the agent
+is stopped only when the wait is over, so unsending leaves it working. Messages keep
+their order, and a waiting message still goes if you close the window or quit. Answers
+to an agent's question, side chats, Send now, and messages from agents or the
+`ghostex` command go right away. To turn it off, choose Turn off Unsend under the three
+dots, or use Settings > Chat > Unsend (`chatUnsend`, on by default); type how long
+messages wait in Unsend for (`chatUnsendSeconds`, 3 by default, 1 to 60). Both sync
+across your computers and phone. The keys are Unsend (`unsendMessage`) and Send now, skip
+the wait (`sendWaitingNow`) in Settings > Hotkeys; Esc always unsends.
 Under your own messages and an agent's final reply, a quiet line shows the time
 (hover it for the full date; under your own messages it sits at the bubble's edge).
 Point at the message, its time or that line and a ⋯ button appears beside the
 time. Click ⋯ for the message's actions:
 Copy message, Reply (quotes the whole reply as a quote pill), Reply by
 Annotating, Save to Markdown and Read aloud for an agent's final reply; Copy message, Save prompt and Rewind to here for your own
-messages, plus Edit message, Back to composer and Delete message while one still
+messages, plus Edit message, Unsend and Delete message while one still
 waits for the agent.
 Message IDs: every message you write in a chat gets an ID that counts up in that
 chat (M1, M2, M3…), so you can point back to it instead of pasting it again. The ID
@@ -3804,7 +3819,7 @@ Ghostex waits for the agent to be ready. It appears once, with a spinner beside 
 bubble's bottom-left corner while it waits; you can retry or remove it if delivery fails.
 A message sent while the agent is still working shows a play button there instead:
 click it (tap it on the phone) to interrupt the agent so it takes that message right away. For Claude
-Code and Grok Build, Back to composer (the arrow left of the play button, also in the message's ⋯
+Code and Grok Build, Unsend (the arrow left of the play button, also in the message's ⋯
 menu and in the menu you get by holding the message on the phone) takes it out of the agent's queue
 and adds its text and pictures to your chat draft instead, unsent. Pressing Up in an empty chat box
 brings back the messages you sent earlier in this chat, newest first (Down goes forward again); it
@@ -3903,18 +3918,17 @@ To compact before sending a new prompt, press `⌥Enter` on macOS or `Alt+Enter`
 Option-click Send (Alt-click on Windows and Linux), or right-click Send and choose Compact & Send. Ghostex sends `/compact` first,
 then puts your written prompt in the queue above the input to send after compaction.
 On a Codex chat whose last turn is more than 30 minutes old (its prompt cache is gone by then), the chat box
-shows an "Option + Enter to compact then send" hint ("Alt + Enter" on Windows and Linux) until the next turn.
+shows an "Option + Enter to compact then send (saves tokens)" hint ("Alt + Enter" on Windows and Linux) until the next turn.
 Compact context in Session details (the context ring) sends `/compact` the same way a typed
 `/compact` goes, and says why in the chat box when it can't run.
 When you send to a big chat after a long break, a card above the chat box asks **Compact before
-sending?** and says how full the chat is and why it asks: after a break (an hour for Claude, 30
+sending?**, because it saves a lot of usage: after a break (an hour for Claude, 30
 minutes for the others) the agent reads the whole chat again. Pick Compact, then send or Send
 now; without a pick it runs your last one after 5 seconds, and sends without compacting if you
 never picked. Moving the pointer over the card pauses the countdown, and typing or pressing the
 card stops it. Settings > Agents > Defaults > Offer to compact before sending sets when it asks.
 Automatic, the default, goes by the size the agent compacts at by itself. For Claude it is that
-size: 367K tokens in a 1M chat, which is Claude Code's own number (its 400K automatic size minus
-the 33K it keeps free), and 167K in a 200K one, so the card seldom shows there. It doesn't know a
+size: 367K tokens in a 1M chat, which is Claude Code's own number, and 167K in a 200K one, so the card seldom shows there. It doesn't know a
 size you set with Claude's `/autocompact`; pick a size here then. For the
 others it is 80% of it: 196K for Codex with 272K, 174K for Grok Build with 256K, never under
 100K or over 500K. Or pick 200K to 500K, or Never. The i beside the setting explains the choices
@@ -4300,10 +4314,10 @@ reports and notes that arrive while it compacts (urgent reports that need you or
 through right away) and delivers them in arrival order once compaction finishes and the
 coordinator is idle. Expand Claude Code's row in
 Settings > Agents: its Context group has Compact idle chats automatically (on by
-default), its own Compact chats above (Inherit by default), Compact workers before a coordinator returns to them (on by
-default; waits for Claude's 5-minute or 1-hour cache, or 30 minutes for Codex) and Use a 1-hour
+default), its own Compact chats above (Inherit by default), Compact workers before giving them more work (on by
+default; a worker as big as Compact chats above under Defaults, once it has been idle longer than Claude's 5-minute or 1-hour cache, or 30 minutes for Codex) and Use a 1-hour
 prompt cache (off by default). Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
-API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt cache (in Claude Code's row, shown with the page's Power User Flags) is on, and
+API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt cache (in Claude Code's row, shown with the page's Power User Flags, and only where Claude runs on one of those or it is already on) is on, and
 1-hour cache writes cost more. Ghostex passes a value to Claude only once you have changed it in
 Ghostex (then it wins over your Claude settings files, even when it matches Claude's default); one
 you never touched leaves your own Claude settings in charge. They apply to Claude sessions started
@@ -5654,7 +5668,10 @@ conversations stay on disk instead of being deleted after 30 days; a value you
 set yourself is left unchanged. Installing the Claude Code hooks also
 registers a Ghostex status line command, which still runs your
 own status line script so the terminal footer looks the same; it is what feeds
-the chat's status line and More details. Removing the hooks restores your own command. The Hermes Agent hooks
+the chat's status line and More details. Removing the hooks restores your own command. That command is only for
+Terminal-based chats (Native ones get the same details from Claude directly), so its switch, Read live status from Claude
+Code (Settings > Agents > Power User Flags), shows only while Claude is set to Terminal-based, you have a Terminal-based
+Claude chat, or you changed it. The Hermes Agent hooks
 cover every Hermes profile as well as the default one, so each bot's sessions
 report their status and fill their chat; a profile you add later gets them the
 next time Ghostex starts. Claude Code, Codex and OpenCode need no hooks:
@@ -12644,7 +12661,7 @@ app lifecycle, server requests, session links, extension panels and a few more) 
 warnings, errors, and crashes are always captured. Both rows are Power User Flags: they show
 on Experience > Advanced, or while one of them is changed; otherwise the page says how to see
 them. Use agent hooks (`useAgentHooks`) moved from this page to Settings > Agents > Power User
-Flags, under Read live status (see Agent Hooks).
+Flags (see Agent Hooks).
 Open the page with `ghostex settings open --tab debugging`.
 Settings that depend on a setting above them have an indented ↳ before their
 name. They appear when the parent setting enables them.
