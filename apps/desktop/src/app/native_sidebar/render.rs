@@ -38,6 +38,7 @@ impl GhostexGpuiApp {
             self.native_sidebar.drop_command = None;
             self.native_sidebar.drop_memo = None;
             self.native_sidebar.dragging = None;
+            self.native_sidebar.space_hold = None;
             #[cfg(not(ghostex_web))]
             self.native_sidebar.flow.drag_ended();
         }
@@ -600,9 +601,10 @@ impl GhostexGpuiApp {
                                         .child(
                                             div()
                                                 .id("native-sidebar-ungroup-drop")
-                                                .h(px(24.0 * appearance.scale))
+                                                // All of the empty space under a short list.
+                                                .flex_1()
+                                                .min_h(px(24.0 * appearance.scale))
                                                 .w_full()
-                                                .flex_shrink_0()
                                                 .when(classic, |zone| {
                                                     zone.sidebar_drop_target(
                                                         "ungroup",

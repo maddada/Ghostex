@@ -69,7 +69,7 @@ impl IslandsStage {
         }
         to.push(row("New lane", "plus", json!({ "do": "newLane" })));
         if self.scene.can_ungroup(of) {
-            to.push(row("Ungrouped", "messages", json!({ "do": "ungroup" })));
+            to.push(row("No project", "messages", json!({ "do": "ungroup" })));
         }
         let mut items = vec![json!({
             "label": "Move to lane",

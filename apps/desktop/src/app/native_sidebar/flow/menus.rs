@@ -4,6 +4,7 @@
 use ghostex_gx_core::confirm_in_place::CONFIRMED_IN_PLACE;
 use ghostex_gx_core::flow_lanes::{FlowEdit, flow_lane_of_group, made_lane_id};
 use ghostex_gx_core::{BulkAction, OTHER_SPACE_ID, SessionKey, inactive_sessions_message};
+use ghostex_i18n::tr_args;
 use gpui::Window;
 use serde_json::{Value, json};
 
@@ -46,6 +47,11 @@ impl GhostexGpuiApp {
             own("New chat here", "message-plus", "newChat"),
             own("Rename", "pencil", "rename"),
         ];
+        // A lane that is one chat goes where that chat can go.
+        let chat = lane.coordinator.as_ref().filter(|_| lane.own);
+        if let Some(chat) = chat {
+            items.extend(self.flow_chat_moves(&chat.id));
+        }
         items.extend(self.flow_space_page(lane_id));
         if lane.projects.len() > 1 {
             items.push(own("Split back into projects", "unlink", "split"));
@@ -56,7 +62,12 @@ impl GhostexGpuiApp {
             .map(|row| self.gx_store_session_menu_rows(&row.sidebar_session_id, None, cx))
             .filter(|rows| !rows.is_empty());
         if let Some(rows) = coordinator {
-            items.extend([line(), page("Coordinator", "coordinator-crown", rows)]);
+            let leads = lane.coordinator.as_ref().and_then(|chat| chat.row.as_ref());
+            let page = match lane.own && !leads.is_some_and(|row| row.is_coordinator) {
+                true => page("Chat", "message", rows),
+                false => page("Coordinator", "coordinator-crown", rows),
+            };
+            items.extend([line(), page]);
         }
         // A project's own two rows, for the chats of the lane instead of the project's.
         let inactive = |label: &str, icon: &str, does: &str, action: BulkAction| {
@@ -82,7 +93,7 @@ impl GhostexGpuiApp {
         } else {
             items.push(own("Hide", "eye-off", "hide"));
         }
-        if lane.made {
+        if lane.made && !lane.own {
             let mut delete = own("Delete lane", "trash", "delete");
             delete["danger"] = json!(true);
             items.push(delete);
@@ -127,56 +138,77 @@ impl GhostexGpuiApp {
         Some(page("Move to Space", "stack", rows))
     }
 
+    /// The rows that take a chat to another lane: back to its own one, when it was put where it is,
+    /// and all the others. None for the chats that are always at Home.
+    fn flow_chat_moves(&self, chat: &str) -> Vec<Value> {
+        let Some(list) = self.gx_store_flow_list() else {
+            return Vec::new();
+        };
+        let at_home = list.is_flow_chat(chat) || list.ghostex_ai.iter().any(|it| it.id == chat);
+        let chats = list.chats();
+        let found = chats.iter().find(|(_, known)| known.id == chat);
+        let Some((now, found)) = found.filter(|_| !at_home) else {
+            return Vec::new();
+        };
+        let to = |label: &str, icon: &str, does: &str, lane: Option<&str>| {
+            row(
+                label,
+                icon,
+                json!({ "type": TYPE, "do": does, "chat": chat, "lane": lane }),
+            )
+        };
+        let now = now.map(|now| now.id.as_str());
+        let mut rows = Vec::new();
+        let home = list
+            .lane(&found.home)
+            .filter(|home| now != Some(home.id.as_str()));
+        if let Some(home) = home {
+            let back = tr_args("Back to {lane}", &[("lane", &home.name)]);
+            rows.push(to(&back, "arrow-back-up", "move", Some(&home.id)));
+        }
+        let scope = self.gx_store_flow_scope();
+        let others = list
+            .lanes()
+            .filter(|lane| now != Some(lane.id.as_str()) && scope.has(&list, &lane.id));
+        let mut lanes: Vec<Value> = others
+            .map(|lane| to(&lane.name, "layout-columns", "move", Some(&lane.id)))
+            .collect();
+        if !lanes.is_empty() {
+            lanes.push(line());
+        }
+        if !list.lanes().any(|lane| lane.is_own_of(chat)) {
+            lanes.push(to("Its own lane", "layout-board-split", "ownLane", None));
+        }
+        lanes.push(to("New lane", "plus", "moveToNew", None));
+        if now.is_some() {
+            lanes.push(to("No project", "messages", "move", None));
+        }
+        rows.push(page("Move to lane", "switch-horizontal", lanes));
+        rows
+    }
+
     /// A chat's own menu with Move to lane in it, in Ghostex Flow.
     pub(crate) fn with_flow_chat_rows(
         &self,
         sidebar_session_id: &str,
         mut rows: Vec<Value>,
     ) -> Vec<Value> {
-        let list = self.gx_store_flow_list().filter(|_| !rows.is_empty());
-        let Some(list) = list else {
+        if rows.is_empty() {
             return rows;
-        };
+        }
         let key = SessionKey::parse_sidebar_session_id(sidebar_session_id);
         let place = key.and_then(|key| self.gx_store_flow_place(&key));
-        let Some(place) = place.filter(|place| !list.is_flow_chat(&place.chat)) else {
-            return rows;
-        };
-        let to = |label: &str, icon: &str, does: &str, lane: Option<&str>| {
-            row(
-                label,
-                icon,
-                json!({ "type": TYPE, "do": does, "chat": place.chat, "lane": lane }),
-            )
-        };
-        let scope = self.gx_store_flow_scope();
-        let mut lanes: Vec<Value> = list
-            .lanes()
-            .filter(|lane| place.lane.as_ref() != Some(&lane.id) && scope.has(&list, &lane.id))
-            .map(|lane| to(&lane.name, "layout-columns", "move", Some(&lane.id)))
-            .collect();
-        if !lanes.is_empty() {
-            lanes.push(line());
-        }
-        lanes.push(to("New lane", "plus", "moveToNew", None));
-        if place.lane.is_some() {
-            lanes.push(to("Ungrouped", "messages", "move", None));
-        }
-        let page = page("Move to lane", "switch-horizontal", lanes);
+        let moves = place.map(|place| self.flow_chat_moves(&place.chat));
+        let moves = moves.unwrap_or_default();
         // Beside Classic's own Move to rows, wherever the user keeps them.
         let beside = rows.iter().rposition(|row| {
             let label = row["label"].as_str().unwrap_or_default();
             label.starts_with("Move to ")
         });
-        match beside {
-            Some(at) => rows.insert(at + 1, page),
-            None => {
-                let park = rows
-                    .iter()
-                    .position(|row| row["label"] == "Park" || row["label"] == "Unpark");
-                rows.insert(park.map_or(rows.len(), |at| at + 1), page);
-            }
-        }
+        let is_park = |row: &Value| row["label"] == "Park" || row["label"] == "Unpark";
+        let after = beside.or_else(|| rows.iter().position(is_park));
+        let at = after.map_or(rows.len(), |at| at + 1);
+        rows.splice(at..at, moves);
         rows
     }
 
@@ -297,9 +329,10 @@ impl GhostexGpuiApp {
         }
         let lane = command["lane"].as_str();
         if let Some(chat) = command["chat"].as_str() {
-            match command["do"] == "moveToNew" {
-                true => self.open_flow_new_lane(vec![chat.to_string()], window, cx),
-                false => self.move_flow_chat(chat, lane, cx),
+            match command["do"].as_str() {
+                Some("moveToNew") => self.open_flow_new_lane(vec![chat.to_string()], window, cx),
+                Some("ownLane") => self.give_flow_chat_own_lane(chat, None, false, cx),
+                _ => self.move_flow_chat(chat, lane, cx),
             }
             return;
         }
@@ -354,7 +387,36 @@ impl GhostexGpuiApp {
         self.gx_store_edit_flow_lanes_with_undo(vec![edit], Some(lane_row_id(lane)), cx);
     }
 
-    /// Puts a chat in `lane`, or out in Ungrouped.
+    /// Gives a chat a lane of its own above (or below) the lane in `beside`, or where it is now.
+    /// `here` puts it in the picked Space when there is no lane to stand beside.
+    pub(super) fn give_flow_chat_own_lane(
+        &mut self,
+        chat: &str,
+        beside: Option<(&str, bool)>,
+        here: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(list) = self.gx_store_flow_list() else {
+            return;
+        };
+        let lane = made_lane_id(&uuid::Uuid::new_v4().simple().to_string());
+        let Some(mut edits) = list.own_lane(chat, lane.clone(), beside) else {
+            return;
+        };
+        if let Some(FlowEdit::Own { space, .. }) =
+            edits.first_mut().filter(|_| here && beside.is_none())
+        {
+            let picked = self.gx_store_flow_scope().space.clone();
+            *space = Some(picked.unwrap_or_default());
+        }
+        let own = list.lanes().find(|known| known.is_own_of(chat));
+        let row = lane_row_id(own.map_or(&lane, |own| &own.id));
+        self.islands_stay_while(cx, |app, cx| {
+            app.gx_store_edit_flow_lanes_with_undo(edits, Some(row), cx);
+        });
+    }
+
+    /// Puts a chat in `lane`, or out of all lanes.
     pub(super) fn move_flow_chat(
         &mut self,
         chat: &str,

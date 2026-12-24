@@ -206,9 +206,9 @@ impl GhostexGpuiApp {
                 hidden: chip.hidden,
             })
             .collect();
-        // The chats without a lane have a name of Ghostex's own.
+        // What stands at Home has a name of Ghostex's own.
         let title_text = match lane.as_ref().is_some_and(|lane| lane.drag.is_none()) {
-            true => ghostex_i18n::tr("Ungrouped").to_string(),
+            true => ghostex_i18n::tr(&group.title).to_string(),
             false => group.title.clone(),
         };
         let tooltip = match &group.title_tooltip {

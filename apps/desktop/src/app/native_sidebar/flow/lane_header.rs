@@ -10,7 +10,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use ghostex_gx_core::ProjectTooltip;
-use ghostex_gx_core::flow_lanes::{FlowFold, flow_lane_of_group};
+use ghostex_gx_core::flow_lanes::{FLOW_GHOSTEX_AI_GROUP, FlowFold, flow_lane_of_group};
 
 use super::drag::LANE_DRAG;
 use super::menus::TYPE;
@@ -30,8 +30,13 @@ const BUTTON_ICON: f32 = 14.0;
 
 /// The buttons of a lane's header, in the places a project's has them (gx-core
 /// `sidebar_menu/header.rs`): More, New chat here and, from its main `project`, the menu of
-/// everything else that can be started. The chats without a lane have just the new chat.
-pub(crate) fn lane_header_actions(lane: Option<&str>, project: &[Value]) -> Vec<Value> {
+/// everything else that can be started. The chats without a lane have just the new chat, and
+/// Ghostex AI has none.
+pub(crate) fn lane_header_actions(group_id: &str, project: &[Value]) -> Vec<Value> {
+    if group_id == FLOW_GHOSTEX_AI_GROUP {
+        return Vec::new();
+    }
+    let lane = flow_lane_of_group(group_id);
     let new_chat = |does: &str| {
         json!({
             "label": "New chat here",
@@ -71,6 +76,7 @@ impl GhostexGpuiApp {
         });
         let app = cx.weak_entity();
         let (of_tooltip, of_menu, of_click) = (lane.clone(), lane.clone(), lane.clone());
+        let fold = self.gx_store_flow_fold_of(&group.group_id);
         Some(LaneHeader {
             mark: self.lane_header_mark(group, lane.as_deref(), hovered, appearance, cx),
             is_naming: lane.as_ref().is_some_and(|lane| {
@@ -90,9 +96,10 @@ impl GhostexGpuiApp {
                 app.read(cx).flow_lane_tooltip(of_tooltip.as_deref()?)
             }),
             menu: Rc::new(move |app, cx| app.flow_lane_menu(of_menu.as_deref()?, cx)),
-            open: Rc::new(move |app, window, cx| match &of_click {
-                Some(lane) => app.open_flow_lane(lane, window, cx),
-                None => app.toggle_flow_fold(FlowFold::Ungrouped, cx),
+            open: Rc::new(move |app, window, cx| match (&of_click, &fold) {
+                (Some(lane), _) => app.open_flow_lane(lane, window, cx),
+                (None, Some(fold)) => app.toggle_flow_fold(fold.clone(), cx),
+                (None, None) => {}
             }),
             lead,
             view,
@@ -122,7 +129,8 @@ impl GhostexGpuiApp {
         Some((tooltip, computers.collect()))
     }
 
-    /// The crown in the chevron's place, which is the fold's button too, since a click on the
+    /// The crown in the chevron's place (a chat's own lane has the icon of a chat when that one is no
+    /// coordinator), which is the fold's button too, since a click on the
     /// header opens the coordinator: on hover it turns into the chevron, as a coordinator's does
     /// among the chats. The chats without a lane have just the chevron, like a project.
     fn lane_header_mark(
@@ -165,6 +173,12 @@ impl GhostexGpuiApp {
                 group.collapsed,
                 appearance,
             ))
+        } else if let Some(lead) = view.and_then(|view| view.lead.as_ref())
+            && !lead.row.is_coordinator
+            && lane.is_some_and(|lane| self.gx_store_flow_lane_is_own(lane))
+        {
+            let icon = "titlebar/message.svg";
+            Some(titlebar_svg_icon(icon, 15.0 * scale, appearance.muted).into_any_element())
         } else if let Some(lead) = view.and_then(|view| view.lead.as_ref()) {
             let main = lead.row.is_main_coordinator;
             Some(threads::coordinator_icon(appearance, false, main))

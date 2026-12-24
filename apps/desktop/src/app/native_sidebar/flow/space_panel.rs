@@ -190,7 +190,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Whether a Space has the panel: Other and Active projects are no Spaces.
+    /// Whether a Space has the panel, Home among them: Other and Active projects are no Spaces.
     pub(crate) fn flow_space_has_panel(&self, space: &str) -> bool {
         self.islands_on() && space != OTHER_SPACE_ID && self.gx_store_flow_list().is_some()
     }

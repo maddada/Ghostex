@@ -60,7 +60,7 @@ pub(crate) struct FlowLanesHost {
     pub(super) agent_chat: Option<SessionKey>,
 }
 
-/// A chat's id in the list and the lane it is in; `None` in Ungrouped, and for the chats with Flow.
+/// A chat's id in the list and the lane it is in; `None` at Home.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FlowPlace {
     pub(crate) chat: String,
@@ -82,8 +82,9 @@ impl GhostexGpuiApp {
     /// when the list has none.
     pub(crate) fn gx_store_flow_lane_now(&self, lane: &str) -> Option<String> {
         let host = &self.gx_store.flow_lanes;
-        let now = host.document.as_ref()?.resolve(lane);
-        Some(host.list.as_ref()?.lane(now)?.id.clone())
+        let list = host.list.as_ref()?;
+        let now = host.document.as_ref()?.resolve_in(lane, &list.groups);
+        Some(list.lane(now)?.id.clone())
     }
 
     /// What the Space of `lane` holds; `None` for a lane outside every Space.
@@ -507,10 +508,13 @@ impl FlowLanesHost {
     }
 }
 
-/// The Spaces the list shows, as saved facts name them.
+/// The Spaces the list shows, as saved facts name them. Home has accounts and apps like the others.
 fn known_spaces(list: &FlowList) -> Vec<FlowSpaceRef> {
     let spaces = list.spaces.iter().map(|at| at.space.clone());
-    spaces.filter(|space| !space.id.is_empty()).collect()
+    let spaces = spaces.filter(|space| !space.id.is_empty());
+    std::iter::once(FlowSpaceRef::home())
+        .chain(spaces)
+        .collect()
 }
 
 /// What Flow filed by itself in the last minute, the last one first, when `read` has news of it.

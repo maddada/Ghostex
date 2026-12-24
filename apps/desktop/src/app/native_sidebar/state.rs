@@ -59,6 +59,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) reveal_flash: Option<(String, web_time::Instant)>,
     pub(crate) dragging: Option<(&'static str, String)>,
     pub(crate) drop_command: Option<serde_json::Value>,
+    /// The Space's tile a dragged chat is held over (space_hold.rs).
+    pub(crate) space_hold: Option<super::space_hold::SpaceHold>,
     /// The last drop target resolved and what it resolved to (the command with its landing, or
     /// nothing), so a drag that keeps moving over one row plans that drop once (drag.rs).
     pub(crate) drop_memo: Option<(serde_json::Value, Option<serde_json::Value>)>,

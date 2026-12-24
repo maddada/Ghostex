@@ -79,6 +79,9 @@ impl GhostexGpuiApp {
         group_id: Option<&str>,
         cx: &mut Context<Self>,
     ) {
+        if target_kind == "space" {
+            self.hold_over_space(source, target_id, bounds.contains(&position), cx);
+        }
         // CDXC:Sidebar 2026-09-17 WHY:
         // GPUI broadcasts drag moves even outside a target. Only the row under the pointer may choose the drop command; otherwise later rows overwrite it.
         if !bounds.contains(&position)
@@ -266,6 +269,8 @@ impl GhostexGpuiApp {
         }
         let command = if target_kind == "space"
             && matches!(source.kind, "group" | "collection")
+            // Home takes no projects (CDXC:Spaces 2026-12-24 in gx-core home_space.rs).
+            && target_id != ghostex_gx_core::HOME_SPACE_ID
             // Bots belong to no Space (gx-core `assemble`), so a Space tile takes no bot.
             && !self
                 .native_sidebar
@@ -453,7 +458,8 @@ impl GhostexGpuiApp {
             .then_some("after")
     }
 
-    /// Whether a project or folder drag would move into this Space, for its button's highlight.
+    /// Whether a project or folder drag would move into this Space, or a chat held over it opens it,
+    /// for its button's highlight.
     pub(crate) fn native_sidebar_space_drop_target(&self, space_id: &str) -> bool {
         self.native_sidebar
             .drop_command
@@ -463,6 +469,7 @@ impl GhostexGpuiApp {
                     && command["spaceId"] == space_id
                     && command["changesSpace"] == true
             })
+            || self.is_held_over_space(space_id)
     }
 
     /// Whether a session drag would move the row into this group from another one, for the

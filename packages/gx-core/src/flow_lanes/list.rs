@@ -140,6 +140,12 @@ pub struct FlowLane {
 }
 
 impl FlowLane {
+    /// Whether it is the lane that `chat` has for itself.
+    pub fn is_own_of(&self, chat: &str) -> bool {
+        let lead = self.coordinator.as_ref();
+        self.own && lead.is_some_and(|lead| lead.id == chat)
+    }
+
     /// How many chats it holds. The threads of a coordinator go with it, as in its row's fold.
     pub(super) fn chat_count(&self) -> usize {
         self.coordinator.iter().len() + self.chats.len()
@@ -314,13 +320,7 @@ impl FlowList {
     ) -> Option<Vec<FlowEdit>> {
         let all = self.chats();
         let (now, found) = all.iter().find(|(_, known)| known.id == *chat)?;
-        let has_own = now.filter(|now| {
-            now.own
-                && now
-                    .coordinator
-                    .as_ref()
-                    .is_some_and(|lead| lead.id == *chat)
-        });
+        let has_own = now.filter(|now| now.is_own_of(chat));
         let space_of = |id: &str| {
             let has = |space: &&FlowSpace| space.lanes.iter().any(|known| known.id == id);
             self.spaces.iter().find(has)
@@ -356,7 +356,7 @@ impl FlowList {
         Some(edits)
     }
 
-    /// The edit that puts chats in a lane, or out in Ungrouped for `None`.
+    /// The edit that puts chats in a lane, or out of all lanes for `None`.
     pub fn put_chats(&self, chats: &[String], lane: Option<&str>) -> FlowEdit {
         let all = self.chats();
         FlowEdit::PutChats {

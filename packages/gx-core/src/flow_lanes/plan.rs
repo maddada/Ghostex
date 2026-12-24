@@ -161,6 +161,9 @@ impl<'a> Plan<'a> {
 
     fn own(&mut self, chat: &str, lane: Option<&str>, space: Option<&FlowSpaceRef>) -> Planned {
         known(chat, "chat")?;
+        if let Some(space) = space {
+            not_home(space)?;
+        }
         let name = self.name_of(chat, "the chat");
         if let Some(own) = self.document.own_lane_of(chat).map(str::to_string) {
             if let Some(space) = space {
@@ -521,7 +524,7 @@ impl<'a> Plan<'a> {
         }
         let ids: Vec<String> = chats.iter().map(|moved| moved.chat.clone()).collect();
         let to = match target == FLOW_UNGROUPED {
-            true => "Ungrouped".to_string(),
+            true => "No project".to_string(),
             false => self.lane_name(&target),
         };
         // Where to comes before a title, which can be long and is cut off in a toast.

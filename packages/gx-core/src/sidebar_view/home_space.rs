@@ -1,7 +1,7 @@
 //! Home: the first Space of the row, which is always there and holds what is in no project.
 //!
 //! CDXC:Spaces 2026-12-24 DECISION:
-//! User, of the page that showed Home first in the Spaces row with Ghostex AI and the chats without a project in it: Home in both layouts (Q57, "in both"). It can't be removed, hidden or moved, takes no projects, and one that is there has the same rows in Ghostex Classic and Ghostex Flow; Flow's own row stands in it too, in Flow only. Supersedes "should remain top of the space that it's a part of" (2026-11-08), under which Ghostex AI and No project were members of a Space like any project. The files keep those memberships, which an older version still reads.
+//! User, of the page that showed Home first in the Spaces row with Ghostex AI and the chats without a project in it: Home in both layouts (Q57, "in both"). It can't be removed, hidden or moved, it takes no projects, and its rows are the same in Ghostex Classic and Ghostex Flow, except for Flow's own row, which only Flow has. Supersedes "should remain top of the space that it's a part of" (2026-11-08), under which Ghostex AI and No project were members of a Space like any project. The files keep those memberships, which an older version still reads.
 //!
 //! A Space that held nothing but those two would be an empty tile beside Home, so it is not drawn
 //! while nothing else in it is open; Show Hidden shows it, and a project of it that is opened again

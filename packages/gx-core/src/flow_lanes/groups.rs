@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::sidebar_view::{LaneGroup, LaneGroups, LanePage, LanePlan, SessionRow};
 use crate::sidebar_view::{CHIEF_TITLE, LOCAL_MACHINE_ID};
 
+use super::keys::label_of_project_key;
 use super::list::{FlowChat, FlowLane, FlowList};
 use super::sidebar::{chat_is_active, FlowMark, FlowScope};
 use super::{FlowFold, FlowSidebarState};
@@ -85,7 +86,11 @@ pub fn flow_groups(
         });
     }
     let lanes = scope.lanes(list, now_ms);
-    groups.extend(lanes.map(|lane| lane_group(lane, state)));
+    groups.extend(lanes.map(|lane| {
+        let mut group = lane_group(lane, state);
+        name_projects(&mut group.rows, lane, list);
+        group
+    }));
     if computers.iter().any(|id| state.computers.contains(id)) {
         for group in &mut groups {
             only_computers(group, &state.computers);
@@ -150,6 +155,28 @@ fn lane_group(lane: &FlowLane, state: &FlowSidebarState) -> LaneGroup {
             ..LanePlan::default()
         },
         open: state.is_open(&FlowFold::Lane(lane.id.clone())),
+    }
+}
+
+/// A chat put in the lane of another project says which one it works in.
+fn name_projects(rows: &mut [Arc<SessionRow>], lane: &FlowLane, list: &FlowList) {
+    let lead = lane.coordinator.as_ref().filter(|_| lane.own);
+    let own = lead.and_then(|lead| lead.project_key.as_deref());
+    if own.is_none() && lane.projects.is_empty() {
+        return;
+    }
+    let is_here = |key: &str| own == Some(key) || lane.projects.iter().any(|at| at.key == key);
+    let label = |key: &str| {
+        let mut projects = list.lanes().flat_map(|lane| &lane.projects);
+        let known = projects.find(|project| project.key == key);
+        known.map_or_else(|| label_of_project_key(key), |known| known.label.clone())
+    };
+    let chats = lane.chats.iter().filter(|chat| chat.by_hand);
+    for (id, key) in chats.filter_map(|chat| Some((row_id(chat)?, chat.project_key.as_deref()?))) {
+        let row = rows.iter_mut().find(|row| row.sidebar_session_id == id);
+        if let Some(row) = row.filter(|_| !is_here(key)) {
+            Arc::make_mut(row).thread_project = Some(label(key));
+        }
     }
 }
 
