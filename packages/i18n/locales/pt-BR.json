@@ -4351,6 +4351,8 @@
  "Fix the login check": "Corrigir a verificação de login",
  "Fixed URL": "URL fixa",
  "Fix…": "Corrigir…",
+ "Flips the mouse wheel while you view another computer's screen from this one.": "Inverte a roda do mouse enquanto você vê a tela de outro computador a partir deste.",
+ "Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad.": "Inverte a rolagem com dois dedos enquanto você vê a tela de outro computador a partir deste. Um Magic Mouse conta como trackpad.",
  "Floating Capture": "Captura flutuante",
  "Floating sidebar": "Barra lateral flutuante",
  "Floating sidebar draws the sidebar as a card floating over the work area, which runs to the window's edges. Framed work area draws the work area as the card beside the sidebar.": "Barra lateral flutuante desenha a barra lateral como um cartão flutuando sobre a área de trabalho, que vai até as bordas da janela. Área de trabalho emoldurada desenha a área de trabalho como o cartão ao lado da barra lateral.",
@@ -8763,6 +8765,8 @@
  "Change the message you are writing when you use it in a chat.": "Alterar a mensagem que você está escrevendo quando a usa em um chat.",
  "Send a prompt to your Background model and read its answer.": "Enviar um prompt ao seu modelo em segundo plano e ler a resposta.",
  "Read a chat's title and last reply, and know when a reply is done.": "Ler o título e a última resposta de um chat e saber quando uma resposta termina.",
+ "Reverse mouse scrolling": "Inverter a rolagem do mouse",
+ "Reverse trackpad scrolling": "Inverter a rolagem do trackpad",
  "It needs the “Change your draft” permission to change your message.": "Precisa da permissão “Alterar o seu rascunho” para alterar a sua mensagem.",
  "It needs the “Ask your Background model” permission to use that model.": "Precisa da permissão “Perguntar ao seu modelo em segundo plano” para usar esse modelo.",
  "It needs the “Read your chats” permission to read this chat.": "Precisa da permissão “Ler os seus chats” para ler este chat.",
@@ -8799,5 +8803,6 @@
  "Screen sharing isn't included": "Sem compartilhamento de tela",
  "The Ghostex on that computer has no screen sharing. Update Ghostex there and try again.": "O Ghostex desse computador não tem compartilhamento de tela. Atualize o Ghostex lá e tente de novo.",
  "Copy report": "Copiar relatório",
- "Copy fix steps": "Copiar etapas de correção"
+ "Copy fix steps": "Copiar etapas de correção",
+ "Show my chats in the Codex app": "Mostrar meus chats no app Codex"
 }

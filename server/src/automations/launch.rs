@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command};
+use std::{path::Path, process::Command, time::Duration};
 
 use chrono::Utc;
 use rusqlite::{params, Connection};
@@ -531,16 +531,20 @@ fn create_worktree_for_run(
     let name = format!("{}-automation-{slug}", source_project.name);
     let path = parent.join(&name);
     let branch = format!("ghostex/automation/{slug}");
-    let output = crate::platform::process::background_command("git")
+    let mut command = crate::platform::process::background_command("git");
+    command
         .current_dir(&source_project.path)
         .arg("worktree")
         .arg("add")
         .arg("-b")
         .arg(&branch)
         .arg(&path)
-        .arg("HEAD")
-        .output()
-        .map_err(internal_error)?;
+        .arg("HEAD");
+    let output = run_within(
+        command,
+        WORKTREE_TIMEOUT,
+        "Creating the automation's worktree",
+    )?;
     if !output.status.success() {
         return Err(DomainStateError {
             code: "needsAttention",
@@ -554,13 +558,54 @@ fn create_worktree_for_run(
     })
 }
 
+/// The most a worktree setup command (`npm install`) may take.
+const SETUP_COMMAND_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// The most `git worktree add` or `remove` may take, its hooks included.
+const WORKTREE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// Runs one step of an automation's launch or archive within `timeout`, ending it and everything
+/// it started after that.
+///
+/// CDXC:Automations 2026-12-24 WHY:
+/// Launches run inside the one scheduler loop, and these steps had no time limit. A setup command that never ended, or that left a server running (`npm run dev &`), stopped every automation, routine and reminder until gxserver restarted.
+fn run_within(
+    command: Command,
+    timeout: Duration,
+    what: &str,
+) -> Result<crate::platform::process::RunOutput, DomainStateError> {
+    use crate::platform::process::{run_bounded, Keep, RunLimits, Unfinished};
+    let keep = Keep::Tail(64 * 1024);
+    let limits = RunLimits {
+        timeout,
+        stdin: None,
+        stdout: keep,
+        stderr: keep,
+    };
+    run_bounded(command, limits).map_err(|unfinished| match unfinished {
+        Unfinished::Start(error) => internal_error(error),
+        Unfinished::TimedOut(_) | Unfinished::TooLarge(_) => DomainStateError {
+            code: "needsAttention",
+            message: format!(
+                "{what} took longer than {} minutes and was stopped.",
+                timeout.as_secs() / 60
+            ),
+        },
+    })
+}
+
 fn run_setup_command(cwd: &str, command: &str) -> Result<(), DomainStateError> {
-    let output = Command::new("/bin/zsh")
+    let mut shell = Command::new("/bin/zsh");
+    // Nothing reads what it prints, so it prints nowhere: a server it leaves running then holds no
+    // pipe open, and the launch goes on as soon as the command itself ends.
+    shell
         .current_dir(cwd)
         .arg("-lc")
-        .arg(command)
-        .output()
-        .map_err(internal_error)?;
+        .arg(format!("exec >/dev/null 2>&1\n{command}"));
+    let output = run_within(
+        shell,
+        SETUP_COMMAND_TIMEOUT,
+        "The automation's worktree setup command",
+    )?;
     if !output.status.success() {
         return Err(DomainStateError {
             code: "needsAttention",
@@ -590,14 +635,18 @@ pub(super) fn archive_run(
                 .get("sourcePath")
                 .and_then(Value::as_str)
                 .unwrap_or(&project.path);
-            let _ = crate::platform::process::background_command("git")
+            let mut command = crate::platform::process::background_command("git");
+            command
                 .current_dir(source)
                 .arg("worktree")
                 .arg("remove")
                 .arg("--force")
-                .arg(path)
-                .output()
-                .map_err(internal_error)?;
+                .arg(path);
+            run_within(
+                command,
+                WORKTREE_TIMEOUT,
+                "Removing the automation's worktree",
+            )?;
             if let Some(worktree_project) = find_project_by_path(repository, path)? {
                 let _ = repository.remove_project(&worktree_project.project_id)?;
             }
@@ -653,4 +702,20 @@ pub(super) fn build_automation_prompt_with_target(
     format!(
         "{base}\n\nThis automation reports to \"{title}\". If you need a decision from the user, run `ghostex needs-you add \"<short question>\" --detail \"<context>\" --answer \"<choice>\" --recommended \"<choice>\"` (or publish a Live page with `ghostex show <file.html>`), never write plain-text \"Q1\" questions in prose. Your summary is delivered automatically when the result is findings or needs_attention; pick no_findings to stay silent."
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_only_the_users_prompt() {
+        for target in [None, Some("Ghostex PM")] {
+            shows(
+                &build_automation_prompt_with_target("Check the nightly build.", target),
+                "Check the nightly build.",
+            );
+        }
+    }
 }

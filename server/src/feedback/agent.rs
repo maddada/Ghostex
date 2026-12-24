@@ -280,3 +280,23 @@ fn text_of(value: &Value, key: &str) -> Result<String, DomainStateError> {
         .map(str::to_string)
         .ok_or_else(|| DomainStateError::corrupt_state(format!("Missing {key}.")))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_what_the_user_wrote_and_their_pictures() {
+        let folder = Path::new("/tmp/report");
+        shows(
+            &feedback_agent_prompt("The sidebar jumps.\n\nEvery time.", "octo", folder, &[]),
+            "The sidebar jumps.\n\nEvery time.",
+        );
+        let pictures = [PathBuf::from("/tmp/report/1.png")];
+        shows(
+            &feedback_agent_prompt("The sidebar jumps.", "octo", folder, &pictures),
+            "The sidebar jumps.\n\nTheir screenshots:\n[Image #1](/tmp/report/1.png)",
+        );
+    }
+}

@@ -712,3 +712,41 @@ pub(crate) fn sleep_chat(state: &AppState, project_id: &str, session_id: &str) {
         params,
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_only_the_task() {
+        let mut bot: Bot = serde_json::from_value(json!({
+            "botId": "B1", "name": "Nova", "title": "", "description": "", "soul": "",
+            "icon": "", "color": "", "agentId": "claude", "approval": "", "isLead": false,
+            "computer": "", "projectId": "P1", "memoryEnabled": true, "createdBy": "user",
+            "createdAt": "", "updatedAt": "",
+        }))
+        .expect("a bot");
+        for title in ["", "Research Lead"] {
+            bot.title = title.to_string();
+            for family in ["claude", "codex"] {
+                for message in [
+                    first_message(&bot, Some(family), None),
+                    message_with_instructions(
+                        &bot,
+                        None,
+                        "Read and adhere to this skill: the GBot playbook in CLAUDE.md.",
+                        CLAUDE_INSTRUCTIONS,
+                    ),
+                ] {
+                    shows(&message, "");
+                }
+                let task = Some("Compare the two vendors.");
+                shows(
+                    &first_message(&bot, Some(family), task),
+                    "Compare the two vendors.",
+                );
+            }
+        }
+    }
+}

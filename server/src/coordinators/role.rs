@@ -458,11 +458,18 @@ pub fn coordinator_role_again(
         }
         _ => return None,
     };
-    let mut text = format!(
-        "{why}, but this session is still this project's Ghostex coordinator: the user talks only to you, and you hand real work to thread sessions. {}\n\nBefore your next reply, run `ghostex coordinator guide` and follow it for the rest of the session, then `ghostex coordinator status` for your goal, standing instructions, threads and work items. Your threads keep reporting to this session.",
-        coordinator_skill_line(family)
-    );
-    if super::v2_rollout::is_coordinator_v2(db, key) {
+    let is_v2 = super::v2_rollout::is_coordinator_v2(db, key);
+    let still = format!("{why}, but this session is still this project's Ghostex coordinator: the user talks only to you, and you hand real work to thread sessions.");
+    // The rules themselves come with the next message (playbook.rs `rules_after_compaction`).
+    let mut text = if source == "compact" && is_v2 {
+        format!("{still} Your threads keep reporting to this session.\n\nYour current rules and memory notes come with the next message you get. Only if you are in the middle of a turn, read them now with `ghostex coordinator guide` and `ghostex coordinator status memory`.")
+    } else {
+        format!(
+            "{still} {}\n\nBefore your next reply, run `ghostex coordinator guide` and follow it for the rest of the session, then `ghostex coordinator status` for your goal, standing instructions, threads and work items. Your threads keep reporting to this session.",
+            coordinator_skill_line(family)
+        )
+    };
+    if is_v2 {
         text.push_str("\n\nProject CLAUDE.md/AGENTS.md is omitted on coordinators to keep context slim; worker threads load it automatically, and you can read or rg it only when a specific project rule comes up.");
     }
     if let Some((summary, _)) = super::work::compaction_summary(db, key) {
@@ -640,4 +647,21 @@ pub fn codex_developer_instructions_arg(text: &str) -> String {
         "-c {}",
         crate::agents::quote_shell_arg(&format!("developer_instructions={value}"))
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_only_the_users_first_request() {
+        for family in COORDINATOR_AGENT_FAMILIES {
+            shows(&orchestrator_first_message(family, ""), "");
+            shows(
+                &orchestrator_first_message(family, "Clean up the notes.\n\nStart with 12.13."),
+                "Clean up the notes.\n\nStart with 12.13.",
+            );
+        }
+    }
 }

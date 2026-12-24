@@ -281,11 +281,8 @@ fn coordinator_playbook_note(
     let drift = session.as_ref().and_then(|session| {
         crate::coordinators::coordinator_drift_delivery(&db, &state.paths, &key, session)
     });
-    let coordinator_compaction_noted = drift.as_ref().is_some_and(|drift| {
-        drift.notes.iter().any(|note| {
-            note == ghostex_gx_chat_core::session::appended_notes::CONTEXT_COMPACTED_NOTE
-        })
-    });
+    let playbook = playbook.filter(|_| !drift.as_ref().is_some_and(|drift| drift.shows_rules()));
+    let coordinator_compaction_noted = drift.as_ref().is_some_and(|drift| drift.compaction_noted);
     let standing_role = session.as_ref().and_then(|session| {
         crate::agents::standing_role::standing_role_compaction_delivery(
             &db,
@@ -1159,7 +1156,15 @@ async fn send_session_chat_message_to_agent(
     // with_next.rs, CDXC:Coordinators 2026-11-20 at `send_ghostex_notes`).
     // Under a typed skill's note (coordinators/skill_to_thread.rs) they all go before the message,
     // so one that opens with `/` is read as a message and never run as a command.
-    let riders: Vec<&str> = riders.iter().map(String::as_str).collect();
+    let mut riders: Vec<&str> = riders.iter().map(String::as_str).collect();
+    // First, where the chat looks for it. A message under a typed skill's note is the user's own.
+    let mark = leading_note
+        .is_none()
+        .then(|| super::ghostex_mark::note(&expanded, source, own_words))
+        .flatten();
+    if let Some(mark) = &mark {
+        riders.insert(0, mark);
+    }
     let expanded = match leading_note {
         Some(note) => {
             let notes: Vec<&str> = riders.into_iter().chain([note]).collect();

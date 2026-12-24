@@ -241,6 +241,8 @@ pub struct Scene {
     pub(crate) resize_before: Vec<(TileId, Width, f32)>,
     /// The gap being held has moved, so letting go is not a click.
     pub(crate) resized: bool,
+    /// The last click on a gap took the focus away.
+    pub(crate) gap_blurred: bool,
     pub(crate) swipe: Swipe,
     /// What the user took to another lane (`take_moved`).
     pub(crate) moved: Vec<ContentId>,
@@ -277,6 +279,7 @@ impl Scene {
             resize: None,
             resize_before: Vec::new(),
             resized: false,
+            gap_blurred: false,
             swipe: Swipe::default(),
             moved: Vec::new(),
             started: false,
@@ -369,6 +372,13 @@ impl Scene {
             });
             let layout = lane_layout(lane, self.view.size(), drop, skip);
             let old = self.strips.get(&lane.id);
+            let cam = match (old, how) {
+                (Some(old), Motion::Window(_)) => layout.cam_from(&old.layout, old.cam.target),
+                (Some(old), _) => old.cam.target,
+                (None, _) => lane.scroll,
+            };
+            // A gap being dragged stays under the pointer.
+            let held = self.resize.and_then(|r| r.cam());
             let sideways = match how {
                 Motion::Window(by) if old.is_some_and(|old| old.layout.reflows(&layout, by)) => {
                     Motion::Reflow
@@ -389,9 +399,11 @@ impl Scene {
             }
             if !self.swipe.strip_of(lane.id) {
                 let to = if self.drag.is_some() {
-                    strip.cam.target.clamp(0.0, layout.max_cam)
+                    cam.clamp(0.0, layout.max_cam)
+                } else if let Some(held) = held.filter(|_| rank == current) {
+                    held.clamp(0.0, layout.max_cam)
                 } else {
-                    layout.cam_for(lane.focus.col, strip.cam.target)
+                    layout.cam_for(lane.focus.col, cam)
                 };
                 // A lane out of sight has no reason to be on its way.
                 if sideways == Motion::Follow || (rank != current && self.overview.value == 0.0) {

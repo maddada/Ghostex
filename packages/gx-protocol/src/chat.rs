@@ -245,6 +245,11 @@ pub struct ChatMessage {
     /// takes the block out of the row, and draws "2 held notes went in with this message".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_notes: Option<Vec<String>>,
+    /// On a user row whose words are ones Ghostex sends too: the user wrote them, so they show.
+    /// Never on the wire: the chat core fills it as it takes gxserver's mark out of the row
+    /// (gx-chat-core `transcript/ghostex_words.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub user_wrote: bool,
     /// Token counts an agent recorded on a compaction record (Claude's `compact_boundary`,
     /// Copilot's `session.compaction_complete`, Pi/OMP's `compaction`). Absent on every other row,
     /// when the agent recorded no counts, and from an older gxserver; ignored by older clients.

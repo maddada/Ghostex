@@ -32,6 +32,12 @@ pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
     let pink = gpui::rgb(QUESTION_COLOR);
+    if row["review"].is_object() {
+        return (
+            crate::app::native_chat::review_icon(&row["review"]),
+            crate::app::native_chat::review_blue(p.light),
+        );
+    }
     match text(row, "kind") {
         "approval" => ("titlebar/shield-alert.svg", gpui::rgb(APPROVAL_COLOR)),
         "page" => ("titlebar/file-text.svg", pink),
@@ -71,8 +77,16 @@ impl InboxPage {
         let (icon, color) = mark(row, p);
         let title = masked_string(text(row, "title"));
         let finished = row["finished"] == true;
+        let review = &row["review"];
+        // For review reads like a ping until it was opened; the rest of what is finished is quiet.
+        let quiet = finished && (!review.is_object() || review["opened"] == true);
+        let pill = text(review, "pill").to_string();
         let from = masked_string(text(row, "from"));
-        let tip = match (from.is_empty(), text(row, "detail")) {
+        let detail = match text(review, "what") {
+            "" => text(row, "detail"),
+            what => what,
+        };
+        let tip = match (from.is_empty(), detail) {
             (true, "") => title.clone(),
             (true, detail) => masked_string(detail),
             (false, "") => from.clone(),
@@ -122,7 +136,7 @@ impl InboxPage {
                                     .min_w_0()
                                     .truncate()
                                     .text_size(px(ROW_TEXT))
-                                    .text_color(hsla(if finished { p.muted } else { p.foreground }))
+                                    .text_color(hsla(if quiet { p.muted } else { p.foreground }))
                                     .child(title.clone()),
                             )
                             .tooltip(move |window, cx| {
@@ -132,6 +146,19 @@ impl InboxPage {
                                 this.open_chat(open_session.clone(), ask.clone(), cx)
                             })),
                     )
+                    .when(!pill.is_empty(), |line| {
+                        line.child(
+                            div()
+                                .flex_shrink_0()
+                                .px(px(8.0))
+                                .rounded_full()
+                                .bg(hsla(p.raised))
+                                .text_size(px(SMALL_TEXT))
+                                .line_height(px(20.0))
+                                .text_color(hsla(p.muted))
+                                .child(pill),
+                        )
+                    })
                     .children(self.row_buttons(project, row, &key, p, cx))
                     .child(
                         div()
@@ -272,7 +299,24 @@ impl InboxPage {
             );
         }
         if row["finished"] == true {
-            if row["read"].is_object() {
+            let approve = &row["review"]["approve"];
+            if approve["command"].is_object() {
+                let row = row.clone();
+                let command = approve["command"].clone();
+                buttons.push(
+                    small_button(id("approve"), None, "Approve", false, p)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.answer(
+                                session.clone(),
+                                &row,
+                                command.clone(),
+                                Some(format!("Approved: {title}")),
+                                cx,
+                            )
+                        }))
+                        .into_any_element(),
+                );
+            } else if row["read"].is_object() {
                 let row = row.clone();
                 buttons.push(
                     small_button(id("read"), None, "Read", false, p)

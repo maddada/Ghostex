@@ -62,13 +62,37 @@ fn file(paths: &GxserverPaths) -> PathBuf {
     paths.app_state_dir.join("boosts.json")
 }
 
+/// The saved file's JSON: `Ok(None)` when it is missing or damaged, an error when the system
+/// refused the read.
+fn read_file(paths: &GxserverPaths) -> std::io::Result<Option<Value>> {
+    match std::fs::read(file(paths)) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok().filter(Value::is_object)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether the system lets the saved file be read (a missing one included).
+pub(crate) fn saved_file_readable(paths: &GxserverPaths) -> bool {
+    read_file(paths).is_ok()
+}
+
+/// The saved file is missing or damaged.
+pub(crate) fn saved_file_lost(paths: &GxserverPaths) -> bool {
+    matches!(read_file(paths), Ok(None))
+}
+
 fn read(paths: &GxserverPaths) -> Saved {
-    let Some(value) = std::fs::read_to_string(file(paths))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-    else {
-        return Saved::default();
-    };
+    read_to_change(paths).unwrap_or_default()
+}
+
+/// What is saved, for a change that is written back: a refused read is an error, or the write
+/// would replace every Boost.
+fn read_to_change(paths: &GxserverPaths) -> std::io::Result<Saved> {
+    Ok(read_file(paths)?.map(saved_from).unwrap_or_default())
+}
+
+fn saved_from(value: Value) -> Saved {
     let custom: Vec<CustomBoost> = value
         .get("custom")
         .cloned()
@@ -118,10 +142,11 @@ fn write(paths: &GxserverPaths, saved: &Saved) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    // Through a temporary file, so a crash never leaves half a file.
-    let temporary = path.with_extension("json.tmp");
-    std::fs::write(&temporary, text)?;
-    std::fs::rename(&temporary, &path)
+    if path.exists() && read_file(paths)?.is_none() {
+        // What is left of a damaged file is kept beside the new one.
+        let _ = std::fs::copy(&path, path.with_extension("json.damaged"));
+    }
+    ghostex_paths::durable_file::write_durably(&path, text.as_bytes())
 }
 
 /// The edited prompt of Ghostex's `boost`, if the user edited it.
@@ -387,7 +412,17 @@ pub(crate) fn handle(
         .unwrap_or(crate::workspaces::DEFAULT_WORKSPACE_ID);
     // Source updates can arrive from another chat while Settings is editing a prompt.
     let _lock = SAVED_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let mut saved = read(paths);
+    let mut saved = read_to_change(paths).map_err(|error| {
+        let path = file(paths);
+        eprintln!("Could not read {}: {error}", path.display());
+        DomainStateError {
+            code: "internalError",
+            message: format!(
+                "Couldn't read your saved Boosts. Check that you can open {}, then try again.",
+                path.display()
+            ),
+        }
+    })?;
     let mut added = None;
     match op {
         "list" => return Ok(listing(&saved)),
@@ -568,7 +603,7 @@ pub(crate) fn synced_values(paths: &GxserverPaths) -> BTreeMap<String, Value> {
 /// [`synced_values`]).
 pub(crate) fn give_custom_ids_unique(paths: &GxserverPaths) -> std::io::Result<()> {
     let _lock = SAVED_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let mut saved = read(paths);
+    let mut saved = read_to_change(paths)?;
     let mut changed = false;
     for index in 0..saved.custom.len() {
         if numbered_custom_id(&saved.custom[index].id) {
@@ -609,7 +644,7 @@ pub(crate) fn write_synced(
     wanted: &[(String, Option<Value>, String)],
 ) -> std::io::Result<()> {
     let _lock = SAVED_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let mut saved = read(paths);
+    let mut saved = read_to_change(paths)?;
     let mut order: Option<Vec<String>> = None;
     for (key, value, _) in wanted {
         if key == SYNC_ORDER_KEY {

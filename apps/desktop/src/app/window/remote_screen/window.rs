@@ -44,6 +44,7 @@ use super::files_panel::{FilesEvent, FilesPanel};
 #[cfg(target_os = "linux")]
 use super::native_viewer::{NativeRemoteScreenViewer, ViewerEvent};
 use super::screen_link::ScreenLink;
+use super::scroll_direction;
 use super::shared_bar::{LOCKED_STRIP_HEIGHT, PROBLEM_STRIP_HEIGHT};
 use super::shared_bar::{locked_strip, problem_card, problem_strip};
 use super::top_bar::{BarEvent, ScreenBar, ScreenCommand, TOP_BAR_HEIGHT, TRAFFIC_LIGHTS};
@@ -85,6 +86,27 @@ pub(crate) fn notify_remote_screen_windows(cx: &mut gpui::App) {
         .filter(|handle| handle.update(cx, |_, _, cx| cx.notify()).is_ok())
         .collect();
     OPEN_WINDOWS.with(|windows| *windows.borrow_mut() = open);
+}
+
+/// The settings were read again: the open screens follow Reverse mouse scrolling and Reverse
+/// trackpad scrolling at once (scroll_direction.rs).
+pub(crate) fn remote_screen_scrolling_changed(
+    settings: &crate::shared_settings::SharedSidebarSettingsSnapshot,
+    cx: &mut gpui::App,
+) {
+    if !scroll_direction::read(settings) {
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    let _ = cx;
+    #[cfg(not(target_os = "linux"))]
+    for handle in OPEN_WINDOWS.with(|open| open.borrow().clone()) {
+        let _ = handle.update(cx, |root, _, _| {
+            if let Some(web_view) = &root.web_view {
+                web_view.tell(&scroll_direction::for_page());
+            }
+        });
+    }
 }
 
 /// Whose gxserver serves the screen.
@@ -662,6 +684,10 @@ impl GhostexGpuiApp {
                 "This computer".to_string(),
             ),
         };
+        remote_screen_scrolling_changed(
+            &crate::shared_settings::shared_sidebar_settings_snapshot(),
+            cx,
+        );
         let background = cx.background_executor().clone();
         let ending = Ending::default();
         let handle = open_window(title, name, server.clone(), ending.clone(), cx);
@@ -999,6 +1025,11 @@ impl RemoteScreenWindowRoot {
     #[cfg(not(target_os = "linux"))]
     fn page_said(&mut self, message: &Value, window: &mut Window, cx: &mut Context<Self>) {
         match message["t"].as_str().unwrap_or_default() {
+            "bridgeReady" => {
+                if let Some(web_view) = &self.web_view {
+                    web_view.tell(&scroll_direction::for_page());
+                }
+            }
             "state" => self.bar.update(cx, |bar, cx| {
                 bar.set_info(ScreenInfo::from_page(message), window, cx)
             }),

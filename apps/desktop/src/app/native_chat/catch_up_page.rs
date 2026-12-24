@@ -315,7 +315,8 @@ impl NativeChatView {
                                         else {
                                             continue;
                                         };
-                                        if message["type"].as_str() != Some("submit") {
+                                        if !crate::app::pending_actions::is_page_hand_off(&message)
+                                        {
                                             continue;
                                         }
                                         let current_url = url_cell.borrow().clone();
@@ -355,7 +356,8 @@ impl NativeChatView {
                                             });
                                         let body = body.to_string();
                                         let _ = cx.update(|cx| {
-                                            crate::app::pending_actions::enqueue_live_page_submit(
+                                            crate::app::pending_actions::enqueue_live_page_hand_off(
+                                                &message,
                                                 &current_id,
                                                 &current_url,
                                                 &body,

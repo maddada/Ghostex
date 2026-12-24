@@ -272,6 +272,9 @@ pub(crate) fn start_session_self_heal_runtime(state: Arc<AppState>) {
             .await
             {
                 Ok(pair) => pair,
+                // A tick that panicked loses its cache, not self-heal for every session until
+                // gxserver restarts.
+                Err(error) if error.is_panic() => (Vec::new(), SelfHealTickCache::new()),
                 Err(_) => break,
             };
             cache = returned_cache;

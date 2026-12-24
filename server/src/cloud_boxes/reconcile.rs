@@ -62,6 +62,10 @@ fn apply_machine(stored: &mut StoredBox, machine: &ProviderMachine) -> bool {
                             .clone()
                             .or_else(|| Some(super::time::now_iso()));
                     }
+                    if row.state.is_reachable() || state.is_reachable() {
+                        // It ran since anyone looked, or runs now: an older answer says nothing.
+                        row.has_unpushed_work = None;
+                    }
                     row.state = state.clone();
                     row.state_detail = machine
                         .error
