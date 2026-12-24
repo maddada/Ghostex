@@ -391,8 +391,8 @@ view from the strip.
   Right, and Running Sessions all ask that way. Settings > Sessions >
   Power User Flags > Confirm before closing a session changes that: Smart (the
   default, as above), Always (every session asks, idle ones too) or Never (no
-  dialog, and a menu's Close skips its "Are you sure?" too) (`confirmSessionClose`). A closed session's conversation
-  stays in Previous Sessions, where you can restore it. In a right-click or ⋯
+  dialog, and a menu's Close skips its "Are you sure?" too) (`confirmSessionClose`). You can restore a closed session
+  from Quick Access > Sessions > Closed. In a right-click or ⋯
   menu (on the computer) and in the phone's menus, a row that closes, deletes
   or removes something (Close, busy or not, Close Below, Close Inactive, Close
   Project, a group's Close and Close All, Delete in the Files list and on a
