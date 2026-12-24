@@ -161,7 +161,7 @@ impl InboxPage {
         self.run_view.ticks.clear();
         self.run_view.item_scroll = ScrollHandle::new();
         self.run_view.reveal.set(true);
-        self.take_keyboard(window, cx);
+        self.take_keyboard_after_draw(window, cx);
     }
 
     /// The run is over or was stopped.
@@ -172,7 +172,7 @@ impl InboxPage {
         self.close_run_reply(cx);
         self.hide_live_page(cx);
         self.run_view = RunView::default();
-        self.take_keyboard(window, cx);
+        self.take_keyboard_after_draw(window, cx);
     }
 
     /// The page stays, but its window shows something else now. The next draw brings its Live page
@@ -180,6 +180,11 @@ impl InboxPage {
     #[cfg(not(ghostex_web))]
     pub(crate) fn off_screen(&mut self, cx: &mut Context<Self>) {
         self.hide_live_page(cx);
+    }
+
+    /// Windows tells the window of a focus change at once, which a window being drawn can't hear.
+    fn take_keyboard_after_draw(&self, window: &Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, |this, window, cx| this.take_keyboard(window, cx));
     }
 
     fn take_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
