@@ -118,7 +118,7 @@ pub(crate) struct GpuiTitlebarPopupWindow {
     content: GpuiTitlebarPopupContent,
     /// Its root's focus: a panel drawn inside the main window takes the keyboard on it.
     focus_handle: gpui::FocusHandle,
-    /// What the menu's underlined letters pick (titlebar/menu_picks.rs).
+    /// What the menu's letters pick (titlebar/menu_picks.rs).
     pub(crate) picks: MenuPicks,
     /// The letter whose row asks "Are you sure?" since it was pressed: Enter answers it.
     pub(crate) armed_letter: Option<char>,

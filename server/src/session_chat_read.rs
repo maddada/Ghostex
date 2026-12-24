@@ -66,6 +66,8 @@ pub(crate) struct SessionChatReadResolution {
     switchable_agents: Option<Value>,
     /// The agents this chat can go on with in place, once it has a conversation (`chatAgents`).
     chat_agents: Option<Value>,
+    /// The chat can't go to another project or computer (`chatStays`).
+    chat_stays: bool,
     /// Whether the session runs on its own login, so the chat offers no account (CDXC:AgentProviders 2026-10-09 in accounts/launch.rs).
     uses_own_login: bool,
     /// The agents turned on in Settings › Agents and installed here
@@ -195,16 +197,23 @@ pub(crate) fn resolve_session_chat_read_state(
     // that predates it switches an `availableAgents` chat as an empty draft. Empty for a chat that
     // keeps its agent, so a client tells it from a gxserver that can't switch any chat, which
     // sends nothing (gx-chat-core menus/chat_switch.rs `hands_off`).
+    let switches = !no_conversation && crate::joined_chat::switch::offered(&db, &session);
     let chat_agents = project
         .as_ref()
         .filter(|_| !no_conversation)
         .map(|project| {
-            if crate::joined_chat::switch::offered(&db, &session) {
-                crate::agents::available_draft_agents(project)
+            if switches {
+                crate::joined_chat::role::Role::of(&db, &session).agents(
+                    project,
+                    &session,
+                    crate::agents::available_draft_agents(project),
+                )
             } else {
                 json!([])
             }
         });
+    // Its agent can change here, but it can't go to another project or computer.
+    let chat_stays = switches && crate::joined_chat::switch::kept_apart(&db, &session).is_some();
     drop(session);
     drop(repository);
     drop(db);
@@ -413,6 +422,7 @@ pub(crate) fn resolve_session_chat_read_state(
     }
     if let Some(agents) = chat_agents.as_ref() {
         agents.to_string().hash(&mut hasher);
+        chat_stays.hash(&mut hasher);
     }
     if uses_own_login {
         uses_own_login.hash(&mut hasher);
@@ -441,6 +451,7 @@ pub(crate) fn resolve_session_chat_read_state(
         available_agents,
         switchable_agents,
         chat_agents,
+        chat_stays,
         uses_own_login,
         enabled_agent_icons,
         is_coordinator_thread,
@@ -661,6 +672,7 @@ pub(crate) async fn handle_read_session_chat_http(
         available_agents,
         switchable_agents,
         chat_agents,
+        chat_stays,
         uses_own_login,
         enabled_agent_icons,
         is_coordinator_thread,
@@ -712,6 +724,7 @@ pub(crate) async fn handle_read_session_chat_http(
     }
     if let Some(chat_agents) = chat_agents {
         result.insert("chatAgents".to_string(), chat_agents);
+        result.insert("chatStays".to_string(), json!(chat_stays));
     }
     // On every answer, so a client tells "this daemon says no" from an older daemon that never sends it.
     result.insert("usesOwnLogin".to_string(), json!(uses_own_login));

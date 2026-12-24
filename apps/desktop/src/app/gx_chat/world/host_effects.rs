@@ -222,7 +222,10 @@ pub(super) fn perform(
         // already is (`identity.rs`: `JSON.stringify([machineId, projectId, sessionId])`, the same
         // string `session::persistence::storage_key` builds).
         Effect::ReadRetainedSnapshot => {
-            let value = match retained::read(key, now_ms) {
+            // A page box paints from its chat's copy (`boot_config`'s `retainedKey` names it too).
+            let conversation = ChatIdentity::from_retention_key(key)
+                .map_or_else(|| key.to_string(), |identity| identity.conversation_key());
+            let value = match retained::read(&conversation, now_ms) {
                 Ok(value) => value,
                 Err(_) => {
                     world.counters.storage_refused += 1;
@@ -235,7 +238,10 @@ pub(super) fn perform(
         // the core until 2026-09-25 is deleted with its socket. Nothing answers the effect; a failed
         // cache write is not a failure the chat reports, and the live stream stays authoritative.
         Effect::WriteRetainedSnapshot { value } => {
-            if retained::write_async(key.to_string(), value, now_ms).is_err() {
+            // The chat keeps its own copy; its page boxes only read it.
+            let page_box = ChatIdentity::from_retention_key(key)
+                .is_some_and(|identity| identity.page_box.is_some());
+            if !page_box && retained::write_async(key.to_string(), value, now_ms).is_err() {
                 world.counters.storage_refused += 1;
             }
         }

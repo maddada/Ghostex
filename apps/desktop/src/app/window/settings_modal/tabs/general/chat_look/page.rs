@@ -47,7 +47,7 @@ fn change_chip(p: &SettingsPalette, part: Part, shown: bool) -> AnyElement {
     let text = format!(
         "{} {}",
         if shown { "+" } else { "−" },
-        ghostex_i18n::tr(part.label())
+        crate::hotkey_label::text_with_key_icons(ghostex_i18n::tr(part.label()))
     );
     div()
         .flex_shrink_0()

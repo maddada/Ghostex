@@ -53,6 +53,7 @@ pub mod marked_sections;
 pub mod message_numbers;
 pub mod message_text;
 pub mod message_time;
+pub mod model_change;
 pub mod native_markdown;
 pub mod noise;
 pub mod open_questions;

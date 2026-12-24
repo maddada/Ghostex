@@ -267,9 +267,8 @@ fn model_menu_pick_action(
                 };
                 return switch_draft_to(state, context, &agent_id, provider, model, effort);
             }
-            // Ghostex AI is one pinned chat per computer, so its picker changes its agent, as Change
-            // Agent on its row does, instead of handing the chat to a second one, which gxserver
-            // refuses (GitHub #1807).
+            // Ghostex AI on a computer whose Ghostex is from before 2026-12-24: its picker changes
+            // its agent as Change Agent on its row does there, with a new chat (GitHub #1807).
             let is_chief = crate::extras::coordinator_threads::is_chief(
                 state.session.coordinator_threads.as_deref(),
             );
