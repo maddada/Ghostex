@@ -311,6 +311,7 @@ impl GhostexGpuiApp {
             }
         }
         self.gx_store_flow_focus_moved(cx);
+        self.navigation_history_sidebar_changed(cx);
         self.islands_hand_over_keyboard();
     }
 

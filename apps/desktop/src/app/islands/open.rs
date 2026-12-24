@@ -104,7 +104,7 @@ impl GhostexGpuiApp {
 
     /// Opens a session in the strip and gives it the keyboard. One that is open already stays the
     /// chat or the terminal it is. Returns how it is there, if it is.
-    fn islands_open(
+    pub(super) fn islands_open(
         &mut self,
         session: SessionKey,
         wants: Option<GpuiPreferredAgentInterface>,
