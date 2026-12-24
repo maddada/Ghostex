@@ -36,6 +36,10 @@ pub fn keeps_its_given_title(db: &Connection, session: &Value) -> bool {
     if crate::autopilot::keeps_ghostex_title(session) {
         return true;
     }
+    // Ghostex Flow finds its chat by what it is, but the user finds it by its name.
+    if crate::flow_agent::is_flow_chat(session) {
+        return true;
+    }
     let title_source = session
         .pointer("/runtimeSettings/titleSource")
         .and_then(Value::as_str);

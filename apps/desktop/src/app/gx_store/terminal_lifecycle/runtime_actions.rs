@@ -233,6 +233,8 @@ impl GhostexGpuiApp {
                 self.sleep_parked_browser_tab(&project_id, tab_id, cx);
             }
         }
+        // One that is on screen in Flow would only load again there.
+        self.sleep_island_pages_out_of_view(cx);
     }
 
     fn gx_store_sleep_session_set(

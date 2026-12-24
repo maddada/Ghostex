@@ -396,6 +396,18 @@ pub(super) fn earlier_chats(repository: &DomainRepository<'_>, db: &Connection) 
     chats
 }
 
+/// What a chat called `title` is called once a new one took its place: "Ghostex AI · 8 Nov, 13:30",
+/// after the moment it started. Flow's chats are renamed the same way (flow_agent/chat.rs).
+pub(crate) fn dated_title(title: &str, created_at: &str) -> String {
+    match chrono::DateTime::parse_from_rfc3339(created_at) {
+        Ok(at) => {
+            let started = at.with_timezone(&chrono::Local).format("%-d %b, %H:%M");
+            format!("{title} \u{b7} {started}")
+        }
+        Err(_) => title.to_string(),
+    }
+}
+
 /// Retires an earlier Chief chat: unpins it (if it had `isPinned` written while it was Chief) so
 /// it moves out of Pinned into Chats unless the user pins it themselves later, and renames a chat
 /// still titled "Ghostex AI" after the day it started ("Ghostex AI · 8 Nov, 13:30"). A
@@ -428,18 +440,7 @@ fn retire_earlier(
         params.insert("isPinned".into(), json!(false));
     }
     if titled_chief {
-        let started = chrono::DateTime::parse_from_rfc3339(&old.created_at)
-            .map(|at| {
-                at.with_timezone(&chrono::Local)
-                    .format("%-d %b, %H:%M")
-                    .to_string()
-            })
-            .unwrap_or_default();
-        let title = if started.is_empty() {
-            super::CHIEF_TITLE.to_string()
-        } else {
-            format!("{} \u{b7} {started}", super::CHIEF_TITLE)
-        };
+        let title = dated_title(super::CHIEF_TITLE, &old.created_at);
         params.insert("title".into(), json!(title));
     }
     if repository.update_session(&params).is_ok() {
@@ -621,7 +622,7 @@ fn create_chief_session(
 
 /// Starts a newly created Chief session's agent in the background so `/api/chief` answers as soon
 /// as the session row and coordinator state are committed.
-fn spawn_start_provider(state: &AppState, project_id: &str, session_id: &str) {
+pub(crate) fn spawn_start_provider(state: &AppState, project_id: &str, session_id: &str) {
     let state = state.clone();
     let project_id = project_id.to_string();
     let session_id = session_id.to_string();

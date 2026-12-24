@@ -142,7 +142,7 @@ pub fn session_supports_fork(state: &crate::state::ChatState) -> bool {
         "codex" | "claude" | "pi" | "empryo" | "copilot" | "grok" | "muse" => true,
         // OpenCode and Antigravity fork only through their Native hosts (CDXC:SessionFork in
         // gx-core's sidebar_menu/capabilities.rs).
-        "opencode" | "antigravity" => state.session.non_cli_mode,
+        "opencode" | "antigravity" => state.session.is_native(),
         _ => false,
     })
 }

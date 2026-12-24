@@ -37,12 +37,14 @@ pub(crate) use home::{
     is_help_home_project, is_home_folder, is_home_project, lists_under_main_hub, presents_as_home,
     stays_out_of_recent, unpark_home_at_startup,
 };
-pub(crate) use model::{follow_agent_switch, remember_hand_pick};
+pub(crate) use model::{default_agent, follow_agent_switch, remember_hand_pick};
 pub(crate) use presentation::{
     chief_home_session_trusted, insert_chief_presentation_payload, insert_chief_session_projection,
 };
 pub(crate) use record::{chief_key, read_record};
-pub(crate) use session::{chief_agent_rows, start_provider, CHIEF_GOAL};
+pub(crate) use session::{
+    chief_agent_rows, dated_title, spawn_start_provider, start_provider, CHIEF_GOAL,
+};
 pub(crate) use sweep::start_chief_sweep;
 pub(crate) use welcome::{remember_asked, welcome_state, welcome_state_cached};
 

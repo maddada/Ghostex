@@ -136,7 +136,8 @@ impl GhostexGpuiApp {
         force_chat: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        if cfg!(target_os = "windows") || agent_id.trim().is_empty() {
+        // In Islands the chat opens in the strip once it is made; a staged tab would wait unseen.
+        if cfg!(target_os = "windows") || agent_id.trim().is_empty() || self.islands_on() {
             return;
         }
         // Only the shown project's tabs can be looked up by number; another project's placeholder

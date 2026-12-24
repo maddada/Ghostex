@@ -3,7 +3,11 @@ use base64::Engine as _;
 use crate::browser_history::{self, HistoryPage};
 use crate::*;
 
-fn history_page(tab: &BrowserTab, project_id: &str, project_name: &str) -> Option<HistoryPage> {
+pub(crate) fn history_page(
+    tab: &BrowserTab,
+    project_id: &str,
+    project_name: &str,
+) -> Option<HistoryPage> {
     let url = sanitize_browser_tab_url_for_tab(&tab.url, tab.remote_machine_id.as_deref())?;
     let favicon_url = if let Some(favicon) = &tab.runtime_favicon_image {
         Some(format!(
@@ -85,6 +89,19 @@ impl GhostexGpuiApp {
         {
             return;
         }
+        let project = self.browser_tabs_project_id.clone().unwrap_or_default();
+        self.open_browser_history(pane_id, &project, window, cx);
+    }
+
+    /// `project_id` is the one whose visits Current Project lists.
+    pub(crate) fn open_browser_history(
+        &mut self,
+        pane_id: BrowserPaneId,
+        project_id: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let current_project_id = project_id;
         let mut remembered = Vec::new();
         for (project_id, tabs) in std::iter::once((
             self.browser_tabs_project_id.as_deref().unwrap_or_default(),
@@ -129,7 +146,7 @@ impl GhostexGpuiApp {
             modal,
             serde_json::json!({
                 "type": "open", "modal": modal.modal_id(), "paneId": pane_id.0,
-                "runtimeKey": self.browser_tabs_runtime_key,
+                "runtimeKey": self.browser_tabs_runtime_key, "projectId": current_project_id,
             }),
             serde_json::Value::Null,
             Some(window),

@@ -330,7 +330,7 @@ impl GhostexGpuiApp {
         stay_in_chat: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.agents_chat_mode_sessions.contains(&session_id) {
+        if !self.session_shows_chat(session_id, cx) {
             return;
         }
         let request = if let Some(key) = self.agents_chat_local_key_for_session(session_id) {
@@ -391,7 +391,7 @@ impl GhostexGpuiApp {
                         .and_then(|chat| this.shell_session_if_still(session_id, chat));
                     if !stay_in_chat
                         && let Some(session_id) = shown
-                        && this.agents_chat_mode_sessions.contains(&session_id)
+                        && this.session_shows_chat(session_id, cx)
                     {
                         this.toggle_agents_session_chat_mode(session_id, cx);
                     }

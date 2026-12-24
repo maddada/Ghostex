@@ -312,6 +312,7 @@ fn build_handover_fork_create_params(
             "accountProvider",
             "accountName",
             "accountColor",
+            crate::accounts::space_pool::PICK_KEY,
             crate::accounts::hub::launch::RUNTIME_KEY,
             "markedHandovers",
             crate::coordinators::READ_ONLY_THREAD_KEY,

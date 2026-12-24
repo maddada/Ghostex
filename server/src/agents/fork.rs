@@ -528,7 +528,7 @@ pub(crate) fn build_agent_fork_plan(
         crate::acp::spec::AcpLaunchProfile {
             account_wrapper,
             hub_id: source_runtime.and_then(crate::accounts::hub::launch::session_hub_id),
-            connector_envs: crate::connectors::project_cli_env_for_acp_resume(project),
+            connector_envs: crate::connectors::project_cli_env_for_acp_resume(project, session),
             append_system_prompt_file,
             developer_instructions,
             full_gbot_connectors: false,
@@ -946,8 +946,10 @@ pub(crate) fn create_agent_fork_session_params(
             "accountProvider",
             "accountName",
             "accountColor",
+            crate::accounts::space_pool::PICK_KEY,
             crate::accounts::hub::launch::RUNTIME_KEY,
             "markedHandovers",
+            crate::flow_agent::FLOW_CHAT_KEY,
         ] {
             if let Some(value) = source_runtime.get(key).filter(|v| !v.is_null()) {
                 runtime.insert(key.to_string(), value.clone());

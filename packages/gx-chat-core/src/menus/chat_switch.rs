@@ -84,7 +84,7 @@ fn chat_agents(state: &ChatState) -> Option<&Value> {
 /// another agent's model opens that sheet. Only once a read has answered, so a chat that is still
 /// loading never looks like an older computer's.
 pub fn hands_off(state: &ChatState) -> bool {
-    state.session.agents_read
+    state.session.agent_fields_known
         && state.session.available_agents.is_none()
         && state.session.chat_agents.is_none()
         && state

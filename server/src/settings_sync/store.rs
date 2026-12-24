@@ -43,6 +43,8 @@ pub(crate) struct SyncStore {
     /// Each value category's keys and values as the last sync left this computer (missing while
     /// the category is off, so turning it on seeds again).
     pub(crate) value_baselines: BTreeMap<String, BTreeMap<String, Value>>,
+    /// Ghostex Flow's lanes as the last sync left them here (flow_bridge.rs); none before the first.
+    pub(crate) flow_baseline: Option<BTreeMap<String, Value>>,
     pub(crate) peers: BTreeMap<String, PeerRecord>,
     /// The times one sync step moved several projects between Spaces here, or took one out,
     /// newest last.

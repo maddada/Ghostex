@@ -171,6 +171,8 @@ fn keeps_its_agent(db: &Connection, session: &Value) -> Option<&'static str> {
         Some("A chat an app opened with this GBot keeps its agent.")
     } else if Role::of(db, session).is_visiting_bot(session) {
         Some("This GBot's chat runs for another computer, so its agent stays.")
+    } else if crate::flow_agent::is_flow_chat(session) {
+        Some("The chat with Flow keeps its agent.")
     } else {
         None
     }

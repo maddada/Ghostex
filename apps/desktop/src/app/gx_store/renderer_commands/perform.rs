@@ -418,6 +418,9 @@ impl GhostexGpuiApp {
                             "ok": false,
                         }));
                     }
+                    if agent_session.is_none() && self.islands_show_agent_page(&message, cx) {
+                        return Ok(json!({ "accepted": true, "action": action, "ok": true }));
+                    }
                     self.open_browser_url_from_renderer_command(message, window, cx);
                     if let (Some(agent_session), Some(project_id)) = (agent_session, &project_id) {
                         self.note_agent_browser_page(agent_session, project_id);

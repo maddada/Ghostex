@@ -14,6 +14,8 @@ mod menu;
 mod model;
 mod render;
 mod tooltip;
+#[cfg(not(ghostex_web))]
+mod window_modes;
 
 pub(crate) use model::*;
 #[cfg(not(ghostex_web))]

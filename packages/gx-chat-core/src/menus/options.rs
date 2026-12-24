@@ -155,7 +155,7 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         }
         None => Vec::new(),
     };
-    if state.session.non_cli_mode {
+    if state.session.is_native() {
         option_descriptors.retain(|descriptor| !is_mode_button(descriptor));
         for descriptor in option_descriptors
             .iter_mut()
@@ -182,7 +182,7 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
     let can_pick_model = (!state.session.pending_model_selection.is_absent()
         || state.messages.snapshot.is_none())
         && provider.is_some();
-    let queued_controls = state.session.non_cli_mode
+    let queued_controls = state.session.is_native()
         || matches!(
             catalog.as_ref().map(|catalog| catalog.model_icon.as_str()),
             Some("codex")
@@ -211,7 +211,7 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         has_provider: provider.is_some(),
         selection_error: selection_error.clone(),
         unavailable_modes: state.session.unavailable_modes.clone(),
-        non_cli_mode: state.session.non_cli_mode,
+        non_cli_mode: state.session.is_native(),
         claude_chrome: state.session.claude_chrome.clone(),
         switch_to_terminal_hidden: crate::extras::native_switch::switch_to_terminal_based_hidden(
             state,
@@ -318,7 +318,10 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
     }
     // CDXC:SessionChat 2026-12-20 DECISION: Keep the early picker, but never
     // present the catalog's first model as a confirmed launch choice.
-    let waiting_for_model = state.messages.snapshot.is_none()
+    // CDXC:SessionChat 2026-12-24 WHY: a running agent's screen is read after the first snapshot, and
+    // the default stood in as this chat's model until then. gxserver says `screenProbed` once it has
+    // looked, and at once for a chat that is not running, so the default shows only after that.
+    let waiting_for_model = (state.messages.snapshot.is_none() || !state.session.screen_probed)
         && catalog
             .as_ref()
             .is_some_and(|cat| !values.contains_key(&cat.model.id));

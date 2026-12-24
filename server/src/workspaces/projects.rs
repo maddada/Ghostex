@@ -42,6 +42,51 @@ pub(crate) fn is_config_folder_project(project: &Value) -> bool {
             .is_some_and(|path| comparable_path(path) == *config_dir)
 }
 
+/// Name given to the Ghostex config folder's project when no project has that path yet; an
+/// existing one keeps its name. Not "Ghostex", which is the repository's own project.
+const CONFIG_PROJECT_NAME: &str = "Ghostex config";
+
+/// The Ghostex config folder's project, ready for a chat Ghostex starts in it: the one registered
+/// for that path (brought back when it was put away), or a new one.
+pub(crate) fn config_folder_project(
+    state: &crate::server::AppState,
+    repository: &DomainRepository<'_>,
+    db: &rusqlite::Connection,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let known: Vec<String> = repository
+        .list_projects()?
+        .iter()
+        .filter_map(|project| project.get("projectId").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect();
+    let mut project_params = Map::new();
+    project_params.insert(
+        "path".to_string(),
+        json!(state.paths.app_config_dir.to_string_lossy().to_string()),
+    );
+    project_params.insert("name".to_string(), json!(CONFIG_PROJECT_NAME));
+    let project = repository.add_project_path(&project_params)?;
+    let project_id = project
+        .get("projectId")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| DomainStateError::corrupt_state("Missing projectId."))?;
+    if known.contains(&project_id) {
+        crate::server::restore_parked_project_for_new_session(state, db, repository, &project_id)?;
+        return Ok(repository.get_project(&project_id)?.unwrap_or(project));
+    }
+    let project = place_added_project(repository, db, project, params)?;
+    crate::server::schedule_presentation_project_delta(
+        state,
+        db,
+        repository,
+        &project_id,
+        "projectAdded",
+    )?;
+    Ok(project)
+}
+
 fn comparable_path(path: &str) -> String {
     let path = path.trim().replace('\\', "/");
     let path = path.trim_end_matches('/');

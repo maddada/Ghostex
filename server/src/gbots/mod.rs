@@ -109,7 +109,7 @@ pub(crate) use folder::write_atomic as write_private_file;
 pub(crate) use markers::keep_gbot_marks;
 pub(crate) use memory::{
     coordinator_remember as gbot_coordinator_remember, observe_activity as observe_gbot_activity,
-    observe_reflection as observe_gbot_reflection,
+    observe_reflection as observe_gbot_reflection, redact as redact_secrets,
 };
 pub(crate) use presentation::{
     insert_gbots_project_presentation, insert_gbots_session_presentation,

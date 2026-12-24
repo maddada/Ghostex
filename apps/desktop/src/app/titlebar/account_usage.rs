@@ -992,6 +992,7 @@ impl GhostexGpuiApp {
                             Ok(result) => {
                                 // The Limits cards' saved order is this computer's (limits_order.rs).
                                 if machine == "local" {
+                                    this.flow_space_look_for_added(cx);
                                     let order = result["limitsOrder"].as_array().map(|keys| {
                                         keys.iter().filter_map(|key| key.as_str().map(str::to_string)).collect::<Vec<_>>()
                                     });

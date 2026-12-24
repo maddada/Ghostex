@@ -795,7 +795,7 @@ pub fn handle_with_ids(
         }
 
         ActionKind::TerminalTailHover => {
-            if state.session.non_cli_mode {
+            if state.session.is_native() {
                 return Vec::new();
             }
             let request_id = next_request_id();

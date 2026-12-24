@@ -312,7 +312,7 @@ impl GhostexGpuiApp {
             .map(ghostex_gx_core::SessionKey::to_sidebar_session_id)
     }
 
-    fn sidebar_group_hidden(&self, group_id: &str) -> bool {
+    pub(super) fn sidebar_group_hidden(&self, group_id: &str) -> bool {
         self.gx_store
             .sidebar_ui
             .state()
@@ -411,6 +411,11 @@ impl GhostexGpuiApp {
         sidebar_session_id: &str,
         cx: &mut gpui::Context<Self>,
     ) -> Option<usize> {
+        // Ghostex Flow's list opens the lane, and its Space is not the project's.
+        #[cfg(not(ghostex_web))]
+        if self.gx_store_flow_reveal(sidebar_session_id, cx) {
+            return None;
+        }
         // The Unified list draws none of the Project sidebar's headings, so it opens its own shelf,
         // project group and filter first, whether or not the Project list can place the row.
         self.gx_store_unified_reveal(sidebar_session_id, cx);
@@ -425,6 +430,16 @@ impl GhostexGpuiApp {
                 now_ms,
             )
         }?;
+        // In Ghostex Flow only a lane's chat picks a Space, and a bot is in none.
+        #[cfg(not(ghostex_web))]
+        let plan = match self.islands_on() {
+            true => ghostex_gx_core::SidebarRevealPlan {
+                select_space: None,
+                remember_space: None,
+                ..plan
+            },
+            false => plan,
+        };
         let mut changed = 0;
         for intent in plan.intents(self.gx_store.sidebar_ui.state()) {
             if self.gx_store_apply_sidebar_ui_intent_unbuilt(intent, cx) {

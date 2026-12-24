@@ -590,7 +590,7 @@ impl GhostexGpuiApp {
             }
             SessionPopupTarget::New(frame) => {
                 self.session_popup_save_open_list();
-                self.open_session_popup_window(vec![key], Some(frame), true, false, cx);
+                self.open_session_popup_window(vec![key], Some(frame), true, false, true, cx);
             }
         }
     }

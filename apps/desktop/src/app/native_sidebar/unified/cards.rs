@@ -271,6 +271,7 @@ impl GhostexGpuiApp {
             title: card.session.title().to_owned(),
             scale: appearance.scale,
             refused: Default::default(),
+            hint: Default::default(),
             // A local card kept the pinned drop it always had (`unified_pinned_drop_command` says
             // whether it takes it); a card of another computer that only drags to panes takes none.
             panes_only: !reorders

@@ -51,6 +51,7 @@ impl NativeChatView {
             "auto-named" => self.auto_named_card(card, p),
             "fork-boundary" => self.fork_boundary_row(card, p),
             "forked-from" => self.forked_from_row(id, card, p, cx),
+            "worktree-ready" if self.config.in_flow => div().into_any_element(),
             "worktree-ready" => self.worktree_ready_row(id, card, p, cx),
             "goal" => self.goal_card(id, card, p, cx),
             "command-output" => self.command_output_card(id, card, p, cx),
