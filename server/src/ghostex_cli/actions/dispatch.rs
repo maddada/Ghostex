@@ -16,7 +16,9 @@ pub fn send_gxserver_cli_action(action: &str, payload: &Value, flags: &Flags) ->
     and unsupported-action failures stay daemon-owned.
     */
     match action {
-        "listSessions" => sessions::fetch_gxserver_session_list(flags),
+        "listSessions" => {
+            sessions::fetch_gxserver_session_list(flags, sessions::ListParts::Everything)
+        }
         "state" | "dumpState" => sessions::fetch_gxserver_state(flags),
         "createQuickTerminal" => create_gxserver_quick_terminal(payload, flags),
         "createSession" => create_gxserver_session(payload, flags),

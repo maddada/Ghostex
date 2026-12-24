@@ -30,6 +30,9 @@ pub(crate) enum SettingsTabId {
     SidebarLook,
     Sidebar,
     Terminal,
+    /// macOS Permissions (id `macPermissions`): what macOS lets Ghostex do on each Mac
+    /// (tabs/mac_permissions.rs), the System group's first page.
+    MacPermissions,
     Notifications,
     FilesLinks,
     /// Browser (id `browser`), right after Files & Links (CDXC:Settings 2026-11-26 at `RAIL_ORDER`).
@@ -68,7 +71,7 @@ pub(crate) enum SettingsTabId {
     Accounts,
     /// Coordinators (id `coordinators`): the setup every coordinator shares (tabs/coordinators.rs).
     Coordinators,
-    /// Permissions (id `permissions`): how agents ask before acting (tabs/permissions.rs).
+    /// Agent Permissions (id `permissions`): how agents ask before acting (tabs/permissions.rs).
     Permissions,
     Autopilot,
     Boosts,
@@ -124,14 +127,14 @@ pub(crate) enum RailTier {
     Working,
     /// Input: Hotkeys, Dictation, Voice Agent.
     Input,
-    /// Agents, Coordinators, Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer
-    /// Use, Grok Bot.
+    /// Agents, Coordinators, Agent Permissions, Autopilot, Secrets, Integrations, Browser Use,
+    /// Computer Use, Grok Bot.
     AgentsAccounts,
     /// Accounts on its own, right under Agents (CDXC:Settings 2026-12-12 at `RailTier`).
     Accounts,
     /// Remote, Sync, Collab, Sharing.
     Connections,
-    /// Notifications, Power & Sleep.
+    /// macOS Permissions, Notifications, Power & Sleep.
     System,
     /// Extensions catalog and each enabled built-in extension's page.
     Extensions,
@@ -236,7 +239,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 52] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 53] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -286,6 +289,8 @@ impl SettingsTabId {
         SettingsTabId::Sync,
         SettingsTabId::Collab,
         SettingsTabId::Sharing,
+        // CDXC:MacPermissions 2026-12-24 DECISION: User (Q2563-Q2565, on the design page): "macOS Permissions", one list of everything macOS has to allow, is the System group's first page, and the agents' page is renamed Agent Permissions (its `permissions` id stays, so saved navigation, `ghostex settings open --tab permissions` and older phones keep working). Listed on a Mac, and elsewhere once a connected computer is one (`mac_permissions_listed` in tabs/mac_permissions.rs).
+        SettingsTabId::MacPermissions,
         SettingsTabId::Notifications,
         SettingsTabId::PowerSleep,
         SettingsTabId::Extensions,
@@ -375,7 +380,9 @@ impl SettingsTabId {
             | SettingsTabId::Sync
             | SettingsTabId::Collab
             | SettingsTabId::Sharing => RailTier::Connections,
-            SettingsTabId::Notifications | SettingsTabId::PowerSleep => RailTier::System,
+            SettingsTabId::MacPermissions
+            | SettingsTabId::Notifications
+            | SettingsTabId::PowerSleep => RailTier::System,
             SettingsTabId::Extensions
             | SettingsTabId::Workspaces
             | SettingsTabId::CloudBoxes
@@ -433,6 +440,7 @@ impl SettingsTabId {
             SettingsTabId::SidebarLook => "sidebarLook",
             SettingsTabId::Sidebar => "sidebar",
             SettingsTabId::Terminal => "terminal",
+            SettingsTabId::MacPermissions => "macPermissions",
             SettingsTabId::Notifications => "notifications",
             SettingsTabId::FilesLinks => "tools",
             SettingsTabId::Browser => "browser",
@@ -522,6 +530,7 @@ impl SettingsTabId {
             SettingsTabId::SidebarLook => "Sidebar",
             SettingsTabId::Sidebar => "Sessions",
             SettingsTabId::Terminal => "Terminal",
+            SettingsTabId::MacPermissions => "macOS Permissions",
             SettingsTabId::Notifications => "Notifications",
             SettingsTabId::FilesLinks => "Files & Links",
             SettingsTabId::Browser => "Browser",
@@ -548,7 +557,7 @@ impl SettingsTabId {
             SettingsTabId::MediaGen => "Media Gen",
             SettingsTabId::Accounts => "Accounts",
             SettingsTabId::Coordinators => "Coordinators",
-            SettingsTabId::Permissions => "Permissions",
+            SettingsTabId::Permissions => "Agent Permissions",
             SettingsTabId::Autopilot => "Autopilot",
             SettingsTabId::Boosts => "Boosts",
             SettingsTabId::Collab => "Shared Chats",
@@ -581,6 +590,7 @@ impl SettingsTabId {
             SettingsTabId::SidebarLook => "titlebar/layout-sidebar-left-expand.svg",
             SettingsTabId::Sidebar => "modals/settings/layout-sidebar.svg",
             SettingsTabId::Terminal => "modals/settings/terminal-2.svg",
+            SettingsTabId::MacPermissions => "modals/settings/brand-apple.svg",
             SettingsTabId::Notifications => "modals/settings/bell.svg",
             SettingsTabId::FilesLinks => "modals/settings/file-text.svg",
             // browser.svg is Window & Layout's.
@@ -1006,7 +1016,7 @@ mod tests {
                         "Background model",
                         "Media Gen",
                         "Coordinators",
-                        "Permissions",
+                        "Agent Permissions",
                         "Autopilot",
                         "Secrets",
                         "Integrations",
@@ -1021,7 +1031,11 @@ mod tests {
                     "Connections",
                     vec!["Devices", "Sync", "Shared Chats", "Share Links"]
                 ),
-                ("System", "System", vec!["Notifications", "Power & Sleep"]),
+                (
+                    "System",
+                    "System",
+                    vec!["macOS Permissions", "Notifications", "Power & Sleep"]
+                ),
                 (
                     "Extensions",
                     "Extensions",

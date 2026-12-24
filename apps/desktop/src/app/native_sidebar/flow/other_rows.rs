@@ -1,5 +1,5 @@
-//! The rows that are neither a lane nor a chat: Ungrouped, Recent, More chats, "12 older chats" and
-//! what an empty list says.
+//! The rows that are neither a lane nor a chat: a lane's Threads, Pinned and Chats, Ungrouped, Recent,
+//! More chats, "12 older chats" and what an empty list says.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -27,6 +27,10 @@ use crate::app::native_sidebar::{decorations, status, threads};
 
 /// What the line says that folds older chats away, with the ones the user put away.
 fn older_label(older: &FlowOlderRow) -> String {
+    if matches!(older.fold, FlowFold::ThreadsOlder(_)) && older.parked + older.snoozed == 0 {
+        // Classic's own words for them.
+        return threads::older_threads_label(older.shown, older.older as u64, older.finished);
+    }
     if older.shown {
         return tr(match (older.older, older.parked, older.snoozed) {
             (0, _, 0) => "Hide parked chats",
@@ -64,9 +68,13 @@ impl GhostexGpuiApp {
         let hovered = self.native_sidebar.hovered_session.as_deref() == Some(row_id.as_str())
             && !cx.has_active_drag();
         let top = heading.fold == FlowFold::Ungrouped;
-        let empty = heading.count == 0;
+        // Threads counts the current ones, as Classic does, and older ones can be all it has.
+        let empty = top && heading.count == 0;
         let (label, height, ink) = match heading.fold {
             FlowFold::Ungrouped => ("Ungrouped", SESSION_HEIGHT, 1.0),
+            FlowFold::Threads(_) => ("Threads", SECTION_HEADING_HEIGHT, 0.34),
+            FlowFold::LanePinned(_) => ("Pinned", SECTION_HEADING_HEIGHT, 0.34),
+            FlowFold::LaneChats(_) => ("Chats", SECTION_HEADING_HEIGHT, 0.34),
             FlowFold::Recent => ("Recent", SECTION_HEADING_HEIGHT, 0.34),
             _ => ("More chats", SECTION_HEADING_HEIGHT, 0.34),
         };
@@ -104,7 +112,7 @@ impl GhostexGpuiApp {
                         .text_color(ink_color.opacity(if top { 1.0 } else { 0.58 }))
                 })
             })
-            // Ungrouped has its arrow where the lanes have their crowns; the headings in it stand
+            // Ungrouped has its arrow where the lanes have their crowns; the other headings stand
             // where the chats' icons do.
             .when(top, |row| {
                 row.child(
@@ -139,7 +147,14 @@ impl GhostexGpuiApp {
                 })
             })
             .child(div().flex_1())
-            .when(!open && !empty, |row| {
+            .when_some(heading.crew, |row, badge| {
+                row.child(threads::crew_badge(
+                    u64::from(badge.count),
+                    threads::crew_tint(badge.tone, appearance),
+                    appearance,
+                ))
+            })
+            .when(!open && heading.count > 0, |row| {
                 match heading.status.any() && !hovered {
                     true => row.child(status::folded_status_indicator(
                         heading.status.working,
@@ -150,6 +165,7 @@ impl GhostexGpuiApp {
                         scale,
                         titlebar_background(),
                     )),
+                    false if heading.crew.is_some() => row,
                     false => row.child(section_count_label(heading.count, scale)),
                 }
             })

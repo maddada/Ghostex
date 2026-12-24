@@ -111,6 +111,7 @@ pub(crate) mod languages;
 pub(crate) mod live_activity;
 pub mod logging;
 pub(crate) mod lru_map;
+pub(crate) mod mac_permissions;
 pub(crate) mod machine_extensions;
 pub(crate) mod machine_integrations;
 pub(crate) mod managed_tools;
