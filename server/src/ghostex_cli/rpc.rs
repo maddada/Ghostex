@@ -1817,7 +1817,7 @@ fn start_gxserver_tailcat_tunnel(
 
 fn tailcat_missing_error(target: &Target) -> CliError {
     CliError::Connection(format!(
-        "Could not set up tailcat gxserver profile{} because no \"tailcat\" {} or newer was found. Install it in Settings › Devices › Easy Connect, or point GHOSTEX_TAILCAT_BIN at one.",
+        "Could not set up tailcat gxserver profile{} because no \"tailcat\" {} or newer was found. Install it in Settings › Devices › Pairing & access, or point GHOSTEX_TAILCAT_BIN at one.",
         target.profile_suffix(),
         ghostex_paths::tailcat::TAILCAT_MIN_VERSION
     ))
