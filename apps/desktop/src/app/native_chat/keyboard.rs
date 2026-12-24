@@ -605,7 +605,21 @@ impl NativeChatView {
         let card_up = this.snapshot["noticeVisible"] == true
             || (this.snapshot["questionCard"]["visible"] == true
                 && this.snapshot["prompt"]["kind"] == "approval");
-        if secondary && card_up && (event.is_held || this.unsend_on_escape(cx)) {
+        // What is open over the chat box, and a recording, close first too, as they do with no card up: Escape meant for them denied the approval.
+        if secondary
+            && card_up
+            && (event.is_held
+                || this.close_send_popup(cx)
+                || this.dismiss_compact_prompt(cx)
+                || this.cancel_dictation(cx)
+                || this.unsend_on_escape(cx))
+        {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
+        if secondary && card_up && this.maximized_window.is_some() {
+            this.close_maximized(cx);
             cx.stop_propagation();
             window.prevent_default();
             return;
