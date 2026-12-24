@@ -193,7 +193,7 @@ fn microphone() -> Option<String> {
     }
     #[cfg(target_os = "macos")]
     {
-        crate::app::voice_agent::audio_mac::listening_input()
+        microphones::listening_input()
     }
     #[cfg(not(target_os = "macos"))]
     {
