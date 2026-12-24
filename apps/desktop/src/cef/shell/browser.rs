@@ -21,6 +21,21 @@ pub(crate) fn next_page_appearance_devtools_message_id() -> c_int {
 thread_local! {
     /// Set while `create_without_activating_window` runs.
     static CREATING_WITHOUT_ACTIVATION: Cell<bool> = const { Cell::new(false) };
+    /// Set while `create_with_cpu_frames` runs.
+    static CREATING_WITH_CPU_FRAMES: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `create` with every windowless page it makes on CPU frames: for a page whose GPU frames
+/// never showed (app/element/blank_page.rs). CEF fixes the kind of frames when a page is made.
+pub fn create_with_cpu_frames<R>(create: impl FnOnce() -> R) -> R {
+    let was = CREATING_WITH_CPU_FRAMES.with(|flag| flag.replace(true));
+    let result = create();
+    CREATING_WITH_CPU_FRAMES.with(|flag| flag.set(was));
+    result
+}
+
+pub(super) fn creating_with_cpu_frames() -> bool {
+    CREATING_WITH_CPU_FRAMES.with(Cell::get)
 }
 
 /// Runs `create` with every browser it creates made without activating the window it is put in.
@@ -672,6 +687,19 @@ impl CefBrowser {
     /// drags.
     pub fn offscreen_view(&self) -> &Arc<OffscreenView> {
         &self.view
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.browser.borrow().is_loading() != 0
+    }
+
+    /// Asks a windowless page to draw all of itself again.
+    pub fn draw_again(&self) {
+        let browser = self.browser.borrow();
+        if let Some(host) = browser.host() {
+            host.invalidate(cef::PaintElementType::VIEW);
+            self.view.frame_rate().note_load_activity(&browser);
+        }
     }
 
     /// The page's CEF browser, for the element's input.
