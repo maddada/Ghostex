@@ -344,6 +344,7 @@ impl GhostexGpuiApp {
                 return;
             };
             view.update(app, |this, cx| {
+                this.native_sidebar.hint_rows.note(&bounds_id, bounds);
                 if this.native_sidebar.session_card_bounds.get(&bounds_id) != Some(&bounds) {
                     this.native_sidebar
                         .session_card_bounds

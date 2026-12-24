@@ -9,7 +9,7 @@ mod placement;
 mod switch_request;
 
 pub(crate) use placement::{
-    ToastPlacement, begin_toast_frame, drawn_chat_marker, note_sidebar_row, sidebar_rows_start,
+    BesideSidebar, ToastPlacement, begin_toast_frame, drawn_chat_marker, note_sidebar_row,
 };
 
 pub(crate) const GPUI_APP_TOAST_WIDTH: f32 = 356.0;

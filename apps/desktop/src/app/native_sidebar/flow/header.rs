@@ -13,28 +13,7 @@ use crate::app::native_sidebar::selectors::{
 };
 
 impl GhostexGpuiApp {
-    /// The header and the list, while the sidebar lists the lanes.
-    pub(in crate::app::native_sidebar) fn render_native_flow(
-        &mut self,
-        snapshot: &NativeSidebarSnapshot,
-        appearance: &SidebarAppearance,
-        window: &gpui::Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> Option<(AnyElement, AnyElement)> {
-        if !self.flow_lanes_listed() {
-            return None;
-        }
-        let header = self.render_native_flow_header(snapshot, appearance, window, cx);
-        let leaving = self.native_sidebar.space_gesture.exiting_flow();
-        let view = leaving.or(self.native_sidebar.flow.view.as_ref()).cloned();
-        let list = match view {
-            Some(view) => self.render_native_flow_list(view, &snapshot.hud, appearance, cx),
-            None => div().into_any_element(),
-        };
-        Some((header, list))
-    }
-
-    fn render_native_flow_header(
+    pub(in crate::app::native_sidebar) fn render_native_flow_header(
         &mut self,
         snapshot: &NativeSidebarSnapshot,
         appearance: &SidebarAppearance,

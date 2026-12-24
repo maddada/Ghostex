@@ -333,8 +333,6 @@ fn move_in_place(state: &AppState, plan: &Plan) -> Result<(Value, bool), DomainS
         crate::server::session_change_committed(state, &repository, &plan.project_id, &old);
         crate::server::session_change_committed(state, &repository, &target_id, &new);
     }
-    if crate::flow_lanes::flow_on(&state.paths) {
-        crate::flow_lanes::tell_clients(state);
-    }
+    crate::flow_lanes::tell_clients(state);
     Ok((moved, fresh))
 }
