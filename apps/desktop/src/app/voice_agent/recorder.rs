@@ -346,6 +346,11 @@ impl ActiveRecording {
         Duration::from_millis(sound * 1000 / u64::from(SAMPLE_RATE * 2))
     }
 
+    /// The file it is written to, for [`read_sound`].
+    pub(crate) fn path(&self) -> &Path {
+        &self.recording.path
+    }
+
     /// Whether the microphone gives only silence, once (the recording goes on).
     pub(crate) fn take_silent(&self) -> bool {
         self.silent.swap(false, Ordering::SeqCst)
@@ -532,6 +537,24 @@ fn send_while_recording(
             }
         }
     }
+}
+
+/// The samples of the recording at `path` between two moments of it.
+pub(crate) fn read_sound(
+    path: &Path,
+    from: Duration,
+    until: Duration,
+) -> std::io::Result<Vec<i16>> {
+    let sample = |at: Duration| at.as_millis() as usize * SAMPLE_RATE as usize / 1000;
+    let bytes = read_from(
+        path,
+        wav_header(0).len() + sample(from) * 2,
+        (sample(until) - sample(from)) * 2,
+    )?;
+    Ok(bytes
+        .chunks_exact(2)
+        .map(|sample| i16::from_le_bytes([sample[0], sample[1]]))
+        .collect())
 }
 
 /// Up to `most` bytes of `path` from byte `offset` on.

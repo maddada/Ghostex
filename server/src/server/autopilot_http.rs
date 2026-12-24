@@ -108,10 +108,10 @@ const LIMIT_RESETS_ONLY_YOU: &str = "Only the user can turn on \"Use a limit res
 const SUPERVISOR_ONLY_YOU: &str = "Only the user can change the agent, model or effort Autopilot's supervisor runs on, in Settings > Autopilot. Tell the user; never change it for them.";
 
 /// Lets Autopilot's supervisor approve removals Claude flagged as dangerous.
-const FLAGGED_SUPERVISOR_ONLY_YOU: &str = "Only the user can turn on \"Approve dangerous commands after checking with supervisor model\", in Settings > Autopilot or with ghostex autopilot flagged-removals supervisor in their own terminal outside Ghostex. Tell the user; never turn it on for them.";
+const FLAGGED_SUPERVISOR_ONLY_YOU: &str = "Only the user can turn on \"Approve dangerous commands after checking with supervisor model\", with ghostex autopilot flagged-removals supervisor in their own terminal outside Ghostex. Tell the user; never turn it on for them.";
 
 /// What Autopilot may approve without the user is the user's to widen.
-const MORE_ONLY_YOU: &str = "Only the user can let Autopilot do more: allow a hard limit, add an allowed folder, raise its level, let it answer approval cards or questions, turn on its check-up, or let it take read-only threads out of plan mode. They change it in Settings > Autopilot, or with ghostex autopilot in their own terminal outside Ghostex. Tell the user; never change it for them.";
+const MORE_ONLY_YOU: &str = "Only the user can let Autopilot do more: allow a hard limit, add an allowed folder, raise its level, let it answer approval cards or questions, turn on its check-up, or let it take read-only threads out of plan mode. They change it in Settings > Autopilot or Settings > Agent Permissions, or with ghostex autopilot in their own terminal outside Ghostex. Tell the user; never change it for them.";
 
 /// CDXC:Autopilot 2026-11-30 DECISION:
 /// User (Q306, "Stop agents turning Autopilot on themselves?"): "Only me". Turning Autopilot on, and putting a project or a session in it (or widening which sessions the switch covers), is the user's own call only: this computer's app, the CLI outside a Ghostex pane, a paired phone of any version. An agent's session token, or an agent in a pane that dropped it, is refused on `/api/autopilot` and in `ghostex autopilot` alike, and the refusal is kept in the security log. Turning it off, or taking a project or a session out, stays open to agents. Supersedes "turning Autopilot on is open to everyone unless the limit-reset switch is on" (2026-11-21).
