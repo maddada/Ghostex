@@ -6184,7 +6184,14 @@ version of the Projects features in Cursor and Claude Code.
 - **Finished threads are closed**: once the coordinator has committed a
   thread's work and expects nothing more from it, it marks the
   thread done and closes its session, so the sidebar keeps only work in flight
-  (it never closes a thread that is still working or waiting on you). A closed
+  (it never closes a thread that is still working or waiting on you). A thread
+  that is marked done by itself, because its work item finished, closes too, after
+  an hour of quiet. It stays open while something is left in it: a question or an
+  approval, a page you have not answered, a queued or half-written message,
+  background work, changes not committed or pushed, an open pull request, a merged worktree
+  to clean up, a pin or tag, or anything you wrote in it yourself. Threads that were
+  already done before Ghostex did this close under the same rules, a few at a time after
+  the update, except the ones the coordinator kept open on purpose. A closed
   thread is not lost: when a follow-up comes, the coordinator reopens it or
   messages it, and the same conversation resumes under the coordinator with
   everything it knew. A message you send it in its chat reopens it the same
@@ -6635,8 +6642,9 @@ version of the Projects features in Cursor and Claude Code.
   and stays in `item list --check` (and automatic system notes) until linked to
   an item (`item add --from R<n>` or `item link W<m> --from R<n>`) or skipped
   with a reason (`item skip R<n> "<why>"`), or until it is 7 days old. Linked
-  requests sit as checklist rows on the item (`item step --request R<n> --done`) and block `item done` until
-  every row is ticked; `item add` flags earlier matching live or archived items
+  requests sit as checklist rows on the item (`item step --request R<n> --done`), and they and the item's own
+  open steps block `item done` until every row is ticked; a finished piece of a bigger task waits for
+  the other pieces, and gets its Finished card as soon as the last of them is done, dropped or put off; `item add` flags earlier matching live or archived items
   (`Asked before:`), supports repeatable `--link`, compacts finished items older
   than 7 days into a searchable one-line archive (`item list --search`, `item
   restore`), moves real items on handover with `item transfer`, and blocks

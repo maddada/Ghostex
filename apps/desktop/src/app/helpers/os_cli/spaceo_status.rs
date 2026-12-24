@@ -209,7 +209,7 @@ fn gpui_spaceo_latest_version(fresh: bool) -> Option<String> {
 }
 
 /// Numeric `MAJOR.MINOR.PATCH` comparison; a part that is not a number counts as 0.
-fn gpui_compare_release_versions(left: &str, right: &str) -> std::cmp::Ordering {
+pub(crate) fn gpui_compare_release_versions(left: &str, right: &str) -> std::cmp::Ordering {
     let parts = |version: &str| -> Vec<u64> {
         version
             .split(['.', '-', '+'])
