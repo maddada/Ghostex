@@ -565,65 +565,6 @@ struct Delivery {
     batch_post_compaction: bool,
 }
 
-/// Fires any confirmed `AfterApproval` standing rules for the v2 coordinator owning
-/// `(project_id, session_id)` (either directly or as a linked worker thread), used when the owner
-/// answers a Live page (`visual_pages/answers.rs`) or an Inbox/needs-you question
-/// (`session_needs_you/api.rs`, W218 review M1).
-pub(crate) fn notify_after_approval_for_session(
-    state: &AppState,
-    db: &rusqlite::Connection,
-    project_id: &str,
-    session_id: &str,
-    subject_ref: &str,
-    subject_title: &str,
-) -> bool {
-    let coord_key = if coordinators::read_coordinator(db, project_id, session_id)
-        .ok()
-        .flatten()
-        .is_some()
-    {
-        (project_id.to_string(), session_id.to_string())
-    } else if let Ok(Some(thread)) = coordinators::read_thread(db, project_id, session_id) {
-        thread.coordinator_key()
-    } else {
-        return false;
-    };
-    if !coordinators::is_coordinator_v2(db, &coord_key) {
-        return false;
-    }
-    let Some(live_target) = resolve_live_report_target_with_db(state, db, &coord_key) else {
-        return false;
-    };
-    let clean_ref = subject_ref.trim();
-    let clean_title = subject_title.trim();
-    let Some(block) = coordinators::standing_rules::matching_wakeup_block(
-        db,
-        &coord_key,
-        coordinators::RuleTrigger::AfterApproval,
-        (!clean_ref.is_empty()).then_some(clean_ref),
-        (!clean_title.is_empty()).then_some(clean_title),
-        None,
-    ) else {
-        return false;
-    };
-    let req_suffix = if clean_ref.is_empty() {
-        now_ms().to_string()
-    } else {
-        clean_ref.to_string()
-    };
-    enqueue_active_send(
-        db,
-        PendingActiveSend {
-            target: live_target,
-            remote_server_id: None,
-            message: block,
-            request_id: format!("rule-after-approval:{req_suffix}"),
-            scope_sync: None,
-        },
-    );
-    true
-}
-
 fn active_pipeline_sweep_due(now: i64) -> bool {
     use std::sync::atomic::{AtomicI64, Ordering};
     static LAST_SWEEP_MS: AtomicI64 = AtomicI64::new(0);
@@ -5746,6 +5687,18 @@ pub(crate) fn handle_coordinator_http_with_caller(
         };
         super::coordinator_held_cards::post_released_done_cards(state, db, repository, &coord_key);
     }
+    if owner_caller
+        && matches!(
+            endpoint_path,
+            "/api/coordinatorWork" | "/api/coordinatorBoard"
+        )
+        && matches!(
+            params.get("op").and_then(Value::as_str),
+            Some("answer" | "reply")
+        )
+    {
+        note_item_answer(state, db, params, &mut output.result);
+    }
     // Active coordinator hooks after `/api/coordinatorWork` (`W181`, Q1119):
     // 1. Scope-version update push + stale review Live page retirement (`scope-version-guard`).
     // 2. Wake coordinator when `delivered`, `drop`, or non-worker `done` unblocks waiting items
@@ -5907,33 +5860,6 @@ pub(crate) fn handle_coordinator_http_with_caller(
                     scope_sync: None,
                 });
             }
-        } else if coord_is_v2 && op == "answer" && owner_caller {
-            let item_ref = output.result["ref"].as_str().unwrap_or_default();
-            let title = output.result["title"].as_str().unwrap_or(item_ref);
-            let live_target = resolve_live_report_target_with_db(state, db, &coord_key)
-                .unwrap_or_else(|| coord_key.clone());
-            if let Some(block) = coordinators::standing_rules::matching_wakeup_block(
-                db,
-                &coord_key,
-                coordinators::RuleTrigger::AfterApproval,
-                (!item_ref.is_empty()).then_some(item_ref),
-                (!title.is_empty()).then_some(title),
-                None,
-            ) {
-                enqueue_active_send(
-                    db,
-                    PendingActiveSend {
-                        target: live_target,
-                        remote_server_id: None,
-                        message: block,
-                        request_id: format!("rule-after-approval:{item_ref}:{}", now_ms()),
-                        scope_sync: None,
-                    },
-                );
-                if let Some(obj) = output.result.as_object_mut() {
-                    obj.insert("afterApprovalTriggered".to_string(), json!(true));
-                }
-            }
         } else if coord_is_v2
             && (op == "drop" || (op == "done" && !worker_scoped))
             && output.result.get("alreadyDone") != Some(&Value::Bool(true))
@@ -6089,6 +6015,70 @@ pub(crate) fn handle_coordinator_http_with_caller(
         }
     }
     Ok(output.result)
+}
+
+/// Tells "After your approval" rules what the user answered on a work item, from its card
+/// (`/api/coordinatorBoard`, every app) or a request about the item itself.
+fn note_item_answer(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    params: &Map<String, Value>,
+    result: &mut Value,
+) {
+    let text = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+    };
+    let item = result.get("work").unwrap_or(result);
+    let item_ref = item["ref"].as_str().unwrap_or_default();
+    let settled = |ask: &&Value| ask["open"] != true && !ask["answered"].is_null();
+    let asks = || {
+        item["asks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(settled)
+    };
+    // A request that names no question answered the one settled last.
+    let ask = if text("ask").is_empty() {
+        asks().max_by_key(|ask| ask["settledAt"].as_str().unwrap_or_default())
+    } else {
+        asks().find(|ask| {
+            ask["tag"]
+                .as_str()
+                .is_some_and(|tag| tag.eq_ignore_ascii_case(text("ask")))
+        })
+    };
+    let (reference, title) = match ask {
+        Some(ask) => (
+            format!("{item_ref} {}", ask["tag"].as_str().unwrap_or_default()),
+            ask["text"].as_str().unwrap_or_default().to_string(),
+        ),
+        // The user's own words on an item that asked nothing answer no question.
+        None if text("op") == "reply" => return,
+        None => (
+            item_ref.to_string(),
+            item["title"].as_str().unwrap_or(item_ref).to_string(),
+        ),
+    };
+    let said = ask
+        .and_then(|ask| ask["answered"].as_str())
+        .unwrap_or_else(|| text("answer"));
+    let noted = super::after_approval::note_answer(
+        state,
+        db,
+        text("projectId"),
+        text("sessionId"),
+        super::after_approval::Subject {
+            reference: reference.trim(),
+            title: &title,
+        },
+        coordinators::is_clear_yes(&title, said),
+    );
+    noted.note_in(result);
 }
 
 /// Where a consolidated Finished card landed, its release and its note, from the pieces it speaks

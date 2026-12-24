@@ -111,6 +111,9 @@ USAGE
   ghostex coordinator rule add [--when always|after-merge|after-done|after-approval|before-done|when-unowned]
                               "<rule text>" [--coordinator <ref>] [--json]
   ghostex coordinator rule remove <SR1> [--coordinator <ref>] [--json]
+    after-approval rules start only on the user's clear yes ("Yes", "Approve", "Merge both").
+    After any other answer the work waits on the user's Inbox card "Work waits for your yes":
+    don't start it yourself.
   ghostex coordinator set-goal <text> [--coordinator <ref>]
   ghostex coordinator set-instructions (<text> | --body-file <path|->) [--coordinator <ref>]
   ghostex coordinator edit [--goal=<text>] [--instructions=<text>] [--notes-json=<json>]

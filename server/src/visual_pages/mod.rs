@@ -116,7 +116,7 @@ pub(crate) use publish::{
 pub(crate) use question_numbers::{number_opened_page, number_stored_page};
 pub(crate) use questions::{
     page_answered, page_overview, page_question_counts, page_questions, page_title,
-    stored_page_tags, written_questions,
+    stored_page_tags, written_questions, PageQuestion,
 };
 pub(crate) use retire::{
     handle_retire_visual_pages_http, is_page_retired, page_id_of, read_retired_page_ids,

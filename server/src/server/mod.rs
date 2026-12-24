@@ -112,6 +112,7 @@ use crate::{
 use axum::http::Request;
 
 pub(crate) mod accounts_http;
+pub(crate) mod after_approval;
 pub(crate) mod agent_cli_http;
 pub mod agent_http;
 mod agent_message_delivery_runtime;
@@ -227,7 +228,6 @@ pub(crate) use agent_default_model_menu::{
 pub(crate) use autopilot_http::{handle_autopilot_http, AUTOPILOT_ENDPOINTS};
 pub(crate) use boosts_http::handle_boosts_http;
 pub(crate) use coordinator_runtime::handle_coordinator_http;
-pub(crate) use coordinator_runtime::notify_after_approval_for_session;
 pub(crate) use coordinator_work_menu::{
     handle_coordinator_work_menu, COORDINATOR_WORK_MENU_ENDPOINT,
 };

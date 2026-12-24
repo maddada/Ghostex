@@ -47,7 +47,8 @@ pub enum RuleTrigger {
     AfterMerge,
     /// Wakes the coordinator whenever any work item finishes (code or non-code).
     AfterDone,
-    /// Wakes the coordinator whenever the user approves/answers a Live page or ask.
+    /// Wakes the coordinator when the user's answer to a Live page or ask is a clear yes
+    /// (clear_yes.rs); after any other answer the work waits on a card in its Inbox.
     AfterApproval,
     /// Surfaced as a checklist right before closing work items (`status` / `item done`).
     BeforeDone,

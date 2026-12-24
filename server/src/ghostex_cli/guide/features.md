@@ -6780,6 +6780,12 @@ version of the Projects features in Cursor and Claude Code.
   to add one, or press **+ Add standing rule**. From a terminal:
   `ghostex coordinator rule list|add|remove`. A rule that acts by itself (after a
   merge, for example) waits as **Pending confirm** until you confirm it.
+  An **After your approval** rule starts only on a clear yes, such as "Yes",
+  "Approve", "Go ahead" or "Merge both". After No, Skip, "Not yet", Done or any
+  other answer the work waits, on a card in the coordinator's Inbox called **Work waits
+  for your yes**. Press **Start** there to start it yourself, or dismiss the
+  card to leave it. A page with several questions starts the work only when every
+  answer is a clear yes, and a note you add has to read as a yes too.
 - **Playbook overrides**: every coordinator follows Ghostex's playbook (how it
   talks to you, starts and briefs threads, and reports back), which Ghostex
   keeps up to date with each release. To change how your coordinators work,

@@ -290,7 +290,7 @@ async fn end_unsend_window(state: &Arc<AppState>, id: &str, key: &str) {
         Ok(super::cards::Claim::Ready) => {}
         Ok(super::cards::Claim::Settled(record, answers)) => {
             super::answers::note_answered(&record, id, false);
-            super::answers::start_after_approval(state, &record, id).await;
+            super::answers::note_after_approval(state, &record, id).await;
             super::answers::refresh_after_answers(state.clone(), record, answers, id.to_string());
         }
         // The record could not be written (a full disk); the cards wait on it.
