@@ -971,8 +971,7 @@ fn another_can_take_over(
                     && d.usage_error.is_none()
                     && super::recovery::reading_time(d).is_some()
                     && !d.usage.is_empty()
-                    && d.usage
-                        .iter()
+                    && d.limits()
                         .filter(|w| super::autopilot::window_applies_to_model(w, model))
                         .all(|w| w.used_percent < 100.0)
             })

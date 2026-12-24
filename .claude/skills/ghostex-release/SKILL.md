@@ -141,6 +141,15 @@ newest release tag. A runtime that was rolled back (`ota-publish.mjs
 rollback-to-embedded`) is still live: an OTA-only release replaces the rollback
 and says so.
 
+**Move the phone update card.** After a full release with a new phone runtime,
+once that release's apps are live in the App Store and as the Android download,
+set `IPHONE_UPDATES_SINCE` and `ANDROID_UPDATES_SINCE` in
+`apps/desktop/src/app/native_sidebar/phone_card.rs` to that release (only the
+platform whose runtime changed), and the version in the "From a phone" part of
+`server/src/ghostex_cli/guide/features.md`. It ships with the next computer
+release: the "Update Ghostex on your phone" card then reaches everyone whose
+app gets no more over-the-air updates.
+
 The workflow's `dry_run` input (Actions UI only) exports, checks and signs but
 uploads nothing. Publishing goes through
 `.github/workflows/release-mobile-ota-publish.yml`, which the full release's

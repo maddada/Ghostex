@@ -806,6 +806,8 @@ pub struct GhostexGpuiApp {
     Startup and Settings-open hydration may both ask local gxserver for canonical agent policy. Keep only a runtime in-flight guard here so a missing daemon row is not seeded twice concurrently; the persisted values still live only in gxserver plus the central shared Settings render cache.
     */
     pub(crate) gxserver_agent_settings_reconciliation_in_flight: bool,
+    /// A lower permission level is being sent again (modals/settings_save.rs).
+    pub(crate) gxserver_unsent_level_retrying: bool,
     pub(crate) workspace_drop_feedback: Option<WorkspaceDropFeedback>,
     pub(crate) command_drop_feedback: Option<CommandPaneDropFeedback>,
     pub(crate) workspace_tab_drag_active: bool,

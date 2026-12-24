@@ -330,6 +330,7 @@ pub(crate) fn parse_notice_reset_at(
                 .map(|dt| dt.with_timezone(&chrono::Utc))
         })
         .unwrap_or(now);
+    let exact = anchor_override.is_some();
     if let Some(duration) = parse_notice_reset_duration(notice) {
         return Some(NoticeReset {
             at: anchor + duration,
@@ -339,7 +340,7 @@ pub(crate) fn parse_notice_reset_at(
     let details_match = notice
         .details
         .as_deref()
-        .and_then(|text| parse_reset_clock_text_with_zone(text, anchor));
+        .and_then(|text| parse_reset_clock_text_with_zone(text, anchor, exact));
     if let Some((at, true)) = details_match {
         return Some(NoticeReset {
             at,
@@ -350,7 +351,7 @@ pub(crate) fn parse_notice_reset_at(
     // limit line; read only the matched line plus its immediate wrapped continuation lines.
     let snippet_match = matched_limit_snippet(notice)
         .as_deref()
-        .and_then(|text| parse_reset_clock_text_with_zone(text, anchor));
+        .and_then(|text| parse_reset_clock_text_with_zone(text, anchor, exact));
     if let Some((at, true)) = snippet_match {
         return Some(NoticeReset {
             at,
@@ -366,7 +367,7 @@ pub(crate) fn parse_notice_reset_at(
     notice
         .detail
         .as_deref()
-        .and_then(|text| parse_reset_clock_text_with_zone(text, anchor))
+        .and_then(|text| parse_reset_clock_text_with_zone(text, anchor, exact))
         .map(|(at, _)| NoticeReset {
             at,
             kind: NoticeResetKind::Clock,
@@ -429,10 +430,12 @@ pub(crate) fn parse_reset_duration_text(text: &str) -> Option<chrono::Duration> 
 /// Parses a clock-time reset phrase (`resets 3pm (Europe/Berlin)`, `resets 2:50pm`,
 /// `resets Nov 30 at 7am (Asia/Dubai)`, `resets Dec 1, 1:59pm (UTC)`, `try again at 3:45 PM`)
 /// into `(utc_instant, has_explicit_timezone)`. Takes the last valid match in `text` so a newer
-/// banner wins over scrollback.
+/// banner wins over scrollback. `exact` says `anchor` is when the agent wrote the text, not when
+/// Ghostex first saw it.
 fn parse_reset_clock_text_with_zone(
     text: &str,
     anchor: chrono::DateTime<chrono::Utc>,
+    exact: bool,
 ) -> Option<(chrono::DateTime<chrono::Utc>, bool)> {
     let lower = text.to_ascii_lowercase();
     let mut best: Option<(usize, chrono::DateTime<chrono::Utc>, bool)> = None;
@@ -456,7 +459,7 @@ fn parse_reset_clock_text_with_zone(
                 } else {
                     rest
                 };
-                if let Some((at, explicit_zone)) = parse_clock_clause(clause, anchor) {
+                if let Some((at, explicit_zone)) = parse_clock_clause(clause, anchor, exact) {
                     if best.is_none_or(|(pos, _, _)| start >= pos) {
                         best = Some((start, at, explicit_zone));
                     }
@@ -468,9 +471,14 @@ fn parse_reset_clock_text_with_zone(
     best.map(|(_, at, explicit_zone)| (at, explicit_zone))
 }
 
+/// Reads one reset clause: an optional date, a clock time, an optional time zone.
+///
+/// CDXC:AgentProviders 2026-12-24 WHY:
+/// Claude leaves the date out of a reset less than a day away, so a 7d limit hit at 8pm that says "resets 2pm" means tomorrow. It read as today's 2pm, already past: the chat was told to continue at once on the full account, and messages to it were not held. The time the transcript gives the limit is exact, and an agent never names a reset that has passed, so an earlier clock time there is tomorrow's. A screen Ghostex first read after a restart can be hours younger than its text, so there the 12-hour rule stays.
 fn parse_clock_clause(
     clause: &str,
     anchor: chrono::DateTime<chrono::Utc>,
+    exact: bool,
 ) -> Option<(chrono::DateTime<chrono::Utc>, bool)> {
     use jiff::{civil, tz::TimeZone, Timestamp};
 
@@ -594,11 +602,13 @@ fn parse_clock_clause(
         }
         None => {
             let today_at = to_instant(today)?;
-            // Only roll a dateless clock time to tomorrow when it is more than 12 hours in the
-            // past (e.g. "resets 3am" read at 11pm -> tomorrow 3am). A time that passed within
-            // the last 12 hours (e.g. "resets 2:50pm" still on screen when gxserver restarts at
+            // Without an exact anchor, only roll a dateless clock time to tomorrow when it is more
+            // than 12 hours in the past (e.g. "resets 3am" read at 11pm -> tomorrow 3am). A time
+            // that passed within the last 12 hours (e.g. "resets 2:50pm" still on screen when gxserver restarts at
             // 4pm) already happened today, so callers continue right away via `at.max(now)`.
-            if anchor_ts.as_second() - today_at.as_second() > 12 * 3600 {
+            // An exact one keeps a few minutes for a reset due as the agent wrote.
+            let passed_today = if exact { 5 * 60 } else { 12 * 3600 };
+            if anchor_ts.as_second() - today_at.as_second() > passed_today {
                 to_instant(today.tomorrow().ok()?)?
             } else {
                 today_at

@@ -869,6 +869,11 @@ const CLAUDE_RULES: &[NoticeRule] = &[
                 parts: &[NoticePart::Text("You're out of usage credits")],
                 corroborators: &[],
             },
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[NoticePart::Text("You're out of extra usage")],
+                corroborators: &[],
+            },
         ],
         actions: &[RESET_USED, OPEN_TERMINAL],
         quote_evidence: true,
