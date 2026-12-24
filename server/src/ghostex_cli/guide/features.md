@@ -1302,8 +1302,10 @@ Sleep Inactive and Close Inactive leave sessions with unanswered question cards
 awake, for every agent, as well as sessions that are working, waiting for
 approval or running a background shell. On this computer's sidebar they also
 leave a coordinator alone while one of its threads is working, waiting on you or
-running a background shell; Close on the coordinator itself still closes it with
-its threads. A session's More > Sleep Below
+running a background shell, or a coordinator sleeping under it has something open
+for you. A thread stopped with a red dot (it waits for Continue, every account is
+out of usage, or an error stopped it) stays too, with its coordinator. Close on
+the coordinator itself still closes it with its threads. A session's More > Sleep Below
 also skips unanswered question cards, approvals and background shells.
 Click a project header (or the chevron beside it) or a group header to expand
 or collapse it; rename a group from its right-click menu.
