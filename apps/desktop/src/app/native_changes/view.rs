@@ -635,7 +635,7 @@ impl ChangesView {
             .await;
 
             enum LoadOutcome {
-                NotRepo,
+                NotRepo { git_missing: bool },
                 Unchanged,
                 Updated(ChangesData),
                 Error(String),
@@ -645,7 +645,12 @@ impl ChangesView {
                 Ok(answer)
                     if answer.get("isRepo").and_then(serde_json::Value::as_bool) == Some(false) =>
                 {
-                    LoadOutcome::NotRepo
+                    LoadOutcome::NotRepo {
+                        git_missing: answer
+                            .get("gitMissing")
+                            .and_then(serde_json::Value::as_bool)
+                            == Some(true),
+                    }
                 }
                 Ok(answer)
                     if answer.get("unchanged").and_then(serde_json::Value::as_bool)
@@ -677,8 +682,15 @@ impl ChangesView {
                 this.loading = false;
                 let mut should_notify = reset;
                 match outcome {
-                    LoadOutcome::NotRepo => {
-                        this.error = Some("This project is not a Git repository.".to_string());
+                    LoadOutcome::NotRepo { git_missing } => {
+                        this.error = Some(
+                            if git_missing {
+                                "Git is not installed. Install it to see changes here."
+                            } else {
+                                "This project is not a Git repository."
+                            }
+                            .to_string(),
+                        );
                         this.data = None;
                         this.rebuild_rows();
                         should_notify = true;
