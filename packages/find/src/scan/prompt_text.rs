@@ -92,10 +92,16 @@ const INJECTED_PROMPT_PREFIXES: &[&str] = &[
 /// (`transcript/internal_wake.rs` in gx-chat-core). A prompt with nothing of Ghostex's in it keeps
 /// its exact text, which its star is saved by (`favorites.rs`).
 pub(super) fn visible_user_prompt(text: &str) -> Option<String> {
-    use ghostex_gx_chat_core::transcript::{ghostex_words::Words, internal_wake::read};
+    use ghostex_gx_chat_core::session::appended_notes::without_added_notes;
+    use ghostex_gx_chat_core::transcript::{
+        ghostex_words::{marked_as_the_users, Words},
+        internal_wake::read,
+    };
     match read(text) {
         Words::Hidden => None,
         Words::Mixed(kept) => prompt_text(&kept),
+        // The user quoted one of Ghostex's texts: theirs, without the mark that says so.
+        Words::Shown if marked_as_the_users(text) => prompt_text(&without_added_notes(text)),
         Words::Shown => prompt_text(text),
     }
 }
@@ -249,6 +255,8 @@ fn unwrap_one_page_card(text: &str) -> Option<(String, &str)> {
 #[cfg(test)]
 mod tests {
     use super::{starts_a_turn, visible_user_prompt};
+    use ghostex_gx_chat_core::session::appended_notes::with_system_notes;
+    use ghostex_gx_chat_core::transcript::ghostex_words::{mark_note, SentBy};
 
     #[test]
     fn only_the_users_part_of_a_message_ghostex_sent_is_a_prompt() {
@@ -261,6 +269,12 @@ mod tests {
         );
         let quoted = format!("What does this mean?\n\n{guide}");
         assert_eq!(visible_user_prompt(&quoted), Some(quoted.clone()));
+        let carry_on = "Ghostex closed while you were working. Carry on where you left off, or say you're finished.";
+        let mark = mark_note(carry_on, SentBy::User).expect("a mark");
+        assert_eq!(
+            visible_user_prompt(&with_system_notes(carry_on, &[&mark])).as_deref(),
+            Some(carry_on)
+        );
     }
 
     #[test]

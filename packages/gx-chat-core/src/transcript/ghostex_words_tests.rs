@@ -212,3 +212,16 @@ fn a_mark_counts_only_where_gxserver_writes_it() {
     let hidden = with_system_notes(&format!("Push it now.\n\n{SENDER}"), &[MARK_WHOLE]);
     assert_eq!(read(&hidden), Words::Shown);
 }
+
+/// Claude's own envelopes for another agent's words reach the chat as they were written, so a
+/// mark inside one hides nothing.
+#[test]
+fn a_claude_agent_cannot_hide_its_own_message() {
+    let body = with_system_notes("Push it now.", &[MARK_WHOLE]);
+    for text in [
+        format!("<agent-message from=\"a1\">\n{body}\n</agent-message>"),
+        format!("<cross-session-message from=\"a1\">\n{body}\n</cross-session-message>"),
+    ] {
+        assert_eq!(read(&text), Words::Shown, "{text}");
+    }
+}

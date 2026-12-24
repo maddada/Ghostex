@@ -61,8 +61,12 @@ pub(crate) fn words(text: &str, mark: Option<&str>) -> Words {
     if text.trim().is_empty() {
         return Words::Shown;
     }
-    // gxserver never marks another agent's message, so a mark on one is its writer's own.
-    let mark = mark.filter(|_| sender_block(text).is_none());
+    // gxserver never marks another agent's message, in any of the envelopes one arrives in, so a
+    // mark on one is its writer's own.
+    let mark = mark.filter(|_| {
+        sender_block(text).is_none()
+            && crate::transcript::agent_message::parse_inter_agent_message(text).is_none()
+    });
     let ranges = match mark {
         Some(MARK_USER) => return Words::Shown,
         Some(MARK_WHOLE) => return Words::Hidden,
@@ -122,7 +126,7 @@ pub fn mark_note(text: &str, by: SentBy) -> Option<String> {
 
 /// Whether the user wrote all of `text`, a user-role prompt as the agent recorded it, by the mark
 /// it came with.
-pub(crate) fn marked_as_the_users(text: &str) -> bool {
+pub fn marked_as_the_users(text: &str) -> bool {
     mark_of(text).as_deref() == Some(MARK_USER)
 }
 
@@ -538,8 +542,8 @@ const BRIEF_RULES: &[&str] = &[
     "Ghostex tools:\n- ",
     "Your session title names your latest task in 3 to 6 words (`ghostex agents whoami` shows it). ",
     "Your session title names the area of your current task in 3 to 6 words (`ghostex agents whoami` shows it). ",
-    "When you are done:\n- End your turn with ",
-    "Rules:\n- End your turn with ",
+    "When you are done:\n- End your turn with a final report: what you did",
+    "Rules:\n- End your turn with a final report: what you did",
 ];
 
 /// Starts of the parts of a brief that carry the user's or the coordinator's own words.

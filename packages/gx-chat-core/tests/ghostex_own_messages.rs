@@ -190,3 +190,34 @@ fn what_the_user_sent_is_drawn_whole() {
         "{items:#?}"
     );
 }
+
+/// Read again after its mark is gone, a quoted text stays: beside a picture, and as the request
+/// under a new coordinator's first line.
+#[test]
+fn a_quoted_text_stays_on_every_reading() {
+    let mark = mark_note(CARRY_ON, SentBy::User).expect("a mark");
+    let pasted: ChatMessage = serde_json::from_value(json!({
+        "id": "pasted", "role": "user", "source": "transcript", "timestamp": T0,
+        "blocks": [
+            { "type": "text", "text": with_system_notes(CARRY_ON, &[&mark]) },
+            { "type": "image-ref", "path": "/tmp/shot.png" },
+        ],
+    }))
+    .expect("a message");
+    let first = format!("{GUIDE}\n\n{CARRY_ON}");
+    let request: ChatMessage = serde_json::from_value(json!({
+        "id": "request", "role": "user", "source": "transcript", "timestamp": T0,
+        "blocks": [{ "type": "text", "text": marked(&first) }],
+    }))
+    .expect("a message");
+    for message in [pasted, request] {
+        let once = shown_message(&message).expect("the mark goes");
+        let again = shown_message(&once).unwrap_or_else(|| once.clone());
+        for read in [&once, &again] {
+            let text = serde_json::to_string(&read.blocks).expect("json");
+            assert!(text.contains("Ghostex closed while"), "{text}");
+            assert!(!text.contains("adhere to this skill"), "{text}");
+            assert!(!text.contains("The user wrote the message"), "{text}");
+        }
+    }
+}

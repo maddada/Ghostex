@@ -912,13 +912,20 @@ pub fn shown_message(message: &ChatMessage) -> Option<ChatMessage> {
                     text.as_str()
                 };
                 held.extend(held_notes(text));
-                user_wrote |= marked_as_the_users(text);
+                // What is left of a mixed message is the user's, also where it quotes Ghostex:
+                // the next reading of this row has no mark to tell by.
+                user_wrote |= marked_as_the_users(text)
+                    || matches!(read(text), Words::Mixed(kept) if read(&kept) != Words::Shown);
                 // Pictures the user sent as a role's first request, under its instructions.
-                if pictures && read(text) == Words::Hidden {
+                if pictures && !message.user_wrote && read(text) == Words::Hidden {
                     changed = true;
                     return None;
                 }
-                let stripped = without_notes(text);
+                let stripped = if message.user_wrote {
+                    without_added_notes(text)
+                } else {
+                    without_notes(text)
+                };
                 let plain = if stripped.len() != text.trim_end().len() {
                     stripped
                 } else {
