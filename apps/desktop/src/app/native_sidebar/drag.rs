@@ -52,6 +52,34 @@ impl Render for SidebarDrag {
 /// How much of a header, at its top and at its bottom, means the place beside it for a chat.
 const HEADER_EDGE: f32 = 0.25;
 
+/// The space under a project's or a lane's block, and under a Group's (`block_gap`).
+pub(super) const GROUP_GAP: &str = "group-gap";
+pub(super) const COLLECTION_GAP: &str = "collection-gap";
+
+/// The space of `height` that a block leaves under it, where a chat is dropped to stand on its own.
+/// It starts in the padding under the block's last row, so it is drawn over the block's own content.
+/// The block is `relative`.
+pub(super) fn block_gap(
+    kind: &'static str,
+    id: &str,
+    height: f32,
+    scale: f32,
+    cx: &mut Context<GhostexGpuiApp>,
+) -> AnyElement {
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom(px(-height * scale))
+        .h(px((height + 4.0) * scale))
+        .child(
+            div()
+                .size_full()
+                .sidebar_drop_target(kind, id.to_string(), None, cx),
+        )
+        .into_any_element()
+}
+
 impl GhostexGpuiApp {
     pub(crate) fn update_native_sidebar_drop(
         &mut self,
@@ -131,6 +159,10 @@ impl GhostexGpuiApp {
             if self.native_sidebar.drop_command.take().is_some() {
                 cx.notify();
             }
+            return;
+        }
+        // Under a block only a chat gets a place of its own; a project keeps the one aimed at last.
+        if source.kind != "session" && matches!(target_kind, GROUP_GAP | COLLECTION_GAP) {
             return;
         }
         if source.kind == "space" && matches!(target_kind, "space" | "space-row") {
@@ -255,6 +287,9 @@ impl GhostexGpuiApp {
                         json!({"type": "moveSession", "sessionId": source.id, "groupId": target_id, "position": "before", "zone": zone})
                     })
                 }
+                GROUP_GAP | COLLECTION_GAP => Some(
+                    json!({"type": "moveSession", "sessionId": source.id, "groupId": target_id, "position": "after", "zone": ghostex_gx_core::SESSION_DROP_ZONE_BELOW}),
+                ),
                 // CDXC:Sidebar 2026-12-24 WHY:
                 // The empty list space under the last block gives a chat a line of its own at the end of the list (the user's decision in gx-core sidebar_drag/session_place.rs). Until then it was the last block's, so a session dropped below an empty session group joined that one; its header takes it.
                 "ungroup" => Some(

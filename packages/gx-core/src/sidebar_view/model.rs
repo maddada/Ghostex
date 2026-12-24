@@ -73,6 +73,8 @@ pub(super) struct GroupKey {
     /// The projects the group's threads from other projects name (`thread_fold.rs`), by position:
     /// set on a row the cache keeps, so a renamed project would not change its number.
     thread_projects: Vec<(usize, String)>,
+    /// The rows of chats the user put here whose computer is reached differently, by position.
+    rows_out_of_reach: Vec<(usize, bool)>,
     section_collapse: SectionCollapse,
     enable_parking: bool,
     sort_mode: super::inputs::SessionSortMode,
@@ -1554,6 +1556,12 @@ pub(super) fn group_key(
             .iter()
             .enumerate()
             .filter_map(|(index, row)| Some((index, row.row.thread_project.clone()?)))
+            .collect(),
+        rows_out_of_reach: plan
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| Some((index, row.row.is_out_of_reach?)))
             .collect(),
         section_collapse: inputs
             .ui

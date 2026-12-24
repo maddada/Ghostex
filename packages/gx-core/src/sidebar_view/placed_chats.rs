@@ -416,6 +416,11 @@ fn move_rows(
         if row.row.thread_project != project {
             Arc::make_mut(&mut row.row).thread_project = project;
         }
+        let is_stale = plans[from].is_stale;
+        let out_of_reach = (plans[to].is_stale != is_stale).then_some(is_stale);
+        if row.row.is_out_of_reach != out_of_reach {
+            Arc::make_mut(&mut row.row).is_out_of_reach = out_of_reach;
+        }
         plans[to].rows.push(row);
     }
     for plan in &mut plans[first_own..] {

@@ -135,10 +135,9 @@ impl AddedFor {
 impl GhostexGpuiApp {
     pub(super) fn open_flow_space_panel(&mut self, space: &str, cx: &mut gpui::Context<Self>) {
         let spaces = self.gx_store_flow_spaces().into_iter();
-        let Some(space) = spaces
-            .map(|tile| tile.space)
-            .find(|known| known.id == space)
-        else {
+        // Home is none of the Spaces a lane can move to, which is what the store lists.
+        let mut spaces = std::iter::once(FlowSpaceRef::home()).chain(spaces.map(|tile| tile.space));
+        let Some(space) = spaces.find(|known| known.id == space) else {
             return;
         };
         let focus = cx.focus_handle();
