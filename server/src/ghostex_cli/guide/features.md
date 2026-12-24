@@ -1329,8 +1329,8 @@ strip above the view, where they live.
 Sleep Inactive and Close Inactive leave sessions with unanswered question cards
 awake, for every agent, as well as sessions that are working, waiting for
 approval or running a background shell. On this computer's sidebar they also
-leave a coordinator alone while one of its threads is working, waiting on you or
-shown with a background shell (a grey dot), or a coordinator sleeping under it has
+leave a coordinator alone while one of its threads is working, shown as waiting on
+you or shown with a background shell (a grey dot), or a coordinator sleeping under it has
 something open for you. They also leave any chat stopped with a red dot alone (it waits for
 Continue, every account is out of usage, or an error stopped it), and a stopped
 thread's coordinator with it. A coordinator whose cards you marked read is taken
