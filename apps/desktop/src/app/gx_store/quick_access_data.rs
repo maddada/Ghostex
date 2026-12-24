@@ -161,10 +161,6 @@ impl GhostexGpuiApp {
             ),
             #[cfg(ghostex_web)]
             built_in_browser_missing: false,
-            #[cfg(not(ghostex_web))]
-            popout_missing: self.islands_on(),
-            #[cfg(ghostex_web)]
-            popout_missing: false,
         }
     }
 }

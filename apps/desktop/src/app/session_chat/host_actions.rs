@@ -136,6 +136,17 @@ impl GhostexGpuiApp {
         let Ok(message) = serde_json::from_str::<serde_json::Value>(payload) else {
             return;
         };
+        // Dictation's Allow, on a card that says macOS blocks the microphone.
+        if message.get("type").and_then(serde_json::Value::as_str) == Some("allowMacPermission") {
+            if let Some(id) = message
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .and_then(ghostex_gx_protocol::mac_permissions::MacPermissionId::from_id)
+            {
+                self.allow_mac_permission_here(id, cx);
+            }
+            return;
+        }
         /*
         Composer option-pill failures post the shared app-toast request over
         this same shim. The chat surface's handler otherwise ignores anything

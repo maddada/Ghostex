@@ -146,6 +146,26 @@ pub(crate) fn remote_screen_permission_hint(machine_id: &str, name: &str) -> Opt
     status.permissions?.hint(name)
 }
 
+/// Remote screen is on for this computer.
+pub(crate) fn remote_screen_on_here() -> bool {
+    status_of("").is_some_and(|status| status.enabled)
+}
+
+/// Closes this Mac's own Remote screen guide, whose card Settings > macOS Permissions shows its
+/// steps in (mac_permissions/walk.rs).
+pub(crate) fn stop_remote_screen_guide() {
+    #[cfg(target_os = "macos")]
+    guide::stop();
+}
+
+/// Its last card, once both lists are done: the check of Remote Desktop, which macOS can't answer.
+pub(crate) fn show_remote_desktop_check(cx: &mut gpui::Context<GhostexGpuiApp>) {
+    #[cfg(target_os = "macos")]
+    guide::open(cx);
+    #[cfg(not(target_os = "macos"))]
+    let _ = cx;
+}
+
 impl GhostexGpuiApp {
     /// Reads a computer's status when its event stream goes live. A connected computer whose
     /// gxserver has no Remote screen is not asked.

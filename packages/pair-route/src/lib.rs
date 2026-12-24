@@ -26,9 +26,11 @@ pub mod mesh;
 
 const DNS: &str = "pair.ghostex.invalid";
 const LIMIT: usize = 16 * 1024 * 1024;
+/// The most one request or one reply may hold.
+pub const MESSAGE_LIMIT: usize = LIMIT;
 const HELLO: &[u8; 6] = b"GXPR1\0";
 const HUB_REVOKE_DOMAIN: &[u8] = b"GXPR1-HUB-REVOKE\0";
-const TIMEOUT: Duration = Duration::from_secs(65);
+const TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 65 });
 const PREAUTH_DEADLINE: Duration = Duration::from_secs(2);
 /// All of a mesh message, and all of its answer. A trickle doesn't extend either.
 const MESH_DEADLINE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 12 });
@@ -194,6 +196,43 @@ impl std::fmt::Display for AccessOff {
     }
 }
 impl std::error::Error for AccessOff {}
+
+/// The other computer was reached, but no answer came back. An [`exchange`] that fails without it
+/// never reached that computer, or was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoAnswer {
+    /// It did not take the call in time. Nothing was sent.
+    Busy,
+    /// It took the call and did not finish in time.
+    Slow,
+    /// It took the call, and the connection ended before the answer.
+    CutOff,
+}
+impl std::fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Busy => "The other computer is too busy to take the call.",
+            Self::Slow => "The other computer did not finish in time.",
+            Self::CutOff => "The connection ended before the answer.",
+        })
+    }
+}
+impl std::error::Error for NoAnswer {}
+
+fn timed_out(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock)
+}
+
+/// Whether the connection ended without a word, as when the other side gives up on it.
+fn hung_up(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::UnexpectedEof
+            | ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::BrokenPipe
+    )
+}
 
 /// Tracks live sockets by pair ID so removal or turning Agent access off tears
 /// down every in-flight direct or backup connection immediately.
@@ -362,12 +401,23 @@ fn open_tls(
         ClientConnection::new(Arc::new(cfg), DNS.try_into()?)?,
         socket,
     );
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(5);
     while tls.conn.is_handshaking() {
-        tls.conn.complete_io(&mut Handshake {
+        if let Err(e) = tls.conn.complete_io(&mut Handshake {
             socket: &mut tls.sock,
             deadline,
-        })?;
+        }) {
+            // The other side hangs up once its own deadline passes; a refusal comes at once.
+            // Through the hub, both can also mean that the computer behind it is off.
+            let late = timed_out(&e) || hung_up(&e) && started.elapsed() >= PREAUTH_DEADLINE;
+            let error = anyhow::Error::from(e);
+            return Err(if late && route == Route::Direct {
+                error.context(NoAnswer::Busy)
+            } else {
+                error
+            });
+        }
     }
     tls.sock.set_read_timeout(Some(Duration::from_secs(5)))?;
     tls.sock.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -388,13 +438,30 @@ pub fn exchange(
     tls.flush()?;
     // Server authenticates the client and checks current approval before it sends ready.
     let mut ready = [0; 1];
-    tls.read_exact(&mut ready)?;
+    if let Err(e) = tls.read_exact(&mut ready) {
+        let busy = timed_out(&e) || hung_up(&e);
+        let error = anyhow::Error::from(e);
+        return Err(if busy {
+            error.context(NoAnswer::Busy)
+        } else {
+            error
+        });
+    }
     if ready != [1] {
         return Err(AccessOff.into());
     }
     tls.sock.set_read_timeout(Some(TIMEOUT))?;
-    frame(&mut tls, message)?;
-    Ok((route, read_frame(&mut tls)?))
+    ensure!(message.len() <= LIMIT, "Pair message too large");
+    let answer = frame(&mut tls, message).and_then(|()| read_frame(&mut tls));
+    let answer = answer.map_err(|e| {
+        let slow = e.downcast_ref::<std::io::Error>().is_some_and(timed_out);
+        e.context(if slow {
+            NoAnswer::Slow
+        } else {
+            NoAnswer::CutOff
+        })
+    })?;
+    Ok((route, answer))
 }
 
 /// Trades mesh lists over the link of two computers. It works while Agent access is off, so a
@@ -1326,5 +1393,63 @@ mod tests {
             result.is_err(),
             "in-flight direct connection must abort on close_pair: {result:?}"
         );
+    }
+
+    fn why(result: Result<(Route, Vec<u8>)>) -> Option<NoAnswer> {
+        result.unwrap_err().downcast_ref().copied()
+    }
+
+    #[test]
+    fn only_a_computer_that_was_never_reached_reads_as_off() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let id = [11u8; 32];
+        let a = Identity::new("Sa".into(), "A".into(), "127.0.0.1:1".parse().unwrap()).unwrap();
+        let b = Identity::new("Sb".into(), "B".into(), listener.local_addr().unwrap()).unwrap();
+        let pair = Pair {
+            id,
+            ends: [a.public.clone(), b.public.clone()],
+            hub: "127.0.0.1:2".parse().unwrap(),
+        };
+        // Its port takes the connection, and its Ghostex never gets to it.
+        assert_eq!(why(exchange(&pair, &a, b"x", false)), Some(NoAnswer::Busy));
+        let permit = Permit::Endpoint {
+            me: b,
+            enabled: true,
+            backup: false,
+        };
+        let slow = TestHandler::new(pair.clone(), permit, TIMEOUT + Duration::from_secs(1));
+        std::thread::spawn(move || {
+            let _ = listen(listener, Arc::new(slow));
+        });
+        assert_eq!(why(exchange(&pair, &a, b"x", false)), Some(NoAnswer::Slow));
+
+        // Its answer is over the limit, so it hangs up.
+        struct TooBig(Pair, Permit);
+        impl Handler for TooBig {
+            fn lookup(&self, _: &[u8; 32]) -> Option<(Pair, Permit)> {
+                Some((self.0.clone(), self.1.clone()))
+            }
+            fn handle(&self, _: &[u8; 32], _: &str, _: Vec<u8>) -> Result<Vec<u8>> {
+                Ok(vec![0; MESSAGE_LIMIT + 1])
+            }
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let b = Identity::new("Sb".into(), "B".into(), listener.local_addr().unwrap()).unwrap();
+        let mut big = pair.clone();
+        big.ends[1] = b.public.clone();
+        let permit = Permit::Endpoint {
+            me: b,
+            enabled: true,
+            backup: false,
+        };
+        let too_big = TooBig(big.clone(), permit);
+        std::thread::spawn(move || {
+            let _ = listen(listener, Arc::new(too_big));
+        });
+        assert_eq!(why(exchange(&big, &a, b"x", false)), Some(NoAnswer::CutOff));
+
+        let mut off = pair;
+        off.ends[1].address = "127.0.0.1:1".parse().unwrap();
+        assert_eq!(why(exchange(&off, &a, b"x", false)), None);
     }
 }

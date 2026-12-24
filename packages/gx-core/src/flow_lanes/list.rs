@@ -130,6 +130,36 @@ pub struct FlowLane {
     pub hidden: bool,
 }
 
+/// What an open lane lists beside its coordinator, each part under a heading of its own.
+pub(super) struct FlowLaneParts<'a> {
+    /// The coordinator's own threads.
+    pub(super) threads: Vec<&'a FlowChat>,
+    /// The pinned chats, a pinned thread of the coordinator among them.
+    pub(super) pinned: Vec<&'a FlowChat>,
+    pub(super) chats: Vec<&'a FlowChat>,
+}
+
+impl FlowLane {
+    pub(super) fn parts(&self) -> FlowLaneParts<'_> {
+        let own = self.coordinator.iter().flat_map(|chat| &chat.threads);
+        let (mut pinned, threads): (Vec<_>, Vec<_>) = own.partition(|chat| chat.is_pinned());
+        let (others, chats): (Vec<_>, Vec<_>) =
+            self.chats.iter().partition(|chat| chat.is_pinned());
+        pinned.extend(others);
+        pinned.sort_by_key(|chat| chat.order());
+        FlowLaneParts {
+            threads,
+            pinned,
+            chats,
+        }
+    }
+
+    /// How many chats it holds. The threads of a coordinator go with it, as in its row's fold.
+    pub(super) fn chat_count(&self) -> usize {
+        self.coordinator.iter().len() + self.chats.len()
+    }
+}
+
 /// One project of a lane, and its copy on each computer.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FlowLaneProject {

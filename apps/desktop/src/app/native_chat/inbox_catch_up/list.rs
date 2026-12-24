@@ -30,6 +30,8 @@ impl NativeChatView {
             };
             let ink = if section["id"] == "pings" {
                 gpui::rgb(crate::app::native_sidebar::status::QUESTION_COLOR).into()
+            } else if section["id"] == "review" {
+                super::super::inbox_statuses::review_ink(p)
             } else {
                 status_look("finished", p).1
             };
@@ -59,7 +61,10 @@ impl NativeChatView {
                         let command = section["readAll"]["command"].clone();
                         header.child(div().flex_1()).child(
                             div()
-                                .id("inbox-catch-up-read-all")
+                                .id(gpui::SharedString::from(format!(
+                                    "inbox-catch-up-read-all:{}",
+                                    text(section, "id")
+                                )))
                                 .role(gpui::Role::Button)
                                 .aria_label(text(&section["readAll"], "label"))
                                 .flex_shrink_0()

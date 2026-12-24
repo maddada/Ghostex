@@ -109,7 +109,7 @@ impl GhostexGpuiApp {
         session_id: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
-        let chat = self.native_chat_views.get(&session_id)?;
+        let chat = self.native_chat_view_for_shell_session(session_id)?;
         let open = {
             let chat = chat.read(cx);
             if !chat.work_panel_available() {

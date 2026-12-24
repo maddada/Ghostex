@@ -589,7 +589,7 @@ fn row_label(after_start: &str) -> String {
             return label_text(inner);
         }
     }
-    let text = label_text(&after_start[..after_start.len().min(4000)]);
+    let text = label_text(&after_start[..after_start.floor_char_boundary(4000)]);
     if text.chars().count() > 80 {
         text.chars().take(79).collect::<String>() + "\u{2026}"
     } else {
