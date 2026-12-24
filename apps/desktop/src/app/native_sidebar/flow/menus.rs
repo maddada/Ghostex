@@ -1,6 +1,7 @@
 //! The right-click menus of the list: a lane's own, and what a chat's gains in Ghostex Flow. The
 //! sidebar's menu builder draws them (menus.rs).
 
+use ghostex_gx_core::confirm_in_place::CONFIRMED_IN_PLACE;
 use ghostex_gx_core::flow_lanes::{FlowEdit, flow_lane_of_group, made_lane_id};
 use ghostex_gx_core::{BulkAction, OTHER_SPACE_ID, SessionKey, inactive_sessions_message};
 use gpui::Window;
@@ -92,9 +93,10 @@ impl GhostexGpuiApp {
     /// What puts the lane's chats that nobody is waiting on to sleep, or closes them.
     fn flow_lane_inactive(&self, lane: &str, action: BulkAction) -> Option<Value> {
         let list = self.gx_store_flow_list()?;
-        let lane = list.lane(lane)?;
-        let chats = lane.coordinator.iter().chain(&lane.chats);
-        let keys = chats.filter_map(|chat| chat.row.as_ref()?.key.clone());
+        let chats = list.chats().into_iter();
+        let keys = chats
+            .filter(|(place, _)| place.is_some_and(|place| place.id == lane))
+            .filter_map(|(_, chat)| chat.row.as_ref()?.key.clone());
         inactive_sessions_message(&self.gx_store.core, keys, action)
     }
 
@@ -322,8 +324,9 @@ impl GhostexGpuiApp {
                 };
                 // Asked again, since one may have started to work while the menu was open.
                 if let Some(message) = self.flow_lane_inactive(lane, action) {
-                    let command = json!({ "type": "command", "message": message });
-                    self.dispatch_native_sidebar_ui(command, cx);
+                    let mut asked = json!({ "type": "command", "message": message });
+                    asked[CONFIRMED_IN_PLACE] = command[CONFIRMED_IN_PLACE].clone();
+                    self.dispatch_native_sidebar_ui(asked, cx);
                 }
                 return;
             }

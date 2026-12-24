@@ -81,6 +81,7 @@ impl GhostexGpuiApp {
                 right: card.right().as_f32(),
             },
         );
+        let (view, bounds_id) = (cx.weak_entity(), row_id.clone());
         let (open_id, close_id, menu_id) = (page.id.clone(), page.id.clone(), page.id.clone());
         let row = h_flex()
             .id(gpui::SharedString::from(row_id.clone()))
@@ -185,6 +186,16 @@ impl GhostexGpuiApp {
                 )
             });
         div()
+            // How wide its tooltip is.
+            .on_children_prepainted(move |bounds, _, cx| {
+                let Some(bounds) = bounds.first().copied() else {
+                    return;
+                };
+                let _ = view.update(cx, |app, _| {
+                    let known = &mut app.native_sidebar.session_card_bounds;
+                    known.insert(bounds_id.clone(), bounds);
+                });
+            })
             .w_full()
             .pb(px(SESSION_SPACING * scale))
             .px(px(SESSION_INSET_X * scale))

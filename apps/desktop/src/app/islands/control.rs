@@ -12,7 +12,7 @@
 //!                                     island MoveToLane 2, MoveToNewLane, Ungroup
 //! {"key":"cmd-alt-right"}             a key press
 //! {"type":"hello"}                    text into whatever has the keyboard
-//! {"move":{"x":1,"y":2}}  {"click":{"x":1,"y":2,"count":1,"right":false}}
+//! {"move":{"x":1,"y":2}}  {"click":{"x":1,"y":2,"count":1,"right":false,"cmd":false,"shift":false}}
 //! {"drag":{"x":1,"y":2,"to_x":3,"to_y":4,"ms":400,"hold":false}}   hold: do not let go
 //! {"release":{"x":3,"y":4}}
 //! {"swipe":{"x":900,"y":500,"dx":-400,"dy":0,"ms":180}}   two fingers, without coasting
@@ -66,6 +66,11 @@ struct Click {
     count: Option<usize>,
     #[serde(default)]
     right: bool,
+    /// Held while clicking: ⌘ or ⇧, which select rows.
+    #[serde(default)]
+    cmd: bool,
+    #[serde(default)]
+    shift: bool,
 }
 
 #[derive(Deserialize)]
@@ -280,6 +285,15 @@ fn up(at: At, button: MouseButton, click_count: usize) -> PlatformInput {
     })
 }
 
+fn holding(mut event: PlatformInput, held: Modifiers) -> PlatformInput {
+    match &mut event {
+        PlatformInput::MouseDown(event) => event.modifiers = held,
+        PlatformInput::MouseUp(event) => event.modifiers = held,
+        _ => {}
+    }
+    event
+}
+
 fn scrolled(at: At, dx: f32, dy: f32, touch_phase: TouchPhase) -> PlatformInput {
     PlatformInput::Scroll(ScrollEvent {
         position: point(px(at.x), px(at.y)),
@@ -303,7 +317,19 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
     let steps = |ms: f32| (ms / STEP).round().max(4.0) as usize;
     match *command {
         Command::Move(at) => vec![(0.0, moved(at, false))],
-        Command::Click(Click { x, y, count, right }) => {
+        Command::Click(Click {
+            x,
+            y,
+            count,
+            right,
+            cmd,
+            shift,
+        }) => {
+            let held = Modifiers {
+                platform: cmd,
+                shift,
+                ..Modifiers::default()
+            };
             let at = At { x, y };
             let button = if right {
                 MouseButton::Right
@@ -312,8 +338,8 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
             };
             let mut events = vec![(0.0, moved(at, false))];
             for n in 1..=count.unwrap_or(1) {
-                events.push((30.0, down(at, button, n)));
-                events.push((30.0, up(at, button, n)));
+                events.push((30.0, holding(down(at, button, n), held)));
+                events.push((30.0, holding(up(at, button, n), held)));
             }
             events
         }

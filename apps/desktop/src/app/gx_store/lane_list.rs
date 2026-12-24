@@ -117,6 +117,9 @@ impl GhostexGpuiApp {
             return 0;
         };
         let menu_host = self.gx_store_menu_host();
+        if self.gx_store.sidebar_list.model().lanes_view().is_none() {
+            return 0;
+        }
         let mut host = std::mem::take(&mut self.gx_store.flow_lanes.drawn);
         let store = &self.gx_store;
         let Some(view) = store.sidebar_list.model().lanes_view() else {
