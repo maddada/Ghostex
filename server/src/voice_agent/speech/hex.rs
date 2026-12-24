@@ -350,7 +350,12 @@ impl Turn {
         let (mut taken, _) = FREE
             .wait_timeout_while(taken, left, |taken| *taken)
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        (!std::mem::replace(&mut *taken, true)).then_some(Turn)
+        // No `Turn` may exist unless it was taken: dropping one locks `TAKEN` again.
+        if *taken {
+            return None;
+        }
+        *taken = true;
+        Some(Turn)
     }
 }
 
