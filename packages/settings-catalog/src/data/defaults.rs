@@ -1056,6 +1056,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:PromptEditor 2026-06-30-00:08:
     // Settings must expose only Monaco and the user's machine default editor. Removed gte and custom selections migrate to inherit so Ctrl+G stops injecting a Ghostex-owned editor command when users choose the machine default path.
     ("promptEditorBackend", J::Str("monaco")),
+    // The keys held to swipe or scroll around (swipe_keys.rs).
+    (crate::swipe_keys::FLOW_KEY, J::Str("alt")),
+    (crate::swipe_keys::FLOW_SIDEWAYS_KEY, J::Str("alt+shift")),
+    (crate::swipe_keys::SPACES_KEY, J::Str("cmd+ctrl+shift")),
     (
         "hotkeys",
         J::Obj(&[
@@ -1319,6 +1323,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("remoteScreenLockOnEnd", J::Bool(false)),
     ("remoteScreenNotificationTarget", J::Str("windowOnly")),
     ("remoteScreenAgentAccess", J::Bool(false)),
+    ("remoteScreenReverseMouseScroll", J::Bool(false)),
+    ("remoteScreenReverseTrackpadScroll", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),
     ("commandsPanelSide", J::Str("bottom")),
     ("commandsPanelAutoMinimize", J::Bool(true)),

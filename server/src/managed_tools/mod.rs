@@ -7,6 +7,7 @@ pub(crate) mod download;
 pub(crate) mod endpoint;
 pub(crate) mod flight;
 pub(crate) mod hex;
+pub(crate) mod hex_setup;
 #[cfg(test)]
 mod hex_tests;
 pub(crate) mod homebrew;

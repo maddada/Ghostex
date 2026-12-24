@@ -43,7 +43,9 @@ pub(super) fn project_file_preview_with_baseline(
     let target = existing_path(&path)?;
     validate_accessible_path(&path, context)?;
     let metadata = fs::metadata(&target).map_err(|_| "Select a file to preview.".to_string())?;
-    if metadata.is_dir() {
+    // Not only folders: reading a named pipe waits for a writer that may never come, and four such
+    // reads held every Files request (`SLOTS`, server/project_docs_http.rs).
+    if !metadata.is_file() {
         return Err("Select a file to preview.".to_string());
     }
     let name = target

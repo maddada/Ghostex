@@ -264,6 +264,12 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
             ]),
         ),
     ]),
+    // Its rows are settings, not hotkeys, so no ids (swipe_keys.rs).
+    J::Obj(&[
+        ("id", J::Str(crate::swipe_keys::SECTION_ID)),
+        ("title", J::Str(crate::swipe_keys::SECTION_TITLE)),
+        ("ids", J::Arr(&[])),
+    ]),
     J::Obj(&[
         ("id", J::Str("projects")),
         ("title", J::Str("Projects")),

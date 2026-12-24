@@ -175,6 +175,10 @@ impl PageDictation {
                     DictateEvent::Failure { title, message } => {
                         json!({ "error": title, "message": message })
                     }
+                    DictateEvent::MicrophoneNotAllowed => json!({
+                        "error": "Allow the microphone first",
+                        "message": "macOS blocks it. Allow it in Settings > macOS Permissions.",
+                    }),
                 };
                 tell_page(&page, &detail, cx);
             }

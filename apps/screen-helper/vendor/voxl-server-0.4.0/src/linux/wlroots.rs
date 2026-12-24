@@ -382,6 +382,8 @@ struct CapState {
     outputs: Vec<(u32, wl_output::WlOutput)>,
     output_names: HashMap<u32, String>,
     buf_format: Option<(wl_shm::Format, u32, u32, u32)>,
+    /// Ghostex: every format this frame was offered in, for the error when none is readable.
+    offered: Vec<String>,
     y_invert: bool,
     damage: Vec<(u32, u32, u32, u32)>,
     phase: FramePhase,
@@ -542,6 +544,10 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, ()> for CapState 
                 height,
                 stride,
             } => {
+                state.offered.push(match format {
+                    WEnum::Value(fmt) => format!("{fmt:?}"),
+                    WEnum::Unknown(code) => format!("{code:#010x}"),
+                });
                 if let WEnum::Value(fmt) = format {
                     // Prefer Xrgb8888 / Argb8888 / Xbgr8888 / Abgr8888 (all 32-bit).
                     let supported = matches!(
@@ -877,6 +883,7 @@ fn capture_thread(
             outputs: Vec::new(),
             output_names: HashMap::new(),
             buf_format: None,
+            offered: Vec::new(),
             y_invert: false,
             damage: Vec::new(),
             phase: FramePhase::Idle,
@@ -945,6 +952,7 @@ fn capture_thread(
     while !stop.load(Ordering::Relaxed) {
         let frame_start = Instant::now();
         state.buf_format = None;
+        state.offered.clear();
         state.y_invert = false;
         state.damage.clear();
         state.phase = FramePhase::WaitingBuffer;
@@ -984,9 +992,11 @@ fn capture_thread(
         let Some((fmt, w, h, stride)) = state.buf_format else {
             frame.destroy();
             if !sent_init {
-                let _ = init_tx.send(Err(
-                    "Wayland screencopy offered no supported SHM format".into()
-                ));
+                // SEE-ALSO: `picture_format` in server/src/remote_screen/diagnose.rs reads this line.
+                let _ = init_tx.send(Err(format!(
+                    "Wayland screencopy offered no supported SHM format (offered: {})",
+                    state.offered.join(", ")
+                )));
             }
             break;
         };

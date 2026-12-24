@@ -11,7 +11,7 @@
 //! CDXC:VoiceMode 2026-10-20 SEE-ALSO: server/src/voice_agent/recordings.rs (the store and the user's decision on keeping every recording), the phone's `src/chat/native/composer/useDictation.ts`.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -67,7 +67,7 @@ pub(crate) enum DictatePhase {
         failure: DictateFailure,
     },
     /// Something the reader should know that no button can retry: the microphone couldn't start
-    /// (`micUnavailable`), the recording had no words (`nothingHeard`), or nothing waited for
+    /// (`micUnavailable`, or [`MICROPHONE_REFUSED`]), the recording had no words (`nothingHeard`), or nothing waited for
     /// Transcribe previous (`nothingWaiting`).
     ///
     /// CDXC:Dictate 2026-11-13 DECISION: User (Q2916 "card"): a refused microphone and "nothing heard" show as the Dictate card above the microphone, which stays until dismissed, instead of a toast that is gone in seconds. The terminal bar, which draws no card, keeps the toast.
@@ -204,11 +204,16 @@ impl DictateFailure {
     }
 }
 
+/// The system refused Ghostex the microphone (`DictatePhase::Notice`).
+pub(crate) const MICROPHONE_REFUSED: &str = "micRefused";
+
 pub(crate) enum DictateEvent {
     /// The finished dictation, for the draft or the terminal.
     Text(String),
     /// Something the reader should hear about where no row shows it (the terminal bar's toast).
     Failure { title: String, message: String },
+    /// macOS refuses Ghostex the microphone: the surfaces with no card of their own offer Allow.
+    MicrophoneNotAllowed,
 }
 
 /// One Dictate control's state. The chat box and the terminal bar each own one.
@@ -405,13 +410,21 @@ impl Dictate {
                     cx.notify();
                 }
                 Err(Start::Microphone(error)) => {
+                    let code = match error {
+                        super::audio::AudioStartError::PermissionDenied => MICROPHONE_REFUSED,
+                        _ => "micUnavailable",
+                    };
                     // The phase first, so the chat box knows its card shows this.
                     this.phase = DictatePhase::Notice {
-                        failure: DictateFailure::new("micUnavailable", error.message()),
+                        failure: DictateFailure::new(code, error.message()),
                     };
-                    cx.emit(DictateEvent::Failure {
-                        title: "Dictation couldn't start".to_string(),
-                        message: error.message(),
+                    cx.emit(if error.refused_by_macos() {
+                        DictateEvent::MicrophoneNotAllowed
+                    } else {
+                        DictateEvent::Failure {
+                            title: "Dictation couldn't start".to_string(),
+                            message: error.message(),
+                        }
                     });
                     cx.notify();
                 }
@@ -1070,6 +1083,20 @@ pub(crate) fn refresh_engine() {
     {
         *slot = Some(engine);
     }
+}
+
+/// How far the setup of dictation on this computer is while it runs (`app/hex_setup.rs`), 0 to 99.
+static HEX_SETUP: AtomicU8 = AtomicU8::new(NO_SETUP);
+const NO_SETUP: u8 = u8::MAX;
+
+/// The share the ring around the microphone shows; `None` while no setup runs.
+pub(crate) fn hex_setup_percent() -> Option<u8> {
+    let percent = HEX_SETUP.load(Ordering::Relaxed);
+    (percent != NO_SETUP).then_some(percent)
+}
+
+pub(crate) fn set_hex_setup_percent(percent: Option<u8>) {
+    HEX_SETUP.store(percent.unwrap_or(NO_SETUP), Ordering::Relaxed);
 }
 
 /// `m:ss` for a recording's length.

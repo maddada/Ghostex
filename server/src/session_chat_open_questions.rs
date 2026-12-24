@@ -1515,6 +1515,15 @@ pub(crate) fn set_opened(
         session_id,
         page_id,
     );
+    crate::session_needs_you::note_review_opened(
+        state,
+        &db,
+        &repository,
+        project_id,
+        session_id,
+        page_id,
+        true,
+    );
     crate::coordinators::forget_unlinked_coordinator_pages(
         &db,
         &(project_id.to_string(), session_id.to_string()),
@@ -1544,6 +1553,16 @@ pub(crate) fn unset_opened(
     remove_timestamp_entry(&db, project_id, session_id, OPENED_AT_KEY, page_id);
     crate::session_chat_resources::invalidate_session(project_id, session_id);
     write_id_list(state, &db, project_id, session_id, OPENED_KEY, &ids)?;
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    crate::session_needs_you::note_review_opened(
+        state,
+        &db,
+        &repository,
+        project_id,
+        session_id,
+        page_id,
+        false,
+    );
     refresh(state, project_id, session_id, None);
     Ok(())
 }
@@ -1924,6 +1943,13 @@ fn unpasted_published_pages(
             }
         }
     }
+    let twins = published_again(
+        &state.paths.root_dir,
+        db,
+        project_id,
+        session_id,
+        &summaries,
+    );
     let is_v2_coordinator = crate::coordinators::is_coordinator_v2(
         db,
         &(project_id.to_string(), session_id.to_string()),
@@ -1937,7 +1963,8 @@ fn unpasted_published_pages(
             .source_path
             .as_deref()
             .and_then(|src| newest_by_source.get(src))
-            .is_some_and(|&best| best != rank);
+            .is_some_and(|&best| best != rank)
+            || twins.contains(&id);
         let anchor_ms = summary.imported_ms.or(summary.created_ms);
         let mut remaining_tags: Vec<String> = Vec::new();
         let mut any_answered_in_words = false;
@@ -2005,6 +2032,7 @@ fn unpasted_published_pages(
                 awaits_seen: summary.awaits_seen,
                 untagged_questions: summary.untagged_questions,
                 requested: summary.requested,
+                has_pictures: summary.has_pictures,
                 ..ResourceEntry::default()
             });
             continue;
@@ -2031,6 +2059,7 @@ fn unpasted_published_pages(
                 awaits_seen: summary.awaits_seen,
                 untagged_questions: summary.untagged_questions,
                 requested: summary.requested,
+                has_pictures: summary.has_pictures,
                 ..ResourceEntry::default()
             });
             continue;
@@ -2094,6 +2123,7 @@ fn unpasted_published_pages(
             awaits_seen: summary.awaits_seen,
             untagged_questions: summary.untagged_questions,
             requested: summary.requested,
+            has_pictures: summary.has_pictures,
             ..ResourceEntry::default()
         });
     }
@@ -2106,6 +2136,57 @@ fn unpasted_published_pages(
         }
     }
     (open, entries)
+}
+
+/// Of `summaries` (a chat's published pages), the unanswered ones published again later with the
+/// very same content: the newer copy is the page, answered or not.
+///
+/// CDXC:SessionChat 2026-12-24 WHY: a page published from standard input records no file, so the
+/// `sourcePath` rule cannot tell its second copy from a new page: a coordinator's "Weekly Churn"
+/// page was published twice in 14 seconds, the user answered the second, and the first went on
+/// waiting for three days. Only byte for byte copies count, never the title alone, and never one that
+/// holds answers not sent yet.
+fn published_again(
+    root_dir: &Path,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    summaries: &[(usize, String, crate::visual_pages::PublishedPageSummary)],
+) -> HashSet<String> {
+    let open: Vec<_> = summaries
+        .iter()
+        .filter(|(_, _, page)| !page.answered && page.source_path.is_none())
+        .collect();
+    if open.is_empty() {
+        return HashSet::new();
+    }
+    // The index too: an answered copy leaves the published list (`note_published_page`'s trim).
+    let indexed = crate::session_chat_resources::read_entries(db, project_id, session_id);
+    let copies: Vec<(&str, &str, i64)> = summaries
+        .iter()
+        .filter_map(|(_, id, page)| Some((id.as_str(), page.title.as_str(), page.created_ms?)))
+        .chain(
+            indexed
+                .iter()
+                .filter(|entry| {
+                    entry.kind == "page"
+                        && matches!(entry.status.as_str(), "waiting" | "answered" | "seen")
+                })
+                .filter_map(|entry| Some((entry.id.as_str(), entry.title.as_str(), entry.at_ms?))),
+        )
+        .collect();
+    open.into_iter()
+        .filter(|(_, id, page)| {
+            page.created_ms.is_some_and(|created| {
+                copies.iter().any(|&(newer, title, at)| {
+                    at > created
+                        && title == page.title
+                        && crate::visual_pages::same_page_content(root_dir, id, newer)
+                })
+            }) && !crate::visual_pages::has_unsent_edits(root_dir, id)
+        })
+        .map(|(_, id, _)| id.clone())
+        .collect()
 }
 
 /// One unretired, unanswered `ghostex show` page whose ```visual block is not pasted in chat.
@@ -4312,7 +4393,12 @@ fn notification_body(newly: &[OpenAsker]) -> String {
     let first_title = newly
         .iter()
         .find_map(|asker| asker.form.as_ref()?.questions.first())
-        .map(|question| question.title.trim().to_string())
+        .map(|question| {
+            ghostex_gx_chat_core::transcript::reference_words::reference_words(
+                question.title.trim(),
+            )
+            .into_owned()
+        })
         .filter(|title| !title.is_empty());
     match first_title {
         Some(title) => format!("{waiting}: {title}"),

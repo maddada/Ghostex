@@ -239,6 +239,7 @@ impl GhostexGpuiApp {
         let owner_window = self
             .main_window_handle
             .unwrap_or_else(|| gpui::Window::window_handle(window));
+        let picks = self.titlebar_menu_picks(kind);
         match cx.open_window(options, {
             let content = content.clone();
             move |popup_window, cx| {
@@ -260,6 +261,7 @@ impl GhostexGpuiApp {
                     owner_window,
                     kind,
                     content,
+                    picks,
                     popup_window,
                     cx,
                 )
