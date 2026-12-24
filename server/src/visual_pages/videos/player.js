@@ -150,7 +150,8 @@
     // (it is making a copy this browser can decode), 'repaired' (that copy took this one's place)
     // or 'down'.
     async function reach(code) {
-      const at = absolute(copies[copy]);
+      const slot = copy;
+      const at = absolute(copies[slot]);
       if (!at || location.protocol === 'file:') return 'ok';
       const limit = new AbortController();
       const timer = setTimeout(() => limit.abort(), 8000);
@@ -164,21 +165,24 @@
           const r = await fetch(at.href, { method: 'HEAD', cache: 'no-store', signal });
           return r.ok ? 'ok' : r.status === 404 || r.status === 410 ? 'gone' : 'down';
         }
+        // A page read through a connected computer has its addresses under /linked/<computer>.
+        const root = location.pathname.slice(0, location.pathname.indexOf('/visual/'));
         const r = await fetch(location.pathname.replace(/\/$/, '') + '/video-check', {
           method: 'POST',
           signal,
           body: JSON.stringify({
-            video: at.pathname,
+            video: at.pathname.slice(root.length),
             code,
             message: video.error?.message || '',
             seconds: current,
             attempt: tries,
           }),
         });
+        if (r.status === 404) return 'gone';
         if (!r.ok) return 'down';
         const a = await r.json();
         if (a.video) {
-          copies[copy] = a.video;
+          copies[slot] = root + a.video;
           return 'repaired';
         }
         return !a.found ? 'gone' : a.preparing ? 'preparing' : 'ok';
@@ -195,7 +199,13 @@
     async function recover(code) {
       broken = true;
       const attempt = ++last;
-      const stale = () => state !== 'playing' || last !== attempt;
+      const stale = () => {
+        if (state !== 'playing' || last !== attempt) return true;
+        // Code 0 is a stall: the reader may press pause meanwhile. An error pauses by itself.
+        if (code || !video.paused) return false;
+        broken = false;
+        return true;
+      };
       const wait = [300, 700, 1500, 3000][tries++];
       if (current > failedAt + 1) confirmed = 0;
       failedAt = current;
@@ -209,15 +219,14 @@
         tries--;
         return load();
       }
-      if (answer === 'gone') {
+      if (answer === 'gone' || answer === 'preparing') {
         copy = 0;
         return show('offline', 'Video unavailable', [button('Try again', start, '', 'start')]);
       }
-      if (answer === 'preparing' && ++preparing < 30) {
+      if (answer === 'preparing' && ++preparing < 80) {
         tries--;
         return recover(code);
       }
-      if (answer === 'down') return recover(code);
       if (answer === 'ok' && code > 2) {
         copy = 0;
         if (++confirmed > 2) return choices(false);

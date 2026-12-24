@@ -98,7 +98,10 @@ impl Converter {
                 fresh: false,
             });
         }
-        let partial = dir.join(format!("{key}.{}.part", std::process::id()));
+        // Two pages can need the same recording at once, each writing its own part.
+        static PART: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let part = PART.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let partial = dir.join(format!("{key}.{}-{part}.part", std::process::id()));
         let done = match self {
             Self::Ffmpeg(ffmpeg) => super::ffmpeg::convert(ffmpeg, input, &partial, target),
             #[cfg(target_os = "macos")]
