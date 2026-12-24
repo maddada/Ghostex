@@ -1260,7 +1260,8 @@ settings set defaultAgentId codex`). Every project where you haven't picked
 another agent starts with it; until you choose one, they start with the agent
 you picked last. Each project remembers the agent you last picked in it: when
 some start another agent, the line under Default agent names them, and its Use
-everywhere button makes them all follow the default. Default agent also runs
+everywhere button makes them all follow the default. The phone has it too, in Settings >
+Computer > Agents, where each agent's own page sets its default model. Default agent also runs
 the prompts Ghostex writes for you, unless you set Agent for Ghostex's own
 prompts (`defaultPromptAgentId`) to another one. First-run setup's star is the
 same choice. To share one pick across a
@@ -2114,8 +2115,8 @@ since `agy -p` would run outside a chat on your Google account; a saved
 Antigravity pick uses Claude.
 The Background model (formerly Quick tasks model / Title Generation Agent) is the small,
 fast model Ghostex uses for automatic and on-demand background jobs. It has its own
-Settings > Background model page (under Agents, visible on every Experience level, and
-on the phone app) with a Mode switcher (Auto, Pick model, Off) and a separate model picker
+Settings > Background model page (under Agents, visible on every Experience level; the phone
+has no page for it, only a search result that opens it on the computer) with a Mode switcher (Auto, Pick model, Off) and a separate model picker
 matching a new chat: pick any supported agent (Claude, Codex, Grok Build, Pi, Empryo), any
 of its models and any effort, or turn on Custom background command under Power User Flags. Session & coordinator naming,
 Generate Name, Git commit messages, Catch Me Up, untitled board items, GBot memory
@@ -2764,9 +2765,9 @@ picks the xAI or OpenAI key when one is saved, Superwhisper when there is no key
 and it is installed (Linux), and Hex otherwise, then keeps that choice until you
 change it; Dictate never switches engine by itself. Each
 computer has its own engine, and the phone changes it for each computer in its
-Settings > Computer > Voice. The phone records and the computer transcribes, so with Hex
+Settings > Computer > Dictation. The phone records and the computer transcribes, so with Hex
 picked there, the phone's dictation uses Hex on that computer. To let the phone do
-it by itself, turn on Dictate on this phone in the phone's Settings > Voice on this phone: the
+it by itself, turn on Dictate on this phone in the phone's Settings > This phone > Dictation: the
 phone's own speech recognizer is quicker and usually less accurate, and keeps no
 recording. The text goes into the chat box as the engine wrote it:
 Ghostex no longer polishes it with AI, removes filler words or keeps a
@@ -4318,7 +4319,7 @@ API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt ca
 1-hour cache writes cost more. Ghostex passes a value to Claude only once you have changed it in
 Ghostex (then it wins over your Claude settings files, even when it matches Claude's default); one
 you never touched leaves your own Claude settings in charge. They apply to Claude sessions started
-or resumed afterwards. On the phone they are in Settings › Computer › Agents, for the computer
+or resumed afterwards. On the phone they are in Settings › Computer › Agents, on Claude Code's own page (Compact chats above and Offer to compact before sending are on Agents itself), for the computer
 picked there (a computer needs this Ghostex version or later). The Session details Cache card shows
 the cache length, when the chat will be compacted if it stays idle, or that a 5-minute cache never
 compacts while idle. Antigravity, OpenCode and Grok Build do not compact an idle chat themselves, so
@@ -5187,7 +5188,7 @@ A red Broadcasting pill shows in the header while it is on; click it and pick
 by default and syncs to your other computers and your phone. In phone apps newer
 than 14.0.0 the phone hides the same things in its own screens, terminals (on an
 iPhone the whole terminal is covered) and chat box while it is on, and has the switch
-in its Settings > Privacy & Analytics. It turns on by
+in its Settings > This phone > Broadcast mode. It turns on by
 itself while Ghostex shares this computer's screen (Remote screen) and while
 your phone records or mirrors its screen, and then off again when that stops,
 unless you changed it in between; "Turn off for now" lets it turn on again the
@@ -6649,7 +6650,7 @@ version of the Projects features in Cursor and Claude Code.
   arriving. Edit them in **Settings > Coordinators > Customize coordinator**
   (**Extra rules**), by right-clicking a coordinator and choosing **Coordinator >
   Playbook Overrides…**, or in its chat's **Control panel** (**Instructions** →
-  **Playbook**); on the phone, in **Settings > Computer > Coordinators**. To read the playbook a coordinator follows, right-click it in
+  **Playbook**). The phone does not edit them. To read the playbook a coordinator follows, right-click it in
   the sidebar (long-press on the phone) and choose **Coordinator > View Playbook**, or
   choose the same in its chat's More actions menu (…). It shows Ghostex's playbook with the reply format
   you chose, read-only, then your overrides in their own box marked as yours,
@@ -6995,8 +6996,7 @@ the others, that holds every chat that doesn't belong to a project. Its chats
 work in your home folder (`~`), with your secret folders kept out of reach as
 for every agent Ghostex starts there (Settings > Agents > Home folder). To keep
 the files these chats make together, set **No project chats start in** under
-Settings > Projects > Global settings (on the phone, Settings > Computer > Agents, for each
-computer): new No project chats then start in that folder (made if it's
+Settings > Projects > Global settings on the computer: new No project chats then start in that folder (made if it's
 missing), and chats you already started keep theirs. Blank means the home
 folder. It is
 made by Ghostex in its own empty folder, so it has no Git, branches or
@@ -8347,7 +8347,7 @@ speeds, the same gear for the call mode, and the same talk button between
 Mute and Hang up: press and hold it to talk and let go to send, or slide your
 finger off it ("Release to cancel") and let go to send nothing; slide back on
 to keep talking. Stop talking is a pill above the buttons while the agent
-speaks. The call mode is also in the phone's Settings > Computer > Voice. With an updated phone app and a
+speaks. The call mode is also in the phone's Settings > Computer > Voice Agent. With an updated phone app and a
 computer that reports the language settings, the page also has a Language row, in every call
 mode, for the language the voice agent speaks in calls from the phone. While Regular is picked,
 an Answer when I say … switch under the call mode names that language's turn words, and while
@@ -8370,10 +8370,9 @@ the phone plays quiet waiting music while the agent works: once the agent has fi
 call, it starts when the agent has been thinking or running a tool for 1.5 s without a break,
 fades out as soon as the agent speaks or you talk, and stops when the call ends. It plays in the
 call's own audio and never plays in recorded-turn calls, Dictate or Read aloud. Its settings
-are in the phone's Settings > Voice on this phone, under Calls on this phone, and are kept on that phone, not on
-the computer: a Waiting music switch (off until you turn it on), its own volume from 0 to 100 %
-(30 % by default), and a choice of pieces, each with a short preview that also works while the
-switch is off. Calls from the desktop have no waiting music.
+are in the phone's Settings > This phone > Voice Agent, and are kept on that phone, not on
+the computer: a Waiting music switch (off until you turn it on), and, while it is on, its own volume from 0 to 100 %
+(30 % by default) and Song, a choice of pieces, each with a short preview. Calls from the desktop have no waiting music.
 
 The voice agent is a built-in extension, on by default; its settings are
 Settings > Voice Agent, under Input in the Settings sidebar right below Dictation.
@@ -8684,7 +8683,7 @@ agents, a connection from either side is enough.
   GitHub, under it, opens https://github.com/maddada/Ghostex/releases.
   Details lists the app's own version and where it came from, and the update
   it runs (its date, id, commits and what's new).
-  With Auto-reconnect on disconnect enabled in the phone's Settings > Connection, the phone
+  With Auto-reconnect on disconnect enabled in the phone's Settings > Devices, the phone
   checks the connection when you return to the app or its network changes and
   reconnects interrupted agent terminals. Choose Reconnect from the computer's
   menu to start a fresh connection. Easy Connect does not
@@ -8717,7 +8716,9 @@ agents, a connection from either side is enough.
   screen, Manage and Remove computer), then lists every computer with its
   status and its live way of connecting (each opens that computer's page),
   then Auto-reconnect on disconnect and Troubleshooting > Logs. Logs is also in the menu at the top of the Sessions
-  screen (☰), and Settings search finds Computers and Logs. Logs shows the
+  screen (☰), and Settings search finds Devices and Logs. Searching the phone's Settings also finds settings only the
+  computer has, under Only on the computer: each says where it is, and Open on <computer> opens it there
+  while the Ghostex app is open on it. Logs shows the
   phone's connection and status events, kept across restarts (the newest 2,000);
   Copy copies them, and Export saves them as a text file through the share
   sheet (AirDrop, Files, Mail) with the same personal details replaced as Send
@@ -8885,7 +8886,7 @@ agents, a connection from either side is enough.
   Open Settings > Devices, or Manage Devices on a computer tile's right-click
   menu. Devices is also in the left rail's ⋯ menu, where you can pin it to the
   rail; it opens the same Settings page. On a phone, choose Settings >
-  Connection.
+  Devices.
   The check asks directly connected computers for reports. Select an arrow
   for its direction or drag between computers to review a pair.
   One-way means only the named source has a confirmed saved connection.
@@ -8971,7 +8972,7 @@ agents, a connection from either side is enough.
   other computer's Settings > Devices > Connect a Computer with its code (the
   code isn't used up), or pairing your phone with it first. When the computer
   you run it on has no owner yet, the link works one way only until it has one.
-  To approve a link on the phone, open Settings > Connection, tap the computer
+  To approve a link on the phone, open Settings > Devices, tap the computer
   that asks, then Approvals, and approve it there when its PIN (words on an
   older version) matches. `ghostex
   computers` names this computer and its server id (the start of its session
@@ -9209,11 +9210,11 @@ agents, a connection from either side is enough.
   drag returns it to its place. Drag the grabber, not the list inside it, to
   close it.
 
-  The phone's **Settings > Licences** lists the open-source software the iPhone
+  The phone's **Settings > About > Licences** lists the open-source software the iPhone
   app includes, with each component's version and licence. Search by name and
   tap a component to read its licence texts in full. The list is bundled with
-  the app, so it needs no connection to your computer; a read failure says why
-  and offers **Retry**.
+  the app, so it needs no connection to your computer; if it can't be opened,
+  **Try again** reads it once more.
 - **From another computer**: Settings > Devices > Saved computers > Add a
   computer with SSH details or an Easy Connect code, then Install / Connect
   gxserver on it. When the machine has Ghostex installed too (a package, the
@@ -10212,7 +10213,7 @@ connection, for example when you open Ghostex again. Tap an
 alert to open its session; a question goes to its question card when Chat is
 available. Notifications on Android are not available yet.
 
-The iPhone's **Settings > Live Activity > Show Live Activity** controls one
+The iPhone's **Settings > Notifications > Show Live Activity** controls one
 card on the Lock Screen and the counts in the Dynamic Island. It starts with
 Ghostex open while agents work or wait, lists waiting agents first, then working
 agents and briefly those that just finished, with their agent, project, state
@@ -10227,7 +10228,7 @@ it. Tap a row to open its session; a question
 opens at its question card. It ends 15 minutes after Ghostex first notices that
 no agent is working or waiting, or when you turn it off; while iOS keeps the app
 suspended, it ends the next time Ghostex runs. If a computer needs a newer
-Ghostex, the settings page names it and no Live Activity starts until it is
+Ghostex, the page names it and no Live Activity starts until it is
 updated. Updates arrive while the app is open, and can also arrive when iOS
 wakes it for a push; background updates are not guaranteed. **Keep it updated
 while locked** (new in 11.4.0, off by default, under Show Live Activity) lets
@@ -10245,7 +10246,7 @@ Claude and Codex usage bars when available. StandBy uses the small widget.
 The widget shows the app's last saved update, with **Updated** and its time,
 not a continuous connection; opening Ghostex refreshes it, and a background
 wake for a push can refresh it too. It contains agent, project, state and time,
-never prompt or reply text; with **Settings > Live Activity > Show session
+never prompt or reply text; with **Settings > Notifications > Show session
 names** on, it lists each agent under its session's name instead. Tap the widget
 to open Ghostex.
 
@@ -12413,8 +12414,8 @@ independently. **Terminal palette in dark mode** and **Terminal palette in
 light mode** open searchable lists. **Settings > Terminal > Terminal
 background** chooses Black / white, Follow theme or Custom color.
 
-On the phone, **Settings > Themes > Import Ghostty theme** opens a local
-file to add a private terminal palette, not an app theme. The file needs
+On the phone, **Import Ghostty theme** (Settings > Themes > Terminal colours > Terminal
+palette in dark mode or light mode) opens a local file to add a private terminal palette, not an app theme. The file needs
 background and foreground colours and all sixteen palette entries, using
 six-digit RGB hex colours; other Ghostty settings are not imported. After
 **Palette imported**, choose it in Terminal palette in dark mode or Terminal
@@ -12461,7 +12462,8 @@ Windows and Linux) stops the computer from going to sleep by itself while Ghoste
 with no session running, so your phone and other computers can always reach it. The screen still
 turns off and locks as usual, closing a laptop's lid still puts it to sleep, and you can still
 put it to sleep yourself. A laptop on battery stays awake too, which uses more battery; turn the
-switch off if you do not want that. Keep the screen from locking (off by default, same place)
+switch off if you do not want that. On the phone the switch is on that computer's page (Settings >
+Devices > Manage, under Power and memory). Keep the screen from locking (off by default, same place)
 also keeps the screen on and stops it from locking by itself; it never unlocks a screen that is
 already locked, changes none of your system's own lock settings, and you can still lock it
 yourself. On Sway the screen still locks. Both end when Ghostex quits (`keepAwakeAlways`,
@@ -12551,8 +12553,8 @@ chat has a Resume button. Sessions under 2 GB and apps outside Ghostex are never
 step leaves a card in that chat and, while **Notify me when it steps in** is on, a notification on
 the computer and the phone. A session it stopped shows a red dot in the sidebar until it runs again;
 open it to see what was stopped and press Resume. Both switches sync to all your computers (no
-Settings > Sync switch needed), and each computer guards its own sessions; the phone has them under
-Settings > Computer > Memory. Windows is not guarded yet.
+Settings > Sync switch needed), and each computer guards its own sessions; the phone has them on a
+computer's page (Settings > Devices > Manage, under Power and memory). Windows is not guarded yet.
 Settings: `memoryGuardEnabled`, `memoryGuardNotify`.
 
 ## Data folders
@@ -12859,7 +12861,7 @@ before you send it. If you started the agent instead, it removes anything
 personal it still finds. A saved report you have not sent can also be attached
 later with Attach Crash Report in Send Bug / Feedback.
 
-On the iPhone, Settings › Connection › Troubleshooting › Crash reports lists the
+On the iPhone, Settings › Devices › Troubleshooting › Crash reports lists the
 saved reports, newest first, and the phone keeps the 5 newest. Open one to Copy
 its cleaned text, Share it as a text file or Delete it; Delete All Reports
 removes every report after asking. Copy and Share replace the computer and user
@@ -12888,6 +12890,9 @@ Ghostex asks you in chat with options and a custom input box and saves your pick
 cost and quality vary widely across OpenRouter, fal.ai, and Google AI Studio, **Ask which video
 model each time** is on by default. Paid single calls above **$0.25** or exceeding the **$5.00**
 daily cap ask for confirmation first.
+
+The phone's Settings > Computer > Media Gen has the gallery and the two spending limits; keys, workers and
+models are set on the computer.
 
 Your keys, defaults, spending ledger, and unified gallery live on your **main computer** (by
 default the main computer of Settings > Sync). Secondary computers and your phone forward Media Gen
