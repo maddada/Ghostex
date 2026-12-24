@@ -2690,6 +2690,8 @@ Agents Hub for that computer and project).
 Choose ••• > **Attach a file or folder** in the chat box to attach images, files, or folders. On Linux, choose
 **Images or files…** or **Folders…** before selecting items in the system picker;
 the terminal's attachment action offers the same choices.
+In the web app you can attach, paste or drag in images and files up to 32 MB each; folders
+need the desktop app.
 Click a picture in the chat (a thumbnail, or a picture in a reply) to open it
 full size. The viewer goes through every picture in the chat, in order: on the
 computer press the Left and Right arrow keys, or move the pointer near the left
