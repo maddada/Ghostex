@@ -999,8 +999,7 @@ impl GhostexGpuiApp {
             {
                 let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
                 // Change Agent on the open chat makes no new one.
-                let same_chat =
-                    params.get("stopWorking").is_some() && params["newChat"] != true;
+                let same_chat = params.get("stopWorking").is_some() && params["newChat"] != true;
                 if matches!(op, "newChat" | "setAgent" | "open") && !same_chat {
                     let project_key = self
                         .native_sidebar
