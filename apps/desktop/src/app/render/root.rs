@@ -742,17 +742,13 @@ impl Render for GhostexGpuiApp {
                                 card_left_gutter + card_notch.map_or(0.0, |notch| notch.width);
                             let beside_rail =
                                 (card_left_gutter == 0.0).then(|| self.sidebar_rail_width());
+                            let islands = self.render_islands(left, window, cx);
                             return row
                                 .child(crate::app::element::work_area_frame_glass_ground(
                                     beside_rail,
+                                    self.islands_ground_cards(cx),
                                 ))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .h_full()
-                                        .min_w_0()
-                                        .child(self.render_islands(left, window, cx)),
-                                );
+                                .child(div().flex_1().h_full().min_w_0().child(islands));
                         }
                         /*
                         CDXC:Titlebar 2026-09-20 WHY:

@@ -108,14 +108,21 @@ fn delete_due(state: &AppState) {
             .delete_after
             .as_deref()
             .is_some_and(super::time::is_past);
-        if !due || row.state == CloudBoxState::Deleted {
+        // A box being started, or with a session in use, is not due whatever its date says.
+        let in_use = registry::is_starting(&row.box_id)
+            || row.sessions.iter().any(|session| !session.archived);
+        if !due || in_use || row.state == CloudBoxState::Deleted {
             continue;
         }
         if row.has_unpushed_work == Some(false) {
             let _ = lifecycle::delete(state, &row.box_id, true);
             continue;
         }
-        let note = "Has unpushed work: push or delete anyway.".to_string();
+        let note = match row.has_unpushed_work {
+            Some(_) => "Has unpushed work: push or delete anyway.",
+            None => "Couldn't check for unpushed work. Open it and push its branch, or delete it.",
+        }
+        .to_string();
         if row.state_detail.as_deref() != Some(note.as_str()) {
             if let Ok(row) = registry::update(&state.paths, &row.box_id, |stored| {
                 stored.row.state_detail = Some(note.clone());

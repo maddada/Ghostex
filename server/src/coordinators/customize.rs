@@ -348,7 +348,10 @@ pub fn resolve_customization(
     paths: &GxserverPaths,
     project_id: Option<&str>,
 ) -> ResolvedCustomization {
-    let mut store = CustomizationStore::read(db).unwrap_or_default();
+    let saved = CustomizationStore::read(db);
+    // After a failed read the store below is empty; writing it would erase every project's.
+    let may_write = saved.is_ok();
+    let mut store = saved.unwrap_or_default();
     let owner = owner_project(repository, project_id);
 
     // Live-reload any newer edits saved via "Edit as files".
@@ -369,7 +372,7 @@ pub fn resolve_customization(
                 }
             }
         }
-        if dirty {
+        if dirty && may_write {
             let _ = store.write(db);
         }
     }
