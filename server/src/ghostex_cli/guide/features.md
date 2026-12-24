@@ -3696,7 +3696,10 @@ agent receives them after its current tool call when supported. Set
 **Send form answers** to After the turn (Settings > Chat > Power User Flags,
 `chatAnswersWaitForIdle`; Right away by default) to queue them until the turn ends.
 A queued card says what it waits for, and Remove takes your answers back so the
-form can be answered again. If a card or message left the queue but the
+form can be answered again. On the phone, what you send from a Live page while its
+computer can't be reached waits as an "Answers not sent yet" card in that chat and in the
+Inbox: the phone keeps trying for up to 24 hours, and Cancel stops it and keeps what you
+typed on the page. If a card or message left the queue but the
 conversation never shows it, it says so instead of spinning, and Remove clears
 it. When an agent writes its questions slightly off (a bare list of questions, a
 single question on its own, trailing commas or curly quotes), the chat still shows
