@@ -26,7 +26,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
-use crate::platform::process::{background_command, run_bounded, Keep, RunLimits};
+use crate::platform::process::{run_bounded, Keep, RunLimits};
 
 /// How many changed files and commits one repository lists; the counts are always whole.
 const LIST_LIMIT: usize = 20;
@@ -420,14 +420,13 @@ const GIT_CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// One read-only git call in `dir`, ended after `GIT_CALL_TIMEOUT` with everything it started;
 /// `None` when git is missing, the call fails or it ran out of time.
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut command = background_command("git");
+    let args = [
+        &["-c", "safe.directory=*", "-c", "core.quotePath=false"][..],
+        args,
+    ]
+    .concat();
+    let mut command = crate::platform::git_program::git_command(dir, &args);
     command
-        .arg("-c")
-        .arg("safe.directory=*")
-        .arg("-c")
-        .arg("core.quotePath=false")
-        .args(args)
-        .current_dir(dir)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0");
     let output = run_bounded(

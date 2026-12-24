@@ -258,6 +258,17 @@ pub(crate) const PAGE_STATE_MARKER: &str = "<!--gx-page-state-->";
 /// User approved Q1186 (a page that got answers from its earlier version opens filled in, with a quiet bar to undo), Q1188 (a replaced page says so inside it, with Open newest, and will not send) and Q1189 (a page reads its draft again when it comes back, on focus, on becoming visible, every 30 s while shown and on the app's `__refresh`, so typing done on another device shows). gxserver moves the answers (draft_carry.rs); `notices` and `refresh` here show it.
 pub(super) const PAGE_API: &str = r#"<script>(function(){var st=null,draft={},edited=0,servedAt=0,dirty=false,timer=0,posting=false,changes=0,pause=0,previewing=false,base=location.pathname.replace(/\/+$/,""),ex=window.__gxExported||null,sh=window.__gxShared||null,exKey=ex?"gx-exported:"+ex.page:sh?"gx-shared:"+sh.page:"",shNameKey="gx-shared-name";
 var changing=0,lastChange=null;
+/* CDXC:LivePages 2026-12-24 WHY: a page's own script could call `submit` when it loads, from a timer, or as soon as the reader picks a choice, and the agent got answers the reader never sent. So answers and change requests go out only on a press the browser itself reports (`isTrusted`): a click, or Enter, anywhere but on the kit's own choices and boxes, which only pick. The app's drawn bar and its keys press the kit's buttons from outside the page, and say so with `__press`. A phone app from before `__ghostexHostSubmit` sends a cut-off Send again by calling `submit` itself (pageSheetScript.ts `resendScript`), so there nothing changes. */
+var pressedAt=-1e9;
+function sawPress(e){
+  var t=e.target&&e.target.closest?e.target:null;if(!e.isTrusted)return;
+  if(e.type==="keydown"){if(e.key!=="Enter"||e.isComposing)return;if(e.ctrlKey||e.metaKey){pressedAt=performance.now();return;}if(t&&t.closest("textarea,[contenteditable]"))return;}
+  if(t&&t.closest("gx-question,.gx-pick,.gx-row,.gx-row-group,[data-question][data-choice]")&&!t.closest(".gx-one-foot,.gx-one-line"))return;
+  pressedAt=performance.now();
+}
+addEventListener("click",sawPress,true);addEventListener("keydown",sawPress,true);
+function pressed(){return performance.now()-pressedAt<5000||!!window.__ghostexPageSheetScript&&typeof window.__ghostexHostSubmit!=="function";}
+var NO_PRESS="Nothing was sent: answers go out only when the reader presses a button.";
 /* A request an app took stays on its way for as long as the app tries (gx-core's pending_actions.rs). */
 function changeUnderWay(){return!!changing&&Date.now()-changing<240000;}
 function changeKey(){try{return Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(16)),function(n){return(n+256).toString(16).slice(1);}).join("");}catch(e){return Date.now().toString(36)+Math.random().toString(36).slice(2);}}
@@ -345,6 +356,7 @@ get changeRequest(){return st&&st.changeRequest||null;},get changePending(){retu
 requestChanges:function(changeNote,kitDraft,pickedSoFar,pictures,waiting){
   if(ex||sh)return Promise.reject(new Error("Change requests are only available inside Ghostex."));
   if(window.__gxReadOnly)return Promise.reject(new Error(window.__gxReadOnlyWhy||"This page is read-only."));
+  if(!pressed())return Promise.reject(new Error(NO_PRESS));
   var text=String(changeNote||"").trim(),payloadDraft=Object.assign({},draft);if(kitDraft&&typeof kitDraft==="object")payloadDraft.kit=kitDraft;
   var ask={note:text,draft:payloadDraft,pickedSoFar:pickedSoFar&&typeof pickedSoFar==="object"?pickedSoFar:undefined,images:pictures&&pictures.length?pictures:undefined};
   var same=JSON.stringify(ask);if(!lastChange||lastChange.same!==same)lastChange={same:same,id:changeKey()};
@@ -389,6 +401,7 @@ deliveryFailure:function(id){return st&&st.deliveryFailures&&st.deliveryFailures
 retryDelivery:function(id){return retryDelivery(sh&&id==="owner"?st.receipt:id);},
 get draft(){return draft.page===undefined?null:draft.page;},saveDraft:function(value){save("page",value===undefined?null:value);},
 submit:function(answers,retrying){var body=JSON.stringify({answers:answers===undefined?null:answers,meta:pageMeta()}),tries=0,wait=0;return new Promise(function(resolve,reject){if(previewing){reject(new Error("You are previewing someone else's answers. Press Back to return to your page."));return;}if(st&&st.replacedBy&&!ex&&!sh){reject(new Error("A newer version replaced this page, and your answers moved there. Open the newest one to send them."));return;}if(window.__gxReadOnly){reject(new Error(window.__gxReadOnlyWhy||"This page was posted by a Worker, so it is read-only here. Nothing was sent: answer through your coordinator."));return;}
+if(!pressed()){reject(new Error(NO_PRESS));return;}
 if(ex){exportAnswers(answers);resolve({exported:true});return;}
 if(sh){
   if(!sh.answerable){reject(new Error("This shared page has no open questions to answer."));return;}
@@ -419,7 +432,7 @@ function attempt(){tries++;if(tries===1)notifyParent("pending","");fetch(base+"/
 /* CDXC:PendingActions 2026-12-07 WHY: the page window that offers `__ghostexHostSubmit` (the desktop's, apps/desktop/src/app/window/visual_page_modal/page_submit.js) takes the answers into the app's pending actions and closes the window on the click; the app sends them to this page's /answers and shows a row in the sidebar until they land. Waiting here for gxserver's reply, which a busy gxserver gave after more than 15 seconds, is what kept the window open. The last typing goes as a draft beacon first, so a send that fails for good leaves it on the page. A host without the hook keeps the wait. */
 function handOff(){var host=window.__ghostexHostSubmit;if(typeof host!=="function")return false;var handed=false;post(true);try{handed=host(JSON.stringify({path:location.pathname,body:body,title:document.title}))===true;}catch(e){}if(!handed)return false;st={answered:true,answers:answers,answeredAt:new Date().toISOString(),deliveryPending:true};draft={};dirty=false;clearTimeout(timer);resolve({ok:true,handedOff:true,deliveryPending:true});return true;}
 if(!handOff())attempt();});},
-__refresh:function(){lastRefresh=0;refresh();},__draft:function(part){return draft[part]===undefined?null:draft[part];},__saveDraft:save,__pending:function(){return dirty&&!(st&&st.answered)?draft:null;},__pendingAt:function(){return dirty&&!(st&&st.answered)?edited:null;},__flush:flush,__saved:saved,__setPreview:function(on){previewing=!!on;},
+__press:function(){pressedAt=performance.now();},__pressed:pressed,__refresh:function(){lastRefresh=0;refresh();},__draft:function(part){return draft[part]===undefined?null:draft[part];},__saveDraft:save,__pending:function(){return dirty&&!(st&&st.answered)?draft:null;},__pendingAt:function(){return dirty&&!(st&&st.answered)?edited:null;},__flush:flush,__saved:saved,__setPreview:function(on){previewing=!!on;},
 __state:function(s){st=s;draft=s&&!s.answered&&s.draft&&typeof s.draft==="object"?s.draft:{};edited=servedAt=s&&typeof s.draftEditedAt==="number"?s.draftEditedAt:0;if(ex||sh){try{var kept=JSON.parse(localStorage.getItem(exKey)||"null");if(kept&&kept.draft&&typeof kept.draft==="object"){draft=kept.draft;edited=servedAt=+kept.editedAt||0;}}catch(e){}}var ready=function(){note();restoreFields();layoutNotice();notices();if(sh){mountSharedName();setTimeout(mountSharedName,120);sharedReceipt();}if(!(st&&st.answered))setTimeout(newer,600);};if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",ready);else ready();}};})();</script>"#;
 
 #[cfg(test)]

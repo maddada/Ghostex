@@ -178,6 +178,7 @@ action_kinds! {
     ApplyReturned => "applyReturned",
     RestoreSubmission => "restoreSubmission",
     EditUnsent => "editUnsent",
+    ToggleDeliveryDetails => "toggleDeliveryDetails",
 
     // Attachments.
     AttachmentsStarted => "attachmentsStarted",

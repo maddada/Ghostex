@@ -5,8 +5,11 @@
 //! CDXC:Sessions 2026-09-25 DECISION:
 //! User (question 1, answer 1A): auto-sleep and Close After Done run in gxserver, always, with the same settings. The runtime's timer (`close-after-done.ts`) ran only while the app window was open and only for the sessions that one app armed; the daemon now owns the armed set, so a phone or the CLI (`ghostex close-after-done`) arms the same timer and it fires with the app closed.
 //!
+//! CDXC:Sessions 2026-12-24 DECISION:
+//! User, told that an armed session closed three minutes after its agent asked for permission: "fix this". A session that waits for the user's permission, or for an answer to a question, is not Done: it is never closed, and a countdown that already runs stops. A finished turn the user has not read yet still counts as Done.
+//!
 //! CDXC:Sessions 2026-09-25 WHY:
-//! The rule and the numbers are the runtime's: a session is Done while it asks for attention, or while it is not working and has an agent identity; the countdown starts when it becomes Done, starts over whenever it stops being Done, and the close is the ordinary `/api/transitionSession` close. The armed set survives a daemon restart (the runtime kept it in client storage); a running countdown does not, and starts over, as the runtime's did after an app restart. Presentation carries `closeAfterDone: true` (the phone already paints it) and `closeAfterDoneDeadlineAt` while the countdown runs.
+//! The numbers are the runtime's: a session is Done while a finished turn asks for attention, or while it is not working and has an agent identity, unless it waits for the user (the 2026-12-24 decision); the countdown starts when it becomes Done, starts over whenever it stops being Done, and the close is the ordinary `/api/transitionSession` close. The armed set survives a daemon restart (the runtime kept it in client storage); a running countdown does not, and starts over, as the runtime's did after an app restart. Presentation carries `closeAfterDone: true` (the phone already paints it) and `closeAfterDoneDeadlineAt` while the countdown runs.
 //!
 //! SEE-ALSO: server/src/server/close_after_done_runtime.rs,
 //! packages/gx-core/src/sidebar_view/armed_actions.rs (the row and chat countdowns),
@@ -180,7 +183,8 @@ fn clear_deadline(key: &SessionKey) {
     }
 }
 
-/// `isGpuiCloseAfterDonePresentationSessionDone`, over a presentation session.
+/// `isGpuiCloseAfterDonePresentationSessionDone`, over a presentation session. It reads any
+/// attention as Done, so its caller asks `session_approval::session_waits_on_user` as well.
 pub fn is_done(presentation_session: &Value) -> bool {
     let activity = presentation_session.get("activity").and_then(Value::as_str);
     if activity == Some("attention") {

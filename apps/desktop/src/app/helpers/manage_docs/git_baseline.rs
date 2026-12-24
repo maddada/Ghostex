@@ -3,13 +3,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use ghostex_paths::git_safety::{AskedBy, folder_to_ask, git_command};
+
 use super::*;
 use crate::app::helpers::*;
 
 pub(crate) fn manage_run_git(arguments: &[&str], cwd: &Path) -> Option<(i32, Vec<u8>)> {
-    let output = std::process::Command::new("/usr/bin/git")
-        .args(arguments)
-        .current_dir(cwd)
+    let output = git_command(AskedBy::Ghostex, "/usr/bin/git", cwd, arguments)
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
@@ -66,7 +66,8 @@ pub(crate) fn manage_git_baseline_payload(
     let Some(parent) = file.parent() else {
         return manage_unavailable_git_baseline("not-repo");
     };
-    let Some((exit_code, stdout)) = manage_run_git(&["rev-parse", "--show-toplevel"], parent)
+    let folder = folder_to_ask(parent);
+    let Some((exit_code, stdout)) = manage_run_git(&["rev-parse", "--show-toplevel"], &folder)
     else {
         return manage_unavailable_git_baseline("git-unavailable");
     };
@@ -179,4 +180,67 @@ pub(crate) fn manage_git_baseline_payload(
     );
     ghostex_docs::baseline::insert(&repo_root, &git_path, &head_oid, &baseline);
     baseline
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// The gxserver twin (server/src/project_docs/git_baseline.rs) tests every kind of project; this
+    /// one holds the two to the same answer for the folder that needs the project around it.
+    #[test]
+    fn marks_in_a_bare_layout_come_from_the_project_and_start_nothing() {
+        let project = std::env::temp_dir().join(format!("ghostex-marks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&project);
+        let started = project.join("started");
+        let program = project.join("program.sh");
+        let prepared = project.join("prepared");
+        for folder in ["docs", "objects", "refs"] {
+            fs::create_dir_all(prepared.join(folder)).unwrap();
+        }
+        let project = fs::canonicalize(&project).unwrap();
+        fs::write(
+            &program,
+            format!("#!/bin/sh\n: > '{}'\n", started.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(prepared.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(
+            prepared.join("config"),
+            format!(
+                "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = {}\n",
+                program.display()
+            ),
+        )
+        .unwrap();
+        let file = project.join("prepared/docs/a.md");
+        fs::write(&file, "saved\n").unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["add", "-A"],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "-qm",
+                "c",
+            ],
+        ] {
+            let status = std::process::Command::new("/usr/bin/git")
+                .args(args)
+                .current_dir(&project)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        }
+        let marks = manage_git_baseline_payload(&project, &file, "prepared/docs/a.md");
+        let started = started.exists();
+        let _ = fs::remove_dir_all(&project);
+        assert_eq!(marks["baseText"], "saved\n", "{marks}");
+        assert!(!started);
+    }
 }

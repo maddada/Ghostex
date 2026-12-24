@@ -187,11 +187,12 @@ function setup(root){
   }
   function submitChangeRequest(){
     var text=changeInput.value.trim();
-    if(!text||changeSend.disabled||!window.ghostex||!ghostex.requestChanges)return;
+    if(!text||changeSend.disabled||!window.ghostex||!ghostex.requestChanges||!pressed())return;
     changeSend.disabled=changeCancel.disabled=changeInput.disabled=true;
     showAsked();
     withPictures(function(pictures){
       var collected=collect(),picked=pickedSoFar(collected);
+      stillPressed();
       var sent=ghostex.requestChanges(text,collected,picked,pictures,function(why){say(why,"Not sent yet",why,true);});
       sent.then(function(res){handedNote=res&&res.handedOff?text:"";changeInput.value="";changeInput.disabled=changeCancel.disabled=false;say("Changes requested","Changes requested");},function(err){showUnsent(text,err&&err.message||"Ghostex did not take it.");});
     });
@@ -215,6 +216,9 @@ function setup(root){
   }
   var unsentShown=0;
   document.addEventListener("gx-page-meta",syncUnsent);
+  /* Only the reader's own press sends (`pressed`, theme.rs), never a script's click on these buttons. `stillPressed` carries a press over the wait it started, and is the app's own press for its keys and its drawn bar. */
+  function pressed(){return !window.ghostex||!ghostex.__pressed||ghostex.__pressed();}
+  function stillPressed(){if(window.ghostex&&ghostex.__press)ghostex.__press();}
   var canShowAskChanges=!seen&&!(window.ghostex&&(ghostex.exported||ghostex.shared))&&!window.__gxReadOnly;
   button.type="button";if(seen){var archiveText=root.getAttribute("submit")||"Seen";button.classList.add("gx-send-seen");button.setAttribute("data-gx-mode","archive");button.setAttribute("aria-label",archiveText);archiveState=el("span","gx-btn-state gx-btn-archive");archiveState.insertAdjacentHTML("afterbegin",'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>');archiveLabel=el("span",null,archiveText);archiveState.append(archiveLabel);sendState=el("span","gx-btn-state gx-btn-send");sendLabel=el("span",null,"Send to agent");sendState.append(sendLabel);sendState.setAttribute("aria-hidden","true");button.append(archiveState,sendState);status.append(info);bar.append(status,button);}else{button.append(label);bar.append(sendCount,status,info);if(canShowAskChanges)bar.append(askChanges);bar.append(button);}if(notesCard)root.append(notesCard);
   /* The seen footer stays at the page's end, in place; a question page's bar goes to its row (kit/send_bar.js). */
@@ -593,11 +597,11 @@ function setup(root){
   /* CDXC:SessionChat 2026-12-13 DECISION: "i dont like needing to hit send twice when i keep the default answers selected ... I wanna hit the send just once pls." One press of Send (or Cmd/Ctrl+Enter) sends, Recommended picks included: the press is the user's own action. Supersedes the 2026-12-12 confirmation tooltip that asked for a second press. Untouched picks still never send on their own (retire.rs, draft_carry.rs). */
   /* A declaration, not a function expression: the pick-rows bar above wires it before this line runs, and a handler name it can't find throws and stops setup with Send left unwired. */
   function pressSend(){
-    if(button.disabled)return;
+    if(button.disabled||!pressed())return;
     /* Someone else's answers on show are never the reader's change; `submit` says why nothing goes. */
     var first=one&&!pendingImages&&!previewState&&one.changes();if(!first){send(collect());return;}
     button.disabled=true;say("Sending\u2026");
-    first().then(function(){button.disabled=false;send(collect());},function(error){button.disabled=false;say("Not sent yet",null,error.message,true);});
+    first().then(function(){button.disabled=false;stillPressed();send(collect());},function(error){button.disabled=false;say("Not sent yet",null,error.message,true);});
   }
   button.addEventListener("click",pressSend);
   document.addEventListener("keydown",function(e){
@@ -629,7 +633,7 @@ function setup(root){
     if(kind==="next"||kind==="back"){var to=Math.max(0,Math.min(slots.length-1,stepAt+(kind==="next"?1:-1)));if(to!==stepAt){stepAt=to;stepEnter();}if(a&&a!==document.body&&a.blur)a.blur();}
     else if(kind==="up"||kind==="down"){if(cs.length)stepAnswer=Math.max(0,Math.min(cs.length-1,stepAnswer+(kind==="down"?1:-1)));}
     else if(kind==="pick"){
-      if(slot.send){button.click();return true;}
+      if(slot.send){stillPressed();button.click();return true;}
       var c=cs[stepAnswer];
       if(c){if(!c.button.disabled&&(slot.q.multiple||!c.on()))c.button.click();}else stepBox(slot);
     }

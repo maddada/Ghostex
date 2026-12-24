@@ -1182,6 +1182,9 @@ argument, `ghostex.submit(answers, onRetry)`, with a message to show each
 time; `ghostex.answered` and `ghostex.answers` tell a reopened page what
 was sent; an element with `data-gx-answered` is where the Answered note goes.
 A page takes one set of answers either way.
+Call it from a button the reader presses. It rejects when they pressed nothing
+in the last few seconds, so a page never answers when it loads, from a timer,
+or because a choice was picked.
 
 What the reader picks and types is kept until they send, also when they close
 and reopen the page: the kit's picks and the value of every named `input`,

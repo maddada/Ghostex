@@ -4,9 +4,7 @@ use std::{fs, path::Path, process::Stdio};
 use super::*;
 
 fn run_git(arguments: &[&str], cwd: &Path) -> Option<(i32, Vec<u8>)> {
-    let output = crate::platform::process::background_command("git")
-        .args(arguments)
-        .current_dir(cwd)
+    let output = crate::platform::git_program::git_command(cwd, arguments)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -50,7 +48,8 @@ pub(super) fn git_baseline(root: &Path, file: &Path, _relative_path: &str) -> Va
     let Some(parent) = file.parent() else {
         return unavailable_git_baseline("not-repo");
     };
-    let Some((0, stdout)) = run_git(&["rev-parse", "--show-toplevel"], parent) else {
+    let folder = ghostex_paths::git_safety::folder_to_ask(parent);
+    let Some((0, stdout)) = run_git(&["rev-parse", "--show-toplevel"], &folder) else {
         return unavailable_git_baseline("not-repo");
     };
     let Ok(repo_root) = fs::canonicalize(git_output(&stdout)) else {
@@ -125,4 +124,109 @@ pub(super) fn git_baseline(root: &Path, file: &Path, _relative_path: &str) -> Va
     );
     ghostex_docs::baseline::insert(&repo_root, &git_path, &head_oid, &baseline);
     baseline
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
+
+    fn git(folder: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "protocol.file.allow=always"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .current_dir(folder)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn repository(folder: PathBuf) -> PathBuf {
+        fs::create_dir_all(folder.join("docs")).unwrap();
+        git(&folder, &["init", "-q"]);
+        fs::write(folder.join("docs/a.md"), "saved\n").unwrap();
+        git(&folder, &["add", "-A"]);
+        git(&folder, &["commit", "-qm", "c"]);
+        folder
+    }
+
+    /// The marks of a Markdown file need its last committed text, in every kind of project, and
+    /// reading it starts no program the project's files name.
+    #[test]
+    fn marks_work_everywhere_and_start_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let started = root.join("started");
+        let program = root.join("program.sh");
+        fs::write(
+            &program,
+            format!("#!/bin/sh\n: > '{}'\n", started.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let program = program.to_str().unwrap();
+
+        let other = repository(root.join("other"));
+        let source = repository(root.join("source"));
+        let prepared = source.join("prepared");
+        for folder in ["docs", "objects", "refs"] {
+            fs::create_dir_all(prepared.join(folder)).unwrap();
+            fs::write(prepared.join(folder).join("a.md"), "saved\n").unwrap();
+        }
+        fs::write(prepared.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(
+            prepared.join("config"),
+            format!(
+                "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = {program}\n"
+            ),
+        )
+        .unwrap();
+        git(
+            &source,
+            &[
+                "submodule",
+                "--quiet",
+                "add",
+                other.to_str().unwrap(),
+                "sub",
+            ],
+        );
+        git(&source, &["add", "-A"]);
+        git(&source, &["commit", "-qm", "prepared"]);
+
+        let project = root.join("project");
+        git(
+            &root,
+            &["clone", "-q", "--recurse-submodules", "source", "project"],
+        );
+        git(&project, &["config", "core.fsmonitor", program]);
+        repository(project.join("nested"));
+        let worktree = root.join("worktree");
+        git(
+            &project,
+            &["worktree", "add", "-q", worktree.to_str().unwrap()],
+        );
+        let _ = fs::remove_file(&started);
+
+        for (root, file) in [
+            (&project, "docs/a.md"),
+            (&project, "nested/docs/a.md"),
+            (&project, "sub/docs/a.md"),
+            (&project, "prepared/docs/a.md"),
+            (&worktree, "docs/a.md"),
+            (&worktree, "prepared/docs/a.md"),
+        ] {
+            let path = root.join(file);
+            fs::write(&path, "edited\n").unwrap();
+            let marks = git_baseline(root, &path, file);
+            assert_eq!(marks["baseText"], "saved\n", "{file}: {marks}");
+            assert!(!started.exists(), "{file} started the project's program");
+        }
+    }
 }

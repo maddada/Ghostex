@@ -365,3 +365,56 @@ pub(crate) fn color_hex(color: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounts::{recovery::trusted_room, wake_account::at_limit};
+
+    /// An account whose extra usage was spent read as full until the month ended, so no chat moved
+    /// to it and none went on there after its reset.
+    #[test]
+    fn spent_extra_usage_does_not_make_an_account_full() {
+        let account = |windows: &[(&str, f64)]| DiscoveredAccount {
+            provider: Provider::Claude,
+            selector: "1".into(),
+            identity: "a".into(),
+            name: "A".into(),
+            email: String::new(),
+            status: "ready".into(),
+            shared_history: true,
+            usage: windows
+                .iter()
+                .map(|(id, used_percent)| UsageWindow {
+                    id: (*id).into(),
+                    label: (*id).into(),
+                    used_percent: *used_percent,
+                    limit_window_seconds: None,
+                    resets_at: None,
+                    model: None,
+                })
+                .collect(),
+            reset_credits: None,
+            reset_credit_details: None,
+            reset_credits_error: None,
+            usage_updated_at: Some(chrono::Utc::now().to_rfc3339()),
+            usage_error: None,
+            usage_stale: false,
+            plan: None,
+        };
+        for (windows, full) in [
+            (&[("5h", 20.), ("7d", 30.), ("spend", 100.)][..], false),
+            (&[("5h", 100.), ("7d", 30.), ("spend", 10.)], true),
+            // Billed by use alone: there it is the limit.
+            (&[("spend", 100.)], true),
+        ] {
+            let account = account(windows);
+            assert_eq!(trusted_room(&account, ""), !full, "{windows:?}");
+            assert_eq!(
+                at_limit(&account, "", chrono::Utc::now()),
+                full,
+                "{windows:?}"
+            );
+        }
+    }
+}
