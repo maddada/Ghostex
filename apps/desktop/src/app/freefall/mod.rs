@@ -16,6 +16,7 @@ pub(crate) mod panel;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::app::mac_permissions::WalkFrom;
 use futures::StreamExt as _;
 use ghostex_gx_core::FreefallCommandOp;
 use ghostex_gx_protocol::freefall::{
@@ -572,15 +573,15 @@ impl GhostexGpuiApp {
 
     /// The panel's Allow, on a Mac: what macOS still refuses Freefall.
     pub(crate) fn allow_freefall_on_mac(&mut self, cx: &mut gpui::Context<Self>) {
-        let only_microphone = self.freefall.missing_permissions == ["Microphone"];
-        self.allow_mac_permission_here(
-            if only_microphone {
-                MacPermissionId::Microphone
-            } else {
-                MacPermissionId::Freefall
-            },
-            cx,
-        );
+        let missing = &self.freefall.missing_permissions;
+        let mut ids = Vec::new();
+        if missing.iter().any(|name| *name != "Microphone") {
+            ids.push(MacPermissionId::Freefall);
+        }
+        if missing.contains(&"Microphone") {
+            ids.push(MacPermissionId::Microphone);
+        }
+        self.allow_mac_permissions(ids, WalkFrom::Notice(MacPermissionId::Freefall), cx);
     }
 
     /// The panel's Try again.

@@ -3,7 +3,8 @@
 //!
 //! States: `mac-permissions` (three things missing), `mac-permissions-old` (macOS lists an older
 //! copy, and Computer Use wants a restart), `mac-permissions-restart`, `mac-permissions-done` and
-//! `mac-permissions-other` (another Mac, to look at only).
+//! `mac-permissions-other` (another Mac, to look at only). `computer-use` (settings_e.rs) gets its
+//! one line about macOS from here too.
 use ghostex_gx_protocol::mac_permissions::{
     MAC_PERMISSIONS_ENDPOINT, MAC_PERMISSIONS_SETTINGS_TAB, MacPermissionId, MacPermissionRow,
     MacPermissionState, MacPermissions,
@@ -13,6 +14,8 @@ use std::cell::RefCell;
 
 /// How long one step of Allow takes here.
 const STEP_MS: u64 = 1500;
+
+const COMPUTER_USE: &str = "computer-use";
 
 thread_local! {
     static ROWS: RefCell<Option<MacPermissions>> = const { RefCell::new(None) };
@@ -51,6 +54,7 @@ fn story(state: &str) -> MacPermissions {
         ("mac-permissions-old", Screenshots) => OutOfDate,
         ("mac-permissions-old", ComputerUse) => NeedsRestart,
         ("mac-permissions-restart", Screenshots) => NeedsRestart,
+        (COMPUTER_USE, ComputerUse) => NotAllowed,
         ("mac-permissions" | "mac-permissions-other", Screenshots | Microphone | Folders) => {
             NotAllowed
         }
@@ -89,7 +93,7 @@ fn payload(list: &MacPermissions, walk: Option<(MacPermissionId, usize, usize)>)
 
 /// What the app answers, and after how many milliseconds.
 pub(super) fn script(state: &str, message: &Value) -> Vec<(u64, Value)> {
-    if !owns(state) {
+    if !owns(state) && state != COMPUTER_USE {
         return Vec::new();
     }
     let ids = match message.get("type").and_then(Value::as_str) {

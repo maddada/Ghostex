@@ -859,6 +859,7 @@ fn row_icon(id: MacPermissionId) -> &'static str {
         MacPermissionId::RemoteScreen => "modals/settings/device-desktop.svg",
         MacPermissionId::ComputerUse => "modals/settings/device-laptop.svg",
         MacPermissionId::Spaceo => "modals/settings/stack-2.svg",
+        MacPermissionId::Freefall => "titlebar/parachute.svg",
         MacPermissionId::Microphone => "modals/settings/microphone.svg",
         MacPermissionId::Notifications => "modals/settings/bell.svg",
         MacPermissionId::Folders => "modals/settings/folder-open.svg",

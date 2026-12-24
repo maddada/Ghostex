@@ -354,7 +354,8 @@ impl State {
     }
 
     fn read_is_due(&mut self, frontmost: bool) -> bool {
-        let came_back = frontmost && !std::mem::replace(&mut self.frontmost, frontmost);
+        let was_frontmost = std::mem::replace(&mut self.frontmost, frontmost);
+        let came_back = frontmost && !was_frontmost;
         let Some(read) = self.last_read else {
             return !self.reading;
         };

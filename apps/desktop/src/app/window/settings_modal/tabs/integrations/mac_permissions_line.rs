@@ -2,6 +2,7 @@
 //! the screen, click and type, and the button to Settings > macOS Permissions, where that is
 //! allowed (CDXC:MacPermissions 2026-12-24 in packages/gx-protocol/src/mac_permissions.rs).
 
+use super::super::super::fields::settings_list_item;
 use super::super::mac_permissions::state_label;
 use super::*;
 use ghostex_gx_protocol::mac_permissions::{

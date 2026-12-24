@@ -131,7 +131,7 @@ impl MacPermissionId {
             Self::RemoteScreen => "See and use this Mac from your other devices",
             Self::ComputerUse => "Agents see, click and type in your apps",
             Self::Spaceo => "Agents use apps on a screen of their own",
-            Self::Freefall => "Sees your screen, clicks and types when you ask it to",
+            Self::Freefall => "Sees your screen, clicks and types for you",
             Self::Microphone => "Dictation and Voice Agent",
             Self::Notifications => "Know when an agent finishes or needs you",
             Self::Folders => {
