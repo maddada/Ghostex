@@ -1221,6 +1221,15 @@ pub struct PresentationSession {
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub updated_at: String,
 
+    /// The Global Refs this chat had before it moved to another project or computer. Absent from
+    /// older gxservers and for chats that never moved.
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub moved_from_refs: Vec<String>,
+
     // Lifecycle and activity.
     pub lifecycle_state: LifecycleState,
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
@@ -1447,6 +1456,10 @@ pub struct PresentationSession {
     /// left out of every session list and shown from its main chat's Side chats pill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side_chat_parent_session_id: Option<String>,
+    /// A chat with Flow, the agent that keeps Ghostex Flow's lanes organized. It is never
+    /// `visible_in_sidebar_by_default`; Ghostex Flow has a row for it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_flow_chat: bool,
 
     // Title block.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]

@@ -62,7 +62,7 @@ const ROWS: &[RowAvailability] = &[
         hidden_while: None,
     },
     RowAvailability {
-        key: "spaceoPermissions",
+        key: "computerUsePermissions",
         only_on: &[Platform::MacOs],
         hidden_while: None,
     },
@@ -231,8 +231,20 @@ pub fn offered(key: &str) -> bool {
 }
 
 /// A default that differs from `DEFAULT_GHOSTEX_SETTINGS` on one platform.
-const PLATFORM_DEFAULTS: &[(Platform, &str, J)] =
-    &[(Platform::Windows, "windowGlass", J::Str("opaque"))];
+const PLATFORM_DEFAULTS: &[(Platform, &str, J)] = &[
+    (Platform::Windows, "windowGlass", J::Str("opaque")),
+    // Windows and Linux have no Command key to hold.
+    (
+        Platform::Windows,
+        crate::swipe_keys::SPACES_KEY,
+        J::Str("ctrl+alt+shift"),
+    ),
+    (
+        Platform::Linux,
+        crate::swipe_keys::SPACES_KEY,
+        J::Str("ctrl+alt+shift"),
+    ),
+];
 
 /// The platform as a customer writes it.
 pub fn platform_name(platform: Platform) -> &'static str {

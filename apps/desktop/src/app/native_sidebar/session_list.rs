@@ -139,7 +139,7 @@ impl GhostexGpuiApp {
                                 scale,
                                 tops: tops.clone(),
                                 heights: card_heights.clone(),
-                                sessions: sessions.clone(),
+                                rows: super::focus_order::SpanRows::Sessions(sessions.clone()),
                                 built: built.clone(),
                                 kept,
                             },

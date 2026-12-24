@@ -77,7 +77,7 @@ use gpui::{
     IntoElement, KeyContext, KeyDownEvent, KeyUpEvent, Keystroke, LayoutId, Modifiers,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Pixels, Point, Render, RenderImage, Rgba, ScrollEvent, ShapedLine, SharedString,
-    Size, StrikethroughStyle, Style, Styled, TextAlign, TextRun, UTF16Selection,
+    Size, StrikethroughStyle, Style, Styled, TextAlign, TextRun, TextSystem, UTF16Selection,
     UnderlineStyle as GpuiUnderlineStyle, Window, canvas, div, fill, outline, point,
     prelude::FluentBuilder as _, px, size,
 };
@@ -450,6 +450,26 @@ struct SelectionDrag {
 struct CellMetrics {
     cell_width: Pixels,
     line_height: Pixels,
+}
+
+impl CellMetrics {
+    /// The columns and rows that fit in a box.
+    fn grid_in(self, room: Size<Pixels>) -> (u16, u16) {
+        let width = room.width.max(self.cell_width);
+        (
+            ((width / self.cell_width) as u16).max(1),
+            ((room.height / self.line_height) as u16).max(1),
+        )
+    }
+}
+
+/// The grid a terminal drawn with this font settles on in a box this size, for starting its viewer at the right size.
+pub fn terminal_grid_in(
+    font: &TerminalFontConfig,
+    room: Size<Pixels>,
+    text_system: &TextSystem,
+) -> (u16, u16) {
+    compute_cell_metrics(font, text_system).grid_in(room)
 }
 
 /// A horizontal run of same-colored cells within one row.
@@ -2990,7 +3010,7 @@ impl TerminalView {
         self.cursor_blink_window_active = window.is_window_active();
         self.sync_cursor_blink(cx);
 
-        let metrics = compute_cell_metrics(&self.font, window);
+        let metrics = compute_cell_metrics(&self.font, window.text_system());
         if self.cached_metrics != Some(metrics) {
             self.cached_metrics = Some(metrics);
             self.row_cache.fill(None);
@@ -2999,9 +3019,7 @@ impl TerminalView {
         // CDXC:DesignSystem 2026-09-20 DECISION:
         // User: terminal scrollbars share the floating app style and the thumb must not reserve terminal columns.
         // Supersedes the 2026-09-15 "hover-only" reveal: the bar now appears while the viewport is actually scrolled and fades out again (terminal_scrollbar_reveal.rs), matching what ghostty's overlay scrollbars do. The style is the app's hairline and it stays up when Scrollbars says always show (CDXC:DesignSystem 2026-12-05 in native_modal_kit/app_scrollbar.rs), which supersedes the 5px knob.
-        let content_width = bounds.size.width.max(metrics.cell_width);
-        let cols = ((content_width / metrics.cell_width) as u16).max(1);
-        let rows = ((bounds.size.height / metrics.line_height) as u16).max(1);
+        let (cols, rows) = metrics.grid_in(bounds.size);
         let scale = window.scale_factor();
         let cell_width_px = ((metrics.cell_width.as_f32() * scale).round() as u32).max(1);
         let cell_height_px = ((metrics.line_height.as_f32() * scale).round() as u32).max(1);
@@ -4421,8 +4439,7 @@ fn base_font(config: &TerminalFontConfig, bold: bool, italic: bool) -> Font {
     font
 }
 
-fn compute_cell_metrics(config: &TerminalFontConfig, window: &Window) -> CellMetrics {
-    let text_system = window.text_system();
+fn compute_cell_metrics(config: &TerminalFontConfig, text_system: &TextSystem) -> CellMetrics {
     let font_id = text_system.resolve_font(&base_font(config, false, false));
     let cell_width = config.cell_width_adjustment.apply(
         text_system

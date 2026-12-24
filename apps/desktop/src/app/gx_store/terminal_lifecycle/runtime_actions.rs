@@ -79,7 +79,7 @@ impl GhostexGpuiApp {
                 self.gx_store_switch_workspace_session_agent(key, &session_id, agent_id, cx);
                 true
             }
-            // Export and Handoff open the export dialog, which the caller routes to
+            // Export opens its dialog, which the caller routes to
             // gx_store/git/export_transcript.rs.
             _ => return None,
         };
@@ -233,6 +233,8 @@ impl GhostexGpuiApp {
                 self.sleep_parked_browser_tab(&project_id, tab_id, cx);
             }
         }
+        // One that is on screen in Flow would only load again there.
+        self.sleep_island_pages_out_of_view(cx);
     }
 
     fn gx_store_sleep_session_set(

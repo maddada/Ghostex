@@ -350,9 +350,15 @@ pub(super) fn choose(
     if rows.is_empty() {
         return Ok(Choice::Nothing);
     }
+    // The accounts of the coordinator's Space (Ghostex Flow) win over every rule.
+    let space = roster["accountsSpace"][provider].as_str();
+    let pool_words = match space {
+        Some(space) => format!("; from the accounts {space} uses"),
+        None => "; from this workspace's accounts".to_string(),
+    };
     // A pinned account for new sessions is the user's own pick.
     let rule = &roster["newSessionAccounts"][provider];
-    if rule["rule"] == "pinned" {
+    if rule["rule"] == "pinned" && space.is_none() {
         return Ok(Choice::Left {
             why: format!(
                 "the user pinned an account for new {label} sessions in Settings > Accounts, so it starts on that one"
@@ -380,6 +386,14 @@ pub(super) fn choose(
         .filter(|row| pool.is_empty() || pool.contains(&agents::text(row, "id")))
         .map(|row| candidate(row, now))
         .collect();
+    if let Some(space) = space.filter(|_| usable.is_empty()) {
+        return Ok(Choice::Left {
+            why: format!(
+                "none of the {label} accounts {space} uses has room now, so the thread waits for one of them and its chat asks the user what to do"
+            ),
+            rule: None,
+        });
+    }
     if usable.is_empty() {
         return Ok(Choice::Left {
             why: format!(
@@ -395,7 +409,7 @@ pub(super) fn choose(
         let rule_pick = roster["defaultAccounts"][provider].as_str();
         let mut choice = by_user_rule(rule_id, name, label, &usable, rule_pick, cap)?;
         if let (Choice::Picked { why, .. }, false) = (&mut choice, pool.is_empty()) {
-            why.push_str("; from this workspace's accounts");
+            why.push_str(&pool_words);
         }
         return Ok(choice);
     }
@@ -445,7 +459,7 @@ pub(super) fn choose(
         ));
     }
     if !pool.is_empty() {
-        why.push_str("; from this workspace's accounts");
+        why.push_str(&pool_words);
     }
     Ok(Choice::Picked {
         number: best.number.clone(),

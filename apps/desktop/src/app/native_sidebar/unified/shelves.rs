@@ -33,6 +33,23 @@ fn wake_label(wake_at_ms: i64, now: i64) -> String {
     }
 }
 
+/// When a snoozed session wakes, at the end of its row.
+pub(in crate::app::native_sidebar) fn wake_mark(wake_at_ms: i64, scale: f32) -> AnyElement {
+    h_flex()
+        .flex_shrink_0()
+        .gap(px(4.0 * scale))
+        .text_size(px(12.5 * scale))
+        .text_color(chrome_color(0x95d7f6, 0x2f8fd0))
+        .child(
+            gpui::svg()
+                .path("titlebar/alarm.svg")
+                .size(px(13.0 * scale))
+                .text_color(chrome_color(0x95d7f6, 0x2f8fd0)),
+        )
+        .child(wake_label(wake_at_ms, now_ms()))
+        .into_any_element()
+}
+
 impl GhostexGpuiApp {
     /// A shelf: its header, and its rows while open. Drafts and Working keep the full cards;
     /// Snoozed and Parked rows are one line. `project` is the repository whose group it sits in,
@@ -148,19 +165,7 @@ impl GhostexGpuiApp {
             .then(|| self.render_unified_shelf_row_action(card, shelf, appearance, cx))
             .flatten();
         let trailing = match wake {
-            Some(wake_at) => h_flex()
-                .flex_shrink_0()
-                .gap(px(4.0 * scale))
-                .text_size(px(12.5 * scale))
-                .text_color(chrome_color(0x95d7f6, 0x2f8fd0))
-                .child(
-                    gpui::svg()
-                        .path("titlebar/alarm.svg")
-                        .size(px(13.0 * scale))
-                        .text_color(chrome_color(0x95d7f6, 0x2f8fd0)),
-                )
-                .child(wake_label(wake_at, now))
-                .into_any_element(),
+            Some(wake_at) => wake_mark(wake_at, scale),
             None => div()
                 .flex_shrink_0()
                 .text_size(px(13.55 * scale))

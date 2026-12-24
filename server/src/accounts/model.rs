@@ -197,6 +197,14 @@ impl SavedAccount {
             && self.login_expired_at.is_none()
             && !self.selector.is_empty()
     }
+
+    /// A person may put a chat on this account: signed in here, on, and not refused.
+    pub(super) fn can_be_picked(&self) -> bool {
+        !self.user_disabled
+            && self.disabled.is_none()
+            && self.login_expired_at.is_none()
+            && !self.selector.is_empty()
+    }
 }
 /// Where a synced account came from, the number it has there and its email (for the sign-in).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

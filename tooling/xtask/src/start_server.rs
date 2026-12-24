@@ -35,6 +35,9 @@ const INSTALL_RSYNC_ARGS: [&str; 12] = [
     "/skills",
 ];
 
+/// CDXC:Build 2026-12-24 DECISION:
+/// User, on agents running this without asking: "no need to ask first just give a default which is test on throwaway usually unless i mention to rebuild my main app". So a gxserver change is proven on `cargo xtask test-server` by default, and an agent runs this only when the user mentions rebuilding their main app.
+///
 /// CDXC:Build 2026-09-24 DECISION:
 /// User: a fix that only needs gxserver should be testable without the full start, which rebuilds, closes and reopens the whole app. `cargo xtask start-server` rebuilds only the gxserver package, signs it like the start does, installs it into /Applications/Ghostex.app in place and restarts only the daemon; the open app reconnects to it.
 /// zmx is never replaced here (a changed zmx needs the full start), and the app's outer signature stays stale until the next `cargo xtask start` re-syncs the bundle.

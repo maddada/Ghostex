@@ -65,6 +65,7 @@ impl GhostexGpuiApp {
                     self.restore_previous_session_from_history_with_search(
                         history_id,
                         chat_search_query,
+                        false,
                         cx,
                     );
                 }
@@ -107,16 +108,28 @@ impl GhostexGpuiApp {
         history_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.restore_previous_session_from_history_with_search(history_id, None, cx);
+        self.restore_previous_session_from_history_with_search(history_id, None, false, cx);
     }
 
-    pub(crate) fn restore_previous_session_from_history_with_search(
+    /// The same for the Undo of a Close.
+    pub(crate) fn undo_session_close(
+        &mut self,
+        session: &ghostex_gx_core::SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let history_id = ghostex_gx_core::session_history_id(session);
+        self.restore_previous_session_from_history_with_search(history_id, None, true, cx);
+    }
+
+    fn restore_previous_session_from_history_with_search(
         &mut self,
         history_id: String,
         chat_search_query: Option<String>,
+        undone: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         self.gx_store_forget_closed_session_history_id(&history_id);
+        let closed = gpui_session_key_from_history_id(&history_id);
         let remote_sources = self.connected_gpui_remote_previous_session_sources();
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
@@ -138,6 +151,11 @@ impl GhostexGpuiApp {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
+                let now = restored.session_key();
+                if closed.is_some_and(|closed| this.islands_chat_is_back(&closed, &now, undone, cx))
+                {
+                    return;
+                }
                 match restored {
                     GpuiPreviousSessionRestoreResult::Local {
                         project_id,

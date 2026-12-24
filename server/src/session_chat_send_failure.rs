@@ -602,6 +602,9 @@ fn notify_once(
     session: &Value,
     failure: &SendFailure,
 ) {
+    if crate::flow_agent::is_flow_chat(session) {
+        return;
+    }
     let fresh = registry().lock().is_ok_and(|mut registry| {
         if registry.notified.len() >= NOTIFIED_REMEMBERED {
             registry.notified.clear();

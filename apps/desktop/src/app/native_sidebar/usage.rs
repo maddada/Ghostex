@@ -17,7 +17,7 @@ use crate::app::titlebar::account_usage::{
     GpuiAccountUsageMeter, GpuiAccountUsageMeterHost, GpuiAccountUsageMeterRoute,
 };
 
-/// The narrowest a meter reads at: a logo, two letters and "100%".
+/// The narrowest a meter reads at: a logo and "100%", with room for the reset arrow.
 /// The strip fits as many of these per row as the current sidebar width allows.
 const SIDEBAR_USAGE_METER_MIN_WIDTH: f32 = 66.0;
 
@@ -95,7 +95,7 @@ impl GhostexGpuiApp {
     /// User: hovering the account usage button at the bottom of the sidebar shows the accounts floating over the bottom of the list, without pushing the content or the scroll area, at exactly the place they take when pinned; clicking the button pins the strip there above the Commands row as before. The button keeps its bar-chart icon by default and only turns into a pin while hovered: an outline pin while unpinned (the Tabler pin, the exact outline twin of the filled pin, not the old `pin.svg` shape the user rejected), a filled pin while pinned. The near-limit dot the button carried is gone. This supersedes the 2026-09-20 rule that the chart button was a plain show/hide toggle: a click still pins and unpins, and a hover now peeks.
     ///
     /// CDXC:Sidebar 2026-09-20 DECISION:
-    /// User: each meter is a card with its own background, the cards fill their column so the rows line up. Since 2026-12-23 (Q2389 A) a card's logo and letters sit on its left edge and its numbers on its right, instead of the whole content being centred. The strip also sits lower, with more room between the session list and the first row of cards.
+    /// User: each meter is a card with its own background, the cards fill their column so the rows line up. Since 2026-12-23 (Q2389 A) a card's logo sits on its left edge and its numbers on its right, instead of the whole content being centred. The strip also sits lower, with more room between the session list and the first row of cards.
     ///
     /// CDXC:Sidebar 2026-09-20 WHY:
     /// The strip itself takes no click any more. A press on a meter still opens that account's usage popup, and the strip's padding and its leftover columns are inert, so the only ways in and out are the handle and the strip's right-click menu (`render_native_sidebar_bottom`).
@@ -497,14 +497,21 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        // The lanes Flow suggests merging, in Ghostex Flow (flow/merge_card.rs).
+        #[cfg(not(ghostex_web))]
+        let merges = self.render_flow_merge_card(appearance, cx);
+        #[cfg(ghostex_web)]
+        let merges: Option<AnyElement> = None;
         v_flex()
             .relative()
             .w_full()
             .flex_shrink_0()
-            // One card above the meters: a phone's update or away card, else the star request
-            // (github_star.rs), else the slim Connect a Phone entry (phone_card.rs).
+            // One card above the meters: the lanes that belong together, else a phone's update or
+            // away card, else the star request (github_star.rs), else the slim Connect a Phone
+            // entry (phone_card.rs).
             .children(
-                self.render_native_sidebar_phone_notice(appearance, cx)
+                merges
+                    .or_else(|| self.render_native_sidebar_phone_notice(appearance, cx))
                     .or_else(|| self.render_native_sidebar_star_request(appearance, cx))
                     .or_else(|| self.render_native_sidebar_connect_phone_entry(appearance, cx)),
             )

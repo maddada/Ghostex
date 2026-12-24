@@ -9,6 +9,9 @@ use gpui::{
 use super::{appearance::SidebarAppearance, model::NativeSidebarSession};
 use crate::app::{consts::*, helpers::*};
 
+/// The blue a row lights up in for a drop (drag.rs, flow/list.rs).
+pub(super) const LANDS_COLOR: u32 = 0x60a5fa;
+
 #[derive(Clone)]
 pub(crate) enum RowDragIdentity {
     Project {
@@ -21,6 +24,15 @@ pub(crate) enum RowDragIdentity {
     },
     Session {
         session: Arc<NativeSidebarSession>,
+    },
+    /// A lane of Ghostex Flow's list (flow/lane_row.rs).
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    Lane,
+    /// A web page of that list (flow/page_row.rs).
+    #[cfg(not(ghostex_web))]
+    Page {
+        image: Option<crate::app::model::BrowserFaviconImage>,
+        fetch: Option<crate::app::model::BrowserFaviconFetchSource>,
     },
 }
 
@@ -37,10 +49,16 @@ pub(crate) struct RowDragPreview {
 /// The see-through look is `drag_ghost`'s, which every other drag ghost in the app shares.
 
 impl RowDragPreview {
-    pub(crate) fn render(&self, title: &str, window: &Window) -> AnyElement {
+    /// `lands` is over a row that takes it in, in Ghostex Flow's list. It hides that row, so it
+    /// lights up in its place and the hint under it says which row that is.
+    pub(crate) fn render(&self, title: &str, lands: bool, window: &Window) -> AnyElement {
         let appearance = &self.appearance;
         let scale = appearance.scale;
-        let session_backing = drag_ghost_fill();
+        let session_backing = match lands {
+            true => titlebar_background().blend(Hsla::from(gpui::rgb(LANDS_COLOR)).opacity(0.28)),
+            false => drag_ghost_fill(),
+        };
+        let opacity = if lands { 1.0 } else { DRAG_GHOST_OPACITY };
         let row = div()
             .flex()
             .items_center()
@@ -93,18 +111,19 @@ impl RowDragPreview {
                     * scale))
                 // The card's own insets, so the icon and title stay where they were grabbed.
                 .pl(px((5.0
-                    + super::threads::thread_depth(session)
+                    + (super::threads::thread_depth(session)
+                        + super::threads::list_level(session))
                         * super::threads::THREAD_INDENT)
                     * scale))
                 .pr(px(6.0 * scale))
                 .gap(px(6.0 * scale))
                 .rounded(px(DRAG_GHOST_RADIUS * scale))
                 .bg(session_backing)
-                .opacity(DRAG_GHOST_OPACITY)
-                .when(session.is_focused, |row| {
+                .opacity(opacity)
+                .when(session.is_focused && !lands, |row| {
                     row.bg(session_backing.blend(appearance.session_selected))
                 })
-                .when(session.is_visible && !session.is_focused, |row| {
+                .when(session.is_visible && !session.is_focused && !lands, |row| {
                     row.bg(session_backing.blend(appearance.visible))
                 })
                 .when(session.is_visible || session.is_focused, |row| {
@@ -118,6 +137,43 @@ impl RowDragPreview {
                         .items_center()
                         .justify_center()
                         .child(super::icons::session_drag_icon(session, appearance)),
+                ),
+            // The lane row's own measures (flow/lane_row.rs).
+            RowDragIdentity::Lane => row
+                .h(px(super::session_list::SESSION_HEIGHT * scale))
+                .pl(px(5.0 * scale))
+                .pr(px(6.0 * scale))
+                .gap(px(6.0 * scale))
+                .rounded(px(DRAG_GHOST_RADIUS * scale))
+                .bg(session_backing)
+                .opacity(opacity)
+                .text_color(chrome_color(0xd8d8d8, 0x292929))
+                .child(titlebar_svg_icon(
+                    super::threads::COORDINATOR_ROW_ICON,
+                    15.0 * scale,
+                    appearance.muted,
+                )),
+            #[cfg(not(ghostex_web))]
+            RowDragIdentity::Page { image, fetch } => row
+                .h(px(super::session_list::SESSION_HEIGHT * scale))
+                .pl(px(super::flow::PAGE_INDENT * scale))
+                .pr(px(6.0 * scale))
+                .gap(px(6.0 * scale))
+                .rounded(px(DRAG_GHOST_RADIUS * scale))
+                .bg(session_backing)
+                .opacity(opacity)
+                .child(
+                    div()
+                        .size(px(15.0 * scale))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(browser_favicon_element(
+                            super::flow::PAGE_ICON * scale,
+                            image.as_ref(),
+                            fetch.as_ref(),
+                        )),
                 ),
         };
         // GPUI draws the preview with its origin at the pointer minus the grab offset, so a row with
@@ -139,4 +195,26 @@ impl RowDragPreview {
             )
             .into_any_element()
     }
+}
+
+/// What a drop does, under the dragged row.
+pub(super) fn drop_hint(hint: gpui::SharedString, scale: f32) -> AnyElement {
+    div()
+        .flex()
+        .pt(px(4.0 * scale))
+        .child(
+            div()
+                .px(px(8.0 * scale))
+                .py(px(3.0 * scale))
+                .rounded(px(DRAG_GHOST_RADIUS * scale))
+                .border_1()
+                .border_color(titlebar_popup_menu_border_color())
+                .bg(drag_ghost_fill())
+                .font_family(crate::ui_fonts::UI_FONT)
+                .text_size(px(super::appearance::SIDEBAR_NOTE_TEXT_SIZE * scale))
+                .text_color(chrome_color(0xd8d8d8, 0x292929))
+                .whitespace_nowrap()
+                .child(crate::app::screenshot_mode::masked_string(hint.to_string())),
+        )
+        .into_any_element()
 }

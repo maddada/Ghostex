@@ -146,13 +146,12 @@ impl GhostexGpuiApp {
                     .and_then(|hud| hud.agents.as_array().cloned())
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, _cx| {
                 this.new_thread_picker_agents_refresh_in_flight = false;
                 let Some(agents) = agents else {
                     return;
                 };
                 this.new_thread_picker_agents = Some(agents);
-                this.push_gpui_export_transcript_modal_agents(cx);
             });
         })
         .detach();
@@ -200,6 +199,10 @@ impl GhostexGpuiApp {
     /// project (or Main Hub when there is none), selects it under Drafts, and opens its empty chat
     /// with no picker.
     pub(crate) fn start_new_agent_session(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.islands_on() {
+            self.gx_store_start_flow_chat_beside_open(cx);
+            return;
+        }
         let target_group_id = self.gx_store_new_session_default_group_id();
         self.start_new_agent_session_target(target_group_id, cx);
     }
@@ -292,6 +295,7 @@ impl GhostexGpuiApp {
         // If already on an untouched draft in the target project for the same agent, focus its
         // composer instead of closing and recreating it.
         if run_location.is_none()
+            && !self.islands_on()
             && self.focus_untouched_agent_chat(
                 &agent.agent_id,
                 target_local_project_id.as_deref(),

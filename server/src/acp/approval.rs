@@ -849,6 +849,17 @@ const SESSION_CONVERSATION_KEYS: &[&str] = &[
     "agentId",
 ];
 
+/// The `runtimeSettings` keys gxserver writes for Ghostex Flow: the lane a chat was made in, who
+/// picked its account, and the mark of Flow's own chat. The first two decide which accounts and
+/// connected apps a chat gets, the last hides a chat outside Flow and holds what that chat may do,
+/// so for a caller that is not one of the user's own devices a create drops them and an update
+/// keeps the stored values, beside `LAUNCH_RUNTIME_KEYS`.
+const FLOW_RUNTIME_KEYS: &[&str] = &[
+    crate::flow_lanes::MADE_IN_KEY,
+    crate::accounts::space_pool::PICK_KEY,
+    crate::flow_agent::FLOW_CHAT_KEY,
+];
+
 /// The launch setting that names the Hermes profile a session starts on
 /// (`acp::hermes::resolve_hermes_profile_for_launch`).
 ///
@@ -885,6 +896,8 @@ pub fn guard_create_session_params(
         // (security review of #996). Both places a create carries it: `createWorktreeSession`'s
         // own param and the new session's `runtimeSettings`.
         cleaned.remove(crate::coordinators::REMOTE_COORDINATOR_THREAD_OF_PARAM);
+        // `createWorktreeSession` takes the lane beside the runtime settings.
+        cleaned.remove(crate::flow_lanes::MADE_IN_KEY);
         if let Some(runtime) = cleaned
             .get_mut("runtimeSettings")
             .and_then(Value::as_object_mut)
@@ -981,9 +994,13 @@ pub fn guard_create_session_params(
             // (`crate::autopilot::starts_without_asking`).
             runtime.remove(crate::autopilot::SUPERVISOR_LAUNCH_KEY);
             // Nor the commands and marks a wake or fork starts the agent with, nor which
-            // conversation the session is and where its agent keeps it: gxserver writes them
-            // itself.
-            for key in LAUNCH_RUNTIME_KEYS.iter().chain(SESSION_CONVERSATION_KEYS) {
+            // conversation the session is and where its agent keeps it, nor what Ghostex Flow
+            // notes about a chat: gxserver writes them itself.
+            for key in LAUNCH_RUNTIME_KEYS
+                .iter()
+                .chain(SESSION_CONVERSATION_KEYS)
+                .chain(FLOW_RUNTIME_KEYS)
+            {
                 runtime.remove(*key);
             }
         }
@@ -1178,6 +1195,7 @@ pub fn guard_update_session_params(
                 for key in LAUNCH_RUNTIME_KEYS
                     .iter()
                     .chain(SESSION_CONVERSATION_KEYS)
+                    .chain(FLOW_RUNTIME_KEYS)
                     .chain(&[crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY])
                 {
                     match stored_runtime.and_then(|m| m.get(*key)) {

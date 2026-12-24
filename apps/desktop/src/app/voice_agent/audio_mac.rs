@@ -50,7 +50,25 @@ mod ffi {
         pub(super) fn GhostexVoiceAudioSetRate(handle: *mut c_void, rate: f32);
         pub(super) fn GhostexVoiceAudioStop(handle: *mut c_void);
         pub(super) fn GhostexVoiceInputDevices(buffer: *mut c_char, length: usize) -> usize;
+        pub(super) fn GhostexVoiceMicrophoneStatus() -> i32;
+        pub(super) fn GhostexVoiceMicrophoneAsk() -> i32;
     }
+}
+
+/// Whether macOS lets Ghostex use the microphone.
+pub(crate) fn access() -> super::microphones::MicrophoneAccess {
+    use super::microphones::MicrophoneAccess;
+    match unsafe { ffi::GhostexVoiceMicrophoneStatus() } {
+        0 => MicrophoneAccess::Allowed,
+        2 => MicrophoneAccess::NotAsked,
+        _ => MicrophoneAccess::Refused,
+    }
+}
+
+/// Shows macOS's own question when it was never asked, and waits for the answer (blocking, off
+/// the main thread). True once Ghostex may use the microphone.
+pub(crate) fn ask_access() -> bool {
+    unsafe { ffi::GhostexVoiceMicrophoneAsk() == 1 }
 }
 
 extern "C" fn on_capture(context: *mut std::ffi::c_void, samples: *const i16, count: usize) {

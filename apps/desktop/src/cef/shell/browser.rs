@@ -66,7 +66,7 @@ pub struct CefBrowser {
     /// DevTools, docked beside the page while open (`docked_devtools.rs`).
     docked_dev_tools: StdRc<DockedDevTools>,
     /// The page renders windowless and GPUI draws its frames (Windowless web views on,
-    /// cef/windowless_pages.rs); otherwise it is a windowed child view.
+    /// cef/windowless_pages.rs, or it is an island's); otherwise it is a windowed child view.
     windowless: bool,
     /// The window's content origin on screen (`set_screen_origin`), for a windowless page.
     screen_origin: Cell<(i32, i32)>,
@@ -91,6 +91,7 @@ fn files_embed_shows_drawing(url: &str) -> bool {
 }
 
 impl CefBrowser {
+    /// `windowless` is what `cef::windowless_pages()` says, but for a page in an island.
     pub fn new(
         parent_native_view: *mut c_void,
         url: &str,
@@ -109,6 +110,7 @@ impl CefBrowser {
         page_load_end_handler: Option<PageLoadEndHandler>,
         mobile_user_agent: Option<BrowserMobileUserAgent>,
         initial_frame: Option<(Bounds<Pixels>, f32)>,
+        windowless: bool,
     ) -> Result<Self, String> {
         let _profile = crate::profiling::span(crate::profiling::Metric::CefCreate);
         /*
@@ -191,7 +193,6 @@ impl CefBrowser {
                 }
             },
         );
-        let windowless = crate::cef::windowless_pages();
         // A windowless page starts at its real size: the element draws no frame until one matches
         // its size (app/element/page_frame.rs).
         let (view_width, view_height, view_scale) =
@@ -202,9 +203,9 @@ impl CefBrowser {
                     scale_factor.max(0.5),
                 )
             });
-        let view = OffscreenView::new(view_width, view_height, view_scale);
+        let view = OffscreenView::new(view_width, view_height, view_scale, windowless);
         let window_info = if windowless {
-            windowless_window_info(platform::parent_window_handle(parent_native_view))
+            windowless_window_info(platform::parent_window_handle(parent_native_view), &view)
         } else {
             #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
             let mut window_info = platform::child_window_info(parent_native_view, &initial_bounds);
@@ -476,7 +477,8 @@ impl CefBrowser {
             }
         }
 
-        let docked_dev_tools = DockedDevTools::new(browser.identifier(), parent_native_view);
+        let docked_dev_tools =
+            DockedDevTools::new(browser.identifier(), parent_native_view, windowless);
         let created = Self {
             browser: RefCell::new(browser),
             _client: client,
@@ -508,7 +510,7 @@ impl CefBrowser {
         Ok(created)
     }
 
-    /// The page renders windowless and GPUI draws it (Windowless web views on).
+    /// The page renders windowless and GPUI draws it.
     pub fn is_windowless(&self) -> bool {
         self.windowless
     }
@@ -855,6 +857,11 @@ impl CefBrowser {
             if visible {
                 host.invalidate(cef::PaintElementType::VIEW);
                 self.view.frame_rate().note_load_activity(&browser);
+                // One given the keyboard while it was still hidden (an island that slides back in)
+                // did not take it.
+                if windowless_page_has_focus(self.identifier()) {
+                    host.set_focus(1);
+                }
             }
             self.last_visible.set(Some(visible));
             note_page_view_on_screen(self.identifier(), visible);

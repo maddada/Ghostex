@@ -33,24 +33,22 @@ impl GhostexGpuiApp {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let target = match focused_terminal_text_target(self.active_mode, self.shell_focus) {
+        let target = match self.focused_terminal_kind() {
             Some(target) => target,
             None => return false,
         };
-        let (record, osc_states) = match target {
+        let (record, target) = match target {
             FocusedTerminalTextTarget::Agents => {
-                let Some(slot_id) = focused_agents_terminal_surface_mount_slot(
-                    self.active_mode,
-                    self.shell_focus,
-                    &self.agents_workspace,
-                ) else {
+                let Some(slot_id) = self.focused_agents_terminal_slot() else {
                     return false;
                 };
-                let Some(record) = self.agents_gpui_engine_terminals.get(&slot_id.session_id)
-                else {
+                let Some(record) = self.agents_terminal_record(slot_id.session_id) else {
                     return false;
                 };
-                (record, &mut self.agents_terminal_runtime_osc_states)
+                (
+                    record,
+                    GpuiEngineTerminalEventTarget::Agents(slot_id.session_id),
+                )
             }
             FocusedTerminalTextTarget::Command => {
                 let Some(slot_id) = focused_command_terminal_surface_mount_slot(
@@ -63,11 +61,15 @@ impl GhostexGpuiApp {
                 else {
                     return false;
                 };
-                (record, &mut self.command_terminal_runtime_osc_states)
+                (
+                    record,
+                    GpuiEngineTerminalEventTarget::Command(slot_id.session_id),
+                )
             }
         };
         let runtime_session_id = record.runtime_session_id;
         let view = record.view.clone();
+        let osc_states = self.terminal_osc_states_mut(target);
         let state = osc_states.entry(runtime_session_id).or_default();
         if state.search.is_none() {
             state.search = Some(GpuiTerminalSearchState::default());
@@ -143,6 +145,7 @@ impl GhostexGpuiApp {
         for osc_states in [
             &mut self.agents_terminal_runtime_osc_states,
             &mut self.command_terminal_runtime_osc_states,
+            self.islands.terminal_osc_states_mut(),
         ] {
             if let Some(search) = osc_states
                 .get_mut(&runtime_session_id)
@@ -197,6 +200,7 @@ impl GhostexGpuiApp {
         for osc_states in [
             &mut self.agents_terminal_runtime_osc_states,
             &mut self.command_terminal_runtime_osc_states,
+            self.islands.terminal_osc_states_mut(),
         ] {
             if let Some(state) = osc_states.get_mut(&runtime_session_id) {
                 closed |= state.search.take().is_some();
@@ -205,7 +209,8 @@ impl GhostexGpuiApp {
         if !closed {
             return;
         }
-        if let Some(slot_id) = self.agents_terminal_search_owner_slot(runtime_session_id) {
+        if self.focus_island_terminal_of_search(runtime_session_id, window, cx) {
+        } else if let Some(slot_id) = self.agents_terminal_search_owner_slot(runtime_session_id) {
             self.focus_agents_terminal_mount_slot(slot_id, window, cx);
         } else if let Some(slot_id) = self.command_terminal_search_owner_slot(runtime_session_id) {
             self.focus_command_terminal_mount_slot(slot_id, window, cx);
@@ -277,6 +282,7 @@ impl GhostexGpuiApp {
             .agents_terminal_runtime_osc_states
             .iter()
             .chain(self.command_terminal_runtime_osc_states.iter())
+            .chain(self.islands.terminal_osc_states())
         {
             if let Some(search) = &state.search {
                 active_needles.insert(*runtime_session_id, search.needle.clone());

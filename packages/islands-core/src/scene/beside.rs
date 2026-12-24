@@ -1,0 +1,50 @@
+//! What opens from something in an island, as a page does from a link in a chat.
+
+use super::*;
+use crate::action::Action;
+
+impl Scene {
+    /// Puts `content` right of `by`, or of the island with the focus when that is not open. With
+    /// `go` it gets the focus; without, the view and the focus stay on what they are on. One that is
+    /// open already stays where it is.
+    pub fn open_beside(&mut self, content: Content, by: Option<ContentId>, go: bool) {
+        self.recall(|l| {
+            let there = |id| l.place(id).is_some();
+            there(content.id) || by.is_some_and(there)
+        });
+        if let Some(place) = self.lanes.place(content.id) {
+            if go {
+                self.leave_overview();
+                self.act(Action::SelectTab(place.tile, place.tab));
+            }
+            return;
+        }
+        self.drag_cancel();
+        self.finish_swipe();
+        let by = by.and_then(|id| self.lanes.place(id));
+        let lane = by.map(|place| place.lane);
+        let Some(lane) = lane.or_else(|| self.lanes.current().map(|lane| lane.id)) else {
+            let row = Row::new(self.lanes.fresh_id(), true);
+            self.open(content, &row);
+            return;
+        };
+        if let Some(lane) = self.lanes.get_mut(lane) {
+            let by = by.and_then(|place| lane.find(place.tile));
+            let at = (by.unwrap_or(lane.focus).col + 1).min(lane.columns.len());
+            let column = Column::new(vec![Tile::new(&[content], 0, 1.0)], Width::Auto);
+            lane.columns.insert(at, column);
+            if go {
+                lane.focus = Focus { col: at, tile: 0 };
+            } else if at <= lane.focus.col {
+                lane.focus.col += 1;
+            }
+        }
+        if go {
+            self.unblur();
+            self.leave_overview();
+            let at = self.lanes.index(lane).unwrap_or_default();
+            self.go_lane(at as i32);
+        }
+        self.relayout(true);
+    }
+}

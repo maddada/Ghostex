@@ -266,6 +266,8 @@ fn number_range(key: &str) -> Option<NumberRange> {
             MIN_AGENT_MANAGER_ZOOM_PERCENT,
             MAX_AGENT_MANAGER_ZOOM_PERCENT,
         ),
+        // Unsend's limits, as `MIN_WAIT_MS` and `MAX_WAIT_MS` in gx-chat-core composer/unsend.rs.
+        "chatUnsendSeconds" => stepped(1.0, 60.0, 1.0),
         "chatStatusLineFontSize" => stepped(
             crate::data::MIN_CHAT_STATUS_LINE_FONT_SIZE_PX,
             crate::data::MAX_CHAT_STATUS_LINE_FONT_SIZE_PX,
@@ -511,6 +513,18 @@ pub fn catalog() -> Catalog {
             entry.agent_writable = false;
         }
         push(entry, &mut entries);
+    }
+
+    // The Hotkeys page's Swipe and scroll group, whose choices are worked out, not listed.
+    let swipe_and_scroll = crate::swipe_keys::group(platform);
+    let location = Location {
+        tab: supplemental::HOTKEYS,
+        group: None,
+        section: swipe_and_scroll.id.to_string(),
+        section_title: swipe_and_scroll.title.to_string(),
+    };
+    for row in &swipe_and_scroll.settings {
+        push(catalog_entry(row, &location), &mut entries);
     }
 
     let internal_state = Location {

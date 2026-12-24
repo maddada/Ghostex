@@ -2,7 +2,7 @@
 //! on a Codex chat whose newest turn is older than OpenAI's documented 30-minute default cache TTL.
 //!
 //! CDXC:SessionChat 2026-11-14 DECISION:
-//! User, for Codex: "put a pill saying "Option + Enter to compact then send" show this on codex when it's an idle thread for more than 24h (that's when the cache gets busted for codex)". On 2026-11-22 the Codex cache TTL assumption was updated from 24 hours to OpenAI's documented 30-minute default minimum for GPT-5.6 and later. The hint shows on a Codex chat whose newest transcript row is more than 30 minutes old, while the agent is not working and the chat can queue (Compact & Send queues the message behind `/compact`), and goes once a new turn lands. It names Option on a Mac keyboard and Alt elsewhere. Option+Enter (Alt+Enter) was already Compact & Send (`SubmissionMode::Compact`: `/compact`, then the message queued until the compaction's turn ends), so the key is unchanged; plain Enter still sends as before. The phone has no Option key and shows no hint.
+//! User, for Codex: "put a pill saying "Option + Enter to compact then send" show this on codex when it's an idle thread for more than 24h (that's when the cache gets busted for codex)". On 2026-11-22 the Codex cache TTL assumption was updated from 24 hours to OpenAI's documented 30-minute default minimum for GPT-5.6 and later. The hint shows on a Codex chat whose newest transcript row is more than 30 minutes old, while the agent is not working and the chat can queue (Compact & Send queues the message behind `/compact`), and goes once a new turn lands. It names Option on a Mac keyboard and Alt elsewhere. Option+Enter (Alt+Enter) was already Compact & Send (`SubmissionMode::Compact`: `/compact`, then the message queued until the compaction's turn ends), so the key is unchanged; plain Enter still sends as before. On 2026-12-24, of a longer rewording: "Keep as it was but add ″(saves tokens)″ to the end". The phone has no Option key and shows no hint.
 
 use crate::document::CompactHint;
 use crate::state::{ChatContext, ChatState};
@@ -35,7 +35,9 @@ fn codex_newest_row_at(state: &ChatState) -> Option<i64> {
 /// The hint, or `None` when it does not apply.
 pub fn compact_hint(state: &ChatState, context: &ChatContext) -> Option<CompactHint> {
     let newest = codex_newest_row_at(state)?;
-    if (context.now_ms as i64).saturating_sub(newest) <= CODEX_IDLE_CACHE_MS
+    // A saved copy's newest row may not be the chat's newest any more.
+    if crate::extras::saved_copy::unconfirmed(state)
+        || (context.now_ms as i64).saturating_sub(newest) <= CODEX_IDLE_CACHE_MS
         || crate::session::working::is_working(state)
         || !crate::composer::document::queue(state)
             .capabilities
@@ -43,7 +45,7 @@ pub fn compact_hint(state: &ChatState, context: &ChatContext) -> Option<CompactH
     {
         return None;
     }
-    let words = "to compact then send";
+    let words = "to compact then send (saves tokens)";
     Some(CompactHint {
         mac_label: format!("Option + Enter {words}"),
         label: format!("Alt + Enter {words}"),

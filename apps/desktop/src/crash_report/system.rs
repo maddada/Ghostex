@@ -61,7 +61,7 @@ fn output(program: &str, args: &[&str]) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn os_description() -> String {
+pub(crate) fn os_description() -> String {
     let version = output("/usr/bin/sw_vers", &["-productVersion"]).unwrap_or_default();
     match output("/usr/bin/sw_vers", &["-buildVersion"]) {
         Some(build) => format!("macOS {version} ({build})"),
@@ -70,7 +70,7 @@ fn os_description() -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn os_description() -> String {
+pub(crate) fn os_description() -> String {
     let pretty = ["/etc/os-release", "/usr/lib/os-release"]
         .iter()
         .find_map(|path| std::fs::read_to_string(path).ok())
@@ -88,7 +88,7 @@ fn os_description() -> String {
 }
 
 #[cfg(target_os = "windows")]
-fn os_description() -> String {
+pub(crate) fn os_description() -> String {
     let key = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion";
     let product = registry_value(key, "ProductName").unwrap_or_else(|| "Windows".to_string());
     let build = registry_value(key, "CurrentBuild");
@@ -106,7 +106,7 @@ fn os_description() -> String {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-fn os_description() -> String {
+pub(crate) fn os_description() -> String {
     std::env::consts::OS.to_string()
 }
 
