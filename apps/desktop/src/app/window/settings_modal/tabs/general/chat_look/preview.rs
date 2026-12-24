@@ -397,6 +397,7 @@ fn send_hint(ink: &Ink, state: &PreviewState, mod_key: &str) -> AnyElement {
     } else {
         "Enter sends · Shift+Enter adds a line".to_string()
     };
+    let words = crate::hotkey_label::text_with_key_icons(&words);
     let tab = if state.shows(Part::QueuedMessage) {
         " · Tab queues"
     } else {

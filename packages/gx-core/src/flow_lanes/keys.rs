@@ -16,6 +16,9 @@ pub(super) const INTO: &str = "into";
 pub(super) const COORDINATOR: &str = "coordinator";
 pub(super) const HIDDEN: &str = "hidden";
 pub(super) const PROJECT: &str = "project";
+/// A lane that is one chat's own, and where it stands (`own_lanes.rs`).
+pub(super) const OWN: &str = "own";
+pub(super) const BESIDE: &str = "beside";
 pub(super) const CHAT: &str = "chat";
 pub(super) const EDITS: &str = "edits";
 pub(super) const ACCOUNTS: &str = "accounts";

@@ -82,6 +82,7 @@ impl GhostexGpuiApp {
             .map(|(_, after)| *after);
         let hover_id = format!("unified-group:{key}");
         let hovered = self.native_sidebar.hovered_group.as_ref() == Some(&hover_id);
+        let (hint_rows, hint_id) = (self.native_sidebar.hint_rows.clone(), hover_id.clone());
         let toggle_key = key.clone();
         let drag = UnifiedGroupDrag {
             repo_key: key.clone(),
@@ -211,7 +212,10 @@ impl GhostexGpuiApp {
                     .text_color(appearance.muted)
                     .child(group.count.to_string()),
             )
-            .on_prepaint(move |bounds, window, app| record_owner(bounds, window, app))
+            .on_prepaint(move |bounds, window, app| {
+                record_owner(bounds, window, app);
+                hint_rows.note(&hint_id, bounds);
+            })
             /*
             CDXC:Sidebar 2026-11-05 DECISION:
             User: "in the unified sidebar i can't right click on the project header when i group by project. pls fix." The header had no right-click handler at all. It now opens the Project sidebar header's menu for that project, from the same builder the filter menu's project row uses (`gx_store_unified_project_menu`), so its rows run the same actions. A repository on several computers opens the menu of its main checkout on this computer when it has one there, else on another (`repo_menu_groups`, CDXC:Sidebar 2026-11-01 in header.rs).

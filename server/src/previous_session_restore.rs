@@ -191,7 +191,7 @@ pub fn restore_previous_session_with_db(
     )?;
     let Some(row) = closed_row(&previous, project_id, session_id) else {
         return Err(DomainStateError::not_found(
-            "This closed session is no longer in Previous Sessions.",
+            "This closed chat is gone, so it can't be restored.",
         ));
     };
     let mut create_body = create_params(project_id, session_id, row, stored.as_ref());

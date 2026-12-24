@@ -127,6 +127,33 @@ pub(crate) fn activate(
     Ok(Some(account))
 }
 
+/// Signs in `family` in the box it is about to run in, for a chat that changes its agent there
+/// (joined_chat/switch.rs): a box starts with the login of its first agent alone. A login already
+/// in use stays; without one from home the agent asks for a sign-in itself. Nothing on a machine
+/// that is not a box.
+pub(crate) fn sign_in_another_agent(family: &str, cwd: Option<&str>) {
+    let Some(ticket) = state::read_ticket() else {
+        return;
+    };
+    let provider = &ticket.provider;
+    let active: ActiveAccounts = state::read_json(&active_file(provider)).unwrap_or_default();
+    let signed_in = match family {
+        "claude" => active.claude.is_some(),
+        "codex" => active.codex.is_some(),
+        _ => return,
+    };
+    if !signed_in {
+        if let Err(error) = activate(provider, family, None) {
+            eprintln!("Cloud Box sign-in for {family}: {error}");
+        }
+    }
+    if let Some(cwd) = cwd.filter(|_| family == "claude") {
+        if let Err(error) = prepare_claude_folder(Path::new(cwd)) {
+            eprintln!("Cloud Box folder for {family}: {error}");
+        }
+    }
+}
+
 /// Puts the account's `auth.json` in the private folder and links Codex's login file to it. A
 /// copy Codex refreshed on the box is kept unless home has sent a different file since (it saved
 /// the refresh, or refreshed on the computer).
