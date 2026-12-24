@@ -174,6 +174,15 @@ impl Scene {
             self.rename_whole(lane, &homes);
         }
         let in_view = self.lanes.current().map(|l| l.id);
+        // All of them first, so each knows its place beside the others that go.
+        let away = |lane: &Lane| {
+            let lane_id = lane.id;
+            let ids = lane.contents().map(|c| c.id).collect::<Vec<_>>();
+            let goes = |id: &ContentId| homes.get(id).is_some_and(|row| row.lane != lane_id);
+            ids.into_iter().filter(goes).collect::<Vec<_>>()
+        };
+        let away = self.lanes.list().iter().flat_map(away).collect::<Vec<_>>();
+        self.note_left(&away);
         for lane in self.ids() {
             for (piece, row) in self.strays(lane, &homes) {
                 self.send(lane, piece, row);
@@ -268,8 +277,8 @@ impl Scene {
         out
     }
 
-    /// Takes a piece out of `from` and puts it at the end of its own lane. The columns it leaves
-    /// stay, empty, until `tidy`.
+    /// Takes a piece out of `from` and puts it where it stood in its own lane before, or at the end.
+    /// The columns it leaves stay, empty, until `tidy`.
     fn send(&mut self, from: LaneId, piece: Piece, row: &Row) {
         let Some(lane) = self.lanes.get(from) else {
             return;
@@ -315,11 +324,21 @@ impl Scene {
         if self.lanes.get(row.lane).is_none() {
             self.add_lane(row.empty());
         }
+        let starts: Vec<_> = tiles.iter().map(|(seen, t)| (*seen, t.id)).collect();
+        let tiles = tiles.into_iter().map(|(_, t)| t).collect::<Vec<_>>();
+        if let Some(back) = self.put_where_it_was(&tiles, row.lane) {
+            for (island, from) in back {
+                let seen = starts.iter().find(|(_, id)| *id == from);
+                if let Some(seen) = seen.and_then(|(seen, _)| *seen) {
+                    self.relayout(true);
+                    self.grow_from(island, row.lane, seen);
+                }
+            }
+            return;
+        }
         let Some(lane) = self.lanes.get_mut(row.lane) else {
             return;
         };
-        let starts: Vec<_> = tiles.iter().map(|(seen, t)| (*seen, t.id)).collect();
-        let tiles = tiles.into_iter().map(|(_, t)| t).collect::<Vec<_>>();
         let content = tiles.first().map(|tile| tile.content().id);
         let at = content.and_then(|id| row.place_along(id, lane));
         let at = at.unwrap_or(lane.columns.len());

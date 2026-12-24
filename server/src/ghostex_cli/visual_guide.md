@@ -441,7 +441,7 @@ they exist before using them if the page may open there.
 
 ### A status page is short
 
-A page that asks nothing is a status: it waits under Statuses in the reader's
+A page that asks nothing is a status: it waits under Review in the reader's
 Inbox, and they read it in a few seconds. Build it from a status spec
 (`ghostex visual build --example status`), which has no `sections`. When the
 reader asked for a report or findings on a page, put the whole report there
@@ -465,7 +465,7 @@ decide, ask it as a question, and the page waits among their asks instead.
 A short status without pictures needs no page at all. When the reader asked for
 a status card, or you are a coordinator, send it with
 `ghostex needs-you status "<outcome>" --detail "<markdown>"`. It shows under
-Statuses like a to-do (its row, and its card with the details when opened)
+Finished (or Review, when there is something to check) like a to-do (its row, and its card with the details when opened)
 with a Seen button, and never pings. The detail is Markdown (text, bullets,
 links, ``` blocks), up to 4000 characters, no pictures. Otherwise answer in the
 chat, however long; a Live page is for a reader who asked for one, or for a

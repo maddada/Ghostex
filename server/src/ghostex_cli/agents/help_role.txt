@@ -27,4 +27,4 @@ DETAILS
   - Agents whose hooks cannot inject SessionStart context on compaction and
     whose transcripts emit Context compacted (OpenCode, Copilot, Hermes)
     receive it once with the next delivered message after compaction.
-  - Survives gxserver restarts and Previous Sessions restore.
+  - Survives gxserver restarts and restoring a closed chat.

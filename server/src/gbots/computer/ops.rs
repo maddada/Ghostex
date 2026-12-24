@@ -368,7 +368,7 @@ fn pick(
         }
         if matches!(wanted_place, Place::Computer(_)) {
             return Err(DomainStateError::not_found(
-                "That computer isn't connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remote`) so the user can connect it first.",
+                "That computer isn't connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remoteMachines`) so the user can connect it first.",
             ));
         }
     }
