@@ -113,6 +113,8 @@ impl TestHost {
     }
 
     fn action(&mut self, value: Value) {
+        // Two answers in the same moment are a double click, which answers one row.
+        self.now_ms += 500.0;
         let user_action: UserAction = serde_json::from_value(value).expect("valid UserAction");
         self.drive(Event::Action(Box::new(user_action)));
     }

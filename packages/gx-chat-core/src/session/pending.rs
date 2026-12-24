@@ -674,7 +674,15 @@ pub fn pending_sends_as_messages(pending: &[PendingSend]) -> Vec<ChatRow> {
                     text: text.to_owned(),
                 });
             }
-            let startup_delivery = entry.startup_delivery.clone().or_else(|| {
+            // The card's Details read gxserver's own text from the echo (`composer/delivery_card.rs`).
+            let worded = entry.startup_delivery.clone().map(|mut delivery| {
+                delivery.error_message = delivery
+                    .error_message
+                    .as_deref()
+                    .map(crate::composer::delivery_words::note_words);
+                delivery
+            });
+            let startup_delivery = worded.or_else(|| {
                 entry
                     .queued_prompt_id
                     .clone()

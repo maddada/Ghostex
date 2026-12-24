@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command, time::Duration};
+use std::{ffi::OsStr, path::Path, process::Command, time::Duration};
 
 use chrono::Utc;
 use rusqlite::{params, Connection};
@@ -531,15 +531,17 @@ fn create_worktree_for_run(
     let name = format!("{}-automation-{slug}", source_project.name);
     let path = parent.join(&name);
     let branch = format!("ghostex/automation/{slug}");
-    let mut command = crate::platform::process::background_command("git");
-    command
-        .current_dir(&source_project.path)
-        .arg("worktree")
-        .arg("add")
-        .arg("-b")
-        .arg(&branch)
-        .arg(&path)
-        .arg("HEAD");
+    let command = crate::platform::git_program::git_command(
+        source_path,
+        &[
+            OsStr::new("worktree"),
+            OsStr::new("add"),
+            OsStr::new("-b"),
+            OsStr::new(&branch),
+            path.as_os_str(),
+            OsStr::new("HEAD"),
+        ],
+    );
     let output = run_within(
         command,
         WORKTREE_TIMEOUT,
@@ -635,13 +637,10 @@ pub(super) fn archive_run(
                 .get("sourcePath")
                 .and_then(Value::as_str)
                 .unwrap_or(&project.path);
-            let mut command = crate::platform::process::background_command("git");
-            command
-                .current_dir(source)
-                .arg("worktree")
-                .arg("remove")
-                .arg("--force")
-                .arg(path);
+            let command = crate::platform::git_program::git_command(
+                Path::new(source),
+                &["worktree", "remove", "--force", path],
+            );
             run_within(
                 command,
                 WORKTREE_TIMEOUT,

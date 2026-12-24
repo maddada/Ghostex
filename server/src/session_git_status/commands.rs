@@ -242,10 +242,9 @@ pub fn run_project_git_remote_probe_command_with_output(
     cwd: &str,
     args: &[&str],
 ) -> Option<(i32, String, String)> {
-    let mut command = Command::new(crate::platform::git_program::git_for_reads());
+    let mut command =
+        crate::platform::git_program::own_git_command(std::path::Path::new(cwd), args);
     command
-        .args(args)
-        .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C");
@@ -264,10 +263,9 @@ fn run_git_probe_command_counted(
     abandoned_readers: &'static AtomicUsize,
 ) -> Option<String> {
     // Every probe only reads, so it starts the real git (`git_for_reads`).
-    let mut command = Command::new(crate::platform::git_program::git_for_reads());
+    let mut command =
+        crate::platform::git_program::own_git_command(std::path::Path::new(cwd), args);
     command
-        .args(args)
-        .current_dir(cwd)
         /*
         `git diff` normally refreshes the index, which takes `.git/index.lock`.
         A background probe must never contend with the user's own git, so it
@@ -312,6 +310,7 @@ pub(crate) fn run_glab_command(cwd: Option<&str>, args: &[&str]) -> Option<Strin
     let mut command = Command::new("glab");
     command
         .args(args)
+        .envs(ghostex_paths::git_safety::environment_for_git_users())
         .env("PATH", crate::managed_tools::run::job_path(&[]))
         .env("NO_PROMPT", "true")
         .env("GLAB_NO_PROMPT", "1")
@@ -329,6 +328,7 @@ fn gh_command(cwd: Option<&str>, args: &[&str]) -> Command {
     let mut command = Command::new("gh");
     command
         .args(args)
+        .envs(ghostex_paths::git_safety::environment_for_git_users())
         .env("PATH", crate::managed_tools::run::job_path(&[]))
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .env("GH_PROMPT_DISABLED", "1")
@@ -398,10 +398,9 @@ fn run_command_bounded_keeping_output(
 /// could not run, timed out or its output was abandoned. For a probe whose non-zero exit is an
 /// answer (`git check-ignore` exits 1 when nothing is ignored, 128 when it failed).
 pub fn run_git_probe_command_with_status(cwd: &str, args: &[&str]) -> Option<(i32, String)> {
-    let mut command = Command::new(crate::platform::git_program::git_for_reads());
+    let mut command =
+        crate::platform::git_program::own_git_command(std::path::Path::new(cwd), args);
     command
-        .args(args)
-        .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0");
     let (status, output) = run_command_bounded_with_status(

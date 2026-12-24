@@ -148,12 +148,7 @@ impl GhostexGpuiApp {
                 },
             }
         });
-        let mut chats: Vec<_> = self
-            .app_toast_view
-            .iter()
-            .flat_map(|view| view.read(cx).source_chats().collect::<Vec<_>>())
-            .collect();
-        chats.extend(self.focused_native_chat());
+        let mut chats: Vec<_> = self.focused_native_chat().into_iter().collect();
         if self.islands_on() {
             chats.extend(self.island_chat_views().cloned());
         } else {
@@ -163,7 +158,6 @@ impl GhostexGpuiApp {
             main: self.app_toast_view.clone(),
             beside,
             chats,
-            drawn_only: true,
         }
         .into_overlay()
     }

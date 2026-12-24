@@ -86,6 +86,12 @@ const SETTLE: [Settle; 9] = [
 /// The event's own owner, before any family settles.
 fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Effect> {
     match event {
+        // A second click never answers the card that slid in under it.
+        Event::Action(action)
+            if crate::questions::press_guard::ignores(state, action, context) =>
+        {
+            Vec::new()
+        }
         Event::Action(action) => actions::dispatch(state, action, context),
         Event::Start(_)
         | Event::Frame(_)

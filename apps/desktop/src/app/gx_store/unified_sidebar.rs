@@ -205,9 +205,6 @@ pub(crate) struct UnifiedSidebarHost {
     repo_icons: HashMap<String, Arc<gpui::Image>>,
     /// The group the picker's launch goes to, set from the picker's pick as it launches.
     pub(crate) picker_target: Option<String>,
-    /// Where the next New thread picker starts: a "+" sets it; `None` starts where
-    /// `gx_store_new_session_start` says.
-    pub(crate) picker_start: Option<ghostex_gx_core::unified_sidebar::UnifiedNewSessionTarget>,
     /// A draft moving to another project, taken by the launch it asked for.
     pub(crate) pending_draft_move: Option<super::unified_new_session::PendingDraftMove>,
     /// The project a draft was in before "No project" moved it to Main Hub, so toggling "No
@@ -228,6 +225,9 @@ pub(crate) struct UnifiedSidebarHost {
     pending_reveal: Option<String>,
     /// The same for a session the web build opened by its key before any list held its row.
     pending_reveal_key: Option<SessionKey>,
+    /// The newest session started here, whose project joins the filter when it is revealed
+    /// (`UnifiedFilter::joining`), and when it started: a later reveal lifts the filter as usual.
+    new_session: Option<(SessionKey, web_time::Instant)>,
     /// The newest reveal's row and the coordinators above it when it was revealed. A computer that
     /// answers later can nest the row under a coordinator it did not have then; when its
     /// coordinators change, the reveal runs again, so the coordinators it now has unfold. A fold the
@@ -253,6 +253,29 @@ impl UnifiedSidebarHost {
             .flat_map(|group| group.core.sessions.iter())
             .find(|session| session.row.sidebar_session_id == sidebar_session_id)
             .and_then(|session| session.row.key.clone())
+    }
+
+    /// A session was just started here (its staged row first, then the real one).
+    pub(crate) fn note_new_session(&mut self, session: &SessionKey) {
+        self.new_session = Some((session.clone(), web_time::Instant::now()));
+    }
+
+    /// The staged row of a new session became `real`.
+    pub(crate) fn new_session_landed(&mut self, staged: &SessionKey, real: &SessionKey) {
+        if self
+            .new_session
+            .as_ref()
+            .is_some_and(|(session, _)| session == staged)
+        {
+            self.note_new_session(real);
+        }
+    }
+
+    fn is_new_session(&self, sidebar_session_id: &str) -> bool {
+        self.new_session.as_ref().is_some_and(|(session, at)| {
+            at.elapsed() < NEW_SESSION_WINDOW
+                && self.session_key_for_row(sidebar_session_id).as_ref() == Some(session)
+        })
     }
 
     /// The machine list that holds the project a header action names, while the Unified sidebar
@@ -1172,6 +1195,10 @@ fn drawn_reveal_spot(
     })
 }
 
+/// How long after its start a session is revealed as a new one (as `CREATED_ATTACH_WINDOW` in
+/// create/focus_created.rs).
+const NEW_SESSION_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// The newest reveal's row (`UnifiedSidebarHost::reveal_watch`).
 struct RevealWatch {
     row_id: String,
@@ -1228,7 +1255,7 @@ impl UnifiedSidebarHost {
 
     /// Where a row the drawn list does not show would sit: a thread inside a folded coordinator,
     /// behind an older-threads row, or a card or thread the filter leaves out (lifted with
-    /// `UnifiedFilter::admitting`). It builds the list again with the current filter and, when
+    /// `UnifiedFilter::admitting`, or joined with `UnifiedFilter::joining` when it is new). It builds the list again with the current filter and, when
     /// that does not hold the row, with nothing filtering, which a reveal pays only when the drawn
     /// list does not draw the row.
     fn hidden_reveal(
@@ -1268,7 +1295,11 @@ impl UnifiedSidebarHost {
             let found = find_unified_row(view, sidebar_session_id)?;
             // A thread the filter keeps only for a sibling's sake is shown once the filter lets
             // it through too.
-            let filter = self.filter.admitting(found.row);
+            let filter = if self.is_new_session(sidebar_session_id) {
+                self.filter.joining(found.row)
+            } else {
+                self.filter.admitting(found.row)
+            };
             Some(HiddenReveal {
                 spot: found.reveal_spot(),
                 filter,

@@ -12,10 +12,14 @@ struct Panel {
     other: String,
     /// A session has one token at a time: a new one ends the last.
     tokens: std::collections::HashMap<String, String>,
+    /// The panel lists the process's connected computers, and one that comes or goes between
+    /// reading and changing it is refused as out of date, so no other test may add one meanwhile.
+    _computers: std::sync::MutexGuard<'static, ()>,
 }
 
 impl Panel {
     fn new() -> Self {
+        let computers = crate::connected_computers::tests::serial();
         let temp = tempfile::tempdir().expect("tempdir");
         let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
         std::fs::create_dir_all(paths.config_file.parent().expect("config directory"))
@@ -67,6 +71,7 @@ impl Panel {
             coordinator,
             other,
             tokens,
+            _computers: computers,
         }
     }
 

@@ -81,9 +81,6 @@ pub enum SectionId {
     /// `is_grouped_working`).
     Working,
     Sessions,
-    /// The chats without a lane that run or wait for the user, and all the others (`lanes.rs`).
-    Recent,
-    More,
     Parked,
     Snoozed,
     /// Web pages without a lane.
@@ -92,7 +89,7 @@ pub enum SectionId {
 
 impl SectionId {
     /// Render order of the headings.
-    pub const ORDER: [SectionId; 12] = [
+    pub const ORDER: [SectionId; 10] = [
         SectionId::Browser,
         SectionId::Threads,
         SectionId::Pinned,
@@ -100,8 +97,6 @@ impl SectionId {
         SectionId::Drafts,
         SectionId::Working,
         SectionId::Sessions,
-        SectionId::Recent,
-        SectionId::More,
         SectionId::Parked,
         SectionId::Snoozed,
         SectionId::Pages,
@@ -118,8 +113,6 @@ impl SectionId {
             SectionId::Sessions => "sessions",
             SectionId::Parked => "parked",
             SectionId::Snoozed => "snoozed",
-            SectionId::Recent => "recent",
-            SectionId::More => "more",
             SectionId::Pages => "pages",
         }
     }
@@ -151,8 +144,6 @@ pub struct SectionCollapse {
     /// Not stored: the fold of the coordinator whose threads they are
     /// (`SidebarCollapseState::expanded_coordinators`).
     pub threads: bool,
-    pub recent: bool,
-    pub more: bool,
     pub pages: bool,
 }
 
@@ -168,8 +159,6 @@ impl Default for SectionCollapse {
             parked: true,
             snoozed: true,
             threads: true,
-            recent: false,
-            more: true,
             pages: false,
         }
     }
@@ -187,8 +176,6 @@ impl SectionCollapse {
             SectionId::Parked => self.parked,
             SectionId::Snoozed => self.snoozed,
             SectionId::Threads => self.threads,
-            SectionId::Recent => self.recent,
-            SectionId::More => self.more,
             SectionId::Pages => self.pages,
         }
     }
@@ -204,8 +191,6 @@ impl SectionCollapse {
             SectionId::Parked => self.parked = collapsed,
             SectionId::Snoozed => self.snoozed = collapsed,
             SectionId::Threads => self.threads = collapsed,
-            SectionId::Recent => self.recent = collapsed,
-            SectionId::More => self.more = collapsed,
             SectionId::Pages => self.pages = collapsed,
         }
     }
