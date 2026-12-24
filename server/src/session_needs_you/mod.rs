@@ -52,8 +52,8 @@ pub(crate) use store::NewItem;
 pub(crate) use store::{
     had_open_since as had_open_todo_since, has_any, is_snooze_active, open_count,
     open_or_recent_todo_tags, paste_refusal, snooze_end_iso, snooze_ended,
-    waiting_items as waiting_todos, write as write_record, write_lock, NeedsYouItem, NeedsYouRecord,
-    StatusAction, StatusNote, RUNTIME_KEY,
+    waiting_items as waiting_todos, write as write_record, write_lock, NeedsYouItem,
+    NeedsYouRecord, StatusAction, StatusNote, RUNTIME_KEY,
 };
 pub(crate) use suggestion_answers::resume as resume_suggestion_answers;
 pub(crate) use thread::{
