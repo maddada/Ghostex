@@ -1100,6 +1100,22 @@ pub(super) fn update_answers_record<R>(
 
 /// Notes on the record that its agent retired the page (`retire.rs`). Retiring it again keeps the
 /// first time.
+/// Rewrites page `id`'s record with `change`, which answers whether there is anything to write.
+/// `true` when it was written.
+pub(super) fn edit_record(
+    gxserver_state_dir: &Path,
+    id: &str,
+    change: impl FnOnce(&mut serde_json::Value) -> bool,
+) -> bool {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(mut record) = read_record(gxserver_state_dir, id) else {
+        return false;
+    };
+    change(&mut record) && write_record(gxserver_state_dir, id, &record).is_ok()
+}
+
 pub(super) fn note_retired(gxserver_state_dir: &Path, id: &str) {
     let _guard = RECORD_WRITE_LOCK
         .lock()

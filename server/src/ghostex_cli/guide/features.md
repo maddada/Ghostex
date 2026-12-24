@@ -6265,7 +6265,11 @@ version of the Projects features in Cursor and Claude Code.
   in email: nothing is answered or dismissed, the pings stay in the list, a
   ping that arrives later counts again, and the computer and the phone agree on
   what is read. Approvals and other waits that can't be snoozed
-  stay put. Right under
+  stay put. A Live page leaves Pings by itself once its question is over: the
+  pull request it asks you to merge was merged, or the release it is about came
+  out. It goes to Recent with the reason, still opens and takes answers, and
+  **Mark as unread** puts it back for good. A page with answers you picked and
+  did not submit always stays. Right under
   the questions, **Statuses** lists the reports that ask nothing (what was
   done, answers to something you asked) apart from your asks, newest first, each
   with an icon (green for finished work), the thread that sent it and when ("2:14 PM", "Yesterday"). A
