@@ -95,6 +95,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::PageOpened
         | ActionKind::QuestionsReply
         | ActionKind::QuestionListFilter
+        | ActionKind::QuestionListSearch
         | ActionKind::OpenResource
         | ActionKind::CloseResource
         | ActionKind::GoToResource

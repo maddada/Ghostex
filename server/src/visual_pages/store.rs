@@ -342,8 +342,20 @@ fn record_path(gxserver_state_dir: &Path, id: &str) -> PathBuf {
     visual_pages_dir(gxserver_state_dir).join(format!("{id}.json"))
 }
 
-/// The page's `<id>.json` record: its title, the session that published it, and its answers once
-/// the reader sends them.
+/// Whether two stored pages hold the very same HTML.
+pub(crate) fn same_page_content(gxserver_state_dir: &Path, a: &str, b: &str) -> bool {
+    let len = |id: &str| {
+        is_page_id(id)
+            .then(|| fs::metadata(visual_pages_dir(gxserver_state_dir).join(format!("{id}.html"))))
+            .and_then(Result::ok)
+            .map(|meta| meta.len())
+    };
+    // The sizes first: only a likely copy is read.
+    len(a).is_some_and(|size| len(b) == Some(size))
+        && read_page(gxserver_state_dir, a)
+            .is_some_and(|page| read_page(gxserver_state_dir, b) == Some(page))
+}
+
 /// Whether a page with this id is stored here, checked before a route that takes a body reads it.
 pub(crate) fn page_exists(gxserver_state_dir: &Path, id: &str) -> bool {
     is_page_id(id) && record_path(gxserver_state_dir, id).is_file()

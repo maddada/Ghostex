@@ -257,6 +257,7 @@ action_kinds! {
     PageOpened => "pageOpened",
     QuestionsReply => "questionsReply",
     QuestionListFilter => "questionListFilter",
+    QuestionListSearch => "questionListSearch",
     OpenResource => "openResource",
     CloseResource => "closeResource",
     GoToResource => "goToResource",
