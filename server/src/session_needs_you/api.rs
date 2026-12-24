@@ -884,6 +884,12 @@ pub(crate) fn handle_needs_you_request_with_window(
                 );
                 return Ok(json!({ "tag": tag, "settled": true, "item": item }));
             }
+            // Ghostex asked it, not this session, and clearing it would hide it from the user.
+            if crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag) {
+                return Err(bad(format!(
+                    "Ghostex asked {tag} itself, so only the user answers it or puts it away."
+                )));
+            }
             {
                 let _lock = store::write_lock();
                 let session = session_of(repository, &project_id, &session_id)?;
@@ -1071,6 +1077,56 @@ pub(crate) fn add_ghostex_question_item(
         screen_target: None,
     };
     file_question_item(state, db, repository, project_id, session_id, new)
+}
+
+/// A question Ghostex asks for itself and acts on the answer of (accounts/reset_asks/).
+pub(crate) struct GhostexQuestion {
+    pub(crate) title: String,
+    pub(crate) detail: String,
+    pub(crate) answers: Vec<String>,
+    pub(crate) recommended: String,
+    /// What each answer does, behind the "i" on its button.
+    pub(crate) answer_details: std::collections::BTreeMap<String, String>,
+    /// The answers that go on in the chat.
+    pub(crate) opens_chat: Vec<String>,
+}
+
+/// Files `question` and returns its tag. Its caller alerts the user, so the chat's next turn end
+/// does not do it again.
+pub(crate) fn add_ghostex_question(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    question: GhostexQuestion,
+) -> Result<String, DomainStateError> {
+    crate::session_chat_open_questions::read_up_to_date(
+        state, db, repository, project_id, session_id,
+    );
+    let _lock = store::write_lock();
+    let session = session_of(repository, project_id, session_id)?;
+    let mut record = NeedsYouRecord::of(&session);
+    let floor = tag_floor(db, project_id, session_id);
+    let new = NewItem {
+        title: question.title,
+        detail: question.detail,
+        command: String::new(),
+        answers: question.answers,
+        recommended: question.recommended,
+        answer_details: super::answer_details::answer_detail_params(&question.answer_details),
+        free_text: false,
+        holds: false,
+        screen_target: None,
+    };
+    let item = store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
+    if let Some(open) = record.open.iter_mut().find(|open| open.tag == item.tag) {
+        open.opens_chat = question.opens_chat;
+        open.notified = true;
+    }
+    store::write(db, project_id, session_id, &record)?;
+    changed(state, db, repository, project_id, session_id, &record);
+    Ok(item.tag)
 }
 
 fn file_question_item(
@@ -1485,6 +1541,14 @@ pub(crate) fn route_board_answer(
     let _lock = store::write_lock();
     let session = session_of(repository, &project_id, &session_id)?;
     let mut record = NeedsYouRecord::of(&session);
+    if !owner_caller
+        && matches!(op.as_str(), "snooze" | "unsnooze")
+        && crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag)
+    {
+        return Err(bad(
+            "Only the user can snooze this question about their limit resets.",
+        ));
+    }
     match op.as_str() {
         "snooze" => {
             let length = match SnoozeFor::from_params(params) {
@@ -1534,6 +1598,13 @@ pub(crate) fn route_board_answer(
                     "Only the user can restore a standing-rule confirmation card.",
                 ));
             }
+            if !owner_caller
+                && crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag)
+            {
+                return Err(bad(
+                    "Only the user can take back their answer about their limit resets.",
+                ));
+            }
             let untold = dismissed_name(&record, &tag);
             let restored = record.restore(&tag);
             if restored {
@@ -1559,6 +1630,7 @@ pub(crate) fn route_board_answer(
                     &session_id,
                     &tag,
                 );
+                crate::accounts::reset_asks::note_restored(db, &project_id, &session_id, &tag);
             }
             return Ok(Some(json!({ "item": tag, "restored": true })));
         }
@@ -1577,6 +1649,14 @@ pub(crate) fn route_board_answer(
     {
         return Err(bad(
             "Only the user can confirm a pending standing rule. Tell them the confirmation card is waiting in chat and Inbox.",
+        ));
+    }
+    // A question about expiring limit resets spends or drops one on its answer, so only the user
+    // answers it or puts it away (accounts/reset_asks/).
+    if !owner_caller && crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag)
+    {
+        return Err(bad(
+            "Only the user can answer this question about their limit resets. Tell them it is waiting in the Inbox.",
         ));
     }
     let open_title = record
@@ -1614,6 +1694,29 @@ pub(crate) fn route_board_answer(
     }
     drop(_lock);
     crate::accounts::usage_warning::note_todo_settled(state, db, &project_id, &session_id, &tag);
+    if let Some(answered) = crate::accounts::reset_asks::note_answered(
+        state,
+        db,
+        &project_id,
+        &session_id,
+        &tag,
+        &words,
+        owner_caller,
+    ) {
+        let mut reply = json!({ "item": tag, "answered": words, "settled": true });
+        if answered.handled {
+            // Ghostex did what it says, so the clients send Ghostex AI no message about it, and one
+            // from a phone app that still does (11.2.1) is dropped.
+            reply["forwardedToThread"] = json!(true);
+            crate::coordinators::record_forwarded_ask_echo(
+                &(project_id.clone(), session_id.clone()),
+                "",
+                &tag,
+                &words,
+            );
+        }
+        return Ok(Some(reply));
+    }
     if let Some((rule_id, activated)) = crate::coordinators::standing_rules::handle_confirm_answer(
         db,
         &coord_key,
@@ -1769,6 +1872,10 @@ pub(crate) fn settle_chat_answers(
     };
     for (tag, words) in &settled_tags {
         crate::accounts::usage_warning::note_todo_settled(state, db, project_id, session_id, tag);
+        // Words in a message never spend a reset, whatever they say.
+        let _ = crate::accounts::reset_asks::note_answered(
+            state, db, project_id, session_id, tag, words, false,
+        );
         let _ = crate::coordinators::standing_rules::handle_confirm_answer(
             db,
             &(project_id.to_string(), session_id.to_string()),
@@ -1803,6 +1910,10 @@ pub(crate) fn withdraw_todos_with(
         let matching: Vec<String> = record
             .open
             .iter()
+            .filter(|item| {
+                // Ghostex asked it, not this session: only the user takes it off their list.
+                !crate::accounts::reset_asks::is_question(db, project_id, session_id, &item.tag)
+            })
             .filter(|item| {
                 let asked_ms = chrono::DateTime::parse_from_rfc3339(item.asked_at.trim())
                     .ok()
