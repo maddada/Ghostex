@@ -5,7 +5,6 @@ use gpui_component::{
     menu::{PopupMenu, PopupMenuItem},
 };
 use std::cell::Cell;
-use std::ops::Add as _;
 use std::rc::Rc;
 
 use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key};
@@ -604,7 +603,6 @@ impl GpuiContextMenu {
                 ContextMenuEntry::Row(row) => Self::row_width(row, window, 0.0),
                 // Room for the ⋯ button.
                 ContextMenuEntry::RowWithMore { row, .. } => Self::row_width(row, window, 30.0),
-
                 ContextMenuEntry::Submenu { label, icon, .. } => Self::row_width(
                     &ContextMenuRow {
                         label: label.clone(),
@@ -622,9 +620,9 @@ impl GpuiContextMenu {
                 ),
             })
             .fold(0.0_f32, f32::max);
-        label_width
-            // Every row's letter and arrow columns, the label's gap included.
-            .add(if self.has_submenus() { 46.0 } else { 26.0 })
+        // Every row's letter and arrow columns, the label's gap included.
+        let keys_width = if self.has_submenus() { 46.0 } else { 26.0 };
+        (label_width + keys_width)
             .ceil()
             .clamp(96.0, 400.0)
             .min((window.bounds().size.width.as_f32() - 16.0).max(0.0))
