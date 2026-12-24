@@ -85,66 +85,71 @@ const NAME_WITHIN: usize = 6;
 /// Speech to text has never met the name and writes it as "Hey GhostX", "Hey go stacks" or "Hego
 /// sex", so it is the sounds that are compared. Only for words the listener already picked out.
 pub fn after_name(text: &str) -> Option<&str> {
-    let words = words(text);
-    for first in 0..words.len().min(NAME_WITHIN) {
-        let mut best: Option<(usize, usize)> = None;
-        for last in first..words.len().min(first + 4) {
-            let joined: String = words[first..=last]
-                .iter()
-                .map(|word| word.letters.as_str())
-                .collect();
-            let Some(name) = GREETINGS.iter().find_map(|hey| joined.strip_prefix(hey)) else {
-                break;
-            };
-            let sounds = sounds(name);
-            let off = distance(&sounds, NAME);
-            if sounds.starts_with("GS") && off <= 1 && best.is_none_or(|(least, _)| off < least) {
-                best = Some((off, words[last].end));
-            }
-        }
-        if let Some((_, end)) = best {
-            return Some(text[end..].trim_start_matches(|char: char| !char.is_alphanumeric()));
-        }
-    }
-    None
+    after(text, |letters| after_greeting(letters, 1))
 }
 
 /// [`after_name`] for a voice speech to text writes another way. `like` is how it wrote the name when
 /// the user said it in setup. `sure`: the listener has no doubt, so the sounds may be further off.
 ///
 /// CDXC:HeyGhostex 2026-12-24 WHY: with a strong accent the listener is sure of the name and Hex
-/// writes "Hago sticks" or "He calls dex" (23 of 50 test voices), so its text alone turned down
+/// writes "Hago sticks" or "Hey Ghost" (half of 110 test voices), so its text alone turned down
 /// people the listener had understood.
 pub fn after_name_as<'a>(text: &'a str, like: &[String], sure: bool) -> Option<&'a str> {
-    if let Some(rest) = after_name(text) {
-        return Some(rest);
-    }
-    let joined =
-        |words: &[Word]| -> String { words.iter().map(|word| word.letters.as_str()).collect() };
     let like: Vec<(String, String)> = like
         .iter()
-        .map(|text| joined(&words(text)))
-        .filter(|letters| !letters.is_empty())
+        .map(|text| {
+            words(text)
+                .iter()
+                .map(|word| word.letters.as_str())
+                .collect()
+        })
+        .filter(|letters: &String| !letters.is_empty())
         .map(|letters| (sounds(&letters), letters))
         .collect();
+    after_name(text)
+        .or_else(|| {
+            after(text, |letters| {
+                let said = sounds(letters);
+                let known = |(as_said, as_written): &(String, String)| {
+                    as_written == letters || (as_said.len() >= 3 && *as_said == said)
+                };
+                like.iter().any(known).then_some(0)
+            })
+        })
+        .or_else(|| {
+            after(text, |letters| {
+                let off = distance(&sounds(letters), NAME);
+                (sure && off <= 1).then_some(off)
+            })
+        })
+        .or_else(|| {
+            after(text, |letters| {
+                sure.then(|| after_greeting(letters, 2)).flatten()
+            })
+        })
+}
+
+/// How far the sounds behind a greeting are from the name's.
+fn after_greeting(letters: &str, most: usize) -> Option<usize> {
+    let name = GREETINGS.iter().find_map(|hey| letters.strip_prefix(hey))?;
+    let sounds = sounds(name);
+    let off = distance(&sounds, NAME);
+    (sounds.starts_with("GS") && off <= most).then_some(off)
+}
+
+/// The text behind the first words, up to five of them read as one, that `off` finds to be the name.
+fn after(text: &str, off: impl Fn(&str) -> Option<usize>) -> Option<&str> {
     let words = words(text);
     for first in 0..words.len().min(NAME_WITHIN) {
         let mut best: Option<(usize, usize)> = None;
-        for last in first..words.len().min(first + 5) {
-            let letters = joined(&words[first..=last]);
-            let sounds = sounds(&letters);
-            let known = like.iter().any(|(as_said, as_written)| {
-                *as_written == letters || (as_said.len() >= 3 && *as_said == sounds)
-            });
-            let off = if known {
-                0
-            } else if sure && sounds.len() >= 4 {
-                distance(&sounds, NAME)
-            } else {
-                continue;
-            };
-            if off <= 1 && best.is_none_or(|(least, _)| off < least) {
-                best = Some((off, words[last].end));
+        let mut letters = String::new();
+        for word in &words[first..words.len().min(first + 5)] {
+            letters.push_str(&word.letters);
+            match off(&letters) {
+                Some(off) if best.is_none_or(|(least, _)| off < least) => {
+                    best = Some((off, word.end));
+                }
+                _ => {}
             }
         }
         if let Some((_, end)) = best {
