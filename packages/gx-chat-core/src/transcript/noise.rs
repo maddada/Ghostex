@@ -941,7 +941,7 @@ fn idle_compaction_note(label: &str, detail: Option<String>) -> Value {
         "statuses": [
             first,
             {
-                "label": "Compacted while idle, before the prompt cache expired. Turn off in Settings > Agents > Claude Code.",
+                "label": "Compacted while you were away, to save usage. Turn this off in Settings > Agents > Claude Code.",
                 "tone": "neutral",
             },
         ],
