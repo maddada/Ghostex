@@ -1310,8 +1310,8 @@ Sleep Inactive and Close Inactive leave sessions with unanswered question cards
 awake, for every agent, as well as sessions that are working, waiting for
 approval or running a background shell. On this computer's sidebar they also
 leave a coordinator alone while one of its threads is working, waiting on you or
-running a background shell, or a coordinator sleeping under it has something open
-for you. They also leave any chat stopped with a red dot alone (it waits for
+shown with a background shell (a grey dot), or a coordinator sleeping under it has
+something open for you. They also leave any chat stopped with a red dot alone (it waits for
 Continue, every account is out of usage, or an error stopped it), and a stopped
 thread's coordinator with it. A coordinator whose cards you marked read is taken
 like any idle session. Both are greyed out when they would take nothing. Close
@@ -8303,12 +8303,12 @@ set questions to be left out of the read-out,
 and tells you to answer them in the app. A sleeping coordinator on this computer
 is named too, as asleep, with what its pink dot counts. Other sleeping sessions'
 open items aren't counted, nor are a coordinator's cards on a connected computer
-or anything in one that sleeps there. When an agent only
+or anything in one that sleeps there. When an agent in a terminal chat only
 rings, the call first looks what for. It says the session is waiting for your
 approval when the agent's program says so itself (Codex 0.164 and later) or, for
 Grok and Copilot, when the session's screen shows it; your computer reads that
 screen only during a call, at most every five seconds, and sends none of its
-text for this. Otherwise, and always for a session on a connected computer, it says the session
+text for this. Otherwise, and always for one on a connected computer, it says the session
 needs a look and may be waiting for your approval. A session that needs a sign-in is said to need a
 look; one whose agent exited or that is at its usage limit is called just that, with what else
 waits there. A chat stopped with a red dot (by an error, a restart or too little memory, or it
