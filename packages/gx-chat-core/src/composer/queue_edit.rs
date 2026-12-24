@@ -93,7 +93,14 @@ pub fn advance(state: &mut ChatState, request_id: u64, outcome: &RpcOutcome) -> 
                 return insert(edit.text);
             }
             let request_id = state.core.allocate_request_id();
-            state.composer.queue_mutation = Some((request_id, None));
+            state
+                .composer
+                .queue_mutations
+                .push(crate::composer::queue_press::QueueMutation {
+                    request_id,
+                    removed: None,
+                    press: None,
+                });
             state.composer.queue_edit = Some(QueueEdit {
                 request_id,
                 stage: QueueEditStage::Queueing,

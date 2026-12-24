@@ -104,6 +104,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // That computer's gxserver reads and closes its own subworkers here (agents/subworker_links/
     // remote.rs). Never relayed.
     "/api/subworkerSessions",
+    // Reads and closes a finished worker here of a coordinator there (server/
+    // finished_worker_runtime.rs). Never relayed.
+    "/api/finishedWorkers",
     // Repoints `remoteCoordinatorThreadOf` on a session here when its coordinator computer moves
     // the remote thread link to another coordinator on that same computer. Never relayed.
     "/api/repointRemoteCoordinatorThread",

@@ -46,10 +46,6 @@ pub(crate) struct TranscriptLinks {
     pub(crate) linear_mentions: Vec<String>,
     /// The GitHub URLs among `mentions` the user wrote: all an orchestrator suggests.
     pub(crate) user_github_mentions: Vec<SessionLinkRef>,
-    /// The user wrote here themselves (words or a picture).
-    pub(crate) user_wrote: bool,
-    /// Another agent or Ghostex wrote on the user's side of the chat, as a thread's brief does.
-    pub(crate) agent_wrote_in: bool,
 }
 
 /// Whether a Linear ID (`SPX-123`) belongs to one of `team_keys`.
@@ -163,7 +159,6 @@ impl Scanner {
                 message,
                 usize::MAX,
             ));
-        self.links.agent_wrote_in |= agent_row;
         let blocks = message
             .get("blocks")
             .and_then(Value::as_array)
@@ -204,11 +199,9 @@ impl Scanner {
                 Some("text") if role == "user" && !agent_row => {
                     let text = block.get("text").and_then(Value::as_str).unwrap_or("");
                     if !is_agent_message(text) && !is_harness_text(text) {
-                        self.links.user_wrote |= !text.trim().is_empty();
                         self.scan_text(&own_words(text), Writer::User);
                     }
                 }
-                Some("image") if role == "user" && !agent_row => self.links.user_wrote = true,
                 Some("text") if role == "assistant" => {
                     let text = block.get("text").and_then(Value::as_str).unwrap_or("");
                     self.scan_text(&own_words(text), Writer::Agent);
