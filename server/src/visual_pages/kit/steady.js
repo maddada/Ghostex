@@ -132,8 +132,9 @@ function steadyPage(){
     var s=lead&&!opt.at&&!opt.show&&!opt.anywhere?lead.s:scrollerOf(about&&about.node),see=sight(s);
     /* A reader at the very top sees what is added there. */
     if((opt.anywhere||!folds.length)&&!opt.at&&s.scrollTop<1&&!moving.length){work();folds.forEach(rest);return null;}
-    /* While cards move, what holds still already goes on holding still. */
-    var on=lead&&!opt.at&&lead.s===s&&lead.node.getClientRects().length&&at(lead)>=see.top-1&&at(lead)<=see.low+1?lead:null;
+    /* While cards move, what holds still already goes on holding still, also when it only just comes out from behind the floating Submit. */
+    function visible(y){return y>=see.top-1&&y<=see.low+1;}
+    var on=lead&&!opt.at&&lead.s===s&&lead.node.getClientRects().length&&(visible(at(lead))||visible(at(lead)+(1-lead.part)*lead.far))?lead:null;
     var list=opt.at?[opt.at]:on?[on]:opt.anywhere||!folds.length?inSight(s,see):[cardEdge(see,s)],from=list.map(at),was=folds.map(box),seen=new Map();
     if(!list.length){work();folds.forEach(rest);return null;}
     own(true);if(s===page())reach(s.scrollTop+innerHeight);
