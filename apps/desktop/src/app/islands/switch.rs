@@ -19,7 +19,8 @@ use super::page_bar::PageAsked;
 use super::pages::IslandPage;
 use super::saved::{self, Contents};
 use super::stage::{
-    CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place, SlideEnded, StageChanged,
+    CameToRest, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place, SlideEnded,
+    StageChanged,
 };
 use super::terminals::IslandTerminal;
 use crate::GhostexGpuiApp;
@@ -283,6 +284,10 @@ impl GhostexGpuiApp {
         .detach();
         cx.subscribe(&stage, |this, _, _: &SlideEnded, cx| {
             this.gx_store_flow_slide_ended(cx);
+        })
+        .detach();
+        cx.subscribe(&stage, |this, _, _: &CameToRest, cx| {
+            this.flush_asked_of_chats_on_screen(cx);
         })
         .detach();
         cx.subscribe(&stage, |this, _, close: &CloseAsked, cx| {

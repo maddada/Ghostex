@@ -82,6 +82,13 @@ impl GhostexGpuiApp {
         stage.is_some_and(|stage| stage.read(cx).under_way)
     }
 
+    /// Whether an island may still be drawn away from its place. Never while Classic shows, whose
+    /// panes do not slide.
+    pub(crate) fn islands_on_their_way(&self, cx: &App) -> bool {
+        let stage = self.islands.stage.as_ref().filter(|_| self.islands_on());
+        stage.is_some_and(|stage| !stage.read(cx).at_rest())
+    }
+
     /// The lanes of the sidebar changed, or the picked Space did: the strip follows.
     pub(crate) fn islands_follow_lanes(&mut self, cx: &mut Context<Self>) {
         let Some((stage, list)) = self.islands.stage.clone().zip(self.gx_store_flow_list()) else {
