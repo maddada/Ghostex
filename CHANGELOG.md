@@ -57,11 +57,15 @@
 - **History, Reload and Annotate keep working in the Browser after you change a setting.** Their shortcuts, Cmd+Y among them, stopped until Ghostex was opened again.
 - **Say "Hey Ghostex" from any app.** Talk, circle things on your screen, and end with "over". Your words and a picture of each circle go to the right project's coordinator, without opening Ghostex. You have ten seconds to undo. Turn it on in Settings > Dictation; it needs Hex, and only your computer listens.
 - **Resources in the chat box counts only what waits for your answer.** Pages that ask nothing no longer count as unanswered, so the number matches your Inbox. The newest is always on top, and a coordinator's list shows its workers' pages in the same list, with the worker's name. A search field at the top filters it as you type.
+- **Old Live pages leave your Inbox by themselves.** When the pull request a page asks about is merged, or its release is out, the page moves from Pings to Recent and says why. You can still open and answer it, and a page with answers you haven't submitted stays.
 - **Setting up dictation takes one click.** Press Install Hex on the microphone, in Settings or on the phone: one dialog downloads Hex, checks that it's the official one, gets its speech model and lets you try it. Hide it and keep working, or cancel and continue later. Remove Hex in Settings > Dictation takes it off again.
 - **A coordinator's pink dot stays while a question of finished work still waits for you,** and its alert stays unread until you answer.
 - **The first question an agent sends you after Ghostex starts rings,** and old questions from your other computers no longer ring again when Ghostex starts or they reconnect.
 - **Live pages that build their questions with their own script open properly again.** Ghostex could write a question number into the script and break it.
 - **Changing a sent answer in Broadcast mode sends your real email or folder,** not the dots the screen shows. If you change the dots themselves, they go as you see them.
+- **Chats no longer show the messages Ghostex sends to the agent by itself.** The instructions a coordinator, Ghostex AI or GBot starts with, "carry on" after a restart or a usage limit, and similar notes are gone from the chat, in old chats too. The agent still gets them. Where Ghostex adds its rules to something you or a coordinator wrote, such as a worker's task, an automation's prompt or a bug report, only the written part shows. The same on the computer, in the browser and on the phone.
+- **Freefall 0.3.1.** Live talks through Gemini Live 1, and OpenAI Realtime 2.1 can be picked. It asks before it types into a password field and never sees password managers. Freefall asks to be installed again once, on first use.
+- **Freefall tells you when your Cua driver is out of date.** Newer versions control browsers much better. Press Update in the Freefall panel, in Settings > Extensions > Freefall or on your phone; Not now hides it until a newer version is out.
 
 ## 14.1.0 - 2026-12-23
 

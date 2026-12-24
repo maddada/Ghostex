@@ -1394,6 +1394,7 @@ dependencies = [
 name = "ghostex-find"
 version = "0.1.0"
 dependencies = [
+ "ghostex-gx-chat-core",
  "ghostex-paths",
  "libc",
  "rusqlite",
@@ -1604,6 +1605,7 @@ dependencies = [
  "percent-encoding",
  "portable-pty",
  "rand 0.10.4",
+ "regex",
  "resvg",
  "ring",
  "roxmltree 0.21.2",

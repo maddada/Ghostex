@@ -59,6 +59,8 @@ md-5 = "0.11"
 percent-encoding = "2"
 portable-pty = "0.9"
 rand = "0.10"
+# Reads what a Live page's questions are about (session_chat_finished_pages.rs); already in the tree through ghostex-docs.
+regex = "1"
 # Verifies approvers' signatures (P-256 from the Secure Enclave / Android Keystore, RSA from Windows Hello); already in the tree through rustls.
 ring = "0.17"
 # CDXC:Security 2026-11-16 WHY: `ghostex computer-code` asks Touch ID, Windows Hello or the system (polkit) password before it approves a device with y, when Settings > Permissions > "Require Touch ID or your password to approve" is on: the same presence prompt the app uses (packages/owner-keys). Only its `confirm_presence` is called here; the key store code comes with it.

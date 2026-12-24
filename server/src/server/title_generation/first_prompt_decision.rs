@@ -245,7 +245,9 @@ pub(crate) fn is_generic_agent_session_title(
 }
 
 pub(crate) fn normalize_first_prompt_title_prompt(prompt: Option<&str>) -> Option<String> {
-    let normalized = crate::coordinators::strip_agent_message_header(prompt?)
+    // Ghostex's own instructions never name a chat (gx-chat-core `internal_wake.rs`).
+    let prompt = crate::coordinators::strip_agent_message_header(prompt?);
+    let normalized = ghostex_gx_chat_core::transcript::internal_wake::shown_words(prompt)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");

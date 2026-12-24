@@ -1308,7 +1308,8 @@ pub(crate) fn is_first_prompt_claim_generic_title(
 pub(crate) fn normalize_first_prompt_title_claim_prompt(prompt: Option<&str>) -> Option<String> {
     let stripped_header = crate::coordinators::strip_agent_message_header(prompt?);
     let unwrapped = ghostex_gx_chat_core::transcript::page_change::plain_text(
-        &ghostex_gx_chat_core::session::appended_notes::without_notes(&stripped_header),
+        // Ghostex's own instructions never name a chat (gx-chat-core `internal_wake.rs`).
+        &ghostex_gx_chat_core::transcript::internal_wake::shown_words(stripped_header),
     );
     let normalized = unwrapped.split_whitespace().collect::<Vec<_>>().join(" ");
     let normalized = normalized.trim();

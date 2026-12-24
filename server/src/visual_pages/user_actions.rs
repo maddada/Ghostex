@@ -457,6 +457,10 @@ pub(crate) fn hydrate_page_resource_entry(root_dir: &Path, entry: &mut ResourceE
             }
         }
     }
+    entry.over_because = record
+        .get("overBecause")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     if entry.status == "waiting" {
         entry.updating = parse_change_request(&record);
     } else {

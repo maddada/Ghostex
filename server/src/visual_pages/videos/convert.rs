@@ -20,6 +20,17 @@ pub(crate) struct Probe {
     pub(crate) video_codec: Option<String>,
     /// `aac`, `opus`, `mp3`, …
     pub(crate) audio_codec: Option<String>,
+    /// The picture uses the full colour range (`pc`, what screen recorders and browsers write)
+    /// rather than the normal video range.
+    pub(crate) full_range: bool,
+}
+
+impl Probe {
+    /// CDXC:SessionChat 2026-12-24 WHY:
+    /// The user's Live page video played once, then said "Can't play here". A Mac's hardware VP9 decoder fails on a full-range recording (DecoderStatus 104 in the page's Chromium). Chromium changes to its software decoder only when the failure arrives before the first picture, so the same file plays one time and stops with a decode error the next. In the normal range the same recording plays on the hardware decoder every time.
+    pub(super) fn breaks_mac_decoder(&self) -> bool {
+        self.full_range && self.video_codec.as_deref() == Some("vp9")
+    }
 }
 
 /// What a conversion makes: WebM with a picture (at most `max_height` tall), or sound only.
@@ -87,7 +98,10 @@ impl Converter {
                 fresh: false,
             });
         }
-        let partial = dir.join(format!("{key}.{}.part", std::process::id()));
+        // Two pages can need the same recording at once, each writing its own part.
+        static PART: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let part = PART.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let partial = dir.join(format!("{key}.{}-{part}.part", std::process::id()));
         let done = match self {
             Self::Ffmpeg(ffmpeg) => super::ffmpeg::convert(ffmpeg, input, &partial, target),
             #[cfg(target_os = "macos")]
@@ -135,7 +149,7 @@ fn cache_key(input: &Path, target: Target) -> Option<String> {
         (true, None) => "v".to_string(),
         (true, Some(height)) => format!("v{height}"),
     };
-    Some(format!("{}-{shape}-1", &digest[..40]))
+    Some(format!("{}-{shape}-2", &digest[..40]))
 }
 
 fn touch(path: &Path) {

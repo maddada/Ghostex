@@ -8804,5 +8804,6 @@
  "Screen sharing isn't included": "No incluye pantalla compartida",
  "The Ghostex on that computer has no screen sharing. Update Ghostex there and try again.": "El Ghostex de ese equipo no puede compartir la pantalla. Actualiza Ghostex allí e inténtalo de nuevo.",
  "Copy report": "Copiar informe",
- "Copy fix steps": "Copiar pasos para arreglarlo"
+ "Copy fix steps": "Copiar pasos para arreglarlo",
+ "Show my chats in the Codex app": "Mostrar mis chats en la app de Codex"
 }
