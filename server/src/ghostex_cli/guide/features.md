@@ -343,7 +343,8 @@ view from the strip.
   onto another pane's edge (a new split) or its middle (it takes that pane's
   place), and the pane it left closes. Each pane can show the raw terminal or
   Session Chat. Cmd+N starts a new chat draft in the active project (or No
-  project when no project is open), using your last-used agent for that project in
+  project when no project is open; with the Unified sidebar filtered to one
+  project, that project), using your last-used agent for that project in
   your default view (Chat or Terminal). In Chat View, the setup bar above the
   message box lets you change the project (Option+O), computer (Option+M),
   folder or worktree or Cloud Box (Option+W) and branch or box (Option+B), or
@@ -1064,8 +1065,8 @@ computer that can't connect shows its name and the problem over the list, with
 Reconnect and Remote Settings. Add project asks which computer when you have
 several. On the phone, the pencil at the top of the Sessions list (New session,
 next to the bell, in both the Unified and the Project layout) immediately
-starts a one-click chat draft in the open session's project (or No project when
-no session is open), using that project's remembered agent. Before you send the
+starts a one-click chat draft in the open session's project (with no session
+open: in Unified, the one project you filter to, else No project), using that project's remembered agent. Before you send the
 first message, the setup bar above the message box lets you change the project,
 computer or worktree, or toggle **No project** and **Coordinator**, and the model
 pill at the bottom left picks the agent and model (an untouched draft is removed when you leave it). A project's
@@ -1080,8 +1081,8 @@ while you point at it or it has the keyboard. The top row holds
 Add project, the bell (off by default) and the menu (☰); on a very narrow sidebar Add project
 leaves that row and becomes the menu's first row. The button is there with several computers, while bots are showing and
 in the sidebar that slides in while the sidebar is hidden. Click it (or press
-Cmd+N) to start a one-click chat draft in the open session's project (or No
-project when no session is open), with that project's remembered agent. Before you send the first
+Cmd+N) to start a one-click chat draft in the open session's project (with no
+session open: in Unified, the one project you filter to, else No project), with that project's remembered agent. Before you send the first
 message, the setup bar above the message box lets you switch the project
 (Option+O), computer (Option+M), folder or worktree or Cloud Box (Option+W) and
 branch or box (Option+B), or toggle **No project** and **Coordinator** in place
@@ -1178,7 +1179,9 @@ project without changing the filter. The project goes to Recent Projects, where 
 Projects reopens it; its sessions keep running out of sight until then. Picking
 a project in Quick Access > Projects also filters to it. Above the filter,
 clicking New session (or pressing Cmd+N) starts a new chat draft in the open
-session's project, whatever the filter shows. To start one in a filtered project, use its "+". When the new session's project is one the filter hides, that
+session's project, whatever the filter shows. With no session open, it starts in
+the project you filter to when that is exactly one, else in No project. To start
+one in another project, use its "+". When the new session's project is one the filter hides, that
 project joins the filter as a chip, so you see the session and can drop the chip.
 The session starts as a draft, and the setup bar above its message box lets you
 change the project, computer, folder or worktree, branch, agent, model, No

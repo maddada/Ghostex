@@ -3,9 +3,9 @@
 //! and the draft move itself.
 
 use ghostex_gx_core::unified_sidebar::{
-    ActiveProject, ProjectChoiceInput, UnifiedChoiceMachineInput, UnifiedFilter,
-    UnifiedNewSessionTarget, UnifiedProjectChoice, repo_identity, unified_new_session_target,
-    unified_project_choices, widen_filter_for_new_session,
+    ProjectChoiceInput, UnifiedChoiceMachineInput, UnifiedFilter, UnifiedNewSessionTarget,
+    UnifiedProjectChoice, filtered_new_session_target, repo_identity, unified_project_choices,
+    widen_filter_for_new_session,
 };
 use ghostex_gx_core::{LOCAL_MACHINE_ID, MachineId, ProjectKey};
 use serde_json::{Value, json};
@@ -71,8 +71,9 @@ pub(in crate::app) fn with_moved_draft_text(
 impl GhostexGpuiApp {
     /// The project a one-click New session (button or Cmd+N) lands in: the open session's project
     /// when there is one (ignoring Quick Automations and hidden system projects drawn under Main
-    /// Hub), else this computer's No project ([`no_project_row`]), else the active project or the
-    /// first non-hidden local project.
+    /// Hub), else, with no chat open, the one project the sidebar is filtered to
+    /// (`filtered_new_session_project`), else this computer's No project ([`no_project_row`]), else
+    /// the active project or the first non-hidden local project.
     pub(crate) fn gx_store_new_session_default_group_id(&self) -> Option<String> {
         self.new_session_group(false)
     }
@@ -101,6 +102,11 @@ impl GhostexGpuiApp {
             if (!local_only || project.machine.is_local()) && !is_hidden_system_project(&project) {
                 return Some(project.to_sidebar_group_id());
             }
+        } else if !local_only
+            && let Some(project) = self.filtered_new_session_project()
+            && !is_hidden_system_project(&project)
+        {
+            return Some(project.to_sidebar_group_id());
         }
         if let Some(local) = presentation.loaded(&MachineId::Local) {
             if let Some(home) = no_project_row(local.projects()) {
@@ -249,46 +255,25 @@ impl GhostexGpuiApp {
         )
     }
 
-    /// Where the New thread picker starts (CDXC:Sidebar 2026-11-03 in gx-core
-    /// unified_sidebar/choices.rs): the Unified filter's one repository while the Unified sidebar
-    /// is on, else the open project on its machine, else the list's first project.
-    pub(crate) fn gx_store_new_session_start(
-        &mut self,
-        choices: &[UnifiedProjectChoice],
-    ) -> Option<UnifiedNewSessionTarget> {
-        self.gx_store.unified_sidebar.ensure_saved_read();
+    /// The project New session starts in while no chat is open and the Unified sidebar's filter
+    /// shows one project (gx-core `filtered_new_session_target`). Ghostex Flow draws no such list,
+    /// so a filter left on in Classic doesn't count there.
+    fn filtered_new_session_project(&self) -> Option<ProjectKey> {
         let unified = self
             .gx_store
             .sidebar_list
             .last_inputs
             .settings
             .unified_sidebar;
-        let filter = if unified {
-            self.gx_store.unified_sidebar.filter.clone()
-        } else {
-            UnifiedFilter::default()
-        };
-        let active = self.gx_store.core.focus().active_project.clone();
-        let active_repo = active
-            .as_ref()
-            .and_then(|project| self.gx_store_repo_key_of(&project.machine, &project.project_id));
-        let machine_id = active.as_ref().map(|project| {
-            project
-                .machine
-                .remote_id()
-                .unwrap_or(LOCAL_MACHINE_ID)
-                .to_string()
-        });
-        let active = active
-            .as_ref()
-            .zip(active_repo.as_deref())
-            .zip(machine_id.as_deref())
-            .map(|((project, repo_key), machine_id)| ActiveProject {
-                repo_key,
-                machine_id,
-                project_id: &project.project_id,
-            });
-        unified_new_session_target(&filter, choices, active)
+        if !unified || self.islands_on() {
+            return None;
+        }
+        let filter = &self.gx_store.unified_sidebar.filter;
+        if filter.repos.is_empty() {
+            return None;
+        }
+        let target = filtered_new_session_target(filter, &self.gx_store_project_choices())?;
+        ProjectKey::parse_sidebar_group_id(&group_id_of(&target.machine_id, &target.project_id))
     }
 
     /// A session started from the New thread picker (or the tray's move): its machine is where the
