@@ -201,6 +201,38 @@ pub fn count(text: &str) -> usize {
     words(text).len()
 }
 
+/// How many words of `text` had been said when speech to text wrote `said` from the sound up to a
+/// moment: the end of the words in `text` that `said` is closest to, letter by letter, since the same
+/// words are written a little differently each time. `whole`: `said` goes back to the first word of
+/// `text`, else only some way. `None` when it isn't in there.
+pub fn said_by(said: &str, text: &str, whole: bool) -> Option<usize> {
+    let said: Vec<char> = words(said)
+        .iter()
+        .flat_map(|word| word.letters.chars().collect::<Vec<_>>())
+        .collect();
+    if said.is_empty() {
+        return whole.then_some(0);
+    }
+    let mut row: Vec<usize> = (0..=said.len()).collect();
+    let mut best = (said.len(), 0);
+    let mut read = 0;
+    for (index, word) in words(text).iter().enumerate() {
+        for letter in word.letters.chars() {
+            read += 1;
+            let mut corner = row[0];
+            row[0] = if whole { read } else { 0 };
+            for (at, said) in said.iter().enumerate() {
+                let next = (corner + usize::from(letter != *said))
+                    .min(row[at] + 1)
+                    .min(row[at + 1] + 1);
+                corner = std::mem::replace(&mut row[at + 1], next);
+            }
+        }
+        best = best.min((row[said.len()], index + 1));
+    }
+    (best.0 * 2 <= said.len()).then_some(best.1)
+}
+
 /// `text` as a sentence of its own: what follows the name begins in lower case.
 pub fn sentence(text: &str) -> String {
     let first = text.split_whitespace().next().unwrap_or_default();

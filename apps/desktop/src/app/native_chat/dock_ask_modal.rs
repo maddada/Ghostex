@@ -780,6 +780,13 @@ impl NativeChatView {
             }
             return;
         };
+        // The panel's ⋯ menu goes first: left open, it took the keyboard back over a closed panel.
+        if let Some(menu) = self
+            .option_menu
+            .take_if(|menu| menu.read(cx).opened_from(handle))
+        {
+            menu.update(cx, |menu, cx| menu.close_with_focus(None, false, cx));
+        }
         let main_window = self.main_window.filter(|_| !self.pane_hidden);
         let chat = cx.weak_entity();
         cx.defer(move |cx| {
