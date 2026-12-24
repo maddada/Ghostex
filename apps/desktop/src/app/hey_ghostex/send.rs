@@ -443,7 +443,8 @@ impl GhostexGpuiApp {
         self.show_hey_ghostex_card(cx);
     }
 
-    /// ✕: the message is not sent after all. "Bring back the last one" still has it.
+    /// ✕, a pause and turning it off: the message is not sent after all. "Bring back the last one"
+    /// still has it.
     pub(super) fn forget_hey_ghostex_message(&mut self) {
         let undone = matches!(
             self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage),
@@ -455,11 +456,17 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Ghostex quit within the ten seconds: the message goes out now.
+    /// Ghostex quit within the ten seconds: the message goes out now. Not while Hey Ghostex is paused
+    /// or off: then it was stopped, not cut off by the quit (`sync_hey_ghostex`).
     pub(super) fn send_hey_ghostex_left_over(&mut self, cx: &mut Context<Self>) {
         let Some(message) = self.hey_ghostex.saved.waiting.clone() else {
             return;
         };
+        if self.hey_ghostex.saved.paused || !self.hey_ghostex.on {
+            self.hey_ghostex.saved.waiting = None;
+            self.hey_ghostex.saved.save();
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let mut problem = String::new();
             for _ in 0..LEFT_OVER_TRIES {

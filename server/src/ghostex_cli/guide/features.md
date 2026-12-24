@@ -2903,7 +2903,7 @@ your recording is safe with Try again (or Open settings); the microphone is
 greyed while that computer's engine can't transcribe, and a long press on it
 offers Transcribe previous.
 Settings: `dictateHotkeyMode`, `dictateMicrophone`, `dictateInsertSpacing` (this computer's own); Dictate's engine and language are saved by each computer's gxserver and changed in Settings > Dictation (`ghostex settings open --tab dictation`). Hotkey: Dictate (`toggleDictation`).
-Hey Ghostex lets you talk to a coordinator from any app, without opening Ghostex. It
+Hey Ghostex lets you talk to your agents from any app, without opening Ghostex. It
 is off until you turn it on in Settings > Dictation > Hey Ghostex (Listen for “Hey
 Ghostex”), on macOS, Windows and Linux. It needs Hex, which writes down what you say
 on this computer. Turning it on asks you to say the name three times, so it learns
@@ -2914,12 +2914,20 @@ numbered picture, placed in the sentence where you were. Press the arrow on the 
 to use the mouse in your apps again, and the pen to draw again. End with "over": it
 goes out after three quiet seconds, and "over" in the middle of a sentence changes
 nothing. Say "cancel" or press ✕ to stop. If the name was heard by mistake, the card
-goes away by itself after a few seconds and nothing is sent. Your words and the
-pictures go to a coordinator: the one you name, the main coordinator of the project
-you name, or the one Ghostex's Background model picks from your words and the app on
-your screen. When it could be several, the card asks "Which project is this for?";
-click one or say its name. After "Sent to …" you have ten seconds to press Undo; Open
-shows that coordinator. If there is no coordinator yet, start one first. A small tab
+goes away by itself after a few seconds and nothing is sent. Name a chat and your
+words and pictures go there: a chat by its name, a lane or a project (the coordinator
+that leads it gets them), or any thread with "send this to …". When you name none, or
+it isn't clear which you mean, the card asks "Who is this for?" with a list of your
+agent chats on all your computers, the running ones first and then the most recent.
+Say a name or a number, or click one. "Going to …" counts down ten seconds: Undo stops
+it and shows the list again with your words and pictures, Send now doesn't wait.
+Pausing Hey Ghostex or turning it off in those ten seconds stops the message too. To
+get the last one back later, say "Hey Ghostex, undo" or "Hey Ghostex, bring back the
+last one". If it already arrived in the wrong chat, press Move to another chat, or say
+"Hey Ghostex, move it to …": the right chat gets everything and the wrong one is told
+to drop it. Settings > Dictation > Past recordings keeps the words with their pictures
+and where they went, and Send to sends them to a chat you pick. If there is no chat yet,
+start one first. A small tab
 at the edge of the screen shows that it listens: click it to pause or listen again,
 and drag it to another height, the other edge or another screen. While it is on, the
 microphone stays open, and only this computer listens: the sound is kept in memory

@@ -113,6 +113,14 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// A pause: a held message is not sent either.
+    pub(super) fn drop_held_hey_ghostex(&mut self) {
+        if self.hey_ghostex.held.take().is_some() {
+            self.hey_ghostex.saved.waiting = None;
+            self.hey_ghostex.saved.save();
+        }
+    }
+
     /// Undo, and "Another chat" after a failure.
     pub(super) fn undo_hey_ghostex(&mut self, cx: &mut Context<Self>) {
         let (message, why) = match self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage) {
