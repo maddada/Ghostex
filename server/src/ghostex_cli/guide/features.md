@@ -3610,7 +3610,9 @@ cards you have not sent, and the page keeps its one row in the Inbox ("1 of 22 s
 can paste a picture (a screenshot or a copied image) into any note or text
 box, in a Ghostex form or page: it shows as an Image #1 pill (as a
 thumbnail you can remove in a page's "Anything else?" box) and goes to the
-agent with your answers, so it can open it. Send (or Ctrl+Enter, Cmd+Enter
+agent with your answers, so it can open it. On a Live page the box you are
+typing in also has a paperclip, next to its microphone: it opens your computer's or
+phone's own picker, and each picture you choose goes in where the cursor is. Send (or Ctrl+Enter, Cmd+Enter
 on macOS, from anywhere in the form or page) delivers your answers to the agent
 as a message; the chat shows them as a card, and the form then reads Answered.
 Answers from Ghostex forms and Live pages send like normal chat messages; a busy
