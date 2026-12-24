@@ -122,10 +122,27 @@ impl GhostexGpuiApp {
         let broadcast_changed = previous_settings_object
             .get(crate::app::screenshot_mode::SCREENSHOT_MODE_KEY)
             != settings_object.get(crate::app::screenshot_mode::SCREENSHOT_MODE_KEY);
-        let Ok(write_result) =
-            shared_settings::write_shared_sidebar_settings_object(settings_object)
-        else {
-            return;
+        let memory_only = crate::app::modals::settings_save::only_settings_window_memory_changed(
+            &previous_settings_object,
+            &settings_object,
+        );
+        let write_result = match shared_settings::write_shared_sidebar_settings_object(
+            settings_object,
+        ) {
+            Ok(write_result) => write_result,
+            Err(_) => {
+                // The window already shows the new value: say it was not kept and show what is.
+                if !memory_only {
+                    self.dispatch_gpui_app_modal_toast(
+                        "error",
+                        "Setting not saved",
+                        "Ghostex couldn't write its settings file. Check that the disk isn't full, then try again.",
+                        cx,
+                    );
+                    self.refresh_gpui_window_settings_consumers(&previous_settings_snapshot, cx);
+                }
+                return;
+            }
         };
         if broadcast_turned_on {
             self.show_broadcast_mode_on_toast(cx);

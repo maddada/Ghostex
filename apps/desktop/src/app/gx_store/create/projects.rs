@@ -47,14 +47,23 @@ impl GhostexGpuiApp {
             self.gx_store_remove_remote_project(&machine_id, &project.project_id, cx);
             return;
         }
-        // A failure was an unhandled rejection in the runtime: no toast, and the row stays.
-        cx.spawn(async move |_, _| {
-            let _ = gx_rpc(
+        cx.spawn(async move |this, cx| {
+            let removed = gx_rpc(
                 None,
                 "/api/removeProject",
                 json!({ "projectId": project.project_id }),
             )
             .await;
+            if let Err(error) = removed {
+                let _ = this.update(cx, |this, cx| {
+                    this.gx_store_create_toast(
+                        "error",
+                        "Couldn't remove the project",
+                        Some(&error.message),
+                        cx,
+                    )
+                });
+            }
         })
         .detach();
     }
@@ -188,13 +197,23 @@ impl GhostexGpuiApp {
         self.gx_store.create.counters.project_closes += 1;
         // CDXC:Projects 2026-06-24-12:38:
         // GPUI reuses SidebarApp's macOS close/remove split. Close must call the gxserver park endpoint with the project id resolved from the live presentation group, then consume gxserver's authoritative parked row; never synthesize a Recent Project row or map Close to hard delete when resolution or the daemon mutation fails.
-        cx.spawn(async move |_, _| {
-            let _ = gx_rpc(
+        cx.spawn(async move |this, cx| {
+            let closed = gx_rpc(
                 None,
                 "/api/closeProjectToRecent",
                 json!({ "projectId": project_id }),
             )
             .await;
+            if let Err(error) = closed {
+                let _ = this.update(cx, |this, cx| {
+                    this.gx_store_create_toast(
+                        "error",
+                        "Couldn't close the project",
+                        Some(&error.message),
+                        cx,
+                    )
+                });
+            }
         })
         .detach();
     }

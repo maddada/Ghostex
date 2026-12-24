@@ -255,12 +255,19 @@ impl GhostexGpuiApp {
         });
         let call = self.gx_store_session_edit_call(route, "/api/saveSessionAgentNote", params, cx);
         cx.spawn(async move |this, cx| {
-            if call.await.is_err() {
+            if let Err(error) = call.await {
+                // gxserver keys the note by the agent's own id, which a new chat lacks until its
+                // first message.
+                let description = if error.contains("no agent session id") {
+                    "Send the agent a message first, then add the note."
+                } else {
+                    error.as_str()
+                };
                 let _ = this.update(cx, |this, cx| {
                     this.dispatch_gpui_app_modal_toast(
                         "warning",
                         "Note not saved",
-                        "Send the agent a message first, then add the note.",
+                        description,
                         cx,
                     );
                 });

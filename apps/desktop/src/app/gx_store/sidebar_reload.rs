@@ -83,8 +83,9 @@ impl GhostexGpuiApp {
                     break;
                 };
                 if !reload_continues_after(task.await) {
-                    let _ = this.update(cx, |this, _| {
+                    let _ = this.update(cx, |this, cx| {
                         this.gx_store.sidebar_lifecycle.reloads_stopped += 1;
+                        this.gx_store_show_lifecycle_failure("Couldn't reload it", cx);
                     });
                     completed = false;
                     break;

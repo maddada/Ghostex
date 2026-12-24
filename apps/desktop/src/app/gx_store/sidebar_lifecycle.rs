@@ -113,11 +113,35 @@ impl GhostexGpuiApp {
         }
         match self.gx_store_start_lifecycle(message, cx) {
             Some(task) => {
-                task.detach();
+                let title = match message.get("sleeping").and_then(Value::as_bool) {
+                    Some(true) => "Couldn't put it to sleep",
+                    _ => "Couldn't wake it",
+                };
+                cx.spawn(async move |this, cx| {
+                    if task.await == LifecycleAnswer::Failed {
+                        let _ = this.update(cx, |this, cx| {
+                            this.gx_store_show_lifecycle_failure(title, cx);
+                        });
+                    }
+                })
+                .detach();
                 true
             }
             None => false,
         }
+    }
+
+    pub(super) fn gx_store_show_lifecycle_failure(
+        &mut self,
+        title: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.dispatch_gpui_app_modal_toast(
+            "error",
+            title,
+            "Ghostex's background service refused it or didn't answer. Try again.",
+            cx,
+        );
     }
 
     /// The same sleep or wake, as a task the caller can WAIT for, which resolves to the answer.
@@ -406,6 +430,10 @@ impl GhostexGpuiApp {
             _ => self.gx_store.sidebar_lifecycle.closes_restored += 1,
         }
         self.gx_store_run_close_follow_ups(apply_close_answer(request, answer), cx);
+        if answer != CloseAnswer::Accepted {
+            // The row came back; without a word that looks like a click that did nothing.
+            self.gx_store_show_lifecycle_failure("Couldn't close it", cx);
+        }
         self.gx_store.diagnostics.sidebar_close_ran(
             answer.as_str(),
             round_trip_ms,
