@@ -112,7 +112,8 @@ impl IslandsStage {
             let show = json!({ "do": "otherView", "content": content.id.0 });
             items.push(row(label, icon, show));
         }
-        if let Some(content) = content.filter(|content| content.kind != ContentKind::Page)
+        if let Some(content) =
+            content.filter(|content| !matches!(content.kind, ContentKind::Page | ContentKind::View))
             && let Some(popout) = ghostex_gx_core::session_menu_layout::entry("popout")
         {
             let does = json!({ "do": "popOut", "content": content.id.0 });

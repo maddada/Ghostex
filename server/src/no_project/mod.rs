@@ -17,8 +17,8 @@ mod upgrade;
 pub(crate) use move_chat::{handle_move_session_to_project, MOVED_FROM_NO_PROJECT_KEY};
 pub(crate) use moved_refs::follow_moved_refs;
 pub(crate) use project::{
-    ensure_no_project_project, is_no_project_project, place_create_alias, place_home_cwd,
-    NO_PROJECT_ALIAS,
+    ensure_no_project_project, is_no_project_path, is_no_project_project, place_create_alias,
+    place_home_cwd, NO_PROJECT_ALIAS,
 };
 
 use std::sync::Arc;

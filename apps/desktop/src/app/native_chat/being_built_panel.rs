@@ -10,7 +10,7 @@
 //! phone draws the same in apps/mobile/app/src/chat/native/cards/BeingBuilt.tsx.
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
-use super::dock_ask_modal::{PANEL_PAD_X, TEXT_LEAD};
+use super::dock_ask_modal::PANEL_PAD_X;
 use super::tone_card::ToneButton;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::prelude::FluentBuilder as _;
@@ -102,29 +102,20 @@ impl NativeChatView {
         let s = p.scale;
         let title = text(&reading, "title");
         let message = &reading["message"];
-        let band = self.panel_band(text(&reading, "age"), None, p, cx);
+        let band = self.panel_band(
+            Some(Self::panel_mark("titlebar/file.svg", p.muted, "", p)),
+            text(&reading, "age"),
+            None,
+            p,
+            cx,
+        );
 
         let title_line = PROSE_LINE_HEIGHT + 3.0;
         let head = div()
             .flex()
             .flex_shrink_0()
-            .items_start()
-            .gap(px(10.0 * s))
             .px(px(PANEL_PAD_X * s))
             .pb(px(10.0 * s))
-            .child(
-                div()
-                    .h(px(title_line * s))
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .child(
-                        svg()
-                            .path("titlebar/file.svg")
-                            .size(px(14.0 * s))
-                            .text_color(p.muted),
-                    ),
-            )
             .child(
                 div()
                     .id("being-built-panel-title")
@@ -302,8 +293,7 @@ impl NativeChatView {
                         .child(
                             div()
                                 .relative()
-                                .pl(px((PANEL_PAD_X + TEXT_LEAD) * s))
-                                .pr(px(PANEL_PAD_X * s))
+                                .px(px(PANEL_PAD_X * s))
                                 .pb(px(16.0 * s))
                                 .text_size(px(PROSE_SIZE * s))
                                 .line_height(px(PROSE_LINE_HEIGHT * s))

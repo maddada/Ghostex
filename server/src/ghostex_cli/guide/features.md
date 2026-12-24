@@ -12108,9 +12108,10 @@ changes nothing in either, and each window remembers what was open in it. The fi
 Flow opens with the chat you had open in Classic.
 
 Lanes in the sidebar: Flow lists the lanes of the Space you picked, the same Spaces as in
-Classic, each with its chats under it. Projects you put in a Group are one lane, and dropping a
-project on another in Classic makes them one. They come in the order Classic has their
-projects until you drag one. A lane's row is its coordinator, with the crown, and a
+Classic, each with its chats under it. Every project is a lane, also one in a Group, and Groups
+themselves are not shown. They come in the order Classic has their projects until you drag one.
+The chats of a computer that is not connected stay in the list, faded, and can't be opened until
+it is back. A lane's row is its coordinator, with the crown, and a
 click on it goes to the lane and opens the coordinator. A lane without one opens an empty
 chat, and your first message there starts its coordinator. Point at the crown and click the
 arrow to fold a lane; folded, it shows the most urgent state of its chats and the mark of an
@@ -12134,6 +12135,11 @@ a row for each computer, and under **No project** the chats without a lane: **Re
 that run or wait for you and the new ones you have not written in yet, **More chats** all the others,
 and **Web pages** the pages open in no lane. Point at a lane or at No project and click **+** for a new
 chat there. **New chat** in another Space starts one in the project you are in.
+
+**New pane**, right under New chat at the top of the Flow sidebar, opens a movable view island next
+to your chats where you can pick Files, Changes, Browser, Code, Project Board, Automate, or an
+extension. Use **+** in the island's bar to add more views as tabs inside that same island, drag a
+tab out to split it into its own island, or drag the island anywhere in the lane or to another lane.
 
 The rail's **Hermes**, **GBots** and **Autopilot** buttons work as in Classic: their list takes the
 place of the lanes, and a chat you click there opens as an island. The same button again, or the

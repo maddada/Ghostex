@@ -47,4 +47,25 @@ impl Scene {
         }
         self.relayout(true);
     }
+
+    /// Adds `content` as a new active tab inside `tile`, leaving the island in place.
+    pub fn open_tab_in(&mut self, tile: TileId, content: Content) {
+        self.recall(|l| l.tile(tile).is_some() || l.place(content.id).is_some());
+        if let Some(place) = self.lanes.place(content.id) {
+            self.leave_overview();
+            self.act(Action::SelectTab(place.tile, place.tab));
+            return;
+        }
+        self.drag_cancel();
+        self.finish_swipe();
+        let Some(existing) = self.lanes.tile_mut(tile) else {
+            self.open_beside(content, None, true);
+            return;
+        };
+        existing.push(content);
+        self.unblur();
+        self.leave_overview();
+        self.focus_tile(tile);
+        self.relayout(true);
+    }
 }

@@ -152,7 +152,7 @@ impl FlowMemory {
                 let from = document.resolve(&filed.lane).to_string();
                 let to = document
                     .text(CHAT, chat)
-                    .filter(|lane| document.can_exist(lane))
+                    .filter(|lane| document.can_hold(lane))
                     .map(|lane| document.resolve(lane).to_string());
                 (to.as_ref() != Some(&from)).then(|| {
                     let title = filed.title.clone();
