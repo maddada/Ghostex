@@ -8007,7 +8007,7 @@ you turn them back on.
   routines. It is reachable only from your computer itself and from devices
   that already reach it over SSH (a paired phone, another computer of yours):
   Ghostex opens no port for it. The Bot API is for GBots on Claude Code or
-  Codex (on Windows, only Claude Code). Messages from apps land in the GBot's chats titled "API · …", marked
+  Codex (on Windows, Claude Code only). Messages from apps land in the GBot's chats titled "API · …", marked
   as coming from outside. Those chats start in their own folder, are kept out
   of your secret folders and Ghostex's own files (Codex can read the rest of
   the disk but write only its own folder, and never asks; Claude asks first as
@@ -8475,11 +8475,11 @@ Extensions (the Freefall card); a parachute button then shows in the rail.
 Click it to turn Freefall on and click it again to turn it off. The first time,
 the panel that opens at the top right asks before it installs Freefall (it
 downloads a checked version from GitHub; it needs Python 3.11 or uv and takes a
-few minutes; on Linux and Windows it also needs git). On a Mac it also builds a small helper (it needs Apple's Command
+few minutes). On a Mac it also builds a small helper (it needs Apple's Command
 Line Tools), and macOS then asks Ghostex for Screen Recording, Accessibility and
 Microphone. On Linux it runs on Hyprland and sway (Omarchy uses Hyprland),
-through Ghostex's own fork of Freefall, and needs PipeWire for the microphone.
-On Windows it runs through the same fork; it works whether
+through Ghostex's own fork of Freefall, and needs git, and PipeWire for the microphone.
+On Windows it runs through the same fork and needs git; it works whether
 Ghostex's server runs on Windows or in WSL. Windows draws a yellow border
 around the screen while Freefall sees it.
 
