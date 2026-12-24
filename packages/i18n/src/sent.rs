@@ -47,6 +47,7 @@ const SENT: &[&str] = &[
     "The last saved rules are back, and the damaged file is kept as {file}. Check them in Settings > Connectors.",
     "The lower level is saved but isn't in effect everywhere yet. Ghostex keeps trying, or restart Ghostex to apply it.",
     "This file is a link to a place outside the project, or to a file that is gone. Change the real file instead, or replace the link.",
+    "Update Ghostex there to see if it's in use",
     "Your last saved settings are back, and the damaged file is kept as {file}. Check them in Settings > Autopilot.",
     "{path} is damaged, and Ghostex couldn't set it aside. Move the file somewhere else, then try again.",
     "{path} is damaged, so the skill is still on for Claude. Repair or remove the file, then try again.",

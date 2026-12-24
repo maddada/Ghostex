@@ -41,14 +41,16 @@ fn heard() -> MutexGuard<'static, BTreeMap<String, Heard>> {
 }
 
 /// Whether an error says the other gxserver has no such endpoint: refused by its own list, not
-/// known at all, or left out of what an older approved pair may ask.
+/// known at all, or not taken by an older computer over an approved link.
 fn is_older(error: &str) -> bool {
     error.contains(super::READ_ENDPOINT)
         && (error.contains("can't use") || error.contains("No gxserver endpoint"))
         || error.contains("isn't available over a computer pair")
+        || crate::connected_computers::asks_for_update(error)
 }
 
-/// Asks one computer and keeps what it says. No answer keeps what it said last.
+/// Asks one computer and keeps what it says. No answer keeps its last reading, but not that it needs
+/// an update: it may be off now.
 async fn ask(state: Arc<AppState>, server_id: String, name: String) {
     let path = format!(
         "{}{}",
@@ -63,7 +65,16 @@ async fn ask(state: Arc<AppState>, server_id: String, name: String) {
     let said = match answer {
         Ok(Ok(answer)) if answer["reading"].is_object() => Said::Reading(answer["reading"].clone()),
         Ok(Err(error)) if is_older(&error) => Said::OlderGhostex,
-        _ => return,
+        _ => {
+            let mut heard = heard();
+            if heard
+                .get(&server_id)
+                .is_some_and(|heard| matches!(heard.said, Said::OlderGhostex))
+            {
+                heard.remove(&server_id);
+            }
+            return;
+        }
     };
     let at = now_ms();
     heard().insert(server_id, Heard { name, said, at });

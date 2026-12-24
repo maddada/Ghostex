@@ -8886,5 +8886,6 @@
  "Approval cards wait for you.": "承認カードはあなたの回答を待ちます。",
  "Autopilot approves only safe steps inside the project, such as edits, tests and local commits. It declines hard limits, and other cards wait for you.": "オートパイロットは、編集、テスト、ローカルコミットなど、プロジェクト内の安全な操作だけを承認します。ハードリミットは拒否し、それ以外のカードはあなたの回答を待ちます。",
  "Autopilot approves what an agent asks for as soon as the card shows. It declines the hard limits you haven't turned on in Settings > Agent Permissions.": "カードが表示されるとすぐに、エージェントが求めた内容をオートパイロットが承認します。「設定 > エージェントの権限」でオンにしていないハードリミットは拒否します。",
- "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "デフォルトでオンです。オートパイロットがオンの間、エージェントの承認カードが表示されるとすぐに答えます。エージェントが求めた内容を承認し、「設定 > エージェントの権限」でオンにしていないハードリミットは拒否します。オフにすると、すべての承認カードがあなたの回答を待ちます。"
+ "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "デフォルトでオンです。オートパイロットがオンの間、エージェントの承認カードが表示されるとすぐに答えます。エージェントが求めた内容を承認し、「設定 > エージェントの権限」でオンにしていないハードリミットは拒否します。オフにすると、すべての承認カードがあなたの回答を待ちます。",
+ "Update Ghostex there to see if it's in use": "使用中かどうかを確認するには、そのコンピューターの Ghostex をアップデートしてください"
 }
