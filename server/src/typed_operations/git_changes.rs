@@ -723,6 +723,35 @@ pub(crate) async fn changes_diff(
     .await
 }
 
+/// `patch` without the tab Git puts after a name with a space in `--- a/…` and `+++ b/…`. The apps
+/// (phones already installed too) read the rest of that line as the file's path, and with the tab
+/// it never matched `uncommittedPaths`, so the file could not be picked for a commit. Hunk lines,
+/// which can start the same way, stay as they are.
+fn plain_header_paths(patch: String) -> String {
+    if !patch.contains("\t\n") {
+        return patch;
+    }
+    let mut out = String::with_capacity(patch.len());
+    let mut in_header = false;
+    for line in patch.split_inclusive('\n') {
+        if line.starts_with("diff --git ") {
+            in_header = true;
+        } else if line.starts_with("@@") {
+            in_header = false;
+        }
+        match line.strip_suffix("\t\n") {
+            Some(name)
+                if in_header && (line.starts_with("--- a/") || line.starts_with("+++ b/")) =>
+            {
+                out.push_str(name);
+                out.push('\n');
+            }
+            _ => out.push_str(line),
+        }
+    }
+    out
+}
+
 async fn changes_diff_single_uncached(
     scope: &ChangesScope,
     ignore_whitespace: bool,
@@ -750,7 +779,7 @@ async fn changes_diff_single_uncached(
         ),
     )?;
     let mut truncated = diff.error.is_some();
-    let mut patch = diff.stdout;
+    let mut patch = plain_header_paths(diff.stdout);
     let (uncommitted, mut untracked) = parse_status_paths(&status.stdout);
     // One commit is what it changed then; today's untracked files are not part of it.
     if base.head_rev.is_some() {
