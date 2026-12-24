@@ -3961,9 +3961,9 @@ Quick Compact (Settings > Extensions, on Staff picks and the Beta tab, on by def
 compacting take seconds in Native Claude and Codex chats, also in the middle of a long job. For
 Claude, once the chat is about two thirds of the way to the point where Claude compacts by itself,
 Ghostex has Claude write the summary on a copy of the chat while the work goes on. When the chat
-fills up (or you send `/compact`), Claude moves onto that summary between two steps, with
+reaches that point (or you send `/compact`), Claude moves onto that summary between two steps, with
 everything since the copy kept word for word, and goes on with the job; background commands,
-subagents and queued messages are not touched. If the chat fills up before the summary is ready, or
+subagents and queued messages are not touched. If the chat gets there before the summary is ready, or
 anything changed in between (another model or effort, a rewind, the session slept) it compacts the
 usual way. This needs Claude Code 2.1.357 or newer; with an older one the chat moves between
 replies only, with a short restart of Claude, and a long job compacts the usual way. Each background summary counts
@@ -4368,12 +4368,12 @@ Copilot chat. Settings: `claudeIdleCompaction`, `claudeIdleCompactAbove`,
 
 Why was my chat compacted: when a chat is compacted without you asking, it shows one quiet line that
 says what happened, how much smaller the chat got and why: while idle, before a coordinator's
-message, before your message (the compact card's countdown ran out), by Quick Compact, when the chat
-was full, after a restart or a usage limit. It never shows as a `/compact` you typed; one you typed
+message, before your message (the compact card's countdown ran out), by Quick Compact, by the agent itself at
+the model's recommended compaction target (about 370K for Claude in a 1M chat, so the chat was not full), after a restart or a usage limit. It never shows as a `/compact` you typed; one you typed
 or pressed stays yours. The line's three dots turn that kind of compaction off for every chat it
 covers, with Undo, and open its setting. Turning it off counts for the open chat at once, except for
-a Terminal-based Claude chat, which keeps it until you reopen it; the line says so. An agent that
-compacts by itself because it ran out of room can't be stopped from Ghostex. Compactions from before
+a Terminal-based Claude chat, which keeps it until you reopen it; the line says so. Ghostex has no switch for
+an agent that compacts by itself. Compactions from before
 this version, whose reason was never recorded, say only Chat compacted. On the phone the line and
 its menu are the same.
 
