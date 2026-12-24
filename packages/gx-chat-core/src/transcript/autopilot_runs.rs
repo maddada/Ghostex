@@ -134,6 +134,7 @@ fn run_row(run: &[AutopilotAction], turn_off: bool) -> ChatRow {
         message_number: None,
         message_ref: None,
         held_notes: None,
+        user_wrote: false,
         compaction: None,
     })
 }
