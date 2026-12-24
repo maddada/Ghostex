@@ -154,7 +154,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "accounts [--all] [--refresh] [--json]",
-            "List every Claude and Codex account with its state, usage and reset times, available limit resets, the default, and the sessions on it, then the Cursor and Copilot usage",
+            "List every Claude and Codex account with its state, usage and reset times, available limit resets, the default, and the sessions on it, then the Antigravity, Grok Build, Cursor and Copilot usage",
         ),
         format_help_command(
             "accounts status [--refresh] [--json]",
@@ -165,16 +165,20 @@ pub fn usage() -> String {
             "Spend one available limit reset on a saved Claude or Codex account (agents: only when the user asks)",
         ),
         format_help_command(
-            "accounts hub [list|add|update|remove]",
-            "List, add, change or remove CLIProxyAPI hubs; keys are read from a file or standard input only",
+            "accounts hub [list|add|update|remove|setup|sign-in]",
+            "List, add, change, remove or set up CLIProxyAPI hubs, or sign an account into one; keys are read from a file or standard input only",
         ),
         format_help_command(
-            "sessions | s | ls [--ungrouped|-u] [--json [--full]] [--mobile-summary]",
-            "List running terminal sessions",
+            "sessions | s | ls [--ungrouped|-u] [--all] [--json [--full]] [--mobile-summary]",
+            "List running and sleeping sessions; --all adds closed ones",
         ),
         format_help_command(
-            "find | f [zehn args...]",
-            "Search agent prompt history (built-in Zehn picker)",
+            "sessions search <text> [--project-id id] [--limit n] [--json]",
+            "Search the messages of every chat",
+        ),
+        format_help_command(
+            "find | f [--agent name] [--list]",
+            "Search agent prompt history in a picker",
         ),
         format_help_command(
             "history | h [ghostex-history args...]",
@@ -243,7 +247,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "import-chats [scan|run|progress] [--range 7d|30d|all] [--source id] [--project folder] [--include-missing-folders] [--json]",
-            "List or import chats from Claude Code, the Claude desktop app and T3 Code into their projects",
+            "List or import chats from Claude Code, the Claude desktop app, T3 Code and Codex into their projects",
         ),
         format_help_command(
             "paired-device-seen --device-id <id> --json",
@@ -276,7 +280,7 @@ pub fn usage() -> String {
             "Inspect or toggle the tailcat remote-access sidecar",
         ),
         format_help_command(
-            "app-update status | check | install [--wait] | auto on|off [--server profile]",
+            "app-update status | check | install [--wait] | auto on|off [--server profile] | restart (Linux packages)",
             "Update this or a connected computer's Ghostex app",
         ),
         format_help_command(
@@ -296,7 +300,7 @@ pub fn usage() -> String {
             "Autopilot keeps sessions going while you are away (carries on, interrupts a hung command, reloads, switches account at a limit) and logs every decision; Settings > Autopilot has every choice",
         ),
         format_help_command(
-            "create-session [title] [--input text] [--start] [--project-id id | --no-project] [--group-id id] [--cwd path]",
+            "create-session [title] (--project-id id | --no-project) [--input text] [--start] [--group-id id] [--cwd path]",
             "Create a terminal session (ghostex projects lists the project ids; --no-project puts it in No project, in your home folder); --start materializes the live terminal immediately; --group-id (with --start) puts it in one of the project's session groups (ghostex session-groups lists them); --cwd starts it in another folder while it stays in the project",
         ),
         format_help_command(
@@ -384,7 +388,7 @@ pub fn usage() -> String {
             "Draw a Ghostex visual (a ```visual block's JSON) to a PNG and print its path, or read a Ghostex form (a ```questions block) and list its questions, so an agent can check it before replying. Given a page (.html), opens it in headless Chrome at 360, 600, 900 and 1280px and with 130% text at 360 and 900px, saves a screenshot of each and lists, by CSS selector, what overflows its box, is cut off or is drawn over other text; it fails while anything does",
         ),
         format_help_command(
-            "run-agent <agentId> [--allow-hidden]",
+            "run-agent <agentId> (--project-id id | --no-project) [--allow-hidden]",
             "Run a configured agent button; a hidden agent needs --allow-hidden",
         ),
         format_help_command(
@@ -565,17 +569,17 @@ pub fn usage() -> String {
             "Turn Broadcast mode on or off (it hides keys, emails, IPs and account names on screen while the user streams), or print whether it is on; while it is on, never print keys, tokens, emails or IPs in full",
         ),
         format_help_command(
-            "theme [read|set <key>=<value> ...|undo|redo|history] [--json]",
-            "Read the look settings, change several as one change, undo or redo it, list the last 20 changes",
+            "theme [read|list|apply|set <key>=<value> ...|background|save|community|submit|undo|redo|history] [--json]",
+            "Read the look settings, list and apply themes, change several settings as one change, undo or redo it, list the last 20 changes (ghostex theme --help)",
         ),
         format_help_command(
-            "guide [overview|features|settings|hotkeys]",
-            "Print the built-in Ghostex guide, or one chapter of it",
+            "guide [list|overview|features|settings|hotkeys|connectors]",
+            "Print one chapter of the built-in Ghostex guide; list names the chapters, and with no chapter it says where to search the guide",
         ),
         format_help_command("guide --help", "Show Ghostex Help: the built-in guide's chapters"),
         format_help_command(
-            "docs [search <words>|read <page>[#section]|open [<page>[#section]]]",
-            "List, search and read the Ghostex docs (ghostex.dev/docs), or open a page in the Docs window",
+            "docs [search <words>|read <page>[#section]|export|open [<page>[#section]]]",
+            "List, search and read the Ghostex docs (ghostex.dev/docs), print all of them, or open a page in the Docs window",
         ),
         format_help_command(
             "agent-guide",
@@ -775,15 +779,15 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "team join <invite link> [--name n] [--slack-user U… --slack-code gxl_…] | status | invite | identity [--slack-user U… --slack-code gxl_…] [--linear-user id] | threads <ticket> | ping | leave | deploy [--team-name n] [--project slug] [--convex-team slug] [--dev]  (each takes --workspace name|id)",
-            "Connect a Work workspace to its team's Convex project: join with an invite link, or deploy Ghostex's functions with your Convex CLI login. Joining and invites are the user's, in Settings > Workspaces; the CLI is refused. deploy's last step (connecting this workspace) waits for the user's approval on their computer or phone. status, threads, ping and leave stay open",
+            "Connect a Work workspace to its team's Convex project: join with an invite link, or deploy Ghostex's functions with your Convex CLI login.",
         ),
         format_help_command(
             "team flow [show] | set [--working-channel C…] [--watch-only C1,C2] [--default-run cloud|local] [--linear-team KEY] [--qc-owner U…] [--instructions-file path] | map <channel> --repo owner/name [--project name] [--linear-team KEY] [--linear-project name] | unmap <channel>",
-            "Read or change the team's Slack flow: the working channel, watch-only channels, which repo each channel's work goes to, where new work runs, and the team instructions. Only the user changes it, in Settings > Workspaces; set, map and unmap are refused here",
+            "Read or change the team's Slack flow: the working channel, watch-only channels, which repo each channel's work goes to, where new work runs, and the team instructions.",
         ),
         format_help_command(
             "team slack-manifest [--name n] | slack-connect [--dev] | linear-connect [--remove] | own-linear-key on|off",
-            "Print the Slack app manifest for this team; store the Slack bot token and signing secret on the team's Convex project (read from stdin); owners set or remove the team's Linear key (read from stdin); own-linear-key on creates the Slack tickets you request with this workspace's Linear key instead. linear-connect and own-linear-key are the user's, in Settings > Workspaces; the CLI is refused",
+            "Print the Slack app manifest for this team; store the Slack bot token and signing secret on the team's Convex project (read from stdin); owners set or remove the team's Linear key (read from stdin); own-linear-key on creates the Slack tickets you request with this workspace's Linear key instead",
         ),
         format_help_command(
             "slack post [--session <session>] \"<text>\" [--final]",
@@ -914,12 +918,28 @@ pub fn usage() -> String {
             "Run agent sessions on Cloud Boxes: connect Instabox or Boat, start, wake, stop and delete boxes, and see this month's spend (ghostex cloud --help)",
         ),
         format_help_command(
-            "agent-cli status | install <agent> | update <agent> [--json]",
+            "gbots --help",
+            "Create and manage GBots, their chats, memory and routines",
+        ),
+        format_help_command(
+            "media image|edit|video|models|status|history|defaults|guide",
+            "Generate images and video, and see the models, defaults and history (ghostex media --help)",
+        ),
+        format_help_command(
+            "screen open|status|enable|disable|displays|screenshot|...",
+            "View and control a computer's screen with Remote screen (ghostex screen --help)",
+        ),
+        format_help_command(
+            "security log [--last n] [--json]",
+            "Print the activity log of sensitive actions and whether it is intact",
+        ),
+        format_help_command(
+            "agent-cli status | install <agent> | update <agent> | add-to-path <agent> | switch-install <agent> [--json]",
             "Install, update, and check the agent CLIs (claude, codex, cursor, grok, …)",
         ),
         format_help_command(
-            "agent-hooks status | install <agent>... | --all [--computer <name>] [--json]",
-            "Check and install Ghostex's session resume hooks, here or on a connected computer",
+            "agent-hooks status | (install | uninstall) (<agent>... | --all) [--computer <name>] [--json]",
+            "Check, install and remove Ghostex's session resume hooks, here or on a connected computer",
         ),
         format_help_command(
             "agents-orchestration --help",
@@ -937,7 +957,6 @@ pub fn usage() -> String {
             "move-codex-session --help",
             "Moving a Codex session to another folder",
         ),
-        format_help_command("guide --help", "Show Ghostex Help: the built-in guide's chapters"),
         format_help_command(
             "agent-sync status | plan | apply [--agent id] [--json]",
             "Point every agent at the shared ~/.agents skills, instructions, and hooks",
@@ -994,19 +1013,19 @@ pub fn usage() -> String {
     let evidence_commands = [
         format_help_command(
             "screenshot [output.png] [--activate]",
-            "Capture the screen; --activate brings Ghostex to the front first",
+            "Capture the screen (macOS only); --activate brings Ghostex to the front first",
         ),
         format_help_command(
             "debug show-modal <name> | --list",
-            "Open a one-time pop-up (native-mode-intro, ghostex-way) on this computer's Ghostex window for checks and screenshots; its once-only marker and your settings stay as they are",
+            "Open a one-time pop-up (native-mode-intro, coordinators-v2-intro, ghostex-way) on this computer's Ghostex window for checks and screenshots; its once-only marker and your settings stay as they are",
         ),
         format_help_command(
-            "logs [--file name] [--lines n] [--grep text] [--json]",
+            "logs [--file name] [--lines n] [--grep text] [--level level] [--event name] [--since time] [--until time] [--json]",
             "Print the newest log lines, oldest first; --grep searches the whole log (warnings and errors are always logged, info lines only while their Diagnostic logs area is on)",
         ),
         format_help_command(
             "bundle [output-dir] [--lines n]",
-            "Save state, logs, and a screenshot",
+            "Save state, logs, and, on macOS, a screenshot",
         ),
         format_help_command(
             "hookless-activity [--reset]",
@@ -1059,9 +1078,9 @@ Selectors:
 
 Sessions:
   Running ghostex or gx with no subcommand launches or activates the Ghostex desktop app.
-  gx find and gx f open the built-in Zehn prompt-history picker; gx history and gx h open the transcript viewer.
+  gx find and gx f open the prompt-history picker; gx history and gx h open the transcript viewer.
   Direct attach stays available through attach/a/resume/r.
-  Projects and sessions follow the macOS sidebar order, including the active Last Active sort mode.
+  Projects and sessions follow the sidebar order, including the active Last Active sort mode.
   Each project prints its path once as the section header, then compact session rows without field labels.
   --ungrouped/-u prints one flat list and prefixes each row with the project name.
   --json prints each session's agent, title, global ref, agent session id, zmx name, project and status;
@@ -1072,10 +1091,12 @@ Attach:
   Without provider metadata, it runs the supported agent resume command in the session project.
 
 Global flags:
-  --port <number>       Native bridge port
+  --computer <name>     Run the command on a connected computer (ghostex computers lists them)
+  --server <profile>    Run the command on another Ghostex server, by saved profile or address (not with --computer)
+  --port <number>       Port of the Ghostex app on this computer
   --token-stdin         Read a temporary remote gxserver token from stdin
-  --token <token>       Bridge token; legacy remote one-shot only because argv can expose secrets
-  --timeout <ms>        Bridge request timeout
+  --token <token>       The same token on the command line, where other programs can read it: prefer --token-stdin
+  --timeout <ms>        How long to wait for an answer (15000 for most commands; a few take seconds, as their row says)
   automations --help    Show focused scheduled automation help
   cli --help            How to work with the Ghostex CLI
   quick-actions --help  Show focused project quick-action help
