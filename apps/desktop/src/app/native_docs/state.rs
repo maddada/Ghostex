@@ -574,6 +574,8 @@ pub(crate) struct NativeDocsState {
     pub(crate) page_draft_watch: Option<gpui::Task<()>>,
     /// The browser that shows pages, for the header ⋯ menu's Dark and Light (page_theme_menu.rs).
     pub(crate) page_surface: Option<gpui::WeakEntity<crate::app::element::CefSurface>>,
+    /// The open page's "Ask for changes" box, under it (app/page_change_box.rs).
+    pub(crate) change_box: crate::app::page_change_box::ChangeBoxSlot,
     /// Open File was asked for before Files drew; its next draw shows the search box.
     pub(crate) open_file_prompt: bool,
     /// The Rename item dialog, while open.

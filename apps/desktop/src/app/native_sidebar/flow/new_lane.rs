@@ -91,7 +91,7 @@ impl From<FlowFind> for Along {
                 FlowOfferOf::Project { chats, .. } => format!("{chats} chats"),
                 FlowOfferOf::Chat { lane, .. } => match lane {
                     Some(lane) => crate::app::screenshot_mode::masked_string(lane),
-                    None => ghostex_i18n::tr("Ungrouped").to_string(),
+                    None => ghostex_i18n::tr("No project").to_string(),
                 },
             },
             title: offer.title,
@@ -181,7 +181,7 @@ impl GhostexGpuiApp {
         let page = open.page.iter().map(|(id, title)| Along {
             id: id.clone(),
             title: title.clone(),
-            note: ghostex_i18n::tr("Ungrouped").to_string(),
+            note: ghostex_i18n::tr("No project").to_string(),
             of: None,
             sure: true,
         });

@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::keys::{MachineId, ProjectKey, SessionKey};
 use crate::sidebar_view::ordering::session_is_snoozed;
-use crate::sidebar_view::spaces::space_claims_project;
+use crate::sidebar_view::spaces::space_of_project;
 use crate::sidebar_view::{
-    GroupView, RowNesting, SessionRow, SessionView, SidebarView, SpacesState, LOCAL_MACHINE_ID,
-    OTHER_SPACE_ID,
+    GroupView, RowNesting, SessionRow, SessionView, SidebarView, SpacesState, HOME_SPACE_ID,
+    LOCAL_MACHINE_ID, OTHER_SPACE_ID,
 };
 
 use super::repo::{
@@ -483,25 +483,10 @@ pub fn unified_shelf(
     }
 }
 
-/// The Space that shows a group's project on its machine: the first Space in order that claims
-/// it, else Other.
+/// The Space that shows a group's project on its machine: Home, the first Space in order that
+/// claims it, else Other.
 pub(crate) fn space_of_group(state: &SpacesState, group: &GroupView) -> String {
-    let Some(project) = &group.space_project else {
-        return OTHER_SPACE_ID.to_string();
-    };
-    state
-        .ordered()
-        .into_iter()
-        .find(|space| {
-            space_claims_project(
-                space,
-                &project.project_id,
-                project.collection_id.as_deref(),
-                project.parent_project_id.as_deref(),
-            )
-        })
-        .map(|space| space.space_id.clone())
-        .unwrap_or_else(|| OTHER_SPACE_ID.to_string())
+    space_of_project(state, group.space_project.as_ref())
 }
 
 /// The Space that shows `project_id` in `view`, its machine's list ([`space_of_group`]); `None`
@@ -713,6 +698,7 @@ pub fn build_unified_sidebar_folded(
                     space_id == scope.space_id
                         || (scope.every_machine
                             && scope.space_id != OTHER_SPACE_ID
+                            && scope.space_id != HOME_SPACE_ID
                             && machine.spaces.as_ref().is_some_and(|spaces| {
                                 spaces.spaces.get(space_id).is_some_and(|space| {
                                     space.name.trim().eq_ignore_ascii_case(scope.label.trim())

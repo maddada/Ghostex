@@ -34,7 +34,7 @@ use super::inputs::{
 };
 use super::machine_spaces::section_spaces_enabled;
 use super::model::SidebarViewModel;
-use super::spaces::{resolve_selected_space, space_for_group, SpacesState};
+use super::spaces::{resolve_selected_space, space_for_group};
 use super::tags::matches_session_filters;
 use super::view::{GroupView, SidebarView};
 
@@ -270,6 +270,73 @@ pub fn reveal_plan(
         group_id: found.group_id.clone(),
         storage_id: found.storage_id.clone(),
     })
+}
+
+impl SidebarViewModel {
+    /// What folds `sidebar_session_id` away in its lane, or filters it out, while the lanes are
+    /// listed. A row the filter leaves out is in no list, so what folds it is known once these are
+    /// applied. Which lane is open is the caller's (`LaneGroup::open`).
+    pub fn lane_reveal_intents(
+        &self,
+        sidebar_session_id: &str,
+        now_ms: u64,
+    ) -> Vec<SidebarUiIntent> {
+        let Some((lanes, inputs)) = self.listed_lanes() else {
+            return Vec::new();
+        };
+        let leads = lanes.groups.iter().filter_map(|group| {
+            let lane = group.core.lane.as_ref()?;
+            Some(&lane.lead.as_ref()?.row.sidebar_session_id)
+        });
+        // A lane's header is always there.
+        if leads.into_iter().any(|lead| lead == sidebar_session_id) {
+            return Vec::new();
+        }
+        let ui = &inputs.ui;
+        let settings = &inputs.settings;
+        let (parking, working) = (
+            settings.enable_session_parking,
+            settings.group_working_sessions,
+        );
+        let Some(found) = locate(lanes, sidebar_session_id, parking, working, now_ms) else {
+            if !self.lists_in_a_lane(sidebar_session_id) {
+                return Vec::new();
+            }
+            let tags = ui.selected_tag_filters.iter().cloned();
+            return tags
+                .map(|tag| SidebarUiIntent::ToggleTagFilter { tag })
+                .collect();
+        };
+        let group = lanes.group(&found.group_id);
+        let sections = group.iter().flat_map(|group| &group.core.sections);
+        let mut sections = sections.filter(|section| section.collapsed);
+        let heading = sections
+            .any(|section| section.id == found.section)
+            .then(|| self.section_toggle(&found.storage_id, found.section));
+        let folded = found.folded_by.into_iter();
+        let folded = folded.map(
+            |sidebar_session_id| SidebarUiIntent::ToggleCoordinatorCollapsed { sidebar_session_id },
+        );
+        heading.into_iter().chain(folded).collect()
+    }
+
+    /// What a click on a heading does. The one over the threads of a lane's own coordinator is that
+    /// coordinator's fold.
+    pub fn section_toggle(&self, storage_id: &str, section: SectionId) -> SidebarUiIntent {
+        let lane = self.listed_lanes().and_then(|(lanes, _)| {
+            let group = lanes.group(storage_id)?;
+            Some(group.core.lane.as_ref()?.lead.as_ref()?)
+        });
+        match lane.filter(|_| section == SectionId::Threads) {
+            Some(lead) => SidebarUiIntent::ToggleCoordinatorCollapsed {
+                sidebar_session_id: lead.row.sidebar_session_id.clone(),
+            },
+            None => SidebarUiIntent::ToggleSection {
+                storage_id: storage_id.to_string(),
+                section,
+            },
+        }
+    }
 }
 
 /// The inputs with everything that hides a row lifted: the Space, Show Hidden and the tag filters,
@@ -549,14 +616,7 @@ fn space_of_group(core: &Core, inputs: &SidebarInputs, group: &GroupView) -> Opt
         return None;
     }
     let machine = machine_key(&inputs.ui.selected_machine_id);
-    let spaces = SpacesState::from_wire(
-        &super::workspaces::window_spaces(core.presentation(), inputs, &machine)?.into_owned(),
-    );
-    // The one list files every machine's projects by every machine's Spaces (`merged.rs`).
-    let spaces = match inputs.host.merge_machines && machine.is_local() {
-        true => super::merged::union_spaces_of(core.presentation(), inputs, spaces),
-        false => spaces,
-    };
+    let spaces = super::home_space::row_spaces(core.presentation(), inputs, &machine)?;
     let section_key = inputs.ui.section_key();
     let selection = resolve_selected_space(
         &spaces,
@@ -575,13 +635,7 @@ fn space_of_group(core: &Core, inputs: &SidebarInputs, group: &GroupView) -> Opt
         selection.space_id().to_string()
     } else {
         let project = group.space_project.as_ref();
-        space_for_group(
-            &spaces,
-            &selection,
-            project.map(|project| project.project_id.as_str()),
-            project.and_then(|project| project.collection_id.as_deref()),
-            project.and_then(|project| project.parent_project_id.as_deref()),
-        )
+        space_for_group(&spaces, &selection, project)
     };
     let hidden = spaces.spaces.get(&id).is_some_and(|space| space.hidden);
     Some(GroupSpace { id, hidden })

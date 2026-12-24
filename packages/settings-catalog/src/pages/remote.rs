@@ -156,7 +156,7 @@ pub(crate) fn remote_advanced() -> Section {
             row(
                 "allowedClientKeys",
                 "Allowed client keys",
-                "Client keys allowed to connect; empty allows any device that scanned the code.",
+                "Client keys allowed to connect. A device you pair is added by itself; empty lets no device in.",
             ),
             row(
                 "pairingAddress",

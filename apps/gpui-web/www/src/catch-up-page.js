@@ -60,6 +60,19 @@ function retireActiveFrame() {
 window.addEventListener('message', (event) => {
   if (!isKnownFrameSource(event.source)) return;
   const data = event.data;
+  // "Ask for changes" opens the app's own chat box under the page (page_change_box.rs), for the page
+  // on screen only.
+  if (data && data.type === 'ghostexPageChangeBox') {
+    if (
+      frame &&
+      event.source === frame.contentWindow &&
+      typeof data.message === 'string' &&
+      typeof globalThis.ghostexCatchUpPageChangeBox === 'function'
+    ) {
+      globalThis.ghostexCatchUpPageChangeBox(data.message);
+    }
+    return;
+  }
   if (!data || (data.type !== 'ghostexPageSubmit' && data.type !== 'ghostexPageChange')) return;
   const pageId = typeof data.pageId === 'string' ? data.pageId : '';
   if (data.phase === 'pending') {
@@ -90,6 +103,61 @@ function canvasOrigin() {
   const rect = canvas ? canvas.getBoundingClientRect() : { left: 0, top: 0 };
   return { left: rect.left, top: rect.top };
 }
+
+// What the app draws over the page (a menu, a picture's preview) is on the canvas under this frame, so
+// the frame leaves those rectangles out. Ones that overlap become one, or the even-odd rule would
+// show the page again where they do.
+function clipAround(holes, width, height) {
+  const merged = [];
+  for (let hole of holes) {
+    for (let index = 0; index < merged.length; ) {
+      const other = merged[index];
+      if (hole[0] < other[2] && other[0] < hole[2] && hole[1] < other[3] && other[1] < hole[3]) {
+        hole = [
+          Math.min(hole[0], other[0]),
+          Math.min(hole[1], other[1]),
+          Math.max(hole[2], other[2]),
+          Math.max(hole[3], other[3]),
+        ];
+        merged.splice(index, 1);
+        index = 0;
+      } else {
+        index += 1;
+      }
+    }
+    merged.push(hole);
+  }
+  if (merged.length === 0) return '';
+  const box = ([left, top, right, bottom]) => `M${left} ${top}H${right}V${bottom}H${left}Z`;
+  return `path(evenodd, "${[[0, 0, width, height], ...merged].map(box).join('')}")`;
+}
+
+// What the page on screen is told of its box (`ChangeBoxState` in page_change_box.rs). The page's
+// frame has no origin of its own, and the words say nothing private.
+globalThis.ghostexTellCatchUpPage = (state, pageId) => {
+  if (!frame || (pageId && !(frame.dataset.url || '').includes(`/visual/${pageId}`))) return;
+  frame.contentWindow?.postMessage({ type: 'ghostexChangeBox', state }, '*');
+};
+
+// Posts a change request as the page does (theme.rs `requestChanges`): a computer that is busy or
+// out of reach is tried again for a minute. Resolves to '' once gxserver has it, or to why not.
+globalThis.ghostexSendPageChange = async (url, body) => {
+  const began = Date.now();
+  for (let wait = 1000; ; wait = Math.min(wait * 2, 15000)) {
+    let why = "Ghostex can't be reached.";
+    try {
+      const answer = await fetch(url, { method: 'POST', body, signal: AbortSignal.timeout(30000) });
+      const said = await answer.json().catch(() => ({}));
+      if (answer.ok && said.ok) return '';
+      if (answer.status < 500 && answer.status !== 408 && answer.status !== 429) {
+        return said.error || 'Could not send your change request.';
+      }
+      why = 'Ghostex was busy.';
+    } catch {}
+    if (Date.now() - began > 60000) return why;
+    await new Promise((go) => setTimeout(go, wait));
+  }
+};
 
 globalThis.ghostexCatchUpPage = (request) => {
   if (!request) {
@@ -125,4 +193,5 @@ globalThis.ghostexCatchUpPage = (request) => {
   frame.style.top = `${origin.top + request.y}px`;
   frame.style.width = `${Math.max(0, request.w)}px`;
   frame.style.height = `${Math.max(0, request.h)}px`;
+  frame.style.clipPath = clipAround(request.holes ?? [], request.w, request.h);
 };

@@ -61,6 +61,7 @@ mod autopilot;
 mod burst;
 mod capture_targets;
 mod chat_move;
+pub(crate) mod chat_places;
 mod client_document;
 pub(crate) mod client_presence;
 mod client_storage_init;
@@ -95,6 +96,8 @@ mod host;
 mod hud;
 mod inbox;
 mod indicators;
+#[cfg(not(ghostex_web))]
+mod lane_list;
 /// The current Language's file and its download (CDXC:Languages 2026-12-03).
 pub(crate) mod language_files;
 mod layout_persist;

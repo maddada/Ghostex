@@ -139,7 +139,7 @@ pub(crate) mod consts {
 #[path = "../../app/helpers/indicator_animation.rs"]
 mod indicator_animation;
 
-/// A menu label with its letter underlined, as the app draws it.
+/// A menu's key column, as the app draws it.
 #[allow(dead_code)]
 #[path = "../../app/helpers/menu_letters.rs"]
 pub(crate) mod menu_letters;

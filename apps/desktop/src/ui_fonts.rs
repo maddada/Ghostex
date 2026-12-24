@@ -93,6 +93,7 @@ pub(crate) fn register(cx: &App) {
                 .as_slice()
                 .into(),
             INTER_BOLD_TTF.into(),
+            ghostex_settings_catalog::key_icons::KEY_FONT.into(),
             include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Italic.ttf")
                 .as_slice()
                 .into(),
@@ -100,7 +101,21 @@ pub(crate) fn register(cx: &App) {
         if let Err(error) = cx.text_system().add_fonts(fonts) {
             eprintln!("[ghostex-gpui] Could not register UI fonts: {error}");
         }
+        use_key_font(cx);
     });
+}
+
+/// Draws the key icons of hotkeys in the key font, whatever font the text around them is in, and
+/// reads them out as words. The font must be registered.
+pub(crate) fn use_key_font(cx: &App) {
+    use ghostex_settings_catalog::key_icons;
+    if let Err(error) = cx.text_system().set_symbol_font(
+        &gpui::font(key_icons::KEY_FONT_FAMILY),
+        key_icons::key_icon_range(),
+        key_icons::key_words,
+    ) {
+        eprintln!("[ghostex-gpui] Could not use the key font: {error}");
+    }
 }
 
 /// The setting that names the app font. It keeps its older name, from when it only reached the
