@@ -491,7 +491,9 @@ view from the strip.
   the same row as the view tabs, and stay there while you are in another view, so clicking one comes
   back to Browser with that tab in front. Each tab shows its page icon and
   title, closes with its own x or a middle click, and drags anywhere along the
-  strip to reorder. Right-click a tab for Select Tab, Pin Tab, Pop Out, Sleep (that tab),
+  strip to reorder. A tab that plays sound has a speaker: click it to mute the tab,
+  and again to hear it. A muted tab stays muted until you unmute it or restart
+  Ghostex. Right-click a tab for Select Tab, Pin Tab, Pop Out, Mute Tab, Sleep (that tab),
   Sleep Browser (every browser tab), and Close Tab. Closing the last browser tab closes the
   Browser the way closing any view does: the panel moves to the next open view,
   and shows the Open a view picker (or closes the panel, with Close side panel
@@ -540,6 +542,8 @@ view from the strip.
   shows at that size in the middle of the pane. In the same menu, Landscape
   turns the device sideways and Mobile user agent makes the page load as that
   phone's browser would (it reloads). Each tab keeps its own choice.
+  When a page crashes, a card in its place says so, with **Reload** to open it
+  again; text typed on it may be lost.
   History leaves out one-time sign-in codes that sites put in an address.
   Saved form values (addresses, things you typed before) are offered as you
   type, but the Browser does not save passwords or sign you in automatically.

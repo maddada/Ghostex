@@ -87,6 +87,9 @@
 - **Freefall tells you when your Cua driver is out of date.** Newer versions control browsers much better. Press Update in the Freefall panel, in Settings > Extensions > Freefall or on your phone; Not now hides it until a newer version is out.
 - **On Windows, pages get the keys of your own keyboard layout.** Shortcuts and games that go by a key's place now work on German, French and other layouts, with Draw web pages in the window on.
 - **Browser history leaves out sign-in codes.** Some sites put a one-time code in the address when you sign in; new visits are saved without it.
+- **A Browser page that stays blank repairs itself.** Ghostex draws it again, and opens it anew once if that didn't help. It waits while you have text typed there.
+- **A Browser page that crashes says so.** A card takes its place, with Reload to open it again. Before, the page stayed empty.
+- **Mute a Browser tab.** A tab that plays sound shows a speaker. Click it to mute the tab, and again to hear it, or right-click the tab.
 
 ## 14.1.0 - 2026-12-23
 
