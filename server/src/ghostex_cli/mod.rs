@@ -390,6 +390,10 @@ fn dispatch(argv: &[String]) -> CliResult<i32> {
         println!("{}", usage::usage());
         return Ok(0);
     }
+    if matches!(command_name, "version" | "--version" | "-v" | "-V") {
+        println!("ghostex {}", crate::constants::GXSERVER_VERSION);
+        return Ok(0);
+    }
     // A Linux desktop entry runs this CLI with the link a click opened (CDXC:OsIntegration
     // 2026-10-31 in apps/desktop/src/session_link_handoff.rs).
     #[cfg(target_os = "linux")]
