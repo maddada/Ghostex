@@ -348,12 +348,7 @@ pub(crate) fn apply_program_status(
     }
     if effective == "blocked"
         && reused_event_id.is_none()
-        && crate::model_switch_question::reported_dialog_is_menu(
-            state,
-            project_id,
-            session_id,
-            derived.record.as_ref(),
-        )
+        && crate::model_switch_question::reported_dialog_is_menu(&session, derived.record.as_ref())
     {
         params.insert(
             crate::model_switch_question::TERMINAL_MENU_PARAM.to_string(),
@@ -388,6 +383,7 @@ pub(crate) fn apply_program_status(
                 &output.result,
             );
         }
+        crate::model_switch_question::terminal_menu_shown(state, &params);
         crate::session_chat_question_resend::observe_turn_end(state, &params, &output.result);
         crate::session_chat_open_questions::observe_activity(state, &params, &output.result);
         if let Some(event_id) = output

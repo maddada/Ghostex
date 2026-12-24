@@ -308,32 +308,40 @@ pub(crate) fn terminal_menu_shown(state: &crate::server::AppState, params: &Map<
     });
 }
 
-/// Whether the dialog Claude just reported over its program status is that menu. Blocking: it reads
+/// Whether the dialog Claude just reported over its program status is that menu. BLOCKING: it reads
 /// the screen.
 ///
 /// CDXC:Notifications 2026-12-24 WHY:
-/// A terminal chat without Ghostex's hooks (a Native chat switched to its terminal) sends no Notification, only this report, which says "dialog open" for every dialog, so its notification repeated Claude's last reply. The report can come before the menu is drawn, so the screen is read twice.
+/// A terminal chat without Ghostex's hooks (a Native chat switched to its terminal) sends no Notification, only this report, which says "dialog open" for every dialog, so its notification repeated Claude's last reply. The report can come before the menu is drawn, so the screen is read twice, close together and with a plain read: a longer wait, or the chat's own detector, which moves the chat's activity, let the end of the turn be announced first, as finished.
 pub(crate) fn reported_dialog_is_menu(
-    state: &crate::server::AppState,
-    project_id: &str,
-    session_id: &str,
+    session: &Value,
     record: Option<&crate::program_status::ProgramStatusRecord>,
 ) -> bool {
-    if !record.is_some_and(|record| {
+    let reported = record.is_some_and(|record| {
         record.state == "blocked"
             && record.app.as_deref() == Some("claude-code")
             && record.msg.as_deref() == Some("dialog open")
-    }) {
+    });
+    let Some(zmx_name) = session
+        .get("zmxName")
+        .and_then(Value::as_str)
+        .filter(|_| reported)
+    else {
         return false;
-    }
-    let detector = crate::session_chat_options::SessionChatOptionDetector::new(state);
-    (0..2).any(|_| {
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        detector
-            .detect_blocking(project_id, session_id, Some("claude"), true)
-            .notice
-            .is_some_and(|notice| notice.title == TERMINAL_MENU_TITLE)
+    };
+    [0, 150].into_iter().any(|wait| {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        crate::zmx::read_zmx_session_screen_capture(zmx_name)
+            .is_ok_and(|capture| shows_menu(&capture.text))
     })
+}
+
+fn shows_menu(screen: &str) -> bool {
+    use crate::session_chat_resume_prompt::{
+        detect_session_chat_terminal_picker, SessionChatTerminalPickerKind,
+    };
+    detect_session_chat_terminal_picker(screen)
+        .is_some_and(|picker| picker.kind == SessionChatTerminalPickerKind::SessionPaused)
 }
 
 /// Refuses an answer that did not come from the user, as [`refuse_unless_user`] does, to the menu
@@ -344,12 +352,8 @@ pub(crate) fn refuse_menu_unless_user(
     screen: Option<&str>,
     user_click: bool,
 ) -> Option<DomainStateError> {
-    use crate::session_chat_resume_prompt::{
-        detect_session_chat_terminal_picker, SessionChatTerminalPickerKind,
-    };
     screen
-        .and_then(detect_session_chat_terminal_picker)
-        .filter(|picker| picker.kind == SessionChatTerminalPickerKind::SessionPaused)
+        .filter(|screen| shows_menu(screen))
         .and_then(|_| refused_unless_user(caller, params, user_click))
 }
 
