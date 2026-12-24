@@ -3,7 +3,7 @@
 
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement as _, MouseButton,
-    ParentElement as _, Styled as _, div, px,
+    ParentElement as _, SharedString, Styled as _, div, px,
 };
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 
@@ -12,6 +12,7 @@ use crate::app::consts::WORKAREA_VIEW_TAB_CLOSE_SIZE;
 use crate::app::element::cef_surface::CefSurface;
 use crate::app::helpers::*;
 use crate::app::model::{BrowserTab, BrowserTabId, TabSound};
+use crate::app::render::view_tab_strip::view_tab_strip_tooltip_text;
 
 const ICON: f32 = 13.0;
 
@@ -21,6 +22,15 @@ pub(crate) fn tab_sound(tab: &BrowserTab, runs: bool) -> Option<TabSound> {
         return Some(TabSound::Muted);
     }
     (runs && tab.runtime_sounding).then_some(TabSound::Playing)
+}
+
+/// The title's tooltip of a tab. Beside a speaker it belongs to the label alone: a tooltip of the
+/// whole tab would win over the speaker's own when the pointer lands there.
+pub(crate) fn title_tooltip<E: ManagedTooltipExt>(element: E, title: impl Into<SharedString>) -> E {
+    let title = title.into();
+    element.managed_tooltip_with_placement(ManagedTooltipPlacement::Below, move |window, cx| {
+        titlebar_tooltip(view_tab_strip_tooltip_text(&title), window, cx)
+    })
 }
 
 pub(crate) fn sound_icon(sound: TabSound) -> AnyElement {

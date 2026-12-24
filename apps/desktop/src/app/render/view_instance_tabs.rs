@@ -27,11 +27,11 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::ManagedTooltipPlacement;
 use gpui_component::v_flex;
 
-use crate::app::browser_tab_sound::sound_icon;
+use crate::app::browser_tab_sound::{sound_icon, title_tooltip};
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
-use crate::app::render::view_tab_strip::{view_strip_drop_line, view_tab_strip_tooltip_text};
+use crate::app::render::view_tab_strip::view_strip_drop_line;
 use crate::app::render::view_tab_strip_browser_tabs::{
     ViewStripBrowserTab, start_browser_page_drag,
 };
@@ -228,6 +228,8 @@ impl GhostexGpuiApp {
             }
             _ => None,
         };
+        let beside_speaker = sound.is_some() && !pinned;
+        let label_tooltip = tooltip.clone();
         let select = instance.clone();
         let shows_drop_marker =
             row == ViewInstanceRow::BrowserPages && self.browser_page_row_drop_index == Some(index);
@@ -268,9 +270,7 @@ impl GhostexGpuiApp {
             // Under the tab: beside it the bubble covers the neighbouring tab. With window glass
             // enabled on macOS or Windows, its frosted tooltip host draws it above the page;
             // otherwise it stays in this window, nudged clear of the page where space allows.
-            .managed_tooltip_with_placement(ManagedTooltipPlacement::Below, move |window, cx| {
-                titlebar_tooltip(view_tab_strip_tooltip_text(&tooltip), window, cx)
-            })
+            .when(!beside_speaker, |this| title_tooltip(this, tooltip))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
@@ -324,11 +324,13 @@ impl GhostexGpuiApp {
             .when(!pinned, |this| {
                 this.child(
                     div()
+                        .id("label")
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
+                        .when(beside_speaker, |label| title_tooltip(label, label_tooltip))
                         // Code window and Docs file names can carry a host or a home path.
                         .child(crate::app::screenshot_mode::masked_string(
                             label.to_string(),
