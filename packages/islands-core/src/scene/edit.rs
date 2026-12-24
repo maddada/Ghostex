@@ -196,6 +196,7 @@ impl Scene {
         to: Destination,
         seen: Option<Rect>,
     ) -> Option<TileId> {
+        self.note_left(&self.contents_of(source));
         let (tile, _) = self.take(source)?;
         let new = match to {
             Destination::Ungrouped => {
@@ -243,6 +244,16 @@ impl Scene {
             self.relayout(true);
         }
         Some(id)
+    }
+
+    pub(crate) fn contents_of(&self, source: DragSource) -> Vec<ContentId> {
+        let (DragSource::Tile(id) | DragSource::Tab(id, _)) = source;
+        let tabs = self.lanes.tile(id).map_or(&[][..], |t| &t.tabs);
+        let tabs = match source {
+            DragSource::Tile(_) => tabs,
+            DragSource::Tab(_, tab) => tabs.get(tab..=tab).unwrap_or_default(),
+        };
+        tabs.iter().map(|t| t.content.id).collect()
     }
 
     /// Goes to an island in any lane, without leaving the overview.

@@ -1,13 +1,15 @@
 //! CDXC:SessionStatus 2026-11-29 WHY:
 //! Antigravity's swarm (agy 1.5: the lead's `swarm` tool, `/swarm` in its own screen) runs each worker as a conversation of its own, like a sub-agent, and adds a roster the sub-agent records lack. The chat's Subagents menu listed a worker only as "subagent · Swarm Worker (name)", kept showing one the lead had parked or stopped as working until its log went quiet, and never said what it was asked to do. agy writes all three beside the lead's step log, which is what this reads (the shapes are the ones the open source agent GUI the user compared Ghostex with reads; none was recorded here, since the user allowed no real agy run for it):
 //!
-//!     brain/<lead>/.system_generated/swarm/members.json
-//!         {"title": "", "members": {"<name>": {"conversation_id": "<worker>", "role": "worker",
-//!          "desired_state": "RUNNING", "phase": "RUNNING", "wake_mode": "mentions", "killed": false}}}
-//!     brain/<worker>/.system_generated/messages/<id>.json
-//!         {"sender": "<lead>", "content": "You have just started. Your assignment (…):\n\n<task>",
-//!          "sourceMetadata": {"tool": {"toolCall": {"id": "…", "name": "swarm",
-//!          "argumentsJson": "{\"action\":\"add\",\"brief\":\"<task>\",\"name\":\"<name>\"}"}}}}
+//! ```text
+//! brain/<lead>/.system_generated/swarm/members.json
+//!     {"title": "", "members": {"<name>": {"conversation_id": "<worker>", "role": "worker",
+//!      "desired_state": "RUNNING", "phase": "RUNNING", "wake_mode": "mentions", "killed": false}}}
+//! brain/<worker>/.system_generated/messages/<id>.json
+//!     {"sender": "<lead>", "content": "You have just started. Your assignment (…):\n\n<task>",
+//!      "sourceMetadata": {"tool": {"toolCall": {"id": "…", "name": "swarm",
+//!      "argumentsJson": "{\"action\":\"add\",\"brief\":\"<task>\",\"name\":\"<name>\"}"}}}}
+//! ```
 //!
 //! A member with `killed` true, or whose `desired_state` or `phase` is `KILLED`, was stopped; one with `wake_mode` `mentions` or `anything` is parked until it is woken (`working` while it works), so neither is working. The member with role `coordinator` is the lead itself. The first message a worker got from the lead through its `swarm` or `invoke_subagent` call carries its task.
 //!

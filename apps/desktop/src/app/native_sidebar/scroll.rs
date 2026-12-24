@@ -2,11 +2,15 @@ use crate::{GhostexGpuiApp, app::helpers::*};
 use gpui::{AnyElement, Bounds, IntoElement, Pixels, Point, Styled, Window, canvas, px};
 use web_time::Instant;
 
+/// The project header pinned at the top of the list (sticky.rs).
+const PINNED_HEIGHT: f32 = 30.0;
+
 pub(crate) struct SidebarScrollAnimation {
     from: Point<Pixels>,
     to: Point<Pixels>,
     started: Instant,
-    session_id: String,
+    /// The row to flash once it is there.
+    flashes: Option<String>,
 }
 
 impl GhostexGpuiApp {
@@ -66,13 +70,42 @@ impl GhostexGpuiApp {
                 .scroll
                 .set_offset(animation.from + (animation.to - animation.from) * eased);
             if t >= 1.0 {
-                self.native_sidebar.reveal_flash =
-                    Some((animation.session_id.clone(), Instant::now()));
+                if let Some(row) = animation.flashes.clone() {
+                    self.native_sidebar.reveal_flash = Some((row, Instant::now()));
+                }
                 self.native_sidebar.scroll_animation = None;
             }
             window.request_animation_frame();
             cx.notify();
         }
+    }
+
+    /// [`Self::reveal_native_session_bounds`] for the header of a lane, `row` being its lead or the
+    /// lane's own group. It is in sight too while its copy is pinned at the top of the list.
+    pub(super) fn reveal_lane_header(
+        &mut self,
+        row: &str,
+        group_id: &str,
+        bounds: Bounds<Pixels>,
+        scale: f32,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let sidebar = &mut self.native_sidebar;
+        let waits = sidebar.pending_reveal.as_ref();
+        if sidebar.pending_scroll_offset.is_none()
+            && waits.is_some_and(|request| request.follows && request.session_id == row)
+        {
+            let list = sidebar.scroll.bounds();
+            let lane = sidebar.group_bounds.get(group_id);
+            let is_pinned = bounds.top() < list.top()
+                && lane.is_some_and(|lane| lane.bottom() >= list.top() + bounds.size.height);
+            if is_pinned || bounds.top() >= list.top() && bounds.bottom() <= list.bottom() {
+                sidebar.pending_reveal = None;
+                return;
+            }
+        }
+        self.reveal_native_session_bounds(row, bounds, scale, window, cx);
     }
 
     pub(crate) fn reveal_native_session_bounds(
@@ -83,17 +116,28 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.native_sidebar.pending_scroll_offset.is_some()
-            || self
-                .native_sidebar
-                .pending_reveal
-                .as_ref()
-                .is_none_or(|request| request.session_id != session_id)
-        {
+        let request = self.native_sidebar.pending_reveal.as_ref();
+        let Some(follows) = request
+            .filter(|request| request.session_id == session_id)
+            .filter(|_| self.native_sidebar.pending_scroll_offset.is_none())
+            .map(|request| request.follows)
+        else {
+            return;
+        };
+        let viewport = self.native_sidebar.scroll.bounds();
+        if follows && viewport.size.height <= px(0.0) {
+            // The list has not been laid out yet, so where it would have to go is not known.
+            window.request_animation_frame();
             return;
         }
         self.native_sidebar.pending_reveal = None;
-        let viewport = self.native_sidebar.scroll.bounds();
+        let pinned = px(PINNED_HEIGHT * scale);
+        if follows
+            && bounds.top() >= viewport.top() + pinned
+            && bounds.bottom() <= viewport.bottom()
+        {
+            return;
+        }
         let delta = reveal_delta(viewport, bounds, scale);
         if self.gx_store_selection_is_settling() {
             // A held previous or next session key reveals one row per key repeat. Following it is an instant scroll with no animation and no flash per row; the row the key is released on is revealed again once the selection settles (gx_store/session_walk.rs).
@@ -106,15 +150,18 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        let flashes = (!follows).then(|| session_id.to_owned());
         if delta.abs() < px(1.0) {
-            self.native_sidebar.reveal_flash = Some((session_id.to_owned(), Instant::now()));
+            if let Some(row) = flashes {
+                self.native_sidebar.reveal_flash = Some((row, Instant::now()));
+            }
         } else {
             let from = self.native_sidebar.scroll.offset();
             self.native_sidebar.scroll_animation = Some(SidebarScrollAnimation {
                 from,
                 to: Point::new(from.x, (from.y - delta).min(px(0.0))),
                 started: Instant::now(),
-                session_id: session_id.to_owned(),
+                flashes,
             });
         }
         window.request_animation_frame();
@@ -125,7 +172,7 @@ impl GhostexGpuiApp {
 /// How far the list must scroll so `bounds` sits inside `viewport`, clear of a pinned project
 /// header at its top and with some room around it; zero when it already does.
 pub(crate) fn reveal_delta(viewport: Bounds<Pixels>, bounds: Bounds<Pixels>, scale: f32) -> Pixels {
-    let pinned_height = px(30.0 * scale);
+    let pinned_height = px(PINNED_HEIGHT * scale);
     let padding = px(50.0 * scale)
         .min(((viewport.size.height - pinned_height - bounds.size.height) / 2.0).max(px(0.0)));
     let top = viewport.top() + pinned_height + padding;
