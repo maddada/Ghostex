@@ -103,10 +103,14 @@ pub fn read_workspace_instructions_file(
     match read_bounded_instructions_file(&path) {
         Ok(Some((content, truncated))) => Ok((content, path, true, truncated)),
         Ok(None) => Ok((String::new(), path, false, false)),
-        Err(error) => Err(DomainStateError {
-            code: "internalError",
-            message: format!("Could not read workspace instructions file: {error}"),
-        }),
+        Err(error) => Err(unreadable(error)),
+    }
+}
+
+fn unreadable(error: std::io::Error) -> DomainStateError {
+    DomainStateError {
+        code: "internalError",
+        message: format!("Could not read workspace instructions file: {error}"),
     }
 }
 
@@ -127,6 +131,12 @@ pub fn write_workspace_instructions_file(
         ));
     }
     let path = workspace_instructions_file(paths, workspace_id);
+    // Whoever saves was only ever shown the first 32 KB, so saving would cut the rest away.
+    if let Some((_, true)) = read_bounded_instructions_file(&path).map_err(unreadable)? {
+        return Err(DomainStateError::bad_request(
+            "The file holds more than 32 KB, so saving here would lose the rest. Open the file to change it.",
+        ));
+    }
     if sanitized.trim().is_empty() {
         match fs::remove_file(&path) {
             Ok(()) => {}
