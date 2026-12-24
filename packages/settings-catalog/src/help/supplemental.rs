@@ -724,6 +724,17 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
+        key: "islandsEnabled",
+        tab: EXTENSIONS,
+        group: None,
+        section: "official",
+        section_title: "Beta",
+        title: "Ghostex Flow",
+        subtitle: "A new way to work: chats, terminals and web pages sit side by side in lanes, and you swipe through them. Every project starts as a lane of its own, and you drag lanes together to work on several as one. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version: Files, the Board and the other views still open in Classic. Beta, off by default.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
         key: "debuggingHidden",
         tab: EXTENSIONS,
         group: None,

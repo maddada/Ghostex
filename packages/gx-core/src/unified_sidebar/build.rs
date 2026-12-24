@@ -177,7 +177,7 @@ impl UnifiedStatus {
 /// (its coordinator in another Space or filtered out). Unlike a Project sidebar worker row it draws
 /// no yellow working dot: a card's status is also what its folded header's dot shows, and headers
 /// don't count workers.
-fn unified_row_status(row: &SessionRow) -> Option<UnifiedStatus> {
+pub(crate) fn unified_row_status(row: &SessionRow) -> Option<UnifiedStatus> {
     if !row.is_worker() {
         return unified_status(row);
     }
@@ -485,7 +485,7 @@ pub fn unified_shelf(
 
 /// The Space that shows a group's project on its machine: the first Space in order that claims
 /// it, else Other.
-fn space_of_group(state: &SpacesState, group: &GroupView) -> String {
+pub(crate) fn space_of_group(state: &SpacesState, group: &GroupView) -> String {
     let Some(project) = &group.space_project else {
         return OTHER_SPACE_ID.to_string();
     };

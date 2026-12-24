@@ -2392,6 +2392,12 @@ bool GhostexGpuiMainMenuTakesCurrentFunctionKey(void) {
   return [NSApp.mainMenu performKeyEquivalent:event];
 }
 
+// For a key a windowless page left alone (cef/shell/lifecycle.rs `on_key_event`), with the event CEF
+// rebuilt for it.
+bool GhostexGpuiMainMenuTakesKeyEvent(void *event) {
+  return event && [NSApp.mainMenu performKeyEquivalent:(__bridge NSEvent *)event];
+}
+
 /*
  CDXC:Browser 2026-12-12 WHY:
  GPUI's macOS ScrollEvent collapses NSEvent.momentumPhase into TouchPhase::Moved

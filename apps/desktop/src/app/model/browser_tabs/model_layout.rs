@@ -31,6 +31,7 @@ impl BrowserTabModel {
             tab.runtime_favicon_url = None;
             tab.runtime_favicon_image = None;
             tab.runtime_favicon_fetch = None;
+            tab.runtime_is_leaving = false;
             tab.runtime_is_loading = false;
             tab.runtime_can_go_back = false;
             tab.runtime_can_go_forward = false;

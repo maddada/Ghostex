@@ -71,6 +71,11 @@ impl GhostexGpuiApp {
 
     /// The sidebar list was rebuilt: record the stop it is on.
     pub(crate) fn navigation_history_sidebar_changed(&mut self, cx: &mut gpui::Context<Self>) {
+        // Back and Forward are Classic's: what is opened in Ghostex Flow is no stop of theirs.
+        #[cfg(not(ghostex_web))]
+        if self.islands_on() {
+            return;
+        }
         let Some(entry) = self.gx_store_navigation_entry() else {
             return;
         };

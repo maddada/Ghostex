@@ -304,6 +304,10 @@ fn worker_failure(
     session: &Value,
     users_to_fix: bool,
 ) -> WorkerFailure {
+    // Its chat says so itself, and nothing outside Ghostex Flow does (`push/events.rs` too).
+    if crate::flow_agent::is_flow_chat(session) {
+        return WorkerFailure::NoRow;
+    }
     let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
     if users_to_fix
         || !crate::worker_alerts::is_worker(repository.db, text("projectId"), text("sessionId"))

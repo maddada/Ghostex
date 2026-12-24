@@ -118,7 +118,18 @@ impl GhostexGpuiApp {
     /// User: a Work project opened from Work's Spaces shown in Personal keeps Work's accounts, so
     /// its Browser sign-ins are Work's, not Personal's (the parked tabs already follow their
     /// project's workspace, browser_parked_runtime.rs).
+    ///
+    /// A Space with a choice of its own (Ghostex Flow, gx_store/flow_sign_ins.rs) comes first.
     pub(crate) fn browser_project_tab_cef_profile(&self, profile_id: BrowserProfileId) -> String {
+        let project = self.browser_tabs_project_id.as_deref();
+        project
+            .filter(|_| profile_id == BrowserProfileId::default_profile())
+            .and_then(|project| self.space_page_profile_of_project(project))
+            .unwrap_or_else(|| self.browser_project_workspace_profile(profile_id))
+    }
+
+    /// The same while no Space has a say.
+    pub(crate) fn browser_project_workspace_profile(&self, profile_id: BrowserProfileId) -> String {
         browser_cef_profile_for_workspace(
             profile_id,
             self.browser_project_workspace_id().as_deref(),
@@ -158,6 +169,11 @@ impl GhostexGpuiApp {
             || self.browser_tab_uses_claude_account(tab.id)
         {
             return None;
+        }
+        let project = self.browser_tabs_project_id.as_deref();
+        if let Some(name) = project.and_then(|project| self.space_sign_ins_name(project)) {
+            let asset = "titlebar/user.svg";
+            return Some(ComputerMark { asset, name });
         }
         let workspace_id = self.browser_project_workspace_id()?;
         let workspace = self

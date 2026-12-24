@@ -57,6 +57,30 @@ pub(super) fn project_repo_keys(
         .with_project_metadata(|projects| repo_keys(projects, entries, key_by))
 }
 
+/// The Space each project is filed in by what the computers synced, by its key in the entries. For
+/// a project this computer doesn't have.
+pub(crate) fn synced_project_spaces(db: &Connection) -> Vec<(String, String)> {
+    let Ok(store) = super::store::SyncStore::load(db) else {
+        return Vec::new();
+    };
+    store
+        .entries
+        .iter()
+        .filter_map(|(key, entry)| {
+            let project = key.strip_prefix("spaces/repo/place/")?;
+            let place = entry.value.as_ref()?;
+            let space = match place["group"].as_str() {
+                Some(group) => {
+                    let of_group = store.entries.get(&format!("spaces/group/space/{group}"))?;
+                    of_group.value.as_ref()?
+                }
+                None => &place["space"],
+            };
+            Some((project.to_string(), space.as_str()?.to_string()))
+        })
+        .collect()
+}
+
 /// What a synced project key names.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum KeyBy {

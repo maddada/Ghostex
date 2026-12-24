@@ -768,14 +768,24 @@ impl GhostexGpuiApp {
     /// The mark of the computer a sidebar row runs on, while more than one computer is in the
     /// sidebar: its icon's drawing and the computer's full name.
     pub(crate) fn sidebar_computer_mark(&self, session_id: &str) -> Option<(&'static str, &str)> {
-        let marks = &self.gx_store.remote.marks;
-        if marks.is_empty() {
+        if self.gx_store.remote.marks.is_empty() {
             return None;
         }
         let key = ghostex_gx_core::SessionKey::parse_sidebar_session_id(session_id)?;
-        marks
-            .get(key.machine.remote_id().unwrap_or(LOCAL_MACHINE_ID))
-            .map(|mark| (mark.asset, mark.name.as_str()))
+        self.sidebar_machine_mark(&key.machine)
+    }
+
+    /// The same mark of `machine` itself.
+    pub(crate) fn sidebar_machine_mark(
+        &self,
+        machine: &ghostex_gx_core::MachineId,
+    ) -> Option<(&'static str, &str)> {
+        let mark = self
+            .gx_store
+            .remote
+            .marks
+            .get(machine.remote_id().unwrap_or(LOCAL_MACHINE_ID))?;
+        Some((mark.asset, mark.name.as_str()))
     }
 
     /// The icon a notification from that computer ends its title with: the sidebar's rule

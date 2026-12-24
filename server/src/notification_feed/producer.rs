@@ -85,7 +85,10 @@ pub(crate) fn observe_agent_activity_result(
     if !entered_attention && !left_attention && !explicitly_acknowledged {
         return;
     }
-    let Some(session) = result.get("session") else {
+    let Some(session) = result
+        .get("session")
+        .filter(|session| !crate::flow_agent::is_flow_chat(session))
+    else {
         return;
     };
     let Some(session_id) = session

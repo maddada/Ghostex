@@ -230,9 +230,9 @@ impl NativeChatView {
     /// the chat box's own model pill (`option_pills.rs`).
     fn tray_parts(&self, tray: &Value, cx: &Context<Self>) -> [Vec<Part>; 2] {
         let mut place = Vec::new();
-        let no_project = self.draft_is_no_project(cx);
-        if no_project {
-            // In "No project" mode, hide Project, Where and Branch/Worktree; keep only the machine picker.
+        if self.config.in_flow || self.draft_is_no_project(cx) {
+            // Without a project, or with the folder out of sight, hide Project, Where and
+            // Branch/Worktree; keep only the machine picker.
             if let Some((label, local, pickable)) = self.draft_machine_part(cx) {
                 place.push(Part {
                     id: "chat-draft-machine",
@@ -446,7 +446,10 @@ impl NativeChatView {
             .cloned()
         {
             self.open_tray_part(&part.action, part.bounds.get(), window, cx);
-        } else if action_id == "newChatPickProject" && self.draft_is_no_project(cx) {
+        } else if action_id == "newChatPickProject"
+            && !self.config.in_flow
+            && self.draft_is_no_project(cx)
+        {
             self.toggle_draft_place_picker(false, window, cx);
         }
     }
