@@ -766,10 +766,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Freefall 2026-12-15 SEE-ALSO: Freefall's settings (pages/freefall.rs; gxserver reads them in server/src/freefall/brain.rs). Off by default, on a Mac, Linux and Windows; it starts in Live (the user's Q1656) and acts in Background, so it never moves the real pointer until Allow Drive is on. The keys are not settings.
     ("freefallEnabled", J::Bool(false)),
     ("freefallStartIn", J::Str("live")),
-    ("freefallLiveModel", J::Str("gemini-live:gemini-4-live")),
+    ("freefallLiveModel", J::Str("gemini-live:gemini-live-1")),
     (
         "freefallModel",
-        J::Str("openrouter:google/gemini-3.1-flash-lite"),
+        J::Str("openrouter:anthropic/claude-haiku-5.5"),
     ),
     ("freefallCustomModel", J::Str("")),
     ("freefallDecider", J::Str("openai:gpt-6-luna")),

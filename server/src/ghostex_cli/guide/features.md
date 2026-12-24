@@ -8457,8 +8457,10 @@ and keyboard; on a Mac, and on Windows inside the one app set in Keep to one
 app; not on Linux) or Drive (it moves your mouse and types, only
 when Allow Drive is on in Settings > Extensions > Freefall). Before it sends, deletes or buys
 something it asks first (on Linux and Windows the question shows in the panel
-with Allow and Don't allow). On Windows it types one character at a time and
-pauses if you use the keyboard or mouse or another window comes to the front. Stop ends what it is doing; the X turns it off.
+with Allow and Don't allow). In Drive it also asks before it types into a
+password field, and it blacks password managers out of what it sees. On Windows
+it types one character at a time and pauses if you use the keyboard or mouse or
+another window comes to the front. Stop ends what it is doing; the X turns it off.
 
 If this computer has the Cua driver (the tool your agents use to control apps
 and browsers) and it is out of date, Freefall says so once in its panel, in
