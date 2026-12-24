@@ -284,6 +284,7 @@ pub(crate) fn inspect_session_protection(
     }
     if crate::session_approval::session_awaits_approval(session, now_iso)
         || crate::session_approval::session_holds_approval_card(session, now_iso)
+        || crate::session_approval::session_agent_waits_on_user(session)
         || crate::session_approval::session_awaits_answer(session)
         || crate::session_approval::session_has_question(session)
         || crate::connectors::waiting_connector_card(session).is_some()

@@ -2460,7 +2460,9 @@ first, and repeats send only turns added since the last Bring back:
   on the same computer; sleeping sessions are excluded. Ghostex waits until the
   selected agent has remained idle for 10 seconds and restarts that wait if it
   resumes work. Close After Done (also off until you turn it on in Settings >
-  Extensions) closes a session 3 minutes after its agent finishes.
+  Extensions) closes a session 3 minutes after its agent finishes. A session
+  that waits for your permission or your answer stays open, and a countdown that
+  already runs stops.
 - One chat, whichever agent, project or computer it is on. The chat keeps its row,
   title, pin, tag, links and unsent text, and queued messages go to the agent that
   takes over. A line in the chat shows each change, like "Switched from Claude to
