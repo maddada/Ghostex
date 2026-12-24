@@ -7,10 +7,12 @@
 //! CDXC:AgentProviders 2026-11-29 WHY:
 //! agy reports a failed model call as an ordinary reply and ends the turn normally, so nothing in the ACP stream says the turn failed or why. Its session database does: `conversations/<id>.db` (SQLite, one row per step in `steps`) ends that turn with an error step (`step_type` 17, `CORTEX_STEP_TYPE_ERROR_MESSAGE`) whose payload starts with the error text, and for a Google account that must be verified that text holds Google's own error body:
 //!
-//!     {"error": {"code": 403, "status": "PERMISSION_DENIED", "details": [{
-//!       "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-//!       "domain": "cloudcode-pa.googleapis.com", "reason": "VALIDATION_REQUIRED",
-//!       "metadata": {"validation_url": "https://accounts.google.com/…"}}]}}
+//! ```text
+//! {"error": {"code": 403, "status": "PERMISSION_DENIED", "details": [{
+//!   "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+//!   "domain": "cloudcode-pa.googleapis.com", "reason": "VALIDATION_REQUIRED",
+//!   "metadata": {"validation_url": "https://accounts.google.com/…"}}]}}
+//! ```
 //!
 //! (the step type, the payload's layout and the error's shape are the ones the open source agent GUI the user compared Ghostex with reads; no failed turn was recorded here, since the user allowed no real agy run for it). The notice is read from the database's last step each time, never remembered: the next turn's first step ends it, also across a restart. The database is opened read-only and never written; a database in write-ahead-log mode without its `-shm` file is read only when it has no `-wal` either (as immutable), because a read-only open would otherwise create the `-shm` beside agy's file (CDXC:Deps 2026-11-21 in session_chat_status_line.rs).
 //!
