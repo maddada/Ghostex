@@ -396,6 +396,7 @@ pub fn read_presentation_snapshot(
     crate::close_after_done::insert_close_after_done_presentation_payload(&mut snapshot, db);
     crate::coordinators::insert_coordinator_presentation_payload(&mut snapshot, db, &repository);
     crate::agents::lead_links::insert_lead_presentation_payload(&mut snapshot, db);
+    crate::agents::helper_links::insert_helper_presentation_payload(&mut snapshot, db, &repository);
     crate::chief::insert_chief_presentation_payload(&mut snapshot, db);
     // After the coordinator fields: the verdict reads the session's role from them.
     insert_attention_alerts_presentation_payload(&mut snapshot, &background_sessions);
@@ -506,6 +507,7 @@ pub fn read_sessions_only_presentation_snapshot(
     crate::close_after_done::insert_close_after_done_presentation_payload(&mut snapshot, db);
     crate::coordinators::insert_coordinator_presentation_payload(&mut snapshot, db, &repository);
     crate::agents::lead_links::insert_lead_presentation_payload(&mut snapshot, db);
+    crate::agents::helper_links::insert_helper_presentation_payload(&mut snapshot, db, &repository);
     crate::chief::insert_chief_presentation_payload(&mut snapshot, db);
     insert_attention_alerts_presentation_payload(&mut snapshot, &background_sessions);
     insert_session_chat_queue_presentation_payload(&mut snapshot, db);
@@ -752,6 +754,11 @@ pub(crate) fn session_delta_with_families(
         &session,
     );
     crate::agents::lead_links::insert_lead_session_projection(&mut presentation_session, db);
+    crate::agents::helper_links::insert_helper_session_projections(
+        std::slice::from_mut(&mut presentation_session),
+        db,
+        repository,
+    );
     crate::chief::insert_chief_session_projection(&mut presentation_session, db);
     let is_background = crate::worker_alerts::is_background_session_in_project(
         crate::autopilot::is_supervisor_project(&project),

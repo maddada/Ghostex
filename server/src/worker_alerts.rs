@@ -148,6 +148,12 @@ pub(crate) fn worker_coordinator(
         .flatten()
         .filter(|thread| !thread.is_resolved())
         .map(|thread| (thread.coordinator_project_id, thread.coordinator_session_id))
+        .or_else(|| {
+            // A helper under a coordinator is that coordinator's worker too.
+            let link =
+                crate::agents::helper_links::read_helper_link(db, "", project_id, session_id)?;
+            crate::agents::helper_links::coordinator_above(db, &link.opener_key())
+        })
 }
 
 /// Whether the session is an open thread under a coordinator.
@@ -184,7 +190,11 @@ pub(crate) fn is_worker_session(db: &Connection, session: &Value) -> bool {
     {
         return true;
     }
-    if crate::coordinators::remote_coordinator_of_session(session).is_some() {
+    if crate::coordinators::remote_coordinator_of_session(session).is_some()
+        || worker_coordinator(db, project_id, session_id).is_some()
+        || crate::agents::helper_links::remote_opener_of(session)
+            .is_some_and(|opener| opener.under_coordinator)
+    {
         return true;
     }
     if crate::coordinators::started_as_thread(session) {

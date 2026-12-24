@@ -1,0 +1,131 @@
+//! The helper fields clients read.
+
+use std::collections::HashMap;
+
+use rusqlite::Connection;
+use serde_json::{json, Value};
+
+use super::{list_helper_links, remote_opener_of, under_coordinator, HelperLink};
+use crate::coordinators::SessionKey;
+use crate::domain::DomainRepository;
+
+/// CDXC:HelperSessions 2026-12-24 WHY:
+/// A helper carries the lead fields (`leadProjectId`, `leadSessionId`, and `isLead` on its opener) beside `isHelper`, and its opener names helpers on other computers in `coordinatorRemoteThreads`: phones and desktops from before helpers already nest rows by those, so they fold helpers too. `leadLinkCount` stays out, which keeps their Stop Leading row off.
+fn insert(
+    session: &mut Value,
+    links: &[HelperLink],
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    coordinated: &mut HashMap<SessionKey, bool>,
+) {
+    let Some(object) = session.as_object_mut() else {
+        return;
+    };
+    let text = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let key = (text("projectId"), text("sessionId"));
+    // A thread's or a linked session's own parent wins.
+    let linked =
+        object.contains_key("coordinatorSessionId") || object.contains_key("leadSessionId");
+    if let Some(link) = links
+        .iter()
+        .find(|link| !linked && !link.is_remote() && link.key() == key)
+    {
+        let opener = link.opener_key();
+        let coordinated = *coordinated
+            .entry(opener.clone())
+            .or_insert_with(|| under_coordinator(db, repository, &opener));
+        object.insert("isHelper".into(), json!(true));
+        object.insert("leadProjectId".into(), json!(opener.0));
+        object.insert("leadSessionId".into(), json!(opener.1));
+        object.insert("coordinatorThreadState".into(), json!(link.state));
+        if coordinated {
+            object.insert("startedByCoordinator".into(), json!(true));
+        }
+    }
+    let mut opened = false;
+    let mut coordinated_here = || {
+        *coordinated
+            .entry(key.clone())
+            .or_insert_with(|| under_coordinator(db, repository, &key))
+    };
+    let mut remote = Vec::new();
+    for link in links
+        .iter()
+        .filter(|link| link.opener_key() == key && link.state != "closed")
+    {
+        opened = true;
+        if link.is_remote() {
+            remote.push(json!({
+                "serverId": link.server_id,
+                "projectId": link.project_id,
+                "sessionId": link.session_id,
+                "threadState": link.state,
+                "isHelper": true,
+                "startedByCoordinator": coordinated_here(),
+            }));
+        }
+    }
+    if opened {
+        object.insert("isLead".into(), json!(true));
+    }
+    if !remote.is_empty() {
+        if let Some(threads) = object
+            .entry("coordinatorRemoteThreads")
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+        {
+            threads.extend(remote);
+        }
+    }
+}
+
+/// Adds the helper fields to every session of a presentation snapshot, after the coordinator and
+/// lead fields.
+pub(crate) fn insert_helper_presentation_payload(
+    snapshot: &mut Value,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+) {
+    if let Some(sessions) = snapshot.get_mut("sessions").and_then(Value::as_array_mut) {
+        insert_helper_session_projections(sessions, db, repository);
+    }
+}
+
+/// The same fields on the given presentation sessions (one, for a delta).
+pub(crate) fn insert_helper_session_projections(
+    sessions: &mut [Value],
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+) {
+    let links = list_helper_links(db);
+    if links.is_empty() {
+        return;
+    }
+    let mut coordinated = HashMap::new();
+    for session in sessions {
+        insert(session, &links, db, repository, &mut coordinated);
+    }
+}
+
+/// On the computer a helper runs on for an opener elsewhere: marked, and out of the list, as
+/// clients draw it under its opener from `coordinatorRemoteThreads`.
+pub(crate) fn insert_remote_helper_fields(
+    output: &mut serde_json::Map<String, Value>,
+    session: &Value,
+) {
+    let Some(opener) = remote_opener_of(session) else {
+        return;
+    };
+    output.insert("isHelper".into(), json!(true));
+    output.insert("helperOf".into(), json!(opener.reference));
+    output.insert("visibleInSidebarByDefault".into(), json!(false));
+    if opener.under_coordinator {
+        output.insert("startedByCoordinator".into(), json!(true));
+    }
+}

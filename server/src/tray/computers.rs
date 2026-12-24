@@ -657,6 +657,34 @@ struct TrayPresentationSession<'a> {
     title: Option<Cow<'a, str>>,
     #[serde(rename = "updatedAt", borrow, default)]
     updated_at: Option<Cow<'a, str>>,
+    /// A helper (agents/helper_links/), the session it nests under, and a thread's coordinator.
+    #[serde(rename = "isHelper", default)]
+    is_helper: Option<bool>,
+    #[serde(rename = "leadSessionId", borrow, default)]
+    lead_session_id: Option<Cow<'a, str>>,
+    #[serde(rename = "coordinatorSessionId", borrow, default)]
+    coordinator_session_id: Option<Cow<'a, str>>,
+}
+
+/// The sessions there that show a helper's approval as their own: its opener's coordinator, else
+/// its opener.
+fn waiting_openers<'a>(snapshot: &'a TrayPresentationSnapshot<'_>) -> Vec<&'a str> {
+    snapshot
+        .sessions
+        .iter()
+        .filter(|session| {
+            session.is_helper == Some(true) && session.awaiting_approval == Some(true)
+        })
+        .filter_map(|session| session.lead_session_id.as_deref())
+        .map(|opener| {
+            snapshot
+                .sessions
+                .iter()
+                .find(|session| session.session_id.as_deref() == Some(opener))
+                .and_then(|session| session.coordinator_session_id.as_deref())
+                .unwrap_or(opener)
+        })
+        .collect()
 }
 
 fn parse_remote_snapshot_bytes(
@@ -714,11 +742,14 @@ fn grouped_from_snapshot(
             .unwrap_or(project_id);
         project_names.insert(project_id, name);
     }
+    let waiting = waiting_openers(snapshot);
     let mut rows: Vec<(&str, super::status::TrayRow<'_>)> = snapshot
         .sessions
         .iter()
         .filter_map(|session| {
-            if session.lifecycle_state.as_deref().map(str::trim) == Some("stopped") {
+            if session.lifecycle_state.as_deref().map(str::trim) == Some("stopped")
+                || session.is_helper == Some(true)
+            {
                 return None;
             }
             let project_id = session.project_id.as_deref().map(str::trim).unwrap_or("");
@@ -748,7 +779,8 @@ fn grouped_from_snapshot(
                     title,
                     activity: session.activity.as_deref().map(str::trim).unwrap_or(""),
                     attention_kind: session.attention.0.as_deref().map(str::trim).unwrap_or(""),
-                    awaiting_approval: session.awaiting_approval.unwrap_or(false),
+                    awaiting_approval: session.awaiting_approval.unwrap_or(false)
+                        || waiting.contains(&session_id),
                     awaiting_answer: session.awaiting_answer.unwrap_or(false),
                     pending_question_count: session.pending_question_count.unwrap_or(0.0),
                 },

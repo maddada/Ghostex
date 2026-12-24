@@ -1004,6 +1004,28 @@ pub fn handle_lead_links_endpoint(
             if !may_unlink {
                 return Err(DomainStateError::bad_request(NOT_ALLOWED));
             }
+            // A helper becomes an ordinary session (agents/helper_links/).
+            if let Some(link) =
+                crate::agents::helper_links::read_helper_link(db, "", &linked.0, &linked.1)
+            {
+                if caller_session
+                    .as_ref()
+                    .is_some_and(|caller| caller != &link.opener_key() && caller != &linked)
+                {
+                    return Err(DomainStateError::bad_request(
+                        "Only the session that opened it, the session itself or the user can unlink it.",
+                    ));
+                }
+                crate::agents::helper_links::remove_helper_link(db, "", &linked.0, &linked.1)?;
+                return Ok(LeadLinksOutput {
+                    result: json!({
+                        "unlinked": true,
+                        "globalRef": global_ref(&linked),
+                        "leadGlobalRef": global_ref(&link.opener_key()),
+                    }),
+                    changed_sessions: vec![linked, link.opener_key()],
+                });
+            }
             let Some(link) = read_lead_link(db, &linked.0, &linked.1)? else {
                 return Err(DomainStateError::not_found(
                     "That session is not linked to a lead.",

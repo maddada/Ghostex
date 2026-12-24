@@ -68,7 +68,42 @@ pub(crate) fn relay_forwards(forwarded: &str) -> bool {
         && forwarded != crate::coordinators::THREAD_NOTE_ENDPOINT
         && forwarded != crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT
         && forwarded != crate::coordinators::REPOINT_REMOTE_THREAD_ENDPOINT
+        && forwarded != crate::agents::helper_links::HELPER_SESSIONS_ENDPOINT
         && super::scope::is_peer_allowed(forwarded)
+}
+
+/// Records the helper another computer just made for an agent here, and republishes its opener.
+fn note_helper(
+    opener: Option<&(crate::coordinators::SessionKey, crate::paths::GxserverPaths)>,
+    call: &RelayCall,
+    status: u16,
+    body: &[u8],
+) {
+    let (Some((opener, paths)), Some(created)) = (
+        opener,
+        relay_watch::created_session(&call.forwarded, &call.server_id, status, body),
+    ) else {
+        return;
+    };
+    let Ok(db) = crate::storage::open_gxserver_database(paths) else {
+        return;
+    };
+    let _ = crate::agents::helper_links::add_helper_link(
+        &db,
+        &call.server_id,
+        &created.key(),
+        opener,
+        "",
+    );
+    let repository =
+        crate::domain::DomainRepository::new(&db, call.state.metadata.server_id.as_str());
+    let _ = crate::server::schedule_presentation_session_delta(
+        &call.state,
+        &db,
+        &repository,
+        &opener.0,
+        &opener.1,
+    );
 }
 
 /// The relay base a CLI sends every request of that computer to.
@@ -445,6 +480,28 @@ pub(crate) async fn relay(
     } else {
         bytes
     };
+    // A session an agent here opens there is its helper (agents/helper_links/remote.rs).
+    let mut helper_opener = None;
+    let bytes = {
+        let marked = crate::storage::open_gxserver_database(paths)
+            .ok()
+            .and_then(|db| {
+                crate::agents::helper_links::mark_relayed_create(
+                    &db,
+                    server_id_here,
+                    forwarded,
+                    caller,
+                    &bytes,
+                )
+            });
+        match marked {
+            Some((marked, opener)) => {
+                helper_opener = Some((opener, paths.clone()));
+                marked.into()
+            }
+            None => bytes,
+        }
+    };
     // A message to a done thread of a coordinator here reopens it once the other computer took it
     // (coordinators/remote_threads.rs `reopen_messaged_remote_thread`), and a message from a local
     // lead to one of its remote linked workers arms `owedSince` (`agents/lead_links/remote.rs`).
@@ -508,6 +565,9 @@ pub(crate) async fn relay(
             } else {
                 super::pairs::send(&call.server_id, &call.forwarded, &bytes)
             };
+            if let Ok((status, _, body)) = &result {
+                note_helper(helper_opener.as_ref(), &call, *status, body);
+            }
             match &result {
                 Ok((status, _, body)) => {
                     let error = relay_watch::remote_error_message(*status, body);
@@ -558,6 +618,9 @@ pub(crate) async fn relay(
             user_header,
             bytes.to_vec(),
         );
+        if let Ok((status, _, body)) = &result {
+            note_helper(helper_opener.as_ref(), &call, *status, body);
+        }
         let failure = call.finish_forward(&blocking_name, &result);
         if let (Ok((status, _, _)), Some(((sid, pid, sess_id), paths, caller))) =
             (&result, lead_send_note)

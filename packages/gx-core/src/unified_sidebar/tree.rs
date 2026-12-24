@@ -81,6 +81,8 @@ pub struct UnifiedCrew {
     pub active_below: bool,
     /// Its older threads that are finished (`RowNesting::finished_threads`).
     pub finished: u16,
+    /// Every one of its older threads is a helper (`RowNesting::older_are_helpers`).
+    pub older_are_helpers: bool,
     /// What its merged-worktrees banner says (`RowNesting::cleanup_offers`, `auto_cleaned`).
     pub cleanup_offers: u16,
     pub auto_cleaned: u16,
@@ -106,6 +108,7 @@ impl UnifiedCrew {
             older_threads: if self.older_row { self.older } else { 0 },
             older_threads_shown: self.older_shown,
             finished_threads: if self.older_row { self.finished } else { 0 },
+            older_are_helpers: self.older_are_helpers,
             cleanup_offers: self.cleanup_offers,
             auto_cleaned: self.auto_cleaned,
             auto_cleaned_undo: self.auto_cleaned_undo,
@@ -273,7 +276,7 @@ fn gather(
     let session = &row.session;
     let mut facts = Subtree {
         matched: row.matched,
-        listed: session.row.lead_linked
+        listed: (session.row.lead_linked && !session.row.is_helper)
             || is_recent_thread(&session.row, now_ms)
             || needs_you(&session.row)
             || session.is_focused
@@ -355,12 +358,14 @@ fn lay_out(
     let (mut finished, mut cleanup_offers, mut auto_cleaned, mut auto_cleaned_undo) =
         (0_u16, 0_u16, 0_u16, 0_u16);
     let mut kept = KeptTally::default();
+    let mut older_are_helpers = true;
     for child in &mut row.threads {
         let session = &child.session.row;
+        if !child.shown && is_finished_thread(session) && (!lead_parent || session.is_helper) {
+            bump(&mut finished);
+        }
+        older_are_helpers &= child.shown || session.is_helper;
         if !lead_parent {
-            if !child.shown && is_finished_thread(session) {
-                bump(&mut finished);
-            }
             child.cleanup_in_banner = offer_in_banner(session, &row.session.row);
             if child.cleanup_in_banner {
                 bump(&mut cleanup_offers);
@@ -387,7 +392,7 @@ fn lay_out(
         let listed_child = child.shown;
         child.shown = if narrowed || forced {
             child.subtree_matched
-        } else if lead_parent {
+        } else if lead_parent && !session.is_helper {
             true
         } else {
             listed_child || older_shown || (narrowing && child.subtree_matched)
@@ -417,7 +422,7 @@ fn lay_out(
         older: u16::try_from(total - listed).unwrap_or(u16::MAX),
         older_shown,
         held_open: match_below && (narrowed || query),
-        older_row: !lead_parent && open && !narrowed && !forced && total > listed,
+        older_row: open && !narrowed && !forced && total > listed,
         badge: RowNesting {
             threads: tally,
             ..RowNesting::default()
@@ -429,6 +434,7 @@ fn lay_out(
         contains_active: false,
         active_below: false,
         finished,
+        older_are_helpers,
         cleanup_offers,
         auto_cleaned,
         auto_cleaned_undo,

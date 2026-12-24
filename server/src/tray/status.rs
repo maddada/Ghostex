@@ -387,6 +387,58 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
     }))
 }
 
+/// Leaves the helpers out; one waiting for an approval shows as the coordinator above it (or the
+/// session that opened it) needing you.
+///
+/// CDXC:HelperSessions 2026-12-24 SEE-ALSO: the user's decision in agents/helper_links/mod.rs.
+fn fold_helper_rows(db: &rusqlite::Connection, sessions: &[Value], rows: &mut Vec<Value>) {
+    use crate::agents::helper_links::{coordinator_above, list_helper_links, remote_opener_of};
+    let key_of = |row: &Value| {
+        (
+            text(row, "projectId").to_string(),
+            text(row, "sessionId").to_string(),
+        )
+    };
+    let links = list_helper_links(db);
+    let elsewhere: Vec<_> = sessions
+        .iter()
+        .filter(|session| remote_opener_of(session).is_some())
+        .map(key_of)
+        .collect();
+    if links.is_empty() && elsewhere.is_empty() {
+        return;
+    }
+    let mut waiting = Vec::new();
+    for link in &links {
+        let waits = if link.is_remote() {
+            crate::coordinators::remote_helper_waits(&(
+                link.server_id.clone(),
+                link.project_id.clone(),
+                link.session_id.clone(),
+            )) && link.state == "waiting"
+        } else {
+            rows.iter()
+                .any(|row| row["awaitingApproval"] == true && key_of(row) == link.key())
+        };
+        if waits {
+            let opener = link.opener_key();
+            waiting.push(coordinator_above(db, &opener).unwrap_or(opener));
+        }
+    }
+    rows.retain(|row| {
+        let key = key_of(row);
+        !elsewhere.contains(&key)
+            && !links
+                .iter()
+                .any(|link| !link.is_remote() && link.key() == key)
+    });
+    for row in rows {
+        if waiting.contains(&key_of(row)) {
+            row["awaitingApproval"] = json!(true);
+        }
+    }
+}
+
 /// This computer's sessions grouped for the menu, from `HERE_CACHE` while no tray-relevant event
 /// was broadcast. Returns `(grouped, masked)` indicating whether Broadcast masking was applied.
 fn here_grouped(
@@ -417,7 +469,10 @@ fn here_grouped(
             .map_err(|error| error.message)?;
         let rows = repository
             .with_project_metadata(|projects| {
-                crate::live_activity::runtime::rows_only_of(projects, &sessions, now)
+                let mut rows =
+                    crate::live_activity::runtime::rows_only_of(projects, &sessions, now);
+                fold_helper_rows(&db, &sessions, &mut rows);
+                rows
             })
             .map_err(|error| error.message)?;
         // Recheck Broadcast mode after the database read so enabling it mid-read still registers

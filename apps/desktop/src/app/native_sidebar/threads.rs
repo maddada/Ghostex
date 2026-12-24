@@ -528,6 +528,8 @@ pub(crate) struct OlderThreadsRow {
     /// How many of the `count` older threads are finished: when all are, the row reads "N finished
     /// threads" (gx-core `RowNesting::finished_threads`).
     pub(crate) finished: u64,
+    /// The row says helpers (gx-core `RowNesting::older_are_helpers`).
+    pub(crate) helpers: bool,
 }
 
 fn older_threads_row(session: &NativeSidebarSession) -> Option<OlderThreadsRow> {
@@ -545,6 +547,7 @@ fn older_threads_row(session: &NativeSidebarSession) -> Option<OlderThreadsRow> 
         shown: threads.get("olderShown").and_then(Value::as_bool) == Some(true),
         passing_lines: number("passingLinesBelow"),
         finished: number("finished"),
+        helpers: threads.get("olderAreHelpers").and_then(Value::as_bool) == Some(true),
     })
 }
 
@@ -616,6 +619,10 @@ impl GhostexGpuiApp {
         // CDXC:WorkMode 2026-11-20 SEE-ALSO: gx-core `is_finished_thread` (the user's decision, Q4286): the row names finished threads when they are all it holds.
         let finished = row.finished == row.count;
         let label = match (row.shown, row.count, finished) {
+            // Plain texts, so each has its translation; a helper waits here only once finished.
+            (true, _, _) if row.helpers => "Hide finished helpers".to_string(),
+            (false, 1, _) if row.helpers => "1 finished helper".to_string(),
+            (false, count, _) if row.helpers => format!("{count} finished helpers"),
             (true, _, true) => "Hide finished threads".to_string(),
             (true, _, false) => "Hide older threads".to_string(),
             (false, 1, true) => "1 finished thread".to_string(),

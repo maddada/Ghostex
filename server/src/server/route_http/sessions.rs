@@ -277,6 +277,16 @@ pub(super) async fn route_sessions_http(
                     &session,
                     Some((*state).clone()),
                 );
+                if !is_coordinator && crate::agents::helper_links::create_makes_helper(params) {
+                    crate::server::worktree_ops::note_helper(
+                        &state,
+                        db,
+                        repository,
+                        &caller,
+                        &project_id,
+                        &session_id,
+                    );
+                }
                 restore_parked_project_for_new_session(&state, db, repository, &project_id)?;
                 schedule_presentation_session_delta(
                     &state,
@@ -1027,6 +1037,20 @@ pub(super) async fn route_sessions_http(
                         }
                     }
                     Ok(output.result)
+                },
+            ).await
+        }
+        crate::agents::helper_links::HELPER_SESSIONS_ENDPOINT => {
+            let caller = caller.clone();
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, _, params, _| {
+                    crate::agents::helper_links::handle_helper_sessions(
+                        &caller, repository, params,
+                    )
                 },
             ).await
         }

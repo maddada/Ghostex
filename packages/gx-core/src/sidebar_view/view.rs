@@ -620,6 +620,8 @@ pub struct RowNesting {
     /// On a coordinator row: how many of its older threads are finished (`is_finished_thread`);
     /// when they all are, its older-threads row reads "N finished threads".
     pub finished_threads: u16,
+    /// Every one of its older threads is a helper, so that row says helpers.
+    pub older_are_helpers: bool,
     /// On a coordinator row: its threads whose merged-PR Clean up / Keep offer its banner answers
     /// for all of them at once (server/src/server/work_cleanup_threads.rs).
     pub cleanup_offers: u16,
@@ -1115,6 +1117,12 @@ pub struct SessionRow {
     /// `coordinator_parent` is a lead, not a coordinator: the row is an ordinary session (no Mark
     /// Thread Done) whose menu offers Unlink from its lead.
     pub lead_linked: bool,
+    /// An agent in another session opened it (gxserver `isHelper`): `coordinator_parent` is that
+    /// session, and it leaves its opener's list once finished (threads.rs `is_finished_thread`).
+    /// Under a coordinator it is a worker (`is_worker`), else an ordinary row (`lead_linked`).
+    ///
+    /// CDXC:HelperSessions 2026-12-24 SEE-ALSO: the user's decision in server/src/agents/helper_links/mod.rs; apps/mobile/app/src/contract/coordinatorTree.ts (the phone's twin).
+    pub is_helper: bool,
     /// A thread's state: `waiting`, `working`, `finished`, `sleeping`, `closed` or `done`.
     pub thread_state: Option<String>,
     /// A coordinator's threads on other computers, which the list nests under it from those

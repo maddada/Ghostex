@@ -896,6 +896,7 @@ impl<'a> Rows<'a> {
             older_threads: count(older, &|_| true),
             older_threads_shown: self.state.is_open(&older_fold),
             finished_threads: count(older, &is_finished_thread),
+            older_are_helpers: count(older, &|row| !row.is_helper) == 0,
             // A focused thread always shows, so it hides only behind the fold.
             contains_active_session: below && !open,
             holds_active_below: below,

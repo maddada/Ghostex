@@ -24,6 +24,7 @@ pub(crate) mod fork_handover;
 mod gbot_computer_use;
 mod ghostex_note;
 pub(crate) mod gone_activity;
+pub(crate) mod helper_links;
 pub mod helpers;
 mod home_secret_folders;
 pub mod identity;

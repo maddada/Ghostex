@@ -911,6 +911,7 @@ impl UnifiedSidebarHost {
                             shown: crew.older_shown,
                             passing_lines: u64::from(nesting.passing_lines_below()),
                             finished: u64::from(crew.finished),
+                            helpers: crew.older_are_helpers,
                         }))
                     }
                 })

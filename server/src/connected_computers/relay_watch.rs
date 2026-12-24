@@ -90,6 +90,12 @@ pub(crate) struct CreatedSessionInfo {
     result: Option<Value>,
 }
 
+impl CreatedSessionInfo {
+    pub(crate) fn key(&self) -> (String, String) {
+        (self.project_id.clone(), self.session_id.clone())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct CompletedRelayCall {
     pub(crate) status: u16,
