@@ -321,7 +321,7 @@ impl ExtensionsTab {
                     "Buttons in the work area header and entries in the sidebar's and the rail's menus.",
                 ),
                 super::page_tabs::PageTab::Experimental => {
-                    ("", "Early features. Each one is off until you turn it on.")
+                    ("", "Early features. Most are off until you turn them on.")
                 }
                 // The tab above names a tab's only section, so it has no title of its own.
                 _ => ("", "Parts of Ghostex you can switch off."),

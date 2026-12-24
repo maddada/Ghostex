@@ -303,6 +303,7 @@ impl GhostexGpuiApp {
             session_id: row_id.to_string(),
             // Only reveal requests of the sidebar snapshot are numbered.
             request_id: 0,
+            follows: false,
         });
         self.gx_store_note_walk_reveal(row_id);
     }
