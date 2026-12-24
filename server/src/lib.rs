@@ -149,6 +149,7 @@ pub mod repository_clone;
 pub(crate) mod resources;
 pub mod resume_lookup;
 pub mod runtime;
+pub(crate) mod saved_choices;
 pub(crate) mod sealed_copy;
 pub(crate) mod secret_providers;
 pub(crate) mod secret_requests;

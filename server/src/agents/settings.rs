@@ -10,6 +10,10 @@ use super::*;
 use crate::domain::DomainStateError;
 
 pub(crate) const AGENT_SETTINGS_METADATA_KEY: &str = "agents.settings.v1";
+/// When `agentAcceptAllEnabled` was last given by a caller, kept in the same row. `updatedAt` also
+/// moves when only the default agent changes. The desktop app compares it with a level of its own
+/// that it couldn't send (unsent_agent_settings.rs there); a row an older gxserver wrote has none.
+const ACCEPT_ALL_SET_AT_KEY: &str = "agentAcceptAllSetAt";
 pub(crate) const DEFAULT_PROMPT_AGENT_ID: &str = "claude";
 pub(crate) const MAX_DEFAULT_PROMPT_AGENT_ID_LENGTH: usize = 120;
 /*
@@ -30,12 +34,29 @@ pub(crate) const FIRST_USER_INPUT_DRAFT_UPDATED_AT_KEY: &str =
 pub(crate) fn read_agent_settings_with_metadata(
     db: &Connection,
 ) -> Result<Value, DomainStateError> {
-    let row = read_agent_settings_metadata_value(db)?;
-    let parsed = row.as_deref().map(parse_json_object);
-    Ok(json!({
+    let row = db
+        .query_row(
+            "SELECT value, updatedAt FROM metadata WHERE key = ?1",
+            [AGENT_SETTINGS_METADATA_KEY],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )
+        .optional()
+        .map_err(sql_error)?;
+    let parsed = row.as_ref().map(|(value, _)| parse_json_object(value));
+    let mut result = json!({
         "isPersisted": row.is_some(),
         "settings": normalize_agent_settings(parsed.as_ref()),
-    }))
+    });
+    if let Some(updated_at) = row.and_then(|(_, updated_at)| updated_at) {
+        result["updatedAt"] = Value::from(updated_at);
+    }
+    if let Some(set_at) = parsed
+        .as_ref()
+        .and_then(|row| row.get(ACCEPT_ALL_SET_AT_KEY))
+    {
+        result[ACCEPT_ALL_SET_AT_KEY] = set_at.clone();
+    }
+    Ok(result)
 }
 
 pub(crate) fn read_agent_settings_metadata_value(
@@ -159,8 +180,11 @@ pub(crate) fn update_agent_settings(
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
     let mut settings = read_persisted_agent_settings(db)?;
+    let mut set_at = read_agent_settings_metadata_value(db)?
+        .and_then(|row| parse_json_object(&row).get(ACCEPT_ALL_SET_AT_KEY).cloned());
     if let Some(value) = params.get("agentAcceptAllEnabled").and_then(Value::as_bool) {
         settings.insert("agentAcceptAllEnabled".to_string(), Value::Bool(value));
+        set_at = Some(Value::from(now_iso()));
     }
     if let Some(value) = params.get("defaultPromptAgentId").and_then(Value::as_str) {
         settings.insert(
@@ -169,6 +193,10 @@ pub(crate) fn update_agent_settings(
         );
     }
     let value = Value::Object(normalize_agent_settings(Some(&Value::Object(settings))));
+    let mut row = value.clone();
+    if let Some(set_at) = set_at {
+        row[ACCEPT_ALL_SET_AT_KEY] = set_at;
+    }
     db.execute(
         r#"
         INSERT INTO metadata (key, value, updatedAt)
@@ -177,7 +205,7 @@ pub(crate) fn update_agent_settings(
         "#,
         rusqlite::params![
             AGENT_SETTINGS_METADATA_KEY,
-            serde_json::to_string(&value).map_err(|error| {
+            serde_json::to_string(&row).map_err(|error| {
                 DomainStateError::bad_request(format!(
                     "Agent settings must be JSON serializable: {error}"
                 ))
