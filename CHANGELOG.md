@@ -97,6 +97,11 @@
 - **A Browser page that stays blank repairs itself.** Ghostex draws it again, and opens it anew once if that didn't help. It waits while you have text typed there.
 - **A Browser page that crashes says so.** A card takes its place, with Reload to open it again. Before, the page stayed empty.
 - **Mute a Browser tab.** A tab that plays sound shows a speaker. Click it to mute the tab, and again to hear it, or right-click the tab.
+- **Many clicks show right away, also for a chat on another computer.** Pin, park, snooze, star or tag a chat, rename or remove a project, delete or send a waiting message, commit, withdraw or snooze a Live page or switch account, and you see it at once. If it can't be done, it goes back to how it was and Ghostex says why. On the phone, snooze and project changes do the same.
+- **A chat's row says what is happening to it:** Moving…, Going to sleep…, Being made… (a fork) or Opening… (a closed chat you reopen). A fork and a reopened chat have their row from your click.
+- **Your reply to an Inbox card shows in the chat right away.** The card went away at once, but your answer took about 5 seconds to show.
+- **A chat on another computer opens at once** with its saved messages, and catches up from there.
+- **On the phone, a new chat opens on your tap.** Type while the computer starts it. A message you send early goes out as soon as the chat is ready, and your text stays if it can't start.
 
 ## 14.1.0 - 2026-12-23
 
