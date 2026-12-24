@@ -27,6 +27,8 @@ pub(super) enum Attention {
     NeedsALook,
     AgentExited,
     AtUsageLimit,
+    /// It moved to another account but did not go on, or the move failed (accounts/carry_on.rs).
+    Blocked,
 }
 
 impl Attention {
@@ -34,7 +36,7 @@ impl Attention {
     pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Rang => "needs a look, it may be waiting for your approval",
-            Self::NeedsALook => "needs a look",
+            Self::NeedsALook | Self::Blocked => "needs a look",
             Self::AgentExited => "agent exited",
             Self::AtUsageLimit => "at its usage limit",
         }
@@ -43,7 +45,7 @@ impl Attention {
     /// Its name for the app and in tool results.
     pub(super) fn key(self) -> &'static str {
         match self {
-            Self::Rang | Self::NeedsALook => "needsALook",
+            Self::Rang | Self::NeedsALook | Self::Blocked => "needsALook",
             Self::AgentExited => "agentExited",
             Self::AtUsageLimit => "atUsageLimit",
         }
@@ -56,6 +58,8 @@ impl Attention {
             Self::NeedsALook => "Its agent's screen needs the user, for a sign-in or another dialog that can't be read from this call. Tell them to look at this session in Ghostex.",
             Self::AgentExited => "Its agent exited. Tell the user they can continue it in Ghostex.",
             Self::AtUsageLimit => "It is at its usage limit.",
+            // `SessionInfo::waiting` has the words of its red dot.
+            Self::Blocked => "",
         }
     }
 }
@@ -69,6 +73,11 @@ pub(super) fn attention(session: &Value, thread: ThreadState) -> Option<Attentio
         ThreadWaitKind::AgentExited => Some(Attention::AgentExited),
         // Its own card is there to answer.
         _ if thread_prompt(session).is_some() => None,
+        ThreadWaitKind::UsageLimit
+            if crate::accounts::carry_on::blocked_state(session).is_some() =>
+        {
+            Some(Attention::Blocked)
+        }
         ThreadWaitKind::UsageLimit => Some(Attention::AtUsageLimit),
         ThreadWaitKind::SignIn | ThreadWaitKind::Other => Some(Attention::NeedsALook),
         _ => crate::coordinators::rang_without_a_prompt(session).then_some(Attention::Rang),
@@ -173,7 +182,7 @@ pub(super) fn announced(session: &SessionInfo) -> String {
         Some(Attention::Rang) => {
             format!("{who} needs a look. It may be waiting for your approval.")
         }
-        Some(Attention::NeedsALook) => format!("{who} needs a look."),
+        Some(Attention::NeedsALook | Attention::Blocked) => format!("{who} needs a look."),
         Some(Attention::AgentExited) => format!("The agent in {who} exited."),
         Some(Attention::AtUsageLimit) => format!("{who} is at its usage limit."),
         None if state == VoiceState::WaitingOnApproval => {

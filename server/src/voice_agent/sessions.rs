@@ -469,6 +469,15 @@ pub(super) fn session_info(
         turn_over: thread == ThreadState::Finished,
         question_card: crate::session_approval::session_awaits_answer(session),
     };
+    let waiting = match shown.attention {
+        Some(Attention::Blocked) => {
+            crate::accounts::carry_on::blocked_state(session).map(|(_, text)| Waiting {
+                text,
+                approval: None,
+            })
+        }
+        _ => waiting,
+    };
     let project = projects
         .iter()
         .find(|project| project.project_id == project_id)
