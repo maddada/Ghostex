@@ -439,8 +439,12 @@ impl InboxPage {
         let surface = live.surface.clone();
         match command {
             PageFindCommand::Close => live.find.close_to_page(surface.as_ref(), window, cx),
-            PageFindCommand::Next => live.find.navigate(true, surface.as_ref(), cx),
-            PageFindCommand::Previous => live.find.navigate(false, surface.as_ref(), cx),
+            PageFindCommand::Next => {
+                live.find.navigate(true, surface.as_ref(), cx);
+            }
+            PageFindCommand::Previous => {
+                live.find.navigate(false, surface.as_ref(), cx);
+            }
         };
         cx.notify();
     }
