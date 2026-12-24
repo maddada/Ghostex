@@ -276,6 +276,9 @@ pub struct CompactionInfo {
     /// (gx-chat-core `transcript/compaction.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch: Option<CompactionSwitch>,
+    /// Never on the wire either: the chat's agent, on a row it compacted by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 /// Where the setting behind an automatic compaction stands, for the row's menu and words.
