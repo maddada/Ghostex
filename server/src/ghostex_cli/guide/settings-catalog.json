@@ -18586,7 +18586,7 @@
     {
       "key": "spaceSwipeKeys",
       "title": "Go between Spaces",
-      "subtitle": "Hold these keys and swipe sideways with two fingers, or turn the mouse wheel, to go to the next or previous Space from anywhere in the window.",
+      "subtitle": "Hold these keys and swipe sideways with two fingers, or turn the mouse wheel, to go to the next or previous Space from anywhere in the window. In Classic this does nothing over a web page.",
       "tab": "hotkeys",
       "tabTitle": "Hotkeys",
       "section": "swipeScroll",

@@ -1575,8 +1575,9 @@ the sidebar list with the trackpad, or drag sideways with the mouse on an
 empty part of the list (below the last project or between projects).
 From anywhere in the window, hold Cmd+Ctrl+Shift (Ctrl+Alt+Shift on Windows and
 Linux) and swipe sideways with two fingers, or turn the mouse wheel, one Space
-for each notch. Pick other keys, or Off, in Settings > Hotkeys > Swipe and
-scroll > Go between Spaces (`spaceSwipeKeys`).
+for each notch. In Classic this does nothing while the pointer is over a web page.
+Pick other keys, or Off, in Settings > Hotkeys > Swipe and scroll > Go between
+Spaces (`spaceSwipeKeys`).
 Each Space has a name, an icon and a colour; change them with Edit Space in the
 Space's right-click menu. The Icon dropdown there picks what its tile shows: Icon
 (one from the list), Color only (the tile filled with its colour), Uploaded logo

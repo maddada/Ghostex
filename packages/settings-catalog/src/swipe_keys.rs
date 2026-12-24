@@ -183,7 +183,7 @@ pub fn group(platform: Platform) -> Section {
         (
             SPACES_KEY,
             "Go between Spaces",
-            "Hold these keys and swipe sideways with two fingers, or turn the mouse wheel, to go to the next or previous Space from anywhere in the window.",
+            "Hold these keys and swipe sideways with two fingers, or turn the mouse wheel, to go to the next or previous Space from anywhere in the window. In Classic this does nothing over a web page.",
         ),
     ];
     let rows = rows.map(|(key, title, subtitle)| {
