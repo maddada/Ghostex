@@ -5,7 +5,7 @@
 //! User, of Catch up's "You asked for this" line: "you're showing [Image #1](url) thingy here at the top pls fix". Wherever the user's own words show as plain text, a reference shows its label and never its brackets or address. Only what is displayed changes: the stored words keep the address, which agents need.
 //!
 //! CDXC:Coordinators 2026-12-24 SEE-ALSO:
-//! Read by Catch up (`extras/inbox_catch_up/why.rs`), the work item cards (`extras/work_panel.rs`), the queue rows and not-delivered cards (`composer/queue.rs`, `transcript/delivery_notice.rs`), and in gxserver the finished-items page (`ghostex_cli/coordinator/request_rows.rs`), notifications (`notification_feed/producer.rs`, `worker_ask.rs`; never an approval's command, which must show exactly as it runs) and GBots' last message (`gbots/look.rs`). Clean the words before cutting them to a length, or the cut can fall inside a link.
+//! Read by Catch up (`extras/inbox_catch_up/why.rs`), the work item cards (`extras/work_panel.rs`), Being built (`extras/being_built.rs`), the queue rows and not-delivered cards (`composer/queue.rs`, `transcript/delivery_notice.rs`), and in gxserver the finished-items page (`ghostex_cli/coordinator/request_rows.rs`), notifications (`notification_feed/producer.rs`, `worker_ask.rs`; never an approval's command, which must show exactly as it runs) and GBots' last message (`gbots/look.rs`). Clean the words before cutting them to a length, or the cut can fall inside a link.
 
 use std::borrow::Cow;
 
