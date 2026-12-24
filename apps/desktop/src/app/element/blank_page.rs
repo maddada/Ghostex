@@ -10,13 +10,14 @@ use std::time::Duration;
 use gpui::{Context, Entity, EventEmitter};
 
 use super::CefSurface;
-use crate::cef::PageKeepAwake;
 
 const LOOK: Duration = Duration::from_millis(500);
 /// How many looks at a blank page until it is asked to draw again.
 const DRAW_AGAIN: u32 = 3;
 /// And until it is given up on.
 const GIVE_UP: u32 = 6;
+/// How long the page's word that it holds no typed text stands.
+const ANSWER_STANDS: Duration = Duration::from_secs(2);
 
 /// The page shows nothing with GPU frames and holds nothing the user would lose: whoever owns it
 /// can make it again with CPU frames. Sent once at most.
@@ -85,13 +86,14 @@ impl CefSurface {
             return true;
         }
         if view.takes_gpu_frames() {
-            match self.page_keep_awake() {
-                PageKeepAwake::Release => cx.emit(PageStaysBlank),
-                PageKeepAwake::Unknown => {
+            // Only a fresh answer counts: the user may have typed since an older one.
+            match self.browser.page_kept_awake_within(ANSWER_STANDS) {
+                Some(false) => cx.emit(PageStaysBlank),
+                Some(true) => return true,
+                None => {
                     self.ask_page_keep_awake();
                     return true;
                 }
-                PageKeepAwake::Keep => return true,
             }
         }
         self.blank_check.done = true;
