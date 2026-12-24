@@ -22,9 +22,13 @@ pub(super) fn local_provider_listed(state: &AppState) -> bool {
 fn not_connected(id: CloudProviderId) -> CloudProvider {
     CloudProvider {
         label: id.label().to_string(),
-        id,
+        id: id.clone(),
         state: CloudProviderConnectionState::NotConnected,
-        connect_methods: vec![CloudConnectMethod::Browser, CloudConnectMethod::Key],
+        connect_methods: if id == CloudProviderId::Agent37 {
+            vec![CloudConnectMethod::Key]
+        } else {
+            vec![CloudConnectMethod::Browser, CloudConnectMethod::Key]
+        },
         available: false,
         unavailable_reason: Some("Not connected.".to_string()),
         account_label: None,
@@ -68,16 +72,20 @@ pub(super) fn local_row(home: &std::path::Path) -> CloudProvider {
 /// Every provider row: the connected ones from the registry, the rest as not connected, and
 /// `local` when listed. Blocking.
 pub(super) fn provider_rows(state: &AppState) -> Vec<CloudProvider> {
-    let mut rows: Vec<CloudProvider> = [CloudProviderId::Instabox, CloudProviderId::Boat]
-        .into_iter()
-        .map(|provider| {
-            super::store::read_provider(&state.paths, &provider)
-                .ok()
-                .flatten()
-                .map(|stored| stored.row)
-                .unwrap_or_else(|| not_connected(provider))
-        })
-        .collect();
+    let mut rows: Vec<CloudProvider> = [
+        CloudProviderId::Instabox,
+        CloudProviderId::Boat,
+        CloudProviderId::Agent37,
+    ]
+    .into_iter()
+    .map(|provider| {
+        super::store::read_provider(&state.paths, &provider)
+            .ok()
+            .flatten()
+            .map(|stored| stored.row)
+            .unwrap_or_else(|| not_connected(provider))
+    })
+    .collect();
     if local_provider_listed(state) {
         rows.push(local_row(&state.paths.home_dir));
     }
