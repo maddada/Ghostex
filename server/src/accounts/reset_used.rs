@@ -116,7 +116,7 @@ fn account_is_at_limit(
 ) -> bool {
     discovered.status == "ready"
         && discovered.usage_error.is_none()
-        && discovered.usage.iter().any(|window| {
+        && discovered.limits().any(|window| {
             super::autopilot::window_applies_to_model(window, model)
                 && window.used_percent >= 100.0
                 && window
@@ -535,7 +535,7 @@ pub(crate) fn reset_early(
             !account.usage_stale
                 && account.usage_error.is_none()
                 && !account.usage.is_empty()
-                && account.usage.iter().all(|w| w.used_percent < 100.)
+                && account.limits().all(|w| w.used_percent < 100.)
         })
         .filter(|account| {
             let id = super::endpoint::account_id(account);
@@ -544,7 +544,7 @@ pub(crate) fn reset_early(
                 .iter()
                 .find(|before| super::endpoint::account_id(before) == id)
                 .is_some_and(|before| {
-                    before.usage.iter().any(|w| {
+                    before.limits().any(|w| {
                         w.used_percent >= 100.
                             && w.resets_at
                                 .as_deref()

@@ -407,6 +407,12 @@ pub fn section_search_keywords(section_id: &str) -> &'static [&'static str] {
         "terminalBehavior" => &["terminal behavior"],
         "terminalScrolling" => &["terminal scrolling"],
         "dictations" => &["dictation history"],
+        "heyGhostex" => &[
+            "wake word",
+            "always listening",
+            "hands free",
+            "voice command",
+        ],
         _ => &[],
     }
 }
