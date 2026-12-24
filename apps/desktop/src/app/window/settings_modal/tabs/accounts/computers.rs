@@ -73,9 +73,9 @@ fn device_icon(name: &str) -> &'static str {
         .iter()
         .any(|word| name.contains(word))
     {
-        "titlebar/device-laptop.svg"
+        "titlebar/computers/device-laptop.svg"
     } else {
-        "titlebar/device-desktop.svg"
+        "titlebar/computers/device-desktop.svg"
     }
 }
 

@@ -10,9 +10,11 @@ use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
 use super::card_window::CardWindow;
+use super::early::Early;
 use super::floating::Redraw;
 use super::listening::Listening;
 use super::pen::PenScreen;
+use super::said::Said;
 use super::saved::Saved;
 use super::setup::Setup;
 use super::tab::Tab;
@@ -35,12 +37,23 @@ pub(crate) struct HeyGhostex {
     pub(super) warm_up: Option<Task<()>>,
     /// Why it can't hear the user, said by the tab.
     pub(super) problem: Option<String>,
+    /// The microphone doesn't open or keeps stopping.
+    pub(super) deaf: bool,
     /// The name was heard and Hex is checking it.
     pub(super) checking: bool,
+    /// Follows the mouse until the pen is there, once the name was heard.
+    pub(super) early: Option<Early>,
     pub(super) tab: Tab,
     pub(super) redraw: Option<Entity<Redraw>>,
     pub(super) talk: Option<Talk>,
     pub(super) setup: Option<Setup>,
+}
+
+/// A line of the pen, in points from the corner of its screen in `Talk::screens`.
+pub(super) struct Stroke {
+    pub(super) screen: usize,
+    pub(super) points: Vec<Point<Pixels>>,
+    pub(super) began: Instant,
 }
 
 /// One circle: a number, its picture, and where in the sentence it was drawn.
@@ -51,10 +64,11 @@ pub(super) struct Circle {
     pub(super) screen: usize,
     /// In points from the screen's corner. Several when a second stroke went over the first.
     pub(super) strokes: Vec<Vec<Point<Pixels>>>,
-    /// How many words had been said when it was drawn, known once those are written.
+    /// How many words had been said when it was drawn: a guess until `said` tells.
     pub(super) after: usize,
-    /// Where in the recording that was.
+    /// Where in the recording that was: halfway through drawing it, which is when it is spoken of.
     pub(super) at: Duration,
+    pub(super) said: Said,
     pub(super) drawn: Instant,
     pub(super) picture: Arc<RgbaImage>,
     pub(super) preview: Arc<RenderImage>,
@@ -64,6 +78,10 @@ pub(super) struct Circle {
 pub(super) struct Talk {
     pub(super) stage: Stage,
     pub(super) recording: Option<ActiveRecording>,
+    /// Hex isn't done checking the name: the pen is there, and nothing is recorded yet.
+    pub(super) unchecked: bool,
+    /// When the first sound of the recording was heard.
+    pub(super) sound_began: Instant,
     /// What was said so far, without the name.
     pub(super) words: String,
     pub(super) began: Instant,
@@ -76,6 +94,8 @@ pub(super) struct Talk {
     pub(super) circles: Vec<Circle>,
     /// Up to where in the recording the words went last, and how many there were.
     pub(super) placed: (Duration, usize),
+    /// Hex writing down what was said before a circle.
+    pub(super) asking: Vec<Task<()>>,
     /// The app and window that were in front, for picking the project.
     pub(super) front: String,
     /// The coordinators there were when the talk began.
@@ -85,8 +105,8 @@ pub(super) struct Talk {
     pub(super) screens: Vec<PenScreen>,
     /// Counts the times the pen was picked up: the screen may have changed in between.
     pub(super) pen_round: u32,
-    /// The stroke being drawn, and its screen in `screens`.
-    pub(super) stroke: Option<(usize, Vec<Point<Pixels>>)>,
+    /// Being drawn.
+    pub(super) stroke: Option<Stroke>,
     /// The pictures of the screens are being taken.
     pub(super) opening_pen: bool,
     /// This computer gives no pictures of its screen.
@@ -115,10 +135,9 @@ impl Talk {
         self.loud = now;
     }
 
-    /// The words go up to `until` in the recording now. A circle belongs where it was drawn, but the
-    /// words said by then are written later, on a busy computer much later: until they are, it moves
-    /// on with them.
-    pub(super) fn place_circles(&mut self, until: Duration) {
+    /// The words go up to `until` in the recording now. Until Hex tells what had been said when a
+    /// circle was drawn, it moves on with the words.
+    pub(super) fn guess_circles(&mut self, until: Duration) {
         let said = words::count(&self.words);
         let (from, had) = self.placed;
         let had = had.min(said);
@@ -131,6 +150,15 @@ impl Talk {
             circle.after = had + ((said - had) as f32 * share).round() as usize;
         }
         self.placed = (until, said);
+    }
+
+    /// Puts the circles where Hex says they belong, in the words as they are now.
+    pub(super) fn place_circles(&mut self) {
+        for circle in &mut self.circles {
+            if let Some(after) = circle.said.count_in(&self.words) {
+                circle.after = after;
+            }
+        }
     }
 
     /// How long nothing was said. The last words are written about a second after they were spoken;

@@ -71,6 +71,7 @@ pub(super) fn build(
             action_target: None,
             folded_worktrees: Vec::new(),
             lane: None,
+            all: Default::default(),
         }),
         store_rows: rows,
         tag_filtered_out,

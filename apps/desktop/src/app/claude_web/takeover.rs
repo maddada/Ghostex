@@ -559,7 +559,8 @@ impl GhostexGpuiApp {
     pub(crate) fn toggle_sidebar_from_user(&mut self, cx: &mut gpui::Context<Self>) {
         // A sidebar hidden only because the window is too narrow floats out instead, leaving the
         // setting alone (CDXC:Workarea 2026-12-10 in sidebar_dispatch/sidebar_divider.rs).
-        if !self.sidebar_collapsed && self.sidebar_hidden_for_narrow_window {
+        // In Flow that is the only way it opens there: the column stays (sidebar_rail/closed.rs).
+        if self.sidebar_hidden_for_narrow_window && (!self.sidebar_collapsed || self.islands_on()) {
             self.toggle_floating_sidebar_for_narrow_window(cx);
             return;
         }
