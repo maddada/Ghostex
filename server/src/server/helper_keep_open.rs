@@ -28,6 +28,19 @@ pub(super) fn keep_open_reason(
     let Ok(Some(session)) = repository.get_session(&key.0, &key.1) else {
         return Some("its record can't be read");
     };
+    // Another computer asks by session, without knowing what it became here since.
+    if !matches!(
+        crate::coordinators::read_thread(db, &key.0, &key.1),
+        Ok(None)
+    ) || !matches!(
+        crate::coordinators::read_coordinator(db, &key.0, &key.1),
+        Ok(None)
+    ) || !matches!(
+        crate::agents::lead_links::read_lead_link(db, &key.0, &key.1),
+        Ok(None)
+    ) {
+        return Some("it has a place of its own now");
+    }
     let now = crate::presentation::now_iso();
     if !matches!(
         crate::agents::helper_links::helper_state(&session, &now),
