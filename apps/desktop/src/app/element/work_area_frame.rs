@@ -621,7 +621,7 @@ pub(crate) fn work_area_ground_card(cards: GroundCards, radius: Pixels) -> impl 
 }
 
 /// The ground as rectangles that do not overlap: `bounds` right of `left`, and all of it above
-/// `top`, but for the `cards`.
+/// `top`, but for the `cards`, which are cut off at `top`.
 #[cfg(not(ghostex_web))]
 fn glass_ground_rects(
     bounds: Bounds<Pixels>,
@@ -643,7 +643,7 @@ fn glass_ground_rects(
         let (from, to) = (band[0], band[1]);
         let mut inside: Vec<_> = cards
             .iter()
-            .filter(|(card, _)| card.top() <= from && card.bottom() >= to)
+            .filter(|(card, _)| card.top().max(top) <= from && card.bottom() >= to)
             .map(|(card, _)| (card.left(), card.right()))
             .collect();
         inside.sort_by(|a, b| a.0.as_f32().total_cmp(&b.0.as_f32()));
@@ -693,8 +693,11 @@ pub(crate) fn work_area_frame_glass_ground(
             }
             // What a card's rounded corners leave free: the inner edge of a border around the
             // card has the card's shape, and the mask leaves only the corners of the border.
+            let below = Bounds::from_corners(point(bounds.left(), top), bounds.bottom_right());
             for (card, radius) in cards.iter() {
-                let corners = gpui::ContentMask { bounds: *card };
+                let corners = gpui::ContentMask {
+                    bounds: card.intersect(&below),
+                };
                 window.with_content_mask(Some(corners), |window| {
                     window.paint_quad(gpui::quad(
                         card.dilate(*radius),
@@ -818,6 +821,8 @@ mod glass_ground_tests {
             (rect(516.0, 296.0, 200.0, 298.0), radius),
             (rect(600.0, 400.0, 200.0, 100.0), radius),
             (rect(806.0, 0.0, 700.0, 594.0), radius),
+            // On its way out over the top, as while the lanes slide.
+            (rect(720.0, -100.0, 80.0, 300.0), radius),
         ];
         let rects = glass_ground_rects(rect(0.0, 0.0, 1000.0, 600.0), px(200.0), px(6.0), &cards);
         let tints = |x: f32, y: f32| {
@@ -830,12 +835,14 @@ mod glass_ground_tests {
             (601.0, 101.0),
             (650.0, 450.0),
             (750.0, 450.0),
+            (750.0, 100.0),
             (997.0, 303.0),
         ] {
             assert_eq!(tints(x, y), 0, "under a card at {x},{y}");
         }
         for (x, y) in [
             (101.0, 3.0),
+            (750.0, 3.0),
             (204.0, 301.0),
             (513.0, 303.0),
             (603.0, 293.0),
