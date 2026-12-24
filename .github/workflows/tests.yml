@@ -1,0 +1,316 @@
+name: Tests
+
+# CDXC:Build 2026-12-24 WHY: nothing ran the tests on a pull request, so a broken one was found days
+# later. These jobs only read the caches other workflows keep (the Cargo registry, Zig packages, CEF)
+# and write none: the repository sits at GitHub's 10 GB cache limit, and an entry of ours would push
+# out one a release needs. A cache of compiled dependencies would save 2 to 4 minutes of a run,
+# because most of the time goes to compiling our own crates, which change with nearly every push.
+#
+# Left out: tests marked #[ignore] (they need a real agent, a running Ghostex or a private network),
+# anything only macOS or Windows compiles, and the phone app's own suite, which lives in its repository.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A new push to a pull request cancels its older run. On main the run in progress finishes and only
+# the newest push waits, so a busy day doesn't fill the queue.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Read-only and without secrets, so a pull request from a fork runs exactly like one of ours. Never
+# change the trigger to pull_request_target: it would hand a fork's code a token that can write.
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: always
+  # The crates' .cargo/config.toml compile through kache; without a stored cache it only adds work.
+  RUSTC_WRAPPER: ''
+  CARGO_BUILD_RUSTC_WRAPPER: ''
+
+jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      server: ${{ steps.filter.outputs.server }}
+      crates: ${{ steps.filter.outputs.crates }}
+      desktop: ${{ steps.filter.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+      # A pull request checks out its merge commit, whose first parent is main. A push can bring
+      # several commits, so it is compared with the commit main was at before it.
+      - name: Pick the test jobs this change needs
+        id: filter
+        env:
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          base=HEAD^1
+          if [[ "$EVENT" == push ]]; then
+            base="$BEFORE"
+            git fetch --quiet --depth=1 origin "$BEFORE" || true
+          fi
+          if [[ "$EVENT" == workflow_dispatch ]] || ! git diff --name-only "$base" HEAD > "$RUNNER_TEMP/changed"; then
+            printf 'server=true\ncrates=true\ndesktop=true\n' | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cat "$RUNNER_TEMP/changed"
+          needs() {
+            if grep -qE "$2" "$RUNNER_TEMP/changed"; then echo "$1=true"; else echo "$1=false"; fi | tee -a "$GITHUB_OUTPUT"
+          }
+          shared='^(\.cargo/|\.dependencies/markdown-rs/|\.github/workflows/tests\.yml$|packages/|package\.json$|apps/mobile/app$)'
+          needs server "$shared|^(server/|skills/|agent-model-catalog\.json$)"
+          needs crates "$shared|^(server/(collab|push-relay|share-relay|storage-scan)/|apps/(history-cli|screen-helper)/|tooling/xtask/|\.dependencies/disktree$)"
+          needs desktop "$shared|^(apps/(desktop|gpui-web)/|\.dependencies/)"
+
+  checks:
+    name: Types, formatting and TypeScript tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: false
+      # Some tests compare the phone's copy of a rule with the original.
+      - name: Check out the phone app
+        run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- apps/mobile/app
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: Install JavaScript dependencies
+        run: tooling/release-gpui/retry.sh 3 5 -- bun install --frozen-lockfile
+      - name: Install the pinned Rust formatter
+        working-directory: tooling/xtask
+        run: '"$GITHUB_WORKSPACE/tooling/release-gpui/retry.sh" 3 5 -- rustup component add rustfmt'
+      - name: Types and formatting
+        run: cargo xtask typecheck
+      - name: Desktop page types
+        if: ${{ !cancelled() }}
+        run: cargo xtask desktop-typecheck
+      - name: TypeScript tests
+        if: ${{ !cancelled() }}
+        run: cargo xtask test
+
+  # One rustc over the server crate takes 11 GB of the runner's 16, and the crate is compiled twice:
+  # once with its unit tests and once as the library its programs and tests/ use. Both at once end
+  # the runner, so each has a runner of its own.
+  server:
+    name: Server Rust tests (${{ matrix.part }})
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [unit, commands and shared packages]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Check out the phone app
+        run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- apps/mobile/app
+      # Tests run the hooks Ghostex writes for agents with it.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: Restore Cargo registry cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-reg-gxserver-Linux-x64-${{ hashFiles('server/Cargo.lock') }}
+          restore-keys: cargo-reg-gxserver-Linux-x64-
+      - name: Install the pinned Rust toolchain
+        working-directory: server
+        run: '"$GITHUB_WORKSPACE/tooling/release-gpui/retry.sh" 3 5 -- rustup toolchain install --profile minimal'
+      - name: Server unit tests
+        if: matrix.part == 'unit'
+        working-directory: server
+        run: cargo test --locked --no-fail-fast --lib
+      - name: Server library
+        if: matrix.part != 'unit'
+        working-directory: server
+        run: cargo build --locked --lib
+      # The unit tests are the other runner's, so nothing here compiles the server crate a second time.
+      - name: Server command tests
+        if: matrix.part != 'unit'
+        working-directory: server
+        run: cargo test --locked --no-fail-fast --bins --test '*'
+      - name: Server documentation tests
+        if: ${{ !cancelled() && matrix.part != 'unit' }}
+        working-directory: server
+        run: cargo test --locked --doc
+      # The packages without a Cargo.lock of their own, tested with the versions the server uses.
+      - name: Shared package tests
+        if: ${{ !cancelled() && matrix.part != 'unit' }}
+        working-directory: server
+        run: >-
+          cargo test --locked --no-fail-fast
+          -p ghostex-gx-core -p ghostex-gx-chat-core -p ghostex-gx-protocol -p ghostex-gx-visual
+          -p ghostex-gx-cloud -p ghostex-paths -p ghostex-settings-catalog -p ghostex-owner-keys
+          -p ghostex-pair-route -p ghostex-agent-sync -p ghostex-docs
+
+  crates:
+    name: Tool and helper Rust tests
+    needs: changes
+    if: needs.changes.outputs.crates == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/build/tests-target
+      ESBUILD: ${{ github.workspace }}/node_modules/.bin/esbuild
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Check out the disk scanner
+        run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- .dependencies/disktree
+      # The screen helper's build bundles its web page with the repository's esbuild.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: Install JavaScript dependencies
+        run: tooling/release-gpui/retry.sh 3 5 -- bun install --frozen-lockfile
+      - name: Install the screen helper's libraries
+        run: |
+          tooling/release-gpui/retry.sh 3 5 -- sudo apt-get update
+          tooling/release-gpui/retry.sh 3 5 -- sudo apt-get install -y pkg-config libx264-dev libopus-dev
+      - name: Install the pinned Rust toolchain
+        working-directory: tooling/xtask
+        run: '"$GITHUB_WORKSPACE/tooling/release-gpui/retry.sh" 3 5 -- rustup toolchain install --profile minimal'
+      # Each has a Cargo.lock of its own, so each is tested on its own; all of them run even if one fails.
+      - name: Run the tests
+        run: |
+          crates=(
+            tooling/xtask
+            packages/find
+            packages/client-storage-native
+            packages/gx-chat-wasm
+            apps/history-cli
+            apps/screen-helper
+            server/collab
+            server/push-relay
+            server/share-relay
+            server/storage-scan
+          )
+          failed=()
+          for crate in "${crates[@]}"; do
+            echo "::group::$crate"
+            packages=()
+            # Its copy of the screen streamer carries our own changes and tests.
+            [[ "$crate" == apps/screen-helper ]] && packages=(-p ghostex-screen -p voxl-server)
+            (cd "$crate" && cargo test --locked --no-fail-fast "${packages[@]}") || failed+=("$crate")
+            echo "::endgroup::"
+          done
+          if ((${#failed[@]})); then
+            echo "::error::Tests failed in: ${failed[*]}"
+            exit 1
+          fi
+
+  # The web build compiles the desktop's own files, so a desktop change can break it alone.
+  desktop:
+    name: ${{ matrix.name }} Rust tests
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Desktop app
+            crate: apps/desktop
+            tests: -p ghostex-gpui -p ghostex-gx-client -p ghostex-gx-chat-client
+          - name: Web app
+            crate: apps/gpui-web
+            tests: --lib
+    env:
+      CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache
+      ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/build/zig-global-cache
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Check out the GPUI submodules
+        run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- .dependencies/zed .dependencies/gpui-component .dependencies/cef-rs
+      - name: Resolve dependency cache keys
+        id: cache_keys
+        run: |
+          {
+            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
+          } >> "$GITHUB_OUTPUT"
+      - name: Restore Cargo registry cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-reg-linux-${{ hashFiles('apps/desktop/Cargo.lock', 'server/Cargo.lock') }}
+          restore-keys: cargo-reg-linux-
+      - name: Restore CEF distribution cache
+        if: matrix.crate == 'apps/desktop'
+        uses: actions/cache/restore@v6
+        with:
+          path: apps/desktop/build/cef-cache
+          key: cef-linux-x64-${{ steps.cache_keys.outputs.cef }}
+      - name: Restore Zig package cache
+        id: zig_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/zig-global-cache
+            ~/.cache/zig
+          key: zig-linux-x64-${{ steps.cache_keys.outputs.zig }}
+          restore-keys: zig-linux-x64-
+      - name: Install system libraries
+        run: |
+          tooling/release-gpui/retry.sh 3 5 -- sudo apt-get update
+          tooling/release-gpui/retry.sh 3 5 -- sudo apt-get install -y cmake ninja-build pkg-config libasound2-dev libfontconfig1-dev libfreetype-dev libx11-dev libxcb1-dev libxkbcommon-x11-dev
+      - name: Install pinned Zig toolchain
+        run: |
+          tooling/release-gpui/retry.sh 3 5 -- bash -c 'curl -fsSL https://mise.run | sh'
+          tooling/release-gpui/retry.sh 3 5 -- "$HOME/.local/bin/mise" install zig@0.17.1
+          ZIG_BIN="$HOME/.local/share/mise/installs/zig/0.17.1/bin/zig"
+          [[ "$($ZIG_BIN version)" == "0.17.1" ]]
+          printf 'ZIG=%s\nGHOSTEX_ZIG=%s\n' "$ZIG_BIN" "$ZIG_BIN" >> "$GITHUB_ENV"
+      - name: Pre-fetch Zig package dependencies
+        if: steps.zig_cache.outputs.cache-hit != 'true'
+        run: tooling/release-gpui/fetch-zig-deps.sh ghostty
+      - name: Install the pinned Rust toolchain
+        working-directory: ${{ matrix.crate }}
+        run: '"$GITHUB_WORKSPACE/tooling/release-gpui/retry.sh" 3 5 -- rustup toolchain install --profile minimal'
+      - name: Run the tests
+        working-directory: ${{ matrix.crate }}
+        run: cargo test --locked --no-fail-fast ${{ matrix.tests }}
+
+  # One check that stands for all of them: a job this change didn't need counts as passed.
+  result:
+    name: Tests passed
+    needs: [changes, checks, server, crates, desktop]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check every job
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          [[ ! "$RESULTS" =~ failure|cancelled ]]
