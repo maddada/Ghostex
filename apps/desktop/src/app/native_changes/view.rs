@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
+use futures::channel::oneshot;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, ListAlignment, ListOffset, ListState,
     Subscription, Task, Window, px,
@@ -205,6 +206,8 @@ pub(crate) enum ChangesRequest {
         /// The project spans several repos: one commit per repo, and the answer's list comes back
         /// to the view (`show_repo_results`).
         multi_repo: bool,
+        /// Gets whether the commit went through.
+        done: oneshot::Sender<bool>,
     },
     MultipleCommits {
         project_key: String,
@@ -372,6 +375,8 @@ pub(crate) struct ChangesView {
     /// rows around it (see `center_pending_file`).
     pending_center: Option<usize>,
     memory: HashMap<String, ProjectMemory>,
+    /// The projects with a commit on its way.
+    committing: HashSet<String>,
     last_render_ms: u64,
     _poll: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -458,6 +463,7 @@ impl ChangesView {
             pending_reveal: None,
             pending_center: None,
             memory: HashMap::new(),
+            committing: HashSet::new(),
             last_render_ms: 0,
             _poll: poll,
             _subscriptions: Vec::new(),
@@ -1469,10 +1475,19 @@ impl ChangesView {
                 .data
                 .as_ref()
                 .is_some_and(|data| data.on_default_branch);
+        if self.is_committing() {
+            return;
+        }
         let file_paths = self.commit_paths();
-        let message = self.take_message(window, cx);
+        let typed = self
+            .message
+            .as_ref()
+            .map(|input| input.read(cx).value().to_string())
+            .unwrap_or_default();
+        let message = trim_trailing_spaces(&typed);
         self.commit_menu_open = false;
         self.repo_results = None;
+        let done = self.wait_for_commit(target.project_key.clone(), typed, window, cx);
         (self.host)(
             ChangesRequest::Commit {
                 project_key: target.project_key,
@@ -1482,11 +1497,47 @@ impl ChangesView {
                 file_paths,
                 new_branch,
                 multi_repo,
+                done,
             },
             window,
             cx,
         );
         cx.notify();
+    }
+
+    /// A commit of the shown project is on its way: Commit waits for it.
+    pub(crate) fn is_committing(&self) -> bool {
+        self.target
+            .as_ref()
+            .is_some_and(|target| self.committing.contains(&target.project_key))
+    }
+
+    /// Marks a commit of the project as on its way until the returned sender answers or is dropped,
+    /// then empties the message box if that committed what it still says.
+    fn wait_for_commit(
+        &mut self,
+        project_key: String,
+        sent: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Sender<bool> {
+        let (done, ended) = oneshot::channel();
+        self.committing.insert(project_key.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let ended = ended.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.committing.remove(&project_key);
+                if let Some(input) = this.message.clone() {
+                    let shown = input.read(cx).value().to_string();
+                    if message_was_committed(&shown, &sent, ended) {
+                        input.update(cx, |input, cx| input.set_value("", window, cx));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        done
     }
 
     /// Some repo of a project that spans several has commits Merge would bring in (or the
@@ -1604,6 +1655,7 @@ impl ChangesView {
                 file_paths: Some(file_paths.unwrap_or_default()),
                 new_branch: false,
                 multi_repo: true,
+                done: oneshot::channel().0,
             },
             window,
             cx,
@@ -1765,9 +1817,30 @@ fn trim_trailing_spaces(message: &str) -> String {
         .to_string()
 }
 
+/// Whether the message box can be emptied after a commit: it went through (`ended` is an error when
+/// it never ran) and the box still holds what was sent, not something typed since.
+fn message_was_committed(shown: &str, sent: &str, ended: Result<bool, oneshot::Canceled>) -> bool {
+    ended == Ok(true) && shown == sent
+}
+
 #[cfg(test)]
 mod tests {
-    use super::center_scroll_delta;
+    use super::{center_scroll_delta, message_was_committed};
+    use futures::channel::oneshot;
+
+    #[test]
+    fn a_commit_message_stays_until_it_is_committed() {
+        let sent = "Fix the login check";
+        assert!(message_was_committed(sent, sent, Ok(true)));
+        // Refused, or given up on before Git was asked: both keep the message.
+        assert!(!message_was_committed(sent, sent, Ok(false)));
+        let (done, mut ended) = oneshot::channel::<bool>();
+        drop(done);
+        let ended = ended.try_recv().map(|ended| ended.unwrap_or(true));
+        assert!(!message_was_committed(sent, sent, ended));
+        // The next message, typed while the commit ran.
+        assert!(!message_was_committed("Add a test", sent, Ok(true)));
+    }
 
     #[test]
     fn a_header_at_the_top_moves_to_the_middle() {
