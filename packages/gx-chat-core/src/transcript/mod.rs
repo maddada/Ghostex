@@ -78,6 +78,7 @@ pub mod quiet_view;
 pub mod raw_html;
 pub mod read_images;
 pub mod real_selection;
+pub mod reference_words;
 pub mod routine_cards;
 pub mod rows;
 pub mod run_command;

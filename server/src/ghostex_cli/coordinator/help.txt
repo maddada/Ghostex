@@ -176,10 +176,10 @@ CONTROL PANEL
   panel show lists every setting with its value now; --json adds the defaults, who may
   change each one, the draft, model ids and efforts.
   When the user asks for one of these, change it yourself at once and say so:
-    fresh-chat-rollover, work-items, inbox-and-pages, automatic-recovery
+    work-items, inbox-and-pages, automatic-recovery
     follow-up-reminders, reply-length-check, keep-work-in-threads (you may only turn
     these three on; they check you, so only the user turns them off)
-  panel set fresh-chat-rollover on changes one. The user sees who changed what and when
+  panel set work-items off changes one. The user sees who changed what and when
   in Control panel > Tools & checks > Recent changes, with Undo. panel changes prints
   the same list and panel undo takes back your last one. A switch the user turned back
   stays theirs. You can only change your own panel. A waiting proposal for the same change is cleared.

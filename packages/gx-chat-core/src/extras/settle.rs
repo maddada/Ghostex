@@ -505,8 +505,8 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
         .extras
         .panels
         .pending_page_updates
-        .keys()
-        .filter(|lower| {
+        .iter()
+        .filter(|(lower, _)| {
             !state
                 .extras
                 .panels
@@ -520,13 +520,14 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
                     )
                 })
         })
-        .filter(|lower| {
+        .filter(|(lower, update)| {
             index_view.updating_page(lower).is_some()
-                || index_view
-                    .page_by_id_ignore_ascii_case(lower)
-                    .is_some_and(|e| e.status != "waiting")
+                || (!update.in_flight
+                    && index_view
+                        .page_by_id_ignore_ascii_case(lower)
+                        .is_some_and(|e| e.status != "waiting"))
         })
-        .cloned()
+        .map(|(lower, _)| lower.clone())
         .collect();
     for lower in confirmed_updates {
         state.extras.panels.pending_page_updates.remove(&lower);

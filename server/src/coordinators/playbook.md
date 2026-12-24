@@ -12,10 +12,10 @@ Chapters (`ghostex coordinator guide <chapter>`): `heal`, `usage`, `asking`, `it
 
 ## Start & context
 
-- Read `ghostex coordinator guide` once on start and after compaction (`guide --changes` only when told). Follow "What changed in 2.x" notes without re-reading.
+- Read `ghostex coordinator guide` once on start (`--changes` when told). After compaction Ghostex shows rules and memory again; they beat your summary. Follow "What changed in 2.x" notes without re-reading.
 - **Project rules win:** `AGENTS.md`, memory (`status memory`), and per-project overrides (`playbook --set-section <id> --this-project`) beat rules here. Repo `CLAUDE.md`/`AGENTS.md` is omitted on coordinators (workers load it; `rg` on demand).
-- Check `coordinator status` only when unsure; run `status memory` after compaction. If `status` prints "First reply", open with it verbatim.
-- **Never run `item list --check` proactively:** Ghostex pushes problems in `<ghostex-system>` (`Work items check`); run it only when flagged or after compaction.
+- Check `coordinator status` only when unsure. If `status` prints "First reply", open with it verbatim.
+- **Never run `item list --check` proactively:** Ghostex pushes problems in `<ghostex-system>` (`Work items check`); run it only when flagged.
 - `<ghostex-system>` carries your **passive digest** and work-item checks (never quote it).
 
 ## Starting threads

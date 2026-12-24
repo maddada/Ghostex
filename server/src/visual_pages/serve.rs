@@ -565,7 +565,10 @@ fn push_state_script(
             let failures: serde_json::Map<String, serde_json::Value> = jobs
                 .iter()
                 // A card sent on its own shows its own state (`sentCards`).
-                .filter(|(key, _)| !super::cards::is_card_job(key))
+                // A change request that failed is back in the page's change box (`changeUnsent`).
+                .filter(|(key, _)| {
+                    !super::cards::is_card_job(key) && !super::change_send::is_change_job(key)
+                })
                 .filter_map(|(key, job)| {
                     job["failure"]
                         .as_str()
@@ -587,6 +590,9 @@ fn push_state_script(
         }
         if let Some(cr) = record.get("changeRequest") {
             state["changeRequest"] = cr.clone();
+        }
+        if let Some(words) = super::change_send::unsent_words(record) {
+            state["changeUnsent"] = words;
         }
         if let Some(w) = record
             .get("withdrawn")

@@ -238,6 +238,7 @@ fn one_line(text: &str, max: usize) -> String {
     let cleaned = ghostex_gx_chat_core::transcript::page_change::preview_line(
         &ghostex_gx_chat_core::session::appended_notes::without_added_notes(text),
     );
+    let cleaned = ghostex_gx_chat_core::transcript::reference_words::reference_words(&cleaned);
     let plain: String = cleaned
         .lines()
         .map(|line| {

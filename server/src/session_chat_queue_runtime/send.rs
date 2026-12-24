@@ -281,11 +281,8 @@ fn coordinator_playbook_note(
     let drift = session.as_ref().and_then(|session| {
         crate::coordinators::coordinator_drift_delivery(&db, &state.paths, &key, session)
     });
-    let coordinator_compaction_noted = drift.as_ref().is_some_and(|drift| {
-        drift.notes.iter().any(|note| {
-            note == ghostex_gx_chat_core::session::appended_notes::CONTEXT_COMPACTED_NOTE
-        })
-    });
+    let playbook = playbook.filter(|_| !drift.as_ref().is_some_and(|drift| drift.shows_rules()));
+    let coordinator_compaction_noted = drift.as_ref().is_some_and(|drift| drift.compaction_noted);
     let standing_role = session.as_ref().and_then(|session| {
         crate::agents::standing_role::standing_role_compaction_delivery(
             &db,

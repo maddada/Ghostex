@@ -10,7 +10,9 @@ use serde_json::{json, Map, Value};
 
 use crate::domain::DomainStateError;
 use crate::session_git_status::run_gh_command;
-use crate::worktree_sessions::{worktree_git_succeeds, WORKTREE_FETCH_COMMAND_TIMEOUT};
+use crate::worktree_sessions::{
+    worktree_branch_exists, worktree_git_succeeds, WORKTREE_FETCH_COMMAND_TIMEOUT,
+};
 
 use super::*;
 
@@ -37,12 +39,17 @@ impl PullRequestPlan {
     }
 
     /// Makes the branch exist locally (a fork's head is not on origin). A same-repo head branch is
-    /// left to the worktree checkout, which takes it from origin.
+    /// left to the worktree checkout, which takes it from origin, once it is known to be there: the
+    /// checkout reads a branch it can't fetch as a new one and would start from the default branch,
+    /// without any of the PR's commits.
     pub(crate) fn prepare_branch(&self, project_path: &str) -> Result<(), DomainStateError> {
-        if !self.cross_repository {
+        let refspec = if self.cross_repository {
+            format!("+refs/pull/{}/head:refs/heads/{}", self.number, self.branch)
+        } else if worktree_branch_exists(project_path, &self.branch) {
             return Ok(());
-        }
-        let refspec = format!("+refs/pull/{}/head:refs/heads/{}", self.number, self.branch);
+        } else {
+            format!("+refs/heads/{0}:refs/remotes/origin/{0}", self.branch)
+        };
         if worktree_git_succeeds(
             project_path,
             &["fetch", "origin", &refspec],
@@ -50,9 +57,13 @@ impl PullRequestPlan {
         ) {
             return Ok(());
         }
+        eprintln!(
+            "PR #{}: could not fetch {refspec} from origin in {project_path}",
+            self.number
+        );
         Err(DomainStateError::bad_request(format!(
-            "Could not fetch PR #{} from origin into {}.",
-            self.number, self.branch
+            "Couldn't download the branch of PR #{}. Check your internet connection and that Git is signed in to GitHub, then try again.",
+            self.number
         )))
     }
 }
