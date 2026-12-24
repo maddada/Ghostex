@@ -602,7 +602,7 @@ fn pass(
             continue;
         };
         let key = reset_key(saved, &decision.credit_id, decision.expires_at);
-        let agreed = simulated.is_none() && asked.agreed.contains(&key);
+        let agreed = simulated.is_none() && asked.agreed.contains_key(&key);
         let until_last_call = decision.expires_at - Span::minutes(LAST_CALL_MINUTES) - now;
         if auto_redeem && simulated.is_none() && until_last_call > Span::zero() {
             wake_in(until_last_call + Span::seconds(2));
@@ -780,7 +780,7 @@ fn agreed_resets(
             continue;
         };
         let key = reset_key(saved, &credit.id, expires_at);
-        if !asked.agreed.contains(&key) {
+        if !asked.agreed.contains_key(&key) {
             continue;
         }
         if let Some(same) = agreed.iter_mut().find(|other| other.key == key) {
@@ -795,6 +795,32 @@ fn agreed_resets(
             count: 1,
             requires_limit: credit.requires_limit,
         });
+    }
+    if account.reset_credit_details.is_none() {
+        // The account's resets can't be read now. In a reset's last minutes the yes is tried anyway.
+        for (key, asked) in &asked.agreed {
+            if asked.account_id != saved.id
+                || asked.credit_id.is_empty()
+                || asked.left == 0
+                || asked.expires_at <= now
+            {
+                continue;
+            }
+            let last_call = asked.expires_at - Span::minutes(LAST_CALL_MINUTES);
+            agreed.push(AgreedReset {
+                due: if now >= last_call {
+                    Ok(RedeemReason::LastCall)
+                } else {
+                    Err("The account's resets can't be read now.")
+                },
+                key: key.clone(),
+                credit_id: asked.credit_id.clone(),
+                expires_at: asked.expires_at,
+                count: asked.left,
+                requires_limit: false,
+            });
+        }
+        agreed.sort_by_key(|reset| reset.expires_at);
     }
     agreed
 }

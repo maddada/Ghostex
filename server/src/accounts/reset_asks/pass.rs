@@ -32,11 +32,19 @@ const KEEP_PEER_ANSWER: Span = Span::days(7);
 
 const WARN_SETTING: &str = "resetExpirySystemNotifications";
 
+/// A reset with a yes, as it was asked about.
+pub(in crate::accounts) struct AgreedTo {
+    pub(in crate::accounts) account_id: String,
+    pub(in crate::accounts) credit_id: String,
+    pub(in crate::accounts) expires_at: DateTime<Utc>,
+    pub(in crate::accounts) left: usize,
+}
+
 /// What the questions allow, by `reset_key`.
 #[derive(Default)]
 pub(in crate::accounts) struct Verdicts {
     /// The user said yes on this computer: this one uses it.
-    pub(in crate::accounts) agreed: HashSet<String>,
+    pub(in crate::accounts) agreed: HashMap<String, AgreedTo>,
     /// Asked about, here or on another computer, so the bell's red row stays away.
     pub(in crate::accounts) asked: HashSet<String>,
     /// Asked about here: the Inbox says when it was used.
@@ -107,6 +115,7 @@ pub(in crate::accounts) fn without_refused(
 struct Live {
     provider: Provider,
     account_id: String,
+    credit_id: String,
     account: String,
     key: String,
     expires: DateTime<Utc>,
@@ -156,6 +165,7 @@ fn reading(registry: &Registry, snapshot: &Snapshot, now: DateTime<Utc>) -> Read
             live.push(Live {
                 provider: saved.provider,
                 account_id: saved.id.clone(),
+                credit_id: credit.id.clone(),
                 account: words::account_name(saved),
                 key,
                 expires,
@@ -418,7 +428,17 @@ pub(in crate::accounts) fn run(
             // Whatever `left` says: one reading without the reset must not lose the yes. The
             // watcher only uses resets that are in the account's reading.
             if matches!(verdict(&saved, &reset.key), Some((answer, true)) if answer.uses()) {
-                verdicts.agreed.insert(reset.key.clone());
+                if let Some(expires_at) = reset.expires() {
+                    verdicts.agreed.insert(
+                        reset.key.clone(),
+                        AgreedTo {
+                            account_id: reset.account_id.clone(),
+                            credit_id: reset.credit_id.clone(),
+                            expires_at,
+                            left: reset.left,
+                        },
+                    );
+                }
             }
         }
     }
@@ -604,6 +624,7 @@ fn ask_new(
                 .map(|live| AskedReset {
                     key: live.key.clone(),
                     account_id: live.account_id.clone(),
+                    credit_id: live.credit_id.clone(),
                     expires_at: live.expires.to_rfc3339(),
                     scope: live.scope.clone(),
                     left: live.left,

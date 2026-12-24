@@ -179,10 +179,10 @@ pub(super) fn question(provider: Provider, shown: &[Shown], auto_redeem: bool) -
     let one = count(shown) == 1;
     let offered = answers(auto_redeem, one);
     let used = if shown.iter().all(|reset| reset.requires_limit) {
-        "Used when the limit runs out.".to_string()
+        "Used at the limit.".to_string()
     } else {
         format!(
-            "Used when the limit runs out, or {LAST_CALL_MINUTES} minutes before {}.",
+            "Used at the limit, or {LAST_CALL_MINUTES} minutes before {}.",
             if one { "it expires" } else { "they expire" }
         )
     };

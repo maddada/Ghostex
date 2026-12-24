@@ -10,6 +10,9 @@ use crate::domain::DomainStateError;
 use crate::server::AppState;
 use crate::session_chat_draft_versions::{self as drafts, DraftVersion};
 
+/// How the prepared prompt begins, to find it again after text of the user's own.
+const PROMPT_START: &str = "Look at all my projects and give me one choices page";
+
 /// The `originClientId` of a prompt Ghostex prepares. The chat core writes a draft from it straight
 /// into the chat box when that loses nothing typed there (`PREPARED_DRAFT_CLIENT_ID` in
 /// packages/gx-chat-core/src/composer/draft_sync.rs).
@@ -35,11 +38,26 @@ fn prompt(ask: &Ask, shown: &[Shown]) -> String {
         None => String::new(),
     };
     format!(
-        "Look at all my projects and give me one choices page with everything you recommend we tackle, so we use {these} well.\n\nMy {} {}:\n{}\n\nGhostex uses {each} by itself when that account's weekly limit runs out, or {LAST_CALL_MINUTES} minutes before it expires. So there is room for what is left of the week now, and a full week after.\n\n- Ask each project's main coordinator what is open, and look yourself where there is none.\n- Say how big each piece of work is, and mark what you recommend.\n- When I have picked, have each project's main coordinator start it on the accounts above.{model}\n- Merging and releasing still ask me first.",
+        "{PROMPT_START} with everything you recommend we tackle, so we use {these} well.\n\nMy {} {}:\n{}\n\nGhostex uses {each} by itself when that account's weekly limit runs out, or {LAST_CALL_MINUTES} minutes before it expires. So there is room for what is left of the week now, and a full week after.\n\n- Ask each project's main coordinator what is open, and look yourself where there is none.\n- Say how big each piece of work is, and mark what you recommend.\n- When I have picked, have each project's main coordinator start it on the accounts above.{model}\n- Merging and releasing still ask me first.",
         words::provider_name(ask.provider),
         if one { "reset" } else { "resets" },
         resets.join("\n"),
     )
+}
+
+/// The prompt after what the user wrote and has not sent. An earlier prompt nobody changed
+/// (`untouched`) gives way to this one.
+fn after_own_text(draft: &str, untouched: bool, prompt: String) -> String {
+    let own = match draft.find(PROMPT_START) {
+        Some(start) if untouched => &draft[..start],
+        _ => draft,
+    }
+    .trim_end();
+    if own.is_empty() {
+        prompt
+    } else {
+        format!("{own}\n\n{prompt}")
+    }
 }
 
 /// Puts the prompt in the chat box. Text the user has not sent yet stays, with the prompt after it.
@@ -58,12 +76,11 @@ pub(super) fn prepare(
     };
     let (content, version) = match unsent {
         Some(draft) => (
-            // An earlier prompt nobody changed gives way to this one.
-            if draft.origin_client_id == PREPARED_DRAFT_CLIENT_ID {
-                prompt
-            } else {
-                format!("{}\n\n{prompt}", draft.content.trim_end())
-            },
+            after_own_text(
+                &draft.content,
+                draft.origin_client_id == PREPARED_DRAFT_CLIENT_ID,
+                prompt,
+            ),
             // The same draft one revision on, so sending it retires the user's own text too.
             draft.version.map_or_else(fresh, |version| DraftVersion {
                 draft_id: version.draft_id,

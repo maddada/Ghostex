@@ -47,6 +47,9 @@ pub(super) struct AskedReset {
     /// `reset_key`: the same on every computer the account is saved on.
     pub key: String,
     pub account_id: String,
+    /// The provider's own id for it, to use it while the account's resets can't be read.
+    #[serde(default)]
+    pub credit_id: String,
     pub expires_at: String,
     /// The model it is limited to ("Fable").
     #[serde(default)]

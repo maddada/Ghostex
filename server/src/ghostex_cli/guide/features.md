@@ -11179,7 +11179,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   before then: change it as you like and send it. **Just use them** plans
   nothing. After either one, Ghostex uses each reset when that account's weekly
   limit runs out, or 5 minutes before it expires, as long as Ghostex is running
-  then, and says so in the Inbox ("Used 2 Claude resets"). **Let them expire**
+  then, and says so in the Inbox ("Used 2 Claude resets"). If one expired
+  unused after your yes, the Inbox says that too. **Let them expire**
   leaves them alone, also with Auto-redeem on. With Auto-redeem on, the question
   is only whether to plan work. If you don't answer, one reminder comes 24
   hours before they expire. Mark as unread on the answer in the Inbox's Recent
@@ -11187,7 +11188,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   as "Clears Fable's weekly limit only". An account saved on several
   connected computers gets one question, and the computer you answer on uses
   the reset. Only you can answer it; an agent can't. If you never opened
-  Ghostex AI, there is no question: when a saved account's banked
+  Ghostex AI, or closed its chat, there is no question: when a saved account's banked
   reset expires within 3 days, and again within 24 hours, a red notification
   appears in the Notifications bell (once per reset, also after a restart) and
   as a system notification; click it to open that account's usage dropdown,
