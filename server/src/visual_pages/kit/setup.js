@@ -434,18 +434,17 @@ function setup(root){
   function keepThumb(path,file){shrink(file).then(function(d){if(!d||keptSize+d.length>24000||button.disabled)return;kept[path]=small[path]=d;keptSize+=d.length;if(ghostex.__saveDraft)ghostex.__saveDraft("thumbs",kept);});}
   function nextImage(){var top=0;boxes().forEach(function(t){t.value.replace(/\[Image #(\d+)\]\(/g,function(_,n){top=Math.max(top,+n);});});return top+1;}
   function hint(area,text,error){var h=area.__gxHint;if(!h){h=el("div","gx-paste");(area.__gxPills||area.__gxBox||area).after(h);area.__gxHint=h;}h.textContent=text||"";h.classList.toggle("gx-error",!!error);h.hidden=!text;}
+  /* Every picture is copied into the page at once: on Android its bytes stay in the other app or the photo picker, which may be gone or have changed them by the time an earlier picture is saved, and the web view refuses a changed file. */
+  function hold(file){var held=new Response(file).arrayBuffer().then(function(bytes){return new Blob([bytes],{type:file.type});},function(){throw new Error("The image could not be read. Try adding it again.");});held.catch(function(){});return held;}
   /* A phone's link to the computer may still be coming back when the reader returns from its photo picker, or from the app the picture was copied in, so a request that never got through goes again for a while; an answer from the computer, refusal or not, is final. */
   function upload(file){
     if(exported)return Promise.reject(new Error("Pictures can't be added to an exported page. Describe them in words instead."));
     /* The phone tries its link again after about 15 seconds at worst. */
     var waits=[300,700,1500,2500,2500,2500,2500,2500,2500,2500,2500,2500];
-    /* Read once, at the paste: on Android the bytes stay in the other app, which may be gone or have changed them by a later try. */
-    return new Response(file).arrayBuffer().catch(function(){throw new Error("The image could not be read. Try adding it again.");}).then(function(bytes){
-      function post(){return fetch(base+"/image",{method:"POST",body:new Blob([bytes])}).catch(function(){
-        if(!waits.length)throw new Error("The image was not added because your computer can't be reached. Try again.");
-        return new Promise(function(go){setTimeout(go,waits.shift());}).then(post);});}
-      return post();
-    }).then(function(r){return r.json().catch(function(){return{};}).then(function(j){if(r.ok&&j.ok&&j.path)return j.path;throw new Error(j.error||"The image could not be saved.");});});
+    function post(){return fetch(base+"/image",{method:"POST",body:new Blob([file])}).catch(function(){
+      if(!waits.length)throw new Error("The image was not added because your computer can't be reached. Try again.");
+      return new Promise(function(go){setTimeout(go,waits.shift());}).then(post);});}
+    return post().then(function(r){return r.json().catch(function(){return{};}).then(function(j){if(r.ok&&j.ok&&j.path)return j.path;throw new Error(j.error||"The image could not be saved.");});});
   }
   root.addEventListener("input",function(e){if(e.target&&e.target.matches&&e.target.matches("textarea.gx-note,textarea.gx-text"))pills(e.target);},true);
   root.addEventListener("paste",function(e){
@@ -456,7 +455,7 @@ function setup(root){
     e.preventDefault();
     var at=ed&&caretIn(ed),original=area.value,start=at?at.start:ed?original.length:area.selectionStart,end=at?at.end:ed?original.length:area.selectionEnd,paths=[];
     pendingImages++;hint(area,files.length>1?"Saving the pasted images…":"Saving the pasted image…");
-    files.reduce(function(chain,f){return chain.then(function(){return upload(f).then(function(p){paths.push(p);knownImage(p,f);if(area.__gxThumbs)keepThumb(p,f);});});},Promise.resolve()).then(function(){hint(area,"");},function(error){hint(area,error&&error.message||"The pasted image could not be saved.",true);}).then(function(){
+    files.map(hold).reduce(function(chain,held){return chain.then(function(){return held;}).then(function(f){return upload(f).then(function(p){paths.push(p);knownImage(p,f);if(area.__gxThumbs)keepThumb(p,f);});});},Promise.resolve()).then(function(){hint(area,"");},function(error){hint(area,error&&error.message||"The pasted image could not be saved.",true);}).then(function(){
       pendingImages--;if(!paths.length)return;
       /* Typing went on while it saved: the selection taken at the paste no longer fits, so the references go at the end. */
       var v=area.value,s=v===original?start:v.length,en=v===original?end:s;
