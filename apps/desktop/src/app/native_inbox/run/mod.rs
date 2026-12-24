@@ -322,12 +322,17 @@ impl InboxPage {
         if !command.is_object() || self.too_soon() {
             return;
         }
+        let words = if extra.0 == "picks" {
+            "Answered"
+        } else {
+            "Replied"
+        };
         command[extra.0] = extra.1;
         if let InboxStepId::One(key) = &on {
             self.run_view.drafts.remove(key);
         }
         self.run_view.reply = None;
-        self.run_answer(on, InboxMark::Answered, "Replied".into(), command, cx);
+        self.run_answer(on, InboxMark::Answered, words.into(), command, cx);
     }
 
     /// The keys of the page while a run is on. Whether it took this one.
