@@ -381,9 +381,11 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let id = text(message, "id");
-        // Nothing to copy, save, or rewind to: an empty prompt has no action row at all.
+        let keys = self.unsend_keys(&id, p);
+        // Nothing to copy, save, or rewind to: an empty prompt has no action row at all, only the
+        // keys of a message that still waits (unsend.rs).
         if !Self::has_user_actions(message) {
-            return None;
+            return keys;
         }
         let _ = focused;
         let compact = p.compact();
@@ -416,9 +418,9 @@ impl NativeChatView {
                 .when(left, |row| row.w_full().justify_start())
         };
         let line = if left {
-            line.children(time).child(more)
+            line.children(time).children(keys).child(more)
         } else {
-            line.child(more).children(time)
+            line.child(more).children(keys).children(time)
         };
         Some(line.into_any_element())
     }
