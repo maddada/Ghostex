@@ -1029,7 +1029,7 @@ mod held_composer_text_tests {
 /*
 CDXC:Drafts 2026-09-02:
 A session that opens straight in Chat asks the daemon for the first-input
-draft it was created with (Handoff / Export stages the transcript mention this
+draft it was created with (a continued chat stages its transcript mention this
 way) BEFORE that draft is typed into the terminal Chat parks behind it. The
 daemon flips the marker so the terminal typing then does nothing, and the text
 lands in the chat composer through the same queued insert the terminal → chat

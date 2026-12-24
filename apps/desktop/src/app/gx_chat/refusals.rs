@@ -127,6 +127,7 @@ fn rpc_method_name(wire: &str) -> &'static str {
         ChatRpcMethod::SessionForkBranches => "sessionForkBranches",
         ChatRpcMethod::BringBackFork => "bringBackFork",
         ChatRpcMethod::SwitchDraftAgent => "switchDraftAgent",
+        ChatRpcMethod::SwitchChatAgent => "switchChatAgent",
         ChatRpcMethod::DraftRunLocation => "draftRunLocation",
         ChatRpcMethod::DraftWorktree => "draftWorktree",
         ChatRpcMethod::AgentAccounts => "agentAccounts",

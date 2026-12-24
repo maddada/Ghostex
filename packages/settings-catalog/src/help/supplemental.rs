@@ -31,7 +31,7 @@ const AGENTS: Tab = ("agents", "Agents");
 const BACKGROUND_MODEL: Tab = ("backgroundModel", "Background model");
 const PROJECTS: Tab = ("projects", "Projects");
 const OPEN_TARGETS: Tab = ("openTargets", "Open In");
-const HOTKEYS: Tab = ("hotkeys", "Hotkeys");
+pub(super) const HOTKEYS: Tab = ("hotkeys", "Hotkeys");
 const INTEGRATIONS: Tab = ("integrations", "Integrations");
 pub(crate) const ABOUT: Tab = ("about", "About");
 const REMOTE: Tab = ("remote", "Devices");
@@ -68,7 +68,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "config",
         section_title: "Config",
         title: "Agent approvals: Full permissions",
-        subtitle: "The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.",
+        subtitle: "The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Agent Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.",
         options: &[],
         user_only: false,
     },

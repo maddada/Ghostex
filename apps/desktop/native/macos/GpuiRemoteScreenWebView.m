@@ -36,6 +36,9 @@ static NSString *const GhostexRemoteScreenChannel = @"voxlHost";
 /* The window draws over the page (a menu, over its picture): it stays hidden until uncovered, whatever its frame does. */
 @property(nonatomic) BOOL coveredByApp;
 @property(nonatomic, strong) GhostexRemoteScreenListener *listener;
+/* The device the page was last told scrolling comes from, and when it last scrolled. */
+@property(nonatomic, copy) NSString *wheelDevice;
+@property(nonatomic) NSTimeInterval wheelAt;
 @end
 
 @implementation GhostexRemoteScreenWebView
@@ -57,6 +60,22 @@ static NSString *const GhostexRemoteScreenChannel = @"voxlHost";
                forNavigationAction:(WKNavigationAction *)navigationAction
                     windowFeatures:(WKWindowFeatures *)windowFeatures {
   return nil;
+}
+
+/*
+ CDXC:RemoteScreen 2026-12-24 WHY:
+ Reverse mouse scrolling and Reverse trackpad scrolling need the device, and WebKit's wheel events look the same for both (wheelDelta is always three times the delta). Only the NSEvent tells: a trackpad's scrolling has a phase or a momentum phase, a wheel's has none, also when a smooth wheel gives precise deltas. A Magic Mouse has phases too, so it counts as a trackpad. The page hears it before the scroll that needs it, again at each new scroll in case it was loaded anew.
+*/
+- (void)scrollWheel:(NSEvent *)event {
+  BOOL trackpad = event.phase != NSEventPhaseNone || event.momentumPhase != NSEventPhaseNone;
+  NSString *device = trackpad ? @"trackpad" : @"mouse";
+  if (![device isEqualToString:self.wheelDevice] || event.timestamp - self.wheelAt > 0.2) {
+    self.wheelDevice = device;
+    [self evaluateJavaScript:[NSString stringWithFormat:@"window.voxlHost&&window.voxlHost({t:'wheelDevice',device:'%@'})", device]
+           completionHandler:nil];
+  }
+  self.wheelAt = event.timestamp;
+  [super scrollWheel:event];
 }
 
 - (void)windowBecameKey:(NSNotification *)notification {

@@ -143,6 +143,7 @@ impl GhostexGpuiApp {
             main_window,
             kind,
             content.clone(),
+            self.titlebar_menu_picks(kind),
             window,
             cx,
         );
@@ -343,6 +344,11 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        let picks = self
+            .titlebar_popup_menu
+            .as_ref()
+            .map(|state| self.titlebar_menu_picks(state.kind))
+            .unwrap_or_default();
         let capped = px(content_height.min(TITLEBAR_POPUP_MENU_MAX_HEIGHT));
         let fit = |height: Pixels, top: Pixels, bottom_limit: Pixels| {
             if keep_above_window_bottom {
@@ -370,7 +376,7 @@ impl GhostexGpuiApp {
             if let Some(popup) = self.titlebar_popup_in_window.as_mut() {
                 popup.bounds.size.height = height;
             }
-            view.update(cx, |view, cx| view.replace_menu(menu, window, cx));
+            view.update(cx, |view, cx| view.replace_menu(menu, picks, window, cx));
             cx.notify();
             return;
         }
@@ -386,7 +392,7 @@ impl GhostexGpuiApp {
                 build(self, menu, width, max_height, scrollable)
             });
             popup_window.resize(gpui::size(bounds.size.width, height));
-            popup.replace_menu(menu, popup_window, cx);
+            popup.replace_menu(menu, picks, popup_window, cx);
         });
     }
 

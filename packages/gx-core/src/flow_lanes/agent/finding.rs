@@ -99,7 +99,7 @@ impl FlowFindAsk {
                 title: lane.name.clone(),
                 of: FlowOfferOf::Project {
                     key: lane.projects[0].key.clone(),
-                    chats: lane.coordinator.iter().chain(&lane.chats).map(count).sum(),
+                    chats: lane.chat_count(),
                 },
             });
             text.push_str(&format!("P{}. {}\n", at + 1, plain(&lane.name, NAME_CHARS)));
@@ -217,11 +217,6 @@ impl FlowList {
             chats.any(|known| known.id == chat)
         })
     }
-}
-
-/// A chat and the threads under it.
-fn count(chat: &FlowChat) -> usize {
-    1 + chat.threads.iter().map(count).sum::<usize>()
 }
 
 const RULES: &str = "\

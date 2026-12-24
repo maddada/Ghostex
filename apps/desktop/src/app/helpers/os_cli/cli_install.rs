@@ -76,7 +76,7 @@ pub(crate) fn gpui_finish_desktop_control_setup(
     } else if cfg!(target_os = "macos") {
         // Accessibility and Screen Recording are macOS grants; Windows and X11 ask nothing.
         format!(
-            "Fast Computer Use installed. Grant accessibility and screen recording permissions if needed.{skill_note}"
+            "Fast Computer Use installed. Allow it in Settings > macOS Permissions.{skill_note}"
         )
     } else {
         format!("Fast Computer Use installed.{skill_note}")

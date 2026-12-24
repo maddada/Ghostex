@@ -258,7 +258,10 @@ impl GhostexGpuiApp {
                             false
                         };
                         if !materialized {
-                            this.compensate_unmaterialized_created_workspace_terminal(&cleanup_key);
+                            this.compensate_unmaterialized_created_workspace_terminal(
+                                &cleanup_key,
+                                cx,
+                            );
                         }
                     }
                     #[cfg(not(target_os = "windows"))]

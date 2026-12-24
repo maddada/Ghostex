@@ -182,8 +182,10 @@ impl DocsDataTable {
     }
 }
 
-/// Numbers sort as numbers when both cells are numbers, everything else by its text; empty
-/// cells go last.
+/// Numbers first, as numbers, then everything else by its text; empty cells go last.
+///
+/// CDXC:Docs 2026-12-24 WHY:
+/// The order has to be total. Comparing two numbers as numbers but a number and a text as text puts "9" before "10", "10" before "1a" and "1a" before "9", and `sort_by` panics when it notices such a circle, which closed the app when a column mixing the two was sorted. "NaN" parses as a number and equals none, so it counts as text.
 fn compare_cells(a: &str, b: &str) -> std::cmp::Ordering {
     let (a, b) = (a.trim(), b.trim());
     match (a.is_empty(), b.is_empty()) {
@@ -192,9 +194,12 @@ fn compare_cells(a: &str, b: &str) -> std::cmp::Ordering {
         (false, true) => return std::cmp::Ordering::Less,
         _ => {}
     }
-    match (a.parse::<f64>(), b.parse::<f64>()) {
-        (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
-        _ => a.to_lowercase().cmp(&b.to_lowercase()),
+    let number = |text: &str| text.parse::<f64>().ok().filter(|value| !value.is_nan());
+    match (number(a), number(b)) {
+        (Some(x), Some(y)) => x.total_cmp(&y),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => a.to_lowercase().cmp(&b.to_lowercase()),
     }
 }
 
