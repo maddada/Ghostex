@@ -167,7 +167,7 @@ impl UnifiedFilter {
     ///
     /// CDXC:Sidebar 2026-12-24 WHY:
     /// The New Thread picker added the chip before the launch. The one-click New session button never did, and with the picker gone nothing did, so the reveal of the new row ([`Self::admitting`]) cleared the whole filter. The reveal decides it now, so every way to start a session keeps the filter.
-    /// SEE-ALSO: `joiningFilter` in apps/mobile/app/src/contract/unified/build.ts (the phone's copy).
+    /// SEE-ALSO: `joiningFilter` in apps/mobile/app/src/contract/unified/choices.ts (the phone's copy).
     pub fn joining(&self, row: &UnifiedRow) -> Option<Self> {
         let space_key = row.space_key.as_deref().filter(|_| !self.keeps_space(row));
         let machine = machine_key(&row.machine);
