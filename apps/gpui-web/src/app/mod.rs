@@ -41,6 +41,8 @@ pub(crate) mod owner_security;
 #[allow(dead_code)]
 #[path = "../../../desktop/src/app/panel_motion/tween.rs"]
 pub(crate) mod panel_motion;
+/// The chat box under a Live page (the desktop's file).
+pub(crate) mod page_change_box;
 pub(crate) mod project_file_trust;
 /// The rail at the window's left edge (the desktop's files; `web_host/sidebar_rail.rs` is its host).
 pub(crate) mod sidebar_rail;

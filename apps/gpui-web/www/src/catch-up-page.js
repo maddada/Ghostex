@@ -55,6 +55,19 @@ function retireActiveFrame() {
 window.addEventListener('message', (event) => {
   if (!isKnownFrameSource(event.source)) return;
   const data = event.data;
+  // "Ask for changes" opens the app's own chat box under the page (page_change_box.rs), for the page
+  // on screen only.
+  if (data && data.type === 'ghostexPageChangeBox') {
+    if (
+      frame &&
+      event.source === frame.contentWindow &&
+      typeof data.message === 'string' &&
+      typeof globalThis.ghostexCatchUpPageChangeBox === 'function'
+    ) {
+      globalThis.ghostexCatchUpPageChangeBox(data.message);
+    }
+    return;
+  }
   if (!data || (data.type !== 'ghostexPageSubmit' && data.type !== 'ghostexPageChange')) return;
   const pageId = typeof data.pageId === 'string' ? data.pageId : '';
   if (data.phase === 'pending') {
@@ -83,6 +96,32 @@ function canvasOrigin() {
   const rect = canvas ? canvas.getBoundingClientRect() : { left: 0, top: 0 };
   return { left: rect.left, top: rect.top };
 }
+
+// What the page on screen is told of its box (`ChangeBoxState` in page_change_box.rs). The page's
+// frame has no origin of its own, and the words say nothing private.
+globalThis.ghostexTellCatchUpPage = (state) => {
+  if (frame) frame.contentWindow?.postMessage({ type: 'ghostexChangeBox', state }, '*');
+};
+
+// Posts a change request as the page does (theme.rs `requestChanges`): a computer that is busy or
+// out of reach is tried again for a minute. Resolves to '' once gxserver has it, or to why not.
+globalThis.ghostexSendPageChange = async (url, body) => {
+  const began = Date.now();
+  for (let wait = 1000; ; wait = Math.min(wait * 2, 15000)) {
+    let why = "Ghostex can't be reached.";
+    try {
+      const answer = await fetch(url, { method: 'POST', body, signal: AbortSignal.timeout(30000) });
+      const said = await answer.json().catch(() => ({}));
+      if (answer.ok && said.ok) return '';
+      if (answer.status < 500 && answer.status !== 408 && answer.status !== 429) {
+        return said.error || 'Could not send your change request.';
+      }
+      why = 'Ghostex was busy.';
+    } catch {}
+    if (Date.now() - began > 60000) return why;
+    await new Promise((go) => setTimeout(go, wait));
+  }
+};
 
 globalThis.ghostexCatchUpPage = (request) => {
   if (!request) {

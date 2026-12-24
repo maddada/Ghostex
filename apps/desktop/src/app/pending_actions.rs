@@ -222,7 +222,23 @@ fn drop_failed_changes(page_id: &str, machine_id: Option<&str>, cx: &mut App) {
     }
 }
 
-/// Tells the open chats of a page's computer that a change to it was asked for, before the request
+fn tell_inbox_page_asked(page_id: &str, ask: PageAsk, cx: &mut App) {
+    let apps = cx
+        .try_global::<PendingActions>()
+        .map(|queue| queue.apps.clone())
+        .unwrap_or_default();
+    let page_id = page_id.to_string();
+    // Deferred, as `publish` is: the app may be what is being updated right now.
+    cx.defer(move |cx| {
+        for app in apps.iter().filter_map(WeakEntity::upgrade) {
+            app.update(cx, |app, cx| {
+                app.gx_store_inbox_page_asked(&page_id, ask, cx)
+            });
+        }
+    });
+}
+
+/// Tells the Inbox and the open chats of a page's computer that a change to it was asked for, before the request
 /// itself can go (its files are still on their way, app/page_change_box.rs), or, with `asked` off,
 /// that it will not go after all.
 pub(crate) fn page_change_asked(
@@ -232,6 +248,12 @@ pub(crate) fn page_change_asked(
     asked: bool,
     cx: &mut App,
 ) {
+    let ask = if asked {
+        PageAsk::OnItsWay
+    } else {
+        PageAsk::NotSent
+    };
+    tell_inbox_page_asked(page_id, ask, cx);
     let chats: Vec<Entity<NativeChatView>> = cx
         .try_global::<PendingActions>()
         .map(|queue| {
@@ -263,19 +285,7 @@ fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'
             PageActionPhase::Settled => PageAsk::Taken,
             PageActionPhase::Failed(_) => PageAsk::NotSent,
         };
-        let apps = cx
-            .try_global::<PendingActions>()
-            .map(|queue| queue.apps.clone())
-            .unwrap_or_default();
-        let page_id = page_id.to_string();
-        // Deferred, as `publish` is: the app may be what is being updated right now.
-        cx.defer(move |cx| {
-            for app in apps.iter().filter_map(WeakEntity::upgrade) {
-                app.update(cx, |app, cx| {
-                    app.gx_store_inbox_page_asked(&page_id, ask, cx)
-                });
-            }
-        });
+        tell_inbox_page_asked(page_id, ask, cx);
     }
     let seen_only = action.kind == PendingActionKind::PageArchive;
     let chats: Vec<Entity<NativeChatView>> = cx

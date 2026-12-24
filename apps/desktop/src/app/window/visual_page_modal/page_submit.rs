@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use super::GpuiVisualPageModalWindow;
 use crate::app::element::CefSurface;
-use crate::app::page_change_box::{ChangeBoxSlot, ChangePage, PageChangeHost};
+use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
 use crate::app::page_dictation::{PAGE_DICTATION_BRIDGE_SCRIPT, PageDictation, PageShown};
 
 /// Added to every document the page window loads, with the page bridge's queue.
@@ -28,9 +28,9 @@ impl PageChangeHost for GpuiVisualPageModalWindow {
         &mut self.change_box
     }
 
-    fn run_in_page(&mut self, script: &str, cx: &mut Context<Self>) {
+    fn tell_page(&mut self, state: ChangeBoxState, cx: &mut Context<Self>) {
         if let Some(surface) = &self.surface {
-            surface.update(cx, |surface, _| surface.execute_app_owned_script(script));
+            surface.update(cx, |surface, _| surface.execute_app_owned_script(&state.script()));
         }
     }
 

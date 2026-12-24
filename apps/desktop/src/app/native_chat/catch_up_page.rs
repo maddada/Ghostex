@@ -23,7 +23,7 @@ use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
 use crate::app::element::CefSurface;
 use crate::app::helpers::GpuiRemoteProjectReference;
-use crate::app::page_change_box::{ChangeBoxSlot, ChangePage, PageChangeHost};
+use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
 use crate::app::visual_page_modal_lifecycle::{
     ResolvedVisualPageUrl, resolve_visual_page_url_with_target, visual_page_reader_url,
 };
@@ -63,9 +63,9 @@ impl PageChangeHost for NativeChatView {
         &mut self.board.catch_up_page.change_box
     }
 
-    fn run_in_page(&mut self, script: &str, cx: &mut Context<Self>) {
+    fn tell_page(&mut self, state: ChangeBoxState, cx: &mut Context<Self>) {
         if let Some(surface) = &self.board.catch_up_page.surface {
-            surface.update(cx, |surface, _| surface.execute_app_owned_script(script));
+            surface.update(cx, |surface, _| surface.execute_app_owned_script(&state.script()));
         }
     }
 

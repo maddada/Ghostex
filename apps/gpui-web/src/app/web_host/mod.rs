@@ -31,7 +31,7 @@ mod toasts;
 mod work_view;
 mod workspace;
 
-pub(crate) use path_links::install_path_links;
+pub(crate) use path_links::{install_path_links, page_app};
 pub(crate) use toasts::WebToasts;
 
 /// What this page holds for those services.

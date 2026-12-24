@@ -108,8 +108,7 @@ pub(crate) fn is_change_box_message(message: &Value) -> bool {
 /// What shows a page and, under it, the box.
 pub(crate) trait PageChangeHost: Sized + 'static {
     fn change_box(&mut self) -> &mut ChangeBoxSlot;
-    /// Runs one of the app's own scripts in the page.
-    fn run_in_page(&mut self, script: &str, cx: &mut Context<Self>);
+    fn tell_page(&mut self, state: ChangeBoxState, cx: &mut Context<Self>);
     /// The request is on its way: take the page off the screen now.
     fn close_asked_page(&mut self, cx: &mut Context<Self>);
 }
@@ -183,6 +182,8 @@ pub(crate) fn take_page_message<H: PageChangeHost>(
                 shown.focus(cx);
             }
         });
+        // Again after the page was loaded anew under the open box.
+        host.tell_page(ChangeBoxState::Open, cx);
         return;
     }
     if !asks || slot.opening.is_some() {
@@ -197,17 +198,12 @@ pub(crate) fn take_page_message<H: PageChangeHost>(
             host.change_box().opening = None;
             let Some(opened) = opened else {
                 host.change_box().close();
-                toast(
-                    "warning",
-                    "Changes can\u{2019}t be asked for",
-                    "The chat that made this page is closed, or its computer is not connected.",
-                    cx,
-                );
+                host.tell_page(ChangeBoxState::Unavailable, cx);
                 return;
             };
             let events = cx.subscribe(&opened, |host: &mut H, _, event, cx| match event {
                 PageChangeBoxEvent::Sent => {
-                    host.run_in_page(ASKED, cx);
+                    host.tell_page(ChangeBoxState::Asked, cx);
                     host.close_asked_page(cx);
                     host.change_box().close();
                     cx.notify();
@@ -215,21 +211,49 @@ pub(crate) fn take_page_message<H: PageChangeHost>(
                 PageChangeBoxEvent::Cancelled => close_box(host, cx),
             });
             host.change_box().open = Some((opened, events));
+            host.tell_page(ChangeBoxState::Open, cx);
             cx.notify();
         });
     });
     host.change_box().opening = Some(opening);
 }
 
-/// The page shows "Changes requested" for as long as it is still on screen.
-const ASKED: &str =
-    "window.__ghostexKit&&window.__ghostexKit.changesAsked&&window.__ghostexKit.changesAsked();";
-/// The words of a request that was not sent are let go, as the page's own Cancel does.
-const CANCELLED: &str = "window.ghostex&&window.ghostex.dropUnsentChange&&window.ghostex.dropUnsentChange();";
+/// What the page is told of its box, and all it is told: `__ghostexKit.changeBox` in
+/// server/src/visual_pages/kit/setup.js.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChangeBoxState {
+    /// While the box is open the page's own Cmd/Ctrl+Enter comes to it instead of sending the
+    /// answers.
+    Open,
+    /// The reader closed it: words of an earlier request that was not sent are let go.
+    Cancelled,
+    /// Send was pressed: "Changes requested", for as long as the page is still on screen.
+    Asked,
+    /// The app has no box for this page: the page shows its own.
+    Unavailable,
+}
+
+impl ChangeBoxState {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Cancelled => "cancelled",
+            Self::Asked => "asked",
+            Self::Unavailable => "unavailable",
+        }
+    }
+
+    pub(crate) fn script(self) -> String {
+        format!(
+            "window.__ghostexKit&&window.__ghostexKit.changeBox&&window.__ghostexKit.changeBox('{}');",
+            self.name()
+        )
+    }
+}
 
 fn close_box<H: PageChangeHost>(host: &mut H, cx: &mut Context<H>) {
     if host.change_box().close() {
-        host.run_in_page(CANCELLED, cx);
+        host.tell_page(ChangeBoxState::Cancelled, cx);
         cx.notify();
     }
 }
@@ -241,13 +265,7 @@ async fn open(
     message: Value,
     cx: &mut AsyncApp,
 ) -> Option<Entity<PageChangeBox>> {
-    let status = crate::app::gx_store::gx_rpc(
-        page.remote.clone(),
-        "/api/readVisualPageSource",
-        json!({ "pageId": page.id }),
-    )
-    .await
-    .ok()?;
+    let status = page_status(&page).await?;
     if status["canAskForChanges"] != true {
         return None;
     }
@@ -255,6 +273,22 @@ async fn open(
     Some(cx.update(|cx| {
         cx.new(|cx| PageChangeBox::new(page, chat, &message, &status["changeUnsent"], cx))
     }))
+}
+
+#[cfg(not(ghostex_web))]
+async fn page_status(page: &ChangePage) -> Option<Value> {
+    crate::app::gx_store::gx_rpc(
+        page.remote.clone(),
+        "/api/readVisualPageSource",
+        json!({ "pageId": page.id }),
+    )
+    .await
+    .ok()
+}
+
+#[cfg(ghostex_web)]
+async fn page_status(page: &ChangePage) -> Option<Value> {
+    crate::app::native_chat::catch_up_page::page_status(page).await
 }
 
 async fn change_chat(status: &Value, page: &ChangePage, cx: &mut AsyncApp) -> Option<ChangeChat> {
@@ -400,8 +434,7 @@ impl PageChangeBox {
                 let mut body = self.answers.clone();
                 body["note"] = json!(text);
                 body["changeId"] = json!(change_id);
-                deliver(&self.page, change_id, &body, cx);
-                leave_outbox(cx.entity(), cx);
+                self.deliver(change_id, body, cx);
             }
             NativeChatEvent::PageBox(PageBoxEvent::Failed) => {
                 page_change_asked(&self.page, false, cx);
@@ -655,22 +688,56 @@ fn client_id() -> String {
 
 #[cfg(ghostex_web)]
 fn client_id() -> String {
-    crate::app::native_chat::web_client_id()
+    format!(
+        "gpui-web-{}",
+        crate::app::helpers::gpui_random_uuid_string().unwrap_or_default()
+    )
 }
 
-/// Posts the request: on the desktop through the app's pending actions, which show it in the
-/// sidebar while it is on its way and after it failed.
-#[cfg(not(ghostex_web))]
-fn deliver(page: &ChangePage, change_id: &str, body: &Value, cx: &mut App) {
-    crate::app::pending_actions::enqueue_live_page_hand_off(
-        &json!({"type": "change", "changeId": change_id}),
-        &page.id,
-        &page.url,
-        &body.to_string(),
-        page.title.clone(),
-        page.machine_id.clone(),
-        cx,
-    );
+impl PageChangeBox {
+    /// Posts the request through the app's pending actions, which show it in the sidebar while it
+    /// is on its way and after it failed.
+    #[cfg(not(ghostex_web))]
+    fn deliver(&mut self, change_id: &str, body: Value, cx: &mut Context<Self>) {
+        crate::app::pending_actions::enqueue_live_page_hand_off(
+            &json!({"type": "change", "changeId": change_id}),
+            &self.page.id,
+            &self.page.url,
+            &body.to_string(),
+            self.page.title.clone(),
+            self.page.machine_id.clone(),
+            cx,
+        );
+        leave_outbox(cx.entity(), cx);
+    }
+
+    /// Posts the request itself, trying again for a while; its words go back to the box when
+    /// gxserver never took them.
+    #[cfg(ghostex_web)]
+    fn deliver(&mut self, _change_id: &str, body: Value, cx: &mut Context<Self>) {
+        let page = self.page.clone();
+        cx.spawn(async move |this, cx| {
+            let sent = crate::app::native_chat::catch_up_page::send_page_change(&page, &body).await;
+            let _ = this.update(cx, |this, cx| {
+                let words = text(&body["note"]);
+                let state = if sent.is_ok() { "settled" } else { "failed" };
+                let why = sent.err().unwrap_or_default();
+                crate::app::native_chat::catch_up_page::tell_page_change(
+                    state,
+                    &page.id,
+                    &page.title,
+                    &words,
+                    &why,
+                );
+                if state == "failed" {
+                    this.view
+                        .update(cx, |view, cx| view.page_box_restore(&words, cx));
+                }
+                this.leave_later(cx);
+            });
+        })
+        .detach();
+    }
 }
 
 /// Lets the open chats show the page as being changed from the press on, or (`asked` off) take
@@ -697,11 +764,6 @@ fn page_change_asked(page: &ChangePage, asked: bool, _cx: &mut App) {
     );
 }
 
-#[cfg(ghostex_web)]
-fn deliver(page: &ChangePage, _change_id: &str, body: &Value, _cx: &mut App) {
-    crate::app::native_chat::catch_up_page::send_page_change(page, body);
-}
-
 #[cfg(not(ghostex_web))]
 fn toast(level: &'static str, title: &str, description: &str, cx: &mut App) {
     let (title, description) = (title.to_string(), description.to_string());
@@ -718,5 +780,11 @@ fn toast(level: &'static str, title: &str, description: &str, cx: &mut App) {
 #[cfg(ghostex_web)]
 fn toast(level: &'static str, title: &str, description: &str, cx: &mut App) {
     let (title, description) = (title.to_string(), description.to_string());
-    cx.defer(move |cx| crate::app::chat_host::show_page_toast(level, &title, &description, cx));
+    cx.defer(move |cx| {
+        if let Some(app) = crate::app::web_host::page_app() {
+            let _ = app.update(cx, |app, cx| {
+                app.dispatch_gpui_app_modal_toast(level, &title, &description, cx)
+            });
+        }
+    });
 }

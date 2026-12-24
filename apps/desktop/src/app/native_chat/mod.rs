@@ -34,7 +34,7 @@ mod box_picker;
 mod cards;
 mod carry_attachments;
 mod catch_up;
-mod catch_up_page;
+pub(crate) mod catch_up_page;
 pub(crate) mod chat_extension_slots;
 mod chat_hotkeys;
 mod chat_pills;

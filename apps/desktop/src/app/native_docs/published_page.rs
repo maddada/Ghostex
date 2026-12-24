@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::state::{DocsDocument, DocsDocumentLoad, DocsFileKind};
 use crate::app::helpers::*;
-use crate::app::page_change_box::{ChangeBoxSlot, ChangePage, PageChangeHost};
+use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
 use crate::*;
 
 /// Where page documents live; never read from or written to disk.
@@ -47,14 +47,14 @@ impl PageChangeHost for GhostexGpuiApp {
         &mut self.native_docs.change_box
     }
 
-    fn run_in_page(&mut self, script: &str, cx: &mut Context<Self>) {
+    fn tell_page(&mut self, state: ChangeBoxState, cx: &mut Context<Self>) {
         if let Some(surface) = self
             .native_docs
             .page_surface
             .as_ref()
             .and_then(gpui::WeakEntity::upgrade)
         {
-            surface.update(cx, |surface, _| surface.execute_app_owned_script(script));
+            surface.update(cx, |surface, _| surface.execute_app_owned_script(&state.script()));
         }
     }
 
