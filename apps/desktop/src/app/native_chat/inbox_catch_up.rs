@@ -566,7 +566,7 @@ impl NativeChatView {
                 cx,
             );
             let approval = self.catch_up_approval(&item["approval"], p, cx);
-            let why = catch_up_why(&item["why"], false, p);
+            let why = self.catch_up_why(&item["why"], false, p, cx);
             let card_body = catch_up_row_card(
                 &meta,
                 answers::approval_head(&item["approval"], p).unwrap_or(parts.head),
@@ -806,7 +806,7 @@ impl NativeChatView {
         let meta = status_meta(&card);
         let page = self.catch_up_page_area(url, &page_id, &card, p, cx);
         let notice = self.catch_up_gone_notice(&card["gone"], p, cx);
-        let why = catch_up_why(&card["why"], true, p);
+        let why = self.catch_up_why(&card["why"], true, p, cx);
         page_column(&text(&card, "title"), &meta, why, notice, page, s, p)
     }
 
@@ -890,7 +890,7 @@ impl NativeChatView {
         page_column(
             &text(&ask, "title"),
             &joined([text(&ask, "from"), text(&ask["row"], "age")]),
-            catch_up_why(&ask["why"], true, p),
+            self.catch_up_why(&ask["why"], true, p, cx),
             notice,
             page,
             s,
@@ -1196,67 +1196,102 @@ fn middle_column(s: f32) -> gpui::Div {
         .px(px(20.0 * s))
 }
 
-/// "You asked for this" and the words: a quiet box under a card's text, one cut line over a page
-/// (`one_line`), whole in its tooltip.
-fn catch_up_why(why: &Value, one_line: bool, p: &ChatAppearance) -> Option<AnyElement> {
-    let s = p.scale;
-    let words = crate::app::screenshot_mode::masked_string(text(why, "text"));
-    if words.is_empty() {
-        return None;
+impl NativeChatView {
+    /// "You asked for this" and the words: a quiet box under a card's text, one cut line over a page
+    /// (`one_line`), whole in its tooltip. A picture among the words is a pill (request_words.rs).
+    fn catch_up_why(
+        &self,
+        why: &Value,
+        one_line: bool,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let s = p.scale;
+        let words = crate::app::screenshot_mode::masked_string(text(why, "text"));
+        if words.is_empty() {
+            return None;
+        }
+        let label = text(why, "label");
+        let pieces = &why["pieces"];
+        let icon = svg()
+            .path("titlebar/message.svg")
+            .flex_shrink_0()
+            .size(px(13.0 * s))
+            .text_color(p.card_muted);
+        Some(if one_line {
+            div()
+                .id("inbox-catch-up-why")
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(8.0 * s))
+                .child(icon)
+                .child(div().flex_shrink_0().text_color(p.card_muted).child(label))
+                .map(|row| {
+                    if pieces.is_array() {
+                        row.child(div().flex_1().min_w_0().flex().text_color(p.prose).child(
+                            self.request_line(
+                                "inbox-catch-up-why",
+                                pieces,
+                                &words,
+                                PROSE_SIZE,
+                                p,
+                                cx,
+                            ),
+                        ))
+                    } else {
+                        row.with_tip(&words).child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(p.prose)
+                                .child(words),
+                        )
+                    }
+                })
+                .into_any_element()
+        } else {
+            div()
+                .id("inbox-catch-up-why")
+                .w_full()
+                .mt(px(8.0 * s))
+                .flex()
+                .items_start()
+                .gap(px(10.0 * s))
+                .px(px(12.0 * s))
+                .py(px(10.0 * s))
+                .rounded(px(8.0 * s))
+                .bg(p.foreground.opacity(0.04))
+                .child(div().pt(px(3.0 * s)).child(icon))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_size(px(11.5 * s))
+                                .line_height(px(17.0 * s))
+                                .text_color(p.card_muted)
+                                .child(label),
+                        )
+                        .child(if pieces.is_array() {
+                            // Pills can't be cut with an ellipsis, so these words show whole.
+                            div().text_color(p.prose).child(self.request_words(
+                                "inbox-catch-up-why",
+                                pieces,
+                                PROSE_SIZE,
+                                false,
+                                p,
+                                cx,
+                            ))
+                        } else {
+                            div().text_color(p.prose).line_clamp(4).child(words)
+                        }),
+                )
+                .into_any_element()
+        })
     }
-    let label = text(why, "label");
-    let icon = svg()
-        .path("titlebar/message.svg")
-        .flex_shrink_0()
-        .size(px(13.0 * s))
-        .text_color(p.card_muted);
-    Some(if one_line {
-        div()
-            .id("inbox-catch-up-why")
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(8.0 * s))
-            .with_tip(&words)
-            .child(icon)
-            .child(div().flex_shrink_0().text_color(p.card_muted).child(label))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(p.prose)
-                    .child(words),
-            )
-            .into_any_element()
-    } else {
-        div()
-            .id("inbox-catch-up-why")
-            .w_full()
-            .mt(px(8.0 * s))
-            .flex()
-            .items_start()
-            .gap(px(10.0 * s))
-            .px(px(12.0 * s))
-            .py(px(10.0 * s))
-            .rounded(px(8.0 * s))
-            .bg(p.foreground.opacity(0.04))
-            .child(div().pt(px(3.0 * s)).child(icon))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(11.5 * s))
-                            .line_height(px(17.0 * s))
-                            .text_color(p.card_muted)
-                            .child(label),
-                    )
-                    .child(div().text_color(p.prose).line_clamp(4).child(words)),
-            )
-            .into_any_element()
-    })
 }
 
 /// The pause and the end, in the middle of the card's room.

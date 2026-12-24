@@ -6340,7 +6340,9 @@ version of the Projects features in Cursor and Claude Code.
   fixed size centered over the window (the whole screen on the phone). It follows
   the Inbox order, starting with **Pings**, then **Review** and then **Finished**, and its top says
   how many of each are left. Every item names the thread it came from and, under
-  **You asked for this**, the message of yours that led to it. On a wide screen
+  **You asked for this**, the message of yours that led to it; a picture in it
+  shows as **Image #1**: hover it to see the picture, click it (tap it on the
+  phone) to open it. On a wide screen
   the list beside the card highlights the current item. Click another item to jump
   to it, or expand **Done** to see what you handled. A status with a Live page
   shows the page itself, to read and scroll right there

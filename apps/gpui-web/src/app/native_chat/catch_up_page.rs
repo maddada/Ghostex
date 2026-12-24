@@ -203,7 +203,7 @@ impl NativeChatView {
                 .child(
                     gpui::canvas(
                         |_, _, _| {},
-                        move |bounds, _, _, _| {
+                        move |bounds, _, window, _| {
                             let request = js_sys::Object::new();
                             let set = |key: &str, value: JsValue| {
                                 let _ =
@@ -214,6 +214,22 @@ impl NativeChatView {
                             set("y", JsValue::from_f64(f32::from(bounds.origin.y) as f64));
                             set("w", JsValue::from_f64(f32::from(bounds.size.width) as f64));
                             set("h", JsValue::from_f64(f32::from(bounds.size.height) as f64));
+                            let holes = js_sys::Array::new();
+                            for cover in window.native_view_covers() {
+                                let hole = cover.intersect(&bounds);
+                                if hole.size.width > px(0.5) && hole.size.height > px(0.5) {
+                                    let hole = [
+                                        hole.left() - bounds.left(),
+                                        hole.top() - bounds.top(),
+                                        hole.right() - bounds.left(),
+                                        hole.bottom() - bounds.top(),
+                                    ];
+                                    holes.push(&js_sys::Array::from_iter(
+                                        hole.map(|edge| JsValue::from_f64(f32::from(edge) as f64)),
+                                    ));
+                                }
+                            }
+                            set("holes", holes.into());
                             call_page(request.into());
                         },
                     )
