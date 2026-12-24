@@ -2,7 +2,7 @@
 //! and which projects the Inbox shows. Their rows come back as `inboxMenu` commands
 //! (native_sidebar/actions.rs).
 
-use ghostex_gx_core::{InboxList, InboxProject, MachineId, SessionKey};
+use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
 use gpui::{
     AnyElement, Bounds, Context, IntoElement as _, StatefulInteractiveElement as _, Window, point,
     px,
@@ -58,6 +58,79 @@ pub(super) fn choices(session: &SessionKey, row: &Value) -> Vec<Value> {
             item
         })
         .collect()
+}
+
+/// What a row's ⋯ and right-click have besides its buttons. `key` names the item in Catch up while
+/// it is the one on screen; `gone` when it was answered somewhere else.
+pub(super) fn item_menu(
+    session: &SessionKey,
+    row: &Value,
+    key: Option<&str>,
+    gone: bool,
+) -> Vec<Value> {
+    let command = |op: &str| {
+        json!({
+            "type": "inboxMenu",
+            "op": op,
+            "machineId": session.machine.remote_id(),
+            "projectId": session.project_id,
+            "sessionId": session.session_id,
+        })
+    };
+    let mut chat = command("chat");
+    if row["finished"] != true && !gone {
+        chat["ask"] = row["id"].clone();
+    }
+    let mut items = vec![json!({ "label": "Open chat", "icon": "message", "command": chat })];
+    if row["page"].is_object() {
+        let mut page = command("page");
+        page["url"] = row["page"]["url"].clone();
+        items.push(json!({
+            "label": "Open page on its own",
+            "icon": "external-link",
+            "command": page,
+        }));
+    }
+    if let Some(key) = key.filter(|_| row["dismiss"].is_object() && !gone) {
+        items.push(json!({
+            "label": row["dismiss"]["label"],
+            "icon": "x",
+            "detail": "Takes it out of your Inbox",
+            "command": run_command(
+                "notNeeded",
+                key,
+                text(&row["dismiss"], "label"),
+                &row["dismiss"]["command"],
+            ),
+        }));
+    }
+    items
+}
+
+/// Catch up's Snooze: the row's own lengths, which also move the run on.
+pub(super) fn snooze_menu(row: &Value, key: &str) -> Vec<Value> {
+    row["snooze"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|choice| {
+            let mut choice = choice.clone();
+            if choice["command"].is_object() {
+                choice["command"] = run_command("snoozed", key, "Snoozed", &choice["command"]);
+            }
+            choice
+        })
+        .collect()
+}
+
+fn run_command(op: &str, key: &str, words: &str, command: &Value) -> Value {
+    json!({
+        "type": "inboxMenu",
+        "op": op,
+        "key": key,
+        "words": words,
+        "command": command,
+    })
 }
 
 pub(super) fn project_menu(project: &InboxProject) -> Vec<Value> {
@@ -180,6 +253,33 @@ impl GhostexGpuiApp {
                     Some(text(command, "words").to_string()),
                     cx,
                 );
+            }
+            op @ ("snoozed" | "notNeeded") => {
+                let mark = if op == "snoozed" {
+                    InboxMark::Snoozed
+                } else {
+                    InboxMark::NotNeeded
+                };
+                self.inbox_run_answer(
+                    &InboxStepId::One(text(command, "key").to_string()),
+                    mark,
+                    text(command, "words"),
+                    command["command"].clone(),
+                    cx,
+                );
+            }
+            op @ ("chat" | "page") => {
+                let session = SessionKey {
+                    machine,
+                    project_id,
+                    session_id: text(command, "sessionId").to_string(),
+                };
+                if op == "chat" {
+                    let ask = command["ask"].as_str().map(str::to_string);
+                    self.open_inbox_chat(&session, ask, cx);
+                } else {
+                    self.open_inbox_page(&session, text(command, "url"), cx);
+                }
             }
             "mute" => self.gx_store_choose_inbox_project(
                 machine,

@@ -177,6 +177,7 @@ pub fn rows_split(
             "snooze": snooze,
             "chips": [],
             "needs": true,
+            "holds": item["holds"] == true,
         });
         row["showInChat"] = show_in_chat(turns, at, &key);
         // If a to-do (e.g. from an older server) links a Live page that is not already open in

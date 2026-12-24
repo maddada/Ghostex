@@ -17,10 +17,10 @@ use wasm_bindgen::closure::Closure;
 
 use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
-use crate::app::gx_store::PageAsk;
 use crate::app::page_change_box::{
     ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost, is_change_box_message,
 };
+use crate::app::web_page::{self, call_global, page_id, page_url};
 
 const CHANGE_BOX_HANDLER: &str = "ghostexCatchUpPageChangeBox";
 
@@ -42,31 +42,12 @@ impl PageChangeHost for NativeChatView {
     }
 
     fn tell_page(&mut self, state: ChangeBoxState, _: &mut Context<Self>) {
-        call_global("ghostexTellCatchUpPage", &[JsValue::from_str(state.name())]);
+        web_page::tell(state);
     }
 
     /// Nothing to do: the chat was told the page is being changed (`tell_page_change`), and Catch
     /// up goes on to its next card.
     fn close_asked_page(&mut self, _: &mut Context<Self>) {}
-}
-
-fn call_global(name: &str, args: &[JsValue]) -> Option<JsValue> {
-    let global = js_sys::global();
-    let function = js_sys::Reflect::get(&global, &JsValue::from_str(name)).ok()?;
-    wasm_bindgen::JsCast::dyn_ref::<js_sys::Function>(&function)?
-        .apply(&JsValue::NULL, &args.iter().collect::<js_sys::Array>())
-        .ok()
-}
-
-/// The page id in a `/visual/<id>` address, as the desktop's `page_id` reads it.
-fn page_id(url: &str) -> Option<String> {
-    let id: String = url
-        .split_once("/visual/")?
-        .1
-        .chars()
-        .take_while(char::is_ascii_hexdigit)
-        .collect();
-    (!id.is_empty()).then_some(id)
 }
 
 /// gxserver's word on the page (`readVisualPageSource`), from the computer that serves it.
@@ -155,7 +136,7 @@ pub(crate) fn tell_page_change(phase: &str, page_id: &str, title: &str, note: &s
     ] {
         let _ = js_sys::Reflect::set(&said, &JsValue::from_str(key), &JsValue::from_str(value));
     }
-    call_global("ghostexCatchUpPageSubmit", &[said.into()]);
+    call_global("ghostexPageSaidHere", &[said.into()]);
 }
 
 impl Drop for CatchUpPage {
@@ -170,7 +151,7 @@ impl Drop for CatchUpPage {
             }
         }
         if !self.url.is_empty() {
-            call_page(JsValue::NULL);
+            web_page::take_down(web_page::CHAT);
         }
     }
 }
@@ -195,46 +176,6 @@ fn clear_submit_handler_if_same(handler: &Closure<dyn FnMut(JsValue)>) {
             set_submit_handler(None);
         }
     }
-}
-
-fn call_page(request: JsValue) {
-    let Ok(place) =
-        js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("ghostexCatchUpPage"))
-    else {
-        return;
-    };
-    if let Some(place) = wasm_bindgen::JsCast::dyn_ref::<js_sys::Function>(&place) {
-        let _ = place.call1(&JsValue::NULL, &request);
-    }
-}
-
-fn page_url(url: &str, light: bool) -> String {
-    let base = url.split('#').next().unwrap_or(url);
-    let (path, query) = base.split_once('?').unwrap_or((base, ""));
-    let query = if query.split('&').any(|pair| pair == "gx-page-script=1") {
-        query.to_string()
-    } else if query.is_empty() {
-        "gx-page-script=1".to_string()
-    } else {
-        format!("{query}&gx-page-script=1")
-    };
-    let query = if query.split('&').any(|pair| pair.starts_with("gx-surface=")) {
-        query
-    } else {
-        format!("{query}&gx-surface=web_catch_up")
-    };
-    let query = if query.split('&').any(|pair| pair == "gx-bar=1") {
-        query
-    } else {
-        format!("{query}&gx-bar=1")
-    };
-    let query = if query.split('&').any(|pair| pair == "gx-change-box=1") {
-        query
-    } else {
-        format!("{query}&gx-change-box=1")
-    };
-    let theme = if light { "light" } else { "dark" };
-    format!("{path}?{query}#gx-theme={theme}")
 }
 
 impl NativeChatView {
@@ -354,24 +295,8 @@ impl NativeChatView {
             self.board.catch_up_page._submit_closure = Some(closure);
             self.board.catch_up_page._submit_task = Some(cx.spawn(async move |this, cx| {
                 while let Some(action) = rx.next().await {
-                    let ask = match action["type"].as_str() {
-                        Some("pageChangePending") => Some(PageAsk::OnItsWay),
-                        Some("pageChangeSettled") => Some(PageAsk::Taken),
-                        Some("pageChangeFailed") => Some(PageAsk::NotSent),
-                        _ => None,
-                    };
-                    let page_id = action["pageId"].as_str().unwrap_or_default().to_string();
-                    let Ok(app) = this.update(cx, |chat, cx| {
-                        chat.invoke(action, cx);
-                        chat.config.app.clone()
-                    }) else {
+                    if this.update(cx, |chat, cx| chat.invoke(action, cx)).is_err() {
                         break;
-                    };
-                    // The Inbox lists every project's pages, whichever chat this one is in.
-                    if let Some((ask, app)) = ask.zip(app) {
-                        let _ = app.update(cx, |app, cx| {
-                            app.gx_store_inbox_page_asked(&page_id, ask, cx);
-                        });
                     }
                 }
             }));
@@ -388,20 +313,7 @@ impl NativeChatView {
                         gpui::canvas(
                             |_, _, _| {},
                             move |bounds, _, _, _| {
-                                let request = js_sys::Object::new();
-                                let set = |key: &str, value: JsValue| {
-                                    let _ = js_sys::Reflect::set(
-                                        &request,
-                                        &JsValue::from_str(key),
-                                        &value,
-                                    );
-                                };
-                                set("url", JsValue::from_str(&load));
-                                set("x", JsValue::from_f64(f32::from(bounds.origin.x) as f64));
-                                set("y", JsValue::from_f64(f32::from(bounds.origin.y) as f64));
-                                set("w", JsValue::from_f64(f32::from(bounds.size.width) as f64));
-                                set("h", JsValue::from_f64(f32::from(bounds.size.height) as f64));
-                                call_page(request.into());
+                                web_page::place(web_page::CHAT, &load, bounds);
                             },
                         )
                         .size_full(),
@@ -480,7 +392,7 @@ impl NativeChatView {
         if !self.board.catch_up_page.url.is_empty() {
             self.board.catch_up_page.url.clear();
             self.board.catch_up_page.change_box.close();
-            call_page(JsValue::NULL);
+            web_page::take_down(web_page::CHAT);
         }
     }
 

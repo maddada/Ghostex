@@ -164,7 +164,7 @@ mod work_topic;
 mod worktree_tray;
 
 mod code_block;
-mod keyboard;
+pub(crate) mod keyboard;
 pub(crate) mod links_pill;
 mod markdown_links;
 pub(crate) mod minimized_pages;

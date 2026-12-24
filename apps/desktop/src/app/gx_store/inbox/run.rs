@@ -1,0 +1,250 @@
+//! Catch up through the Inbox of every project, kept beside the lists it runs over: the page
+//! (app/native_inbox/run/) draws it, and it goes on where it was when the reader left the page for
+//! a chat. gx-core `inbox_run.rs` has its rules.
+
+use std::rc::Rc;
+
+use ghostex_gx_core::{InboxMark, InboxRun, InboxRunPhase, InboxStepId};
+use serde_json::Value;
+use web_time::{Duration, Instant};
+
+use super::{InboxAnswer, InboxItemRef, UNDO};
+use crate::GhostexGpuiApp;
+
+/// How long a run waits for a reader who left it for a chat.
+const RESUMES_WITHIN: Duration = Duration::from_secs(30 * 60);
+
+pub(crate) struct OpenRun {
+    /// Shared with the page while it draws.
+    run: Rc<InboxRun>,
+    used: Instant,
+    undo_until: Instant,
+}
+
+impl OpenRun {
+    pub(super) fn run(&self) -> &InboxRun {
+        &self.run
+    }
+
+    pub(super) fn change(&mut self) -> &mut InboxRun {
+        Rc::make_mut(&mut self.run)
+    }
+}
+
+impl GhostexGpuiApp {
+    pub(crate) fn inbox_run(&self) -> Option<Rc<InboxRun>> {
+        self.gx_store
+            .inbox
+            .run
+            .as_ref()
+            .map(|open| open.run.clone())
+    }
+
+    /// The ▶ on the sidebar's Inbox row: the page, with Catch up open on it.
+    pub(crate) fn open_inbox_catch_up(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.inbox_run().is_none() && self.gx_store.inbox.list().shown().next().is_none() {
+            self.dispatch_gpui_app_modal_toast("info", "You're all caught up", "", cx);
+            return;
+        }
+        self.show_inbox_page(cx);
+        self.start_inbox_run(cx);
+    }
+
+    /// Catch up on the page. A run that is already going on stays as it is.
+    pub(crate) fn start_inbox_run(&mut self, cx: &mut gpui::Context<Self>) {
+        self.let_go_of_old_inbox_run();
+        let going = self
+            .inbox_run()
+            .is_some_and(|run| run.phase != InboxRunPhase::End);
+        if !going {
+            let list = self.gx_store.inbox.list();
+            if list.shown().next().is_none() {
+                return;
+            }
+            self.hold_inbox_run(InboxRun::new(&list));
+        }
+        cx.notify();
+    }
+
+    /// A row pressed in the Inbox: its item beside the list, and Catch up goes on from it.
+    pub(crate) fn open_in_inbox_run(&mut self, id: InboxStepId, cx: &mut gpui::Context<Self>) {
+        self.let_go_of_old_inbox_run();
+        if self.inbox_run().is_none() {
+            let list = self.gx_store.inbox.list();
+            self.hold_inbox_run(InboxRun::new(&list));
+        }
+        self.with_inbox_run(|run| run.open(id), cx);
+    }
+
+    fn hold_inbox_run(&mut self, run: InboxRun) {
+        self.gx_store.inbox.run = Some(OpenRun {
+            run: Rc::new(run),
+            used: Instant::now(),
+            undo_until: Instant::now(),
+        });
+    }
+
+    pub(crate) fn stop_inbox_run(&mut self, cx: &mut gpui::Context<Self>) {
+        self.gx_store.inbox.run = None;
+        cx.notify();
+    }
+
+    /// The page is shown again: a run that ended or was left long ago is over, and one whose item
+    /// was answered in its chat meanwhile goes on to the next.
+    pub(crate) fn come_back_to_inbox_run(&mut self) {
+        self.let_go_of_old_inbox_run();
+        if (self.inbox_run()).is_some_and(|run| run.phase == InboxRunPhase::End) {
+            self.gx_store.inbox.run = None;
+        }
+        if let Some(open) = &mut self.gx_store.inbox.run {
+            open.used = Instant::now();
+            if open.run.answered_elsewhere() {
+                open.change().advance();
+            }
+        }
+    }
+
+    fn let_go_of_old_inbox_run(&mut self) {
+        let old = |open: &OpenRun| open.used.elapsed() > RESUMES_WITHIN;
+        if self.gx_store.inbox.run.as_ref().is_some_and(old) {
+            self.gx_store.inbox.run = None;
+        }
+    }
+
+    pub(crate) fn with_inbox_run(
+        &mut self,
+        change: impl FnOnce(&mut InboxRun),
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(open) = &mut self.gx_store.inbox.run {
+            open.used = Instant::now();
+            change(open.change());
+            cx.notify();
+        }
+    }
+
+    /// Later: the item stays in the Inbox and the run goes on.
+    pub(crate) fn inbox_run_later(&mut self, on: &InboxStepId, cx: &mut gpui::Context<Self>) {
+        self.inbox_run_take(on, InboxMark::Later, "Later", Vec::new(), cx);
+    }
+
+    pub(crate) fn inbox_run_skip(&mut self, project: &str, cx: &mut gpui::Context<Self>) {
+        self.with_inbox_run(|run| run.skip(project), cx);
+        self.hold_inbox_run_undo(cx);
+    }
+
+    /// Runs `command` for the item `on` and goes on.
+    pub(crate) fn inbox_run_answer(
+        &mut self,
+        on: &InboxStepId,
+        mark: InboxMark,
+        label: &str,
+        command: Value,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let InboxStepId::One(key) = on else { return };
+        let answers = vec![(key.clone(), command)];
+        self.inbox_run_take(on, mark, label, answers, cx);
+    }
+
+    /// Read, for one finished item or everything a project finished.
+    pub(crate) fn inbox_run_read(
+        &mut self,
+        on: &InboxStepId,
+        label: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let answers = self.inbox_run().map_or(Vec::new(), |run| {
+            let read = |entry: &&ghostex_gx_core::InboxRunEntry| {
+                (entry.key.clone(), entry.row["read"].clone())
+            };
+            run.taken().iter().map(read).collect()
+        });
+        self.inbox_run_take(on, InboxMark::Read, label, answers, cx);
+    }
+
+    fn inbox_run_take(
+        &mut self,
+        on: &InboxStepId,
+        mark: InboxMark,
+        label: &str,
+        commands: Vec<(String, Value)>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(run) = self.inbox_run().filter(|run| run.current() == Some(on)) else {
+            return;
+        };
+        let answers: Vec<InboxAnswer> = commands
+            .into_iter()
+            .filter(|(_, command)| command.is_object())
+            .filter_map(|(key, command)| {
+                let entry = run.entry(&key)?;
+                Some(InboxAnswer {
+                    item: InboxItemRef {
+                        session: run.session(entry)?,
+                        item: entry.row["id"].as_str()?.to_string(),
+                    },
+                    offer: entry.row["offer"].as_str().unwrap_or_default().to_string(),
+                    command,
+                })
+            })
+            .collect();
+        if mark != InboxMark::Later && answers.is_empty() {
+            return;
+        }
+        let sent = (!answers.is_empty()).then(|| uuid::Uuid::new_v4().to_string());
+        self.with_inbox_run(|run| run.take(mark, label, sent.clone()), cx);
+        self.hold_inbox_run_undo(cx);
+        if let Some(sent) = sent {
+            let words = self
+                .inbox_run()
+                .and_then(|run| run.undoable())
+                .map(|undo| undo.words.clone());
+            self.gx_store_send_inbox_answers(sent, answers, words, cx);
+        }
+    }
+
+    fn hold_inbox_run_undo(&mut self, cx: &mut gpui::Context<Self>) {
+        if let Some(open) = &mut self.gx_store.inbox.run {
+            open.undo_until = Instant::now() + UNDO;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UNDO).await;
+            let _ = this.update(cx, |app, cx| {
+                if let Some(open) = &mut app.gx_store.inbox.run
+                    && open.undo_until <= Instant::now()
+                {
+                    open.change().forget_undo();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Takes the last thing back, with what was sent for it.
+    pub(crate) fn inbox_run_undo(&mut self, cx: &mut gpui::Context<Self>) {
+        let mut sent = None;
+        self.with_inbox_run(|run| sent = run.undo(), cx);
+        if let Some(sent) = sent {
+            self.gx_store_undo_inbox_answers(&sent, cx);
+        }
+    }
+
+    pub(super) fn inbox_run_undo_landed(&mut self) {
+        if let Some(open) = &mut self.gx_store.inbox.run {
+            open.change().undo_landed();
+        }
+    }
+
+    /// A Live page was sent, asked to be changed, or could not be.
+    pub(super) fn inbox_run_page_asked(&mut self, page_id: &str, sent: bool) {
+        if let Some(open) = &mut self.gx_store.inbox.run {
+            if sent {
+                open.change().page_sent(page_id);
+            } else {
+                open.change().page_not_sent(page_id);
+            }
+        }
+    }
+}

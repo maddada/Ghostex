@@ -101,7 +101,7 @@ impl GhostexGpuiApp {
                 ))
                 .on_click(cx.listener(|app, _, _, cx| {
                     cx.stop_propagation();
-                    app.start_inbox_tour(cx);
+                    app.open_inbox_catch_up(cx);
                 }))
         });
         let row = self.sidebar_focus_stop(

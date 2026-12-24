@@ -1,0 +1,590 @@
+//! The Inbox beside an item: Urgent, then every project, with what is open now highlighted, what
+//! is done checked, and a project that is done folded to one line.
+
+use ghostex_gx_core::{
+    InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunPhase, InboxRunProject, InboxRunSection,
+    InboxSectionState, InboxStepId,
+};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, Context, FontWeight, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, div, px,
+};
+use gpui_component::{ElementExt as _, h_flex, v_flex};
+use web_time::Duration;
+
+use super::parts::tick_box;
+use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
+use crate::app::element::count_badge;
+use crate::app::native_inbox::page::InboxPage;
+use crate::app::native_inbox::parts::{SMALL_TEXT, age};
+use crate::app::native_inbox::rows::{mark, text};
+use crate::app::native_sidebar::status::QUESTION_COLOR;
+use crate::app::screenshot_mode::masked_string;
+use crate::app::window::native_modal_kit::{
+    ModalPalette, app_vertical_scrollbar, hsla, modal_icon, rgba_of, ui_focus_ring_inset,
+    ui_hover_wash,
+};
+
+const TEXT: f32 = 13.0;
+const HEAD: f32 = 32.0;
+const ROW: f32 = 30.0;
+/// The list moves aside in this time.
+const MOVES_IN: Duration = Duration::from_millis(280);
+
+impl InboxPage {
+    pub(super) fn render_run_list(
+        &self,
+        run: &InboxRun,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let width = if self.is_narrow() {
+            LIST_WIDTH_NARROW
+        } else {
+            LIST_WIDTH
+        };
+        let sections = run.sections();
+        let count = sections.len();
+        let mut column = v_flex().w_full().px(px(8.0)).py(px(4.0));
+        for (at, section) in sections.iter().enumerate() {
+            column = column.child(
+                v_flex()
+                    .w_full()
+                    .py(px(5.0))
+                    .when(at + 1 < count, |section| {
+                        section.border_b_1().border_color(hsla(p.hairline))
+                    })
+                    .children(self.run_section(run, section, p, cx)),
+            );
+        }
+        let from = self.page_width().min(4_000.0);
+        let still = cx.reduce_motion() || self.page_bounds.get().is_none();
+        let list = div()
+            .relative()
+            .flex_shrink_0()
+            .h_full()
+            .border_r_1()
+            .border_color(hsla(p.hairline))
+            .child(
+                div()
+                    .id("inbox-run-list")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.run_view.list_scroll)
+                    .child(column),
+            )
+            .child(app_vertical_scrollbar(&self.run_view.list_scroll));
+        if still {
+            return list.w(px(width)).into_any_element();
+        }
+        list.with_animation(
+            "inbox-run-list-in",
+            Animation::new(MOVES_IN).with_easing(gpui::ease_out_quint()),
+            move |list, at| list.w(px(from + (width - from) * at)),
+        )
+        .into_any_element()
+    }
+
+    /// A section's head and its rows; the head alone for a project that is done or left out.
+    fn run_section(
+        &self,
+        run: &InboxRun,
+        section: &InboxRunSection<'_>,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let starting = run.phase == InboxRunPhase::Start;
+        let state = run.section_state(section);
+        if starting {
+            let off = section
+                .project
+                .is_some_and(|project| run.is_off(&project.key));
+            let mut lines = vec![self.run_start_head(run, section, p, cx)];
+            if !off {
+                lines.extend(self.run_rows(run, section, p, cx));
+            }
+            return lines;
+        }
+        match state {
+            InboxSectionState::Open => {
+                let mut lines = vec![self.run_head(run, section, p, cx)];
+                lines.extend(self.run_rows(run, section, p, cx));
+                lines
+            }
+            InboxSectionState::Skipped => vec![self.run_fold(run, section, None, p, cx)],
+            InboxSectionState::Done(words) => {
+                vec![self.run_fold(run, section, Some(words), p, cx)]
+            }
+        }
+    }
+
+    fn run_name(
+        &self,
+        project: Option<&InboxRunProject>,
+        quiet: bool,
+        p: &ModalPalette,
+        cx: &gpui::App,
+    ) -> Vec<AnyElement> {
+        let mut parts = Vec::new();
+        if let Some(project) = project {
+            parts.push(self.run_tile(project, p, cx));
+        }
+        parts.push(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(TEXT))
+                .font_weight(if quiet {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::SEMIBOLD
+                })
+                .text_color(hsla(if quiet { p.muted } else { p.foreground }))
+                .child(match project {
+                    Some(project) => masked_string(project.name.clone()),
+                    None => "Urgent".to_string(),
+                })
+                .into_any_element(),
+        );
+        if let Some(computer) = project.and_then(|project| project.computer.clone()) {
+            parts.push(
+                h_flex()
+                    .min_w_0()
+                    .gap(px(4.0))
+                    .text_size(px(SMALL_TEXT))
+                    .text_color(hsla(p.muted))
+                    .child(modal_icon("titlebar/device-desktop.svg", 13.0, p.muted))
+                    .child(div().min_w_0().truncate().child(masked_string(computer)))
+                    .into_any_element(),
+            );
+        }
+        parts
+    }
+
+    /// The project's icon or letter, as the list draws it.
+    pub(super) fn run_tile(
+        &self,
+        project: &InboxRunProject,
+        p: &ModalPalette,
+        cx: &gpui::App,
+    ) -> AnyElement {
+        self.tile_of(&project.machine, &project.project_id, &project.name, p, cx)
+    }
+
+    fn run_counts(&self, section: &InboxRunSection<'_>, p: &ModalPalette) -> Vec<AnyElement> {
+        let waits = |entry: &&&InboxRunEntry| {
+            !entry.gone && matches!(entry.mark, None | Some(InboxMark::Later))
+        };
+        let count = |wanted: &dyn Fn(InboxPart) -> bool| {
+            (section.entries.iter())
+                .filter(waits)
+                .filter(|entry| wanted(entry.part))
+                .count()
+        };
+        [
+            (
+                count(&|part| matches!(part, InboxPart::Quick | InboxPart::Page)),
+                gpui::rgb(QUESTION_COLOR),
+            ),
+            (
+                count(&|part| part == InboxPart::Review),
+                crate::app::native_chat::review_blue(p.light),
+            ),
+            (count(&|part| part == InboxPart::Finished), p.success),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, color)| count_badge(count.to_string(), hsla(color), 1.0).into_any_element())
+        .collect()
+    }
+
+    fn run_head(
+        &self,
+        run: &InboxRun,
+        section: &InboxRunSection<'_>,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let group = SharedString::from(format!(
+            "inbox-run-head-{}",
+            section.project.map_or("urgent", |project| &project.key)
+        ));
+        // The one that is open has its Skip over the item.
+        let here = run.can_skip().map(|project| project.key.clone());
+        let skip = section
+            .project
+            .filter(|project| here.is_some() && here.as_ref() != Some(&project.key))
+            .filter(|_| {
+                section
+                    .entries
+                    .iter()
+                    .any(|entry| entry.mark.is_none() && !entry.gone)
+            })
+            .map(|project| project.key.clone());
+        let ring = p.focus_border;
+        let (ink, wash) = (p.foreground, ui_hover_wash(p.foreground));
+        h_flex()
+            .group(group.clone())
+            .w_full()
+            .h(px(HEAD))
+            .pl(px(8.0))
+            .pr(px(4.0))
+            .gap(px(8.0))
+            .when(section.project.is_none(), |head| {
+                head.child(modal_icon(
+                    "titlebar/clock.svg",
+                    14.0,
+                    gpui::rgb(QUESTION_COLOR),
+                ))
+            })
+            .children(self.run_name(section.project, false, p, cx))
+            .children(self.run_counts(section, p))
+            .child(div().flex_1())
+            .when_some(skip, |head, project| {
+                head.child(
+                    div()
+                        .invisible()
+                        .group_hover(group.clone(), |skip| skip.visible())
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("inbox-run-skip-{project}")))
+                                .role(gpui::Role::Button)
+                                .aria_label("Skip this project")
+                                .tab_index(0)
+                                .focus_visible(move |skip| skip.shadow(ui_focus_ring_inset(ring)))
+                                .px(px(7.0))
+                                .rounded(px(6.0))
+                                .cursor_pointer()
+                                .text_size(px(SMALL_TEXT))
+                                .line_height(px(22.0))
+                                .text_color(hsla(p.muted))
+                                .hover(move |skip| skip.bg(hsla(wash)).text_color(hsla(ink)))
+                                .child("Skip")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let project = project.clone();
+                                    this.with_app(cx, move |app, cx| {
+                                        app.inbox_run_skip(&project, cx)
+                                    });
+                                })),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Before Start, a press anywhere on a project's head takes it in or out.
+    fn run_start_head(
+        &self,
+        run: &InboxRun,
+        section: &InboxRunSection<'_>,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(project) = section.project.filter(|_| run.projects().len() > 1) else {
+            return self.run_head(run, section, p, cx);
+        };
+        let on = !run.is_off(&project.key);
+        let key = project.key.clone();
+        let wash = ui_hover_wash(p.foreground);
+        let ring = p.focus_border;
+        h_flex()
+            .id(SharedString::from(format!("inbox-run-tick-{key}")))
+            .role(gpui::Role::CheckBox)
+            .aria_label(project.name.clone())
+            .aria_toggled(if on {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
+            .tab_index(0)
+            .focus_visible(move |head| head.shadow(ui_focus_ring_inset(ring)))
+            .w_full()
+            .h(px(HEAD))
+            .px(px(8.0))
+            .gap(px(8.0))
+            .rounded(px(8.0))
+            .cursor_pointer()
+            .hover(move |head| head.bg(hsla(wash)))
+            .when(!on, |head| head.opacity(0.5))
+            .child(tick_box(on, p))
+            .children(self.run_name(Some(project), false, p, cx))
+            .children(self.run_counts(section, p))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let key = key.clone();
+                this.run_step(cx, move |run| run.toggle_project(&key));
+            }))
+            .into_any_element()
+    }
+
+    /// The projects to tick when the page is too narrow for the list.
+    pub(super) fn run_ticks(
+        &self,
+        run: &InboxRun,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        run.sections()
+            .iter()
+            .filter(|section| section.project.is_some() && run.projects().len() > 1)
+            .map(|section| self.run_start_head(run, section, p, cx))
+            .collect()
+    }
+
+    /// A section with nothing left in it; `words` is `None` for a skipped project, which a press
+    /// brings back.
+    fn run_fold(
+        &self,
+        run: &InboxRun,
+        section: &InboxRunSection<'_>,
+        words: Option<String>,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let name = section.project.map_or("urgent", |project| &project.key);
+        let skipped = words.is_none();
+        let back = skipped.then(|| section.project.map(|project| project.key.clone()));
+        let later = section
+            .entries
+            .iter()
+            .map(|entry| InboxStepId::One(entry.key.clone()))
+            .find(|id| run.opens(id));
+        let icon = if skipped {
+            "titlebar/chevron-right.svg"
+        } else if later.is_some() {
+            "titlebar/clock.svg"
+        } else {
+            "titlebar/check.svg"
+        };
+        let presses = skipped || later.is_some();
+        let wash = ui_hover_wash(p.foreground);
+        let ring = p.focus_border;
+        h_flex()
+            .id(SharedString::from(format!("inbox-run-fold-{name}")))
+            .w_full()
+            .h(px(HEAD))
+            .px(px(8.0))
+            .gap(px(8.0))
+            .rounded(px(8.0))
+            .child(modal_icon(icon, 14.0, p.muted))
+            .children(self.run_name(section.project, true, p, cx))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(SMALL_TEXT))
+                    .text_color(hsla(p.muted))
+                    .child(words.unwrap_or_else(|| "Skipped".to_string())),
+            )
+            .when(presses, |line| {
+                line.role(gpui::Role::Button)
+                    .aria_label("Go back to it")
+                    .tab_index(0)
+                    .focus_visible(move |line| line.shadow(ui_focus_ring_inset(ring)))
+                    .cursor_pointer()
+                    .hover(move |line| line.bg(hsla(wash)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let (back, later) = (back.clone().flatten(), later.clone());
+                        this.run_step(cx, move |run| match (back, later) {
+                            (Some(project), _) => run.unskip(&project),
+                            (None, Some(id)) => run.open(id),
+                            _ => {}
+                        });
+                    }))
+            })
+            .into_any_element()
+    }
+
+    fn run_rows(
+        &self,
+        run: &InboxRun,
+        section: &InboxRunSection<'_>,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let (finished, asked): (Vec<&InboxRunEntry>, Vec<&InboxRunEntry>) = section
+            .entries
+            .iter()
+            .copied()
+            .partition(|entry| entry.part == InboxPart::Finished && section.project.is_some());
+        let mut rows: Vec<AnyElement> = asked
+            .into_iter()
+            .map(|entry| self.run_row(run, entry, p, cx))
+            .collect();
+        match (finished.as_slice(), section.project) {
+            ([only], _) => rows.push(self.run_row(run, only, p, cx)),
+            ([_, ..], Some(project)) => {
+                rows.push(self.run_finished_row(run, project, &finished, p, cx))
+            }
+            _ => {}
+        }
+        rows
+    }
+
+    fn run_line(
+        &self,
+        run: &InboxRun,
+        id: InboxStepId,
+        on: bool,
+        dim: bool,
+        label: String,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let name = match &id {
+            InboxStepId::One(key) => format!("inbox-run-row-{key}"),
+            InboxStepId::Finished(project) => format!("inbox-run-finished-{project}"),
+        };
+        let wash = ui_hover_wash(p.foreground);
+        let ring = p.focus_border;
+        let opens = run.opens(&id);
+        let (reveal, scroll) = (
+            self.run_view.reveal.clone(),
+            self.run_view.list_scroll.clone(),
+        );
+        h_flex()
+            .id(SharedString::from(name))
+            .relative()
+            .w_full()
+            .h(px(ROW))
+            .px(px(8.0))
+            .gap(px(8.0))
+            .rounded(px(8.0))
+            .text_size(px(TEXT))
+            .when(dim, |row| row.opacity(0.45))
+            .when(on, |row| row.bg(hsla(rgba_of(p.foreground, 0.1))))
+            .when(opens, |row| {
+                row.role(gpui::Role::Button)
+                    .aria_label(label)
+                    .tab_index(0)
+                    .focus_visible(move |row| row.shadow(ui_focus_ring_inset(ring)))
+                    .cursor_pointer()
+                    .when(!on, |row| row.hover(move |row| row.bg(hsla(wash))))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let id = id.clone();
+                        this.run_step(cx, move |run| run.open(id));
+                    }))
+            })
+            .when(on, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .on_prepaint(move |bounds, window, _| {
+                            if !reveal.replace(false) {
+                                return;
+                            }
+                            let view = scroll.bounds();
+                            let over = view.top() + px(44.0) - bounds.top();
+                            let under = bounds.bottom() + px(44.0) - view.bottom();
+                            let mut offset = scroll.offset();
+                            if over > px(0.0) {
+                                offset.y = (offset.y + over).min(px(0.0));
+                            } else if under > px(0.0) {
+                                offset.y = (offset.y - under).max(-scroll.max_offset().y);
+                            } else {
+                                return;
+                            }
+                            scroll.set_offset(offset);
+                            window.refresh();
+                        }),
+                )
+            })
+    }
+
+    fn run_row(
+        &self,
+        run: &InboxRun,
+        entry: &InboxRunEntry,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = InboxStepId::One(entry.key.clone());
+        let on = run.current() == Some(&id);
+        let title = masked_string(text(&entry.row, "title"));
+        let done = entry.mark.is_some() || entry.gone;
+        let (icon, color) = match entry.mark {
+            Some(InboxMark::Later) => ("titlebar/clock.svg", p.muted),
+            _ if done => ("titlebar/check.svg", p.muted),
+            _ => mark(&entry.row, p),
+        };
+        let review = &entry.row["review"];
+        let quiet = done || (entry.part == InboxPart::Finished) || review["opened"] == true;
+        let dim = !done && !run.in_scope(entry);
+        self.run_line(run, id, on, dim, title.clone(), p, cx)
+            .child(modal_icon(icon, 14.0, color))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(hsla(if quiet && !on { p.muted } else { p.foreground }))
+                    .child(title),
+            )
+            .when(entry.fresh && !done, |row| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .px(px(7.0))
+                        .rounded_full()
+                        .bg(hsla(rgba_of(p.foreground, 0.14)))
+                        .text_size(px(11.0))
+                        .line_height(px(18.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(hsla(p.foreground))
+                        .child("New"),
+                )
+            })
+            .child(row_age(entry.row["at"].as_i64(), p))
+            .into_any_element()
+    }
+
+    fn run_finished_row(
+        &self,
+        run: &InboxRun,
+        project: &InboxRunProject,
+        entries: &[&InboxRunEntry],
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = InboxStepId::Finished(project.key.clone());
+        let on = run.current() == Some(&id)
+            || entries
+                .iter()
+                .any(|entry| run.current() == Some(&InboxStepId::One(entry.key.clone())));
+        let done = entries.iter().all(|entry| entry.mark.is_some());
+        let later = entries
+            .iter()
+            .any(|entry| entry.mark == Some(InboxMark::Later));
+        let (icon, color) = match (done, later) {
+            (true, true) => ("titlebar/clock.svg", p.muted),
+            (true, false) => ("titlebar/check.svg", p.muted),
+            _ => ("titlebar/circle-check.svg", p.success),
+        };
+        let dim = !done && entries.iter().all(|entry| !run.in_scope(entry));
+        let label = format!("{} finished", entries.len());
+        self.run_line(run, id, on, dim, label.clone(), p, cx)
+            .child(modal_icon(icon, 14.0, color))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(hsla(if on { p.foreground } else { p.muted }))
+                    .child(label),
+            )
+            .into_any_element()
+    }
+}
+
+pub(super) fn row_age(at: Option<i64>, p: &ModalPalette) -> AnyElement {
+    div()
+        .flex_shrink_0()
+        .min_w(px(28.0))
+        .text_right()
+        .text_size(px(SMALL_TEXT))
+        .text_color(hsla(p.muted))
+        .child(age(at))
+        .into_any_element()
+}

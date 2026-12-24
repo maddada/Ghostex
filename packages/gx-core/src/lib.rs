@@ -40,6 +40,7 @@ pub mod handoff_prefs;
 pub mod handoff_target;
 pub mod hud;
 mod inbox_list;
+mod inbox_run;
 pub mod indicators;
 mod keys;
 pub mod machine_short_names;
@@ -115,6 +116,10 @@ pub use crate::focus::{
 pub use crate::inbox_list::{
     joined_inbox, InboxList, InboxProject, InboxStop, MachineInbox, INBOX_READ_ENDPOINT,
     INBOX_UPDATE_ENDPOINT,
+};
+pub use crate::inbox_run::{
+    InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunPhase, InboxRunProject, InboxRunSection,
+    InboxRunStep, InboxSectionState, InboxStepId, InboxTally,
 };
 pub use crate::keys::{
     decode_uri_component, encode_uri_component, encode_workspace_subgroup_id,

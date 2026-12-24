@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use crate::effect::Effect;
 use crate::event::Event;
+use crate::extras::inbox_catch_up::items;
 use crate::state::{ChatContext, ReadKind};
 use crate::wire::{ChatRpcMethod, RpcOutcome};
 use crate::{ChatCore, UserAction};
@@ -79,13 +80,25 @@ impl HeadlessChat {
 
     /// `{pings, finished, snoozed}` (`extras/inbox_catch_up/items.rs`), or `None` with nothing open.
     pub fn items(&self) -> Option<Value> {
-        crate::extras::inbox_catch_up::items::items(self.core.state(), &self.context)
+        items::items(self.core.state(), &self.context)
     }
 
     /// Runs a row's command and gives the calls it makes. An empty list means it did nothing: what
     /// it answers is gone, or it was refused ([`Self::refusal`]).
     pub fn run(&mut self, command: &Value) -> Vec<Call> {
         self.refusal = None;
+        let replied;
+        let command = if command["type"] == items::REPLY {
+            match items::reply_command(self.core.state(), &self.context, command) {
+                Some(own) => {
+                    replied = own;
+                    &replied
+                }
+                None => return Vec::new(),
+            }
+        } else {
+            command
+        };
         match serde_json::from_value::<UserAction>(command.clone()) {
             Ok(action) => self.drive(Event::Action(Box::new(action))),
             Err(_) => Vec::new(),
@@ -170,15 +183,41 @@ pub fn offer_of(item: &Value) -> String {
     .to_string()
 }
 
-/// Whether `command` is one `item` offers: an answer, its Read, its Approve or its Unsnooze.
+/// `command` without the fields its sender fills in (`fields`).
+fn without(command: &Value, fields: &[&str]) -> Value {
+    let mut command = command.clone();
+    if let Some(own) = command.as_object_mut() {
+        own.retain(|name, _| !fields.contains(&name.as_str()));
+    }
+    command
+}
+
+/// Whether `command` is one `item` offers: an answer, its Read, its Approve, its Not needed, its
+/// Unsnooze, a Snooze of any length, or words or ticks sent through its Reply.
 pub fn offers(item: &Value, command: &Value) -> bool {
+    const LENGTH: [&str; 3] = ["hours", "snoozeIndefinite", "snoozeUntil"];
+    const SENT: [&str; 2] = ["text", "picks"];
+    let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let picks = |command: &Value| {
+        rows(&command["picks"]).iter().all(|pick| {
+            rows(&item["choices"])
+                .iter()
+                .any(|choice| choice["label"] == *pick)
+        })
+    };
     command.is_object()
-        && (item["answers"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        && (rows(&item["answers"])
+            .iter()
             .any(|answer| answer["command"] == *command)
             || item["read"] == *command
             || item["review"]["approve"]["command"] == *command
-            || item["unsnooze"] == *command)
+            || item["dismiss"]["command"] == *command
+            || item["unsnooze"] == *command
+            || rows(&item["snooze"]).iter().any(|row| {
+                row["command"].is_object()
+                    && without(&row["command"], &LENGTH) == without(command, &LENGTH)
+            })
+            || (item["reply"]["command"].is_object()
+                && without(command, &SENT) == item["reply"]["command"]
+                && picks(command)))
 }

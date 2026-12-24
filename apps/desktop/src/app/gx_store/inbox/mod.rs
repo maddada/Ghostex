@@ -8,6 +8,7 @@
 
 mod asked;
 mod machines;
+mod run;
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -23,6 +24,7 @@ pub(crate) use asked::PageAsk;
 
 use super::gx_rpc;
 use crate::GhostexGpuiApp;
+use crate::app::model::GpuiRemoteGxserverRequestTarget;
 
 /// How long an answer can be taken back, as Catch up's (gx-chat-core `inbox_catch_up/held.rs`).
 pub(crate) const UNDO: Duration = Duration::from_millis(5_000);
@@ -37,11 +39,21 @@ pub(crate) struct InboxItemRef {
     pub(crate) item: String,
 }
 
-/// An answer that can still be taken back.
+/// What a click asks for on one item.
+#[derive(Clone, Debug)]
+pub(crate) struct InboxAnswer {
+    pub(crate) item: InboxItemRef,
+    /// The print of the row as the reader saw it.
+    pub(crate) offer: String,
+    pub(crate) command: Value,
+}
+
+/// One press that can still be taken back: one answer, or several (Read all).
 #[derive(Clone, Debug)]
 pub(crate) struct HeldInboxAnswer {
-    pub(crate) id: String,
-    pub(crate) item: InboxItemRef,
+    id: String,
+    /// Each answer's own id, and its item.
+    answers: Vec<(String, InboxItemRef)>,
     /// "Allow: Send the test order".
     pub(crate) words: String,
     pub(crate) until: Instant,
@@ -61,6 +73,7 @@ pub(crate) struct InboxHost {
     leaving: Vec<InboxItemRef>,
     asked: Vec<asked::AskedPage>,
     held: Vec<HeldInboxAnswer>,
+    run: Option<run::OpenRun>,
     /// The computers and whether each was online, as the last join saw them.
     machines: Vec<(MachineId, bool)>,
     joined: Rc<InboxList>,
@@ -133,17 +146,19 @@ impl GhostexGpuiApp {
         machine: MachineId,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.gx_store_read_inbox(machine, RETRY_FIRST, cx);
+        self.gx_store_read_inbox(machine, RETRY_FIRST, false, cx);
     }
 
     /// CDXC:Inbox 2026-12-24 WHY: any failed read used to empty the list in Ghostex web, as if
     /// nothing waited, and nothing asked again until something else changed. Only a Ghostex that
     /// says it has no Inbox for this app empties it; every other failure keeps the last list and
-    /// asks again after `retry`, waiting twice as long each time.
+    /// asks again after `retry`, waiting twice as long each time. `fresh` has gxserver look at its
+    /// chats again first, for something that just happened there.
     fn gx_store_read_inbox(
         &mut self,
         machine: MachineId,
         retry: Duration,
+        fresh: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(route) = self.gx_store_inbox_route(&machine) else {
@@ -152,7 +167,7 @@ impl GhostexGpuiApp {
         let call = self.gx_store.inbox.next_call();
         self.gx_store.inbox.reads.insert(machine.clone(), call);
         cx.spawn(async move |this, cx| {
-            let answer = gx_rpc(route, INBOX_READ_ENDPOINT, json!({})).await;
+            let answer = gx_rpc(route, INBOX_READ_ENDPOINT, json!({ "fresh": fresh })).await;
             let list = match answer {
                 Ok(list) => Some(list),
                 Err(error) if matches!(error.code.as_deref(), Some("notFound" | "forbidden")) => {
@@ -162,7 +177,8 @@ impl GhostexGpuiApp {
                     cx.background_executor().timer(retry).await;
                     let _ = this.update(cx, |this, cx| {
                         if this.gx_store.inbox.reads.get(&machine) == Some(&call) {
-                            this.gx_store_read_inbox(machine, (retry * 2).min(RETRY_LONGEST), cx);
+                            let retry = (retry * 2).min(RETRY_LONGEST);
+                            this.gx_store_read_inbox(machine, retry, fresh, cx);
                         }
                     });
                     return;
@@ -218,8 +234,11 @@ impl GhostexGpuiApp {
         if *store.inbox.joined != joined {
             store.inbox.joined = Rc::new(joined);
         }
+        let list = store.inbox.joined.clone();
+        if let Some(open) = &mut store.inbox.run {
+            open.change().sync(&list);
+        }
         self.refresh_open_inbox_projects_menu();
-        self.sync_inbox_tour(cx);
         cx.notify();
     }
 
@@ -247,7 +266,7 @@ impl GhostexGpuiApp {
         params: Value,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.gx_store_update_inbox(machine, params, "Your choice was not saved", None, cx);
+        self.gx_store_update_inbox(machine, params, "Your choice was not saved", cx);
     }
 
     /// Runs a row's own command. With `undo` words it can be taken back for a moment.
@@ -259,28 +278,60 @@ impl GhostexGpuiApp {
         undo: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.gx_store.inbox.leaving.contains(&item) {
+        let answer = InboxAnswer {
+            item,
+            offer: offer.to_string(),
+            command,
+        };
+        let id = uuid::Uuid::new_v4().to_string();
+        self.gx_store_send_inbox_answers(id, vec![answer], undo, cx);
+    }
+
+    /// The answers of one press, called `id` for its Undo. Each goes on its own, one after the
+    /// other on a computer, so an older gxserver takes several as well.
+    pub(crate) fn gx_store_send_inbox_answers(
+        &mut self,
+        id: String,
+        answers: Vec<InboxAnswer>,
+        undo: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let host = &mut self.gx_store.inbox;
+        let wait = if undo.is_some() { UNDO.as_millis() } else { 0 };
+        let mut held = Vec::new();
+        let mut calls: BTreeMap<MachineId, Vec<(InboxItemRef, Value)>> = BTreeMap::new();
+        for answer in answers {
+            if host.leaving.contains(&answer.item) {
+                continue;
+            }
+            let answer_id = uuid::Uuid::new_v4().to_string();
+            let session = &answer.item.session;
+            let params = json!({
+                "op": "answer",
+                "projectId": session.project_id,
+                "sessionId": session.session_id,
+                "item": answer.item.item,
+                "offer": answer.offer,
+                "command": answer.command,
+                "answerId": answer_id,
+                "waitMs": wait as u64,
+            });
+            let machine = session.machine.clone();
+            host.leaving.push(answer.item.clone());
+            held.push((answer_id, answer.item.clone()));
+            calls
+                .entry(machine)
+                .or_default()
+                .push((answer.item, params));
+        }
+        if calls.is_empty() {
             return;
         }
-        let id = uuid::Uuid::new_v4().to_string();
-        let wait = if undo.is_some() { UNDO.as_millis() } else { 0 };
-        let params = json!({
-            "op": "answer",
-            "projectId": item.session.project_id,
-            "sessionId": item.session.session_id,
-            "item": item.item,
-            "offer": offer,
-            "command": command,
-            "answerId": id,
-            "waitMs": wait as u64,
-        });
-        let host = &mut self.gx_store.inbox;
-        host.leaving.push(item.clone());
         host.held.retain(|held| held.until > Instant::now());
         if let Some(words) = undo {
             host.held.push(HeldInboxAnswer {
                 id,
-                item: item.clone(),
+                answers: held,
                 words,
                 until: Instant::now() + UNDO,
             });
@@ -290,29 +341,148 @@ impl GhostexGpuiApp {
             })
             .detach();
         }
-        let machine = item.session.machine.clone();
         self.gx_store_join_inbox(cx);
-        self.gx_store_update_inbox(machine, params, "Your answer was not sent", Some(item), cx);
+        for (machine, calls) in calls {
+            self.gx_store_send_inbox_calls(machine, calls, cx);
+        }
     }
 
-    /// Takes the newest answer back.
+    fn gx_store_send_inbox_calls(
+        &mut self,
+        machine: MachineId,
+        calls: Vec<(InboxItemRef, Value)>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let mut calls = calls.into_iter();
+            while let Some((item, params)) = calls.next() {
+                // Taken back before it went.
+                let wanted = this.update(cx, |this, _| this.gx_store.inbox.leaving.contains(&item));
+                if !wanted.unwrap_or(false) {
+                    continue;
+                }
+                let Ok(answer) = this.update(cx, |this, _| {
+                    let call = this.gx_store.inbox.next_call();
+                    let route = this.gx_store_inbox_route(&machine);
+                    async move { (call, update_inbox(route, params).await) }
+                }) else {
+                    return;
+                };
+                let (call, answer) = answer.await;
+                let failed = answer.is_err();
+                let left: Vec<InboxItemRef> = if failed {
+                    // Nothing more goes to a computer that did not take one.
+                    calls.by_ref().map(|(item, _)| item).collect()
+                } else {
+                    Vec::new()
+                };
+                let _ = this.update(cx, |this, cx| {
+                    let host = &mut this.gx_store.inbox;
+                    host.leaving
+                        .retain(|leaving| *leaving != item && !left.contains(leaving));
+                    if failed {
+                        this.gx_store_let_go_of_held(&item, &left);
+                    }
+                    this.gx_store_take_inbox_update(
+                        machine.clone(),
+                        call,
+                        answer,
+                        "Your answer was not sent",
+                        cx,
+                    );
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Answers that did not go through have no Undo.
+    fn gx_store_let_go_of_held(&mut self, item: &InboxItemRef, left: &[InboxItemRef]) {
+        let host = &mut self.gx_store.inbox;
+        let mut over = Vec::new();
+        for held in &mut host.held {
+            held.answers
+                .retain(|(_, own)| own != item && !left.contains(own));
+            if held.answers.is_empty() {
+                over.push(held.id.clone());
+            }
+        }
+        host.held.retain(|held| !over.contains(&held.id));
+        if let Some(open) = &mut host.run {
+            let gone = (open.run().undoable())
+                .is_some_and(|undo| undo.sent.as_ref().is_some_and(|sent| over.contains(sent)));
+            if gone {
+                open.change().forget_undo();
+            }
+        }
+    }
+
+    /// Takes the newest press back.
     pub(crate) fn gx_store_undo_inbox_answer(&mut self, cx: &mut gpui::Context<Self>) {
-        let Some(id) = self.gx_store.inbox.held().map(|held| held.id.clone()) else {
-            return;
-        };
+        if let Some(id) = self.gx_store.inbox.held().map(|held| held.id.clone()) {
+            self.gx_store_undo_inbox_answers(&id, cx);
+        }
+    }
+
+    /// Takes the press `id` back, with every answer it sent.
+    pub(crate) fn gx_store_undo_inbox_answers(&mut self, id: &str, cx: &mut gpui::Context<Self>) {
         let host = &mut self.gx_store.inbox;
         let Some(held) = host.held.iter().position(|held| held.id == id) else {
             return;
         };
         let held = host.held.remove(held);
-        host.leaving.retain(|leaving| *leaving != held.item);
-        self.gx_store_update_inbox(
-            held.item.session.machine,
-            json!({ "op": "undo", "answerId": held.id }),
-            "Too late to undo",
-            None,
-            cx,
-        );
+        host.leaving
+            .retain(|leaving| !held.answers.iter().any(|(_, item)| item == leaving));
+        let mut undos: BTreeMap<MachineId, Vec<Value>> = BTreeMap::new();
+        for (answer_id, item) in held.answers {
+            undos
+                .entry(item.session.machine)
+                .or_default()
+                .push(json!({ "op": "undo", "answerId": answer_id }));
+        }
+        for (machine, undos) in undos {
+            cx.spawn(async move |this, cx| {
+                let count = undos.len();
+                let mut refused = None;
+                for (at, params) in undos.into_iter().enumerate() {
+                    let Ok(answer) = this.update(cx, |this, _| {
+                        let call = this.gx_store.inbox.next_call();
+                        let route = this.gx_store_inbox_route(&machine);
+                        async move { (call, update_inbox(route, params).await) }
+                    }) else {
+                        return;
+                    };
+                    let (call, answer) = answer.await;
+                    if let Err(words) = answer {
+                        refused = Some((call, words));
+                    } else if at + 1 == count && refused.is_none() {
+                        let _ = this.update(cx, |this, cx| {
+                            this.inbox_run_undo_landed();
+                            this.gx_store_take_inbox_update(
+                                machine.clone(),
+                                call,
+                                answer,
+                                "Too late to undo",
+                                cx,
+                            );
+                        });
+                    }
+                }
+                if let Some((call, words)) = refused {
+                    let _ = this.update(cx, |this, cx| {
+                        this.inbox_run_undo_landed();
+                        this.gx_store_take_inbox_update(
+                            machine.clone(),
+                            call,
+                            Err(words),
+                            "Too late to undo",
+                            cx,
+                        );
+                    });
+                }
+            })
+            .detach();
+        }
     }
 
     fn gx_store_update_inbox(
@@ -320,48 +490,57 @@ impl GhostexGpuiApp {
         machine: MachineId,
         params: Value,
         failed: &'static str,
-        answered: Option<InboxItemRef>,
         cx: &mut gpui::Context<Self>,
     ) {
         let route = self.gx_store_inbox_route(&machine);
         let call = self.gx_store.inbox.next_call();
         cx.spawn(async move |this, cx| {
-            let answer = match route {
-                Some(route) => {
-                    gx_rpc(route, INBOX_UPDATE_ENDPOINT, params)
-                        .await
-                        .map_err(|error| {
-                            if error.unanswered {
-                                "This computer could not be reached.".to_string()
-                            } else {
-                                error.message
-                            }
-                        })
-                }
-                None => Err("This computer is offline.".to_string()),
-            };
+            let answer = update_inbox(route, params).await;
             let _ = this.update(cx, |this, cx| {
-                let host = &mut this.gx_store.inbox;
-                if let Some(answered) = &answered {
-                    host.leaving.retain(|leaving| leaving != answered);
-                }
-                match answer {
-                    Ok(list) => {
-                        host.hold(&machine, call, Some(list));
-                        this.gx_store_join_inbox(cx);
-                    }
-                    Err(words) => {
-                        if let Some(answered) = &answered {
-                            host.held.retain(|held| held.item != *answered);
-                        }
-                        this.gx_store_join_inbox(cx);
-                        // The row may have changed under the click: what it is now.
-                        this.gx_store_refresh_inbox(machine, cx);
-                        this.dispatch_gpui_app_modal_toast("error", failed, &words, cx);
-                    }
-                }
+                this.gx_store_take_inbox_update(machine, call, answer, failed, cx);
             });
         })
         .detach();
     }
+
+    /// The list a change came back with, or why it was not made.
+    fn gx_store_take_inbox_update(
+        &mut self,
+        machine: MachineId,
+        call: u64,
+        answer: Result<Value, String>,
+        failed: &'static str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match answer {
+            Ok(list) => {
+                self.gx_store.inbox.hold(&machine, call, Some(list));
+                self.gx_store_join_inbox(cx);
+            }
+            Err(words) => {
+                self.gx_store_join_inbox(cx);
+                // The row may have changed under the click: what it is now.
+                self.gx_store_refresh_inbox(machine, cx);
+                self.dispatch_gpui_app_modal_toast("error", failed, &words, cx);
+            }
+        }
+    }
+}
+
+async fn update_inbox(
+    route: Option<Option<GpuiRemoteGxserverRequestTarget>>,
+    params: Value,
+) -> Result<Value, String> {
+    let Some(route) = route else {
+        return Err("This computer is offline.".to_string());
+    };
+    gx_rpc(route, INBOX_UPDATE_ENDPOINT, params)
+        .await
+        .map_err(|error| {
+            if error.unanswered {
+                "This computer could not be reached.".to_string()
+            } else {
+                error.message
+            }
+        })
 }

@@ -65,6 +65,9 @@ pub(crate) struct NeedsYouItem {
     /// had (an old coordinator's open asks moved to its successor), "" for everything else.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) kind: String,
+    /// The agent stops until it is answered (`--holds`). Additive: older clients ignore it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) holds: bool,
     /// Optional verified desktop window (`ghostex needs-you add --window <id or app>`). Additive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) screen_target: Option<crate::notification_feed::screen_target::ScreenTarget>,
@@ -131,6 +134,8 @@ pub(crate) struct SettledItem {
     pub(crate) answer_details: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) asked_at: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) holds: bool,
     /// Preserved from the open item so Undo / Restore keeps a waiting-window to-do's window tie.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) screen_target: Option<crate::notification_feed::screen_target::ScreenTarget>,
@@ -465,6 +470,7 @@ impl NeedsYouRecord {
             recommended: item.recommended.clone(),
             answer_details: item.answer_details.clone(),
             asked_at: item.asked_at.clone(),
+            holds: item.holds,
             screen_target: item.screen_target.clone(),
         });
         let extra = self.settled.len().saturating_sub(SETTLED_KEEP);
@@ -519,6 +525,7 @@ impl NeedsYouRecord {
             notified: true,
             snoozed_until: None,
             kind: String::new(),
+            holds: settled.holds,
             screen_target: settled.screen_target,
         });
         true
@@ -790,6 +797,7 @@ pub(crate) fn add(
         notified: false,
         snoozed_until: None,
         kind: String::new(),
+        holds: new.holds,
         screen_target: new.screen_target,
     };
     record.open.push(item.clone());

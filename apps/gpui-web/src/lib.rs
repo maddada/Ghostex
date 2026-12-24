@@ -235,6 +235,7 @@ pub fn run() -> Result<(), JsValue> {
                     app.collab_guest_start(cx);
                 } else {
                     app.gx_store_start(cx);
+                    app.listen_to_live_pages(cx);
                     crate::app::gx_store::client_presence::watch_keystrokes(cx);
                     if window.is_window_active() {
                         crate::app::gx_store::client_presence::note_user_interaction(cx);

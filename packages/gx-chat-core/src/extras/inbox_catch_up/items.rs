@@ -15,13 +15,25 @@
 //! SEE-ALSO: server/src/inbox_list/mod.rs (reads every session), packages/gx-core/src/inbox_list.rs
 //! (joins the computers and groups by project), apps/desktop/src/app/native_inbox/ and
 //! apps/mobile/app/src/inbox/ (the views).
+//!
+//! CDXC:Inbox 2026-12-24 DECISION:
+//! User, of what comes first in the Inbox of every project: "Stopped agents first", and of the
+//! group's name: "I hate "Stopped until you answer" it's too long. just call it Urgent". `urgent`
+//! marks the pings an agent has stopped for: an approval, a question it asked in its terminal, a
+//! thread that waits, a blocked line of work, and an ask or to-do sent with `--holds`. A question an
+//! agent asked and then worked on past is not urgent.
 
 use serde_json::{json, Value};
 
+use crate::extras::{row_snooze, work_cards, work_source};
 use crate::questions::model::InteractivePrompt;
 use crate::state::{ChatContext, ChatState};
 
 use super::{answers, ask_rows, caught_up_statuses, note_status_id, status_id, text, why};
+
+/// What a client sends with the reader's own words (`text`) or ticks (`picks`) in it;
+/// [`reply_command`] turns it into the row's own command.
+pub const REPLY: &str = "inboxReply";
 
 /// The most of an approval's command or an item's details a row carries.
 const MAX_CHARS: usize = 4_000;
@@ -43,6 +55,65 @@ fn page_of(row: &Value) -> Value {
     } else {
         Value::Null
     }
+}
+
+/// The words under a row's title, as Markdown: its details when they say more than `detail` has
+/// (`work_cards::details_fields`), or why a line of work is stuck.
+fn body_of(row: &Value) -> String {
+    if row["details"] == true || row["note"] == true {
+        return cut(text(row, "body"));
+    }
+    if !text(row, "preview").trim().is_empty() {
+        return String::new();
+    }
+    let lines = row["detail"].as_array().into_iter().flatten();
+    let lines: Vec<&str> = match text(row, "kind") {
+        "blocked" | "item" => lines.filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    cut(&lines.join("\n"))
+}
+
+/// Whether the ask behind a page row holds its line of work up: the page stands in for the ask,
+/// whose own row the dock leaves out.
+fn page_holds(state: &ChatState, row: &Value) -> bool {
+    let id = text(row, "pageId").to_ascii_lowercase();
+    if id.is_empty() {
+        return false;
+    }
+    let ids = std::collections::BTreeSet::from([id]);
+    let tags = || row["tags"].as_array().into_iter().flatten();
+    let tagged = |tag: &str| {
+        !tag.is_empty()
+            && tags()
+                .filter_map(Value::as_str)
+                .any(|own| own.eq_ignore_ascii_case(tag))
+    };
+    work_source::work_of(state)
+        .and_then(|work| work["items"].as_array())
+        .into_iter()
+        .flatten()
+        .flat_map(|item| item["asks"].as_array().into_iter().flatten())
+        .any(|ask| {
+            ask["open"] == true
+                && ask["holds"] == true
+                && (tagged(text(ask, "tag")) || work_cards::ask_references_any_page(ask, &ids))
+        })
+}
+
+fn reply_of(id: &str, name: &str) -> Value {
+    json!({ "name": name, "command": { "type": REPLY, "id": id } })
+}
+
+fn dismiss_of(row: &Value) -> Value {
+    if !row["dismiss"].is_object() {
+        return Value::Null;
+    }
+    let label = match text(row, "dismissLabel") {
+        "" => "Dismiss",
+        label => label,
+    };
+    json!({ "label": label, "command": row["dismiss"] })
 }
 
 fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
@@ -92,6 +163,27 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
     } else {
         Value::Null
     };
+    let urgent = is_approval
+        || matches!(kind, "wait" | "blocked")
+        || row["holds"] == true
+        || page_holds(state, row);
+    // One ticked in a menu: its choices, sent together through its Reply.
+    let choices = if row["multiple"] == true {
+        row["buttons"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|button| {
+                json!({
+                    "label": button["label"],
+                    "description": button["description"],
+                    "recommended": button["recommended"] == true,
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     json!({
         "id": text(row, "key"),
         "kind": kind,
@@ -107,20 +199,150 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "page": page,
         "answers": found.list,
         "multiple": row["multiple"] == true,
+        "choices": choices,
+        "urgent": urgent,
+        "body": if is_approval { String::new() } else { body_of(row) },
+        // Text to run in a terminal, for its Copy.
+        "command": if is_approval { "" } else { text(row, "command") },
+        "why": why::asked(state, row),
+        "snooze": row_snooze::choices(row),
+        "dismiss": dismiss_of(row),
+        "reply": if row["reply"].is_object() {
+            reply_of(text(row, "key"), text(&row["reply"], "name"))
+        } else {
+            Value::Null
+        },
     })
 }
 
-/// A question card the agent is waiting on, which takes the chat box's place and so is no row of
-/// the dock: it is answered in its chat.
-fn question_card(state: &ChatState) -> Option<Value> {
-    let prompt = InteractivePrompt::parse(state.session.prompt.as_ref())?;
-    let first = prompt.questions().first()?;
-    let title = match first.question.trim() {
-        "" => first.header.as_deref().unwrap_or("Question"),
-        question => question,
+/// The row's own command for the words (`text`) or ticks (`picks`) a client sent with [`REPLY`],
+/// as the chat's Reply box and Choices menu send them (apps/desktop/src/app/native_chat/
+/// reply_popover.rs `apply_reply`, work_actions.rs `send_ask_picks`). `None` when its row is gone.
+pub fn reply_command(state: &ChatState, context: &ChatContext, sent: &Value) -> Option<Value> {
+    let id = text(sent, "id");
+    let words = text(sent, "text").trim();
+    let picks: Vec<&str> = sent["picks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if id.is_empty() || (words.is_empty() && picks.is_empty()) {
+        return None;
+    }
+    if let Some((_, prompt)) = open_prompt(state).filter(|(own, _)| own == id) {
+        return one_question(&prompt).map(|_| {
+            json!({
+                "type": "answer",
+                "answer": { "kind": "question", "selections": [{ "indices": [], "other": words }] },
+            })
+        });
+    }
+    let dock = work_cards::dock(state, context);
+    let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let row = rows(&dock["rows"])
+        .into_iter()
+        .chain(rows(&dock["statuses"]["rows"]))
+        .find(|row| text(row, "key") == id || status_id(row) == id)?;
+    if !picks.is_empty() {
+        let mut command = row["buttons"][0]["command"].clone();
+        if row["multiple"] != true || !command.is_object() {
+            return None;
+        }
+        command["picks"] = json!(picks);
+        return Some(command);
+    }
+    let reply = &row["reply"];
+    if reply["send"].is_object() {
+        let mut command = reply["send"].clone();
+        command["text"] = json!(words);
+        return Some(command);
+    }
+    let with = |to: &str| {
+        if to.is_empty() {
+            words.to_string()
+        } else {
+            format!("{to}: {words}")
+        }
     };
+    let (item, tag) = (text(reply, "item"), text(reply, "tag"));
+    if !text(reply, "questions").is_empty() {
+        return Some(json!({
+            "type": "questionsReply",
+            "id": reply["questions"],
+            "text": with(text(reply, "to")),
+            "reply": words,
+        }));
+    }
+    if !item.is_empty() {
+        let to = if tag.is_empty() {
+            item.to_string()
+        } else {
+            format!("{item} {tag}")
+        };
+        return Some(json!({
+            "type": "coordinatorBoardAnswer",
+            "op": "reply",
+            "key": reply["key"],
+            "item": item,
+            "ask": tag,
+            "label": words,
+            "text": with(&to),
+        }));
+    }
+    (!tag.is_empty()).then(
+        || json!({ "type": "inlineAnswerText", "form": reply["form"], "tag": tag, "text": words }),
+    )
+}
+
+/// The question card's id and its prompt, while the agent waits on one.
+fn open_prompt(state: &ChatState) -> Option<(String, InteractivePrompt)> {
+    let prompt = InteractivePrompt::parse(state.session.prompt.as_ref())?;
+    let id = format!(
+        "question-card:{}",
+        prompt.tool_use_id().unwrap_or(&card_title(&prompt)?)
+    );
+    Some((id, prompt))
+}
+
+fn card_title(prompt: &InteractivePrompt) -> Option<String> {
+    let first = prompt.questions().first()?;
+    Some(match first.question.trim() {
+        "" => first.header.clone().unwrap_or("Question".to_string()),
+        question => question.to_string(),
+    })
+}
+
+/// The one question a card asks, when it can be answered with one press or a few words.
+fn one_question(prompt: &InteractivePrompt) -> Option<&crate::questions::model::Question> {
+    match prompt.questions() {
+        [only] if !only.multi_select && !only.options.is_empty() => Some(only),
+        _ => None,
+    }
+}
+
+/// A question card the agent is waiting on, which takes the chat box's place and so is no row of
+/// the dock. One question to pick an answer for is answered from the list; any other in its chat.
+fn question_card(state: &ChatState) -> Option<Value> {
+    let (id, prompt) = open_prompt(state)?;
+    let title = card_title(&prompt)?;
+    let only = one_question(&prompt);
+    let answers = only.map_or(Value::Null, |question| {
+        answers::numbered(question.options.iter().enumerate().map(|(index, option)| {
+            json!({
+                "label": option.label,
+                "description": option.description,
+                "recommended": question.recommended == Some(index as u64),
+                "command": {
+                    "type": "answer",
+                    "answer": { "kind": "question", "selections": [{ "indices": [index] }] },
+                },
+            })
+        }))
+    });
+    let words = only.is_some_and(|question| question.allow_custom != Some(false));
     Some(json!({
-        "id": format!("question-card:{}", prompt.tool_use_id().unwrap_or(title)),
+        "id": id,
         "kind": "card",
         "finished": false,
         "title": title,
@@ -128,12 +350,23 @@ fn question_card(state: &ChatState) -> Option<Value> {
         "at": Value::Null,
         "unread": true,
         "reminder": false,
-        "detail": "",
+        "detail": match prompt.questions().len() {
+            0 | 1 => String::new(),
+            count => format!("{count} questions"),
+        },
         "allows": Value::Null,
         "busy": false,
         "page": Value::Null,
-        "answers": Value::Null,
+        "answers": answers,
         "multiple": false,
+        "choices": [],
+        "urgent": true,
+        "body": "",
+        "command": "",
+        "why": why::asked(state, &json!({})),
+        "snooze": Value::Null,
+        "dismiss": Value::Null,
+        "reply": if words { reply_of(&id, &work_cards::reply_name(&title)) } else { Value::Null },
     }))
 }
 
@@ -151,6 +384,14 @@ fn finished(state: &ChatState, row: &Value) -> Value {
         "unread": true,
         "page": page_of(row),
         "read": row["seen"],
+        "body": body_of(row),
+        "why": why::asked(state, row),
+        "snooze": row_snooze::choices(row),
+        "reply": if row["reply"].is_object() {
+            reply_of(id, text(&row["reply"], "name"))
+        } else {
+            Value::Null
+        },
     });
     // For review: listed under its own heading by a client that knows it (`inbox_review`); an older
     // one shows it among the finished, with its plain Seen.

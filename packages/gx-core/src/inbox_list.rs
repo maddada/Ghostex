@@ -62,6 +62,11 @@ impl InboxProject {
     pub fn open(&self) -> usize {
         self.pings.len() + self.review.len() + self.finished.len()
     }
+
+    /// Everything open in it, in the order the list shows it.
+    pub fn rows(&self) -> impl Iterator<Item = &Value> {
+        self.pings.iter().chain(&self.review).chain(&self.finished)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -173,6 +178,18 @@ impl InboxList {
         self.projects
             .iter()
             .filter(|project| !project.muted && !project.left_out && project.open() > 0)
+    }
+
+    /// The rows an agent has stopped for, with their project, for the Urgent group on top of the
+    /// list. One thing in the whole Inbox needs no group.
+    pub fn urgent(&self) -> Vec<(&InboxProject, &Value)> {
+        if self.shown().map(InboxProject::open).sum::<usize>() < 2 {
+            return Vec::new();
+        }
+        self.shown()
+            .flat_map(|project| project.pings.iter().map(move |row| (project, row)))
+            .filter(|(_, row)| row["urgent"] == true)
+            .collect()
     }
 
     /// The number on the sidebar's Inbox row.

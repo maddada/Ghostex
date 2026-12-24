@@ -1,0 +1,172 @@
+//! The run's small shared pieces: its buttons with their keys, and a key's cap.
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
+    px,
+};
+use gpui_component::h_flex;
+
+use crate::app::window::native_modal_kit::{
+    ButtonFills, MODAL_RADIUS_CONTROL, ModalPalette, hsla, modal_icon, neutral_button_fills,
+    primary_button_fills_for, rgba_of, ui_focus_ring_inset, ui_hover_wash,
+};
+
+/// The key Settings > Hotkeys gives an action, as its button shows it.
+pub(super) fn key_of(hotkey: &str) -> String {
+    crate::app::hotkeys::gpui_configured_hotkey_label(hotkey).unwrap_or_default()
+}
+
+pub(super) fn key_cap(key: &str, p: &ModalPalette) -> Div {
+    h_flex()
+        .flex_shrink_0()
+        .justify_center()
+        .min_w(px(18.0))
+        .h(px(18.0))
+        .px(px(4.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(hsla(rgba_of(p.foreground, 0.2)))
+        .text_size(px(11.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(hsla(p.muted))
+        .child(key.to_string())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Look {
+    Plain,
+    Primary,
+    /// No fill until the pointer is on it.
+    Quiet,
+}
+
+/// A button of the run; the caller adds its click.
+#[derive(Clone)]
+pub(super) struct RunButton {
+    pub(super) icon: Option<&'static str>,
+    pub(super) label: SharedString,
+    pub(super) key: String,
+    pub(super) menu: bool,
+    pub(super) look: Look,
+    pub(super) tip: SharedString,
+}
+
+impl RunButton {
+    pub(super) fn new(label: impl Into<SharedString>) -> Self {
+        Self {
+            icon: None,
+            label: label.into(),
+            key: String::new(),
+            menu: false,
+            look: Look::Plain,
+            tip: SharedString::default(),
+        }
+    }
+
+    pub(super) fn icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub(super) fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = key.into();
+        self
+    }
+
+    pub(super) fn look(mut self, look: Look) -> Self {
+        self.look = look;
+        self
+    }
+
+    pub(super) fn menu(mut self) -> Self {
+        self.menu = true;
+        self
+    }
+
+    pub(super) fn tip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tip = tip.into();
+        self
+    }
+
+    pub(super) fn draw(self, id: impl Into<ElementId>, p: &ModalPalette) -> Stateful<Div> {
+        let clear = rgba_of(p.foreground, 0.0);
+        let wash = ui_hover_wash(p.foreground);
+        let fills = match self.look {
+            Look::Plain => neutral_button_fills(p.light),
+            Look::Primary => primary_button_fills_for(p.light),
+            Look::Quiet => ButtonFills {
+                rest: clear,
+                hover: wash,
+                pressed: wash,
+            },
+        };
+        let ring = p.focus_border;
+        let ink = if self.look == Look::Quiet {
+            p.muted
+        } else {
+            p.foreground
+        };
+        let tip = self.tip.clone();
+        h_flex()
+            .id(id)
+            .role(gpui::Role::Button)
+            .aria_label(self.label.clone())
+            .tab_index(0)
+            .focus_visible(move |button| button.shadow(ui_focus_ring_inset(ring)))
+            .flex_shrink_0()
+            .h(px(30.0))
+            .px(px(11.0))
+            .gap(px(7.0))
+            .rounded(px(MODAL_RADIUS_CONTROL))
+            .bg(hsla(fills.rest))
+            .hover(move |button| button.bg(hsla(fills.hover)))
+            .active(move |button| button.bg(hsla(fills.pressed)))
+            .cursor_pointer()
+            .text_size(px(13.0))
+            .font_weight(FontWeight::MEDIUM)
+            .whitespace_nowrap()
+            .text_color(hsla(ink))
+            .when_some(self.icon, |button, icon| {
+                button.child(modal_icon(icon, 14.0, p.muted))
+            })
+            .child(self.label)
+            .when(!self.key.is_empty(), |button| {
+                button.child(key_cap(&self.key, p))
+            })
+            .when(self.menu, |button| {
+                button.child(modal_icon("titlebar/chevron-down.svg", 13.0, p.muted))
+            })
+            .when(!tip.is_empty(), |button| {
+                button.tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
+                })
+            })
+    }
+}
+
+/// A check or its empty box, for a project or an answer that can be ticked.
+pub(super) fn tick_box(on: bool, p: &ModalPalette) -> AnyElement {
+    div()
+        .flex_shrink_0()
+        .size(px(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(hsla(if on {
+            p.foreground
+        } else {
+            rgba_of(p.muted, 0.6)
+        }))
+        .when(on, |mark| {
+            mark.bg(hsla(p.foreground)).child(modal_icon(
+                "titlebar/check-bold.svg",
+                12.0,
+                p.background,
+            ))
+        })
+        .into_any_element()
+}

@@ -1,11 +1,14 @@
-// Catch up's Live page (src/app/native_chat/catch_up_page.rs): the canvas cannot hold a page, so
-// the card leaves room for it and every paint hands that place here, where one frame shows the
-// page over the canvas. `ghostexCatchUpPage(null)` takes it down.
+// Catch up's Live page, in a chat (src/app/native_chat/catch_up_page.rs) and in the Inbox
+// (native_inbox/run/live_page_web.rs), both through src/app/web_page.rs: the canvas cannot hold a
+// page, so the card leaves room for it and every paint hands that place here, where one frame shows
+// the page over the canvas. `ghostexCatchUpPage(null, owner)` takes down that owner's page only.
 //
 // CDXC:Coordinators 2026-12-08 SEE-ALSO: apps/desktop/src/app/native_chat/catch_up_page.rs (the
 // desktop's browser view in the same place).
 
 let frame = null;
+// Whose page it shows: 'chat' or 'inbox'.
+let frameOwner = null;
 let inFlightPageId = null;
 // The page the frame shows holds the only copy of a change request that failed: it is parked again,
 // never removed, when Catch up moves on or closes.
@@ -44,6 +47,7 @@ function retireActiveFrame() {
   const pageId = inFlightPageId || failedPageId;
   const failed = !inFlightPageId && Boolean(failedPageId);
   frame = null;
+  frameOwner = null;
   inFlightPageId = null;
   failedPageId = null;
   if (pageId) {
@@ -63,13 +67,17 @@ window.addEventListener('message', (event) => {
   // "Ask for changes" opens the app's own chat box under the page (page_change_box.rs), for the page
   // on screen only.
   if (data && data.type === 'ghostexPageChangeBox') {
+    const hears =
+      frameOwner === 'inbox'
+        ? globalThis.ghostexInboxPageChangeBox
+        : globalThis.ghostexCatchUpPageChangeBox;
     if (
       frame &&
       event.source === frame.contentWindow &&
       typeof data.message === 'string' &&
-      typeof globalThis.ghostexCatchUpPageChangeBox === 'function'
+      typeof hears === 'function'
     ) {
-      globalThis.ghostexCatchUpPageChangeBox(data.message);
+      hears(data.message);
     }
     return;
   }
@@ -93,10 +101,34 @@ window.addEventListener('message', (event) => {
       cleanupRetiring(pageId);
     }
   }
+  globalThis.ghostexPageSaidHere(data);
+});
+
+// What became of a page's answers or change request, from its frame or from the app's own box: the
+// chat in Catch up hears it, and so does the Inbox, which lists every chat's pages.
+globalThis.ghostexPageSaidHere = (data) => {
   if (typeof globalThis.ghostexCatchUpPageSubmit === 'function') {
     globalThis.ghostexCatchUpPageSubmit(data);
   }
+  if (typeof globalThis.ghostexPageSaid === 'function') {
+    globalThis.ghostexPageSaid(JSON.stringify({ phase: data.phase, pageId: data.pageId }));
+  }
+};
+
+// What had the keyboard before the reader pressed into the page: the canvas's own input.
+let keyboardHome = null;
+document.addEventListener('focusin', (event) => {
+  if (!(event.target instanceof HTMLIFrameElement)) keyboardHome = event.target;
 });
+
+globalThis.ghostexTakeKeyboardBack = () => {
+  // Asked for while the app draws, which cannot hear of a focus change then.
+  setTimeout(() => {
+    const now = document.activeElement;
+    if (now && now !== document.body && !(now instanceof HTMLIFrameElement)) return;
+    if (keyboardHome && keyboardHome.isConnected) keyboardHome.focus({ preventScroll: true });
+  }, 0);
+};
 
 function canvasOrigin() {
   const canvas = document.querySelector('canvas');
@@ -131,14 +163,16 @@ globalThis.ghostexSendPageChange = async (url, body) => {
   }
 };
 
-globalThis.ghostexCatchUpPage = (request) => {
+globalThis.ghostexCatchUpPage = (request, owner = 'chat') => {
   if (!request) {
-    retireActiveFrame();
+    if (frameOwner === owner) retireActiveFrame();
     return;
   }
-  if (frame && frame.dataset.url !== request.url && (inFlightPageId || failedPageId)) {
+  const other = frameOwner !== owner;
+  if (frame && (other || (frame.dataset.url !== request.url && (inFlightPageId || failedPageId)))) {
     retireActiveFrame();
   }
+  frameOwner = owner;
   if (!frame || frame.dataset.url !== request.url) {
     for (const [pageId, entry] of retiring) {
       if (!entry.failed || entry.frame.dataset.url !== request.url) continue;

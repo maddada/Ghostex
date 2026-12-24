@@ -1017,7 +1017,7 @@ pub(super) fn is_question_step_keystroke(keystroke: &gpui::Keystroke) -> bool {
 
 /// Whether `keystroke` matches the user's configured chord for `action_id` in Settings > Hotkeys
 /// (including single keys like `up`, `down`, `enter`, `e`, `s`).
-pub(super) fn matches_configured_inbox_hotkey(
+pub(crate) fn matches_configured_inbox_hotkey(
     action_id: &str,
     keystroke: &gpui::Keystroke,
 ) -> bool {
