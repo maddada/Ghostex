@@ -988,8 +988,8 @@ impl NativeChatView {
             return true;
         }
         if action_id == "inboxMarkRead" {
-            // Only a row whose own clear answer is Seen: a to-do's Not needed or an ask's Dismiss
-            // never goes on a key meant for reading.
+            // Only a row whose own clear answer is Seen: an ask's or a to-do's Dismiss never
+            // goes on a key meant for reading.
             if row["dismiss"].is_object() && row["dismissLabel"].as_str() == Some("Seen") {
                 self.invoke(row["dismiss"].clone(), cx);
             }

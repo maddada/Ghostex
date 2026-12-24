@@ -1047,11 +1047,6 @@ pub fn settle_change(
         crate::state::PendingBoardChange::UndoApprove => "Approval not undone",
         // Only the row's dimming, which holds here anyway.
         crate::state::PendingBoardChange::ReviewOpened => return Some(Vec::new()),
-        crate::state::PendingBoardChange::NothingToCheck { id_lower } => {
-            state.extras.panels.inbox_review.cleared.remove(&id_lower);
-            state.core.request_publish();
-            "Not moved to Finished"
-        }
         crate::state::PendingBoardChange::MarkNoteSeen {
             key,
             id_lower,

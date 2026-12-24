@@ -3744,6 +3744,15 @@ pub fn resume_item_for_page_update(db: &Connection, coordinator: &SessionKey, pa
 
 /// Clears question-tag waits on any work item linked to a withdrawn Live page.
 pub fn clear_wait_for_withdrawn_page(db: &Connection, coordinator: &SessionKey, page_id: &str) {
+    clear_waits_for_page(db, coordinator, page_id, "Live page withdrawn by user");
+}
+
+/// The same for one the user dismissed.
+pub fn clear_wait_for_dismissed_page(db: &Connection, coordinator: &SessionKey, page_id: &str) {
+    clear_waits_for_page(db, coordinator, page_id, "Live page dismissed by user");
+}
+
+fn clear_waits_for_page(db: &Connection, coordinator: &SessionKey, page_id: &str, why: &str) {
     let suffix = format!("/visual/{}", page_id.trim().to_ascii_lowercase());
     let Ok(items) = list_work_items(db, coordinator) else {
         return;
@@ -3775,7 +3784,7 @@ pub fn clear_wait_for_withdrawn_page(db: &Connection, coordinator: &SessionKey, 
                 item.status = "moving".to_string();
                 item.reason.clear();
             }
-            item.record("withdrawn", "Live page withdrawn by user", &now);
+            item.record("withdrawn", why, &now);
             item.updated_at = now.clone();
             let _ = write_work_item(db, coordinator, &item);
         }

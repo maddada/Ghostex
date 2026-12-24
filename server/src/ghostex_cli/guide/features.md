@@ -20,7 +20,7 @@ scrollbar.
 
 In a right-click or ⋯ menu the common actions show one gray letter at the right.
 Press it while the menu is open to do that action, or to open its submenu, where
-the letters work too. In English that is S for Snooze, D for Dismiss, R for
+the letters work too. In English that is S for Snooze, D for Dismiss, A for Approve, R for
 Rename and C for Copy, unless another action in the same menu has that letter:
 the menu always shows the right one. An action with a hotkey of its own shows
 that hotkey instead, and the letter still works while the menu is open. A letter never skips a confirmation: when
@@ -3626,9 +3626,10 @@ Inbox with what you wrote in the box; the box under the page is the chat box of 
 chat the note goes to, so `@` files, `$` skills, `*` Boosts, `+` agents, pasted or attached
 pictures and files and dictation work as they do there, while `/` lists skills only;
 Enter starts a new line and Cmd+Enter, or Ctrl+Enter on Windows and Linux, sends; a page
-opened in a browser tab or from a shared link has a simple text box instead) or **Withdraw page** (to take the page
-back immediately with a 10-second Undo before telling the agent) from the Inbox row's
-⋯ menu or the Live page's ⋯ menu.
+opened in a browser tab or from a shared link has a simple text box instead) or **Dismiss** (to take the page off your Inbox without answering it; the agent
+hears of it with its next message, and Mark as unread under Recent brings it back for a day)
+from the Inbox row's ⋯ menu or the Live page's ⋯ menu. Versions before this one called that
+**Withdraw page**.
 A link in the popup that opens in the app's browser, or opening another page, hides
 the popup too. A hidden page keeps running and comes back scrolled where you left it, with
 your picks and notes as they were. Closing it (Escape, the close button or the x on its pill)
@@ -4262,7 +4263,7 @@ Tool call lines (Settings > Extensions > Staff picks or Beta, off by default; on
 
 A call that is still running shows a light sweeping across its words in every look: the tool rows and Tool call lines.
 
-**Steps only you can do (Needs you to-dos).** When an agent hits a step only you can do (a sudo command, a tap on your phone, a sign-in, a check by eye), it puts it in the list above the chat box as a to-do, on its own, without being asked. The to-do says what to do; a command to run shows under it as a chip, and clicking (or tapping) the chip copies it (Copy command is also in the row's ⋯ menu, or its long-press menu on the phone). Press Done when you've done it, pick one of its answers if the agent offered some (such as Works or Something's off; an answer with a small "i" on it has a short explanation you read by hovering the "i", or tapping it on the phone), or press Reply to say something else; the agent gets "Q61: Done" (or your words) as a message, after its current turn if it is working. Not needed in the row's menu takes it away. A to-do stays until you answer it or the agent sees it done itself, even if you clear the chat, and it turns the session's sidebar dot pink and alerts you like an open question does (Settings > Notifications decides). In a coordinator's worker, the to-do goes to the coordinator's Needs you list instead, and your answer still reaches the worker. Agents use `ghostex needs-you add "<what to do>" [--command "…"] [--answer "<label>" --answer-detail "<label>=<explanation>"]`, `ghostex needs-you list`, `ghostex needs-you done Q<n>` and `ghostex needs-you drop Q<n>`.
+**Steps only you can do (Needs you to-dos).** When an agent hits a step only you can do (a sudo command, a tap on your phone, a sign-in, a check by eye), it puts it in the list above the chat box as a to-do, on its own, without being asked. The to-do says what to do; a command to run shows under it as a chip, and clicking (or tapping) the chip copies it (Copy command is also in the row's ⋯ menu, or its long-press menu on the phone). Press Done when you've done it, pick one of its answers if the agent offered some (such as Works or Something's off; an answer with a small "i" on it has a short explanation you read by hovering the "i", or tapping it on the phone), or press Reply to say something else; the agent gets "Q61: Done" (or your words) as a message, after its current turn if it is working. Dismiss in the row's ⋯ menu takes it away without doing it. A to-do stays until you answer it or the agent sees it done itself, even if you clear the chat, and it turns the session's sidebar dot pink and alerts you like an open question does (Settings > Notifications decides). In a coordinator's worker, the to-do goes to the coordinator's Needs you list instead, and your answer still reaches the worker. Agents use `ghostex needs-you add "<what to do>" [--command "…"] [--answer "<label>" --answer-detail "<label>=<explanation>"]`, `ghostex needs-you list`, `ghostex needs-you done Q<n>` and `ghostex needs-you drop Q<n>`.
 
 To-do and status details link bare file paths the way chat does. To link a local path containing spaces, use `[Report](</absolute/path with spaces/report.html>)` in `--detail`.
 
@@ -6405,10 +6406,13 @@ version of the Projects features in Cursor and Claude Code.
   **Not merged** or **To check**) and one button: **Open**, which turns into
   **Approve** once you opened it. An opened one stays, dimmed, until you press
   **Approve**. Approving means go ahead: the agent is told, and merges what was
-  waiting for you. Right-click a row (long press on the phone) for **Approve**
-  or **Nothing to check**, which moves it down to Finished. When its pull
-  request is merged and nothing else is left to look at, it moves down by itself. Right-click a Finished row that has a
-  page (long press on the phone) for **Ask for changes…**, **Withdraw page** and **Seen**. Progress on work still running
+  waiting for you. A row's ⋯ menu (point at the row, or
+  right-click it; long press on the phone) has **Approve**, **Reply…**, **Snooze**,
+  **Dismiss** (takes it off the list and approves nothing; it waits under Recent)
+  and **Copy reference**. When its pull
+  request is merged and nothing else is left to look at, it moves down by itself. Right-click a
+  Finished row (long press on the phone) for **Reply…**, **Ask for changes…** on a page,
+  **Snooze**, **Seen** and **Copy reference**. Progress on work still running
   shows on its row in **In progress**, never as a status. Review shows everything in it; the others show their three newest, then
   **N more**. The two checks on a section's header clear that section only: **Approve
   all** on Review and **Mark seen** on Finished (on the computer they show while
@@ -6457,17 +6461,17 @@ version of the Projects features in Cursor and Claude Code.
   to it, or expand **Done** to see what you handled. A status with a Live page
   shows the page itself, to read and scroll right there
   (on the phone, tap **Open page**); Cmd+F (Ctrl+F on Windows and Linux) finds text in
-  it, and the bar's Reply and Read stand in for the page's own. A bar at the
+  it, and the bar's Reply and Seen stand in for the page's own. A bar at the
   card's bottom holds every action:
-  → or **Read** (**Approve** on something to review; swipe right on the phone) reads a status, ← or **Later** (swipe
+  → or **Seen** (**Approve** on something to review; swipe right on the phone) marks a status seen, ← or **Later** (swipe
   left) keeps it in the Inbox, **Snooze** (S) works on every item, finished ones
   and approvals included, **Undo** (Z) takes back the last one, O opens
   the status's link (an issue, a pull request or a page), R replies, D shows or
   hides its details, and Enter (or **Pop out** in the card's **⋯** menu, top
   right) opens the page in its own window. Hovering a button shows its key.
   The double check beside **Review** approves everything there at once, and the one
-  beside **Finished** (**Mark seen** on the phone) reads every finished item, both with Undo.
-  Opening Catch up, Later, Read, Open Link, Reply, Details, Undo and the number keys
+  beside **Finished** (**Mark seen** on the phone) marks every finished item seen, both with Undo.
+  Opening Catch up, Later, Seen, Open Link, Reply, Details, Undo and the number keys
   can be changed in Settings > Hotkeys (the Catch up rows), and Snooze with the
   Inbox's Snooze row; Enter and Escape stay fixed.
   With the Inbox focused (Cmd+Shift+I, Ctrl+Shift+I on Windows and Linux), R
@@ -6515,32 +6519,34 @@ version of the Projects features in Cursor and Claude Code.
   recommended one has a small star), **Reply** (your own words, in the same
   reply bubble as a message's Reply; they reach the coordinator as "W7 Q12:
   your words" and settle the question), **Open** for a form or page, and a ⋯
-  menu with **Show in chat** (scrolls to the reply of the turn that asked it),
-  **Dismiss** (closes it without an answer; the agent hears of it with its next message), **Snooze** (1 hour,
+  menu in three groups. **Tell the agent**: **Reply…**, **Ask for changes…** on a page and
+  **Mark answered** (you already answered it in the chat). **Off my list**: **Snooze** (1 hour,
   1 day or a Custom… time: it leaves the list and the counts and comes back by
   itself, also after a restart; Indefinite keeps it under Snoozed until you
-  choose Unsnooze or it is settled), **Copy as Markdown** and **Mention** (puts the
-  item in the chat box to talk about it). An answer, Open, a link or a ⋯ pick
+  choose Unsnooze or it is settled) and **Dismiss** (closes it without an answer; the agent
+  hears of it with its next message, and it leaves every chat that shows it). **Use
+  elsewhere**: **Show in chat** (scrolls to the reply of the turn that asked it) and **Copy
+  reference** (a link to the item, to paste in any chat). An answer, Open, a link or a ⋯ pick
   closes the panel, a Reply closes it once the reply is taken, and its X or
   Escape close it too (Enter picks nothing). When the ask is settled somewhere
   else (answered from the phone or another window, or withdrawn by the
   coordinator), the panel closes by itself and a toast says **Answered** or
   **Withdrawn**. On the phone a row opens the same ask in a sheet that works
-  the same way. On the computer, Mention, Show in chat, Dismiss and Snooze are
-  also in the row's own ⋯ menu, which takes the place of the row's time while
+  the same way. On the computer the same menu is
+  the row's own ⋯ menu, which takes the place of the row's time while
   the pointer is over the row. A page that only waits to be seen has **Seen** in
-  that menu and a to-do with only Done has **Not needed** (on the phone, swipe
+  that menu in place of Dismiss (on the phone, swipe
   the row); a group of pages from one turn has **All seen**. The Inbox header's
   ⋯ has **Mark everything as read**, which marks every page that only waits to
-  be seen as seen, every such to-do as not needed and every ping read at once:
+  be seen as seen, dismisses every such to-do and marks every ping read at once:
   questions and what is under Review stay, nothing is deleted, and seen pages stay in the chat box's
   Resources pill. After Mark everything as read or a section's two checks,
   a small toast just above the Inbox says what was marked ("Marked 3
   pings read") with **Undo** for 8 seconds (it waits while the pointer is on
   it), which brings back exactly those rows, unread again on every device, and
-  takes back what the agent would have been told; a single row's Seen or Not
-  needed shows no toast. Anything in **Recent** that was
-  marked seen, read, done or not needed has **Mark as unread** in its ⋯ menu (or
+  takes back what the agent would have been told; a single row's Seen or
+  Dismiss shows no toast. Anything in **Recent** that was
+  marked seen, read, done or dismissed has **Mark as unread** in its ⋯ menu (or
   right-click it; a long press on the phone), which puts it back where it came
   from (Suggestions, Finished, Pings or Blocked), unread again, on every device. A dismissed
   question waits in Recent too (marked Dismissed): Mark as unread brings it back,
@@ -6572,19 +6578,11 @@ version of the Projects features in Cursor and Claude Code.
   too: a one-click question as a row with its answers on it, a form or page as
   "N questions open" with Open. A form's or page's row has **Reply** beside
   Open: your words go to the agent tagged with the questions it still asks
-  ("Q2759 Q2760: your words"), and the chat box is left as it was. Its ⋯ and
-  right-click menus have **Copy reference** and **Reference in chat** (named
-  Mention in chat box before): Reference in chat puts the form's name (a page's
-  as a link to it) as a pill in the chat box where the cursor is, and Copy
-  reference copies the same link to paste in any chat; a work item row has both
-  too. A question form's row is
-  marked with a pink checklist. Every row's ⋯ menu, which a right-click on its
-  title line also opens, has **Copy as Markdown** (from 11.6.0): a work item ask
-  or one-click question copies its title as a heading, its full text and its
-  answers ("Answers: A, B (recommended: A)"); a form copies its title and each
-  question it still asks with its text and answers; a page copies its title as a
-  link and the tags it still asks. The phone has Reply, Copy reference, Reference in chat and
-  Copy as Markdown in the same rows. A question's Reply takes voice and
+  ("Q2759 Q2760: your words"), and the chat box is left as it was. A question form's row is
+  marked with a pink checklist. A right-click on a row's title line opens its ⋯ menu too, and
+  the phone has the same menu on a long press. To talk about an item in the chat box, use
+  **Copy reference** and paste it (Reference in chat and Copy as Markdown are no longer in the
+  Inbox's menus). A question's Reply takes voice and
   pictures: its microphone dictates into the box, and a picture you paste or
   pick with its paperclip (the phone's photo button) goes with your words.
   **Reply in chat box** (Option+Enter, Alt+Enter on Windows and Linux, on the computer) puts the question in the chat
