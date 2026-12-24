@@ -112,43 +112,51 @@ pub(super) fn name_bell(session: &Value, shown: &mut Shown) -> Option<Bell> {
 
 /// Reads the screens of `bells` while a call is open, and answers whether one shows an approval:
 /// the detector then marked its session, as the red dot is drawn from. Only that mark leaves here;
-/// what a screen says never reaches the provider. Blocking, for `LOOK_WAIT` at most.
+/// what a screen says never reaches the provider. Blocking, for `LOOK_WAIT` at most, after any look
+/// another read is taking.
 ///
-/// CDXC:VoiceMode 2026-12-23 WHY: Nothing reads the screen of a session no chat is open on, so its approval stayed unknown during a call with the phone in the pocket. The clock is the call's own: the detector's cache may hold a picture from before the bell, and it reads more often while an agent starts. A terminal that hangs answers after five seconds only, and ten of them one after the other would have held up every announcement, so the screens are read side by side and a late one counts at the next read.
+/// CDXC:VoiceMode 2026-12-23 WHY: Nothing reads the screen of a session no chat is open on, so its approval stayed unknown during a call with the phone in the pocket. The clock is the call's own: the detector's cache may hold a picture from before the bell, and it reads more often while an agent starts. A terminal that hangs answers after five seconds only, and ten of them one after the other would have held up every announcement, so the screens are read side by side and a late one counts at the next read. A call reads the sessions twice as it starts (its own first list and the watcher's), so a read waits for the look another one is taking: else the one that skipped the screen came first and gave the call a list without the approval.
 pub(super) fn look_at_screens(state: &AppState, bells: Vec<Bell>) -> bool {
-    static LOOKED: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    /// When each session's screen was last looked at, and whether that look found an approval.
+    static LOOKED: OnceLock<Mutex<HashMap<String, (Instant, bool)>>> = OnceLock::new();
     if bells.is_empty() || super::registry::count() == 0 {
         return false;
     }
+    let Ok(mut looked) = LOOKED.get_or_init(Default::default).lock() else {
+        return false;
+    };
+    looked.retain(|_, (at, _)| at.elapsed() < LOOK_EVERY);
     let (found, looks) = mpsc::channel();
-    if let Ok(mut looked) = LOOKED.get_or_init(Default::default).lock() {
-        looked.retain(|_, at| at.elapsed() < LOOK_EVERY);
-        for bell in bells {
-            let key = format!("{}:{}", bell.project_id, bell.session_id);
-            if looked.contains_key(&key) {
-                continue;
-            }
-            looked.insert(key, Instant::now());
-            let (found, detector) = (found.clone(), SessionChatOptionDetector::new(state));
-            std::thread::spawn(move || {
-                let screen = detector.detect_blocking(
-                    &bell.project_id,
-                    &bell.session_id,
-                    Some(&bell.agent),
-                    true,
-                );
-                let approval = screen
-                    .notice
-                    .is_some_and(|notice| notice.is_screen_approval());
-                let _ = found.send(approval);
-            });
+    let mut approval = false;
+    for bell in bells {
+        let key = format!("{}:{}", bell.project_id, bell.session_id);
+        if let Some((_, shows)) = looked.get(&key) {
+            approval |= *shows;
+            continue;
         }
+        looked.insert(key.clone(), (Instant::now(), false));
+        let (found, detector) = (found.clone(), SessionChatOptionDetector::new(state));
+        std::thread::spawn(move || {
+            let screen = detector.detect_blocking(
+                &bell.project_id,
+                &bell.session_id,
+                Some(&bell.agent),
+                true,
+            );
+            let shows = screen
+                .notice
+                .is_some_and(|notice| notice.is_screen_approval());
+            let _ = found.send((key, shows));
+        });
     }
     drop(found);
     let until = Instant::now() + LOOK_WAIT;
-    let mut approval = false;
-    while let Ok(shows) = looks.recv_timeout(until.saturating_duration_since(Instant::now())) {
+    while let Ok((key, shows)) = looks.recv_timeout(until.saturating_duration_since(Instant::now()))
+    {
         approval |= shows;
+        if let Some(last) = looked.get_mut(&key) {
+            last.1 = shows;
+        }
     }
     approval
 }
