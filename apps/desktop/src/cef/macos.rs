@@ -28,6 +28,8 @@ unsafe extern "C" {
     ) -> bool;
     fn GhostexGpuiSidebarRevealDispose(sidebar: *mut c_void);
     fn GhostexGpuiCEFPrepareApplication();
+    /// native/macos/GpuiCefMallocZone.c
+    fn GhostexGpuiCEFPrepareMalloc();
     fn GhostexGpuiCEFSystemUsesDarkPageAppearance() -> bool;
     fn GhostexGpuiMainMenuTakesCurrentFunctionKey() -> bool;
     fn GhostexGpuiCEFClipboardEditCommandForNativeEvent(native_event: *mut c_void) -> c_int;
@@ -109,7 +111,10 @@ pub(super) fn load_cef_runtime() -> Result<PlatformCefRuntime> {
     let path = resolve_cef_framework_executable(&executable)?;
     let c_path = CString::new(path.as_os_str().as_bytes())
         .context("CEF framework path contains an embedded NUL byte")?;
-    let loaded = unsafe { cef::load_library(Some(&*c_path.as_ptr().cast())) };
+    let loaded = unsafe {
+        GhostexGpuiCEFPrepareMalloc();
+        cef::load_library(Some(&*c_path.as_ptr().cast()))
+    };
     if loaded != 1 {
         anyhow::bail!("CEF framework could not be loaded from {}", path.display());
     }
