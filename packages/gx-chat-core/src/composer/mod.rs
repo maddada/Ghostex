@@ -59,6 +59,7 @@ pub mod trigger;
 pub mod unsend;
 pub mod upload_tokens;
 pub mod view;
+pub mod view_drafts;
 
 pub mod send;
 pub mod settle;

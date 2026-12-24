@@ -62,8 +62,8 @@ impl GhostexGpuiApp {
             return false;
         }
         let now_ms = chrono::Utc::now().timestamp_millis();
-        let Some(action) = plan_snooze_action(self.gx_store.sidebar_list.view(), command, now_ms)
-        else {
+        let view = self.gx_store_view_for_row(command["sessionId"].as_str());
+        let Some(action) = plan_snooze_action(view, command, now_ms) else {
             self.gx_store.sidebar_snooze.declined_row += 1;
             return false;
         };

@@ -47,9 +47,11 @@ impl GhostexGpuiApp {
             .native_chat_views
             .values()
             .chain(self.side_panel_chat_views())
+            .chain(self.island_chat_views())
         {
             view.update(cx, |_, cx| cx.notify());
         }
+        self.notify_island_terminals(cx);
         // The Kanban board, the Automate page and the Bot automations feed are cached views drawn from the same settings.
         self.native_kanban_notify_appearance(cx);
         self.native_automate_notify_appearance(cx);

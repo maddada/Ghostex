@@ -49,7 +49,7 @@ pub struct QueueTakeBack {
 ///
 /// CDXC:SessionChat 2026-12-12 WHY: A Native chat writes a message sent mid-turn straight into the agent's input stream (driver_claude.rs `mid_turn_send`), which has no way to take one back, and its pane has no terminal input box for the take-back to read. Offering Unsend there failed with "Claude is not showing its input box, so nothing was taken back" under the "Not sent" card.
 fn agent_supports_take_back(state: &ChatState) -> bool {
-    !state.session.non_cli_mode && matches!(state.session.agent.as_deref(), Some("claude" | "grok"))
+    !state.session.is_native() && matches!(state.session.agent.as_deref(), Some("claude" | "grok"))
 }
 
 /// A user message the agent holds in its own queue: Claude's enqueue row, or chat's echo of a send

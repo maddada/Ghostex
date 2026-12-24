@@ -75,6 +75,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("backgroundModelNameBoardItems", J::Bool(true)),
     ("backgroundModelGbotMemory", J::Bool(true)),
     ("backgroundModelCommitMessages", J::Bool(true)),
+    ("backgroundModelFlowLanes", J::Bool(true)),
     // CDXC:Navigation 2026-07-02-13:05:
     // In-app link routing is the default so cmd-clicked web links land in the
     // project Browser view unless the user opts back into the system browser in
@@ -1003,6 +1004,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("terminalCursorStyleBlink", J::Bool(true)),
     // macOS Metal terminal effect; ordinary rendering remains the default.
     ("terminalShadersEnabled", J::Bool(false)),
+    // Ghostex Flow and its two rail buttons (macOS).
+    ("islandsEnabled", J::Bool(false)),
     // CDXC:PlatformSupport 2026-09-14 DECISION: User: make PowerShell the default Windows environment.
     ("windowsTerminalBackend", J::Str("powershell")),
     ("windowsWslDistribution", J::Str("")),

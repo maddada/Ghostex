@@ -111,6 +111,15 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        let message = GpuiSidebarOpenBrowserUrlMessage {
+            url: url.clone(),
+            reuse: GpuiBrowserRendererOpenReuse::Similar,
+            from_quick_header: false,
+            project_id: None,
+        };
+        if self.islands_open_link(&message, cx) {
+            return;
+        }
         self.change_active_mode_with_pane_state(TitlebarMode::Browser, cx);
         self.focus_shell_target(
             ShellFocusTarget::BrowserPane(self.browser_tabs.focused_pane),

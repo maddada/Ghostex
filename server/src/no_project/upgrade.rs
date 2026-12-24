@@ -223,6 +223,7 @@ pub(super) fn rekey_rows(
                 params![new_id, to, now],
             )?;
         }
+        crate::flow_lanes::follow_moved_chats(db, server_id, from, to, moves)?;
         super::moved_refs::record(db, server_id, from, to, moves)
     };
     write().map_err(crate::domain::sql_error)

@@ -1017,7 +1017,7 @@ impl GhostexGpuiApp {
         // The core's own switch (a Codex side chat, a model pick the CLI must finish) carries no
         // chat draft, so it is a plain view switch like the agent picker's, never a handoff.
         if action == "switchToTerminal" {
-            if self.agents_chat_mode_sessions.contains(&session_id) {
+            if self.session_shows_chat(session_id, cx) {
                 if self.ask_and_switch_non_cli_session_to_terminal(session_id, false, cx) {
                     return;
                 }

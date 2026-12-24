@@ -21,6 +21,8 @@ pub(crate) mod drag;
 mod drag_source;
 mod empty;
 pub(crate) mod extension_panel;
+#[cfg(not(ghostex_web))]
+pub(crate) mod flow;
 pub(crate) mod focus_order;
 pub(crate) mod folder_mark;
 mod gbots_departments;

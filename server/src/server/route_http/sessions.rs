@@ -70,6 +70,16 @@ pub(super) async fn route_sessions_http(
                 let session = apply_created_session_identity(repository, &created_session, params)?;
                 let project_id = value_text(&session, "projectId")?;
                 let session_id = value_text(&session, "sessionId")?;
+                if let Some(closed) = params.get("restoredFromSessionId").and_then(Value::as_str) {
+                    // The chat is back either way; without its place it is in its project's lane.
+                    let _ = crate::flow_lanes::follow_restored_chat(
+                        &state,
+                        db,
+                        &project_id,
+                        closed,
+                        &session_id,
+                    );
+                }
                 restore_parked_project_for_new_session(&state, db, repository, &project_id)?;
                 schedule_presentation_session_delta(
                     &state,

@@ -290,7 +290,7 @@ pub(crate) fn open_workspace_window(
             }
             view_for_cef.update(cx, |app, cx| {
                 if reopen_popups {
-                    app.reopen_saved_session_popups(cx);
+                    app.reopen_saved_session_popups(true, cx);
                 }
                 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 app.begin_deferred_cef_startup(cx);

@@ -5,7 +5,7 @@
 //! session's Links list).
 //!
 //! CDXC:ContextMenus 2026-12-17 DECISION:
-//! User, on the "Windowless web views on by default?" page (Q1774, "inside-when-windowless"): "if windowless is working well then we can stop showing context menu and other stuff in separate window like we do now to avoid the cef content appearing above them"; then (Q1819, "merge-and-panels") the popover panels too. With Windowless web views on (cef/windowless_pages.rs) every page draws in GPUI's paint order, so a dropdown drawn in the window shows over pages like over anything else; with it off, dropdowns keep their windows, which stay above the pages' native views. The same `GpuiTitlebarPopupWindow` view draws either way, so every row's action reaches the same handlers. A panel that measures itself (Jobs, Share, usage, Links) sets its place here instead of resizing a window: resizing would resize the main window.
+//! User, on the "Windowless web views on by default?" page (Q1774, "inside-when-windowless"): "if windowless is working well then we can stop showing context menu and other stuff in separate window like we do now to avoid the cef content appearing above them"; then (Q1819, "merge-and-panels") the popover panels too. With Windowless web views on (cef/windowless_pages.rs), and always in Ghostex Flow, every page draws in GPUI's paint order, so a dropdown drawn in the window shows over pages like over anything else; with it off, dropdowns keep their windows, which stay above the pages' native views. The same `GpuiTitlebarPopupWindow` view draws either way, so every row's action reaches the same handlers. A panel that measures itself (Jobs, Share, usage, Links) sets its place here instead of resizing a window: resizing would resize the main window.
 //! SEE-ALSO: titlebar/popup_lifecycle.rs (where a dropdown opens and closes), window/titlebar_panels.rs (the view), window/popup_frame.rs (`fit_popup_window_to_content`), render/root.rs (where it draws).
 
 use gpui::prelude::FluentBuilder as _;
@@ -119,7 +119,7 @@ pub(crate) fn titlebar_popup_viewport_height(window: &Window) -> Pixels {
 impl GhostexGpuiApp {
     /// Opens `content` as a dropdown drawn inside `window` at `popup_bounds` (screen coordinates,
     /// as its own window would take them). False when it opens a window instead: a dropdown of
-    /// another window, one a dialog would hide, or Windowless web views off.
+    /// another window, one a dialog would hide, or windowed pages it can't be drawn over.
     pub(crate) fn open_titlebar_popup_in_window(
         &mut self,
         kind: GpuiTitlebarPopupKind,
@@ -129,7 +129,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let main_window = gpui::Window::window_handle(window);
-        if !titlebar_menus_draw_in_window()
+        if !(titlebar_menus_draw_in_window() || self.islands_on())
             || self.main_window_handle != Some(main_window)
             || self.dialog_covers_dropdown(kind, popup_bounds, window, cx)
         {

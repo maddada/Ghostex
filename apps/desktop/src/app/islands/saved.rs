@@ -1,0 +1,491 @@
+//! The strip in the window's saved layout: which of the sidebar's lanes have something open, which
+//! sessions, as a chat or as a terminal, and which pages, where and how wide, and which lane was in
+//! view.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use ghostex_gx_core::SessionKey;
+use ghostex_gx_core::flow_lanes::FlowNewChat;
+use ghostex_islands_core::{
+    Column, Content, ContentId, ContentKind, Focus, Lane, LaneId, Lanes, Tile, Width,
+};
+use serde_json::{Value, json};
+
+use super::flow::{LaneBook, OldLane};
+use super::pages::PageKey;
+use crate::app::model::BrowserTabId;
+
+/// How long a session opened here may be missing from its computer's list: one made a moment ago
+/// arrives there well inside a second.
+const NEW_SESSION_GRACE: Duration = Duration::from_secs(30);
+
+/// What an island shows, whichever way it shows it.
+#[derive(Clone, PartialEq)]
+enum What {
+    Session(SessionKey),
+    Page(PageKey),
+}
+
+struct Open {
+    what: What,
+    /// Opened then, and not seen in its computer's list yet.
+    new_since: Option<Instant>,
+    /// It shows its chat or its terminal as it did before it was closed, whatever the list says.
+    as_before: bool,
+    /// What the user opened a page from, which it goes along with to another lane: a chat, a
+    /// terminal or another page.
+    from: Option<ContentId>,
+}
+
+/// What a computer's list says of a session that is open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Listing {
+    Known,
+    /// It is in it for the first time.
+    Arrived,
+    Awaited,
+    /// It was there before, or had the time to arrive.
+    Gone,
+}
+
+/// Hands out the ids the strip knows sessions and pages by, and keeps which each one is.
+#[derive(Default)]
+pub(super) struct Contents {
+    open: HashMap<ContentId, Open>,
+    last: u64,
+    /// The empty chats the saved window had, whose lane only this window knows.
+    pub(super) empty: Vec<(SessionKey, FlowNewChat)>,
+}
+
+impl Contents {
+    fn find(&self, what: &What) -> Option<ContentId> {
+        self.open
+            .iter()
+            .find_map(|(id, open)| (open.what == *what).then_some(*id))
+    }
+
+    pub(super) fn id_of(&self, key: &SessionKey) -> Option<ContentId> {
+        self.find(&What::Session(key.clone()))
+    }
+
+    pub(super) fn id_of_page(&self, page: &PageKey) -> Option<ContentId> {
+        self.find(&What::Page(page.clone()))
+    }
+
+    /// The session it is; `None` for a page.
+    pub(super) fn key(&self, id: ContentId) -> Option<&SessionKey> {
+        match &self.open.get(&id)?.what {
+            What::Session(key) => Some(key),
+            What::Page(_) => None,
+        }
+    }
+
+    pub(super) fn page(&self, id: ContentId) -> Option<&PageKey> {
+        match &self.open.get(&id)?.what {
+            What::Page(page) => Some(page),
+            What::Session(_) => None,
+        }
+    }
+
+    /// The id for `what`, a new one when it has none yet.
+    fn give(&mut self, what: What, new_since: Option<Instant>) -> ContentId {
+        self.find(&what).unwrap_or_else(|| {
+            self.last += 1;
+            let id = ContentId(self.last);
+            self.open.insert(
+                id,
+                Open {
+                    what,
+                    new_since,
+                    as_before: false,
+                    from: None,
+                },
+            );
+            id
+        })
+    }
+
+    /// Notes that the session is in its computer's list, or is not.
+    pub(super) fn listed(&mut self, id: ContentId, listed: bool) -> Listing {
+        let Some(open) = self.open.get_mut(&id) else {
+            return Listing::Awaited;
+        };
+        match (listed, open.new_since) {
+            (true, None) => Listing::Known,
+            (true, Some(_)) => {
+                open.new_since = None;
+                match open.as_before {
+                    true => Listing::Known,
+                    false => Listing::Arrived,
+                }
+            }
+            (false, Some(since)) if since.elapsed() <= NEW_SESSION_GRACE => Listing::Awaited,
+            (false, _) => Listing::Gone,
+        }
+    }
+
+    /// Whether the session was opened before its computer's list had it, and still is not there.
+    pub(super) fn awaited(&self, id: ContentId) -> bool {
+        let open = self.open.get(&id);
+        open.is_some_and(|open| open.new_since.is_some())
+    }
+
+    /// A session opened now, as this. `listed` is whether its computer's list has it.
+    pub(super) fn opened(&mut self, key: SessionKey, kind: ContentKind, listed: bool) -> Content {
+        Content {
+            id: self.give(What::Session(key), (!listed).then(Instant::now)),
+            kind,
+        }
+    }
+
+    /// A session that was closed and is this one now.
+    pub(super) fn came_back(
+        &mut self,
+        key: SessionKey,
+        kind: ContentKind,
+        listed: bool,
+    ) -> Content {
+        let content = self.opened(key, kind, listed);
+        if let Some(open) = self.open.get_mut(&content.id) {
+            open.as_before = true;
+        }
+        content
+    }
+
+    pub(super) fn page_opened(&mut self, page: PageKey) -> Content {
+        Content {
+            id: self.give(What::Page(page), None),
+            kind: ContentKind::Page,
+        }
+    }
+
+    pub(super) fn ids(&self) -> Vec<ContentId> {
+        self.open.keys().copied().collect()
+    }
+
+    pub(super) fn keep(&mut self, open: &[ContentId]) {
+        let gone = |id: &&ContentId| !open.contains(id);
+        for id in self.open.keys().filter(gone).copied().collect::<Vec<_>>() {
+            self.let_go(id);
+            self.open.remove(&id);
+        }
+    }
+
+    pub(super) fn from(&self, id: ContentId) -> Option<ContentId> {
+        self.open.get(&id)?.from
+    }
+
+    pub(super) fn came_from(&mut self, page: ContentId, from: ContentId) {
+        // Two pages that opened each other would go round in circles.
+        let mut before = Some(from);
+        while let Some(id) = before {
+            if id == page {
+                return;
+            }
+            before = self.from(id);
+        }
+        if let Some(open) = self.open.get_mut(&page) {
+            open.from = Some(from);
+        }
+    }
+
+    /// The page stands on its own from now on. What was opened from it goes with what it did.
+    pub(super) fn let_go(&mut self, page: ContentId) {
+        let from = self.open.get_mut(&page).and_then(|open| open.from.take());
+        for open in self.open.values_mut() {
+            if open.from == Some(page) {
+                open.from = from;
+            }
+        }
+    }
+
+    /// The session a page belongs with.
+    pub(super) fn goes_with(&self, page: ContentId) -> Option<ContentId> {
+        let mut from = self.from(page)?;
+        while self.page(from).is_some() {
+            from = self.from(from)?;
+        }
+        Some(from)
+    }
+}
+
+/// How a session open as a terminal is marked, and a page. A chat has no mark, as in the first build,
+/// which had nothing else.
+const TERMINAL: &str = "terminal";
+const PAGE: &str = "page";
+
+fn content_from(saved: &Value) -> Option<(What, ContentKind)> {
+    let kind = match saved.get("view").and_then(Value::as_str) {
+        Some(PAGE) => {
+            let page = PageKey {
+                project: saved.get("project")?.as_str()?.to_string(),
+                tab: BrowserTabId(saved.get("tab")?.as_u64()?),
+            };
+            return Some((What::Page(page), ContentKind::Page));
+        }
+        Some(TERMINAL) => ContentKind::Terminal,
+        _ => ContentKind::Chat,
+    };
+    Some((What::Session(session(Some(saved))?), kind))
+}
+
+/// What says which session or page it is.
+fn name_of(id: ContentId, contents: &Contents) -> Option<Value> {
+    if let Some(page) = contents.page(id) {
+        return Some(json!({ "view": PAGE, "project": page.project, "tab": page.tab.0 }));
+    }
+    serde_json::to_value(contents.key(id)?).ok()
+}
+
+fn content_to(content: Content, now: &Strip) -> Option<Value> {
+    let mut saved = name_of(content.id, now.contents)?;
+    if content.kind == ContentKind::Page {
+        if let Some(from) = now.contents.from(content.id) {
+            saved["from"] = name_of(from, now.contents)?;
+        }
+        return Some(saved);
+    }
+    let key = now.contents.key(content.id)?;
+    if content.kind == ContentKind::Terminal {
+        saved["view"] = TERMINAL.into();
+    }
+    if let Some(chat) = (now.new_chat)(key) {
+        saved["empty"] = json!({ "lane": chat.lane, "coordinator": chat.leads });
+    }
+    Some(saved)
+}
+
+fn empty_from(session: &Value) -> Option<FlowNewChat> {
+    let empty = session.get("empty")?;
+    Some(FlowNewChat {
+        lane: empty
+            .get("lane")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        leads: empty.get("coordinator") == Some(&Value::Bool(true)),
+    })
+}
+
+/// Whether the window was left in Islands.
+pub(super) fn was_on(saved: &Value) -> bool {
+    saved.get("on") == Some(&Value::Bool(true))
+}
+
+fn number(value: &Value, name: &str) -> Option<f32> {
+    let number = value.get(name)?.as_f64()? as f32;
+    number.is_finite().then_some(number)
+}
+
+fn index(value: &Value, name: &str) -> usize {
+    value.get(name).and_then(Value::as_u64).unwrap_or(0) as usize
+}
+
+fn width_from(value: Option<&Value>) -> Width {
+    match value {
+        Some(Value::String(word)) if word == "fill" => Width::Fill,
+        Some(Value::Number(share)) => match share.as_f64().map(|share| share as f32) {
+            Some(share) if share > 0.0 && share <= 1.0 => Width::Custom(share),
+            _ => Width::Auto,
+        },
+        _ => Width::Auto,
+    }
+}
+
+fn width_to(width: Width) -> Value {
+    match width {
+        Width::Auto => json!("auto"),
+        Width::Fill => json!("fill"),
+        Width::Custom(share) | Width::Dragged(share) => json!(share),
+    }
+}
+
+fn list<'a>(value: &'a Value, name: &str) -> &'a [Value] {
+    value.get(name).and_then(Value::as_array).map_or(&[], |v| v)
+}
+
+fn session(value: Option<&Value>) -> Option<SessionKey> {
+    serde_json::from_value(value?.clone()).ok()
+}
+
+/// Puts a session in another's place, without the strip open. Returns whether it was there.
+pub(super) fn rename(saved: &mut Value, old: &SessionKey, new: &SessionKey) -> bool {
+    match saved {
+        Value::Array(all) => all
+            .iter_mut()
+            .fold(false, |did, one| rename(one, old, new) | did),
+        Value::Object(_) if session(Some(saved)).as_ref() == Some(old) => {
+            let new = serde_json::to_value(new).unwrap_or_default();
+            for (name, value) in new.as_object().into_iter().flatten() {
+                saved[name] = value.clone();
+            }
+            true
+        }
+        Value::Object(all) => {
+            let all = all.values_mut();
+            all.fold(false, |did, one| rename(one, old, new) | did)
+        }
+        _ => false,
+    }
+}
+
+/// The saved lanes; none in a window that never had any. What can't be read is left out. `book`
+/// learns which of the sidebar's lanes they are, and which are an earlier beta's own.
+pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut LaneBook) -> Lanes {
+    let before = contents.ids();
+    let mut open = Vec::new();
+    let mut lanes = Vec::<Lane>::new();
+    for from in list(saved, "lanes") {
+        let id = from.get("id").and_then(Value::as_u64).map(LaneId);
+        let Some(id) = id.filter(|id| lanes.iter().all(|lane| lane.id != *id)) else {
+            continue;
+        };
+        let lane = lane_from(id, from, contents, &mut open);
+        match from.get("lane").and_then(Value::as_str) {
+            Some(flow) => book.is(id, flow),
+            None if !lane.ungrouped => book.old.extend(old_lane(&lane, lanes.len(), contents)),
+            None => {}
+        }
+        if !lane.is_empty() {
+            lanes.push(lane);
+        }
+    }
+    open.extend(before);
+    contents.keep(&open);
+    let in_view = saved.get("inView").and_then(Value::as_u64).map(LaneId);
+    // Lanes get numbers above the time now, so one never has the number of a lane long gone.
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    Lanes::new(lanes, in_view, now.map_or(0, |now| now.as_millis() as u64))
+}
+
+/// A lane an earlier beta kept in the window. One that was not named went by its place.
+fn old_lane(lane: &Lane, before: usize, contents: &Contents) -> Option<OldLane> {
+    if lane.is_empty() && lane.name.is_empty() {
+        return None;
+    }
+    let name = match lane.name.as_str() {
+        "" => format!("Lane {}", before + 1),
+        name => name.to_string(),
+    };
+    let sessions = lane.contents().filter_map(|open| contents.key(open.id));
+    Some(OldLane {
+        id: lane.id,
+        name,
+        chats: sessions.cloned().collect(),
+        made: false,
+    })
+}
+
+/// `open` is every session the lanes before it hold: one is open once.
+fn lane_from(id: LaneId, from: &Value, contents: &mut Contents, open: &mut Vec<ContentId>) -> Lane {
+    let mut tabs = |tile: &Value| {
+        let mut tabs = Vec::new();
+        for saved in list(tile, "chats") {
+            let Some((what, kind)) = content_from(saved) else {
+                continue;
+            };
+            if let (What::Session(key), Some(chat)) = (&what, empty_from(saved)) {
+                contents.empty.push((key.clone(), chat));
+            }
+            let id = contents.give(what, None);
+            if let Some((from, _)) = saved.get("from").and_then(content_from) {
+                let from = contents.give(from, None);
+                contents.came_from(id, from);
+            }
+            if !open.contains(&id) {
+                open.push(id);
+                tabs.push(Content { id, kind });
+            }
+        }
+        tabs
+    };
+    let mut columns = Vec::new();
+    for column in list(from, "columns") {
+        let mut tiles = Vec::new();
+        for tile in list(column, "islands") {
+            let tabs = tabs(tile);
+            if !tabs.is_empty() {
+                let share = number(tile, "share").filter(|share| *share > 0.0);
+                tiles.push(Tile::new(
+                    &tabs,
+                    index(tile, "active"),
+                    share.unwrap_or(1.0),
+                ));
+            }
+        }
+        if !tiles.is_empty() {
+            columns.push(Column::new(tiles, width_from(column.get("width"))));
+        }
+    }
+    let name = from.get("name").and_then(Value::as_str);
+    let mut lane = Lane {
+        name: name.unwrap_or_default().to_string(),
+        ungrouped: from.get("ungrouped") == Some(&Value::Bool(true)),
+        columns,
+        focus: Focus {
+            col: index(from, "focusedColumn"),
+            tile: index(from, "focusedIsland"),
+        },
+        scroll: number(from, "scroll").unwrap_or(0.0).max(0.0),
+        ..Lane::new(id)
+    };
+    lane.clamp_focus();
+    lane
+}
+
+/// What gets saved.
+pub(super) struct Strip<'a> {
+    pub(super) on: bool,
+    pub(super) lanes: &'a Lanes,
+    pub(super) contents: &'a Contents,
+    pub(super) book: &'a LaneBook,
+    /// The place of a chat that has nothing in it yet.
+    pub(super) new_chat: &'a dyn Fn(&SessionKey) -> Option<FlowNewChat>,
+}
+
+pub(super) fn to_json(now: &Strip) -> Value {
+    let lanes = now.lanes;
+    let open = lanes.all().filter(|lane| !lane.is_empty());
+    let mut saved = open.map(|lane| lane_to(lane, now)).collect::<Vec<_>>();
+    // An earlier beta's empty ones, until the sidebar has them.
+    let empty = |old: &&OldLane| lanes.all().all(|lane| lane.id != old.id);
+    let old = now.book.old.iter().filter(empty);
+    saved.extend(old.map(|old| json!({ "id": old.id.0, "name": old.name })));
+    json!({
+        "on": now.on,
+        "inView": lanes.current().map(|lane| lane.id.0),
+        "lanes": saved,
+    })
+}
+
+fn lane_to(lane: &Lane, now: &Strip) -> Value {
+    let columns = lane
+        .columns
+        .iter()
+        .map(|column| {
+            let islands = column
+                .tiles
+                .iter()
+                .map(|tile| {
+                    let chats = tile
+                        .tabs
+                        .iter()
+                        .filter_map(|tab| content_to(tab.content, now))
+                        .collect::<Vec<_>>();
+                    json!({ "share": tile.share, "active": tile.active, "chats": chats })
+                })
+                .collect::<Vec<_>>();
+            json!({ "width": width_to(column.width), "islands": islands })
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "id": lane.id.0,
+        "lane": now.book.flow(lane.id),
+        "ungrouped": lane.ungrouped,
+        "name": lane.name,
+        "focusedColumn": lane.focus.col,
+        "focusedIsland": lane.focus.tile,
+        "scroll": lane.scroll,
+        "columns": columns,
+    })
+}

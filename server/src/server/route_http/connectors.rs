@@ -205,6 +205,11 @@ pub(super) async fn route_connectors_http(
         if let Some(workspace) = own_workspace.as_ref().filter(|_| !reads_all) {
             params.insert("workspaceId".to_string(), Value::String(workspace.clone()));
         }
+        if let Some(error) =
+            crate::connectors::refused_in_space(&worker_state.paths, &caller, &path, &params)
+        {
+            return Err(error);
+        }
         let mut result =
             crate::connectors::run_settings_action(&worker_state, &path, action, &params);
         if let (Some(workspace), true, Ok(Value::Object(answer))) =

@@ -490,7 +490,7 @@ pub(crate) fn recover(
     Ok(true)
 }
 
-/// Send-path step: a message for a session whose login is disabled moves the session to another account first, then waits for the resumed agent's input box. True when it switched.
+/// Send-path step: a message for a session whose login is disabled, or the first one of a chat its Space has other accounts for (space_hold.rs), moves the session to another account first, then waits for the resumed agent's input box. True when it switched.
 pub(crate) async fn switch_before_send(
     state: &AppState,
     project: &str,
@@ -498,13 +498,25 @@ pub(crate) async fn switch_before_send(
 ) -> Result<bool, DomainStateError> {
     let owned = state.clone();
     let (pid, sid) = (project.to_string(), session.to_string());
-    let switched = tokio::task::spawn_blocking(move || switch_if_disabled(&owned, &pid, &sid))
-        .await
-        .map_err(store::error)??;
-    if switched {
-        wait_for_switch(state, project, session).await?;
+    let (moved, switched) = tokio::task::spawn_blocking(move || {
+        let moved = super::space_hold::move_unused(&owned, &pid, &sid)?;
+        Ok::<_, DomainStateError>((moved, !moved && switch_if_disabled(&owned, &pid, &sid)?))
+    })
+    .await
+    .map_err(store::error)??;
+    if moved {
+        wait_for_switch(
+            state,
+            project,
+            session,
+            "moving the chat to its Space's account",
+        )
+        .await?;
+    } else if switched {
+        let doing = "moving the session off its unusable Claude account";
+        wait_for_switch(state, project, session, doing).await?;
     }
-    Ok(switched)
+    Ok(moved || switched)
 }
 
 /// Why a message can't go out on the session's account `current`: the account is marked, or its login was just refused.
@@ -593,7 +605,7 @@ fn switch_if_disabled(state: &AppState, pid: &str, sid: &str) -> Result<bool, Do
         &project,
         &session,
         Some(&target),
-        SwitchSource::Manual,
+        SwitchSource::WithMessage,
     )?;
     log(
         state,
@@ -609,6 +621,7 @@ async fn wait_for_switch(
     state: &AppState,
     project: &str,
     session: &str,
+    doing: &str,
 ) -> Result<(), DomainStateError> {
     let detector = crate::session_chat_options::SessionChatOptionDetector::new(state);
     for _ in 0..45 {
@@ -624,7 +637,7 @@ async fn wait_for_switch(
             == Some("failed")
         {
             return Err(DomainStateError::bad_request(format!(
-                "The message was not sent: moving the session off its unusable Claude account failed. {}",
+                "The message was not sent: {doing} failed. {}",
                 row.pointer("/runtimeSettings/accountSwitch/reason")
                     .and_then(Value::as_str)
                     .unwrap_or_default()

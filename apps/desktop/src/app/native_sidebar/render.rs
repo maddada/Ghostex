@@ -38,6 +38,8 @@ impl GhostexGpuiApp {
             self.native_sidebar.drop_command = None;
             self.native_sidebar.drop_memo = None;
             self.native_sidebar.dragging = None;
+            #[cfg(not(ghostex_web))]
+            self.native_sidebar.flow.drag_ended();
         }
         // CDXC:Sidebar 2026-09-21 WHY: Rows only carry their tooltip while the pointer is inside, no menu is open and nothing is dragged. The frame that drops it also drops the hover-leave listener that would have closed an open tooltip, so it stayed up with the pointer elsewhere; close it on that transition.
         let row_tooltips_attached = self.native_sidebar.pointer_inside
@@ -89,6 +91,12 @@ impl GhostexGpuiApp {
         // CDXC:Spaces 2026-11-05 DECISION:
         // User: "please implement spaces for the unified sidebar so when that extension is enabled it applies for unified sidebar also not just projecst sidebar". With Spaces on, the Unified header carries the Project sidebar's own Space row (selectors.rs, without the Bots slot), the list takes the same sideways swipe and empty-space drag with the same slide and fade (space_gesture.rs), and the outgoing Space's list stays frozen through the exit fade just as the Project list's does. The scope itself is gx-core's (`unified_space_scope`, `build_unified_sidebar_scoped`).
         let unified = self.native_sidebar.unified.clone();
+        // Ghostex Flow's lanes take both places while the window shows it (native_sidebar/flow/).
+        #[cfg(not(ghostex_web))]
+        let flow = self.render_native_flow(&snapshot, &appearance, window, cx);
+        #[cfg(ghostex_web)]
+        let flow: Option<(AnyElement, AnyElement)> = None;
+        let unified = unified.filter(|_| flow.is_none());
         // A sidebar extension's mode takes the classic list's place, and its sections sit above
         // and below the projects (extension_panel/).
         let extension_view = self.native_extension_sidebar_view();
@@ -128,7 +136,11 @@ impl GhostexGpuiApp {
                 .unwrap_or_else(|| unified.clone());
             self.render_native_unified_list(&shown, &snapshot.hud, &appearance, cx)
         });
-        let classic = unified.is_none();
+        let classic = unified.is_none() && flow.is_none();
+        let (own_header, own_list) = match flow {
+            Some((header, list)) => (Some(header), Some(list)),
+            None => (unified_header, unified_list),
+        };
         let list_insets = native_sidebar_list_insets(
             self.native_sidebar_side_insets(appearance.scale),
             classic,
@@ -300,7 +312,7 @@ impl GhostexGpuiApp {
             .font_family(crate::ui_fonts::UI_FONT)
             .font_weight(FontWeight::LIGHT)
             .child(self.render_native_sidebar_navigation(&appearance, cx))
-            .child(v_flex().flex_none().w_full().child(match unified_header {
+            .child(v_flex().flex_none().w_full().child(match own_header {
                 Some(header) => header,
                 None => self.render_native_sidebar_selectors(&snapshot, &appearance, window, cx),
             }))
@@ -407,7 +419,7 @@ impl GhostexGpuiApp {
                                         .relative()
                                         .left(px(space_offset * appearance.scale))
                                         .opacity(space_opacity)
-                                        .children(unified_list)
+                                        .children(own_list)
                                         .when_some(extension_mode.as_ref(), |column, view| {
                                             column.child(self.render_native_sidebar_extension_mode(
                                                 view,
@@ -738,7 +750,7 @@ fn track_pointer_presence(
 /// the work area card (`native_sidebar_right_gutter`). The scrollbar's strip on the right takes the
 /// pointer (it brings the bar up and a press there goes to the bar), so the rows' boxes stay out
 /// of it.
-fn native_sidebar_list_insets(
+pub(super) fn native_sidebar_list_insets(
     insets: super::navigation::SidebarSideInsets,
     classic: bool,
     scale: f32,
