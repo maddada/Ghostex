@@ -13,12 +13,12 @@
 //! A chat that keeps its agent (`chatAgents` empty: a chat in a box that shows no messages here)
 //! lists its own agent's models.
 //!
-//! CDXC:SessionChat 2026-12-24 DECISION:
-//! User, after the phone lost the Handoff sheet while its computers were on 14.1.0 and picking
-//! another agent's model did nothing: "on a computer that can't move chats yet (14.1.0 and older),
-//! the phone keeps the old Handoff sheet". Such a computer sends no `chatAgents`; there a pick is
-//! the `handoffToModel` host action again, for a host that has the sheet
-//! (`StartConfig::handoff_sheet`). The desktop has none, so it lists the chat's own agent there.
+//! CDXC:SessionChat 2026-12-24 WHY:
+//! A computer on 14.1.0 or older sends no `chatAgents` at all. The phone's over-the-air updates
+//! reach people before their computers update, and without its Handoff sheet picking another
+//! agent's model there did nothing. So for a host that still has the sheet
+//! (`StartConfig::handoff_sheet`) such a pick is the `handoffToModel` host action again. The
+//! desktop has no such sheet and lists the chat's own agent there.
 //! SEE-ALSO: extras/composer_cards.rs (draws the cards' document), menus/actions.rs (the switch
 //! itself, shared with a new chat's).
 
