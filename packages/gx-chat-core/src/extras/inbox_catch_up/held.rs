@@ -19,7 +19,7 @@
 //! with the copy's result.
 //!
 //! CDXC:Coordinators 2026-12-24 WHY:
-//! A gxserver without the hold (14.1.0 and older) refuses it. The phone's clock stops in the
+//! A gxserver without the hold (14.1.0 and older) answers `notFound`; any other refusal comes from one that has it, and the wait goes on. The phone's clock stops in the
 //! background, so an answer waiting only here is not sent when the app is closed inside the wait.
 //! There the answer goes out at once, without Undo, as it did before Undo came.
 
@@ -453,13 +453,16 @@ pub(crate) fn settle(
     if let Some(at) = run.hold_requests.iter().position(|id| *id == request_id) {
         run.hold_requests.remove(at);
         state.core.claim_refusal();
-        let refused =
-            matches!(outcome, RpcOutcome::Err { code, .. } if !unanswered(code.as_deref()));
+        let unknown = matches!(
+            outcome,
+            RpcOutcome::Err { code, .. }
+                if matches!(code.as_deref(), Some("notFound" | "unknownEndpoint"))
+        );
         let waiting = run
             .held
             .as_ref()
             .is_some_and(|held| held.requests.contains(&request_id));
-        return if refused && waiting {
+        return if unknown && waiting {
             flush(state, context)
         } else {
             Vec::new()
