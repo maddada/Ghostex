@@ -148,21 +148,20 @@ pub(super) fn handle(
         return done(json!({ "cancelled": !sent, "sent": sent }));
     }
     if text("op") == "check" {
+        let send = crate::session_chat_send_requests::SendRequestKey::new(
+            text("projectId"),
+            text("sessionId"),
+            text("sendRequestId"),
+        );
+        // A chat closed right after Enter and opened again asks while its message is still being
+        // typed: "not sent" there would hand the words back for a second send.
         let waiting = match locked().get(&key) {
             Some(Held::Waiting(_)) => true,
             Some(Held::Sent { answer, .. }) => answer.borrow().is_none(),
             _ => false,
-        };
+        } || crate::session_chat_send_requests::in_flight(&send);
         let sent = !waiting
-            && crate::session_chat_send_requests::stored_send_result(
-                &state.paths,
-                &crate::session_chat_send_requests::SendRequestKey::new(
-                    text("projectId"),
-                    text("sessionId"),
-                    text("sendRequestId"),
-                ),
-            )
-            .is_some();
+            && crate::session_chat_send_requests::stored_send_result(&state.paths, &send).is_some();
         if !waiting && !sent {
             locked().insert(key, Held::Dropped(Instant::now()));
         }

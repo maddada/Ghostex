@@ -213,7 +213,9 @@ impl Render for SuggestionPanel {
         }
         for (index, row) in rows.into_iter().enumerate() {
             let label = row["label"].as_str().unwrap_or_default().to_owned();
-            let detail = row["detail"].as_str().unwrap_or_default().to_owned();
+            let detail = crate::hotkey_label::text_with_key_icons(
+                row["detail"].as_str().unwrap_or_default(),
+            );
             // Only the list's outer corners are rounded (sessionChatSuggestionRowCorners).
             let (round_top, round_bottom) = (row["roundTop"] == true, row["roundBottom"] == true);
             let logo = sessions.then(|| {

@@ -156,7 +156,7 @@ impl ThemeTab {
                 t.spec(
                     FOLD_SPEED_KEY,
                     "Fold speed",
-                    "How many milliseconds sidebar sections, groups and projects take to fold open and closed, and the floating sidebar and Agents Panel to slide in. 0 turns it off. Animations sets it too.",
+                    "How many milliseconds sidebar sections, groups and projects take to fold open and closed. 0 turns it off. Animations sets it too.",
                 ),
                 Some(reset_key::<Self>(FOLD_SPEED_KEY)),
                 SliderBinding {

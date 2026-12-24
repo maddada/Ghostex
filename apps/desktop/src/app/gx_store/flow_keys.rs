@@ -2,18 +2,10 @@
 //! 9 and lane 1 to 9 of the sidebar (Classic's Jump to Project keys).
 
 use ghostex_gx_core::SessionKey;
-use ghostex_gx_core::flow_lanes::{FlowRow, FlowRowChat};
+use ghostex_gx_core::flow_lanes::flow_lane_of_group;
 use ghostex_gx_core::protocol::LifecycleState;
 
 use crate::GhostexGpuiApp;
-
-fn chat_of(row: &FlowRow) -> Option<&FlowRowChat> {
-    match row {
-        FlowRow::Lane(lane) => lane.coordinator.as_ref(),
-        FlowRow::Chat(chat) => Some(&chat.chat),
-        _ => None,
-    }
-}
 
 impl GhostexGpuiApp {
     /// The next and previous chat keys go through the chats that are open.
@@ -40,25 +32,22 @@ impl GhostexGpuiApp {
         number: usize,
         cx: &mut gpui::Context<Self>,
     ) {
-        let view = self.native_sidebar.flow.view.clone();
-        let chat = view.and_then(|view| {
-            let chats = view.rows.iter().filter_map(chat_of);
-            let chat = chats.into_iter().nth(number.checked_sub(1)?)?;
-            Some(chat.row.sidebar_session_id.clone())
-        });
+        let lanes = self.gx_store.sidebar_list.model().lanes_view();
+        let number = u32::try_from(number).unwrap_or(u32::MAX);
+        let chat = lanes.and_then(|lanes| ghostex_gx_core::session_slot_plan(lanes, number));
         if let Some(chat) = chat {
-            self.gx_store_go_to_flow_row(&chat, cx);
+            self.gx_store_go_to_flow_row(&chat.target_session_id, cx);
         }
     }
 
     /// The `number`th lane of the sidebar.
     pub(crate) fn gx_store_flow_lane_slot(&self, number: usize) -> Option<String> {
-        let view = self.native_sidebar.flow.view.as_ref()?;
-        let lanes = view.rows.iter().filter_map(|row| match row {
-            FlowRow::Lane(lane) => Some(&lane.id),
-            _ => None,
+        let lanes = self.gx_store.sidebar_list.model().lanes_view()?;
+        let mut lanes = lanes.groups.iter().filter_map(|group| {
+            let lane = flow_lane_of_group(&group.core.group_id);
+            lane.map(str::to_string)
         });
-        lanes.into_iter().nth(number.checked_sub(1)?).cloned()
+        lanes.nth(number.checked_sub(1)?)
     }
 
     /// Goes to the `number`th lane, as a click on its row does.

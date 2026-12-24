@@ -77,7 +77,7 @@ fn view_picker_description(mode: TitlebarMode) -> (gpui::SharedString, Option<gp
         TitlebarMode::Browser => "Open a local app or any website.",
         TitlebarMode::Kanban => "See what's ready, who's on what and what's blocked.",
         TitlebarMode::Automate => "Run repeatable project routines.",
-        TitlebarMode::Terminal => "Shell commands beside your agents..",
+        TitlebarMode::Terminal => "Shell commands beside your agents.",
         TitlebarMode::Manage => "Notes, plans and reference files.",
         TitlebarMode::Changes => "Review the diff, comment for the agent and commit.",
         TitlebarMode::BotFeed => "Every Hermes cron run, one channel per job.",
