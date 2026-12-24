@@ -5052,6 +5052,9 @@ hidden value, turn Broadcast mode off; there is no
 hover or click reveal. Masking is only on screen: agents get the real text, Copy
 copies the real text, and files and logs are unchanged. It can't catch
 everything: pictures, other apps and passwords that look like words still show.
+In the iPhone's Live Activity it masks private values in session, agent and
+project names too. Turning it on sends no push: with the app closed, the names
+change with the next update.
 A red Broadcasting pill shows in the header while it is on; click it and pick
 "Turn off for now", or "Turn off and stop turning on automatically". It is off
 by default and syncs to your other computers and your phone. It turns on by
