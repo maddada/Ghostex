@@ -74,7 +74,9 @@ async fn gx_rpc_inner(
                             .unwrap_or("gxserver rejected the request.")
                             .to_string(),
                         path: owned_path,
-                        unanswered: false,
+                        // A failure of the connection has no `code` at all; gxserver's own always
+                        // does (`rpc_envelope`).
+                        unanswered: error.get("code").is_none(),
                         approval: error
                             .get("approval")
                             .filter(|value| value.is_object())
@@ -82,7 +84,7 @@ async fn gx_rpc_inner(
                     }),
                 }
             }
-            None => Err(GxRpcError::transport(
+            None => Err(GxRpcError::unanswered(
                 &owned_path,
                 "Ghostex is not connected yet.",
             )),

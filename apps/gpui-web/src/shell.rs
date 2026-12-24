@@ -478,7 +478,8 @@ impl GhostexGpuiApp {
     }
 
     /// Reports whether this GPUI web window is focused and which sessions it currently shows so
-    /// gxserver stays quiet for finished replies in the open chat (GitHub #1312).
+    /// gxserver stays quiet for finished replies in the open chat (GitHub #1312). While the Inbox,
+    /// Storage or Media Gen fills the work area, no chat is on screen.
     pub(crate) fn web_sync_client_viewed_sessions(&self, window: &Window, cx: &gpui::App) {
         let window_id = gpui::Window::window_handle(window).window_id();
         if !window.is_window_active() {
@@ -486,11 +487,9 @@ impl GhostexGpuiApp {
             return;
         }
         let mut visible = std::collections::BTreeSet::new();
-        if let Some(session) = self.web_visible_session() {
-            visible.insert(session.clone());
-        }
-        if let Some(session) = self.web_side_chat_shown() {
-            visible.insert(session.clone());
+        if !self.web_hub_page_open() {
+            visible.extend(self.web_visible_session().cloned());
+            visible.extend(self.web_side_chat_shown().cloned());
         }
         crate::app::gx_store::client_presence::update_window_viewed_sessions(
             window_id, true, visible, cx,
