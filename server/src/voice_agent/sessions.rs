@@ -188,11 +188,14 @@ impl SessionInfo {
     }
 
     /// Why it is listed in words of its own instead of [`SessionInfo::shown_state`]'s. An approval
-    /// or a question that is there to answer goes first, unless its agent exited.
+    /// or a question that is there to answer goes first, unless its agent exited. A question at a
+    /// usage limit does not: answered, the session still would not go on.
     pub(super) fn attention(&self) -> Option<Attention> {
         let asks = self.shown.turn_over && self.shown_state() == VoiceState::WaitingOnQuestion;
-        self.shown.attention.filter(|attention| {
-            *attention == Attention::AgentExited || !(self.shown.state.is_some() || asks)
+        self.shown.attention.filter(|attention| match attention {
+            Attention::AgentExited => true,
+            Attention::AtUsageLimit => self.shown.state.is_none(),
+            _ => !(self.shown.state.is_some() || asks),
         })
     }
 

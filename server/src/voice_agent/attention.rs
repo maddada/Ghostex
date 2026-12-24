@@ -207,7 +207,8 @@ pub(super) fn announced(session: &SessionInfo) -> String {
         Some(state) if session.shown.attention.is_some() => state,
         _ => session.state,
     };
-    match session.attention() {
+    // A finished turn is announced for the question it left, whatever else holds the session up.
+    match session.attention().filter(|_| !session.shown.turn_over) {
         Some(Attention::Rang) => {
             format!("{who} needs a look. It may be waiting for your approval.")
         }
