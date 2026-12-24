@@ -42,6 +42,16 @@ struct Reroute {
     safety_check: bool,
 }
 
+/// The model as a sentence names it. The model menu shows OpenAI's models as "5.4", which says nothing in "This reply came from 5.4."
+fn model_name(id: &str) -> String {
+    let name = ghostex_gx_chat_core::transcript::noise::shown_model_name(id);
+    if name.starts_with(|first: char| first.is_ascii_digit()) {
+        format!("GPT-{name}")
+    } else {
+        name
+    }
+}
+
 /// CDXC:SessionChat 2026-11-29 DECISION: Show hook stops and Auto-review denials in chat.
 /// MCP startup failures moved to Settings (connectors/codex_mcp.rs).
 #[derive(Default)]
@@ -201,7 +211,7 @@ impl CodexNotices {
                 self.rerouted = None;
                 self.rerouted = Some((
                     Reroute {
-                        to: ghostex_gx_chat_core::transcript::noise::shown_model_name(to),
+                        to: model_name(to),
                         safety_check: text("/reason") == Some("highRiskCyberActivity"),
                     },
                     self.own_time(now),
