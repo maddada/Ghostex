@@ -12,6 +12,7 @@
 // edit is the `pub(crate) ` prefix each moved method needs to stay callable
 // from its siblings.
 pub(crate) mod actions;
+pub(crate) mod agent_pages;
 #[cfg(not(ghostex_web))]
 pub(crate) mod broadcast_auto;
 pub(crate) mod broadcast_cover;
@@ -99,6 +100,7 @@ pub(crate) mod freefall;
 pub(crate) mod ghostex_capture;
 pub(crate) mod gx_chat;
 pub(crate) mod gx_store;
+pub(crate) mod hey_ghostex;
 pub(crate) mod import_chats_lifecycle;
 pub(crate) mod interface_scale_zoom;
 pub(crate) mod islands;
@@ -136,6 +138,7 @@ pub(crate) mod onboarding_wrap_up;
 pub(crate) mod os_integration;
 pub(crate) mod owner_security;
 pub(crate) mod page_annotations;
+pub(crate) mod page_change_box;
 pub(crate) mod page_dictation;
 pub(crate) mod page_find_bar;
 pub(crate) mod panel_motion;

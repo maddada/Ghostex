@@ -652,6 +652,7 @@ pub async fn run_gxserver_foreground(
     crate::session_chat_mode_restart::resume_waiting_restarts(&state);
     coordinator_runtime::start_coordinator_runtime(state.clone());
     lead_runtime::start_lead_runtime(state.clone());
+    subworker_runtime::start_subworker_runtime(state.clone());
     session_stall_runtime::start_session_stall_runtime(state.clone());
     network_status_runtime::start_network_status_runtime(state.clone());
     autopilot_runtime::start_autopilot_runtime(state.clone());
@@ -805,6 +806,9 @@ pub async fn run_gxserver_foreground(
     let worktree_branch_rename_task = spawn_worktree_branch_rename_task(&state);
     // A coordinator's merged threads cleaned up by themselves (work_cleanup_threads.rs).
     let work_auto_cleanup_task = super::work_cleanup_threads::spawn_work_auto_cleanup_task(&state);
+    // Threads marked done by themselves, closed once nothing is left in them.
+    let finished_thread_close_task =
+        super::finished_thread_close::spawn_finished_thread_close_task(&state);
     let session_chat_follower_sync_task = spawn_session_chat_follower_sync_task(&state);
     let session_chat_fleet_status_task =
         crate::session_chat_fleet_status::spawn_fleet_status_task(&state);
@@ -886,8 +890,6 @@ pub async fn run_gxserver_foreground(
             tokio::task::spawn_blocking(|| {
                 // App copies session daemons ran from that no daemon runs from any more. See zmx/session_host.rs.
                 crate::zmx::remove_unused_session_hosts();
-                // macOS registers those copies again whenever a session asks for a protected folder; keep them out of Open With.
-                crate::zmx::watch_session_host_registrations();
             });
             crate::chat_search::start_with_gxserver(&deferred_state);
             crate::flow_agent::start_with_gxserver(&deferred_state);
@@ -973,6 +975,7 @@ pub async fn run_gxserver_foreground(
     project_metadata_refresh_task.abort();
     worktree_branch_rename_task.abort();
     work_auto_cleanup_task.abort();
+    finished_thread_close_task.abort();
     session_chat_follower_sync_task.abort();
     session_chat_fleet_status_task.abort();
     session_chat_async_question_status_task.abort();

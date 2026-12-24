@@ -158,13 +158,19 @@ impl NativeChatView {
                 )
             }));
         // The note belongs to the row above it, so it sits right under it, not a card's gap away.
+        // A model Claude changed by itself (gx-chat-core `transcript/model_change.rs`) has one too.
+        let noted = if suppressed["compaction"].is_object() {
+            &suppressed["compaction"]
+        } else {
+            suppressed
+        };
         let rows = div()
             .flex()
             .flex_col()
             .w_full()
             .min_w_0()
             .child(rows)
-            .children(self.compaction_note(id, &suppressed["compaction"], p, cx));
+            .children(self.compaction_note(id, noted, p, cx));
         if suppressed["expandable"] != true {
             return rows.into_any_element();
         }
@@ -362,7 +368,7 @@ impl NativeChatView {
         });
         // A tooltip never repeats a sentence that is already in full view.
         let has_preview = preview.is_some_and(|first_line| !first_line.is_empty());
-        let found = if subject == "compaction" {
+        let found = if matches!(subject, "compaction" | "setting") {
             self.label_highlights(&format!("compaction:{message_id}"), &label)
         } else {
             Vec::new()

@@ -1,4 +1,4 @@
-//! Settings > Devices > Easy Connect's Relay row: Ghostex's relay, the public relays only, or a
+//! Settings > Devices > Advanced's Relay row: Ghostex's relay, the public relays only, or a
 //! relay the user runs.
 //!
 //! CDXC:RemotePairing 2026-11-06 DECISION:

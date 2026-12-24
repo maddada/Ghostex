@@ -161,6 +161,8 @@ fn project_group(machine: &MachineId, project: &Value, sessions: &[&Value]) -> G
             machine_names: Vec::new(),
             action_target: None,
             folded_worktrees: Vec::new(),
+            lane: None,
+            all: Default::default(),
         }),
         collection_color: None,
         collection_id: None,
@@ -168,6 +170,8 @@ fn project_group(machine: &MachineId, project: &Value, sessions: &[&Value]) -> G
             project_id: project_id.to_string(),
             parent_project_id: project["parentProjectId"].as_str().map(str::to_string),
             collection_id: project["collectionId"].as_str().map(str::to_string),
+            at_home: false,
+            moved_to: None,
         }),
         holds_active_session_group: false,
     }

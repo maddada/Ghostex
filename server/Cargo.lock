@@ -1432,6 +1432,8 @@ dependencies = [
  "ghostex-settings-catalog",
  "serde",
  "serde_json",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
@@ -1449,6 +1451,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "ghostex-hey-ghostex"
+version = "0.1.0"
 
 [[package]]
 name = "ghostex-i18n"
@@ -1578,6 +1584,7 @@ dependencies = [
  "ghostex-gx-core",
  "ghostex-gx-protocol",
  "ghostex-gx-visual",
+ "ghostex-hey-ghostex",
  "ghostex-i18n",
  "ghostex-owner-keys",
  "ghostex-pair-route",

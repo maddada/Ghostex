@@ -77,8 +77,8 @@ impl NativeChatView {
             UserStyle::Default => {
                 // The bubble's indicator hangs off its right edge, level with its last line, at the
                 // same 6px gap the right-aligned bubble keeps on its left.
-                let indicator = indicator.map(|(icon, slots)| {
-                    let offset = 31.0 + 26.0 * slots.saturating_sub(1) as f32;
+                let indicator = indicator.map(|(icon, width)| {
+                    let offset = 7.0 + width;
                     div()
                         .absolute()
                         .bottom(px(11.0 * s))

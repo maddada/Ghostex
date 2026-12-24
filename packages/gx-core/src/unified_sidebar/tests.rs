@@ -73,6 +73,8 @@ fn group(project: &str, path: &str, origin: Option<&str>, sessions: Vec<SessionR
             machine_names: Vec::new(),
             action_target: None,
             folded_worktrees: Vec::new(),
+            lane: None,
+            all: Default::default(),
         }),
         collection_color: None,
         collection_id: None,
@@ -80,6 +82,8 @@ fn group(project: &str, path: &str, origin: Option<&str>, sessions: Vec<SessionR
             project_id: project.to_string(),
             parent_project_id: None,
             collection_id: None,
+            at_home: false,
+            moved_to: None,
         }),
         holds_active_session_group: false,
     }

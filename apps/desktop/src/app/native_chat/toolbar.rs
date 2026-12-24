@@ -245,6 +245,9 @@ impl NativeChatView {
     }
 
     pub(super) fn render_toolbar(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
+        if self.is_page_box() {
+            return self.page_box_toolbar(p, cx);
+        }
         // A Ghostex Collab guest's chat box: how their message is handled, and Send. Nothing the
         // owner's chat box does to the agent, its model or this computer.
         if self.collab_guest() {

@@ -1,9 +1,11 @@
-//! "Start a new chat with Main Hub?": what New Chat and Change Agent always ask first.
+//! "Start a new chat with Main Hub?": what New Chat always asks first.
 //!
 //! CDXC:Chief 2026-12-14 DECISION:
 //! User (Q1557 note): "remove ask before new chat, make that always on (just fully remove this
 //! setting)". The question always shows; the `chiefConfirmNewChat` setting, its Settings row, its
 //! menu row and this dialog's "Don't ask again" box are gone. Supersedes the box of Q1910.
+//! Change Agent keeps the chat since 2026-12-24 (joined_chat/role.rs in gxserver), so it asks this
+//! only when it takes a new chat: an older computer, or an agent with no chat view.
 //!
 //! SEE-ALSO: apps/desktop/src/app/native_sidebar/chief.rs (opens it and runs the change),
 //! server/src/chief/session.rs (CDXC:Chief 2026-11-08 DECISION on New Chat, Q1910).

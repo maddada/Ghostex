@@ -8,6 +8,7 @@ use super::settings_modal::{
     rail, shell,
 };
 use crate::app::{gx_store::gx_rpc, model::GpuiRemoteGxserverRequestTarget};
+use ghostex_gx_chat_core::transcript::line_breaks::user_line_breaks;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
@@ -206,10 +207,33 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
     }
 }
 
+/// What tells one rule of a list from the others: a standing rule's id, or the task a thread rule
+/// is about, which no two share. `None` for any other list item.
+fn rule_key(item: &Value) -> Option<String> {
+    let id = item["id"].as_str().map(str::trim).unwrap_or_default();
+    if !id.is_empty() {
+        return Some(format!("id {id}"));
+    }
+    item.get("model")?;
+    let case = item["when"].as_str()?.trim().to_lowercase();
+    (!case.is_empty()).then(|| format!("when {case}"))
+}
+
+fn same_rule<'a>(list: &'a [Value], item: &Value) -> Option<&'a Value> {
+    let key = rule_key(item)?;
+    list.iter()
+        .find(|other| rule_key(other).as_ref() == Some(&key))
+}
+
+/// Picked together: a model belongs to its agent and an effort to its model.
+const ONE_PICK: [&str; 3] = ["agent", "model", "effort"];
+
 /// `draft` with what changed from `old` to `new` taken over wherever the user had not edited it.
 fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
     if let (Some(edited), Some(latest)) = (draft.as_object(), new.as_object()) {
         let keys: std::collections::BTreeSet<_> = edited.keys().chain(latest.keys()).collect();
+        let picked = ONE_PICK.iter().all(|k| edited.contains_key(*k))
+            && ONE_PICK.iter().any(|k| draft[*k] != old[*k]);
         return keys
             .into_iter()
             .filter(|k| match (edited.get(*k), old.get(k)) {
@@ -217,11 +241,73 @@ fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
                 (None, Some(_)) => false,
                 (mine, was) => mine != was || latest.contains_key(*k),
             })
-            .map(|k| (k.clone(), rebase(&old[k], &draft[k], &new[k])))
+            .map(|k| {
+                let merged = if picked && ONE_PICK.contains(&k.as_str()) {
+                    draft[k].clone()
+                } else {
+                    rebase(&old[k], &draft[k], &new[k])
+                };
+                (k.clone(), merged)
+            })
             .collect::<serde_json::Map<_, _>>()
             .into();
     }
-    if draft == old { new } else { draft }.clone()
+    if draft == old {
+        return new.clone();
+    }
+    // A list both changed: the user's, without what was taken out meanwhile and with what was added.
+    if let (Some(was), Some(mine), Some(latest)) =
+        (old.as_array(), draft.as_array(), new.as_array())
+    {
+        let kept = mine
+            .iter()
+            .filter(|item| {
+                latest.contains(item) || !was.contains(item) || same_rule(latest, item).is_some()
+            })
+            .map(
+                |item| match (same_rule(was, item), same_rule(latest, item)) {
+                    (Some(was), Some(latest)) => rebase(was, item, latest),
+                    _ => item.clone(),
+                },
+            );
+        // A rule the user removed or renamed stays that way.
+        let added = latest
+            .iter()
+            .filter(|item| {
+                !was.contains(item)
+                    && !mine.contains(item)
+                    && same_rule(was, item).is_none()
+                    && same_rule(mine, item).is_none()
+            })
+            .cloned();
+        return kept.chain(added).collect();
+    }
+    draft.clone()
+}
+
+/// Where the rule open at `edit` is once `before` became `now`; empty when it is gone.
+fn moved_edit(edit: &str, before: &Value, now: &Value) -> String {
+    let still = || {
+        now.pointer(edit)
+            .map_or(String::new(), |_| edit.to_string())
+    };
+    if !edit.starts_with("/config/rules/") {
+        return still();
+    }
+    let (Some(rule), Some(rules)) = (before.pointer(edit), now["config"]["rules"].as_array())
+    else {
+        return String::new();
+    };
+    let key = rule_key(rule);
+    rules
+        .iter()
+        .position(|other| other == rule)
+        .or_else(|| {
+            rules
+                .iter()
+                .position(|other| key.is_some() && rule_key(other) == key)
+        })
+        .map_or(String::new(), |index| format!("/config/rules/{index}"))
 }
 
 /// "24 Dec, 14:05" on this computer's clock.
@@ -396,16 +482,15 @@ impl ControlPanel {
         if self.proposal && !same_proposal {
             // The proposal under review was applied, dismissed or no longer needed.
             self.proposal = false;
-            self.draft = latest["draft"].clone();
+            // What the user edited on top of it stays.
+            self.draft = rebase(&self.data["pending"]["draft"], &before, &latest["draft"]);
             self.go("");
         } else if self.proposal && before == self.data["pending"]["draft"] {
             self.draft = latest["pending"]["draft"].clone();
         } else {
             self.draft = rebase(&self.data["draft"], &before, &latest["draft"]);
         }
-        if !self.edit.is_empty() && self.draft.pointer(&self.edit).is_none() {
-            self.edit.clear();
-        }
+        self.edit = moved_edit(&self.edit, &before, &self.draft);
         // A text box keeps its own copy: drop the ones whose text just changed.
         let draft = &self.draft;
         self.inputs
@@ -1292,7 +1377,11 @@ impl ControlPanel {
             4 => {
                 body = body
                     .child(self.note("Required start instruction"))
-                    .child(text(&d["firstLine"]));
+                    .child(MarkdownBox::new(
+                        "control-first-line",
+                        text(&d["firstLine"]),
+                        &p,
+                    ));
                 if self.fresh() {
                     body = body
                         .child("First request · sent before the text in chat")
@@ -1307,7 +1396,16 @@ impl ControlPanel {
                         .child(
                             self.note("Already sent. Edit standing instructions for future work."),
                         )
-                        .child(text(&self.draft["firstRequest"]))
+                        .child(
+                            MarkdownBox::new(
+                                "control-first-request",
+                                text(&self.draft["firstRequest"]),
+                                &p,
+                            )
+                            .typed()
+                            .framed()
+                            .scrolls_within(360.),
+                        )
                 }
             }
             5 => {
@@ -1402,13 +1500,26 @@ impl ControlPanel {
                     w,
                     cx,
                 ));
-                if self.aux["preview"] == "Worker" {
-                    body = body.child(text(&self.aux["worker"]))
+                let (id, shown) = if self.aux["preview"] == "Worker" {
+                    ("control-preview-worker", text(&self.aux["worker"]))
                 } else {
-                    body = body
-                        .child(text(&self.draft["goal"]))
-                        .child(text(&self.draft["instructions"]))
-                        .child(text(&self.aux["guide"]))
+                    let parts = [
+                        user_line_breaks(&text(&self.draft["goal"])),
+                        user_line_breaks(&text(&self.draft["instructions"])),
+                        text(&self.aux["guide"]),
+                    ];
+                    let parts: Vec<_> = parts.iter().map(|part| part.trim()).collect();
+                    ("control-preview-coordinator", parts.join("\n\n"))
+                };
+                if !shown.trim().is_empty() {
+                    // What the dialog keeps around the box: its header, this page's title and
+                    // picker, and the footer.
+                    let room = f32::from(w.viewport_size().height) - 236.;
+                    body = body.child(
+                        MarkdownBox::new(id, shown.trim().to_string(), &p)
+                            .framed()
+                            .scrolls_within(room.max(180.)),
+                    )
                 }
             }
         }
@@ -1513,6 +1624,7 @@ impl ControlPanel {
                 icon,
                 selected,
                 None,
+                false,
                 bind_press(cx, move |panel, _, cx| {
                     panel.navigate(panel.last_page[i], cx)
                 }),

@@ -145,7 +145,7 @@ fn open_limit_at(
     let has_room = account.is_some_and(|account| {
         recovery::trusted_room(account, model)
             && (recovery::reading_time(account).is_some_and(|read| read > at)
-                || account.usage.iter().any(|window| {
+                || account.limits().any(|window| {
                     window.used_percent >= 100. && !recovery::relevant(window, model)
                 }))
     });

@@ -73,6 +73,8 @@ fn group(project: &str, origin: &str, sessions: Vec<SessionRow>) -> GroupView {
             machine_names: Vec::new(),
             action_target: None,
             folded_worktrees: Vec::new(),
+            lane: None,
+            all: Default::default(),
         }),
         collection_color: None,
         collection_id: None,
@@ -80,6 +82,8 @@ fn group(project: &str, origin: &str, sessions: Vec<SessionRow>) -> GroupView {
             project_id: project.to_string(),
             parent_project_id: None,
             collection_id: None,
+            at_home: false,
+            moved_to: None,
         }),
         holds_active_session_group: false,
     }

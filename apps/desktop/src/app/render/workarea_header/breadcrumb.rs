@@ -108,6 +108,10 @@ impl GhostexGpuiApp {
         // past the tab (`mac_lights_tab_button_x`). While the sidebar slides open the step
         // narrows as the card moves right, and the row holds that x until the card's own edge
         // padding passes it.
+        // At rest beside the rail: on its way there the card's edge padding holds until the step
+        // comes in, and beside the narrow column it is all there is.
+        let beside_rail =
+            self.sidebar_extent_at_rest() == 0.0 && !self.panel_motion.sidebar.frame().animating;
         let leading_inset = match self.work_area_card_notch() {
             Some(notch) => (mac_lights_tab_button_x()
                 - self.sidebar_rail_width()
@@ -118,25 +122,21 @@ impl GhostexGpuiApp {
             // The Floating sidebar layout draws no step, but the floating panel's buttons start
             // past the lights' tab there too (`mac_lights_tab_button_x`), so the bell keeps the
             // same x past the tab, clear of the lights while the panel is open.
-            None if self.sidebar_layout_collapsed() && self.window_lights_in_rail() => {
-                (mac_lights_tab_button_x()
-                    - self.sidebar_rail_width()
-                    - self.work_area_frame_left_gutter(false)
-                    - WORK_AREA_FRAME_BORDER)
-                    .max(WORKAREA_HEADER_EDGE_PADDING)
-            }
+            None if beside_rail && self.window_lights_in_rail() => (mac_lights_tab_button_x()
+                - self.sidebar_rail_width()
+                - self.work_area_frame_left_gutter(false)
+                - WORK_AREA_FRAME_BORDER)
+                .max(WORKAREA_HEADER_EDGE_PADDING),
             // Inside the work area frame's card the header starts one gutter plus the card's 1pt
             // border in from the window's edge, so the inset drops by both and the toggles land at
             // the window x `sidebar_toggle_leading_x` gives.
             // The rail stays left of the card when the sidebar hides (app/sidebar_rail/), and the
             // card starts at its edge with no gutter (`work_area_frame_left_gutter`).
-            None if self.sidebar_layout_collapsed() => {
-                (sidebar_toggle_leading_x(self.window_controls_reserved())
-                    - self.sidebar_rail_width()
-                    - self.work_area_frame_left_gutter(false)
-                    - WORK_AREA_FRAME_BORDER)
-                    .max(WORKAREA_HEADER_EDGE_PADDING)
-            }
+            None if beside_rail => (sidebar_toggle_leading_x(self.window_controls_reserved())
+                - self.sidebar_rail_width()
+                - self.work_area_frame_left_gutter(false)
+                - WORK_AREA_FRAME_BORDER)
+                .max(WORKAREA_HEADER_EDGE_PADDING),
             None => WORKAREA_HEADER_EDGE_PADDING,
         };
         h_flex()

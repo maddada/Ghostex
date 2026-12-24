@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::Instant;
 
+use ghostex_islands_core::spring::Spring;
 use ghostex_islands_core::{
     Action, Content, ContentId, Focus, Frame, IslandFrame, LaneId, Lanes, Rect, Row, Scene, Size,
     TabId, Was,
@@ -25,7 +26,7 @@ use super::picture::Pictures;
 use super::pointer::Hold;
 use crate::app::element::GroundCards;
 use crate::app::model::{BrowserFaviconFetchSource, BrowserFaviconImage};
-use crate::app::panel_motion::panel_motion_duration;
+use crate::app::panel_motion::{panel_motion_duration, panel_motion_pace};
 
 /// What an island's bar says about its session or page, and the live view of it once there is one.
 #[derive(Clone)]
@@ -55,6 +56,11 @@ pub(super) struct Favicon {
 pub(crate) struct Place {
     pub(super) left: f32,
     pub(super) margin: f32,
+    /// How much wider the strip is where the sidebar beside it comes to rest: the islands are laid
+    /// out for that width before it moves.
+    pub(super) to_come: f32,
+    /// How far the window's lights reach into the stage from its top-left corner.
+    pub(super) lights: Option<(f32, f32)>,
 }
 
 /// The lanes show or hold other sessions than before, another one or none has the focus, or something
@@ -248,8 +254,24 @@ impl IslandsStage {
             w: bounds.size.width.as_f32(),
             h: bounds.size.height.as_f32(),
         };
-        let Place { left, margin } = self.place;
-        let view = Rect::new(left, 0.0, stage.w - left - margin, stage.h - margin);
+        let Place {
+            left,
+            margin,
+            to_come,
+            ..
+        } = self.place;
+        let mut view = Rect::new(
+            left,
+            0.0,
+            stage.w - left - margin + to_come,
+            stage.h - margin,
+        );
+        // The two sides of the sidebar's edge add up to the same width but for the last bit, which
+        // must not lay the lanes out on every frame of its slide.
+        if (view.w - self.scene.view().w).abs() < 0.05 {
+            view.w = self.scene.view().w;
+        }
+        self.scene.pace = panel_motion_pace();
         // Settings' Animations is off, or the system's animations are.
         self.scene.reduce_motion = cx.reduce_motion() || panel_motion_duration().is_zero();
         self.scene.set_area(stage, view);
@@ -258,6 +280,20 @@ impl IslandsStage {
             self.driver.drawn_at_rest = false;
         }
         self.announce(cx);
+    }
+
+    /// The sidebar beside the stage is `width` wide, or goes there from now on (`sent`). Returns it
+    /// on its way.
+    pub(crate) fn sidebar_is(&mut self, width: f32, sent: bool) -> Spring {
+        if sent {
+            self.catch_up();
+            self.scene.side_to(width);
+            self.driver.moving = true;
+            self.driver.drawn_at_rest = false;
+        } else {
+            self.scene.side_at(width);
+        }
+        self.scene.side()
     }
 
     /// Runs a key's or a button's action. Returns whether it did anything.

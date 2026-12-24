@@ -30,7 +30,7 @@
 //! The phone draws the same pill and list in apps/mobile/app/src/chat/native/cards/SentHistorySheet.tsx. Change them together.
 
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
-use crate::app::helpers::menu_letters::{lettered_label, menu_letter_reader};
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_letter_reader, menu_row_key};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters};
 use gpui::prelude::FluentBuilder as _;
@@ -1037,7 +1037,11 @@ impl NativeChatView {
                             .size(px(14.0 * s))
                             .text_color(glass.ink),
                     )
-                    .child(lettered_label(label, letter))
+                    .child(div().flex_1().child(label))
+                    .children(
+                        menu_row_key(letter, None)
+                            .map(|key| menu_key_cell(key, glass.ink.into(), s)),
+                    )
                     .into_any_element(),
             })
             .collect();
@@ -1079,7 +1083,7 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// An underlined letter pressed while a card's ⋯ menu is open: what a click on its row does.
+    /// An action's letter pressed while a card's ⋯ menu is open: what a click on its row does.
     fn pick_sent_card_letter(&mut self, letter: char, cx: &mut Context<Self>) {
         let Some(item) = self.sent_card_menu_item() else {
             return;

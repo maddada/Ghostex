@@ -505,11 +505,11 @@ fn acp_terminal_notice(
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| acp_family_for_session(None, session));
-    // Antigravity ends a turn Google refused with "verify this account" like any other; its
-    // session database says so (session_chat_antigravity_turn_error.rs).
+    // Antigravity ends a turn that hit a usage limit, or that Google refused with "verify this
+    // account", like any other; its session database says so (session_chat_antigravity_turn_error.rs).
     if crate::acp::canonical_native_family(&family) == Some("antigravity") {
         if let Some(notice) =
-            session.and_then(crate::session_chat_antigravity_turn_error::verification_notice)
+            session.and_then(crate::session_chat_antigravity_turn_error::failed_turn_notice)
         {
             return Some(notice);
         }

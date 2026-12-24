@@ -61,6 +61,7 @@ mod autopilot;
 mod burst;
 mod capture_targets;
 mod chat_move;
+pub(crate) mod chat_places;
 mod client_document;
 pub(crate) mod client_presence;
 mod client_storage_init;
@@ -69,7 +70,7 @@ mod collection_menu;
 mod computer_icons;
 #[cfg(all(target_os = "windows", not(ghostex_web)))]
 pub(crate) mod computer_input_report;
-mod computer_presence;
+pub(crate) mod computer_presence;
 mod coordinator_actions;
 mod create;
 mod custom_tags_sync;
@@ -95,6 +96,8 @@ mod host;
 mod hud;
 mod inbox;
 mod indicators;
+#[cfg(not(ghostex_web))]
+mod lane_list;
 /// The current Language's file and its download (CDXC:Languages 2026-12-03).
 pub(crate) mod language_files;
 mod layout_persist;
@@ -105,6 +108,8 @@ mod local_focus;
 mod local_last_seen;
 pub(crate) mod machine_short_names;
 mod machine_switch;
+#[cfg(not(ghostex_web))]
+mod narrow_column;
 mod notifications;
 pub(crate) mod panel_refs;
 mod presentation_ready;
@@ -205,7 +210,9 @@ pub(crate) use attention::attention_sound;
 pub(crate) use capture_targets::CaptureTargetProject;
 pub(crate) use client_storage_init::initialize_client_storage_at_start;
 pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
-pub(crate) use computer_icons::{COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts};
+pub(crate) use computer_icons::{
+    COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts, saved_machine_of_server,
+};
 pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;
 pub(crate) use inbox::{InboxItemRef, PageAsk};

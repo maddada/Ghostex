@@ -23,7 +23,7 @@
 //! SEE-ALSO: apps/mobile/app/src/chat/native/cards/CoordinatorBoard.tsx (the phone's sheet),
 //! session_details/mod.rs (the other docked column, whose slide this reuses).
 
-use crate::app::helpers::menu_letters::{lettered_label, menu_letter_reader};
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_letter_reader, menu_row_key};
 use ghostex_gx_core::menu_letters::{MenuLetter, MenuRowLetters};
 
 use super::{
@@ -260,6 +260,14 @@ fn with_reply(row: &Value, answers: &[Value]) -> Vec<Value> {
         ));
     }
     all
+}
+
+/// A request's pieces with the quote marks its plain words get.
+fn quoted(pieces: &Value) -> Value {
+    let mut quoted = vec![serde_json::json!({ "text": "\"" })];
+    quoted.extend(pieces.as_array().into_iter().flatten().cloned());
+    quoted.push(serde_json::json!({ "text": "\"" }));
+    Value::Array(quoted)
 }
 
 /// An open card's height (unscaled), estimated from its words: its title and latest line wrap at
@@ -682,6 +690,9 @@ pub(crate) struct CoordinatorBoardView {
     pub(super) inbox_focus: Option<usize>,
     /// Focus handle for the Session Inbox keyboard triage mode.
     pub(super) inbox_focus_handle: Option<gpui::FocusHandle>,
+    /// The quoted picture whose card shows, whether above its pill, and the wait before it does (request_words.rs).
+    pub(super) picture_preview: Option<(String, bool)>,
+    pub(super) picture_preview_task: Option<(String, gpui::Task<()>)>,
     /// The Inbox rows held in place while the pointer is over its list (inbox_hold.rs).
     pub(super) inbox_hold: Option<super::inbox_hold::InboxHold>,
     /// Which Inbox header count chip the pointer is currently over, so hovering a chip never lights
@@ -2163,12 +2174,23 @@ impl NativeChatView {
                                     .text_size(px(12.5 * s))
                                     .line_height(px(17.5 * s))
                                     .text_color(p.foreground.opacity(0.88))
-                                    .child(format!("\"{first_text}\"")),
+                                    .child(if req_rows[0]["pieces"].is_array() {
+                                        self.request_words(
+                                            &format!("{key}-asked"),
+                                            &quoted(&req_rows[0]["pieces"]),
+                                            12.5,
+                                            false,
+                                            p,
+                                            cx,
+                                        )
+                                    } else {
+                                        format!("\"{first_text}\"").into_any_element()
+                                    }),
                             ),
                     );
                 }
                 let mut checklist = div().w_full().min_w_0().flex().flex_col().gap(px(4.0 * s));
-                for req in req_rows {
+                for (index, req) in req_rows.iter().enumerate() {
                     let done = req["done"] == true;
                     let label = text(req, "text");
                     checklist = checklist.child(
@@ -2209,8 +2231,20 @@ impl NativeChatView {
                                     } else {
                                         p.foreground.opacity(0.88)
                                     })
-                                    .when(done, |el| el.line_through())
-                                    .child(label),
+                                    .map(|el| {
+                                        if req["pieces"].is_array() {
+                                            el.child(self.request_words(
+                                                &format!("{key}-ask-{index}"),
+                                                &req["pieces"],
+                                                12.0,
+                                                done,
+                                                p,
+                                                cx,
+                                            ))
+                                        } else {
+                                            el.when(done, |el| el.line_through()).child(label)
+                                        }
+                                    }),
                             ),
                     );
                 }
@@ -3101,7 +3135,10 @@ impl NativeChatView {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(lettered_label(label, letter)),
+                        .child(label),
+                )
+                .children(
+                    menu_row_key(letter, None).map(|key| menu_key_cell(key, foreground.into(), s)),
                 )
                 .when(checked, |row| {
                     row.child(
@@ -3265,6 +3302,9 @@ impl NativeChatView {
             let agent_icon = text(&row, "agentIcon");
             let entries = board_menu_entries(&row);
             let letters = MenuRowLetters::new(&entries, str::to_owned);
+            let opens_page =
+                |entry: &Value| matches!(text(entry, "submenu").as_str(), "tags" | "snooze");
+            let arrows = entries.iter().any(opens_page);
             for (index, entry) in entries.into_iter().enumerate() {
                 let label = text(&entry, "label");
                 let icon = match text(&entry, "icon").as_str() {
@@ -3279,7 +3319,7 @@ impl NativeChatView {
                     Some((icon, foreground)),
                     false,
                 );
-                if matches!(text(&entry, "submenu").as_str(), "tags" | "snooze") {
+                if opens_page(&entry) {
                     row_element = row_element.child(
                         svg()
                             .path("titlebar/chevron-right.svg")
@@ -3287,6 +3327,9 @@ impl NativeChatView {
                             .flex_shrink_0()
                             .text_color(foreground),
                     );
+                } else if arrows {
+                    // The arrow's column, so the letters line up.
+                    row_element = row_element.child(div().w(px(14.0 * s)).flex_shrink_0());
                 }
                 let view = view.clone();
                 panel = panel.child(row_element.on_click(move |_, _, cx| {
@@ -3350,7 +3393,7 @@ impl NativeChatView {
         self.invoke(command, cx);
     }
 
-    /// An underlined letter pressed while the card's menu is up. The tags page has none: its rows
+    /// An action's letter pressed while the card's menu is up. The tags page has none: its rows
     /// are the user's own tags.
     fn pick_board_menu_letter(
         &mut self,

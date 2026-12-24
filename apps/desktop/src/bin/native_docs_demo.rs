@@ -18,6 +18,8 @@
 
 #[path = "../assets.rs"]
 mod assets;
+#[path = "../hotkey_label.rs"]
+mod hotkey_label;
 #[path = "../ui_fonts.rs"]
 mod ui_fonts;
 
