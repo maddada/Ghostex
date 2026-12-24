@@ -64,7 +64,8 @@ impl GhostexGpuiApp {
         talk.window.opening = true;
         let height = match talk.stage {
             Stage::Talking | Stage::Finishing { .. } => talk.card_height.unwrap_or(px(126.0)),
-            _ => px(60.0),
+            Stage::Choosing { .. } => px(380.0),
+            _ => px(112.0),
         };
         let frame = place(screen, size(px(card::width(&talk.stage)), height));
         let app = cx.weak_entity();

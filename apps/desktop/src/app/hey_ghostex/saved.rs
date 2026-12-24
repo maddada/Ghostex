@@ -22,8 +22,8 @@ pub(crate) struct Saved {
     pub(super) threshold: Option<f32>,
     /// How Hex writes the name when this user says it, where that isn't near "Hey Ghostex".
     pub(super) like: Vec<String>,
-    /// The coordinator the last words went to.
-    pub(super) last_target: Option<String>,
+    /// The last thing said, for "bring back the last one".
+    pub(super) last: Option<super::state::Last>,
     pub(super) waiting: Option<super::state::Outgoing>,
 }
 

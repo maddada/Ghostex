@@ -86,6 +86,10 @@ pub(super) struct Recording {
     /// What made the text: `{engine, label}` (`speech/dictate.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) engine: Option<Value>,
+    /// What Hey Ghostex made of it: `{text, note, pictures: [{number, path}], sentTo?}`, so Past
+    /// recordings shows the circled parts and can send it again. `sentTo` is the chat's title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) request: Option<Value>,
     pub(super) updated_at: i64,
 }
 
@@ -101,6 +105,7 @@ impl Recording {
             "status": self.status,
             "text": self.text,
             "engine": self.engine,
+            "request": self.request,
             "error": self.error,
             "format": audio_format(&self.audio_file),
             "bytes": self.audio_bytes,
@@ -248,6 +253,23 @@ pub(super) fn dismiss(paths: &GxserverPaths, id: &str) -> Result<Recording, Stri
     update(paths, id, |recording| recording.status = Status::Dismissed)
 }
 
+/// Keeps what Hey Ghostex made of a recording; `sent_to` alone says where that went.
+pub(super) fn note_request(
+    paths: &GxserverPaths,
+    id: &str,
+    request: Option<Value>,
+    sent_to: Option<&str>,
+) -> Result<Recording, String> {
+    update(paths, id, |recording| {
+        if let Some(request) = request {
+            recording.request = Some(request);
+        }
+        if let (Some(request), Some(sent_to)) = (recording.request.as_mut(), sent_to) {
+            request["sentTo"] = json!(sent_to);
+        }
+    })
+}
+
 pub(super) fn delete(paths: &GxserverPaths, id: &str) -> Result<(), String> {
     let _guard = lock();
     bump_generation(id);
@@ -347,6 +369,7 @@ pub(super) fn save_piece(paths: &GxserverPaths, piece: Piece<'_>) -> Result<Save
         error: None,
         language: finished.language,
         engine: None,
+        request: None,
         updated_at: now,
     };
     write(paths, &recording)?;
