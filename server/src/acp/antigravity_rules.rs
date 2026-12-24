@@ -37,8 +37,12 @@ pub(crate) fn prepare(home: &Path, read_only: bool, argv: &mut [String]) {
         }
     }
     let app_data = home.join(".gemini").join("antigravity-cli");
-    if let Err(error) = ready_folder(&app_data, cli_dir, read_only) {
-        eprintln!("Could not copy the saved Antigravity permission rules: {error}");
+    if ready_folder(&app_data, cli_dir, read_only).is_err() {
+        // The host's output is the chat's Terminal view.
+        eprintln!(
+            "Saved Antigravity rules not applied. Ghostex could not copy them. Check {}, then start the chat again.",
+            app_data.join(SETTINGS_FILE).display()
+        );
     }
 }
 
