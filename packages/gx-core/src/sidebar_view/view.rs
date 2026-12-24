@@ -298,6 +298,9 @@ pub struct SpaceProject {
     pub collection_id: Option<String>,
     /// Home has it, whatever Space's file says it is a member (`home_space.rs`).
     pub at_home: bool,
+    /// The Space a chat's own line was taken to, or Other, whatever the project's is
+    /// (`placed_chats.rs`).
+    pub moved_to: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

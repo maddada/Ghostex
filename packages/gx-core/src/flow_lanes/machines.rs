@@ -220,7 +220,7 @@ pub fn flow_input(
                     resting: is_snoozed || (parking && row.is_parked),
                     focused: session.is_focused,
                     empty: row.is_draft,
-                    on_rail: row.is_chief && machine.list.machine.is_local(),
+                    ghostex_ai: row.is_chief,
                     made_in: None,
                     row: Some(row.clone()),
                 });

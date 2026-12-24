@@ -209,7 +209,7 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
         spaces,
         recent: loose.recent,
         more: loose.more,
-        on_rail: loose.on_rail,
+        ghostex_ai: loose.ghostex_ai,
         flow: None,
         flow_earlier: Vec::new(),
         groups,
@@ -348,7 +348,7 @@ impl LaneOrder {
 struct Loose {
     recent: Vec<FlowChat>,
     more: Vec<FlowChat>,
-    on_rail: Vec<FlowChat>,
+    ghostex_ai: Vec<FlowChat>,
     /// Where the chat of each lane that is a chat's own would be without it.
     own_homes: HashMap<usize, Spot>,
 }
@@ -421,8 +421,7 @@ fn place_chats(
         .map(|(placed, home)| placed.unwrap_or(*home))
         .collect();
 
-    // What it started is listed without it.
-    let is_on_rail = |index: usize| chats[index].on_rail && spots[index].is_none();
+    let is_ghostex_ai = |index: usize| chats[index].ghostex_ai && spots[index].is_none();
     // The first of the picked ones that is in the lane.
     let leads = |picked: &[&str], index: usize, spots: &[Spot]| {
         let in_lane = |chat: &&&str| {
@@ -435,8 +434,7 @@ fn place_chats(
     let mut top: Vec<usize> = Vec::new();
     for index in 0..chats.len() {
         let is_picked = spots[index].is_some_and(|lane| leads(&picked[lane], index, &spots));
-        let nests =
-            |parent: &usize| spots[*parent] == spots[index] && !is_picked && !is_on_rail(*parent);
+        let nests = |parent: &usize| spots[*parent] == spots[index] && !is_picked;
         match parents[index].filter(nests) {
             Some(parent) => threads[parent].push(index),
             None => top.push(index),
@@ -503,7 +501,7 @@ fn place_chats(
         let waits = chat.status.is_some() || chats[index].empty;
         match spots[index] {
             Some(lane) => lanes[lane].chats.push(chat),
-            None if is_on_rail(index) => loose.on_rail.push(chat),
+            None if is_ghostex_ai(index) => loose.ghostex_ai.push(chat),
             None if waits && !chat.resting => loose.recent.push(chat),
             None => loose.more.push(chat),
         }

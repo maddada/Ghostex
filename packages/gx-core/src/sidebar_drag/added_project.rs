@@ -191,6 +191,7 @@ pub fn plan_new_project_placement(
                             parent_project_id: parent,
                             collection_id: Some(collection_id.clone()),
                             at_home: false,
+                            moved_to: None,
                         }),
                     )
                 }
@@ -374,6 +375,7 @@ fn group_visible(
         parent_project_id: row.parent_project_id.clone(),
         collection_id,
         at_home: false,
+        moved_to: None,
     });
     selection_shows_project(selection, &spaces.state, project.as_ref())
 }

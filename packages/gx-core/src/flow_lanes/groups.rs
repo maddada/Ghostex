@@ -4,17 +4,21 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use crate::sidebar_view::LOCAL_MACHINE_ID;
 use crate::sidebar_view::{LaneGroup, LaneGroups, LanePage, LanePlan, SessionRow};
+use crate::sidebar_view::{CHIEF_TITLE, LOCAL_MACHINE_ID};
 
 use super::list::{FlowChat, FlowLane, FlowList};
-use super::sidebar::{FlowMark, FlowScope};
+use super::sidebar::{chat_is_active, FlowMark, FlowScope};
 use super::{FlowFold, FlowSidebarState};
 
 const LANE_GROUP: &str = "flow-lane:";
+/// What Ghostex Classic calls the project these chats are in.
+const NO_PROJECT_TITLE: &str = "No project";
 
 /// The group of the chats without a lane.
 pub const FLOW_UNGROUPED_GROUP: &str = "flow-ungrouped";
+/// The group of each computer's Ghostex AI, over that one.
+pub const FLOW_GHOSTEX_AI_GROUP: &str = "flow-ghostex-ai";
 
 /// The sidebar group a lane is listed as.
 pub fn flow_lane_group_id(lane: &str) -> String {
@@ -26,7 +30,8 @@ pub fn flow_lane_of_group(group_id: &str) -> Option<&str> {
     group_id.strip_prefix(LANE_GROUP)
 }
 
-/// The lanes of the picked Space that show, then the chats without a lane, and `pages` with them.
+/// What Home has when that shows (`sidebar_view/home_space.rs`), Ghostex AI and then the chats
+/// without a lane with `pages`, and under it the lanes of the picked Space that show.
 /// `computers` are the ones there are: a picked one that is gone narrows nothing.
 #[allow(clippy::too_many_arguments)]
 pub fn flow_groups(
@@ -38,17 +43,38 @@ pub fn flow_groups(
     computers: &[String],
     now_ms: u64,
 ) -> LaneGroups {
-    let mut groups: Vec<LaneGroup> = scope
-        .lanes(list, now_ms)
-        .map(|lane| lane_group(lane, state))
+    let mut groups: Vec<LaneGroup> = Vec::new();
+    let ghostex_ai = list.ghostex_ai.iter();
+    let ghostex_ai: Vec<&FlowChat> = ghostex_ai
+        .filter(|_| scope.has_home())
+        .filter(|chat| !scope.only_active() || chat_is_active(chat, now_ms))
         .collect();
+    if !ghostex_ai.is_empty() {
+        groups.push(LaneGroup {
+            group_id: FLOW_GHOSTEX_AI_GROUP.to_string(),
+            title: CHIEF_TITLE.to_string(),
+            rows: rows(ghostex_ai.into_iter()),
+            plan: LanePlan {
+                home: true,
+                ..LanePlan::default()
+            },
+            open: state.is_open(&FlowFold::GhostexAi),
+        });
+    }
     let loose = || list.recent.iter().chain(&list.more);
-    // Also with nothing in it: a drag never changes the list, so it is there to be dropped on.
-    if !groups.is_empty() || loose().next().is_some() || !pages.is_empty() {
+    let is_listed = match scope.only_active() {
+        true => loose().any(|chat| chat_is_active(chat, now_ms)),
+        // Also with nothing in it: a drag never changes the list, so it is there to be dropped on.
+        false => {
+            scope.has_home()
+                && (scope.is_home() || list.lanes().next().is_some() || loose().next().is_some())
+        }
+    };
+    if is_listed || scope.has_home() && !pages.is_empty() {
         let recent = list.recent.iter().filter_map(row_id).collect();
         groups.push(LaneGroup {
             group_id: FLOW_UNGROUPED_GROUP.to_string(),
-            title: "Ungrouped".to_string(),
+            title: NO_PROJECT_TITLE.to_string(),
             rows: rows(loose()),
             plan: LanePlan {
                 recent: Some(recent),
@@ -58,6 +84,8 @@ pub fn flow_groups(
             open: state.is_open(&FlowFold::Ungrouped),
         });
     }
+    let lanes = scope.lanes(list, now_ms);
+    groups.extend(lanes.map(|lane| lane_group(lane, state)));
     if computers.iter().any(|id| state.computers.contains(id)) {
         for group in &mut groups {
             only_computers(group, &state.computers);

@@ -15,6 +15,8 @@ pub struct FlowChatLine {
     pub chats: Vec<(String, Option<String>)>,
     /// The project of the last one ([`super::flow_project_key`]); `None` for a chat of none.
     pub project: Option<String>,
+    /// Whether that one is at Home: Ghostex AI's, or a chat without a project.
+    pub at_home: bool,
 }
 
 /// The Spaces, and the one each project is in, in the order Ghostex Classic lists the projects.
@@ -43,9 +45,13 @@ impl FlowDocument {
         Some(self.lane_of_project_in(line.project.as_deref()?, groups))
     }
 
-    /// The Space a chat is in, `None` when it is in no lane or its lane in no Space.
+    /// The Space a chat is in: its lane's, `None` when that is in none, or Home without a lane.
     pub fn space_of_chat(&self, line: &FlowChatLine, places: &FlowPlaces) -> Option<FlowSpaceRef> {
-        let lane = self.lane_of_chat(line, places)?;
+        let Some(lane) = self.lane_of_chat(line, places) else {
+            // A bot's chats have a list of their own.
+            let is_loose = line.at_home || line.project.is_some();
+            return is_loose.then(FlowSpaceRef::home);
+        };
         let founder = founder_of(&lane);
         let own = places
             .projects

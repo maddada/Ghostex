@@ -842,8 +842,25 @@ impl SidebarViewModel {
         // after the merge, so another computer's threads fold too, and after the home lift, so
         // Ghostex AI's threads land in the group that draws its row. The Unified sidebar nests
         // across projects itself.
+        let mut placed = super::placed_chats::PlacedChats::default();
         if !effective.settings.unified_sidebar {
-            super::thread_fold::fold_cross_project_threads(&mut plans, &mut drawn_focus);
+            if let Some(places) = &effective.host.chat_places {
+                placed = super::placed_chats::place_chats(
+                    &mut plans,
+                    &mut drawn_focus,
+                    store,
+                    places,
+                    &effective.ui.collapse.expanded_coordinators,
+                    &|| {
+                        let own = machine_collections(store, effective, &machine);
+                        match merging {
+                            true => super::merged::union_documents(store, effective, None, own).1,
+                            false => own,
+                        }
+                    },
+                );
+            }
+            super::thread_fold::fold_cross_project_threads(&mut plans, &mut drawn_focus, &placed);
         }
 
         // Each computer's Ghostex AI row reads that computer's name (`chief.rs`).
@@ -956,6 +973,7 @@ impl SidebarViewModel {
         state.view = assemble(AssembleInput {
             tag_filter_labels,
             plans: &plans,
+            placed: &placed,
             builds: &builds,
             meta: &meta,
             ui: &effective.ui,

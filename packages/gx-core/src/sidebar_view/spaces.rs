@@ -102,6 +102,20 @@ pub(crate) struct RawSpace<'a> {
 }
 
 impl SpacesState {
+    /// The Space here that `wanted` is: by its id, else by its name, since until two computers have
+    /// synced one Space has two. Other for none.
+    pub(crate) fn id_of(&self, wanted: &crate::flow_lanes::FlowSpaceRef) -> Option<String> {
+        if wanted.id.is_empty() {
+            return Some(OTHER_SPACE_ID.to_string());
+        }
+        let name = wanted.name.trim();
+        let same_name =
+            |space: &&Space| !name.is_empty() && space.name.trim().eq_ignore_ascii_case(name);
+        let by_name = || self.spaces.values().find(same_name);
+        let space = self.spaces.get(&wanted.id).or_else(by_name)?;
+        Some(space.space_id.clone())
+    }
+
     /// Whether Home stands in for a Space (`home_space.rs`).
     pub(crate) fn is_at_home(&self, space_id: &str) -> bool {
         self.spaces.contains_key(space_id) && !self.order.iter().any(|known| known == space_id)
@@ -410,6 +424,9 @@ pub(crate) fn selection_shows_project(
 
 /// [`space_claims_project`] for a project of the list, which is Home's or a Space's.
 pub(crate) fn space_has(space: &Space, project: &SpaceProject) -> bool {
+    if let Some(moved_to) = &project.moved_to {
+        return *moved_to == space.space_id;
+    }
     !project.at_home
         && space_claims_project(
             space,

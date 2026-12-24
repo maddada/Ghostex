@@ -958,6 +958,9 @@ pub struct SidebarHostInputs {
     pub merge_machines: bool,
     /// This computer's home folder, which the project tooltip writes as `~`.
     pub home_folder: Option<String>,
+    /// Where the user put chats (`placed_chats.rs`), for the list the sidebar draws. A list built
+    /// from this one (`neutral_indicator_inputs`) has every chat with its project.
+    pub chat_places: Option<std::sync::Arc<crate::flow_lanes::FlowDocument>>,
 }
 
 impl SidebarHostInputs {

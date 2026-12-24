@@ -17,6 +17,7 @@ use super::inputs::{
     effective_sidebar_mode, SidebarHostInputs, SidebarMode, SidebarSettings, SidebarUiState,
     UnavailableState, LOCAL_MACHINE_ID,
 };
+use super::placed_chats::{OwnLine, PlacedChats};
 use super::projects::ProjectMeta;
 use super::space_project_icon::{drawn_icon, first_project, FirstProjectInput};
 use super::spaces::{
@@ -32,6 +33,8 @@ use crate::keys::{parse_workspace_subgroup_id, MachineId};
 /// Everything the top level reads.
 pub(crate) struct AssembleInput<'a> {
     pub(crate) plans: &'a [GroupPlan],
+    /// The chats that stand somewhere else than with their project.
+    pub(crate) placed: &'a PlacedChats,
     pub(crate) builds: &'a BTreeMap<String, GroupBuild>,
     pub(crate) meta: &'a ProjectMeta,
     pub(crate) ui: &'a SidebarUiState,
@@ -149,7 +152,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
             || owner_project_group_id(group_id)
                 .is_some_and(|owner| at_home.contains(&owner.as_str()))
     };
-    let space_project_of_group = |group_id: &str| -> Option<SpaceProject> {
+    let space_project_of_project = |group_id: &str| -> Option<SpaceProject> {
         let (project_id, parent_project_id) =
             projects_by_group.get(group_id).copied().or_else(|| {
                 let (project, _) = parse_workspace_subgroup_id(group_id)?;
@@ -162,6 +165,19 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
             parent_project_id: parent_project_id.map(str::to_string),
             collection_id: collection_id_by_project.get(project_id).cloned(),
             at_home: in_home(group_id),
+            moved_to: None,
+        })
+    };
+    // A chat's own line is in its project's Space until it is taken to another.
+    let space_project_of_group = |group_id: &str| -> Option<SpaceProject> {
+        let Some(own) = input.placed.own_line(group_id) else {
+            return space_project_of_project(group_id);
+        };
+        let moved_to = own.is.space.as_ref().zip(input.spaces.as_ref());
+        Some(SpaceProject {
+            at_home: false,
+            moved_to: moved_to.and_then(|(space, spaces)| spaces.id_of(space)),
+            ..space_project_of_project(&own.home)?
         })
     };
     // Whether a group's sessions count toward the Space and computer tab dots (hidden projects
@@ -488,6 +504,10 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         if !input.ui.show_hidden && input.ui.hidden_items.group_ids.contains(&plan.group_id) {
             continue;
         }
+        let is_hidden_line = plan.lane.as_ref().is_some_and(|(lane, _)| lane.hidden);
+        if is_hidden_line && !input.ui.show_hidden {
+            continue;
+        }
         // Ask Ghostex AI's project is drawn only while it holds a chat: as Main Hub while Main Hub
         // is off, and never once its chats are listed in Main Hub (CDXC:Chief 2026-11-19 in
         // server/src/chief/home.rs, `chief.rs` `lift_into_home`).
@@ -593,6 +613,18 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         .into_iter()
         .filter(|group_id| !in_home(group_id) && !is_gbot_group(group_id))
         .collect();
+    let own_lines: Vec<(OrderItem, &OwnLine)> = rendered_ids
+        .iter()
+        .filter_map(|group_id| {
+            let item = OrderItem {
+                kind: OrderKind::Project,
+                id: group_id.clone(),
+            };
+            Some((item, input.placed.own_line(group_id)?))
+        })
+        .collect();
+    rendered_ids.retain(|group_id| input.placed.own_line(group_id).is_none());
+    let above_projects = order.len();
     // Active projects is one flat list in Space order: the Spaces row's order, Other last, and each
     // Space's own project order inside it (a stable sort keeps the list's order, and a session
     // group stays right after its project). No collection folds it.
@@ -708,6 +740,16 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
                 });
             }
         }
+    }
+
+    if !own_lines.is_empty() {
+        let group_of = groups
+            .iter()
+            .filter(|_| !active_view)
+            .filter_map(|group| Some((group.core.group_id.clone(), group.collection_id.clone()?)))
+            .collect();
+        let projects = order.split_off(above_projects);
+        order.extend(input.placed.put_among(projects, own_lines, &group_of));
     }
 
     let hide_project_icons = !bots_mode

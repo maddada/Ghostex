@@ -16,17 +16,19 @@ pub const FLOW_SIDEBAR_STATE_KEY: &str = "ghostex.sidebar.flow.v1";
 pub enum FlowFold {
     Lane(String),
     Ungrouped,
+    GhostexAi,
 }
 
 /// How [`FlowSidebarState::toggled`] names Ungrouped.
 const UNGROUPED: &str = "ungrouped";
+const GHOSTEX_AI: &str = "ghostexAi";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FlowSidebarState {
     /// `None` until the list first shows.
     pub open_lanes: Option<BTreeSet<String>>,
-    /// Has [`UNGROUPED`] while that is folded.
+    /// Has [`UNGROUPED`] while that is folded, and [`GHOSTEX_AI`].
     pub toggled: BTreeSet<String>,
     /// The lanes Collapse All folded last, which is what opens again.
     pub folded_together: BTreeSet<String>,
@@ -79,6 +81,7 @@ impl FlowSidebarState {
                 .as_ref()
                 .is_some_and(|open| open.contains(id)),
             FlowFold::Ungrouped => !self.toggled.contains(UNGROUPED),
+            FlowFold::GhostexAi => !self.toggled.contains(GHOSTEX_AI),
         }
     }
 
@@ -93,6 +96,7 @@ impl FlowSidebarState {
                 id.clone(),
             ),
             FlowFold::Ungrouped => (&mut self.toggled, UNGROUPED.to_string()),
+            FlowFold::GhostexAi => (&mut self.toggled, GHOSTEX_AI.to_string()),
         };
         if !set.remove(&name) {
             set.insert(name);

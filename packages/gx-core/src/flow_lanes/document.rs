@@ -39,6 +39,7 @@ use super::keys::{
     SUGGESTER,
 };
 use super::project_groups::{is_group_lane_id, FlowGroups};
+use crate::sidebar_view::{HOME_SPACE_ID, HOME_SPACE_LABEL};
 
 /// Lane names are one line.
 pub(super) const MAX_NAME_CHARS: usize = 80;
@@ -55,8 +56,22 @@ pub struct FlowSpaceRef {
     pub name: String,
 }
 
+impl FlowSpaceRef {
+    /// Home, which no lane can be moved to (`sidebar_view/home_space.rs`).
+    pub fn home() -> Self {
+        Self {
+            id: HOME_SPACE_ID.to_string(),
+            name: HOME_SPACE_LABEL.to_string(),
+        }
+    }
+
+    pub fn is_home(&self) -> bool {
+        self.id == HOME_SPACE_ID
+    }
+}
+
 /// The saved document of one computer.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FlowDocument {
     values: BTreeMap<String, Value>,
 }

@@ -56,6 +56,7 @@ impl<'a> Plan<'a> {
             FlowEdit::New { lane, name, space } => {
                 let lane = self.new_lane(lane.as_deref(), name.as_deref())?;
                 if let Some(space) = space {
+                    not_home(space)?;
                     self.put(SPACE, &lane, Some(json!(space)));
                 }
                 Ok(())
@@ -67,6 +68,7 @@ impl<'a> Plan<'a> {
             FlowEdit::Split { lane } => self.split(lane),
             FlowEdit::Place { lane, order } => self.place(lane, order),
             FlowEdit::Space { lane, space } => {
+                not_home(space)?;
                 let lane = self.lane(lane)?;
                 self.put(SPACE, &lane, Some(json!(space)));
                 let name = self.lane_name(&lane);
@@ -623,4 +625,12 @@ fn clean_name(name: Option<&str>) -> Option<String> {
 pub(super) fn quoted(name: &str) -> String {
     let name: String = name.chars().take(MAX_NAME_CHARS).collect();
     format!("\"{name}\"")
+}
+
+/// Home has what is in no lane, so none goes there.
+fn not_home(space: &FlowSpaceRef) -> Planned {
+    match space.is_home() {
+        true => Err("Home takes no lanes.".to_string()),
+        false => Ok(()),
+    }
 }

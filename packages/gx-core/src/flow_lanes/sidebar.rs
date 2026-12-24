@@ -4,7 +4,9 @@
 use crate::keys::MachineId;
 use crate::presentation_store::PresentationStore;
 use crate::sidebar_view::active_projects::row_keeps_active;
-use crate::sidebar_view::{FoldedStatus, SidebarInputs, SpacesState, OTHER_SPACE_ID};
+use crate::sidebar_view::{
+    FoldedStatus, SidebarInputs, SpacesState, HOME_SPACE_ID, OTHER_SPACE_ID,
+};
 use crate::unified_sidebar::{picked_space_scope, space_row_spaces};
 
 use super::document::FlowSpaceRef;
@@ -19,6 +21,10 @@ pub struct FlowScope {
     active: bool,
     /// Show Hidden is on: the lanes the user hid are listed too.
     hidden: bool,
+    /// Another Space than Home is picked, so what Home has is not listed.
+    away_from_home: bool,
+    /// Home is picked, which has no lanes.
+    home: bool,
     /// The Space a new lane goes in.
     pub space: Option<FlowSpaceRef>,
 }
@@ -35,6 +41,21 @@ impl FlowScope {
         self.picked(list).any(|known| known.id == lane)
     }
 
+    /// Whether the chats without a lane show: at Home, and where no Space is picked.
+    pub fn has_home(&self) -> bool {
+        !self.away_from_home
+    }
+
+    /// Whether Home is picked.
+    pub fn is_home(&self) -> bool {
+        self.home
+    }
+
+    /// Whether only what has something going on shows.
+    pub(super) fn only_active(&self) -> bool {
+        self.active
+    }
+
     /// Whether what is picked has no lane that shows.
     pub fn is_empty(&self, list: &FlowList) -> bool {
         self.all(list).next().is_none()
@@ -48,6 +69,7 @@ impl FlowScope {
     /// What a scroll position belongs to.
     pub(super) fn key(&self) -> String {
         match (&self.space, self.active) {
+            _ if self.home => "flow|home".to_string(),
             (_, true) => "flow|active".to_string(),
             (Some(space), _) => format!("flow|{}", space.id),
             (None, _) => "flow|".to_string(),
@@ -105,6 +127,19 @@ pub fn flow_scope(
         };
     }
     let row = space_row_spaces(store, list_inputs, &scope.machine).unwrap_or_default();
+    if scope.space_id == HOME_SPACE_ID {
+        let first = row.order.iter().find_map(|id| row.spaces.get(id));
+        return FlowScope {
+            spaces: Some(Vec::new()),
+            hidden,
+            home: true,
+            space: first.map(|space| FlowSpaceRef {
+                id: space.space_id.clone(),
+                name: space.name.clone(),
+            }),
+            ..FlowScope::default()
+        };
+    }
     let (spaces, space) = if scope.space_id == OTHER_SPACE_ID {
         let outside = |space: &FlowSpace| tile_of(&row, &space.space).is_none();
         (indexes(list, outside), None)
@@ -120,19 +155,26 @@ pub fn flow_scope(
         spaces: Some(spaces),
         active: false,
         hidden,
+        away_from_home: true,
+        home: false,
         space,
     }
 }
 
-/// The tile of the Space row to pick so `lane` shows, when it doesn't now.
+/// The tile of the Space row to pick so `lane` shows, or a chat without one, when it doesn't now.
 pub fn flow_space_to_show(
     store: &PresentationStore,
     list_inputs: &SidebarInputs,
     list: &FlowList,
-    lane: &str,
+    lane: Option<&str>,
 ) -> Option<(MachineId, String)> {
     let scope = picked_space_scope(store, list_inputs)?;
-    if flow_scope(store, list_inputs, list).holds(list, lane) {
+    let picked = flow_scope(store, list_inputs, list);
+    let Some(lane) = lane else {
+        let home = (scope.machine, HOME_SPACE_ID.to_string());
+        return (!picked.has_home()).then_some(home);
+    };
+    if picked.holds(list, lane) {
         return None;
     }
     let space = list
@@ -200,7 +242,7 @@ pub enum FlowMark {
     Page,
     /// On a page in this lane.
     Lane(String),
-    /// On a page beside this ungrouped chat (its `sidebar_session_id`).
+    /// On a page beside this chat without a lane (its `sidebar_session_id`).
     Chat(String),
 }
 
@@ -254,16 +296,17 @@ fn most_urgent(all: FoldedStatus) -> FoldedStatus {
 }
 
 fn lane_is_active(lane: &FlowLane, now_ms: u64) -> bool {
-    fn active(chat: &FlowChat, now_ms: u64) -> bool {
-        chat.focused
-            || chat
-                .row
-                .as_deref()
-                .is_some_and(|row| row_keeps_active(row, now_ms).0)
-            || chat.threads.iter().any(|thread| active(thread, now_ms))
-    }
-    lane.coordinator
-        .iter()
-        .chain(&lane.chats)
-        .any(|chat| active(chat, now_ms))
+    let mut chats = lane.coordinator.iter().chain(&lane.chats);
+    chats.any(|chat| chat_is_active(chat, now_ms))
+}
+
+/// Whether something goes on in `chat` or in what it started.
+pub(super) fn chat_is_active(chat: &FlowChat, now_ms: u64) -> bool {
+    let row = chat.row.as_deref();
+    chat.focused
+        || row.is_some_and(|row| row_keeps_active(row, now_ms).0)
+        || chat
+            .threads
+            .iter()
+            .any(|thread| chat_is_active(thread, now_ms))
 }

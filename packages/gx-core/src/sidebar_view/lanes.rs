@@ -57,6 +57,10 @@ pub struct LanePlan {
     pub pages: Vec<LanePage>,
     /// The user hid it, and it is listed because Show Hidden is on.
     pub hidden: bool,
+    /// Ghostex AI, with a row for each computer.
+    pub home: bool,
+    /// A chat on a line of its own among Ghostex Classic's projects (`placed_chats.rs`).
+    pub among_projects: bool,
 }
 
 /// The lanes as they were built last.

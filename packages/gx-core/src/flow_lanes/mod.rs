@@ -23,6 +23,7 @@
 mod agent;
 mod apps;
 mod build;
+pub(crate) mod classic;
 mod document;
 mod edits;
 mod folds;
@@ -33,7 +34,7 @@ mod keys;
 mod lane_tooltip;
 mod list;
 mod machines;
-mod own_lanes;
+pub(crate) mod own_lanes;
 mod plan;
 mod plan_holds;
 mod project_groups;
@@ -52,7 +53,10 @@ pub use build::build_flow_list;
 pub use document::{FlowDocument, FlowSpaceRef};
 pub use edits::{FlowChatMove, FlowEdit, FlowNames};
 pub use folds::{FlowFold, FlowSidebarState, FLOW_SIDEBAR_STATE_KEY};
-pub use groups::{flow_groups, flow_lane_group_id, flow_lane_of_group, FLOW_UNGROUPED_GROUP};
+pub use groups::{
+    flow_groups, flow_lane_group_id, flow_lane_of_group, FLOW_GHOSTEX_AI_GROUP,
+    FLOW_UNGROUPED_GROUP,
+};
 pub use history::{FlowApplied, FlowChange, FlowEditContext, FlowEditRecord, FlowEditor};
 pub use holds::{FlowBrowser, FlowHeld, FlowHolds};
 pub use keys::{

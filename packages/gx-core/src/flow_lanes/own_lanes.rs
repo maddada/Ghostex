@@ -19,11 +19,11 @@ use super::keys::{BESIDE, CHAT, OWN};
 /// lane above it, which otherwise follow Ghostex Classic's order.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(super) struct Beside {
+pub(crate) struct Beside {
     /// The lane above, never a chat's own; empty for the top of the Space.
-    pub(super) under: String,
+    pub(crate) under: String,
     /// Its order among the lanes under the same one, lowest first.
-    pub(super) at: f64,
+    pub(crate) at: f64,
 }
 
 impl FlowDocument {
@@ -58,7 +58,7 @@ impl FlowDocument {
 
 /// Puts the chats' own lanes among the others of a Space: each under the lane it was dropped below,
 /// or else under the one it came from (`home`), or else last.
-pub(super) fn place_own_lanes<T>(
+pub(crate) fn place_own_lanes<T>(
     lanes: Vec<T>,
     mut own: Vec<(T, Option<Beside>, Option<String>)>,
     id: impl Fn(&T) -> &str,

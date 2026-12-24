@@ -49,8 +49,8 @@ pub struct FlowChatInput {
     pub focused: bool,
     /// Nothing was sent in it yet.
     pub empty: bool,
-    /// The rail has a button for it, so only a lane someone put it in lists it.
-    pub on_rail: bool,
+    /// A computer's Ghostex AI, which has its own row in Home unless someone put it in a lane.
+    pub ghostex_ai: bool,
     /// The lane it was made in ([`FlowNewChat`]).
     pub made_in: Option<String>,
     /// The row a sidebar draws; a client without one (the CLI) leaves it out.
@@ -94,9 +94,9 @@ pub struct FlowList {
     /// User (Q15): "split ungrouped into 2, recent and more chats", where Recent holds the ones their pick A showed (running or waiting for you) and More chats all the others.
     pub recent: Vec<FlowChat>,
     pub more: Vec<FlowChat>,
-    /// Chats without a lane that are not listed under Ungrouped: the rail has a button for them.
-    pub on_rail: Vec<FlowChat>,
-    /// This computer's chat with Flow, which stands on top of the list instead of under Ungrouped.
+    /// Each computer's Ghostex AI, listed over the other chats without a lane.
+    pub ghostex_ai: Vec<FlowChat>,
+    /// This computer's chat with Flow, which stands on top of the list.
     pub flow: Option<FlowChat>,
     /// The ones before it, the last one used first.
     pub flow_earlier: Vec<FlowChat>,
@@ -254,7 +254,7 @@ impl FlowList {
         self.lanes().find(|lane| lane.id == id)
     }
 
-    /// Every chat and the lane it is in, threads included, also those the rail has a button for.
+    /// Every chat and the lane it is in, threads included.
     /// The ones with Flow are not among them ([`FlowList::flow_chats`]).
     pub fn chats(&self) -> Vec<(Option<&FlowLane>, &FlowChat)> {
         fn add<'a>(
@@ -273,7 +273,7 @@ impl FlowList {
                 add(&mut out, Some(lane), chat);
             }
         }
-        for chat in self.recent.iter().chain(&self.more).chain(&self.on_rail) {
+        for chat in self.recent.iter().chain(&self.more).chain(&self.ghostex_ai) {
             add(&mut out, None, chat);
         }
         out

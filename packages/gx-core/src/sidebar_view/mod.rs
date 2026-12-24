@@ -39,6 +39,7 @@ pub(crate) mod merged;
 pub(crate) mod merged_order;
 mod model;
 pub(crate) mod ordering;
+mod placed_chats;
 mod program_status;
 mod project_drop_landing;
 mod project_tooltip;
@@ -82,6 +83,7 @@ pub use armed_actions::{
     ARMED_ACTION_DELAYED_SEND,
 };
 pub use assemble::{collection_groups, owner_project_group_id, toggle_all_project_ids};
+pub(crate) use chief::CHIEF_TITLE;
 pub use chief::{ChiefRowView, HomeHeaderView};
 pub use close_successor::{
     close_project_group_is_active, close_project_successor_candidates,

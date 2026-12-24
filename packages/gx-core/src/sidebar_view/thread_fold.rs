@@ -14,15 +14,19 @@ use std::sync::Arc;
 
 use crate::keys::SessionKey;
 
-use super::groups::{FocusKey, GroupKind, GroupPlan, ProjectContextInput};
+use super::groups::{FocusKey, GroupPlan, ProjectContextInput};
+use super::placed_chats::PlacedChats;
 
 /// Moves each same-computer thread whose coordinator another plan draws into that plan, and
 /// points the focus at the coordinator's group when the focused session was one of them.
-pub(super) fn fold_cross_project_threads(plans: &mut [GroupPlan], focus: &mut FocusKey) {
+pub(super) fn fold_cross_project_threads(
+    plans: &mut [GroupPlan],
+    focus: &mut FocusKey,
+    placed: &PlacedChats,
+) {
     let coordinators: HashMap<SessionKey, usize> = plans
         .iter()
         .enumerate()
-        .filter(|(_, plan)| matches!(plan.kind, GroupKind::Project | GroupKind::Subgroup))
         .flat_map(|(index, plan)| {
             plan.rows
                 .iter()
@@ -40,7 +44,7 @@ pub(super) fn fold_cross_project_threads(plans: &mut [GroupPlan], focus: &mut Fo
                 continue;
             };
             // Another computer's thread is already drawn under its coordinator.
-            if key.machine != parent.machine {
+            if key.machine != parent.machine || placed.apart.contains(key) {
                 continue;
             }
             let Some(&to) = coordinators.get(parent) else {
@@ -76,8 +80,9 @@ pub(super) fn fold_cross_project_threads(plans: &mut [GroupPlan], focus: &mut Fo
             .iter()
             .any(|drawn| drawn.row.sidebar_session_id == row.row.sidebar_session_id);
         if !listed {
-            let project =
-                thread_project_label(from_project.as_deref(), plans[to].project.as_deref());
+            let there = placed.project_of_line(&plans[to].group_id);
+            let there = there.or(plans[to].project.as_deref());
+            let project = thread_project_label(from_project.as_deref(), there);
             if row.row.thread_project != project {
                 Arc::make_mut(&mut row.row).thread_project = project;
             }
@@ -94,7 +99,7 @@ pub(super) fn fold_cross_project_threads(plans: &mut [GroupPlan], focus: &mut Fo
 ///
 /// CDXC:Coordinators 2026-12-16 WHY:
 /// Issue #1696: a thread a coordinator in project A started in project B (`start-thread --project-id`) was drawn under the coordinator with nothing saying it works in B, so it read as an A session; only Session details told. Its row now names B on a muted line under its title, as a folded worktree names its branch and a thread on another computer shows that computer's icon. A thread in No project or the home folder names nothing: Ghostex AI folds those from every project (2026-12-01 above), where the name says nothing about where the work happens.
-fn thread_project_label(
+pub(super) fn thread_project_label(
     from: Option<&ProjectContextInput>,
     to: Option<&ProjectContextInput>,
 ) -> Option<String> {
