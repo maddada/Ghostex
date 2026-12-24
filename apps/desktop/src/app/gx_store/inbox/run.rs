@@ -175,6 +175,25 @@ impl GhostexGpuiApp {
         self.inbox_run_take(on, mark, label, answers, cx);
     }
 
+    /// An answer that goes on in its chat, which opens now: there is no Undo to wait out.
+    pub(crate) fn inbox_run_answer_in_chat(
+        &mut self,
+        on: &InboxStepId,
+        label: &str,
+        command: Value,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let InboxStepId::One(key) = on else { return };
+        let session = self
+            .inbox_run()
+            .and_then(|run| run.session(run.entry(key)?));
+        let answers = vec![(key.clone(), command)];
+        self.inbox_run_send(on, InboxMark::Answered, label, answers, false, cx);
+        if let Some(session) = session {
+            self.open_inbox_chat(&session, None, cx);
+        }
+    }
+
     /// Seen, for one finished item or everything a project finished.
     pub(crate) fn inbox_run_read(
         &mut self,
@@ -199,6 +218,18 @@ impl GhostexGpuiApp {
         commands: Vec<(String, Value)>,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.inbox_run_send(on, mark, label, commands, true, cx);
+    }
+
+    fn inbox_run_send(
+        &mut self,
+        on: &InboxStepId,
+        mark: InboxMark,
+        label: &str,
+        commands: Vec<(String, Value)>,
+        undo: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some(run) = self.inbox_run().filter(|run| run.current() == Some(on)) else {
             return;
         };
@@ -221,7 +252,15 @@ impl GhostexGpuiApp {
             return;
         }
         let sent = (!answers.is_empty()).then(|| uuid::Uuid::new_v4().to_string());
-        self.with_inbox_run(|run| run.take(mark, label, sent.clone()), cx);
+        self.with_inbox_run(
+            |run| {
+                run.take(mark, label, sent.clone());
+                if !undo {
+                    run.forget_undo();
+                }
+            },
+            cx,
+        );
         self.hold_inbox_run_undo(cx);
         if let Some(sent) = sent {
             let words =

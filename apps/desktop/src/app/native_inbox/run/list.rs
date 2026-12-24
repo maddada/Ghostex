@@ -18,7 +18,7 @@ use super::parts::tick_box;
 use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
 use crate::app::element::count_badge;
 use crate::app::native_inbox::page::InboxPage;
-use crate::app::native_inbox::parts::{SMALL_TEXT, age};
+use crate::app::native_inbox::parts::{SMALL_TEXT, age, urgent_tile};
 use crate::app::native_inbox::rows::{mark, text};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::screenshot_mode::masked_string;
@@ -101,7 +101,7 @@ impl InboxPage {
             let off = section
                 .project
                 .is_some_and(|project| run.is_off(&project.key));
-            let mut lines = vec![self.run_start_head(run, section, p, cx)];
+            let mut lines = vec![self.run_start_head(run, section, false, p, cx)];
             if !off {
                 lines.extend(self.run_rows(run, section, p, cx));
             }
@@ -148,14 +148,24 @@ impl InboxPage {
                 })
                 .into_any_element(),
         );
-        if let Some(computer) = project.and_then(|project| project.computer.clone()) {
+        if let Some((project, computer)) =
+            project.and_then(|project| Some((project, project.computer.clone()?)))
+        {
             parts.push(
                 h_flex()
                     .min_w_0()
                     .gap(px(4.0))
                     .text_size(px(SMALL_TEXT))
                     .text_color(hsla(p.muted))
-                    .child(modal_icon("titlebar/device-desktop.svg", 13.0, p.muted))
+                    .child(
+                        crate::app::gx_chat::session_directory::machine_icon(
+                            project
+                                .machine
+                                .remote_id()
+                                .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID),
+                        )
+                        .element(13.0, 1.0, hsla(p.muted)),
+                    )
                     .child(div().min_w_0().truncate().child(masked_string(computer)))
                     .into_any_element(),
             );
@@ -232,15 +242,8 @@ impl InboxPage {
             .pl(px(8.0))
             .pr(px(4.0))
             .gap(px(8.0))
-            .when(section.project.is_none(), |head| {
-                head.child(modal_icon(
-                    "titlebar/clock.svg",
-                    14.0,
-                    gpui::rgb(QUESTION_COLOR),
-                ))
-            })
+            .when(section.project.is_none(), |head| head.child(urgent_tile()))
             .children(self.run_name(section.project, false, p, cx))
-            .children(self.run_counts(section, p))
             .child(div().flex_1())
             .when_some(skip, |head, project| {
                 head.child(
@@ -274,11 +277,13 @@ impl InboxPage {
             .into_any_element()
     }
 
-    /// Before Start, a press anywhere on a project's head takes it in or out.
+    /// Before Start, a press anywhere on a project's head takes it in or out. `alone` where its rows
+    /// are not listed under it.
     fn run_start_head(
         &self,
         run: &InboxRun,
         section: &InboxRunSection<'_>,
+        alone: bool,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -310,7 +315,10 @@ impl InboxPage {
             .when(!on, |head| head.opacity(0.5))
             .child(tick_box(on, p))
             .children(self.run_name(Some(project), false, p, cx))
-            .children(self.run_counts(section, p))
+            // Its rows say it, unless they are not shown.
+            .when(alone || !on, |head| {
+                head.children(self.run_counts(section, p))
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 let key = key.clone();
                 this.run_step(cx, move |run| run.toggle_project(&key));
@@ -328,7 +336,7 @@ impl InboxPage {
         run.sections()
             .iter()
             .filter(|section| section.project.is_some() && run.projects().len() > 1)
-            .map(|section| self.run_start_head(run, section, p, cx))
+            .map(|section| self.run_start_head(run, section, true, p, cx))
             .collect()
     }
 

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::menus::{PROJECTS_MENU, project_menu, projects_menu};
 use super::page::{InboxPage, session_of};
-use super::parts::{ROW_TEXT, SMALL_TEXT, icon_button, small_button};
+use super::parts::{ROW_TEXT, SMALL_TEXT, icon_button, small_button, urgent_tile};
 use super::rows::text;
 use crate::app::element::count_badge;
 use crate::app::helpers::workspace_column_background;
@@ -26,6 +26,9 @@ use crate::app::window::native_modal_kit::{
 
 /// The list stays readable on a wide window: titles and their buttons keep near each other.
 const LIST_WIDTH: f32 = 960.0;
+/// CDXC:Inbox 2026-12-24 DECISION:
+/// User, of the counts beside the phone's Inbox buttons: "i dont like how things are cut for 8 need you, 1 to re... remove that text please putword inbox there maybe better". The phone has its title there; here the counts go as soon as the page has no room for all of them.
+const SUMMARY_FROM: f32 = 640.0;
 
 impl InboxPage {
     fn palette(&self, cx: &gpui::App) -> ModalPalette {
@@ -70,7 +73,9 @@ impl InboxPage {
                     .truncate()
                     .text_size(px(13.0))
                     .text_color(hsla(p.muted))
-                    .child(list.summary()),
+                    .when(self.page_width() >= SUMMARY_FROM, |line| {
+                        line.child(list.summary())
+                    }),
             )
             .when(
                 matches!(run, Some(InboxRunPhase::Start | InboxRunPhase::Item)),
@@ -176,15 +181,7 @@ impl InboxPage {
                     .pl(px(6.0))
                     .gap(px(9.0))
                     .cursor_pointer()
-                    .child(modal_icon(
-                        if folded {
-                            "titlebar/chevron-right.svg"
-                        } else {
-                            "titlebar/chevron-down.svg"
-                        },
-                        14.0,
-                        p.muted,
-                    ))
+                    .child(head_chevron(folded, p))
                     .child(self.project_tile(project, p, cx))
                     .child(
                         div()
@@ -218,21 +215,23 @@ impl InboxPage {
                                 .child(masked_string(computer)),
                         )
                     })
-                    .when(!pings.is_empty(), |line| {
+                    // CDXC:Inbox 2026-12-24 DECISION:
+                    // User: "remove numbers on the top bar of each project pls except if that project header collapsed". An open project's rows are right there to see, in the list, beside Catch up and on the phone.
+                    .when(folded && !pings.is_empty(), |line| {
                         line.child(count_badge(
                             pings.len().to_string(),
                             gpui::rgb(QUESTION_COLOR).into(),
                             1.0,
                         ))
                     })
-                    .when(!project.review.is_empty(), |line| {
+                    .when(folded && !project.review.is_empty(), |line| {
                         line.child(count_badge(
                             project.review.len().to_string(),
                             crate::app::native_chat::review_blue(p.light).into(),
                             1.0,
                         ))
                     })
-                    .when(!project.finished.is_empty(), |line| {
+                    .when(folded && !project.finished.is_empty(), |line| {
                         line.child(count_badge(
                             project.finished.len().to_string(),
                             hsla(p.success),
@@ -324,7 +323,8 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let pink = gpui::rgb(QUESTION_COLOR);
+        let folded = self.folded.contains(URGENT);
+        let wash = ui_hover_wash(p.foreground);
         let mut column = v_flex()
             .w_full()
             .py(px(8.0))
@@ -333,11 +333,21 @@ impl InboxPage {
             })
             .child(
                 h_flex()
+                    .id("inbox-fold-urgent")
+                    .role(gpui::Role::Button)
+                    .aria_label("Urgent")
+                    .aria_expanded(!folded)
+                    .tab_index(0)
                     .w_full()
                     .h(px(36.0))
                     .pl(px(6.0))
+                    .pr(px(8.0))
                     .gap(px(9.0))
-                    .child(modal_icon("titlebar/clock.svg", 14.0, pink))
+                    .rounded(px(8.0))
+                    .cursor_pointer()
+                    .hover(move |head| head.bg(hsla(wash)))
+                    .child(head_chevron(folded, p))
+                    .child(urgent_tile())
                     .child(
                         div()
                             .text_size(px(ROW_TEXT))
@@ -345,8 +355,23 @@ impl InboxPage {
                             .text_color(hsla(p.foreground))
                             .child("Urgent"),
                     )
-                    .child(count_badge(rows.len().to_string(), pink.into(), 1.0)),
+                    .when(folded, |head| {
+                        head.child(count_badge(
+                            rows.len().to_string(),
+                            gpui::rgb(QUESTION_COLOR).into(),
+                            1.0,
+                        ))
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.folded.remove(URGENT) {
+                            this.folded.insert(URGENT.to_string());
+                        }
+                        cx.notify();
+                    })),
             );
+        if folded {
+            return column.into_any_element();
+        }
         for (project, row) in rows {
             column = column.child(self.render_row(project, row, true, p, cx));
         }
@@ -534,6 +559,18 @@ impl InboxPage {
                 .into_any_element(),
         )
     }
+}
+
+/// What `folded` calls the Urgent group; a project's own key names its computer too.
+const URGENT: &str = "urgent";
+
+fn head_chevron(folded: bool, p: &ModalPalette) -> impl IntoElement {
+    let icon = if folded {
+        "titlebar/chevron-right.svg"
+    } else {
+        "titlebar/chevron-down.svg"
+    };
+    modal_icon(icon, 14.0, p.muted)
 }
 
 /// A line that folds rows away or shows them; the caller adds its click.

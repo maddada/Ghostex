@@ -84,7 +84,7 @@ impl InboxPage {
         self.app.upgrade()?.read(cx).inbox_run()
     }
 
-    fn page_width(&self) -> f32 {
+    pub(super) fn page_width(&self) -> f32 {
         self.page_bounds
             .get()
             .map_or(f32::MAX, |bounds| f32::from(bounds.size.width))
@@ -484,13 +484,14 @@ impl InboxPage {
             return false;
         }
         let label = text(answer, "label").to_string();
-        self.run_answer(
-            on,
-            InboxMark::Answered,
-            label,
-            answer["command"].clone(),
-            cx,
-        );
+        let command = answer["command"].clone();
+        if answer["opensChat"] == true && !self.too_soon() {
+            self.with_app(cx, move |app, cx| {
+                app.inbox_run_answer_in_chat(&on, &label, command, cx)
+            });
+            return true;
+        }
+        self.run_answer(on, InboxMark::Answered, label, command, cx);
         true
     }
 

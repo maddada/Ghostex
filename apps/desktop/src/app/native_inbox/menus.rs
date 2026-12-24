@@ -58,6 +58,8 @@ pub(super) fn choices(session: &SessionKey, row: &Value) -> Vec<Value> {
                 "twoLineRow": true,
                 "command": answer_command(session, row, &answer["command"], label),
             });
+            // An answer that goes on in its chat (an expiring reset's prepared prompt).
+            item["command"]["opensChat"] = json!(answer["opensChat"] == true);
             if answer["recommended"] == true {
                 item["tag"] = json!("Recommended");
             }
