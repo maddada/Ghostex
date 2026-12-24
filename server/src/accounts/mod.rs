@@ -26,7 +26,7 @@ mod helper_tools;
 pub(crate) mod helpers;
 mod history;
 mod history_amp;
-mod history_antigravity;
+pub(crate) mod history_antigravity;
 mod history_codebuddy;
 mod history_commandcode;
 mod history_copilot;
