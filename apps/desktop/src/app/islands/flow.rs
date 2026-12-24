@@ -134,6 +134,9 @@ impl GhostexGpuiApp {
             let Some(session) = self.islands.contents.key(id) else {
                 continue;
             };
+            if self.is_popped_out(id) {
+                continue;
+            }
             match self.gx_store_flow_lane_of(session) {
                 Some(Some(lane)) => lanes.entry(lane).or_default().push(id),
                 Some(None) => {

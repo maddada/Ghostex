@@ -117,8 +117,6 @@ pub struct QuickAccessData {
     /// The user uninstalled the desktop's built-in browser (Chromium), so the rows that open the
     /// Browser or Code view are not offered (commands.rs `hidden_workarea_command_ids`).
     pub built_in_browser_missing: bool,
-    /// The window shows Ghostex Flow, which has no Popout (the desktop's app/session_popup/).
-    pub popout_missing: bool,
 }
 
 /// [`HotkeyPlatform`] as the replay files spell it.

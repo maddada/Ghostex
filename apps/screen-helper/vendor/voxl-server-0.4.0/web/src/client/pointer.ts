@@ -13,6 +13,11 @@ export interface ScrollStripRect {
 	h: number;
 }
 
+export type WheelDevice = 'mouse' | 'trackpad';
+
+/** Wheel events closer together than this (ms) are one scroll, from one device. */
+const SAME_SCROLL = 200;
+
 /** DOM button -> X button (left, middle, right, back, forward). */
 const BUTTONS = [1, 2, 3, 8, 9];
 /** Trackpad mode keeps the cursor this far (CSS px) inside the window in a zoomed-in view. */
@@ -516,18 +521,42 @@ export function setupPointer(
 
 	pad.addEventListener('contextmenu', (e) => e.preventDefault());
 	surface.addEventListener('contextmenu', (e) => e.preventDefault());
+	const reverse: Record<WheelDevice, boolean> = { mouse: false, trackpad: false };
+	/** What the app said the wheel events come from; null where it cannot tell. */
+	let toldDevice: WheelDevice | null = null;
+	let guessedDevice: WheelDevice = 'mouse';
+	let wheelAt = -Infinity;
+	/** Browsers do not name the device. A wheel scrolls by lines, or its `wheelDelta` is whole
+	 * steps of 120; a trackpad starts with a few pixels. The first event decides for the whole
+	 * scroll, because a fast swipe can pass through 120. Not on WebKit for the Mac, where both
+	 * look alike: its app tells (`wheelDevice`). */
+	function wheelDevice(e: WheelEvent, lines: boolean): WheelDevice {
+		if (toldDevice) return toldDevice;
+		const sameScroll = e.timeStamp - wheelAt < SAME_SCROLL;
+		wheelAt = e.timeStamp;
+		if (sameScroll) return guessedDevice;
+		const { wheelDeltaX = 0, wheelDeltaY = 0 } = e as WheelEvent & {
+			wheelDeltaX?: number;
+			wheelDeltaY?: number;
+		};
+		const step = wheelDeltaY || wheelDeltaX;
+		guessedDevice =
+			lines || (step !== 0 && step % 120 === 0) ? 'mouse' : 'trackpad';
+		return guessedDevice;
+	}
 	surface.addEventListener(
 		'wheel',
 		(e) => {
 			e.preventDefault();
 			move(e);
 			const px = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
+			const device = wheelDevice(e, px !== 1);
 			// Only watching: the wheel moves the view, since it reaches nothing over there.
 			if (app.readOnly && zoom.actual) {
 				zoom.pan(-e.deltaX * px, -e.deltaY * px);
 				return;
 			}
-			const k = px * deskPerPx();
+			const k = px * deskPerPx() * (reverse[device] ? -1 : 1);
 			queueScroll(e.deltaX * k, e.deltaY * k);
 		},
 		{ passive: false }
@@ -547,6 +576,14 @@ export function setupPointer(
 		setPointer(speed?: number, follow?: boolean) {
 			if (typeof speed === 'number') touch.setPointerSpeed(speed);
 			if (typeof follow === 'boolean') followPointer = follow;
+		},
+		/** Send this device's scrolling the other way around (the viewer's own settings). */
+		setReverseScrolling(mouse: boolean, trackpad: boolean) {
+			reverse.mouse = mouse;
+			reverse.trackpad = trackpad;
+		},
+		setWheelDevice(device: WheelDevice) {
+			toldDevice = device;
 		},
 		/** Press or release a mouse button from host controls (button 1 manages locked drag state). */
 		pressButton(button: number, down: boolean) {
