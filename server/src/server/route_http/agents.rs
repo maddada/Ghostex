@@ -122,7 +122,10 @@ pub(super) async fn route_agents_http(
             StatusCode::OK,
             rpc_success(
                 request_id,
-                crate::agents::claude_idle_compaction::read_endpoint_value(),
+                crate::agents::claude_idle_compaction::read_endpoint_value(
+                    &state.paths,
+                    state.metadata.server_id.as_str(),
+                ),
             ),
         ),
         crate::acp::command_check::CHECK_ENDPOINT => {

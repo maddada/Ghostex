@@ -376,7 +376,7 @@ impl AgentsTab {
                 COMPACT_BEFORE_SENDING_ABOVE,
                 RowSpec::new("Offer to compact before sending")
                     .description(
-                        "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic goes by the size each agent compacts at by itself. For Claude that is 367K in a 1M chat: Claude Code's own number, its 400K automatic size minus the 33K it keeps free. For the other agents it is 80% of theirs. Or pick a size, or Never.",
+                        "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic goes by the size each agent compacts at by itself. For Claude that is 367K in a 1M chat. For the other agents it is 80% of theirs. Or pick a size, or Never.",
                     )
                     .modified(current != default_text(COMPACT_BEFORE_SENDING_ABOVE)),
                 Some(Rc::new(|page: &mut Self, _window, cx| {
@@ -500,7 +500,10 @@ impl AgentsTab {
             (store.values(), store.general_search().hidden_keys.clone())
         };
         let mut rows: Vec<AnyElement> = Vec::new();
-        if should_show_setting(&section, READ_AGENT_LIVE_STATUS, None) {
+        // Hidden while nothing runs Claude Terminal-based (store.rs `hidden_claude_rows`).
+        if !hidden_keys.contains(&READ_AGENT_LIVE_STATUS)
+            && should_show_setting(&section, READ_AGENT_LIVE_STATUS, None)
+        {
             rows.push(toggle_field(
                 self,
                 p,

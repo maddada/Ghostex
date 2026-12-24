@@ -16,6 +16,7 @@
 //! | `verbose` | `ghostex.sessionChat.verbose.<sessionKey>` | `"1"`, `"0"`, or absent |
 //! | `quietView` | `ghostex.sessionChat.quietView.<sessionKey>` | `"1"`, `"0"`, or absent |
 //! | `viewSync` | `ghostex.sessionChat.viewSync.<sessionKey>` | when each of the four above was picked, as JSON (`transcript/view_sync.rs`) |
+//! | `unsend` | `ghostex.sessionChat.unsend.<sessionKey>` | the messages waiting out their Unsend, a JSON array (`unsend.rs`) |
 //! | `returnedPrompts` | `ghostex.sessionChat.returnedPrompts.applied` | family a's applied-id list |
 //!
 //! The recovery checkpoints (`ghostex.sessionChat.recovery.`), the save outbox
@@ -70,6 +71,10 @@ pub const COMPOSER_HISTORY_STORE: &str = "composerHistory";
 /// writes the recovery checkpoint and flushes the save outbox; the DISPOSITION is decided in the
 /// core, because `classifyDraftHandoff` is a pure rule over state the core already holds.
 pub const DRAFT_RECEIVE_STORE: &str = "draftReceive";
+
+/// The messages waiting out their Unsend or still on their way, as a JSON array
+/// (`composer/unsend.rs`): what a chat opened after a crash finds.
+pub const UNSEND_STORE: &str = "unsend";
 
 /// One stored composer draft.
 ///

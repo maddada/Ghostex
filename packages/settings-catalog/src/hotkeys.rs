@@ -86,6 +86,8 @@ pub const VIEW_SCOPED_HOTKEY_IDS: &[&str] = &[
     "catchUpAnswer2",
     "catchUpAnswer3",
     "catchUpAnswer4",
+    "unsendMessage",
+    "sendWaitingNow",
     "replyAddToPrompt",
     "replySend",
     // Active only while a switch-request toast is on screen, so Cmd+Shift+J still focuses the
