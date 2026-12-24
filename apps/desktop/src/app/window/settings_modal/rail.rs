@@ -345,7 +345,7 @@ pub(crate) fn rail_page(
         .when(!expanded && !fill_when_active, |this| {
             this.hover(move |this| this.bg(hsla(wash)))
         })
-        .child(
+        .child(rail_stop(
             h_flex()
                 .id(SharedString::from(format!("rail-page-{}", id)))
                 .role(gpui::Role::Button)
@@ -377,7 +377,8 @@ pub(crate) fn rail_page(
                         .whitespace_normal()
                         .child(ghostex_i18n::tr(title).to_owned()),
                 ),
-        )
+            p,
+        ))
 }
 
 /// One rail page: its row and, when it has them and is expanded, its sections.
@@ -610,6 +611,20 @@ fn render_page(
     group.into_any_element()
 }
 
+/// Makes a rail row or icon a Tab stop with the shared focus ring; Enter and Space press it.
+///
+/// CDXC:Settings 2026-12-24 WHY: Devices' tabs could be reached with Tab before they became rows here,
+/// and no row could. A mouse press leaves the focus where it was, as it did before.
+fn rail_stop(row: gpui::Stateful<gpui::Div>, p: &SettingsPalette) -> gpui::Stateful<gpui::Div> {
+    let ring = ui_focus_ring_inset(p.ring);
+    row.focusable()
+        .tab_stop(true)
+        .focus_visible(move |this| this.shadow(ring))
+        .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+            window.prevent_default()
+        })
+}
+
 /// One button in the narrow left icon rail: neutral icon + short label for a `RailTier`, with
 /// `count` (the Updates count) muted in its top-right corner. `tight` draws it lower, for a window
 /// too short for the whole rail.
@@ -632,56 +647,59 @@ pub(crate) fn rail_group(
     } else {
         p.foreground_alpha(0.70)
     };
-    v_flex()
-        .id(SharedString::from(format!("rail-group-{}", id)))
-        .role(gpui::Role::Button)
-        .aria_label(title)
-        .aria_selected(selected)
-        .accessibility_id(format!("rail-group-{}", id))
-        .relative()
-        .w_full()
-        .flex_shrink_0()
-        .min_h(px(if tight {
-            TIGHT_ICON_BUTTON
-        } else {
-            ICON_BUTTON
-        }))
-        .px(px(1.0))
-        .py(px(if tight { 3.0 } else { 6.0 }))
-        .gap(px(if tight { 2.0 } else { 4.0 }))
-        .items_center()
-        .justify_center()
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .cursor_pointer()
-        .text_color(hsla(icon_color))
-        .when(selected, |this| this.bg(hsla(accent)))
-        .hover(move |this| this.bg(hsla(accent)).text_color(hsla(foreground)))
-        .on_bound_press(press)
-        .child(settings_icon(icon, 17.0, icon_color).flex_shrink_0())
-        .child(
-            div()
-                .w_full()
-                .text_center()
-                .whitespace_normal()
-                .text_size(px(UI_TEXT_MIN))
-                .line_height(px(14.0))
-                .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
-                .child(ghostex_i18n::tr(short)),
-        )
-        // CDXC:Updates 2026-11-05 DECISION: User (Q1360): the Updates row shows how many updates count (the top bar's number), muted. Since Updates stands on the icon rail by itself (CDXC:Settings 2026-12-05 in model.rs) the number sits muted in its button's top-right corner.
-        .when_some(count, |this, count| {
-            this.child(
+    rail_stop(
+        v_flex()
+            .id(SharedString::from(format!("rail-group-{}", id)))
+            .role(gpui::Role::Button)
+            .aria_label(title)
+            .aria_selected(selected)
+            .accessibility_id(format!("rail-group-{}", id))
+            .relative()
+            .w_full()
+            .flex_shrink_0()
+            .min_h(px(if tight {
+                TIGHT_ICON_BUTTON
+            } else {
+                ICON_BUTTON
+            }))
+            .px(px(1.0))
+            .py(px(if tight { 3.0 } else { 6.0 }))
+            .gap(px(if tight { 2.0 } else { 4.0 }))
+            .items_center()
+            .justify_center()
+            .rounded(px(MODAL_RADIUS_CONTROL))
+            .cursor_pointer()
+            .text_color(hsla(icon_color))
+            .when(selected, |this| this.bg(hsla(accent)))
+            .hover(move |this| this.bg(hsla(accent)).text_color(hsla(foreground)))
+            .on_bound_press(press)
+            .child(settings_icon(icon, 17.0, icon_color).flex_shrink_0())
+            .child(
                 div()
-                    .absolute()
-                    .top(px(3.0))
-                    .right(px(4.0))
-                    .text_size(px(UI_TEXT_COUNT))
-                    .line_height(px(12.0))
-                    .text_color(hsla(p.muted))
-                    .child(count.to_string()),
+                    .w_full()
+                    .text_center()
+                    .whitespace_normal()
+                    .text_size(px(UI_TEXT_MIN))
+                    .line_height(px(14.0))
+                    .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
+                    .child(ghostex_i18n::tr(short)),
             )
-        })
-        .into_any_element()
+            // CDXC:Updates 2026-11-05 DECISION: User (Q1360): the Updates row shows how many updates count (the top bar's number), muted. Since Updates stands on the icon rail by itself (CDXC:Settings 2026-12-05 in model.rs) the number sits muted in its button's top-right corner.
+            .when_some(count, |this, count| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top(px(3.0))
+                        .right(px(4.0))
+                        .text_size(px(UI_TEXT_COUNT))
+                        .line_height(px(12.0))
+                        .text_color(hsla(p.muted))
+                        .child(count.to_string()),
+                )
+            }),
+        p,
+    )
+    .into_any_element()
 }
 
 /// The two-column Settings sidebar: narrow icon rail (groups and lone pages) + the selected

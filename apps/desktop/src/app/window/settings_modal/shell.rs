@@ -435,6 +435,10 @@ impl GpuiSettingsModalWindow {
             self.close(window, cx);
             return;
         }
+        // Enter and Space press the focused row or button.
+        if matches!(keystroke.key.as_str(), "enter" | "space") {
+            return;
+        }
         // A printable key typed outside every text field goes into the search field.
         let modifiers = keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
