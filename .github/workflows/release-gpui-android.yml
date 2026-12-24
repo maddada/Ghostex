@@ -112,9 +112,19 @@ jobs:
           git config submodule.mobile.url git@github.com:maddada/ghostex-mobile.git
           GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/mobile-ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/mobile-ssh/known_hosts" \
             git submodule update --init --depth 1 apps/mobile/app
+      # CDXC:Release 2026-12-25 WHY: setup-java's temurin download asks api.adoptium.net, which was
+      # offline during the 14.2.0 release and failed this job. The same JDK comes from Adoptium's
+      # GitHub release instead, pinned by its SHA-256.
+      - name: Download the pinned JDK
+        run: |
+          tooling/release-gpui/retry.sh 3 5 -- curl --fail --silent --show-error --location \
+            --output "$RUNNER_TEMP/jdk17.tar.gz" \
+            https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.19%2B10/OpenJDK17U-jdk_x64_linux_hotspot_17.0.19_10.tar.gz
+          echo "d8afc263758141a66e0e3aafc321e783f7016696f4eaea067d340a269037d331  $RUNNER_TEMP/jdk17.tar.gz" | sha256sum --check
       - uses: actions/setup-java@v5
         with:
-          distribution: temurin
+          distribution: jdkfile
+          jdkFile: ${{ runner.temp }}/jdk17.tar.gz
           java-version: '17.0.19+10'
       - name: Install pinned Android SDK
         run: |

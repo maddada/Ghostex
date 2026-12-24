@@ -6,7 +6,9 @@
 
 use std::io::{Read as _, Seek as _, SeekFrom};
 
-use ghostex_gx_chat_core::transcript::model_change::{model_change_text, MODEL_REFUSAL_FALLBACK};
+use ghostex_gx_chat_core::transcript::model_change::{
+    model_change_text, MODEL_REFUSAL_FALLBACK, MODEL_RESTRICTION, ORGANIZATION,
+};
 use serde_json::{json, Map, Value};
 
 use crate::session_chat::{
@@ -54,6 +56,23 @@ pub(crate) fn claude_model_change(record: &Map<String, Value>) -> Option<ClaudeM
     })
 }
 
+/// The details of the row for a warning that the organization's settings do not allow the model that
+/// was asked for, so Claude uses another one: at the start of a chat, or when a model is picked.
+/// Seen live on Claude Code 2.1.358 with an `enforceAvailableModels` policy.
+fn restriction_details(record: &Map<String, Value>) -> Option<Value> {
+    if record.get("subtype").and_then(Value::as_str) != Some("informational")
+        || record.get("isSidechain") == Some(&Value::Bool(true))
+    {
+        return None;
+    }
+    let restriction = record.get("modelRestriction")?;
+    Some(json!({
+        "from": restriction.get("requestedModel"),
+        "to": restriction.get("effectiveModel")?.as_str()?,
+        "reason": ORGANIZATION,
+    }))
+}
+
 /// How much of a transcript's end is searched for the last change.
 const TAIL_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -98,12 +117,13 @@ pub(crate) fn decode_claude_model_change(
     id: String,
     timestamp: Option<i64>,
 ) -> Option<SessionChatMessage> {
-    let change = claude_model_change(record)?;
-    let details = json!({
-        "from": change.from,
-        "to": change.to,
-        "category": change.category,
-    });
+    let (custom_type, details) = match claude_model_change(record) {
+        Some(change) => (
+            MODEL_REFUSAL_FALLBACK,
+            json!({ "from": change.from, "to": change.to, "category": change.category }),
+        ),
+        None => (MODEL_RESTRICTION, restriction_details(record)?),
+    };
     let text = model_change_text(&details)?;
     Some(SessionChatMessage {
         id,
@@ -117,7 +137,7 @@ pub(crate) fn decode_claude_model_change(
         queued: false,
         api_error: None,
         custom_message: Some(SessionChatCustomMessage {
-            custom_type: MODEL_REFUSAL_FALLBACK.to_string(),
+            custom_type: custom_type.to_string(),
             details: Some(details),
         }),
         compaction: None,

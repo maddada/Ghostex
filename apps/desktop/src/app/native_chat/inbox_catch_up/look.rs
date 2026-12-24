@@ -64,7 +64,8 @@ const PAGE_FOOT: f32 = 7.0;
 const ARRIVE: Duration = Duration::from_millis(280);
 const LEAVE: Duration = Duration::from_millis(220);
 const GROW: Duration = Duration::from_millis(520);
-/// A Live page is seen as a card for at least this long, and waits at most this long for the page.
+/// A Live page is seen as a card for at least this long, and on the web waits at most
+/// this long for the page.
 const CARD_SEEN_FOR: Duration = Duration::from_millis(480);
 const PAGE_WAIT: Duration = Duration::from_millis(2600);
 /// How long the page's picture stays under the page once its card stands still, while the browser
@@ -135,6 +136,15 @@ pub(crate) struct CatchUpLook {
     whole_since: Option<Instant>,
     /// Wakes the card once it was seen long enough, and once the page took too long.
     wake: Option<gpui::Task<()>>,
+    /// How far the whole room stands out of its place to the right, on its way in or out
+    /// (native_inbox/motion.rs). The room and the card are noted where they rest.
+    aside: Pixels,
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    leaves: bool,
+    /// The room is on its way out, and `still` shows the page as it is.
+    carried: bool,
+    /// The card on screen came in with the room, so it has no way of its own to come.
+    came_with_room: bool,
 }
 
 impl CatchUpLook {
@@ -142,6 +152,21 @@ impl CatchUpLook {
     pub(crate) fn list_share(&self) -> f32 {
         let t = progress(self.whole_since, GROW);
         if self.whole { 1.0 - t } else { t }
+    }
+
+    /// `leaves` while it goes there to make room.
+    pub(crate) fn stand_aside(&mut self, aside: Pixels, leaves: bool) {
+        self.aside = aside;
+        self.leaves = leaves;
+    }
+
+    /// How far the card on screen has come from the deck.
+    fn arrived(&self) -> f32 {
+        if self.came_with_room {
+            1.0
+        } else {
+            progress(self.came_at, ARRIVE)
+        }
     }
 
     fn moving_whole(&self) -> bool {
@@ -177,6 +202,7 @@ impl CatchUpLook {
 
     fn forget_still(&mut self) {
         self.page_ready = false;
+        self.carried = false;
         self.wants_picture = true;
         self.still_goes = None;
         self.retired.extend(self.still.take());
@@ -442,14 +468,21 @@ pub(crate) trait CardDeck: Sized + 'static {
         self.set_catch_up_glass(glass, cx);
     }
 
-    /// The whole window's own background, first in its panel.
-    fn catch_up_backed(&self, panel: gpui::Div, radius: f32, p: &ChatAppearance) -> gpui::Div {
-        backed(
+    /// The whole window's own background, first in its panel, as far as it is `shown`.
+    fn catch_up_backed(
+        &self,
+        panel: gpui::Div,
+        radius: f32,
+        p: &ChatAppearance,
+        shown: f32,
+    ) -> gpui::Div {
+        faded(
             panel,
             self.look().glass.as_ref(),
             radius,
             gpui::transparent_black(),
             p.light,
+            shown,
         )
     }
 
@@ -460,6 +493,7 @@ pub(crate) trait CardDeck: Sized + 'static {
             return;
         }
         let first = std::mem::replace(&mut look.card, card).is_empty();
+        look.came_with_room = first && look.aside > px(0.0);
         let still = cx.reduce_motion();
         let now = Instant::now();
         look.leaving = look
@@ -485,9 +519,10 @@ pub(crate) trait CardDeck: Sized + 'static {
         });
     }
 
-    /// Asks for the next frame while anything moves, from inside the view that draws the card.
-    fn catch_up_pulse(&self) -> Option<AnyElement> {
-        self.look().moving().then(|| {
+    /// Asks for the next frame while anything moves, the view's own things too when it says so
+    /// with `moves`, from inside the view that draws the card.
+    fn catch_up_pulse(&self, moves: bool) -> Option<AnyElement> {
+        (moves || self.look().moving()).then(|| {
             gpui::canvas(
                 |_, window, _| window.request_animation_frame(),
                 |_, _, _, _| {},
@@ -502,11 +537,20 @@ pub(crate) trait CardDeck: Sized + 'static {
     fn catch_up_room(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         self.look_mut().room_share = self.look().list_share();
         let room = self.look().room.clone();
+        let aside = self.look().aside;
         let chat = cx.weak_entity();
         div().relative().flex_1().min_h_0().w_full().child(
             gpui::canvas(
-                move |bounds, _, cx| {
-                    if room.replace(Some(bounds)) != Some(bounds) {
+                move |mut bounds, _, cx| {
+                    bounds.origin.x -= aside;
+                    let near = |was: Bounds<Pixels>| {
+                        // The way in ends a rounding away from where the room rests.
+                        (was.origin.x - bounds.origin.x).abs() < px(0.5)
+                            && was.origin.y == bounds.origin.y
+                            && was.size == bounds.size
+                    };
+                    if !room.get().is_some_and(near) {
+                        room.set(Some(bounds));
                         let chat = chat.clone();
                         cx.defer(move |cx| {
                             let _ = chat.update(cx, |chat, cx| chat.redraw_deck(cx));
@@ -588,8 +632,12 @@ pub(crate) trait CardDeck: Sized + 'static {
 
     /// Notes where the card is drawn, so it can leave from there.
     fn catch_up_card_mark(&self) -> AnyElement {
-        let at = self.look().card_at.clone();
-        gpui::canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
+        let (at, aside) = (self.look().card_at.clone(), self.look().aside);
+        let mark = move |mut bounds: Bounds<Pixels>, _: &mut Window, _: &mut gpui::App| {
+            bounds.origin.x -= aside;
+            at.set(Some(bounds));
+        };
+        gpui::canvas(mark, |_, _, _, _| {})
             .absolute()
             .inset_0()
             .into_any_element()
@@ -604,7 +652,7 @@ pub(crate) trait CardDeck: Sized + 'static {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let t = progress(self.look().came_at, ARRIVE);
+        let t = self.look().arrived();
         let inset = px(PEEK * s * (1.0 - t));
         let peeks = self.catch_up_peeks(1.0, p, cx, |peek, out| {
             peek.left(px(out))
@@ -677,7 +725,10 @@ pub(crate) trait CardDeck: Sized + 'static {
             let seen = look
                 .came_at
                 .map_or(Duration::MAX, |came_at| came_at.elapsed());
-            if seen >= PAGE_WAIT || (look.page_ready && seen >= CARD_SEEN_FOR) {
+            // The desktop always hears back from its page (`picture_new_page`), and one that is not
+            // laid out yet would stand in the grown card as a white sheet.
+            let waited = cfg!(ghostex_web) && seen >= PAGE_WAIT;
+            if waited || (look.page_ready && seen >= CARD_SEEN_FOR) {
                 look.growth = Growth::Growing(Instant::now());
             }
         }
@@ -708,7 +759,8 @@ pub(crate) trait CardDeck: Sized + 'static {
             return self.catch_up_room(cx).into_any_element();
         };
         let (t, at_rest) = self.step_catch_up_growth();
-        let arrive = progress(self.look().came_at, ARRIVE);
+        let arrive = self.look().arrived();
+        let aside = self.look().aside;
         // The room without the list's slide, so the page is laid out once for where it ends up.
         let whole = self.look().whole;
         let share = self.look().list_share();
@@ -787,9 +839,14 @@ pub(crate) trait CardDeck: Sized + 'static {
             self.look_mut().page_in = page_in;
         }
         let live = live(self, cx);
+        #[cfg(not(ghostex_web))]
+        if at_rest {
+            self.carry_page_out(cx);
+        }
+        let carried = self.look().carried;
         let still = self.look().still.clone();
         let made = live.is_some();
-        if !at_rest {
+        if !at_rest || carried {
             self.look_mut().still_goes = None;
         } else if still.is_some() && made && self.look().still_goes.is_none() {
             self.look_mut().still_goes = Some(cx.spawn(async move |this, cx| {
@@ -802,12 +859,12 @@ pub(crate) trait CardDeck: Sized + 'static {
             }));
         }
         // The desktop's page waits just outside the window until its card stands still.
-        let in_card = cfg!(ghostex_web) || at_rest;
+        let in_card = cfg!(ghostex_web) || (at_rest && !(carried && aside > px(0.0)));
         let (here, waiting) = if in_card { (live, None) } else { (None, live) };
         let waiting = waiting.map(|live| {
             div()
                 .absolute()
-                .left(-(room.origin.x + slot.width + px(40.0)))
+                .left(-(room.origin.x + aside + slot.width + px(40.0)))
                 .top(settled.origin.y + head)
                 .w(slot.width)
                 .h(slot.height)
@@ -1104,6 +1161,31 @@ pub(crate) trait CardDeck: Sized + 'static {
             });
         }));
         self.page_behind().picturing = picturing;
+    }
+
+    #[cfg(not(ghostex_web))]
+    /// CDXC:Inbox 2026-12-24 WHY:
+    /// A page's own view (Linux, macOS and Windows alike) is put in its place while the frame around it is still being drawn, so a page that rode out with its card ran ahead of it and showed twice. Its card carries the latest picture of it instead: first under the page, where the page still stands, and from the next frame on alone.
+    fn carry_page_out(&mut self, cx: &mut Context<Self>) {
+        let look = self.look();
+        if !look.leaves {
+            self.look_mut().carried &= self.look().aside > px(0.0);
+            return;
+        }
+        if look.carried {
+            return;
+        }
+        let picture = self.page_surface().and_then(|surface| {
+            let surface = surface.read(cx);
+            (!surface.browser().is_windowless())
+                .then(|| surface.current_picture())
+                .flatten()
+        });
+        if let Some(picture) = picture {
+            let look = self.look_mut();
+            look.page_is_ready(Some(picture));
+            look.carried = true;
+        }
     }
 
     #[cfg(not(ghostex_web))]
