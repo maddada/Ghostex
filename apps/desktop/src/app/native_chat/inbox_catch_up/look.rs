@@ -138,6 +138,10 @@ pub(crate) struct CatchUpLook {
     /// How far the whole room stands out of its place to the right, on its way in or out
     /// (native_inbox/motion.rs). The room and the card are noted where they rest.
     aside: Pixels,
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    leaves: bool,
+    /// The room is on its way out, and `still` shows the page as it is.
+    carried: bool,
     /// The card on screen came in with the room, so it has no way of its own to come.
     came_with_room: bool,
 }
@@ -149,8 +153,10 @@ impl CatchUpLook {
         if self.whole { 1.0 - t } else { t }
     }
 
-    pub(crate) fn stand_aside(&mut self, aside: Pixels) {
+    /// `leaves` while it goes there to make room.
+    pub(crate) fn stand_aside(&mut self, aside: Pixels, leaves: bool) {
         self.aside = aside;
+        self.leaves = leaves;
     }
 
     /// How far the card on screen has come from the deck.
@@ -195,6 +201,7 @@ impl CatchUpLook {
 
     fn forget_still(&mut self) {
         self.page_ready = false;
+        self.carried = false;
         self.wants_picture = true;
         self.still_goes = None;
         self.retired.extend(self.still.take());
@@ -828,9 +835,14 @@ pub(crate) trait CardDeck: Sized + 'static {
             self.look_mut().page_in = page_in;
         }
         let live = live(self, cx);
+        #[cfg(not(ghostex_web))]
+        if at_rest {
+            self.carry_page_out(cx);
+        }
+        let carried = self.look().carried;
         let still = self.look().still.clone();
         let made = live.is_some();
-        if !at_rest {
+        if !at_rest || carried {
             self.look_mut().still_goes = None;
         } else if still.is_some() && made && self.look().still_goes.is_none() {
             self.look_mut().still_goes = Some(cx.spawn(async move |this, cx| {
@@ -843,7 +855,7 @@ pub(crate) trait CardDeck: Sized + 'static {
             }));
         }
         // The desktop's page waits just outside the window until its card stands still.
-        let in_card = cfg!(ghostex_web) || at_rest;
+        let in_card = cfg!(ghostex_web) || (at_rest && !(carried && aside > px(0.0)));
         let (here, waiting) = if in_card { (live, None) } else { (None, live) };
         let waiting = waiting.map(|live| {
             div()
@@ -1145,6 +1157,31 @@ pub(crate) trait CardDeck: Sized + 'static {
             });
         }));
         self.page_behind().picturing = picturing;
+    }
+
+    #[cfg(not(ghostex_web))]
+    /// CDXC:Inbox 2026-12-24 WHY:
+    /// A page's own view (Linux, macOS and Windows alike) is put in its place while the frame around it is still being drawn, so a page that rode out with its card ran ahead of it and showed twice. Its card carries the latest picture of it instead: first under the page, where the page still stands, and from the next frame on alone.
+    fn carry_page_out(&mut self, cx: &mut Context<Self>) {
+        let look = self.look();
+        if !look.leaves {
+            self.look_mut().carried &= self.look().aside > px(0.0);
+            return;
+        }
+        if look.carried {
+            return;
+        }
+        let picture = self.page_surface().and_then(|surface| {
+            let surface = surface.read(cx);
+            (!surface.browser().is_windowless())
+                .then(|| surface.current_picture())
+                .flatten()
+        });
+        if let Some(picture) = picture {
+            let look = self.look_mut();
+            look.page_is_ready(Some(picture));
+            look.carried = true;
+        }
     }
 
     #[cfg(not(ghostex_web))]

@@ -134,7 +134,8 @@ impl InboxPage {
             [&self.scroll, &self.run_view.list_scroll],
             Instant::now(),
         );
-        self.look_mut().stand_aside(px(split.aside()));
+        let leaves = run.is_none() && split.moving();
+        self.look_mut().stand_aside(px(split.aside()), leaves);
         if split.turned {
             let drawn = run.or(self.split.leaving());
             let rows = drawn.and_then(|run| run.current().cloned().zip(run.step()));
