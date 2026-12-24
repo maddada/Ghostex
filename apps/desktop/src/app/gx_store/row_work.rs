@@ -2,7 +2,8 @@
 //! gxserver makes it (CDXC:SessionStatus 2026-12-24 in packages/gx-core/src/row_work.rs).
 
 use ghostex_gx_core::protocol::SessionKind;
-use ghostex_gx_core::{Event, Intent, RowWork, SessionKey};
+use ghostex_gx_core::{Event, Intent, LifecycleAnswer, RowWork, SessionKey};
+use serde_json::Value;
 
 use super::host::now_ms;
 use crate::GhostexGpuiApp;
@@ -24,6 +25,30 @@ impl GhostexGpuiApp {
             self.gx_store.sidebar_list.note_changes(&output.changes);
             self.gx_store_update_sidebar_list(cx);
         }
+    }
+
+    /// Says a sleep `message` on its row until `task` answers, and hands the answer on.
+    pub(super) fn gx_store_say_going_to_sleep(
+        &mut self,
+        message: &Value,
+        task: gpui::Task<LifecycleAnswer>,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Task<LifecycleAnswer> {
+        let session = message["sessionId"]
+            .as_str()
+            .filter(|_| message["sleeping"] == true)
+            .and_then(SessionKey::parse_sidebar_session_id);
+        let Some(session) = session else {
+            return task;
+        };
+        self.gx_store_say_row_work(&session, Some(RowWork::GoingToSleep), cx);
+        cx.spawn(async move |this, cx| {
+            let answer = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.gx_store_say_row_work(&session, None, cx);
+            });
+            answer
+        })
     }
 
     /// The row of a copy of `source`, named as gxserver will name it, until it is made.

@@ -480,7 +480,7 @@ impl GhostexGpuiApp {
         }
         // CDXC:SessionStatus 2026-09-13 DECISION: User: hide Last Active while the question dot is shown so they do not overlap, including when the session is not working.
         if let Some(work_label) = &work_label {
-            trailing.push(session_time_label(work_label.clone(), true, scale).into_any_element());
+            trailing.push(session_time_label(work_label.clone(), false, scale).into_any_element());
         } else if !buttons_shown
             && folded_dots.is_none()
             && !question

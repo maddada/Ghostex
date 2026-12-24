@@ -22,7 +22,7 @@ use ghostex_gx_core::protocol::SessionKind;
 use ghostex_gx_core::{
     ActiveGroup, CloseAnswer, CloseFollowUp, CloseRequest, Event, FocusOptions, ForkFollowUp,
     ForkRequest, Intent, LifecycleAnswer, LifecycleCall, LifecycleFollowUp, LifecycleRequest,
-    RowWork, SessionKey, apply_close_answer, apply_fork_answer, apply_lifecycle_answer,
+    SessionKey, apply_close_answer, apply_fork_answer, apply_lifecycle_answer,
     close_as_claude_cloud_sleep, close_optimistic_follow_ups, owns_close_message,
     owns_fork_message, owns_lifecycle_message, plan_close_request, plan_fork_request,
     plan_lifecycle_request, session_is_restorable_on_close,
@@ -140,22 +140,13 @@ impl GhostexGpuiApp {
                     .get("sessionId")
                     .and_then(Value::as_str)
                     .and_then(SessionKey::parse_sidebar_session_id);
-                let sleeping = session
-                    .clone()
-                    .filter(|_| matches!(step, FailedStep::Sleep));
-                if let Some(session) = &sleeping {
-                    self.gx_store_say_row_work(session, Some(RowWork::GoingToSleep), cx);
-                }
+                let task = self.gx_store_say_going_to_sleep(message, task, cx);
                 cx.spawn(async move |this, cx| {
-                    let answer = task.await;
-                    let _ = this.update(cx, |this, cx| {
-                        if let Some(session) = &sleeping {
-                            this.gx_store_say_row_work(session, None, cx);
-                        }
-                        if answer == LifecycleAnswer::Failed {
+                    if task.await == LifecycleAnswer::Failed {
+                        let _ = this.update(cx, |this, cx| {
                             this.gx_store_show_lifecycle_failure(step, session.as_ref(), cx);
-                        }
-                    });
+                        });
+                    }
                 })
                 .detach();
                 true
