@@ -293,13 +293,14 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                     if memory.in_flight.contains(&remote_key) {
                         continue;
                     }
-                    let (prompt_key, summary) =
-                        chat.as_ref().map(waiting_prompt).unwrap_or_else(|| {
-                            (
-                                "remote-waiting".to_string(),
-                                "It is waiting on an answer in its chat.".to_string(),
-                            )
-                        });
+                    // Nothing says what it asks (its chat could not be read): the next pass looks again.
+                    let Some((prompt_key, summary)) = chat
+                        .as_ref()
+                        .and_then(waiting_prompt)
+                        .or_else(|| wait_without_prompt(row, chat.is_some(), None))
+                    else {
+                        continue;
+                    };
                     if link.reported_prompt_key.as_deref() != Some(prompt_key.as_str()) {
                         memory.in_flight.insert(remote_key.clone());
                         deliveries.push(RemoteLeadDelivery {

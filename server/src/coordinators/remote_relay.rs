@@ -218,6 +218,9 @@ pub fn read_remote_thread_wait(
         "wait": wait,
         "needsApproval": state == ThreadState::Waiting && thread_needs_user_approval(&session),
         "card": card,
+        // Its background job still runs, so its coordinator's computer does not remind it of it.
+        "jobRuns": crate::presentation::session_background_work_detected_at(&session).is_some()
+            || crate::session_details::native_claude_job_runs(&session),
     }))
 }
 
