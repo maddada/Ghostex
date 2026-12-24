@@ -646,6 +646,7 @@ impl NativeChatView {
                 div().relative().w(px(panel_width)).h(px(panel_height)),
                 radius,
                 p,
+                1.0,
             )
             .id("inbox-catch-up")
             .border_1()
@@ -665,7 +666,7 @@ impl NativeChatView {
                     .child(header)
                     .child(div().flex_1().min_h_0().flex().children(list).child(card)),
             )
-            .children(self.catch_up_pulse());
+            .children(self.catch_up_pulse(false));
         // CDXC:Coordinators 2026-12-09 WHY:
         // Issue #1518: a web page beside the chat (the Issues column's Ongoing work list) is a
         // native view stacked above everything GPUI draws, so it hid the right side of the card and

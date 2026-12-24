@@ -30,12 +30,19 @@ const ICON_PLUG: &str = "modals/settings/plug-connected.svg";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// The providers this page always lists, in order; Local joins when gxserver lists it.
-const LISTED: [(&str, &str); 2] = [("instabox", "Instabox"), ("boat", "Boat")];
+const LISTED: [(&str, &str); 3] = [
+    ("instabox", "Instabox"),
+    ("boat", "Boat"),
+    ("agent37", "Agent 37"),
+];
 
 fn provider_tooltip(id: &str) -> &'static str {
     match id {
         "instabox" => {
             "Instabox.sh runs each box as a Linux machine on your own Instabox account, which it bills. Connect signs in in your browser; Ghostex then makes its own API key. Instabox pauses an idle box and keeps its programs running."
+        }
+        "agent37" => {
+            "Paste an API key from your Agent 37 dashboard. Agent 37 charges for running time and keeps billing for disk until you delete the box."
         }
         "boat" => {
             "Boat.dev runs each box on your own Boat account, which it bills. Connect asks for your Boat email, opens Boat's page and shows a 6-digit code to type there. A stopped Boat box starts again on a new machine."
@@ -83,7 +90,9 @@ impl CloudBoxesTab {
     ) -> Option<AnyElement> {
         let mut rows = Vec::new();
         for (id, label) in LISTED {
-            let key = if id == "instabox" {
+            let key = if id == "agent37" {
+                "cloudBoxesAgent37"
+            } else if id == "instabox" {
                 "cloudBoxesInstabox"
             } else {
                 "cloudBoxesBoat"
@@ -438,9 +447,15 @@ impl CloudBoxesTab {
                     .key_input
                     .get_or_insert_with(|| {
                         cx.new(|cx| {
-                            InputState::new(window, cx)
-                                .masked(true)
-                                .placeholder(if id == "boat" { "boat_…" } else { "ibk_…" })
+                            InputState::new(window, cx).masked(true).placeholder(
+                                if id == "agent37" {
+                                    "sk_live_…"
+                                } else if id == "boat" {
+                                    "boat_…"
+                                } else {
+                                    "ibk_…"
+                                },
+                            )
                         })
                     })
                     .clone();
@@ -614,6 +629,7 @@ fn label_of(id: &str) -> &'static str {
     match id {
         "instabox" => "Instabox",
         "boat" => "Boat",
+        "agent37" => "Agent 37",
         _ => "Local (Docker)",
     }
 }

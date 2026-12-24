@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use crate::http::{HttpBody, HttpRequest, HttpResponse, ProviderError};
 use crate::metadata::BoxMetadata;
 use crate::provider::{ExecOutput, ProviderMachine};
-use crate::{boat, ids, instabox, install, prices, ticket};
+use crate::{agent37, boat, ids, instabox, install, prices, ticket};
 
 fn ok(value: Value) -> Value {
     json!({ "ok": value })
@@ -296,6 +296,45 @@ fn build(arguments: &Value) -> Result<HttpRequest, Value> {
                 .as_bytes()
                 .to_vec(),
         )),
+        (CloudProviderId::Agent37, "list") => Ok(agent37::list(key)),
+        (CloudProviderId::Agent37, "get") => Ok(agent37::get(key, box_ref()?)),
+        (CloudProviderId::Agent37, "create") => {
+            let meta = metadata_of(arguments)?;
+            let size = prices::size_or_default(&provider, meta.size.as_deref())
+                .ok_or_else(|| fail("Unknown Agent 37 size."))?;
+            Ok(agent37::create(
+                key,
+                &meta,
+                text(arguments, "providerSnapshotId"),
+                &size,
+                arguments["idleMinutes"].as_u64().unwrap_or(30),
+            ))
+        }
+        (CloudProviderId::Agent37, "action" | "delete") => Ok(agent37::action(
+            key,
+            box_ref()?,
+            if op == "delete" {
+                "delete"
+            } else {
+                need(arguments, "action")?
+            },
+        )),
+        (CloudProviderId::Agent37, "exec") => {
+            let argv = argv_of(arguments)?;
+            Ok(agent37::exec(
+                key,
+                box_ref()?,
+                &argv.iter().map(String::as_str).collect::<Vec<_>>(),
+                text(arguments, "stdin"),
+                arguments["timeoutSeconds"].as_u64().unwrap_or(120),
+            ))
+        }
+        (CloudProviderId::Agent37, "writeFile") => Ok(agent37::write(
+            key,
+            box_ref()?,
+            need(arguments, "path")?,
+            text(arguments, "contents").unwrap_or_default().as_bytes(),
+        )),
         (CloudProviderId::Boat, "list") => {
             Ok(boat::list_sandboxes_request(key, text(arguments, "cursor")))
         }
@@ -376,6 +415,11 @@ fn parse(arguments: &Value) -> Result<Value, Value> {
         (CloudProviderId::Boat, "exec") => boat::parse_command(&response).map(exec_json),
         // Delete, file writes and Boat's actions: only whether it worked (a gone box is fine for delete).
         (_, "delete") if response.status == 404 => Ok(Value::Null),
+(CloudProviderId::Agent37,"list")=>agent37::parse_list(&response).map(|machines|json!({"machines":machines.iter().map(machine_json).collect::<Vec<_>>(),"nextCursor":null})),
+ (CloudProviderId::Agent37,"get"|"create")=>agent37::parse_machine(&response).map(|m|machine_json(&m)),
+ (CloudProviderId::Agent37,"exec")=>agent37::parse_exec(&response).map(exec_json),
+ (CloudProviderId::Agent37,"writeFile")=>agent37::parse_write(&response),
+ (CloudProviderId::Agent37,"delete"|"action")=>agent37::read(&response),
         (_, "delete" | "writeFile" | "action") => crate::http::json_or_error(&response, &label),
         _ => return Err(fail(format!("{label} has no `{op}` answer the phone reads."))),
     };

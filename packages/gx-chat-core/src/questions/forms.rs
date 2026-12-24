@@ -7,7 +7,7 @@
 //! replaces the pick while many of N toggles, and typing in the box under the choices without
 //! picking one sends `"Other"` with that text as its note (picking a choice plus typing sends the
 //! choice with the text as its note). A question left blank when the form is sent goes to the agent
-//! as `"skipped"`, and Skip all (`skip_all`) sends at once. The `<ghostex-page-answers>` message
+//! as `"skipped"`. The `<ghostex-page-answers>` message
 //! uses the normal chat send unless the Advanced setting asks to wait for the turn to end. The form
 //! reads Answered once the transcript carries the message.
 
@@ -273,7 +273,7 @@ pub fn pick(
     let Some(draft) = entry.drafts.get_mut(question) else {
         return Vec::new();
     };
-    // A pick takes back a Skip all that failed to send, and clears any legacy Other pick.
+    // A pick unskips a question an earlier version saved as skipped, and clears any legacy Other pick.
     draft.skipped = false;
     draft.other_picked = false;
     let index = choice as u32;
@@ -312,7 +312,7 @@ pub fn write(state: &mut ChatState, id: &str, question: usize, text: &str) -> Ve
     if !open(state, id) {
         return Vec::new();
     }
-    // Typing an answer takes back a Skip all that failed to send.
+    // Typing an answer unskips a question an earlier version saved as skipped.
     let unskips = !text.trim().is_empty();
     let Some(entry) = state.questions.forms.get_mut(id) else {
         return Vec::new();
@@ -382,12 +382,6 @@ pub(crate) fn box_text<'a>(state: &'a ChatState, id: &str, slot: FormBox) -> Opt
         }
         FormBox::Notes => takes_notes(asked).then_some(entry.notes.as_str()),
     }
-}
-
-/// `formSkipAll {form}`: sends the form at once with every question as `"skipped"` and no notes,
-/// whatever the reader picked or typed in it (see `send_answers`).
-pub fn skip_all(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect> {
-    send_answers(state, context, id, true)
 }
 
 /// `formNotes {form, text}`: the form's own notes box, under the last question.
@@ -462,42 +456,22 @@ pub fn answers(form: &QuestionForm, drafts: &[QuestionDraft], notes: &str) -> Va
 }
 
 /// `formSend {form}`: the answers go to the agent as a chat message.
-pub fn send(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect> {
-    send_answers(state, context, id, false)
-}
-
-/// Sends the form: the reader's answers, or with `skip_everything` (Skip all) every question as
-/// `"skipped"` and no notes, never a pick.
 ///
 /// CDXC:SessionChat 2026-11-01 DECISION: User: "No we shouldn't send right away, we should just send normally, it'll send the message after tool call finishes". This supersedes the 2026-10-11 queue-until-idle rule; the Advanced toggle keeps it available.
-fn send_answers(
-    state: &mut ChatState,
-    context: &ChatContext,
-    id: &str,
-    skip_everything: bool,
-) -> Vec<Effect> {
+pub fn send(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect> {
     if !open(state, id) {
         return Vec::new();
     }
     let Some(form) = form(state, id).cloned() else {
         return Vec::new();
     };
-    let (drafts, notes) = if skip_everything {
-        let skipped = QuestionDraft {
-            skipped: true,
-            ..QuestionDraft::default()
-        };
-        (vec![skipped; form.questions.len()], String::new())
-    } else {
-        state
-            .questions
-            .forms
-            .get(id)
-            .map(|entry| (entry.drafts.clone(), entry.notes.clone()))
-            .unwrap_or_default()
-    };
-    // A question left blank is sent as `"skipped"` (the SessionChat 2026-10-16 DECISION on `SKIPPED` in packages/gx-visual/src/questions.rs), so a form may be sent with any number of questions unanswered, none included (then it is Skip all).
-    let mut drafts = drafts;
+    let (mut drafts, notes) = state
+        .questions
+        .forms
+        .get(id)
+        .map(|entry| (entry.drafts.clone(), entry.notes.clone()))
+        .unwrap_or_default();
+    // A question left blank is sent as `"skipped"` (the SessionChat 2026-12-24 DECISION on `SKIPPED` in packages/gx-visual/src/questions.rs), so a form may be sent with any number of questions unanswered, all of them included.
     drafts.resize(form.questions.len(), QuestionDraft::default());
     for draft in drafts.iter_mut().filter(|draft| !draft_answered(draft)) {
         draft.skipped = true;
@@ -507,7 +481,7 @@ fn send_answers(
 }
 
 /// Sends `answers` for `form` as the agent's `<ghostex-page-answers>` message and records the send
-/// on the form's entry, whatever the form's state: `send_answers` checks the form is open first,
+/// on the form's entry, whatever the form's state: `send` checks the form is open first,
 /// and a one-click answer that changes a sent one sends again (`questions/inline_answers.rs`).
 pub(crate) fn dispatch_answers(
     state: &mut ChatState,
@@ -1511,7 +1485,7 @@ mod canceled_tests {
         (state, id)
     }
 
-    /// A removed form reads `canceled`: it can be read but takes no pick, note, Skip all or Send.
+    /// A removed form reads `canceled`: it can be read but takes no pick, note or Send.
     #[test]
     fn a_canceled_form_is_read_only() {
         let (mut state, id) = state_with_form();
@@ -1528,7 +1502,6 @@ mod canceled_tests {
         let context = ChatContext::default();
         assert!(pick(&mut state, &context, &id, 0, 0).is_empty());
         assert!(send(&mut state, &context, &id).is_empty());
-        assert!(skip_all(&mut state, &context, &id).is_empty());
         assert!(state.questions.forms[&id].send.is_none());
         assert!(!state.questions.forms[&id].touched, "no pick landed");
     }
