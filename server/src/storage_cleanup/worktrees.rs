@@ -154,3 +154,53 @@ fn run_git_command(cwd: &Path, args: &[&str], timeout: Duration) -> Option<Strin
     let stdout = reader.join().unwrap_or_default();
     status.is_some_and(|s| s.success()).then_some(stdout)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::tests::helpers::test_app_state;
+
+    /// The prune forgot every worktree on an unplugged disk, and with it what was staged there.
+    #[tokio::test]
+    async fn a_worktree_on_an_unplugged_disk_is_not_forgotten() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = test_app_state(crate::paths::get_gxserver_paths(Some(
+            temp.path().to_path_buf(),
+        )));
+        let db = crate::storage::open_gxserver_database(&state.paths).unwrap();
+        let repo = temp.path().join("repo");
+        let disk = temp.path().join("disk");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&disk).unwrap();
+        let git = |args: &[&str]| {
+            let author = [
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+            ];
+            let args = [&author[..], args].concat();
+            run_git_command(&repo, &args, GIT_PROBE_TIMEOUT).expect("git")
+        };
+        git(&["init"]);
+        git(&["commit", "--allow-empty", "-m", "first"]);
+        let folder = disk.join("work");
+        git(&["worktree", "add", folder.to_str().unwrap()]);
+        crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str())
+            .create_project(
+                serde_json::json!({ "name": "Repo", "path": repo })
+                    .as_object()
+                    .unwrap(),
+            )
+            .unwrap();
+        // The disk is unplugged: its mount point stays behind, empty.
+        fs::remove_dir_all(&folder).unwrap();
+        let recorded = repo.join(".git/worktrees/work");
+        assert_eq!(prune_git_worktrees(&db), WorktreePruneSummary::default());
+        assert!(recorded.exists());
+        // The disk is there and the folder is not: deleted, so its record goes.
+        fs::write(disk.join("other.txt"), "").unwrap();
+        assert_eq!(prune_git_worktrees(&db).pruned_entries, 1);
+        assert!(!recorded.exists());
+    }
+}
