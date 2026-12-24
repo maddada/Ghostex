@@ -18,14 +18,21 @@ close it; it stays open as you move the pointer across other rows. Long menus
 scroll vertically to keep every action reachable, without a horizontal
 scrollbar.
 
-In a right-click or ⋯ menu the common actions have one letter underlined. Press
-it while the menu is open to do that action, or to open its submenu, where the
-letters work too. In English that is S for Snooze, D for Dismiss, R for Rename
-and C for Copy, unless another action in the same menu has that letter: the
-underline always shows the right one. A letter never skips a confirmation: when
+In a right-click or ⋯ menu the common actions show one gray letter at the right.
+Press it while the menu is open to do that action, or to open its submenu, where
+the letters work too. In English that is S for Snooze, D for Dismiss, R for
+Rename and C for Copy, unless another action in the same menu has that letter:
+the menu always shows the right one. An action with a hotkey of its own shows
+that hotkey instead, and the letter still works while the menu is open. A letter never skips a confirmation: when
 the row asks "Are you sure?", press Enter or click it. The arrow keys, Enter and
 Escape work as before, and menus with a search box still take what you type as a
 search. The letters are fixed and need no setup.
+
+Hotkeys are drawn as small key icons side by side everywhere in the app. On
+Windows and Linux, Ctrl is an outlined key with a C, Alt an outlined key with an A, and
+the Windows or Super key four panes; a spark is Ctrl, Alt, Shift and Super held
+together. On a Mac they are the usual Mac symbols. Settings > Hotkeys writes each
+hotkey in words beside its icons, and searching it for "ctrl" or "alt" works.
 
 ## Views (tabs in the view panel)
 
