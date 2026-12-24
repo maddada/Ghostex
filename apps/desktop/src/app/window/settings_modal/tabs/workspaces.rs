@@ -81,8 +81,8 @@ pub(crate) struct WorkspacesTab {
     reloading_accounts: bool,
     /// Per-workspace file-backed agent instructions from `/api/readWorkspaceInstructions`.
     instructions: HashMap<String, instructions::WorkspaceInstructionsState>,
-    /// Why the instructions of every workspace could not be read, until a read works.
-    instructions_error: Option<String>,
+    /// The instructions of every workspace could not be read; cleared once a read works.
+    instructions_failed: bool,
     /// A Linear key typed but not saved yet, per workspace.
     key_drafts: HashMap<String, String>,
     /// Workspaces whose Linear key is being checked and saved.
@@ -131,7 +131,7 @@ impl WorkspacesTab {
             claude_accounts: Vec::new(),
             reloading_accounts: false,
             instructions: HashMap::new(),
-            instructions_error: None,
+            instructions_failed: false,
             key_drafts: HashMap::new(),
             saving_keys: HashSet::new(),
             key_accounts: HashMap::new(),

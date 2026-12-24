@@ -22,8 +22,8 @@ pub(crate) struct WorkspaceInstructionsState {
     pub(crate) loaded: bool,
     pub(crate) loading: bool,
     pub(crate) saving: bool,
-    /// Why the last read failed; the row then shows this instead of an empty box.
-    pub(crate) load_error: Option<String>,
+    /// The last read failed; the row says so instead of showing an empty box.
+    pub(crate) load_failed: bool,
 }
 
 impl WorkspacesTab {
@@ -41,13 +41,13 @@ impl WorkspacesTab {
                 let _ = this.update(cx, |page, cx| {
                     let result = match result {
                         Ok(result) => result,
-                        Err(error) => {
-                            page.instructions_error = Some(error);
+                        Err(_) => {
+                            page.instructions_failed = true;
                             cx.notify();
                             return;
                         }
                     };
-                    page.instructions_error = None;
+                    page.instructions_failed = false;
                     if let Some(map) = result.get("workspaces").and_then(Value::as_object) {
                         for (workspace_id, entry) in map {
                             let content = text(entry, "content");
@@ -64,7 +64,7 @@ impl WorkspacesTab {
                             state.truncated = truncated;
                             state.loaded = true;
                             state.loading = false;
-                            state.load_error = None;
+                            state.load_failed = false;
                             // Refresh the visible textarea if the user has not edited away from
                             // the previous saved text.
                             let has_unsaved = page
@@ -110,20 +110,13 @@ impl WorkspacesTab {
                             state.truncated =
                                 entry.get("truncated").and_then(Value::as_bool) == Some(true);
                             state.loaded = true;
-                            state.load_error = None;
+                            state.load_failed = false;
                             let input_id = instructions_input_id(&workspace_id);
                             page.drafts.remove(&input_id);
                             page.fields.textareas.remove(&input_id);
                         }
-                        Err(error) => {
-                            state.load_error = Some(error.clone());
-                            page.toast(
-                                "error",
-                                "Couldn't reload workspace instructions",
-                                &error,
-                                cx,
-                            );
-                        }
+                        // The row under the box says it, with what to do.
+                        Err(_) => state.load_failed = true,
                     }
                     cx.notify();
                 });
@@ -221,10 +214,7 @@ impl WorkspacesTab {
         let changed = self.draft_changed(&input_id, &state.content);
         // Until the file was read in full, what this box holds is not the file: saving it would
         // replace the user's instructions with an empty or cut copy.
-        let load_error = state
-            .load_error
-            .clone()
-            .or_else(|| self.instructions_error.clone().filter(|_| !state.loaded));
+        let load_failed = state.load_failed || (self.instructions_failed && !state.loaded);
         let locked = !state.loaded || state.truncated;
         let too_long = shown.len() > MAX_WORKSPACE_INSTRUCTIONS_BYTES;
         let save_workspace = workspace_id.to_string();
@@ -238,12 +228,12 @@ impl WorkspacesTab {
             "Saving...".to_string()
         } else if state.loading {
             "Reloading from file...".to_string()
-        } else if let Some(error) = &load_error {
-            format!("Couldn't read the file: {error}")
+        } else if load_failed {
+            "Couldn't read the instructions. Press Reload to try again.".to_string()
         } else if !state.loaded {
             "Loading...".to_string()
         } else if state.truncated {
-            "The file is over 32 KB, so only its first part shows. Open the file to change it."
+            "The file is over 32 KB, so only its start shows. Use Open file to change it."
                 .to_string()
         } else if too_long {
             "At most 32 KB.".to_string()
@@ -334,7 +324,7 @@ impl WorkspacesTab {
                                 Some("modals/settings/file-text.svg"),
                                 ButtonVariant::Outline,
                                 !can_open_file,
-                                (!can_open_file).then(|| {
+                                (!can_open_file && !locked).then(|| {
                                     SharedString::from(
                                         "Save instructions first to create the file.",
                                     )
@@ -375,7 +365,7 @@ impl WorkspacesTab {
                     .child(
                         div()
                             .text_size(px(11.5))
-                            .text_color(hsla(if too_long || load_error.is_some() {
+                            .text_color(hsla(if too_long || load_failed {
                                 p.destructive
                             } else {
                                 p.muted
