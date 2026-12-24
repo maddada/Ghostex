@@ -894,7 +894,8 @@ impl VoiceAgentTab {
         ) {
             blocks.push(PageBlock::section("dictate", section));
         }
-        if !remote {
+        // A browser hears nothing while another app is in front.
+        if !remote && !cfg!(ghostex_web) {
             let visible = |key: &str| search.row_visible("heyGhostex", key);
             let rows = self.hey_ghostex_rows(p, &visible, cx);
             if let Some(section) = settings_section(p, "Hey Ghostex", None, None, rows) {
