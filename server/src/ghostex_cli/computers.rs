@@ -16,6 +16,9 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         return Ok(());
     }
     match args.first().map(String::as_str) {
+        Some(verb @ ("wake" | "reconnect" | "rename" | "icon")) => {
+            return super::agent_controls::computers(verb, &args[1..])
+        }
         Some("check") => return super::device_checks::run(&args[1..]),
         Some("add") => return super::server_links_cli::add(&args[1..]),
         Some("remove") => return super::server_links_cli::remove(&args[1..]),
@@ -218,6 +221,15 @@ const HELP: &str = "Usage: ghostex computers [--json]
        ghostex computers add <code>
        ghostex computers remove <name> [--force]
        ghostex computers access <name> on|off
+       ghostex computers reconnect <name>
+       ghostex computers wake <name>
+       ghostex computers rename <new name for this computer>|--default
+       ghostex computers icon [<icon>|default]
+
+Reconnect connects again to a saved computer right away. Wake asks the user first, then wakes a
+sleeping computer on the same network that allows waking over the network; Ghostex learns how while
+that computer is on and connected. The rules for when agents may start work there still apply.
+Rename and icon change how this computer shows on every device. Each change is in ghostex changes.
 
 Check reads local services and paired devices and tests active agent links from here.
 A live channel can read the session list and exchange a temporary diagnostic message.

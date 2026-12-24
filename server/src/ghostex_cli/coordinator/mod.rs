@@ -20,6 +20,7 @@ mod upgrade;
 mod usage_room;
 mod work_pick;
 
+pub(crate) use command::target_coordinator;
 pub(super) use command::{
     asking_conversation, create_coordinator_from, run, target_coordinator as target_session,
 };

@@ -24,7 +24,7 @@ use crate::app::native_sidebar::model::NativeSidebarRevealRequest;
 
 #[derive(Default)]
 pub(crate) struct FlowSidebarHost {
-    state: FlowSidebarState,
+    pub(super) state: FlowSidebarState,
     pub(super) scope: FlowScope,
     /// Where the user is while that is no chat, as the rows have it.
     pub(super) mark: Option<FlowMark>,
@@ -41,7 +41,7 @@ pub(crate) struct FlowSidebarHost {
 }
 
 /// What the picked computers are kept by.
-fn computer_id(machine: &MachineId) -> String {
+pub(super) fn computer_id(machine: &MachineId) -> String {
     machine.remote_id().unwrap_or(LOCAL_MACHINE_ID).to_string()
 }
 
@@ -471,7 +471,7 @@ impl GhostexGpuiApp {
     }
 
     /// Picks the Space of `lane` when another one is picked, or Home for a chat without one.
-    fn gx_store_show_flow_lane(
+    pub(crate) fn gx_store_show_flow_lane(
         &mut self,
         list: &FlowList,
         lane: Option<&str>,

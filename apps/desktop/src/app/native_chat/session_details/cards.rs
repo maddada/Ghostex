@@ -6,6 +6,7 @@ use super::super::{
     state::NativeChatView,
 };
 use crate::app::helpers::ThrottledAnimationExt;
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
@@ -1149,15 +1150,17 @@ impl NativeChatView {
             let icon = match row["icon"].as_str() {
                 // The computer the session runs on wears its own icon, as its computer tab does.
                 Some("computer") => Some(machine_icon),
-                Some("laptop") => Some("titlebar/device-laptop.svg"),
-                Some("box") => Some("titlebar/box.svg"),
-                Some("folder") => Some("titlebar/folder.svg"),
-                Some("mainHub") => Some(crate::app::native_sidebar::chief_row_view::FLOWER_ICON),
-                Some("branch") => Some("titlebar/git-branch.svg"),
-                Some("user") => Some("titlebar/user.svg"),
-                Some("memory") => Some("titlebar/cpu.svg"),
-                Some("agent") => Some("titlebar/robot.svg"),
-                _ if id == "memory" => Some("titlebar/file-text.svg"),
+                Some("laptop") => Some(ComputerGlyph::bare("titlebar/device-laptop.svg")),
+                Some("box") => Some(ComputerGlyph::bare("titlebar/box.svg")),
+                Some("folder") => Some(ComputerGlyph::bare("titlebar/folder.svg")),
+                Some("mainHub") => Some(ComputerGlyph::bare(
+                    crate::app::native_sidebar::chief_row_view::FLOWER_ICON,
+                )),
+                Some("branch") => Some(ComputerGlyph::bare("titlebar/git-branch.svg")),
+                Some("user") => Some(ComputerGlyph::bare("titlebar/user.svg")),
+                Some("memory") => Some(ComputerGlyph::bare("titlebar/cpu.svg")),
+                Some("agent") => Some(ComputerGlyph::bare("titlebar/robot.svg")),
+                _ if id == "memory" => Some(ComputerGlyph::bare("titlebar/file-text.svg")),
                 _ => None,
             };
             // The computer you're on has its dot beside another computer
@@ -1166,16 +1169,15 @@ impl NativeChatView {
                 && self.config.machine_id == ghostex_gx_core::LOCAL_MACHINE_ID
                 && crate::app::gx_chat::session_directory::mark_this_computer();
             let leading = icon.map(|icon| {
-                crate::app::native_sidebar::computer_mark::with_here_dot(
-                    svg()
-                        .path(icon)
-                        .size(px(14.0 * s))
-                        .flex_shrink_0()
-                        .text_color(p.muted),
+                crate::app::native_sidebar::computer_mark::computer_icon_in(
+                    icon,
                     14.0 * s,
                     s,
+                    p.muted,
                     here,
                     p.muted,
+                    crate::app::native_sidebar::computer_mark::DOT_GAP,
+                    crate::app::native_chat::fonts::CHAT_MONO,
                 )
             });
             let text = match row["badge"].as_str() {
