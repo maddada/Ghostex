@@ -86,6 +86,8 @@ pub enum QuickAccessRow {
         /// The icon of the computer `project_label` names, while History lists a project's copies
         /// on several computers; `None` otherwise.
         computer_icon: QuickAccessIcon,
+        /// The letters on `computer_icon`, empty when none.
+        computer_letters: String,
         file_size: String,
         file_size_loading: bool,
         time: String,

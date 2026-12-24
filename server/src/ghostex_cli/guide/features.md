@@ -540,6 +540,7 @@ view from the strip.
   shows at that size in the middle of the pane. In the same menu, Landscape
   turns the device sideways and Mobile user agent makes the page load as that
   phone's browser would (it reloads). Each tab keeps its own choice.
+  History leaves out one-time sign-in codes that sites put in an address.
   Saved form values (addresses, things you typed before) are offered as you
   type, but the Browser does not save passwords or sign you in automatically.
   Web links from terminals, chat, and detected dev servers
@@ -948,6 +949,7 @@ on the rail, under the usage switch, is the Settings gear, which opens Settings
 like the ☰ menu's Settings row. It is on by default and always stays at the
 bottom; right-click it for Tuck away or Unpin from rail, and pin it again from Settings in
 ⋯, where it shows only while unpinned.
+Right-click Toggle sidebar to choose what closing the sidebar leaves (see When the sidebar is closed).
 Toggle sidebar is the rail's top button, above Search, whether the sidebar is
 shown, hidden or sliding out (on Windows and Linux, and in full screen on
 macOS), and the sidebar's top bar and the work area header have none. On macOS
@@ -1776,6 +1778,16 @@ where they are while you open, change and close views.
 - Width: the sidebar sits on the left; drag the divider to resize,
   double-click it to restore the width set in Settings > Size & Zoom > Power User Flags
   (`sidebarDefaultWidthPx`). Cmd+B collapses it.
+- When the sidebar is closed (`sidebarWhenClosed`, in Settings > Sidebar and in the menu
+  that opens when you right-click Toggle sidebar): **Keep a narrow column** leaves Home and a
+  tile for each lane in Ghostex Flow, or each project in Ghostex Classic, beside the rail.
+  A dot on a tile shows what needs you there. Click a tile to go to the chat you last used
+  there (in Flow, a lane with a coordinator opens the coordinator); with no chat to open, the full
+  list slides out instead. A click never starts an agent. Rest the pointer on the column to
+  slide the full list out. The column shows the Space you are in; with Home picked it keeps the
+  lanes or projects of the Space you had before. **Hide it fully**, the default, leaves
+  only the rail. In a window too narrow for the sidebar, Classic hides the column too, and Flow
+  keeps it. The web app always hides the sidebar fully.
 - Reveal active session: the hollow-circle header button expands its section and scrolls
   the active session into view with 50px of space from the top or bottom edge
   (below any pinned headers, where scrolling allows), then blinks its outline
@@ -2064,6 +2076,17 @@ where they are while you open, change and close views.
   card, Session details and its row in Settings > Devices. A computer that is
   offline or can't be reached doesn't count, and with one computer nothing is
   marked; the phone marks nothing.
+- **Letters on a computer's icon**: give a computer up to two characters, such as
+  14 and 16 for two Macs, and they sit on its icon wherever that icon shows, on
+  every device, like the letters on an account's icon. Set them in Settings >
+  Devices, in the Letters row beside Icon: under the row titled with the
+  computer's name for the one you're on, in a saved computer's dialog for the
+  others (it must be connected). On the phone, tap the computer and open its
+  name page (Name and Sessions tab, or Name, address and password). They are
+  empty until you set them; when two
+  computers have the same icon, Ghostex suggests letters there with a Use
+  button. A computer with an older Ghostex can't keep them, so they show only on
+  the device that set them until that computer is updated.
 - Every computer has an icon. While more than one computer is in the
   sidebar, pointing at a session row shows its computer's icon, this computer's
   sessions included (a Unified card shows it after the branch), and pointing at a
@@ -2902,8 +2925,10 @@ and drag it to another height, the other edge or another screen. While it is on,
 microphone stays open, and only this computer listens: the sound is kept in memory
 for a few seconds and thrown away until you say the name. It stays quiet while you
 dictate, talk with the voice agent or have the computer locked. It uses Dictation's
-Microphone; with none picked it prefers the computer's own over a Bluetooth headset,
-whose sound gets worse while its microphone is open. If it often misses you, press
+Microphone; with none picked it uses the computer's default one, but not a Bluetooth
+headset's, whose sound gets worse while its microphone is open. If the microphone
+keeps stopping, it stops trying and says so on the tab until another one is there;
+pick one in Settings > Dictation > Microphone. If it often misses you, press
 Say it again under Your voice. What you said is kept in Past recordings, except when
 the name was heard by mistake. It is set for each computer, and there is no phone
 version.
@@ -2986,7 +3011,8 @@ A long message you sent (more than 20 lines or 2,000 characters, such as a
 pasted log) shows its first lines with Show more under them; Show less folds it
 again. Copy still copies the whole message.
 Unsend: every message you send from a chat box waits 5 seconds before the agent gets
-it. It shows in the chat right away, with an arrow, a countdown and three dots beside it.
+it. It shows in the chat right away, with three dots, an arrow and a countdown beside it, and
+the keys for unsending and sending now under it.
 Click the arrow (tap it on the phone), or press Esc or Ctrl+Z (Cmd+Z on a Mac), to get it
 back in the chat box with its pictures, files and tags, after anything you typed since. Ctrl+Z does this only while the chat box is empty, since it undoes typing
 otherwise. To send at once, click the countdown (it turns into an up arrow under the
@@ -10271,7 +10297,7 @@ covered, and nothing is sent while Ghostex waits for the network to come back or
 for something on the agent's screen to let a retry through.
 The bell also covers your remote computers: its count includes unread
 notifications from every connected remote computer. With a remote computer in
-the sidebar, every row shows its computer's icon right after the title, as a
+the sidebar, every row shows its computer's icon (with its letters) right after the title, as a
 sidebar row does; clicking a remote row opens that session on its computer, and
 reading, dismissing or clearing it updates that computer's own list. Mark all
 read and Clear all act on every computer shown. While a remote computer is offline its notifications are hidden and left out of the count, and

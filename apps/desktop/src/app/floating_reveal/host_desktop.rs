@@ -98,7 +98,7 @@ impl GhostexGpuiApp {
             let since = *self.floating_reveal.outside_since.get_or_insert(now);
             if now.duration_since(since) >= Duration::from_millis(FLOATING_REVEAL_DISMISS_DELAY_MS)
             {
-                if self.floating_reveal.slide.target != 0.0 {
+                if self.floating_reveal.slide.spring.target != 0.0 {
                     self.dismiss_floating_reveal_chat_windows(cx);
                 }
                 self.set_floating_reveal_slide_target(0.0);
@@ -128,48 +128,46 @@ impl GhostexGpuiApp {
             self.close_session_links_card(cx);
         }
         self.floating_reveal.outside_since = None;
-        self.floating_reveal.slide = FloatingRevealSlide {
+        let mut slide = FloatingRevealSlide::default();
+        if sticky {
             // A panel kept under the pointer by a layout change never slides; only the hover
             // reveal does.
-            progress: if sticky { 1.0 } else { 0.0 },
-            from: if sticky { 1.0 } else { 0.0 },
-            target: 1.0,
-            started: Instant::now(),
-        };
+            slide.spring.snap(1.0);
+        }
+        slide.spring.to(1.0);
+        self.floating_reveal.slide = slide;
         true
     }
 
     pub(super) fn dispose_floating_reveal_host(&self, _panel: &FloatingRevealPanel) {}
 
     fn set_floating_reveal_slide_target(&mut self, target: f32) {
-        if self.floating_reveal.slide.target == target {
-            return;
+        let slide = &mut self.floating_reveal.slide;
+        if slide.spring.target != target {
+            slide.spring.to(target);
+            slide.stepped = Instant::now();
         }
-        self.floating_reveal.slide.from = self.floating_reveal.slide.progress;
-        self.floating_reveal.slide.target = target;
-        self.floating_reveal.slide.started = Instant::now();
     }
 
     fn step_floating_reveal_slide(&mut self, cx: &mut gpui::Context<Self>) {
-        let slide = self.floating_reveal.slide;
-        let elapsed = slide.started.elapsed().as_secs_f32();
-        let duration = floating_reveal_slide_duration(cx.reduce_motion()).as_secs_f32();
-        let t = if duration <= 0.0 {
-            1.0
+        let slide = &mut self.floating_reveal.slide;
+        let now = Instant::now();
+        let elapsed = now.duration_since(slide.stepped).as_secs_f32();
+        slide.stepped = now;
+        if floating_reveal_slide_duration(cx.reduce_motion()).is_zero() {
+            slide.spring.snap(slide.spring.target);
         } else {
-            (elapsed / duration).clamp(0.0, 1.0)
-        };
-        let remaining = 1.0 - t;
-        let eased = 1.0 - remaining * remaining * remaining;
-        let progress = slide.from + (slide.target - slide.from) * eased;
-        self.floating_reveal.slide.progress = progress;
+            slide.spring.step(elapsed);
+        }
+        let target = slide.spring.target;
+        let progress = slide.spring.value.clamp(0.0, 1.0);
         // The panel covers the strip once it is fully out, so the main window stops seeing the
         // pointer there and the strip's hover would stay stuck on, holding the panel open forever.
         // The strip's job ends when the slide does; from here the panel's own hover is the truth.
-        if slide.target == 1.0 && progress >= 0.999 {
+        if target == 1.0 && progress >= 0.999 {
             self.floating_reveal.edge_hovered = false;
         }
-        if slide.target == 0.0 && progress <= 0.001 {
+        if target == 0.0 && progress <= 0.001 {
             self.close_floating_reveal(cx);
             return;
         }
@@ -181,7 +179,8 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        let frame = self.floating_reveal_frame(width * progress);
+        let closed = self.floating_reveal_closed_width().min(width);
+        let frame = self.floating_reveal_frame(closed + (width - closed) * progress);
         let _ = handle.update(cx, |_, window, _| window.resize(frame.size));
     }
 }

@@ -120,6 +120,8 @@ pub(crate) enum QuickAccessRow {
         #[serde(default)]
         computer_icon: QuickAccessIcon,
         #[serde(default)]
+        computer_letters: String,
+        #[serde(default)]
         file_size: String,
         #[serde(default)]
         file_size_loading: bool,

@@ -279,10 +279,41 @@ pub fn session_idle_reason(
         return Some(IdleWaitReason::TurnCutOff);
     }
     let last = last?;
-    if says_it_waits(last) {
-        return Some(IdleWaitReason::SaidWaiting);
+    let waits = says_it_waits(last);
+    if !waits && !says_it_carries_on(last) {
+        return None;
     }
-    says_it_carries_on(last).then_some(IdleWaitReason::SaidCarryingOn)
+    // A Native chat's job shows in no terminal footer, so it is asked for here.
+    if crate::session_details::native_claude_job_runs(session) {
+        return waits.then_some(IdleWaitReason::JobRunning);
+    }
+    Some(if waits {
+        IdleWaitReason::SaidWaiting
+    } else {
+        IdleWaitReason::SaidCarryingOn
+    })
+}
+
+/// Whether a coordinator's thread has no work left: it is marked done, or every work item it was
+/// attached to is finished. A session that is no thread, or a thread without items, has not.
+pub fn thread_work_is_closed(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> bool {
+    let Ok(Some(thread)) = super::records::read_thread(db, project_id, session_id) else {
+        return false;
+    };
+    if thread.is_resolved() {
+        return true;
+    }
+    let items = super::work::list_work_items(db, &thread.coordinator_key()).unwrap_or_default();
+    let mut attached = items
+        .iter()
+        .filter(|item| item.dropped_at.is_none() && item.has_thread(project_id, session_id))
+        .peekable();
+    attached.peek().is_some()
+        && attached.all(|item| item.finished_at.is_some() || item.status == "finished")
 }
 
 /// The handover markers a thread's final report opens its sections with (✅ 🚀 📣 🛫 🔄 ⏸️ 📦
@@ -395,6 +426,9 @@ fn ongoing_sections(message: &str) -> String {
 /// 🛫 Kicked off sections can say it waits on a job (as `says_it_carries_on` already treats a
 /// report as finished); an unmarked message is read as before. A done or closed thread is not
 /// watched at all (`supervise` in server/coordinator_runtime.rs).
+///
+/// CDXC:Coordinators 2026-12-24 WHY:
+/// A finished thread (G6w60) was reminded three times of jobs that had ended long before: its words "A Flow test copy …, from another thread, is still running there" and then its own answer "Both background jobs had already finished" held the same phrases. Words about a job that ended, or about someone else's, wait on nothing.
 pub fn says_it_waits(message: &str) -> bool {
     if message.contains(HANDOVER_MARKERS) {
         let ongoing = ongoing_sections(message);
@@ -435,6 +469,11 @@ fn says_it_waits_unmarked(message: &str) -> bool {
             let sentence = before
                 .rfind(['.', '!', '?', '\n'])
                 .map_or(before, |end| &before[end + 1..]);
+            let whole = part_around(&tail, at, &['.', '!', '?', '\n']);
+            let clause = part_around(&tail, at, &['.', '!', '?', '\n', ',', ';', ':']);
+            if is_someone_elses_job(whole) || (names_a_job(phrase) && says_the_job_ended(clause)) {
+                return false;
+            }
             let words: Vec<&str> = sentence
                 .split(|c: char| !c.is_alphanumeric() && c != '\'')
                 .filter(|word| !word.is_empty())
@@ -445,6 +484,45 @@ fn says_it_waits_unmarked(message: &str) -> bool {
             })
         })
     })
+}
+
+/// The stretch of `text` between two of `ends` that holds the byte `at`.
+fn part_around<'a>(text: &'a str, at: usize, ends: &[char]) -> &'a str {
+    let from = text[..at].rfind(ends).map_or(0, |end| end + 1);
+    let to = text[at..].find(ends).map_or(text.len(), |end| at + end);
+    &text[from..to]
+}
+
+/// A phrase that only names a job, so the rest of its clause says how the job is doing.
+fn names_a_job(phrase: &str) -> bool {
+    phrase.starts_with("background ") || matches!(phrase, "in the background" | "watcher")
+}
+
+fn is_someone_elses_job(sentence: &str) -> bool {
+    [
+        "another thread",
+        "another agent",
+        "another session",
+        "someone else",
+    ]
+    .iter()
+    .any(|owner| sentence.contains(owner))
+}
+
+/// "Both background jobs had already finished", not "once the background job has finished" and not
+/// "the first background job finished, the second is still running".
+fn says_the_job_ended(sentence: &str) -> bool {
+    let mut ended = false;
+    for word in sentence.split(|c: char| !c.is_alphanumeric() && c != '\'') {
+        match word {
+            "when" | "once" | "until" | "till" | "after" | "if" | "unless" | "still" | "not"
+            | "never" | "waiting" | "wait" => return false,
+            _ if word.ends_with("n't") => return false,
+            "finished" | "ended" | "completed" | "exited" => ended = true,
+            _ => {}
+        }
+    }
+    ended
 }
 
 /// BLOCKING. Task notifications (and other harness rows) a Claude thread queued after its last
@@ -523,5 +601,70 @@ mod offline_tests {
         assert_eq!(watch.view(70 * MIN).expect("watched").quiet_since, 60 * MIN);
         // Its identity stays the turn's end, so the supervisor keeps this watch.
         assert_eq!(watch.since(), 0);
+    }
+}
+
+#[cfg(test)]
+mod native_job_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn words_about_a_job_that_ended_or_is_not_its_own_wait_on_nothing() {
+        // G6w60's last words before each of its three reminders, 2026-12-24.
+        for words in [
+            "It is done with the screen, and its message reached this computer directly, which was also a test.\n\nA Flow test copy called \"spaces\", from another thread, is still running there on its own hidden display. It isn't mine, so I'm leaving it alone.\n\nNothing is needed from you, and W920 stays closed.",
+            "Both background jobs had already finished. They were only waiting for the last Freefall builds, and those all passed (server, desktop and web) before I merged.\n\nNothing of mine is still running, there are no open questions for you, and all my changes are committed.",
+            "There's nothing to carry on with. I checked this a moment ago: both background jobs ended normally, their builds passed, and nothing of mine is still running.",
+        ] {
+            assert!(!says_it_waits(words), "{words}");
+        }
+        for words in [
+            "The Linux check and both watchers are still running in the background; I'll pick up the result when it lands.",
+            "The first background job finished, the second is still running.",
+            "The background job hasn't finished yet.",
+            "I'll carry on once the background build has finished.",
+            "The background job hasn't started: it waits for a build slot, and I pick up the result when it lands.",
+        ] {
+            assert!(says_it_waits(words), "{words}");
+        }
+    }
+
+    /// G0510, 2026-12-24: a Native chat whose job waited in the build queue was told it "looks
+    /// finished".
+    #[test]
+    fn a_native_chats_running_job_is_not_called_finished() {
+        let folder = tempfile::tempdir().expect("folder");
+        let transcript = folder.path().join("thread.jsonl");
+        let at = |second: u32| format!("2026-12-24T07:19:{second:02}.000Z");
+        let words = "The build waits for a slot in the background; I'll read it when it finishes.";
+        let mut rows = vec![
+            json!({"type": "user", "uuid": "u1", "timestamp": at(0), "message": {"role": "user", "content": "Build it"}}),
+            json!({"type": "assistant", "uuid": "a1", "timestamp": at(1), "message": {"id": "m1", "role": "assistant", "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "build-slot cargo test", "description": "Build", "run_in_background": true}}]}}),
+            json!({"type": "user", "uuid": "r1", "timestamp": at(2), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "Command running in background with ID: bgtiqtqyz."}]}, "toolUseResult": {"backgroundTaskId": "bgtiqtqyz"}}),
+            json!({"type": "assistant", "uuid": "a2", "timestamp": at(3), "message": {"id": "m2", "role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": words}]}}),
+        ];
+        let write = |rows: &[Value]| {
+            let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
+            std::fs::write(&transcript, text).expect("transcript");
+        };
+        write(&rows);
+        let session = json!({
+            "projectId": "p-native-job", "sessionId": "s-native-job", "agentId": "claude",
+            "lifecycleState": "running",
+            "runtimeSettings": {
+                "agentName": "claude", "nonCliMode": true, "agentSessionPath": transcript,
+                "agentActivity": {"activity": "idle"},
+            },
+        });
+        let reason = |session: &Value| {
+            session_idle_reason(session, Some(words), false, &mut Default::default())
+        };
+        assert_eq!(reason(&session), Some(IdleWaitReason::JobRunning));
+        // It ended and its result was taken: waiting for it now is worth a reminder, as before.
+        rows.push(json!({"type": "user", "uuid": "n1", "timestamp": at(10), "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": "<task-notification>\n<task-id>bgtiqtqyz</task-id>\n<status>completed</status>\n</task-notification>"}}));
+        rows.push(json!({"type": "assistant", "uuid": "a3", "timestamp": at(12), "message": {"id": "m3", "role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": words}]}}));
+        write(&rows);
+        assert_eq!(reason(&session), Some(IdleWaitReason::SaidWaiting));
     }
 }

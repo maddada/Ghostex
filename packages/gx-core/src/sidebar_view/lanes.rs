@@ -360,7 +360,7 @@ impl LanePlan {
 }
 
 /// The dots of a folded lane, one at most: what waits for the user first, then what runs.
-fn status_of<'a>(rows: impl Iterator<Item = &'a SessionView>) -> FoldedStatus {
+pub(super) fn status_of<'a>(rows: impl Iterator<Item = &'a SessionView>) -> FoldedStatus {
     let mut all = FoldedStatus::default();
     for row in rows.map(|session| &session.row) {
         let mut own = FoldedStatus::default();
