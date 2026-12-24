@@ -15,7 +15,7 @@ use ghostex_islands_core::ContentId;
 use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Task, Window};
 
 use super::Islands;
-use super::chats::{content_id, shell_id};
+use super::chats::{content_id, shell_id, workspace_key};
 use super::stage::IslandsStage;
 use super::terminal_pane::{Search, Shows, TerminalPane};
 use crate::app::helpers::*;
@@ -50,6 +50,9 @@ pub(crate) struct IslandTerminal {
     asleep: bool,
     /// It was asked back from sleep.
     waking: bool,
+    /// Made here a moment ago and not seen running yet. Until its program runs its row says that it
+    /// sleeps, and one that sleeps gets no keyboard.
+    starting: bool,
 }
 
 enum Attachment {
@@ -431,6 +434,10 @@ impl GhostexGpuiApp {
             return;
         };
         let remote = !session.machine.is_local();
+        let starting = match workspace_key(session) {
+            GpuiWorkspaceTerminalSessionKey::Local(key) => self.gx_store_is_created_attach(&key),
+            GpuiWorkspaceTerminalSessionKey::Remote(_) => false,
+        };
         let app = cx.weak_entity();
         let busy = match self.is_popped_out(id) {
             true => Rc::default(),
@@ -449,6 +456,7 @@ impl GhostexGpuiApp {
             listed: false,
             asleep: false,
             waking: false,
+            starting,
         };
         self.islands.terminals.insert(id, terminal);
     }
@@ -572,6 +580,8 @@ impl GhostexGpuiApp {
             return;
         };
         terminal.listed = listed;
+        terminal.starting &= asleep || !matches!(terminal.state, Attachment::Live(_));
+        let asleep = asleep && !terminal.starting;
         terminal.asleep = asleep;
         // Until its computer was asked, what the list says may be the wish and not the fact.
         if !matches!(terminal.state, Attachment::Idle | Attachment::Asking(_)) && !asleep {
@@ -726,6 +736,7 @@ impl GhostexGpuiApp {
             Err(error) => {
                 log::warn!("an island's terminal could not be attached: {error}");
                 terminal.waking = false;
+                terminal.starting = false;
                 terminal.forget(Attachment::Ended);
             }
         }
@@ -787,7 +798,10 @@ impl GhostexGpuiApp {
         };
         match record {
             Some(record) => terminal.state = Attachment::Live(record),
-            None => terminal.forget(Attachment::Ended),
+            None => {
+                terminal.starting = false;
+                terminal.forget(Attachment::Ended);
+            }
         }
         cx.notify();
     }

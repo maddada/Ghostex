@@ -1,10 +1,12 @@
 //! CDXC:SessionStatus 2026-11-28 WHY:
 //! Antigravity (agy 1.5.18) starts a sub-agent with its `invoke_subagent` tool and runs it as a conversation of its own. The ACP stream shows only the parent's tool call (plus the child's calls that need an approval, under the parent's session with a `<childId>:` prefix on the call id), so the chat had no roster and nothing to open. agy records the link in plain files beside the parent's step log, which is what this reads (shapes from one recorded run, `server/tests/fixtures/antigravity_subagents/`):
 //!
-//!     ~/.gemini/antigravity-cli/brain/<parent>/.system_generated/subagents/<child>.json
-//!         {"conversationId": "<child>", "subagentDescriptor": {"typeName": "research",
-//!          "role": "File Researcher"}, "state": "SUBAGENT_STATE_ALIVE", "spawnStepIndex": 4, …}
-//!     ~/.gemini/antigravity-cli/brain/<child>/.system_generated/logs/transcript_full.jsonl
+//! ```text
+//! ~/.gemini/antigravity-cli/brain/<parent>/.system_generated/subagents/<child>.json
+//!     {"conversationId": "<child>", "subagentDescriptor": {"typeName": "research",
+//!      "role": "File Researcher"}, "state": "SUBAGENT_STATE_ALIVE", "spawnStepIndex": 4, …}
+//! ~/.gemini/antigravity-cli/brain/<child>/.system_generated/logs/transcript_full.jsonl
+//! ```
 //!
 //! The child's log is the same step log the lead's chat mirrors, so the viewer reads it through the same mirror. `state` stays `ALIVE` after the child's last reply (it can still be messaged) and turns `KILLED` when it is stopped, so whether it is still working comes from its log's last step: a reply with no tool calls is a finished child, anything else is work in flight. A child with no step for ten minutes is a leftover, not work. The roster lists working children and the ones started since the lead's latest prompt, so a finished child stays openable from the menu for the rest of that turn, also after a resume.
 //! SEE-ALSO: server/src/session_chat_fleet_status.rs (read_fleet), server/src/session_chat_subagent.rs (opening a child), server/src/session_chat_antigravity_mirror.rs (the step log and the `agentId:` line on the spawn row), server/src/session_chat_antigravity_swarm.rs (a swarm's workers: their names, tasks and whether they were parked or stopped).

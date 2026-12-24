@@ -1199,6 +1199,23 @@ pub(super) fn finished_reply(
     }
 }
 
+/// Records that the turn that ended at `marker` is covered: its chat is not read again.
+///
+/// CDXC:Coordinators 2026-12-24 WHY:
+/// This was recorded before the chat was read and the report sent, so a report that failed once (the computer dropped out, the coordinator was not taking messages) was never tried again when Ghostex had not itself seen the thread working. It is recorded only once the report went, or when there is nothing to report or nobody to report to.
+async fn note_activity_checked(state: &Arc<AppState>, key: &RemoteThreadKey, marker: Option<i64>) {
+    let Some(marker) = marker else {
+        return;
+    };
+    let (state, key) = (state.clone(), key.clone());
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Ok(db) = open_gxserver_database(&state.paths) {
+            let _ = crate::coordinators::record_remote_thread_checked(&db, &key, marker);
+        }
+    })
+    .await;
+}
+
 /// The row moved since the last finished check, judged on the other computer's own clock: its
 /// activity time is newer than the one that check covered. A thread never checked or reported
 /// counts as moved; one reported but not yet checked waits for the baseline `tick` sets.
@@ -1330,6 +1347,10 @@ async fn deliver(
             return;
         }
     }
+    let checked_marker = match report.kind {
+        RemoteReport::Finished | RemoteReport::TurnEnded { .. } => report.marker,
+        _ => None,
+    };
     let mut message_id = None;
     let mut remote_stall_round1_nudged = false;
     let mut remote_page_forwarded = false;
@@ -1453,22 +1474,15 @@ async fn deliver(
             if let Ok(mut memory) = memory.lock() {
                 memory.held_by_compaction.remove(&key);
             }
-            // This activity time is covered now, reported or not: its chat is not read again.
-            if let Some(marker) = report.marker {
-                let checked_state = state.clone();
-                let checked_key = key.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    if let Ok(db) = open_gxserver_database(&checked_state.paths) {
-                        let _ = crate::coordinators::record_remote_thread_checked(
-                            &db,
-                            &checked_key,
-                            marker,
-                        );
-                    }
-                })
-                .await;
+            // A chat the other computer did not answer for says nothing about this turn.
+            if chat.is_none() && !report.thread.observed_working {
+                if let Ok(mut memory) = memory.lock() {
+                    memory.in_flight.remove(&key);
+                }
+                return;
             }
             let Some(reply) = reply else {
+                note_activity_checked(&state, &key, report.marker).await;
                 if let Ok(mut memory) = memory.lock() {
                     memory.in_flight.remove(&key);
                 }
@@ -1794,6 +1808,7 @@ async fn deliver(
         .flatten()
     };
     let Some(delivery_coordinator) = live_delivery_target else {
+        note_activity_checked(&state, &key, checked_marker).await;
         if let Ok(mut memory) = memory.lock() {
             memory.in_flight.remove(&report.thread.key());
         }
@@ -1834,14 +1849,26 @@ async fn deliver(
                     .unwrap_or_else(|| "first".to_string()),
             }
         );
-        let ok = super::coordinator_runtime::send_to_coordinator(
+        let ok = match super::coordinator_active_sends::send_settled(
             &state,
             &delivery_coordinator,
             &message,
             &request_id,
         )
         .await
-        .is_ok();
+        {
+            Ok(()) => true,
+            Err(error) => {
+                super::coordinator_active_sends::log_deferred(
+                    &state,
+                    &delivery_coordinator,
+                    &request_id,
+                    Some(&report.computer.name),
+                    &error,
+                );
+                false
+            }
+        };
         if let Ok(mut memory) = memory.lock() {
             if ok {
                 memory.retry_after.remove(&coord_key_for_backoff);
@@ -1858,6 +1885,9 @@ async fn deliver(
         }
         ok
     };
+    if sent {
+        note_activity_checked(&state, &key, checked_marker).await;
+    }
     let closed = matches!(report.kind, RemoteReport::Closed);
     let stalled = matches!(
         report.kind,
