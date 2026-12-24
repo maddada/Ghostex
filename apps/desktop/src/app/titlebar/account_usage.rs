@@ -591,7 +591,7 @@ fn tile_numbers(account: &Value) -> Vec<TileNumber> {
     }
 }
 
-/// One account's meter: the provider's logo, the account's letters beside it and its two headline
+/// One account's meter: the provider's logo with the account's letters on it and its two headline
 /// numbers on the right, without any of the chrome its host puts around it.
 pub(crate) struct GpuiAccountUsageMeter {
     pub(crate) id: ExtensionId,
@@ -611,8 +611,10 @@ pub(crate) struct GpuiAccountUsageMeter {
 pub(crate) const ACCOUNT_USAGE_BADGE_TEXT_SIZE: f32 =
     crate::app::window::native_modal_kit::UI_TEXT_MARK;
 
-/// A meter's logo, and the space between it, the letters and what is on the right.
-pub(crate) const ACCOUNT_USAGE_LOGO_SIZE: f32 = 11.0;
+/// A meter's logo under the account's letters, the logo of an account without any (centred in the
+/// same box, so the tiles line up), and the space between the box and what is on the right.
+pub(crate) const ACCOUNT_USAGE_LOGO_SIZE: f32 = 19.2;
+const ACCOUNT_USAGE_PLAIN_LOGO_SIZE: f32 = 14.0;
 pub(crate) const ACCOUNT_USAGE_GAP: f32 = 2.7;
 
 /// The chrome the hosting surface wants around a meter. The meter renderer takes this
@@ -1151,8 +1153,8 @@ impl GhostexGpuiApp {
     /// CDXC:AgentProviders 2026-09-20 DECISION:
     /// User: the account usage meters live at the bottom of the sidebar, not in the titlebar; this supersedes the 2026-09-13 rule that placed them before the extension buttons in the titlebar strip.
     /// A meter still opens its account's usage popup.
-    /// CDXC:AgentProviders 2026-12-23 DECISION:
-    /// User (Q2389 A, "Same tiles, tidied"; the marks made the tiles "look very busy"): the logo is small and in its full colour, the account's letters sit beside it instead of on top of it, and the numbers line up on the tile's right edge, so an account without numbers lines up too. Letters and numbers share the chat indicator's monospace font; Claude keeps its label color, Codex uses #7db8fb. Labels accept up to two letters or digits; - hides the label and an empty setting uses the slot number. Supersedes the 2026-09-09 rule that centred the letters over a 19.2px logo at 30%.
+    /// CDXC:AgentProviders 2026-12-24 DECISION:
+    /// User: "we moved the number/letters outside of the icon and it's not nice. same in the bottom of sidebar". The account's letters are centred on a 19.2px logo faded to 30%, and the numbers line up on the tile's right edge (Q2389 A), so an account without numbers lines up too. Letters and numbers share the chat indicator's monospace font; Claude keeps its label color, Codex uses #7db8fb. Labels accept up to two letters or digits; - hides the label and an empty setting uses the slot number. Supersedes the small logo with the letters beside it of 2026-12-23.
     /// SEE-ALSO: apps/desktop/src/app/native_chat/option_pills.rs, settings_modal/tabs/accounts/widgets.rs `account_mark`, the phone's src/chat/native/composer/OptionPills.tsx.
     /// The host owns the geometry so the meter has one implementation wherever it is drawn.
     pub(crate) fn render_account_usage_meter(
@@ -1205,17 +1207,45 @@ impl GhostexGpuiApp {
         let open_background = host.open_background;
         let route = host.route;
 
+        let logo_size = if indicator.is_some() {
+            ACCOUNT_USAGE_LOGO_SIZE
+        } else {
+            ACCOUNT_USAGE_PLAIN_LOGO_SIZE
+        };
         let logo = div()
             .relative()
             .flex_shrink_0()
             .size(px(ACCOUNT_USAGE_LOGO_SIZE * scale))
-            .child(img(icon_image).size(px(ACCOUNT_USAGE_LOGO_SIZE * scale)))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        img(icon_image)
+                            .size(px(logo_size * scale))
+                            .when(indicator.is_some(), |logo| logo.opacity(0.3)),
+                    ),
+            )
+            .children(indicator.map(|letters| {
+                div()
+                    .relative()
+                    .line_height(px(9.9 * scale))
+                    .text_color(indicator_color)
+                    .child(letters)
+            }))
             .when(meter.has_reset, |logo| {
+                // Far enough into the corner that its disc clears the second letter.
                 logo.child(
                     div()
                         .absolute()
-                        .left(px(-4.0 * scale))
-                        .bottom(px(-4.5 * scale))
+                        .right(px(-5.0 * scale))
+                        .bottom(px(-3.4 * scale))
                         .rounded_full()
                         .bg(ring)
                         .group_hover(card_group.clone(), move |badge| badge.bg(hover_ring))
@@ -1274,16 +1304,9 @@ impl GhostexGpuiApp {
                         None,
                     )
                     .width;
-                let letters = meter
-                    .indicator
-                    .as_ref()
-                    .map_or(0.0, |letters| letters.chars().count() as f32 * 0.65);
                 let room = host.cell_width
                     - 2.0 * host.padding_x
-                    - (ACCOUNT_USAGE_LOGO_SIZE
-                        + 2.0 * ACCOUNT_USAGE_GAP
-                        + letters * ACCOUNT_USAGE_BADGE_TEXT_SIZE)
-                        * scale;
+                    - (ACCOUNT_USAGE_LOGO_SIZE + ACCOUNT_USAGE_GAP) * scale;
                 if f32::from(width) <= room {
                     div()
                         .whitespace_nowrap()
@@ -1417,12 +1440,6 @@ impl GhostexGpuiApp {
                 }
             })
             .child(logo)
-            .children(indicator.map(|letters| {
-                div()
-                    .flex_shrink_0()
-                    .text_color(indicator_color)
-                    .child(letters)
-            }))
             .child(div().ml_auto().flex_shrink_0().child(fill))
             .into_any_element()
     }

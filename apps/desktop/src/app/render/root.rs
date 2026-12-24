@@ -628,6 +628,8 @@ impl Render for GhostexGpuiApp {
                     this.cancel_view_tab_drag(cx);
                 }),
             )
+            // First, so it hears a scroll before anything else in the window.
+            .child(self.swipe_keys_listener(cx))
             // Starts the frame's list of the sidebar extensions' web blocks on screen
             // (extensions/web_blocks.rs); before anything that can draw one.
             .child(self.extension_web_blocks_frame_start())
