@@ -294,6 +294,14 @@ fn reserve_attempt(
     })
 }
 
+/// Whether a send with this id is being typed right now, so nobody can say yet how it ends.
+pub(crate) fn in_flight(key: &SendRequestKey) -> bool {
+    in_flight_sends()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains_key(key)
+}
+
 /// Whether a send with this id already went out or is going out now: a caller retrying an
 /// interrupting send uses it to skip the interrupt the first attempt already made.
 pub(crate) fn was_attempted(paths: &GxserverPaths, key: &SendRequestKey) -> bool {

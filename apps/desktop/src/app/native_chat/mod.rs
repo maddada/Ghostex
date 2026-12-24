@@ -122,6 +122,7 @@ mod recent_panel;
 mod reference_menu;
 mod relayed_approval;
 mod remote_screen_pill;
+mod request_words;
 mod resource_modal;
 mod rewind;
 mod row_click;

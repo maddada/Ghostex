@@ -105,6 +105,7 @@ impl SidebarViewModel {
             &core.storage_id,
             core.is_active,
             is_home,
+            core.lane.as_ref().map(|lane| &lane.plan),
             &inputs.ui,
             &inputs.settings,
             now_ms,

@@ -47,6 +47,7 @@ struct Answers {
     later: Vec<String>,
 }
 
+/// For what is Ghostex Flow's alone.
 pub(crate) fn refuse_while_off(state: &AppState) -> Result<(), DomainStateError> {
     match flow_on(&state.paths) {
         true => Ok(()),
@@ -61,8 +62,9 @@ pub(crate) fn read(
     params: &Map<String, Value>,
     caller: &Principal,
 ) -> Result<Value, DomainStateError> {
-    refuse_while_off(state)?;
-    crate::flow_agent::notice_lanes_read(state);
+    if flow_on(&state.paths) {
+        crate::flow_agent::notice_lanes_read(state);
+    }
     let document = read_flow_document(db)?;
     let mut answer = json!({
         "flowLanes": document.to_wire(),
@@ -88,7 +90,6 @@ pub(crate) fn update(
     params: &Map<String, Value>,
     caller: &Principal,
 ) -> Result<Value, DomainStateError> {
-    refuse_while_off(state)?;
     let UpdateParams {
         mut edits,
         names,
@@ -224,6 +225,9 @@ fn fill_in(
 ) -> Result<(), DomainStateError> {
     for edit in edits {
         if let Some(space) = edit.space_mut().filter(|space| space.name.is_empty()) {
+            if space.is_home() {
+                *space = FlowSpaceRef::home();
+            }
             if let Some(known) = spaces.iter().find(|known| known.id == space.id) {
                 space.name.clone_from(&known.name);
             }

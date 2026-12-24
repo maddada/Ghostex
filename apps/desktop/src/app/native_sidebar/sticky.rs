@@ -104,11 +104,15 @@ impl GhostexGpuiApp {
         // The recorded bounds are the header box's, which already include the chevron slot at its left edge (the box reaches left by a negative margin). The pinned wrapper starts at those bounds, pads its left by that same reach so the header's negative margin lands on the wrapper's edge instead of being clipped, and keeps the header's 3px right margin.
         let margin = px(3.0 * appearance.scale);
         let reach = px(super::project_header::PROJECT_HEADER_CHEVRON_INSET * appearance.scale);
+        let width = bounds.size.width + margin;
+        // The next project pushes it out over the list's top edge, where other rows are drawn.
+        let top = self.native_sidebar.scroll.bounds().top();
+        let pushed_out = (top - y).max(px(0.0));
         let pinned = div()
             .absolute()
-            .left(bounds.left() - root.left())
-            .top(y - root.top())
-            .w(bounds.size.width + margin)
+            .left_0()
+            .top(-pushed_out)
+            .w(width)
             .pl(reach)
             .h(height)
             .overflow_hidden()
@@ -127,6 +131,14 @@ impl GhostexGpuiApp {
             window,
             cx,
         );
+        let pinned = div()
+            .absolute()
+            .left(bounds.left() - root.left())
+            .top(y + pushed_out - root.top())
+            .w(width)
+            .h(height - pushed_out)
+            .overflow_hidden()
+            .child(pinned);
         Some(deferred(pinned).with_priority(5).into_any_element())
     }
 }

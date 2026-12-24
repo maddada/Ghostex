@@ -48,9 +48,6 @@ struct SpaceTransition {
     frozen: Option<Arc<NativeSidebarSnapshot>>,
     /// The Unified list's outgoing Space, frozen the same way while the Unified sidebar is on.
     frozen_unified: Option<Arc<UnifiedSidebarSnapshot>>,
-    /// And Ghostex Flow's while the window shows that.
-    #[cfg(not(ghostex_web))]
-    frozen_flow: Option<Arc<super::flow::FlowView>>,
 }
 
 enum TransitionPhase {
@@ -75,15 +72,6 @@ impl SpaceGesture {
             .as_ref()
             .filter(|transition| matches!(transition.phase, TransitionPhase::Exit))
             .and_then(|transition| transition.frozen_unified.as_ref())
-    }
-
-    /// Ghostex Flow's outgoing Space while its exit fade is still running.
-    #[cfg(not(ghostex_web))]
-    pub(crate) fn exiting_flow(&self) -> Option<&Arc<super::flow::FlowView>> {
-        self.transition
-            .as_ref()
-            .filter(|transition| matches!(transition.phase, TransitionPhase::Exit))
-            .and_then(|transition| transition.frozen_flow.as_ref())
     }
 
     pub(crate) fn set_list_blocks(&mut self, blocks: &[Bounds<Pixels>]) {
@@ -315,14 +303,18 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        // The numbers count the Spaces, not the Active projects star before them, so Go to Space 1
-        // stays the first Space (CDXC:Spaces 2026-11-12 in gx-core active_projects.rs).
+        // The numbers count the Spaces, not Home and the Active projects star before them, so Go to
+        // Space 1 stays the first Space (CDXC:Spaces 2026-11-12 in gx-core active_projects.rs, and
+        // the page with Home: "Your other Spaces keep their place and their keys").
         let Some(target) = position.checked_sub(1).and_then(|index| {
             snapshot
                 .spaces
                 .iter()
                 .enumerate()
-                .filter(|(_, space)| space.id != ghostex_gx_core::ACTIVE_SPACE_ID)
+                .filter(|(_, space)| {
+                    space.id != ghostex_gx_core::HOME_SPACE_ID
+                        && space.id != ghostex_gx_core::ACTIVE_SPACE_ID
+                })
                 .nth(index)
                 .map(|(target, _)| target)
         }) else {
@@ -407,14 +399,11 @@ impl GhostexGpuiApp {
         } else {
             TransitionPhase::Boundary
         };
-        let frozen = destination.is_some().then_some(snapshot);
+        let listed = self.native_sidebar.listed().cloned();
+        let frozen = destination.is_some().then(|| listed.unwrap_or(snapshot));
         let frozen_unified = destination
             .is_some()
             .then(|| self.native_sidebar.unified.clone())
-            .flatten();
-        #[cfg(not(ghostex_web))]
-        let frozen_flow = (destination.is_some() && self.flow_lanes_listed())
-            .then(|| self.native_sidebar.flow.view.clone())
             .flatten();
         self.native_sidebar.space_gesture.transition = Some(SpaceTransition {
             started: Instant::now(),
@@ -423,8 +412,6 @@ impl GhostexGpuiApp {
             phase,
             frozen,
             frozen_unified,
-            #[cfg(not(ghostex_web))]
-            frozen_flow,
         });
         if let Some(space_id) = destination {
             self.dispatch_native_sidebar_ui(
@@ -461,10 +448,6 @@ impl GhostexGpuiApp {
             TransitionPhase::Exit if elapsed >= EXIT_SECONDS => {
                 transition.frozen = None;
                 transition.frozen_unified = None;
-                #[cfg(not(ghostex_web))]
-                {
-                    transition.frozen_flow = None;
-                }
                 if destination_selected {
                     transition.phase = TransitionPhase::Enter;
                     transition.started = Instant::now();
