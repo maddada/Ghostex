@@ -71,7 +71,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     );
     if computers.is_empty() {
         println!(
-            "No computer is connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remote`) so the user can connect one."
+            "No computer is connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remoteMachines`) so the user can connect one."
         );
         return Ok(());
     }
@@ -398,7 +398,7 @@ pub(crate) fn pick_computer<'a>(
     match matches.as_slice() {
         [one] => Ok(Some(one)),
         [] => Err(CliError::Other(if computers.is_empty() {
-            "No computer is connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remote`) so the user can connect one and open it in the sidebar.".to_string()
+            "No computer is connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remoteMachines`) so the user can connect one and open it in the sidebar.".to_string()
         } else {
             format!(
                 "No connected computer is called \"{wanted}\". Connected: {}.",
