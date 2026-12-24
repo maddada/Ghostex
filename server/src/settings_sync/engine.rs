@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use ghostex_gx_core::settings_sync::{
-    apply_spaces_entries, derive_spaces_edits, describe_list_key, describe_setting_key,
-    describe_spaces_key, entries_digest, is_seed_hlc, key_category, local_edit, member_key,
-    merge_entries, merge_spaces_by_name, next_hlc, removed_key, repair_folded_spaces, spaces_moves,
-    spaces_named_apart, LocalSpaces, SyncEntry, ALWAYS_CATEGORY, GROUP_CATEGORY, PRIMARY_CATEGORY,
+    apply_spaces_entries, checkouts_kept_out, derive_spaces_edits, describe_list_key,
+    describe_setting_key, describe_spaces_key, entries_digest, entry_taking_out, is_seed_hlc,
+    key_category, local_edit, member_key, merge_entries, merge_spaces_by_name, next_hlc,
+    places_kept_over_null, removed_key, repair_folded_spaces, spaces_moves, spaces_named_apart,
+    LocalSpaces, SpacesMove, SyncEntry, ALWAYS_CATEGORY, GROUP_CATEGORY, PRIMARY_CATEGORY,
     SYNC_CATEGORIES,
 };
 use rusqlite::Connection;
@@ -56,14 +57,19 @@ pub(super) fn with_engine<T>(
     // The sign-ins choice and the outside-chats switch as gxserver holds them, so a settings file
     // the app hasn't updated yet (or copied back over, on Windows with WSL) never reads as an edit
     // made here (held_settings.rs). Held values locked by another process: this step waits.
-    let settings = crate::held_settings::with_held(
-        &state.paths,
-        crate::session_lifecycle::read_sidebar_settings(&state.paths),
-    )
-    .map_err(|error| DomainStateError {
-        code: "unavailable",
-        message: format!("Settings sync waits: {error}"),
-    })?;
+    // A settings file the system refuses to read waits too: read as missing, every synced setting
+    // would go out as its default.
+    let settings = crate::shared_settings_file::read_shared_settings_checked(&state.paths)
+        .and_then(|settings| crate::held_settings::with_held(&state.paths, settings))
+        .map_err(|error| {
+            // Sync asks every few seconds: one line per start is enough.
+            static LOGGED: std::sync::Once = std::sync::Once::new();
+            LOGGED.call_once(|| eprintln!("Settings sync waits: {error}"));
+            DomainStateError {
+                code: "unavailable",
+                message: "Couldn't read this computer's settings file, so sync has to wait. Check that you can open the file, then try again.".to_string(),
+            }
+        })?;
     let existed = SyncStore::exists(&db)?;
     let mut loaded = SyncStore::load(&db)?;
     let loaded_text = serde_json::to_string(&loaded).ok();
@@ -159,6 +165,9 @@ const HOLD_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
 /// What the queue takes: patches in order, each flagged when it only retries a held value.
 type PatchBatch = Vec<(serde_json::Map<String, Value>, bool)>;
 
+/// The queue of one gxserver ([`app_patch_queue`]), made with its first patch.
+pub(crate) type AppPatchQueue = OnceLock<tokio::sync::mpsc::UnboundedSender<PatchBatch>>;
+
 /// One task hands the patches to the app, in the order they were made.
 ///
 /// CDXC:ScreenshotMode 2026-12-17 WHY: while a hold waits for the file (up to `HOLD_SETTLE`),
@@ -166,10 +175,10 @@ type PatchBatch = Vec<(serde_json::Map<String, Value>, bool)>;
 /// ended the hold (the value was changed in the open app meanwhile, which wins), a queued retry
 /// would hand the old value to the app again and undo that change. So a retry hands over only the
 /// values still held when its turn comes, and is dropped when none is; new values from sync always
-/// go.
-fn app_patch_queue(state: &AppState) -> &'static tokio::sync::mpsc::UnboundedSender<PatchBatch> {
-    static QUEUE: OnceLock<tokio::sync::mpsc::UnboundedSender<PatchBatch>> = OnceLock::new();
-    QUEUE.get_or_init(|| {
+/// go. The queue lives on [`AppState`]: a process-wide one handed every patch to the app of the
+/// first state that sent any, so a second gxserver state in the process (the tests) reached none.
+fn app_patch_queue(state: &AppState) -> &tokio::sync::mpsc::UnboundedSender<PatchBatch> {
+    state.settings_patch_queue.get_or_init(|| {
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel::<PatchBatch>();
         let hub = state.event_hub.clone();
         let paths = state.paths.clone();
@@ -335,11 +344,15 @@ impl Engine<'_> {
         self.welcome(&server_id, &name);
         self.take_over_when_picked();
         self.export_values()?;
+        self.sync_flow_lanes()?;
         if !self.enabled("spaces/") {
             return Ok(());
         }
         if !self.store.spaces_keyed_by_folder {
             self.repair_folded_spaces()?;
+        }
+        if self.store.spaces_keyed_by_folder {
+            self.keep_places_over_null();
         }
         let read = read_local_spaces(self.db, &self.server_id, &self.store.entries)?;
         // CDXC:SettingsSync 2026-11-08 WHY:
@@ -355,11 +368,7 @@ impl Engine<'_> {
         });
         let edits = derive_spaces_edits(
             local(&read),
-            baseline.as_ref().map(|baseline| LocalSpaces {
-                spaces: &baseline.spaces,
-                collections: &baseline.collections,
-                repos: &baseline.repos,
-            }),
+            baseline.as_ref().map(local_baseline),
             &self.store.entries,
         );
         // This computer's first Spaces sync: what it has goes in as seeds (CDXC:SettingsSync
@@ -388,11 +397,35 @@ impl Engine<'_> {
                 }
             }
         }
+        self.store.checkouts_kept_out = checkouts_kept_out(
+            local(&read),
+            baseline.as_ref().map(local_baseline),
+            &self.store.entries,
+            &self.store.checkouts_kept_out,
+        );
         self.store.spaces_baseline = Some(baseline_of(read));
         if projects_added {
             self.apply_spaces()?;
         }
         Ok(())
+    }
+
+    /// Writes back the places this computer kept over a null (gx-core `places_kept_over_null`). It
+    /// reads the baseline, whose keys were final when it was saved, so it runs before the origins
+    /// are probed and so before this computer merges a removal made now.
+    fn keep_places_over_null(&mut self) {
+        let settled = std::mem::replace(&mut self.store.ignored_places_settled, true);
+        let kept = self
+            .store
+            .spaces_baseline
+            .as_ref()
+            .map(|baseline| {
+                places_kept_over_null(local_baseline(baseline), &self.store.entries, settled)
+            })
+            .unwrap_or_default();
+        for (key, place) in kept {
+            self.edit(&key, place);
+        }
     }
 
     /// Once, when Spaces sync starts keying projects by repository and folder here: puts the
@@ -425,7 +458,12 @@ impl Engine<'_> {
             path.display()
         );
         write_local_spaces(self.state, self.db, &repaired.spaces, &repaired.collections)?;
-        let moved = self.describe_moves(&read, &repaired.spaces, &repaired.collections)?;
+        let moved = self.describe_moves(spaces_moves(
+            &read.spaces,
+            &read.collections,
+            &repaired.spaces,
+            &repaired.collections,
+        ))?;
         if let Some(moved) = moved {
             let file = path
                 .file_name()
@@ -439,15 +477,9 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// Which projects the new documents move, as one sentence (`product-x, ai and 3 more to
-    /// Product; trading out of its Space`), or `None` when none moves.
-    fn describe_moves(
-        &self,
-        read: &LocalSpacesRead,
-        spaces: &Value,
-        collections: &Value,
-    ) -> Result<Option<String>, DomainStateError> {
-        let moves = spaces_moves(&read.spaces, &read.collections, spaces, collections);
+    /// These moves as one sentence (`product-x, ai and 3 more to Product; trading out of
+    /// Research`), or `None` when there are none.
+    fn describe_moves(&self, moves: Vec<SpacesMove>) -> Result<Option<String>, DomainStateError> {
         if moves.is_empty() {
             return Ok(None);
         }
@@ -462,17 +494,23 @@ impl Engine<'_> {
                     ))
                 })
                 .collect();
-        let mut by_place: Vec<(Option<String>, Vec<String>)> = Vec::new();
+        let mut by_place: Vec<(String, Vec<String>)> = Vec::new();
         for moved in moves {
             let name = names.get(&moved.project).cloned().unwrap_or(moved.project);
-            match by_place.iter_mut().find(|(to, _)| *to == moved.to) {
+            let place = match (moved.to, moved.from) {
+                (Some(to), Some(from)) if moved.taken_out => format!("out of {from} to {to}"),
+                (Some(to), _) => format!("to {to}"),
+                (None, Some(from)) => format!("out of {from}"),
+                (None, None) => continue,
+            };
+            match by_place.iter_mut().find(|(known, _)| *known == place) {
                 Some((_, names)) => names.push(name),
-                None => by_place.push((moved.to, vec![name])),
+                None => by_place.push((place, vec![name])),
             }
         }
         let parts: Vec<String> = by_place
             .into_iter()
-            .map(|(to, names)| {
+            .map(|(place, names)| {
                 let listed = match names.len() {
                     1 => names[0].clone(),
                     2..=4 => format!(
@@ -482,10 +520,7 @@ impl Engine<'_> {
                     ),
                     count => format!("{} and {} more", names[..3].join(", "), count - 3),
                 };
-                match to {
-                    Some(to) => format!("{listed} to {to}"),
-                    None => format!("{listed} out of every Space"),
-                }
+                format!("{listed} {place}")
             })
             .collect();
         Ok(Some(parts.join("; ")))
@@ -514,6 +549,7 @@ impl Engine<'_> {
             .entries
             .get(&tag_list_key)
             .and_then(|entry| entry.value.clone());
+        let dropped = self.settings_dropped_by(&incoming);
         let outcome = merge_entries(&mut self.store.entries, incoming);
         if outcome.changed.contains(&tag_list_key) {
             self.keep_status_entries_merged(tag_list_before);
@@ -525,7 +561,8 @@ impl Engine<'_> {
         }
         self.take_over_late(&outcome.changed);
         let at_ms = now_ms();
-        let conflicts = self.settle_for_primary(outcome.conflicts);
+        let conflicts = self.keep_dropped_settings(dropped, outcome.conflicts);
+        let conflicts = self.settle_for_primary(conflicts);
         let notes = conflicts
             .into_iter()
             // A value a computer only seeded (CDXC:SettingsSync in categories.rs) was never an edit
@@ -572,7 +609,11 @@ impl Engine<'_> {
         if !read.remotes_probed {
             return Ok(());
         }
-        let applied = apply_spaces_entries(&self.store.entries, local(&read));
+        let applied = apply_spaces_entries(
+            &self.store.entries,
+            local(&read),
+            &self.store.checkouts_kept_out,
+        );
         if applied.spaces != read.spaces || applied.collections != read.collections {
             if !self.store.spaces_backed_up {
                 back_up_spaces(self.state, &read)?;
@@ -581,23 +622,80 @@ impl Engine<'_> {
             write_local_spaces(self.state, self.db, &applied.spaces, &applied.collections)?;
             // CDXC:SettingsSync 2026-11-08 WHY:
             // #488: a sync that moved 14 projects at once left no trace but the backup file. One sync step moving several projects now leaves a line in Settings > Sync saying which went where, and when.
-            let moved = spaces_moves(
+            let moves = spaces_moves(
                 &read.spaces,
                 &read.collections,
                 &applied.spaces,
                 &applied.collections,
-            )
-            .len();
-            if moved >= SEVERAL_MOVES {
-                if let Some(text) =
-                    self.describe_moves(&read, &applied.spaces, &applied.collections)?
-                {
-                    self.store
-                        .add_move(format!("Sync moved {moved} projects: {text}"), now_ms());
-                }
-            }
+            );
+            self.note_moves(moves, &read.repos)?;
             let written = read_local_spaces(self.db, &self.server_id, &self.store.entries)?;
             self.store.spaces_baseline = Some(baseline_of(written));
+        }
+        Ok(())
+    }
+
+    /// Lists what one sync step moved in Settings > Sync: every move when there are several, and
+    /// always a project another computer took out of its Space or group, which is logged too.
+    ///
+    /// CDXC:SettingsSync 2026-12-22 WHY:
+    /// A single project that left its Space after an update left no trace anywhere, because only three moves at once were listed and nothing was logged; finding what took it out meant reading another computer's old database pages.
+    fn note_moves(
+        &mut self,
+        moves: Vec<SpacesMove>,
+        repos: &[(String, String)],
+    ) -> Result<(), DomainStateError> {
+        let mut taken_out: Vec<SpacesMove> = Vec::new();
+        let mut computers: Vec<String> = Vec::new();
+        for moved in moves.iter().filter(|moved| moved.taken_out) {
+            let repo = repos.iter().find(|(project, _)| *project == moved.project);
+            let entry = repo.and_then(|(_, repo)| entry_taking_out(&self.store.entries, repo));
+            // An Ungroup or an Undo made here is no news.
+            let Some(entry) = entry.filter(|entry| entry.origin != self.server_id) else {
+                continue;
+            };
+            let _ = self
+                .state
+                .logger
+                .log_record(crate::logging::GxserverLogInput {
+                    level: crate::logging::LogLevel::Warn,
+                    event: "settingsSyncProjectLeftSpace".to_string(),
+                    server_id: Some(self.server_id.clone()),
+                    request_id: None,
+                    client: None,
+                    duration_ms: None,
+                    error: None,
+                    details: Some(json!({
+                        "projectId": moved.project,
+                        "from": moved.from,
+                        "to": moved.to,
+                        "key": entry.key,
+                        "stamp": entry.hlc,
+                        "origin": entry.origin,
+                        "originName": entry.origin_name,
+                    })),
+                });
+            if !computers.contains(&entry.origin_name) {
+                computers.push(entry.origin_name.clone());
+            }
+            taken_out.push(moved.clone());
+        }
+        let listed = if moves.len() >= SEVERAL_MOVES {
+            moves
+        } else {
+            taken_out
+        };
+        let count = match listed.len() {
+            1 => "1 project".to_string(),
+            count => format!("{count} projects"),
+        };
+        if let Some(text) = self.describe_moves(listed)? {
+            let from = match computers.is_empty() {
+                true => String::new(),
+                false => format!(" (from {})", computers.join(", ")),
+            };
+            self.store
+                .add_move(format!("Sync moved {count}: {text}{from}"), now_ms());
         }
         Ok(())
     }
@@ -659,6 +757,14 @@ fn local(read: &LocalSpacesRead) -> LocalSpaces<'_> {
     }
 }
 
+fn local_baseline(baseline: &SpacesBaseline) -> LocalSpaces<'_> {
+    LocalSpaces {
+        spaces: &baseline.spaces,
+        collections: &baseline.collections,
+        repos: &baseline.repos,
+    }
+}
+
 fn baseline_of(read: LocalSpacesRead) -> SpacesBaseline {
     SpacesBaseline {
         spaces: read.spaces,
@@ -667,7 +773,7 @@ fn baseline_of(read: LocalSpacesRead) -> SpacesBaseline {
     }
 }
 
-/// How many projects one sync step moves before Settings > Sync lists it.
+/// How many projects one sync step moves before Settings > Sync lists them all.
 const SEVERAL_MOVES: usize = 3;
 
 /// The oldest Spaces backup sync saved here (the one taken before it first wrote them), with

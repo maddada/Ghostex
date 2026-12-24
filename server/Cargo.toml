@@ -20,6 +20,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 ghostex-paths = { path = "../packages/paths" }
 ghostex-pair-route = { path = "../packages/pair-route" }
 ghostex-spaceo-heal = { path = "../packages/spaceo-heal" }
+ghostex-hey-ghostex = { path = "../packages/hey-ghostex" }
 ghostex-gx-protocol = { path = "../packages/gx-protocol" }
 # The languages Ghostex offers and the short ids its language files use (server/src/languages.rs).
 ghostex-i18n = { path = "../packages/i18n" }
@@ -48,7 +49,7 @@ tiny-skia = "0.12"
 ghostex-agent-sync = { path = "../packages/agent-sync" }
 # The live subscription to a Work workspace's team Convex project (crate::team_sync). rustls, not the
 # default vendored OpenSSL, so it reuses the TLS stack the server already ships.
-convex = { version = "0.10.4", default-features = false, features = ["rustls-tls-webpki-roots"] }
+convex = { version = "0.11.1", default-features = false, features = ["rustls-tls-webpki-roots"] }
 # The voice agent's provider sockets use the same WebSocket stack as the Ghostex client crates.
 # Axum 0.8.9 and Convex 0.10.4 still bring their own versions (0.29 and 0.28).
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
@@ -58,6 +59,8 @@ md-5 = "0.11"
 percent-encoding = "2"
 portable-pty = "0.9"
 rand = "0.10"
+# Reads what a Live page's questions are about (session_chat_finished_pages.rs); already in the tree through ghostex-docs.
+regex = "1"
 # Verifies approvers' signatures (P-256 from the Secure Enclave / Android Keystore, RSA from Windows Hello); already in the tree through rustls.
 ring = "0.17"
 # CDXC:Security 2026-11-16 WHY: `ghostex computer-code` asks Touch ID, Windows Hello or the system (polkit) password before it approves a device with y, when Settings > Permissions > "Require Touch ID or your password to approve" is on: the same presence prompt the app uses (packages/owner-keys). Only its `confirm_presence` is called here; the key store code comes with it.
@@ -97,6 +100,8 @@ unicode-normalization = "0.1"
 url = "2"
 vt100 = "0.18"
 uuid = { version = "1", features = ["v4"] }
+# The update password popup holds the typed password only in memory it wipes (agent_cli/password_prompt.rs).
+zeroize = "1"
 zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
 jsonc-parser = { version = "0.34", features = ["cst", "serde"] }
 # CDXC:Automations 2026-11-08 WHY:
@@ -104,7 +109,7 @@ jsonc-parser = { version = "0.34", features = ["cst", "serde"] }
 jiff = "1.0.3"
 # CDXC:Extensions 2026-12-09 WHY:
 # Script extensions (server/src/extensions/script/) run their JavaScript in QuickJS inside gxserver, never in the desktop app (CDXC:Extensions 2026-12-09 DECISION in packages/gx-protocol/src/chat_extension.rs). rquickjs compiles QuickJS's C sources with the cc crate, so every gxserver build (macOS, Windows, the remote Linux builds) needs a working C compiler for its target. Default features only: no std/os modules, so scripts get no files, network or processes.
-rquickjs = "0.12.2"
+rquickjs = "0.15.0"
 
 # CDXC:Memory 2026-12-16 WHY: Rust global allocator for gxserver on Linux (glibc) only
 # (server/src/main.rs). glibc's ptmalloc2 retains fragmented 64 MiB sub-heaps and never returns
@@ -122,12 +127,24 @@ rquickjs = "0.12.2"
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 mimalloc = { version = "0.1", default-features = false, features = ["no_thp"] }
 
+# Whether somebody is using this computer (src/free_computers/input_linux.rs): the compositor's
+# idle clock on Wayland, GNOME's over D-Bus, the X11 screensaver's elsewhere. Pure Rust, so the
+# static remote builds need no system library.
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+x11rb = { version = "0.14", features = ["screensaver"] }
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Converts a Live page's MP4s to WebM on a Mac without ffmpeg: AVFoundation decodes, libvpx and libopus (built from source with cmake and make) encode (server/src/visual_pages/videos/native.rs).
 ghostex-video-convert = { path = "../packages/video-convert" }
+# Reads the one Skydive shortcut key the phone's Voice buttons press (server/src/remote_screen/mic/voice_shortcuts.rs); both are already linked through security-framework.
+core-foundation = "0.10"
+core-foundation-sys = "0.8"
 
 [target.'cfg(windows)'.dependencies]
 ghostex-editor-client = { path = "../packages/editor-client" }
@@ -151,6 +168,11 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Authorization",
     "Win32_System_WindowsProgramming",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_System_Power",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_StationsAndDesktops",
 ] }
 
 [patch.crates-io]

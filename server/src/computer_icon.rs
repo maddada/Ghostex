@@ -22,6 +22,7 @@ pub(crate) const COMPUTER_ICON_ENDPOINTS: &[&str] = &[
     "/api/computerIcon",
     "/api/setComputerIcon",
     "/api/setComputerShortName",
+    "/api/setComputerLetters",
 ];
 
 const ICON_FILE_NAME: &str = "computer-icon.json";
@@ -66,6 +67,42 @@ fn write_short_name(state_dir: &Path, short_name: &str) -> Result<(), String> {
     std::fs::write(&temporary, json!({ "shortName": short_name }).to_string())
         .and_then(|()| std::fs::rename(&temporary, &path))
         .map_err(|error| format!("Could not save this computer's short name: {error}"))
+}
+
+/// CDXC:RemoteMachines 2026-12-24 WHY: the letters on this computer's icon (gx-core
+/// computer_letters.rs) are kept beside the icon for its reasons, and answered with it
+/// (`letters`). The field is there even when none are set: an answer without it comes from a
+/// Ghostex that cannot keep letters, so the client keeps them on its own saved computer until that
+/// one is updated. Setting an icon or a short name, which an older client does, leaves them alone.
+const LETTERS_FILE_NAME: &str = "computer-letters.json";
+
+/// The letters set on this computer's icon, when some are saved.
+fn read_letters(state_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(state_dir.join(LETTERS_FILE_NAME)).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let letters =
+        ghostex_gx_core::computer_letters::clean_computer_letters(value.get("letters")?.as_str()?);
+    (!letters.is_empty()).then_some(letters)
+}
+
+/// Saves `letters` (cut to what fits on the icon), or clears them when they are empty.
+fn write_letters(state_dir: &Path, letters: &str) -> Result<(), String> {
+    let path = state_dir.join(LETTERS_FILE_NAME);
+    let letters = ghostex_gx_core::computer_letters::clean_computer_letters(letters);
+    if letters.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(format!(
+                "Could not clear the letters on this computer's icon: {error}"
+            )),
+            _ => Ok(()),
+        };
+    }
+    let failed = |error| format!("Could not save the letters on this computer's icon: {error}");
+    std::fs::create_dir_all(state_dir).map_err(failed)?;
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, json!({ "letters": letters }).to_string())
+        .and_then(|()| std::fs::rename(&temporary, &path))
+        .map_err(failed)
 }
 
 fn icon_file(state_dir: &Path) -> PathBuf {
@@ -174,11 +211,12 @@ fn running_in_wsl() -> bool {
 }
 
 /// What every caller gets: the picked icon (`null` when none), the computer's kind, its system,
-/// its system's logo and its picked short name (`null` when none).
+/// its system's logo, its picked short name and the letters on its icon (`null` when none).
 fn answer(state_dir: &Path) -> Value {
     json!({
         "icon": read_picked_icon(state_dir),
         "shortName": read_short_name(state_dir),
+        "letters": read_letters(state_dir),
         "kind": computer_kind(),
         "platform": platform(),
         "logo": system_logo(),
@@ -218,11 +256,23 @@ pub(crate) async fn handle_computer_icon_http(
                 .unwrap_or_default();
             write_short_name(&state_dir, short_name).map(|()| answer(&state_dir))
         }
+        "/api/setComputerLetters" => {
+            let letters = params
+                .get("letters")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            write_letters(&state_dir, letters).map(|()| answer(&state_dir))
+        }
         _ => Ok(answer(&state_dir)),
     })
     .await
     .unwrap_or_else(|error| Err(format!("Could not read this computer's icon: {error}")));
-    match result {
+    match result.map(|mut result| {
+        // Which computer answered, as its sessions' refs name it: a client can show the icon of a
+        // worker whose computer lists no session any more.
+        result["serverId"] = json!(state.metadata.server_id.as_str());
+        result
+    }) {
         Ok(result) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,
@@ -233,5 +283,49 @@ pub(crate) async fn handle_computer_icon_http(
             StatusCode::BAD_REQUEST,
             rpc_error("badRequest", message, Some(request_id)),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_are_saved_cut_and_cleared() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let state = folder.path().join("state");
+        assert_eq!(answer(&state)["letters"], Value::Null);
+        // The field is there without letters: it tells a client this Ghostex can keep them.
+        assert!(answer(&state).get("letters").is_some());
+        write_letters(&state, " 146 ").expect("saved");
+        assert_eq!(answer(&state)["letters"], "14");
+        write_letters(&state, "🚀x").expect("saved");
+        assert_eq!(answer(&state)["letters"], "🚀");
+        write_letters(&state, "漢字").expect("saved");
+        assert_eq!(answer(&state)["letters"], "漢");
+        write_letters(&state, "  ").expect("cleared");
+        assert_eq!(answer(&state)["letters"], Value::Null);
+        write_letters(&state, "").expect("clearing twice is fine");
+    }
+
+    #[test]
+    fn an_older_clients_icon_and_name_changes_leave_the_letters() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let state = folder.path();
+        write_letters(state, "16").expect("saved");
+        write_picked_icon(state, "apple").expect("saved");
+        write_short_name(state, "Studio").expect("saved");
+        write_picked_icon(state, "").expect("cleared");
+        write_short_name(state, "").expect("cleared");
+        assert_eq!(answer(state)["letters"], "16");
+    }
+
+    #[test]
+    fn a_broken_letters_file_reads_as_none() {
+        let folder = tempfile::tempdir().expect("a folder");
+        for broken in ["", "{", "{\"letters\":14}", "{\"letters\":\"\"}"] {
+            std::fs::write(folder.path().join(LETTERS_FILE_NAME), broken).expect("written");
+            assert_eq!(answer(folder.path())["letters"], Value::Null);
+        }
     }
 }

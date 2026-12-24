@@ -10,7 +10,7 @@
 //! User (issue #1814, Live page Q1932 "picker=all"): the "Editing settings for" computer picker goes on every per-computer Settings page, Coordinators first, so the setup a coordinator on another computer follows can be changed from here. Supersedes the same day's line that only named this computer. The Playbook rows are this computer's own Settings, so with another computer picked the page says where to change them instead of showing this computer's.
 //!
 //! CDXC:Coordinators 2026-12-08 DECISION:
-//! User (Q401, Q402): a Coordinators page in Settings under Agents and accounts with Thread models (agent, model and effort for large, focused and simple work), When usage runs low (switch agent, ask me or wait, plus the weekly cap), which computers threads may run on, and the playbook, effort level, board and Quiet View rows moved here from the Chat page. (Q405) How coordinators work is a link here, never pushed into Needs you. Which accounts threads may use stays on the Accounts page; this page only links to it. Since 2026-12-08 (user: "remove this section please", "remove this setting we dont need it, lets adhere to the rules of coordinator v2") the page has no Your coordinators list with Tell it to re-read (Q400, superseded) and no Answers as Live pages switch.
+//! User (Q401, Q402): a Coordinators page in Settings under Agents and accounts with Thread models (agent, model and effort for large, focused and simple work), When usage runs low (switch agent, ask me or wait), which computers threads may run on, and the playbook, effort level, board and Quiet View rows moved here from the Chat page. (Q405) How coordinators work is a link here, never pushed into Needs you. Which accounts threads may use stays on the Accounts page; this page only links to it. Since 2026-12-08 (user: "remove this section please", "remove this setting we dont need it, lets adhere to the rules of coordinator v2") the page has no Your coordinators list with Tell it to re-read (Q400, superseded) and no Answers as Live pages switch. (The weekly cap was removed on 2026-12-24 at the user's request: server/src/ghostex_cli/coordinator/thread_account.rs.)
 //! SEE-ALSO: packages/settings-catalog/src/pages/coordinators.rs (its search rows), server/src/ghostex_cli/coordinator/work_pick.rs (what `start-thread` does with it).
 use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
@@ -49,9 +49,6 @@ const KINDS: [(&str, &str, &str); 3] = [
     ("hard", "focused", "Hard, focused work"),
     ("simple", "simple", "Simple work"),
 ];
-/// Keep every account under: the weekly caps offered, in percent.
-const WEEKLY_CAPS: [u32; 5] = [70, 80, 85, 90, 95];
-
 pub(crate) fn coordinators_tab_view(
     store: &Entity<SettingsStore>,
     window: &mut Window,
@@ -112,6 +109,19 @@ fn option(label: impl Into<String>, value: impl Into<String>) -> SettingOption {
         label: label.into(),
         value: value.into(),
     }
+}
+
+/// Choices of a number, with the saved one among them when it isn't one of the usual.
+fn number_options(usual: &[u64], saved: u64, label: impl Fn(u64) -> String) -> Vec<SettingOption> {
+    let mut numbers = usual.to_vec();
+    if !numbers.contains(&saved) {
+        numbers.push(saved);
+        numbers.sort_unstable();
+    }
+    numbers
+        .into_iter()
+        .map(|number| option(label(number), number.to_string()))
+        .collect()
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -452,46 +462,19 @@ impl CoordinatorsTab {
                 cx,
             ));
         }
-        if visible("coordinatorWeeklyCap") {
-            let cap = view["setup"]["weeklyCap"]
-                .as_f64()
-                .map(|cap| cap.round() as u32);
-            let mut caps: Vec<u32> = WEEKLY_CAPS.to_vec();
-            if let Some(cap) = cap.filter(|cap| !caps.contains(cap)) {
-                caps.push(cap);
-                caps.sort_unstable();
-            }
-            let mut cap_options = vec![option("No cap", "none")];
-            cap_options.extend(
-                caps.iter()
-                    .map(|cap| option(format!("{cap}% of weekly"), cap.to_string())),
-            );
-            rows.push(select_field(
-            self,
-            p,
-            row_id("coordinatorWeeklyCap", "coordinatorWeeklyCap-remote"),
-            RowSpec::new("Keep every account under").description(
-                "A new thread never starts on an account that has used this much of its weekly limit.",
-            ),
-            None,
-            &cap_options,
-            &cap.map_or_else(|| "none".to_string(), |cap| cap.to_string()),
-            Some(200.0),
-            |page: &mut Self, next, _window, cx| {
-                let cap = next.parse::<u32>().map_or(Value::Null, |cap| json!(cap));
-                page.set(json!({ "weeklyCap": cap }), cx);
-            },
-            window,
-            cx,
-        ));
-        }
         settings_section(p, "When usage runs low", None, None, rows)
             .map(|section| PageBlock::section("lowUsage", section))
     }
 
+    /// Where threads run: a rule per computer, when the user counts as away, and what stays free.
+    ///
+    /// CDXC:FreeComputers 2026-12-23 DECISION:
+    /// User, answering "Knowing which computers are free for agents": each computer is Always, Only when I'm away or Never ("When agents may start work on each computer"), with "I'm away after" and what to keep free of memory and storage. They replace the on/off switch a computer had here; a connected computer on an older Ghostex, whose setup this page can show, still gets its switches.
+    /// SEE-ALSO: server/src/free_computers/rules.rs
     fn computers_section(
         &mut self,
         p: &SettingsPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<PageBlock> {
         let view = self.view.clone()?;
@@ -511,6 +494,36 @@ impl CoordinatorsTab {
                 name.clone()
             };
             let id = SharedString::from(format!("coordinator-computer-{name}"));
+            if let Some(rule) = computer["rule"].as_str() {
+                let server = computer["serverId"].clone();
+                let mut spec = RowSpec::new(label);
+                if computer["offline"] == true {
+                    spec = spec.description("Not connected now.");
+                }
+                rows.push(select_field(
+                    self,
+                    p,
+                    id,
+                    spec,
+                    None,
+                    &[
+                        option("Always", "always"),
+                        option("Only when I'm away", "away"),
+                        option("Never", "never"),
+                    ],
+                    rule,
+                    Some(200.0),
+                    move |page: &mut Self, next, _window, cx| {
+                        page.set(
+                            json!({ "computer": { "serverId": server.clone(), "name": name.clone(), "rule": next } }),
+                            cx,
+                        );
+                    },
+                    window,
+                    cx,
+                ));
+                continue;
+            }
             let control = switch_control(
                 p,
                 SharedString::from(format!("{id}-switch")),
@@ -527,6 +540,88 @@ impl CoordinatorsTab {
                 cx,
             );
             rows.push(setting_row(p, id, RowSpec::new(label), None, control, cx));
+        }
+        let remote = self.machine.is_some();
+        let row_id = |local: &'static str, other: &'static str| if remote { other } else { local };
+        // "I'm away after" matters only while a computer waits for it (AGENTS.md, Q3107).
+        let waits = view["computers"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["rule"] == "away"));
+        if let Some(minutes) = view["awayAfterMinutes"]
+            .as_u64()
+            .filter(|_| waits && search.row_visible("computers", "coordinatorAwayAfter"))
+        {
+            let options = number_options(&[5, 10, 15, 30, 60], minutes, |n| format!("{n} minutes"));
+            rows.push(select_field(
+                self,
+                p,
+                row_id("coordinatorAwayAfter", "coordinatorAwayAfter-remote"),
+                RowSpec::new("I'm away after")
+                    .description("Without mouse or keyboard input. A locked or sleeping screen counts at once.")
+                    .dependent(),
+                None,
+                &options,
+                &minutes.to_string(),
+                Some(200.0),
+                |page: &mut Self, next, _window, cx| {
+                    if let Ok(minutes) = next.parse::<u64>() {
+                        page.set(json!({ "awayAfterMinutes": minutes }), cx);
+                    }
+                },
+                window,
+                cx,
+            ));
+        }
+        for (key, id, title, field, choices) in [
+            (
+                "coordinatorKeepMemoryFree",
+                row_id(
+                    "coordinatorKeepMemoryFree",
+                    "coordinatorKeepMemoryFree-remote",
+                ),
+                "Keep memory free",
+                "memoryGb",
+                [0, 2, 4, 8, 16],
+            ),
+            (
+                "coordinatorKeepStorageFree",
+                row_id(
+                    "coordinatorKeepStorageFree",
+                    "coordinatorKeepStorageFree-remote",
+                ),
+                "Keep storage free",
+                "storageGb",
+                [0, 10, 20, 50, 100],
+            ),
+        ] {
+            let Some(now) = view["keepFree"][field]
+                .as_u64()
+                .filter(|_| search.row_visible("computers", key))
+            else {
+                continue;
+            };
+            let options = number_options(&choices, now, |n| match n {
+                0 => "Nothing".to_string(),
+                n => format!("{n} GB"),
+            });
+            rows.push(select_field(
+                self,
+                p,
+                id,
+                RowSpec::new(title)
+                    .description("No thread starts on a computer with less than this left."),
+                None,
+                &options,
+                &now.to_string(),
+                Some(200.0),
+                move |page: &mut Self, next, _window, cx| {
+                    if let Ok(gb) = next.parse::<u64>() {
+                        page.set(json!({ "keepFree": { (field): gb } }), cx);
+                    }
+                },
+                window,
+                cx,
+            ));
         }
         if search.row_visible("computers", "coordinatorAccounts") {
             let accounts = settings_button(
@@ -557,7 +652,7 @@ impl CoordinatorsTab {
         settings_section(
             p,
             "Where threads run",
-            Some("Computers a coordinator may start threads on. Connected computers show here once their agents are shared.".into()),
+            Some("When agents may start work on each computer. Connected computers show here once their agents are shared.".into()),
             None,
             rows,
         )
@@ -601,6 +696,18 @@ impl CoordinatorsTab {
                     .description("Worker threads that were working when Ghostex or the computer closed continue by themselves when it starts again, compacting long ones first. Off, their coordinator asks you first with Continue and Not now.")
                     .keyed(&values, "coordinatorContinueWorkersAfterRestart"),
                 values.bool("coordinatorContinueWorkersAfterRestart"),
+                cx,
+            ));
+        }
+        if visible("closeFinishedWorkers") {
+            rows.push(toggle_field(
+                self,
+                p,
+                "closeFinishedWorkers",
+                RowSpec::new("Close finished workers")
+                    .description("A worker's chat closes by itself two hours after it finishes. Anything it still needs from you goes to your Inbox first. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.")
+                    .keyed(&values, "closeFinishedWorkers"),
+                values.bool("closeFinishedWorkers"),
                 cx,
             ));
         }
@@ -648,18 +755,6 @@ impl CoordinatorsTab {
                 cx,
             ));
         }
-        if visible("orchestratorAllEfforts") {
-            rows.push(toggle_field(
-                self,
-                p,
-                "orchestratorAllEfforts",
-                RowSpec::new("Every effort level in coordinator pickers")
-                    .description("Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh.")
-                    .keyed(&values, "orchestratorAllEfforts"),
-                values.bool("orchestratorAllEfforts"),
-                cx,
-            ));
-        }
         if visible("coordinatorBoardView") {
             let options = catalog.options(module::SETTINGS, "COORDINATOR_BOARD_VIEW_OPTIONS");
             let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
@@ -668,7 +763,7 @@ impl CoordinatorsTab {
                 p,
                 "coordinatorBoardView",
                 RowSpec::new("Coordinator board opens as")
-                    .description("What the Work items button above a coordinator's chat box opens: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.")
+                    .description("What the Work button at the top of the window opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.")
                     .keyed(&values, "coordinatorBoardView"),
                 Some(reset_key::<Self>("coordinatorBoardView")),
                 &options,
@@ -812,7 +907,7 @@ impl Render for CoordinatorsTab {
                 blocks.extend(self.low_usage_section(&p, window, cx));
             }
             if shown("computers") {
-                blocks.extend(self.computers_section(&p, cx));
+                blocks.extend(self.computers_section(&p, window, cx));
             }
         }
         if let Some(name) = self.machine_name.clone().filter(|_| self.machine.is_some()) {

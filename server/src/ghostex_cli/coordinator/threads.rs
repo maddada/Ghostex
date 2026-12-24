@@ -9,6 +9,7 @@ use crate::coordinators::{agent_message, BriefContext, MessageSender};
 use crate::ghostex_cli::{
     agents,
     args::ParsedArgs,
+    free_computers,
     output::print_json,
     rpc::{call_gxserver_rpc, CliError, CliResult},
 };
@@ -84,10 +85,11 @@ fn update_remote_thread(
     project_id: &str,
     session_id: &str,
     action: &str,
+    keep_open: bool,
 ) -> CliResult<Value> {
     call_gxserver_rpc(
         "/api/updateRemoteCoordinatorThread",
-        &json!({ "serverId": server_id, "projectId": project_id, "sessionId": session_id, "action": action }),
+        &json!({ "serverId": server_id, "projectId": project_id, "sessionId": session_id, "action": action, "keepOpen": keep_open }),
         &crate::ghostex_cli::args::Flags::default(),
     )
 }
@@ -155,6 +157,70 @@ fn remote_project_like(
     )))
 }
 
+/// Where a thread runs: the panel's or `--computer`'s choice, checked against the user's rule for
+/// that computer. For any free computer it picks the one with the most room that has this project
+/// and the agent, and answers why it took that one.
+///
+/// CDXC:FreeComputers 2026-12-23 DECISION:
+/// User: "Agents pick by themselves: They choose among the free ones and say where the work ran." "Your rules always apply, and a computer you name always goes first."
+pub(super) fn resolve_launch(
+    coordinator_row: &Value,
+    view: &Value,
+    flags: &crate::ghostex_cli::args::Flags,
+    parsed: &ParsedArgs,
+) -> CliResult<(super::control::Launch, Option<String>)> {
+    use super::control::Launch;
+    let states = free_computers::states(flags);
+    let fits = |row: &Value, agent_id: Option<&str>| -> CliResult<()> {
+        let there = free_computers::flags_for(row, flags);
+        match flag_text(&parsed.flags, "projectId") {
+            // An id names a project of one computer.
+            Some(wanted) => project_is_there(&wanted, &there)?,
+            None if row["local"] == true
+                || parsed.flags.truthy("noProject")
+                || flag_text(&parsed.flags, "path").is_some() => {}
+            None => {
+                remote_project_like(coordinator_row, &there)?;
+            }
+        }
+        if let Some(agent_id) = agent_id {
+            agents::require_startable_agent(agent_id, parsed.flags.truthy("allowHidden"), &there)?;
+        }
+        Ok(())
+    };
+    let launch = Launch::resolve(coordinator_row, flags, parsed).map_err(|error| {
+        free_computers::with_free_ones(error, states.as_deref(), |row| fits(row, None))
+    })?;
+    if !launch.auto() {
+        return Ok((launch, None));
+    }
+    let (pick, _) = thread_pick(&launch, view, flags)?;
+    let agent_id = agents::text(&pick, "agentId").to_string();
+    let light = parsed.flags.truthy("light");
+    let (row, ()) =
+        free_computers::pick(states.as_deref(), light, |row| fits(row, Some(&agent_id)))?;
+    let mut named = parsed.clone();
+    named
+        .flags
+        .insert_text("computer", agents::text(&row, "serverId"));
+    Ok((
+        Launch::resolve(coordinator_row, flags, &named)?,
+        Some(free_computers::why(&row)),
+    ))
+}
+
+/// Whether a computer has the project `--project-id` names.
+fn project_is_there(project_id: &str, flags: &crate::ghostex_cli::args::Flags) -> CliResult<()> {
+    let projects = call_gxserver_rpc("/api/listProjects", &json!({}), flags)?;
+    projects["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|project| project["projectId"] == project_id)
+        .then_some(())
+        .ok_or_else(|| CliError::Other(format!("no project {project_id} there")))
+}
+
 /// CDXC:Coordinators 2026-09-30 WHY:
 /// The task reaches the thread as a message from the coordinator (so its chat shows who sent it and `Reply to` names the coordinator), wrapped with the goal, standing instructions and reporting rules (memory notes are the coordinator's own since 2026-11-07, brief.rs `thread_brief`). The thread is linked before its agent starts, so the supervisor sees its first turn from the beginning.
 pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
@@ -165,6 +231,11 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         .ok_or_else(|| {
             CliError::Other("start-thread needs --task \"<brief>\" or --body-file <path>.".into())
         })?;
+    // `--card`: the thread does what one card of a Live page asked for, and the card says so
+    // (visual_pages/cards.rs). Checked before anything starts.
+    let card = flag_text(&parsed.flags, "card")
+        .map(|raw| crate::ghostex_cli::page::card_ref(&raw))
+        .transpose()?;
     // `--page`: the thread's Live page is on the user's Being built list under that title, so the
     // thread gives its page that <title> and the coordinator's show of it takes it off
     // (coordinators/coming_pages.rs).
@@ -175,10 +246,19 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         ),
         None => task,
     };
+    let kind = free_computers::Kind {
+        light: parsed.flags.truthy("light"),
+        release_install: parsed.flags.truthy("installRelease"),
+    };
+    let task = if kind.light {
+        format!("{}\n\n{}", task.trim_end(), free_computers::LIGHT_LINE)
+    } else {
+        task
+    };
     let (coordinator_row, flags) = target_coordinator(parsed)?;
-    let launch = super::control::Launch::resolve(&coordinator_row, &flags, parsed)?;
-    let parsed = &launch.parsed;
     let view = read_view(&coordinator_row, &flags)?;
+    let (launch, picked_because) = resolve_launch(&coordinator_row, &view, &flags, parsed)?;
+    let parsed = &launch.parsed;
     let coordinator = &view["coordinator"];
     let custom_obj = &coordinator["customization"];
     let build_brief = |task: &str| {
@@ -237,6 +317,8 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         "markedHandovers": true,
         // Kept on the session, for Lean Codex workers (agents/codex_lean.rs).
         crate::agents::codex_lean::COORDINATOR_THREAD_KEY: true,
+        // The computer it runs on checks the user's rule for it (free_computers/start.rs).
+        crate::free_computers::START_CHECK_PARAM: kind.param(),
     });
     if project_id.is_empty() {
         if let Some(folder) = &folder {
@@ -258,7 +340,10 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         agent_id,
         agents::text(&create, "agentModel"),
         agents::text(&create, "agentEffort"),
-        agents::text(&launch.pick["computer"], "name")
+        match &picked_because {
+            Some(why) => format!("{} ({why})", agents::text(&launch.pick["computer"], "name")),
+            None => agents::text(&launch.pick["computer"], "name").to_string(),
+        }
     ));
     // gxserver resolves and checks it the way switch-account does (accounts/launch.rs `requested_account`).
     // `--user-named`: the user named this account, so a manual-only one is allowed (refused
@@ -270,13 +355,13 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         }
     }
     // Without --account, a Claude or Codex thread starts on its agent's account with the most
-    // room left, under the weekly cap (issue #970, thread_account.rs), and the receipt says which
-    // and why.
+    // room left (issue #970, thread_account.rs), and the receipt says which and why.
+    if flag_text(&parsed.flags, "maxWeekly").is_some() {
+        return Err(CliError::Other(
+            "Ghostex has no weekly cap any more, so --max-weekly does nothing. Start the thread without it.".into(),
+        ));
+    }
     let account_receipt = if create.get("account").is_none() {
-        let cap = match flag_text(&parsed.flags, "maxWeekly") {
-            Some(text) => super::thread_account::parse_cap(&text).map_err(CliError::Other)?,
-            None => super::thread_account::setup_cap(&local_flags),
-        };
         // The coordinator's own Manual (rigid) account is read on this computer, and passed on
         // only to a thread that runs here too (thread_account.rs `coordinator_rigid`).
         let coordinator_session = remote_server_id
@@ -287,8 +372,8 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             &agent_rows[0],
             &agent_id,
             &project_id,
-            cap,
             coordinator_session.as_ref(),
+            agents::text(&coordinator_row, "globalRef"),
             &flags,
         )?;
         match &choice {
@@ -303,7 +388,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             }
             _ => {}
         }
-        super::thread_account::receipt(&choice, cap)
+        super::thread_account::receipt(&choice)
     } else {
         None
     };
@@ -381,6 +466,9 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         if let Some(work) = &work_note {
             result["work"] = json!(work);
         }
+        if let Some((page, card)) = &card {
+            result["card"] = json!(format!("Its card {card} does not show it yet. Once the thread has started, run ghostex page card {page} {card} working --thread <its ref>."));
+        }
         if parsed.flags.truthy("json") {
             print_json(&result);
         } else {
@@ -396,6 +484,9 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             }
             if let Some(work) = &work_note {
                 compact["work"] = json!(work);
+            }
+            if card.is_some() {
+                compact["card"] = result["card"].clone();
             }
             println!("{compact}");
         }
@@ -447,6 +538,11 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             create["runtimeSettings"] = json!({
                 crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY: coordinator_ref,
             });
+        }
+        // Here the link below names it; until then the create does, for the Space whose accounts
+        // the thread starts on (accounts/space_pool.rs).
+        if remote_server_id.is_none() && !coordinator_ref.is_empty() {
+            create[crate::coordinators::COORDINATOR_THREAD_OF_PARAM] = json!(coordinator_ref);
         }
         let created = match created_or_late(
             call_gxserver_rpc("/api/createAgentSession", &create, &flags),
@@ -662,6 +758,18 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             ))
         })?;
     }
+    // Just before it gets its task: a thread that fails to start is resolved, which would show the
+    // card as finished, and one that has its task may report before this would. The thread is there
+    // whether or not its card can be marked, so a failure is only told.
+    let card_note = card.as_ref().and_then(|(page, card)| {
+        call_gxserver_rpc(
+            crate::visual_pages::REPORT_VISUAL_PAGE_CARD_ENDPOINT,
+            &json!({"page": page, "card": card, "state": "working", "thread": reference}),
+            &local_flags,
+        )
+        .err()
+        .map(|error| format!("Its card {card} does not show it as working: {error}"))
+    });
     let queued = call_gxserver_rpc(
         "/api/queueSessionChatPrompt",
         &json!({
@@ -717,6 +825,9 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     if let Some(work) = &work_note {
         result["work"] = json!(work);
     }
+    if let Some(note) = &card_note {
+        result["card"] = json!(note);
+    }
     if let Some(branch) = branch.filter(|branch| !branch.is_empty()) {
         result["thread"]["branch"] = json!(branch);
     }
@@ -746,7 +857,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         if status == "pending" {
             compact["note"] = json!(note);
         }
-        for key in ["account", "work", "itemRef"] {
+        for key in ["account", "work", "itemRef", "card"] {
             if let Some(value) = result.get(key) {
                 compact[key] = value.clone();
             }
@@ -780,8 +891,8 @@ fn thread_account_choice(
     agent_row: &Value,
     agent_id: &str,
     project_id: &str,
-    cap: Option<f64>,
     coordinator: Option<&(String, String)>,
+    coordinator_ref: &str,
     flags: &crate::ghostex_cli::args::Flags,
 ) -> CliResult<super::thread_account::Choice> {
     use super::thread_account::Choice;
@@ -819,6 +930,8 @@ fn thread_account_choice(
     let mut params = json!({ "operation": "roster" });
     if !project_id.is_empty() {
         params["projectId"] = json!(project_id);
+        // A thread is in its coordinator's Space, whatever project it works in.
+        params[crate::coordinators::COORDINATOR_THREAD_OF_PARAM] = json!(coordinator_ref);
     }
     let roster = match call_gxserver_rpc("/api/agentAccounts", &params, flags) {
         Ok(roster) => roster,
@@ -837,8 +950,12 @@ fn thread_account_choice(
             }
         }
     };
-    super::thread_account::choose(provider, label, &roster, cap, chrono::Utc::now())
-        .map_err(CliError::Other)
+    Ok(super::thread_account::choose(
+        provider,
+        label,
+        &roster,
+        chrono::Utc::now(),
+    ))
 }
 
 /// What `created_or_late` needs to hand a late create over to this computer's gxserver.
@@ -1004,6 +1121,7 @@ pub(super) fn unlink(parsed: &ParsedArgs) -> CliResult<()> {
             &remote.project_id,
             &remote.session_id,
             "unlink",
+            false,
         )?;
         if parsed.flags.truthy("json") {
             print_json(&result);
@@ -1109,6 +1227,7 @@ pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()>
             &remote.project_id,
             &remote.session_id,
             if resolved { "resolve" } else { "reopen" },
+            resolved && !close_session,
         )?;
         let mut session = json!({ "projectId": remote.project_id, "sessionId": remote.session_id });
         if close_session {

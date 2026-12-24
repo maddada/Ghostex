@@ -1,6 +1,7 @@
-//! Updates of agent CLIs the system's package manager installed, run in a terminal on this computer
-//! where the user types the password into sudo: Update on another computer's Ghostex, the phone,
-//! and here when the system prompt can't open (system_jobs.rs runs the system prompt). gxserver
+//! Updates of agent CLIs the system's package manager installed that need the password: the steps
+//! the password popup runs in gxserver (password_prompt.rs) and a terminal on this computer runs
+//! where the user types the password into sudo. The terminal serves older clients, `ghostex
+//! shown-command open`, and a computer whose sudo can't take the popup's password. gxserver
 //! opens the terminal and types `ghostex agent-cli password-update --run <id>` there
 //! (shown_commands/terminal.rs); that command asks this module for the steps, runs `sudo -v` and
 //! then the package manager with sudo in its own terminal, and reports each step, so the rows show
@@ -9,10 +10,11 @@
 //!
 //! CDXC:Updates 2026-12-12 DECISION: User, on the Live pages "Updating agents that need a password"
 //! (A, "terminal on that computer, already asking for the password") and "Password updates: the
-//! final flow" ("Build it as shown"): an update that needs the password opens a terminal on the
+//! final flow" ("Build it as shown"), superseded on 2026-12-22 by the password popup
+//! (password_prompt.rs) wherever the popup can be shown: an update that needs the password opens a terminal on the
 //! computer that has the agent (another computer's through Ghostex, the phone's too) with the update
-//! already running, so sudo is waiting for the password; the user types it into sudo, never into
-//! Ghostex, which never reads, types or keeps it. Update all opens one terminal per computer for all
+//! already running, so sudo is waiting for the password; the user types it into sudo, and Ghostex never
+//! reads, types or keeps what is typed in that terminal. Update all opens one terminal per computer for all
 //! of its password updates. On success Ghostex checks the versions and closes the terminal after 3
 //! seconds; on failure it stays open with the reason and Enter tries again; closing it before the
 //! end puts the rows back to Update, with no error. At the computer itself the system prompt
@@ -26,6 +28,7 @@ use serde_json::{json, Value};
 
 use super::catalog::{Definition, CATALOG};
 use super::endpoint::{is_active, read_state, Job, JOBS};
+use super::password_prompt::shown_versions;
 use super::system_jobs::{end_job, name, plan_now, verify, SystemOutcome};
 use super::system_package::{self, Manager, Plan};
 use crate::paths::GxserverPaths;
@@ -64,7 +67,7 @@ fn definition(agent_id: &str) -> Result<&'static Definition, String> {
 }
 
 /// "Claude and Codex", "Claude, Codex and Gemini".
-fn joined(names: &[String]) -> String {
+pub(super) fn joined(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
@@ -131,12 +134,23 @@ pub(crate) async fn register(
     paths: &GxserverPaths,
     agent_ids: &[String],
 ) -> Result<String, String> {
+    let run_id = uuid::Uuid::new_v4().simple().to_string();
+    register_as(paths, &run_id, agent_ids).await?;
+    Ok(run_id)
+}
+
+/// [`register`] under an id the caller made (the password popup's, password_prompt.rs).
+pub(super) async fn register_as(
+    paths: &GxserverPaths,
+    run_id: &str,
+    agent_ids: &[String],
+) -> Result<(), String> {
+    let run_id = run_id.to_string();
     sweep(paths.agent_config_home_dir());
     if agent_ids.is_empty() {
         return Err("There is no agent to update.".to_string());
     }
     let home = paths.agent_config_home_dir().to_path_buf();
-    let run_id = uuid::Uuid::new_v4().simple().to_string();
     let mut ready = Vec::new();
     for agent_id in agent_ids {
         let definition = definition(agent_id)?;
@@ -163,7 +177,7 @@ pub(crate) async fn register(
         crate::updates::items::agent_job_ended(agent_id);
     }
     runs().insert(
-        run_id.clone(),
+        run_id,
         Run {
             agent_ids: agent_ids.to_vec(),
             terminal: None,
@@ -172,7 +186,7 @@ pub(crate) async fn register(
             plans: Vec::new(),
         },
     );
-    Ok(run_id)
+    Ok(())
 }
 
 /// The terminal run `run_id` was typed into.
@@ -260,6 +274,7 @@ pub(crate) async fn start(
         None => return Err("This update has ended.".to_string()),
     };
     let mut lines: Vec<String> = Vec::new();
+    let mut versions = serde_json::Map::new();
     let mut ready: Vec<(&'static Definition, Value, Plan)> = Vec::new();
     for agent_id in &agent_ids {
         let definition = definition(agent_id)?;
@@ -288,6 +303,9 @@ pub(crate) async fn start(
             ready.push((definition, state, fresh));
         } else if fresh.refusal.is_none() && fresh.candidate.is_none() {
             lines.push(format!("{} is already up to date.", name(definition)));
+            if let Some(installed) = &fresh.installed {
+                versions.insert(agent_id.clone(), json!(shown_versions(None, installed).1));
+            }
             end_job(&key, &SystemOutcome::UpToDate, false);
         } else {
             let reason = fresh.refusal.clone().unwrap_or_else(|| {
@@ -354,6 +372,7 @@ pub(crate) async fn start(
     Ok(json!({
         "run": run_id,
         "lines": lines,
+        "versions": versions,
         "steps": steps,
         "validate": system_package::sudo_validate_argv(),
     }))
@@ -446,6 +465,7 @@ pub(crate) async fn ended(
         system_package::failure(manager, &all, output)
     });
     let mut installed = Vec::new();
+    let mut versions = serde_json::Map::new();
     let mut failed = Vec::new();
     for (agent_id, plan) in &plans {
         let definition = definition(agent_id)?;
@@ -458,11 +478,12 @@ pub(crate) async fn ended(
             other => other,
         };
         match &outcome {
-            SystemOutcome::Updated => installed.push(format!(
-                "{} {}",
-                name(definition),
-                plan.candidate.as_deref().unwrap_or_default()
-            )),
+            SystemOutcome::Updated => {
+                let version = plan.candidate.as_deref().unwrap_or_default();
+                installed.push(format!("{} {version}", name(definition)));
+                let (_, shown) = shown_versions(plan.installed.as_deref(), version);
+                versions.insert(agent_id.clone(), json!(shown));
+            }
             SystemOutcome::Failed(message) => {
                 failed.push(format!("{}: {message}", name(definition)))
             }
@@ -479,7 +500,12 @@ pub(crate) async fn ended(
             _ => format!("{} are installed.", joined(&installed)),
         };
         return Ok(Ended {
-            answer: json!({ "ok": true, "message": message, "closing": terminal.is_some() }),
+            answer: json!({
+                "ok": true,
+                "message": message,
+                "versions": versions,
+                "closing": terminal.is_some(),
+            }),
             close: terminal,
         });
     }

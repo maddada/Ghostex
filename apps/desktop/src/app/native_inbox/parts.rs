@@ -1,0 +1,153 @@
+//! The page's small shared pieces: its buttons, icon buttons, a project's letter tile and ages.
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Rgba, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Svg, div, px,
+};
+use gpui_component::h_flex;
+
+use crate::app::native_chat::chat_text_look::PROSE_SIZE;
+use crate::app::native_chat::zoom::chat_scale;
+use crate::app::native_sidebar::status::QUESTION_COLOR;
+use crate::app::window::native_modal_kit::{
+    MODAL_RADIUS_CONTROL, ModalPalette, hsla, modal_icon, neutral_button_fills,
+    ui_focus_ring_inset, ui_hover_wash,
+};
+
+/// A row's title, its time and the notes beside them: the size of the rows above the chat box.
+///
+/// CDXC:Inbox 2026-12-24 DECISION:
+/// User: "the font here in the full screen inbox is smaller than the font in the actual inbox above the chat box pls fix". Titles, times and buttons take the chat's own sizes, and the whole page follows the chat's text size (`at`), so the two stay equal at any size.
+/// SEE-ALSO: native_chat/work_cards.rs and native_chat/inbox_statuses.rs (the rows above the chat box).
+pub(super) const ROW_TEXT: f32 = PROSE_SIZE;
+/// A Review row's pill.
+pub(super) const PILL_TEXT: f32 = 12.0;
+/// What an approval would allow, as the chat draws a command.
+pub(super) const COMMAND_TEXT: f32 = PROSE_SIZE * 0.9;
+
+/// A length of the page at the chat's text size.
+pub(super) fn at(length: f32) -> Pixels {
+    px(length * chat_scale())
+}
+
+/// `modal_icon` at the chat's text size, never squeezed by a long title beside it.
+pub(super) fn icon_at(path: &'static str, size: f32, color: Rgba) -> Svg {
+    modal_icon(path, size * chat_scale(), color).flex_shrink_0()
+}
+
+/// A small filled button; the caller adds its click.
+pub(super) fn small_button(
+    id: impl Into<ElementId>,
+    icon: Option<&'static str>,
+    label: impl Into<SharedString>,
+    more: bool,
+    p: &ModalPalette,
+) -> Stateful<Div> {
+    let label = label.into();
+    let fills = neutral_button_fills(p.light);
+    let ring = p.focus_border;
+    h_flex()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
+        .tab_index(0)
+        .focus_visible(move |button| button.shadow(ui_focus_ring_inset(ring)))
+        .flex_shrink_0()
+        .h(at(28.0))
+        .px(at(10.0))
+        .gap(at(6.0))
+        .rounded(at(MODAL_RADIUS_CONTROL))
+        .bg(hsla(fills.rest))
+        .hover(move |button| button.bg(hsla(fills.hover)))
+        .active(move |button| button.bg(hsla(fills.pressed)))
+        .cursor_pointer()
+        .text_size(at(ROW_TEXT))
+        .whitespace_nowrap()
+        .text_color(hsla(p.foreground))
+        .when_some(icon, |button, icon| {
+            button.child(icon_at(icon, 14.0, p.muted))
+        })
+        .child(label)
+        .when(more, |button| {
+            button.child(icon_at("titlebar/chevron-down.svg", 13.0, p.muted))
+        })
+}
+
+/// A quiet icon button; the caller adds its click.
+pub(super) fn icon_button(
+    id: impl Into<ElementId>,
+    icon: &'static str,
+    label: &'static str,
+    p: &ModalPalette,
+) -> Stateful<Div> {
+    let wash = ui_hover_wash(p.foreground);
+    let ring = p.focus_border;
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .tab_index(0)
+        .focus_visible(move |button| button.shadow(ui_focus_ring_inset(ring)))
+        .flex_shrink_0()
+        .size(at(26.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(at(6.0))
+        .cursor_pointer()
+        .hover(move |button| button.bg(hsla(wash)))
+        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(label).build(window, cx))
+        .child(icon_at(icon, 15.0, p.muted))
+}
+
+/// Urgent's mark, in a tile like a project's own so its head stands on the same line as theirs.
+///
+/// CDXC:Inbox 2026-12-24 DECISION:
+/// User, of Urgent on top of the list: "this area doesn't look good because doesn't match the rest of the page in terms of alignment and the icon of urgent isn't the best honestly". Its head and rows take a project's own columns (chevron, tile, name; rows under the name), it folds like one, and a flame in a tile replaces the clock, which also means snoozed here.
+pub(super) fn urgent_tile() -> impl IntoElement {
+    let pink = gpui::rgb(QUESTION_COLOR);
+    div()
+        .flex_shrink_0()
+        .size(at(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(at(3.0))
+        .bg(hsla(pink).opacity(0.16))
+        .child(icon_at("titlebar/flame-filled.svg", 12.0, pink))
+}
+
+/// A project's first letter, as the sidebar tiles it.
+pub(super) fn letter_tile(name: &str, p: &ModalPalette) -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .size(at(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(at(3.0))
+        .bg(hsla(p.raised_hover))
+        .text_color(hsla(p.muted))
+        .text_size(at(11.0))
+        .line_height(at(16.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(
+            name.trim()
+                .chars()
+                .next()
+                .map(|letter| letter.to_uppercase().to_string())
+                .unwrap_or_else(|| "?".to_string()),
+        )
+}
+
+/// How long ago `at` was, in the chat's own words.
+pub(super) fn age(at: Option<i64>) -> String {
+    let Some(at) = at else {
+        return String::new();
+    };
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as i64);
+    ghostex_gx_chat_core::transcript::message_time::age_label(now, at)
+}

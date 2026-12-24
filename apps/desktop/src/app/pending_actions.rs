@@ -20,15 +20,18 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use ghostex_gx_core::pending_actions::{
-    PENDING_ACTION_AUTO_ATTEMPTS, PENDING_ACTION_TRY_TIMEOUT_MS, PendingAction, PendingActionKind,
-    PendingActionOutcome, page_action_kind, pending_action_call_outcome, pending_action_outcome,
-    pending_action_retry_delay_ms, pending_action_row,
+    PENDING_ACTION_AUTO_ATTEMPTS, PendingAction, PendingActionKind, PendingActionOutcome,
+    page_action_kind, page_change_note, pending_action_call_outcome, pending_action_outcome,
+    pending_action_retry_delay_ms, pending_action_row, pending_action_try_timeout_ms,
+    without_pictures,
 };
 use gpui::{App, AsyncApp, Entity, Global, Task, WeakEntity};
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
-use crate::app::gx_store::{RecordStore, gx_rpc, remove_record, scan_record_raw, write_record};
+use crate::app::gx_store::{
+    PageAsk, RecordStore, gx_rpc, remove_record, scan_record_raw, write_record,
+};
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use crate::app::native_chat::state::NativeChatView;
 use crate::app::native_sidebar::pending_actions::{PendingActionCommand, SidebarPendingActions};
@@ -73,14 +76,14 @@ enum PageActionPhase<'a> {
 }
 
 fn page_id_of(action: &PendingAction) -> Option<&str> {
-    match action.kind {
-        PendingActionKind::PageSend | PendingActionKind::PageArchive => action
-            .id
-            .rsplit('\u{1f}')
-            .next()
-            .filter(|id| !id.is_empty()),
-        PendingActionKind::ShareLink => None,
+    if !action.kind.is_page() {
+        return None;
     }
+    action
+        .id
+        .rsplit('\u{1f}')
+        .next()
+        .filter(|id| !id.is_empty())
 }
 
 fn machine_matches(action_machine_id: Option<&str>, chat_machine_id: &str) -> bool {
@@ -99,9 +102,10 @@ pub(crate) fn register_chat_view(chat: WeakEntity<NativeChatView>, cx: &mut App)
     }
 }
 
-/// Currently in-flight Live page submits for `chat_machine_id`, replayed into a newly started
-/// chat runtime so a reopened or refreshed chat never flashes an already-submitted page.
-pub(crate) fn in_flight_page_submits(chat_machine_id: &str, cx: &App) -> Vec<(String, bool, i64)> {
+/// The chat actions of the Live page submits and change requests in flight for `chat_machine_id`,
+/// replayed into a newly started chat runtime so a reopened or refreshed chat never flashes an
+/// already-submitted page.
+pub(crate) fn in_flight_page_actions(chat_machine_id: &str, cx: &App) -> Vec<Value> {
     let Some(queue) = cx.try_global::<PendingActions>() else {
         return Vec::new();
     };
@@ -112,17 +116,72 @@ pub(crate) fn in_flight_page_submits(chat_machine_id: &str, cx: &App) -> Vec<(St
             queued.action.failure.is_none()
                 && machine_matches(queued.action.machine_id.as_deref(), chat_machine_id)
         })
-        .filter_map(|queued| {
-            let page_id = page_id_of(&queued.action)?.to_string();
-            let seen_only = queued.action.kind == PendingActionKind::PageArchive;
-            Some((page_id, seen_only, queued.action.created_at_ms))
-        })
+        .filter_map(|queued| pending_chat_action(&queued.action, page_id_of(&queued.action)?))
         .collect()
 }
 
-/// Queues a Live page's Send / Skip all / Seen / Archive into the pending actions queue and
-/// notifies every open chat view on that computer in the same turn.
-pub(crate) fn enqueue_live_page_submit(
+/// What an open chat hears when a page's action is queued.
+fn pending_chat_action(action: &PendingAction, page_id: &str) -> Option<Value> {
+    match action.kind {
+        PendingActionKind::PageSend | PendingActionKind::PageArchive => Some(json!({
+            "type": "pageSubmitPending",
+            "pageId": page_id,
+            "seenOnly": action.kind == PendingActionKind::PageArchive,
+            "atMs": action.created_at_ms,
+        })),
+        PendingActionKind::PageChange => Some(json!({
+            "type": "pageChangePending",
+            "pageId": page_id,
+            "title": action.subject,
+            "note": page_change_note(&action.body),
+            "atMs": action.created_at_ms,
+        })),
+        PendingActionKind::ShareLink
+        | PendingActionKind::PageDismiss
+        | PendingActionKind::PageSnooze => None,
+    }
+}
+
+/// Queues a choice from a Live page's ⋯ menu: a call to the page's gxserver, `route` with `body`.
+pub(crate) fn enqueue_page_menu_call(
+    kind: PendingActionKind,
+    page_id: &str,
+    subject: String,
+    machine_id: Option<String>,
+    route: &str,
+    body: &Value,
+    cx: &mut App,
+) {
+    let machine = machine_id
+        .as_deref()
+        .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID);
+    // Snoozed after a Dismiss that failed, or the other way round: the last choice stands.
+    let id = format!("pageMenu\u{1f}{machine}\u{1f}{page_id}");
+    let action = PendingAction {
+        id,
+        kind,
+        subject,
+        machine_id,
+        url: route.to_string(),
+        body: body.to_string(),
+        created_at_ms: now_ms(),
+        attempts: 0,
+        failure: None,
+    };
+    enqueue(action, cx);
+}
+
+/// Whether a message from a page's bridge hands over what the reader sent: the page's answers
+/// (`submit`) or a request for a change (`change`).
+pub(crate) fn is_page_hand_off(message: &Value) -> bool {
+    matches!(message["type"].as_str(), Some("submit" | "change"))
+}
+
+/// Queues a Live page's Send / Seen / Archive, or its request for a change, into the
+/// pending actions queue and notifies every open chat view on that computer in the same turn.
+/// `message` is the page's hand-off (`is_page_hand_off`) and `body` what it would post.
+pub(crate) fn enqueue_live_page_hand_off(
+    message: &Value,
     page_id: &str,
     page_url: &str,
     body: &str,
@@ -134,24 +193,32 @@ pub(crate) fn enqueue_live_page_submit(
     if page_id.is_empty() {
         return;
     }
+    let machine = machine_id
+        .as_deref()
+        .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID);
+    let change = message["type"] == "change";
+    let (id, kind, route) = if change {
+        // Each request is an action of its own: a second one while the first is on its way is
+        // another thing the user asked for, and only the same one twice is dropped.
+        let change_id = message["changeId"].as_str().unwrap_or_default();
+        let id = format!("change\u{1f}{machine}\u{1f}{change_id}\u{1f}{page_id}");
+        (id, PendingActionKind::PageChange, "/request-changes")
+    } else {
+        let id = format!("page\u{1f}{machine}\u{1f}{page_id}");
+        (id, page_action_kind(body), "/answers")
+    };
     let address = page_url
         .split(['?', '#'])
         .next()
         .unwrap_or(page_url)
         .trim_end_matches('/');
-    let url = if address.ends_with("/answers") {
-        address.to_string()
-    } else {
-        format!("{address}/answers")
-    };
+    let url = format!("{}{route}", address.trim_end_matches("/answers"));
+    if change {
+        drop_failed_changes(page_id, machine_id.as_deref(), cx);
+    }
     let action = PendingAction {
-        id: format!(
-            "page\u{1f}{}\u{1f}{page_id}",
-            machine_id
-                .as_deref()
-                .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID)
-        ),
-        kind: page_action_kind(body),
+        id,
+        kind,
         subject,
         machine_id,
         url,
@@ -163,10 +230,107 @@ pub(crate) fn enqueue_live_page_submit(
     enqueue(action, cx);
 }
 
+/// A new request for a page takes the place of one that failed, whose row and words go.
+fn drop_failed_changes(page_id: &str, machine_id: Option<&str>, cx: &mut App) {
+    let queue = cx.default_global::<PendingActions>();
+    let failed: Vec<String> = queue
+        .queued
+        .iter()
+        .map(|queued| &queued.action)
+        .filter(|action| {
+            action.kind == PendingActionKind::PageChange
+                && action.failure.is_some()
+                && action.machine_id.as_deref() == machine_id
+                && page_id_of(action) == Some(page_id)
+        })
+        .map(|action| action.id.clone())
+        .collect();
+    queue
+        .queued
+        .retain(|queued| !failed.contains(&queued.action.id));
+    for id in failed {
+        forget(id, cx);
+    }
+}
+
+fn tell_inbox_page_asked(page_id: &str, ask: PageAsk, cx: &mut App) {
+    let apps = cx
+        .try_global::<PendingActions>()
+        .map(|queue| queue.apps.clone())
+        .unwrap_or_default();
+    let page_id = page_id.to_string();
+    // Deferred, as `publish` is: the app may be what is being updated right now.
+    cx.defer(move |cx| {
+        for app in apps.iter().filter_map(WeakEntity::upgrade) {
+            app.update(cx, |app, cx| {
+                app.gx_store_inbox_page_asked(&page_id, ask, cx)
+            });
+        }
+    });
+}
+
+/// Tells the Inbox and the open chats of a page's computer that a change to it was asked for, before the request
+/// itself can go (its files are still on their way, app/page_change_box.rs), or, with `asked` off,
+/// that it will not go after all.
+pub(crate) fn page_change_asked(
+    page_id: &str,
+    machine_id: Option<&str>,
+    title: &str,
+    asked: bool,
+    cx: &mut App,
+) {
+    let ask = if asked {
+        PageAsk::OnItsWay
+    } else {
+        PageAsk::NotSent
+    };
+    tell_inbox_page_asked(page_id, ask, cx);
+    let chats: Vec<Entity<NativeChatView>> = cx
+        .try_global::<PendingActions>()
+        .map(|queue| {
+            queue
+                .chats
+                .iter()
+                .filter_map(WeakEntity::upgrade)
+                .filter(|chat| machine_matches(machine_id, &chat.read(cx).config.machine_id))
+                .collect()
+        })
+        .unwrap_or_default();
+    for chat in chats {
+        let payload = if asked {
+            json!({ "type": "pageChangePending", "pageId": page_id, "title": title, "note": "" })
+        } else {
+            json!({ "type": "pageChangeFailed", "pageId": page_id, "error": "" })
+        };
+        chat.update(cx, |chat, cx| chat.invoke(payload, cx));
+    }
+}
+
 fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'_>, cx: &mut App) {
     let Some(page_id) = page_id_of(action) else {
         return;
     };
+    // Another request for the same page is still on its way: the page goes on showing that one.
+    if action.kind == PendingActionKind::PageChange
+        && !matches!(phase, PageActionPhase::Pending)
+        && cx.try_global::<PendingActions>().is_some_and(|queue| {
+            queue.queued.iter().any(|queued| {
+                queued.action.id != action.id
+                    && queued.action.kind == PendingActionKind::PageChange
+                    && queued.action.failure.is_none()
+                    && queued.action.machine_id == action.machine_id
+                    && page_id_of(&queued.action) == Some(page_id)
+            })
+        })
+    {
+        return;
+    }
+    let ask = match phase {
+        PageActionPhase::Pending => PageAsk::OnItsWay,
+        PageActionPhase::Settled => PageAsk::Taken,
+        PageActionPhase::Failed(_) => PageAsk::NotSent,
+    };
+    tell_inbox_page_asked(page_id, ask, cx);
     let seen_only = action.kind == PendingActionKind::PageArchive;
     let chats: Vec<Entity<NativeChatView>> = cx
         .try_global::<PendingActions>()
@@ -195,14 +359,16 @@ fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'
             .map(Entity::entity_id),
         _ => None,
     };
+    let change = action.kind == PendingActionKind::PageChange;
+    let pending = matches!(phase, PageActionPhase::Pending)
+        .then(|| pending_chat_action(action, page_id))
+        .flatten();
     for chat in chats {
         let payload = match phase {
-            PageActionPhase::Pending => json!({
-                "type": "pageSubmitPending",
-                "pageId": page_id,
-                "seenOnly": seen_only,
-                "atMs": action.created_at_ms,
-            }),
+            PageActionPhase::Pending => pending.clone().unwrap_or_default(),
+            PageActionPhase::Settled if change => {
+                json!({ "type": "pageChangeSettled", "pageId": page_id })
+            }
             PageActionPhase::Settled => json!({
                 "type": "pageSubmitSettled",
                 "pageId": page_id,
@@ -215,7 +381,7 @@ fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'
                     ""
                 };
                 json!({
-                    "type": "pageSubmitFailed",
+                    "type": if change { "pageChangeFailed" } else { "pageSubmitFailed" },
                     "pageId": page_id,
                     "error": report_error,
                 })
@@ -464,9 +630,16 @@ fn queued_action(id: &str, cx: &App) -> Option<PendingAction> {
 /// Writes the action to client storage, off the app's thread, skipping if a newer snapshot or
 /// `forget()` has already superseded `generation`.
 async fn keep(action: &PendingAction, generation: u64, cx: &mut AsyncApp) {
-    let Ok(raw) = serde_json::to_string(action) else {
+    let Ok(mut raw) = serde_json::to_string(action) else {
         return;
     };
+    // Counted as client storage does, twice over. The words are kept whatever the pictures weigh.
+    if raw.len() as i64 * 2 > STORE.max_entry_bytes
+        && let Some(words) =
+            without_pictures(action).and_then(|action| serde_json::to_string(&action).ok())
+    {
+        raw = words;
+    }
     let id = action.id.clone();
     let stored = key(&id);
     cx.background_executor()
@@ -512,9 +685,10 @@ async fn try_until_settled(id: String, cx: &mut AsyncApp) {
             Ok(_) if action.kind.is_gxserver_call() => call(&action, cx).await,
             Ok(url) => {
                 let body = action.body.clone();
+                let timeout = Duration::from_millis(pending_action_try_timeout_ms(&action));
                 let (status, error) = cx
                     .background_executor()
-                    .spawn(async move { post(&url, &body) })
+                    .spawn(async move { post(&url, &body, timeout) })
                     .await;
                 pending_action_outcome(action.kind, status, error.as_deref())
             }
@@ -569,7 +743,10 @@ fn settle(id: &str, outcome: PendingActionOutcome, cx: &mut App) -> Option<Durat
 }
 
 /// The remote computer's current tunnel to its gxserver, asked of any window that knows it.
-fn remote_target(machine_id: &str, cx: &mut App) -> Option<GpuiRemoteGxserverRequestTarget> {
+pub(crate) fn remote_target(
+    machine_id: &str,
+    cx: &mut App,
+) -> Option<GpuiRemoteGxserverRequestTarget> {
     let apps = cx
         .try_global::<PendingActions>()
         .map(|queue| queue.apps.clone())
@@ -633,7 +810,11 @@ fn landed(action: &PendingAction, reply: &Value, cx: &mut App) {
         PendingActionKind::ShareLink => {
             crate::app::window::share_link_popover::share_link_created(action, reply, cx);
         }
-        PendingActionKind::PageSend | PendingActionKind::PageArchive => {}
+        PendingActionKind::PageSend
+        | PendingActionKind::PageArchive
+        | PendingActionKind::PageChange
+        | PendingActionKind::PageDismiss
+        | PendingActionKind::PageSnooze => {}
     }
 }
 
@@ -647,9 +828,9 @@ pub(crate) fn first_app(cx: &App) -> Option<Entity<GhostexGpuiApp>> {
 
 /// Posts `body` to `url` as the page itself does (plain text); the status, `None` when gxserver
 /// was not reached, and the answer's `error` text.
-fn post(url: &str, body: &str) -> (Option<u16>, Option<String>) {
+fn post(url: &str, body: &str, timeout: Duration) -> (Option<u16>, Option<String>) {
     let config = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_millis(PENDING_ACTION_TRY_TIMEOUT_MS)))
+        .timeout_global(Some(timeout))
         .http_status_as_error(false)
         .proxy(None)
         .build();

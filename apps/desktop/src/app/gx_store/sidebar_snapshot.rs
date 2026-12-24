@@ -369,6 +369,7 @@ pub(super) fn snapshot_from_view(
     let phase = web_time::Instant::now();
 
     let snapshot = NativeSidebarSnapshot {
+        lists_lanes: false,
         scroll_scope: view.scroll_scope.clone(),
         rename_request: input.rename_request.clone(),
         reveal_request: input.reveal_request.clone(),
@@ -430,6 +431,7 @@ pub(super) fn snapshot_from_view(
             )
             .collect(),
         spaces_enabled: view.spaces_enabled,
+        hide_project_icons: view.hide_project_icons,
         bots_enabled: view.bots_enabled,
         bots_mode: view.bots_mode,
         autopilot_available: view.autopilot_available,
@@ -524,9 +526,20 @@ fn native_group(
     sessions: Vec<Arc<NativeSidebarSession>>,
     cache: &mut SnapshotCache,
 ) -> NativeSidebarGroup {
+    let buttons = group_menus(group, menus, cache);
+    group_element(group, menus, sessions, buttons)
+}
+
+/// A group as the renderer draws it, with its menu and its header's buttons.
+pub(super) fn group_element(
+    group: &GroupView,
+    menus: &SidebarMenus<'_>,
+    sessions: Vec<Arc<NativeSidebarSession>>,
+    (menu, header_actions): (Arc<Value>, Arc<Vec<Value>>),
+) -> NativeSidebarGroup {
     let core = &group.core;
-    let (menu, header_actions) = group_menus(group, menus, cache);
     NativeSidebarGroup {
+        lane: core.lane.clone().map(Arc::new),
         title_tooltip: core.title_tooltip.clone(),
         group_id: core.group_id.clone(),
         storage_id: core.storage_id.clone(),
@@ -933,6 +946,11 @@ fn build_session(
         Value::from(row.queued_prompt_failed_count.unwrap_or(0)),
     );
     insert_optional(&mut details, "timerLabel", timer_label);
+    insert_optional(
+        &mut details,
+        "workLabel",
+        row.work_in_progress.map(|work| work.label().to_string()),
+    );
     insert_optional(&mut details, "lastInteractionLabel", last_interaction_label);
     let delayed = row.delayed_send.as_ref();
     insert_optional(
@@ -1059,6 +1077,10 @@ fn build_session(
     // The project of a thread drawn under a coordinator of another project (gx-core
     // `sidebar_view/thread_fold.rs`), drawn by native_sidebar/threads.rs.
     insert_optional(&mut details, "threadProject", row.thread_project.clone());
+    // A chat put with a project of another computer (gx-core `sidebar_view/placed_chats.rs`).
+    if let Some(is_out_of_reach) = row.is_out_of_reach {
+        details.insert("stale".to_string(), json!(is_out_of_reach));
+    }
     // The worktree of a session its parent project lists (gx-core `sidebar_view/worktree_fold.rs`),
     // drawn by native_sidebar/threads.rs.
     if let Some(worktree) = &row.worktree {
@@ -1203,6 +1225,7 @@ pub(crate) fn insert_coordinator_nesting(
                 "older": nesting.older_threads,
                 "olderShown": nesting.older_threads_shown,
                 "finished": nesting.finished_threads,
+                "olderAreSubworkers": nesting.older_are_subworkers,
                 "cleanupOffers": nesting.cleanup_offers,
                 "autoCleaned": nesting.auto_cleaned,
                 "autoCleanedUndo": nesting.auto_cleaned_undo,

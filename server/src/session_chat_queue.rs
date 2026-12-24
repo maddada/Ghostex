@@ -49,8 +49,12 @@ pub(crate) const PAUSED_WAIT_REASON: &str =
     "Paused. It stays at the bottom of the queue and won't send until you resume it.";
 pub(crate) const PAUSED_WAIT_LABEL: &str = "Paused";
 
-/// Reason stamped on a row that was mid-delivery when the daemon went down.
-/// Never silently re-sent: the agent may already have received it.
+/// What a message held back by one that was not sent shows (`held_behind_failed`).
+pub(crate) const BEHIND_FAILED_WAIT_REASON: &str =
+    "An earlier message wasn't sent. Retry that one or remove it, and this one follows.";
+pub(crate) const BEHIND_FAILED_WAIT_LABEL: &str = "Held back";
+
+/// Kept on a `queued` row that was mid-delivery when gxserver went down (`recover_session_chat_queue_after_restart`): the agent may already have it, so its delivery reads the transcript first. Never on the wire.
 pub const SESSION_CHAT_QUEUE_RESTART_REASON: &str =
     "gxserver restarted while this prompt was being delivered.";
 
@@ -78,6 +82,10 @@ pub struct SessionChatQueuedPrompt {
     /// Optional on the wire: a client from before it shows the sentence alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_label: Option<String>,
+    /// The message waits for an account and can go in anyway (accounts/limit_hold.rs): its card in
+    /// the chat offers Send now. Written only then; a client from before it shows no button.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub send_now: bool,
     pub created_at: String,
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -85,6 +93,13 @@ pub struct SessionChatQueuedPrompt {
     /// The user paused it (`set_prompt_paused`). Always written, so its presence tells a client
     /// this gxserver can pause rows; a client from before it ignores the field.
     pub paused: bool,
+    /// A gxserver restart cut this row's delivery off (`recover_session_chat_queue_after_restart`).
+    #[serde(skip)]
+    pub after_restart: bool,
+    /// Why Ghostex queued this `/compact` (chat_compactions.rs), which the chat then does not show
+    /// as a message of the user's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compact_reason: Option<String>,
 }
 
 /// What a waiting row shows: the full sentence and the status chip's short label.
@@ -92,6 +107,7 @@ pub struct SessionChatQueuedPrompt {
 pub(crate) struct QueueWait {
     pub text: String,
     pub label: String,
+    pub send_now: bool,
 }
 
 /// The waiting reasons the scheduler shows, by prompt id. In memory only: a reason is a reading
@@ -174,6 +190,8 @@ pub struct SessionChatQueueSnapshot {
     /// When gxserver restarted this session's agent after its Native host died mid-turn, oldest
     /// first (`session_chat_agent_restarts::read_agent_restarted_at`).
     pub agent_restarted_at: Vec<i64>,
+    /// How this chat's secret requests ended, oldest first (secret_requests/lines.rs).
+    pub secret_lines: Vec<ghostex_gx_protocol::SecretLine>,
     pub retired_async_question_ids: Vec<String>,
     /// The question forms and pages put off "For later" (`session_chat_open_questions::read_later_ids`).
     pub later_question_ids: Vec<String>,
@@ -237,6 +255,7 @@ impl SessionChatQueueSnapshot {
             "agentRestartedAt".to_string(),
             json!(self.agent_restarted_at),
         );
+        target.insert("secretLines".to_string(), json!(self.secret_lines));
         target.insert(
             "laterQuestionIds".to_string(),
             json!(self.later_question_ids),
@@ -364,6 +383,7 @@ impl SessionChatQueueSnapshot {
         revision.push_str(&serde_json::to_string(&self.async_questions_since).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.forked_at).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.agent_restarted_at).unwrap_or_default());
+        revision.push_str(&serde_json::to_string(&self.secret_lines).unwrap_or_default());
         revision
             .push_str(&serde_json::to_string(&self.retired_async_question_ids).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.later_question_ids).unwrap_or_default());
@@ -449,20 +469,45 @@ impl SessionChatQueueSnapshot {
     }
 
     /// The row the scheduler would deliver next, or `None` when the queue is
-    /// empty or blocked behind a `failed`/`sending` head.
+    /// empty, a row is `sending`, or every waiting row is held back.
     ///
-    /// CDXC:SessionChat 2026-10-12 WHY: a startup send marked Not sent (a message the chat already shows as sent, which waited too long for its session to wake or whose session cannot be woken) is passed over instead of blocking the rows behind it; otherwise every later message to that session waited behind it until someone pressed Remove. Retry puts it back in its old place, ahead of them. A failed row queued for the next stop still blocks the queue.
+    /// CDXC:SessionChat 2026-12-24 WHY: a row marked Not sent is passed over instead of blocking the rows behind it. A startup send (a message the chat already shows as sent) always was (2026-10-12); a row queued for the next stop blocked everything after it, and on 2026-12-24 one cut off by a gxserver restart held seven for ten hours, five of them the user's Inbox answers, which the Inbox showed as answered. Only what the user queued themselves for the next stop still waits, behind another message of theirs that failed: "now commit it" must not go in without the work before it, and the row says so (`held_behind_failed`). Retry puts the failed row back in its old place, ahead of the rest.
     ///
     /// CDXC:SessionChat 2026-12-12 DECISION: User: "let me please pause sending a queued item so it stays bottom of queue". A paused row is passed over: it never sends on its own, only through its own Send now, and it sits below every row that is not paused (`settle_paused_order`).
     pub fn deliverable_head(&self) -> Option<&SessionChatQueuedPrompt> {
         self.queue
             .iter()
-            .find(|prompt| {
+            .enumerate()
+            .find(|(at, prompt)| {
                 !prompt.paused
-                    && !(prompt.startup_send && prompt.state == SESSION_CHAT_QUEUE_STATE_FAILED)
+                    && prompt.state != SESSION_CHAT_QUEUE_STATE_FAILED
+                    && !held_behind_failed(&self.queue, *at)
             })
+            .map(|(_, prompt)| prompt)
             .filter(|prompt| prompt.state == SESSION_CHAT_QUEUE_STATE_QUEUED)
     }
+}
+
+/// Whether the waiting row at `at` is held back because an earlier message of the same kind, one the user queued for the next stop, was not sent (CDXC:SessionChat 2026-12-24 on `deliverable_head`).
+fn held_behind_failed(queue: &[SessionChatQueuedPrompt], at: usize) -> bool {
+    let row = &queue[at];
+    row.state == SESSION_CHAT_QUEUE_STATE_QUEUED
+        && !row.paused
+        && queue[..at].iter().any(|earlier| {
+            earlier.state == SESSION_CHAT_QUEUE_STATE_FAILED && !stands_alone(earlier)
+        })
+        && !stands_alone(row)
+}
+
+/// Whether a row means the same whatever came before it: a message sent rather than queued for the next stop, an answer to a question (from the Inbox, a work item, a form or a page), a message from another agent, or a note of Ghostex's own.
+fn stands_alone(row: &SessionChatQueuedPrompt) -> bool {
+    use ghostex_gx_chat_core::transcript::{internal_wake, page_answers};
+    row.startup_send
+        || crate::coordinators::answers_question(&row.text)
+        || !page_answers::answers_page_ids(&row.text).is_empty()
+        || crate::session_chat_queue_undelivered::agent_message_reply_to(&row.text).is_some()
+        || internal_wake::is_internal_coordinator_wake_text(&row.text)
+        || row.text.trim_start().starts_with("<ghostex-")
 }
 
 /*
@@ -619,10 +664,13 @@ pub fn handle_session_chat_queue_endpoint(
                     error_message: None,
                     wait_reason: None,
                     wait_label: None,
+                    send_now: false,
                     created_at: now_iso(),
                     updated_at: now_iso(),
                     version: None,
                     paused: false,
+                    compact_reason: None,
+                    after_restart: false,
                 };
                 let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
                 let mut value = snapshot_value(&snapshot);
@@ -643,6 +691,7 @@ pub fn handle_session_chat_queue_endpoint(
                 &text,
                 startup_send,
                 &images,
+                crate::chat_compactions::cause_param(params),
             )?;
             if let Some(version) = version.as_ref() {
                 crate::session_chat_draft_versions::consume_in(
@@ -834,7 +883,7 @@ pub async fn deliver_session_chat_queued_prompt(
     send: &SessionChatQueueSender,
     hold_when_composer_missing: bool,
 ) -> Result<SessionChatQueueDelivery, DomainStateError> {
-    let (text, images) = {
+    let (text, images, after_restart) = {
         let db = open_gxserver_database(paths).map_err(internal_error)?;
         let session = DomainRepository::new(&db, server_id)
             .get_session(project_id, session_id)?
@@ -877,7 +926,13 @@ pub async fn deliver_session_chat_queued_prompt(
         let send = send.clone();
         tokio::spawn(async move {
             let delivered = claimed
-                .deliver(text, images, &send, hold_when_composer_missing)
+                .deliver(
+                    text,
+                    images,
+                    after_restart,
+                    &send,
+                    hold_when_composer_missing,
+                )
                 .await;
             if delivered.is_err() {
                 claimed.release_if_still_sending();
@@ -904,8 +959,8 @@ pub async fn deliver_session_chat_queued_prompt(
 /// (a paste that the heal retried and restarted for runs over a minute) dropped the delivery
 /// between its claim and its settle. The delivery now runs in its own task, as the other send
 /// requests do (session_chat_send_requests.rs `send_once`), and a delivery that panics or cannot
-/// settle puts its row back as `failed` with Retry. A gxserver that stops mid-delivery fails
-/// the row at its next start (`recover_session_chat_queue_after_restart`).
+/// settle puts its row back as `failed` with Retry. A gxserver that stops mid-delivery
+/// checks the row at its next start (`recover_session_chat_queue_after_restart`).
 #[derive(Clone)]
 struct ClaimedDelivery {
     paths: GxserverPaths,
@@ -959,6 +1014,7 @@ impl ClaimedDelivery {
         &self,
         text: String,
         images: Vec<String>,
+        after_restart: bool,
         send: &SessionChatQueueSender,
         hold_when_composer_missing: bool,
     ) -> Result<SessionChatQueueDelivery, DomainStateError> {
@@ -969,7 +1025,15 @@ impl ClaimedDelivery {
             self.prompt_id.as_str(),
         );
         let outcome = deliver_once(
-            paths, server_id, project_id, session_id, prompt_id, text, images, send,
+            paths,
+            server_id,
+            project_id,
+            session_id,
+            prompt_id,
+            text,
+            images,
+            after_restart,
+            send,
         )
         .await;
         let db = open_gxserver_database(paths).map_err(internal_error)?;
@@ -999,6 +1063,9 @@ impl ClaimedDelivery {
                             || held_for_prompt
                             || held_for_busy
                             || held_for_draft
+                            // Refused before anything was typed: a recovery that was stopped, or is
+                            // not ready yet, never costs the message it was about to carry.
+                            || error.code == crate::accounts::continuation::NOT_READY
                             || error.code
                                 == crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING =>
                     {
@@ -1093,7 +1160,10 @@ impl ClaimedDelivery {
 }
 
 /// CDXC:SessionChat 2026-10-05 WHY:
-/// A row a gxserver restart caught mid-delivery comes back `failed` (SESSION_CHAT_QUEUE_RESTART_REASON), and retrying it used to type it again even when the agent already had it. Each row's delivery is a send in the send ledger (session_chat_send_requests.rs) under `queuedPrompt:<promptId>`: a retry of an interrupted delivery first reads the agent's transcript and, when the prompt is there, settles the row as sent without typing. A prompt the transcript does not show is typed again, because the user retried it after being told the delivery was cut off.
+/// A row whose delivery was cut off used to be typed again on a retry even when the agent already had it. Each row's delivery is a send in the send ledger (session_chat_send_requests.rs) under `queuedPrompt:<promptId>`: a retry of an interrupted delivery first reads the agent's transcript and, when the prompt is there, settles the row as sent without typing. A prompt the transcript does not show is typed again.
+///
+/// CDXC:SessionChat 2026-12-24 WHY:
+/// A row a gxserver restart cut off (`after_restart`) goes again by itself, once the agent stopped, where the transcript was read and does not have it. Where that cannot be told (no transcript to read, a message of only pictures, a command, which transcripts do not record as typed) nobody asked for a second copy, so it fails with its card and Retry types it.
 async fn deliver_once(
     paths: &GxserverPaths,
     server_id: &str,
@@ -1102,25 +1172,40 @@ async fn deliver_once(
     prompt_id: &str,
     text: String,
     images: Vec<String>,
+    after_restart: bool,
     send: &SessionChatQueueSender,
 ) -> Result<(), DomainStateError> {
     use crate::session_chat_send_requests::{
-        begin, begin_again, interrupted_send_arrived, mark_sent, Begin, SendRequestKey,
+        begin, begin_again, interrupted_send_recorded, mark_sent, Begin, SendRequestKey,
+        SEND_OUTCOME_UNKNOWN,
     };
     const ENDPOINT: &str = "queuedPromptDelivery";
     let key = SendRequestKey::new(project_id, session_id, &format!("queuedPrompt:{prompt_id}"));
     let needles = crate::coordinators::delivery_needles(&text);
     let mut begun = begin(paths, &key, ENDPOINT, &needles)?;
     if let Begin::Interrupted { since_ms, needles } = &begun {
-        if interrupted_send_arrived(paths, server_id, &key, *since_ms, needles).await {
+        let recorded = interrupted_send_recorded(paths, server_id, &key, *since_ms, needles).await;
+        if recorded == Some(true) {
             mark_sent(paths, &key, &json!({ "recoveredAfterRestart": true }));
             return Ok(());
         }
+        let cannot_tell = recorded.is_none() || text.trim_start().starts_with(['/', '!']);
         begun = begin_again(paths, &key, ENDPOINT, needles)?;
+        if after_restart && cannot_tell {
+            if let Begin::Send(attempt) = begun {
+                attempt.settle(crate::session_chat_send_requests::Outcome::Refused);
+            }
+            return Err(DomainStateError {
+                code: SEND_OUTCOME_UNKNOWN,
+                message: "Ghostex restarted while this message was being sent. Check the chat, then send it again if it isn't there.".to_string(),
+            });
+        }
     }
     match begun {
         Begin::Send(attempt) => {
-            let outcome = send(text, images).await;
+            let cause = crate::chat_compactions::queued_cause(paths, prompt_id);
+            let outcome =
+                crate::chat_compactions::with_cause(cause.as_deref(), send(text, images)).await;
             attempt.settle(match &outcome {
                 Ok(()) => crate::session_chat_send_requests::Outcome::Sent(json!({})),
                 Err(error) if crate::session_chat_send_requests::submitted_nothing(error.code) => {
@@ -1291,9 +1376,10 @@ pub fn session_has_pending_session_chat_queue(
 
 /*
 Restart recovery. A row left in `sending` is ambiguous — the bytes may have
-reached the agent — so it becomes `failed` with an explicit reason and waits
-for the user to retry or delete it. Re-sending it automatically is exactly the
-mistake `delayed_sends::recover_after_restart` avoids.
+reached the agent — so it goes back in its place with the restart as its mark,
+and its next delivery, at the agent's next stop, first reads the transcript:
+there, it is settled; not there, it is sent; no telling, it fails with its card
+(`deliver_once`). It used to turn `failed` here, silently and for good.
 */
 pub fn recover_session_chat_queue_after_restart(
     paths: &GxserverPaths,
@@ -1317,7 +1403,7 @@ pub fn recover_session_chat_queue_after_restart(
             db.execute(
                 r#"
                 UPDATE session_chat_queued_prompts
-                SET state = 'failed', errorMessage = ?1, updatedAt = ?2, version = ?5
+                SET state = 'queued', errorMessage = ?1, updatedAt = ?2, version = ?5
                 WHERE projectId = ?3 AND sessionId = ?4 AND state = 'sending'
                 "#,
                 params![
@@ -1424,8 +1510,21 @@ fn inbox_versions() -> &'static std::sync::Mutex<std::collections::HashMap<(Stri
     VERSIONS.get_or_init(Default::default)
 }
 
-/// Current monotonic Inbox mutation version for `(project_id, session_id)` in this gxserver
-/// process (starts at 1 so `Some(1)` is always emitted on frames).
+/// The version every session's Inbox has when this gxserver starts: its start time in milliseconds.
+///
+/// CDXC:SessionChat 2026-12-24 WHY:
+/// It started at 1 each time. A chat that is asleep is read without a stream epoch, so a client that kept the chat from the run before (the phone's saved copy) compared the bare versions, took the new run's smaller one for an old answer, and kept its old Inbox: pages without an address after an update that gave them one. Counting on from the start time, a later run is always ahead, for the clients already installed too.
+fn first_inbox_version() -> u64 {
+    static FIRST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *FIRST.get_or_init(|| {
+        u64::try_from(chrono::Utc::now().timestamp_millis())
+            .unwrap_or(1)
+            .max(1)
+    })
+}
+
+/// Current monotonic Inbox mutation version for `(project_id, session_id)`, ahead of every one an
+/// earlier gxserver process gave.
 pub(crate) fn current_inbox_version(project_id: &str, session_id: &str) -> u64 {
     inbox_versions()
         .lock()
@@ -1434,7 +1533,7 @@ pub(crate) fn current_inbox_version(project_id: &str, session_id: &str) -> u64 {
             map.get(&(project_id.to_string(), session_id.to_string()))
                 .copied()
         })
-        .unwrap_or(1)
+        .unwrap_or_else(first_inbox_version)
 }
 
 /// Bumps the monotonic Inbox mutation version for `(project_id, session_id)`.
@@ -1443,19 +1542,19 @@ pub(crate) fn current_inbox_version(project_id: &str, session_id: &str) -> u64 {
 /// reading DB rows so no pre-mutation snapshot can ever carry a version >= a post-mutation one.
 pub(crate) fn bump_inbox_version(project_id: &str, session_id: &str) -> u64 {
     if project_id.is_empty() || session_id.is_empty() {
-        return 1;
+        return first_inbox_version();
     }
     let Ok(mut map) = inbox_versions().lock() else {
-        return 1;
+        return first_inbox_version();
     };
     let entry = map
         .entry((project_id.to_string(), session_id.to_string()))
-        .or_insert(1);
+        .or_insert_with(first_inbox_version);
     *entry = entry.saturating_add(1);
     *entry
 }
 
-fn read_snapshot(
+pub(crate) fn read_snapshot(
     db: &Connection,
     project_id: &str,
     session_id: &str,
@@ -1482,14 +1581,14 @@ fn read_snapshot(
             .prepare(
                 r#"
                 SELECT promptId, text, state, errorMessage, createdAt, updatedAt, startupSend,
-                  imagePaths, version, paused
+                  imagePaths, version, paused, compactReason
                 FROM session_chat_queued_prompts
                 WHERE projectId = ?1 AND sessionId = ?2
                 ORDER BY position, createdAt, promptId
                 "#,
             )
             .map_err(sql_error)?;
-        let queue = statement
+        let mut queue = statement
             .query_map(params![project_id, session_id], |row| {
                 let id: String = row.get(0)?;
                 let state: String = row.get(2)?;
@@ -1499,29 +1598,41 @@ fn read_snapshot(
                     Some(QueueWait {
                         text: PAUSED_WAIT_REASON.to_string(),
                         label: PAUSED_WAIT_LABEL.to_string(),
+                        send_now: false,
                     })
                 } else {
                     queue_wait_reason(&id)
                 };
+                let send_now = wait.as_ref().is_some_and(|wait| wait.send_now);
                 let (wait_reason, wait_label) = wait.map(|wait| (wait.text, wait.label)).unzip();
+                let (error_message, after_restart) = split_restart_mark(&state, row.get(3)?);
                 Ok(SessionChatQueuedPrompt {
+                    send_now,
                     wait_reason,
                     wait_label,
                     id,
                     text: row.get(1)?,
                     state,
-                    error_message: row.get(3)?,
+                    error_message,
+                    after_restart,
                     created_at: row.get(4)?,
                     updated_at: row.get(5)?,
                     startup_send: row.get(6)?,
                     image_paths: crate::session_chat_queue_attachments::decode(row.get(7)?),
                     version: u64::try_from(version).ok(),
                     paused,
+                    compact_reason: row.get(10)?,
                 })
             })
             .map_err(sql_error)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(sql_error)?;
+        for at in 0..queue.len() {
+            if held_behind_failed(&queue, at) {
+                queue[at].wait_reason = Some(BEHIND_FAILED_WAIT_REASON.to_string());
+                queue[at].wait_label = Some(BEHIND_FAILED_WAIT_LABEL.to_string());
+            }
+        }
         let draft = crate::session_chat_draft_versions::read(db, project_id, session_id)?;
         let lists = crate::session_chat_open_questions::frame_lists(db, project_id, session_id);
         Ok(SessionChatQueueSnapshot {
@@ -1538,6 +1649,7 @@ fn read_snapshot(
             agent_restarted_at: crate::session_chat_agent_restarts::read_agent_restarted_at(
                 db, project_id, session_id,
             ),
+            secret_lines: crate::secret_requests::read_secret_lines(db, project_id, session_id),
             later_question_ids: lists.later,
             later_question_until: lists.until,
             unavailable_modes: crate::session_chat_mode_availability::read_unavailable_modes(
@@ -1618,6 +1730,7 @@ fn append_prompt(
     text: &str,
     startup_send: bool,
     images: &[String],
+    compact_reason: Option<&str>,
 ) -> Result<SessionChatQueuedPrompt, DomainStateError> {
     with_write_tx(db, |db| {
         let count: i64 = db
@@ -1658,18 +1771,22 @@ fn append_prompt(
             error_message: None,
             wait_reason: None,
             wait_label: None,
+            send_now: false,
             created_at: now_iso(),
             updated_at: now_iso(),
             version: Some(next_version),
             paused: false,
+            compact_reason: compact_reason.map(str::to_string),
+            after_restart: false,
         };
         db.execute(
             r#"
             INSERT INTO session_chat_queued_prompts (
               promptId, projectId, sessionId, position, text,
-              state, errorMessage, createdAt, updatedAt, startupSend, imagePaths, version
+              state, errorMessage, createdAt, updatedAt, startupSend, imagePaths, version,
+              compactReason
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, 'queued', NULL, ?6, ?6, ?7, ?8, ?9)
+            VALUES (?1, ?2, ?3, ?4, ?5, 'queued', NULL, ?6, ?6, ?7, ?8, ?9, ?10)
             "#,
             params![
                 prompt.id,
@@ -1681,6 +1798,7 @@ fn append_prompt(
                 prompt.startup_send,
                 crate::session_chat_queue_attachments::encode(&prompt.image_paths),
                 next_version as i64,
+                prompt.compact_reason,
             ],
         )
         .map_err(|error| {
@@ -1704,7 +1822,16 @@ pub(crate) fn enqueue_session_chat_prompt(
     text: &str,
     startup_send: bool,
 ) -> Result<SessionChatQueuedPrompt, DomainStateError> {
-    append_prompt(None, db, project_id, session_id, text, startup_send, &[])
+    append_prompt(
+        None,
+        db,
+        project_id,
+        session_id,
+        text,
+        startup_send,
+        &[],
+        None,
+    )
 }
 
 /// Replaces the text of a queued (not yet sending or failed) prompt in place, returning true if the
@@ -2266,7 +2393,7 @@ fn claim_prompt(
     project_id: &str,
     session_id: &str,
     prompt_id: &str,
-) -> Result<(String, Vec<String>), DomainStateError> {
+) -> Result<(String, Vec<String>, bool), DomainStateError> {
     with_write_tx(db, |db| {
         let prompt = read_prompt(db, project_id, session_id, prompt_id)?;
         if prompt.state == SESSION_CHAT_QUEUE_STATE_SENDING {
@@ -2292,7 +2419,7 @@ fn claim_prompt(
                 "This message is going to the agent now, so it can't be changed.",
             ));
         }
-        Ok((prompt.text, prompt.image_paths))
+        Ok((prompt.text, prompt.image_paths, prompt.after_restart))
     })
 }
 
@@ -2530,6 +2657,16 @@ fn fail_prompt(
     Ok(())
 }
 
+/// A row's `errorMessage` as clients see it, and whether it is the restart's mark on a waiting row instead.
+fn split_restart_mark(state: &str, error_message: Option<String>) -> (Option<String>, bool) {
+    if state != SESSION_CHAT_QUEUE_STATE_FAILED
+        && error_message.as_deref() == Some(SESSION_CHAT_QUEUE_RESTART_REASON)
+    {
+        return (None, true);
+    }
+    (error_message, false)
+}
+
 fn read_prompt(
     db: &Connection,
     project_id: &str,
@@ -2539,7 +2676,7 @@ fn read_prompt(
     db.query_row(
         r#"
         SELECT promptId, text, state, errorMessage, createdAt, updatedAt, startupSend, imagePaths,
-          version, paused
+          version, paused, compactReason
         FROM session_chat_queued_prompts
         WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3
         "#,
@@ -2547,22 +2684,27 @@ fn read_prompt(
         |row| {
             let id: String = row.get(0)?;
             let version: i64 = row.get(8)?;
-            let (wait_reason, wait_label) = queue_wait_reason(&id)
-                .map(|wait| (wait.text, wait.label))
-                .unzip();
+            let wait = queue_wait_reason(&id);
+            let send_now = wait.as_ref().is_some_and(|wait| wait.send_now);
+            let (wait_reason, wait_label) = wait.map(|wait| (wait.text, wait.label)).unzip();
+            let state: String = row.get(2)?;
+            let (error_message, after_restart) = split_restart_mark(&state, row.get(3)?);
             Ok(SessionChatQueuedPrompt {
+                send_now,
                 wait_reason,
                 wait_label,
                 id,
                 text: row.get(1)?,
-                state: row.get(2)?,
-                error_message: row.get(3)?,
+                state,
+                error_message,
+                after_restart,
                 created_at: row.get(4)?,
                 updated_at: row.get(5)?,
                 startup_send: row.get(6)?,
                 image_paths: crate::session_chat_queue_attachments::decode(row.get(7)?),
                 version: u64::try_from(version).ok(),
                 paused: row.get(9)?,
+                compact_reason: row.get(10)?,
             })
         },
     )

@@ -43,6 +43,10 @@ pub fn notice_visible(state: &ChatState) -> bool {
     if key == questions.answered_notice_key || key == questions.released_notice_key {
         return false;
     }
+    if notice.kind == "agentError" && crate::transcript::api_errors::card_covers_agent_error(state)
+    {
+        return false;
+    }
     if notice.kind == "streamError"
         && crate::transcript::api_errors::card_covers_stream_notice(state)
     {

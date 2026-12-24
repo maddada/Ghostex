@@ -1,6 +1,6 @@
 //! `ghostex coordinator setup`: the setup every coordinator shares, kept by gxserver
 //! (coordinators/settings.rs) and changed by the user in Settings > Coordinators. `show` prints it,
-//! `weekly-cap` sets the weekly cap when the user states one in words, `welcome` prints a new
+//! `threads` and `low-usage` change it when the user asks (agent_controls.rs), `welcome` prints a new
 //! coordinator's first reply line, and `explain` shows the How coordinators work page Ghostex
 //! ships.
 //!
@@ -20,7 +20,7 @@ use crate::ghostex_cli::{
 };
 
 /// What the verbs of the retired interview answer.
-const MOVED: &str = "The coordinator setup is in Settings > Coordinators now: one setup every coordinator shares, which only the user changes there (`ghostex settings open --tab coordinators` opens it for them). There is no interview, no copy and no feature ideas step. `ghostex coordinator setup show` prints what threads use; for what this coordinator alone should do differently, save a memory note once the user says so.";
+const MOVED: &str = "The coordinator setup is in Settings > Coordinators now: one setup every coordinator shares, which the user changes there (`ghostex settings open --tab coordinators` opens it for them); when they ask you to change which model threads use, `ghostex coordinator setup threads` asks them for a tap. There is no interview, no copy and no feature ideas step. `ghostex coordinator setup show` prints what threads use; for what this coordinator alone should do differently, save a memory note once the user says so.";
 
 pub(super) fn setup(args: &[String]) -> CliResult<()> {
     let verb = args.first().map(String::as_str).unwrap_or("show");
@@ -30,10 +30,14 @@ pub(super) fn setup(args: &[String]) -> CliResult<()> {
         "show" => show(&parsed),
         "explain" => explain(rest),
         "welcome" => welcome(&parsed),
-        "weekly-cap" => super::thread_account::weekly_cap_command(&parsed),
+        "threads" | "low-usage" => crate::ghostex_cli::agent_controls::thread_setup(verb, &parsed),
+        // Removed on 2026-12-24 (thread_account.rs); an agent's older notes may still name it.
+        "weekly-cap" => Err(CliError::Other(
+            "Ghostex has no weekly cap any more. start-thread picks the account with the most room left.".into(),
+        )),
         "page" | "save" | "copy" | "suggest" => Err(CliError::Other(MOVED.into())),
         other => Err(CliError::Other(format!(
-            "Unknown setup command: {other}. Use show, welcome, weekly-cap or explain (ghostex coordinator setup --help)."
+            "Unknown setup command: {other}. Use show, threads, low-usage, welcome or explain (ghostex coordinator setup --help)."
         ))),
     }
 }
@@ -89,7 +93,7 @@ fn show(parsed: &ParsedArgs) -> CliResult<()> {
         print_json(&json!({ "setup": setup, "computers": settings["computers"] }));
         return Ok(());
     }
-    println!("The shared setup (Settings > Coordinators, which only the user changes):");
+    println!("The shared setup (Settings > Coordinators; `setup threads` and `setup low-usage` ask the user first):");
     for (key, flag, words) in [
         ("large", "large", "Large work"),
         ("hard", "focused", "Focused work"),
@@ -101,13 +105,6 @@ fn show(parsed: &ParsedArgs) -> CliResult<()> {
         );
     }
     println!("  When usage runs low: {}.", low_words(setup));
-    match setup["weeklyCap"].as_f64() {
-        Some(cap) => println!(
-            "  Weekly cap: start-thread never picks an account at or over {}% of its weekly window.",
-            cap.round()
-        ),
-        None => println!("  Weekly cap: none."),
-    }
     let allowed: Vec<&str> = settings["computers"]
         .as_array()
         .into_iter()
@@ -115,7 +112,28 @@ fn show(parsed: &ParsedArgs) -> CliResult<()> {
         .filter(|computer| computer["allowed"] == true)
         .filter_map(|computer| computer["name"].as_str())
         .collect();
-    println!("  Computers threads may run on: {}.", allowed.join(", "));
+    // A gxserver older than the rules only knows on and off.
+    let rule_words =
+        |rule: &str| crate::free_computers::rules::Rule::from_word(rule).map(|rule| rule.label());
+    let ruled: Vec<String> = settings["computers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|computer| {
+            let rule = rule_words(computer["rule"].as_str()?)?;
+            Some(format!("{}: {rule}", computer["name"].as_str()?))
+        })
+        .collect();
+    if ruled.is_empty() {
+        println!("  Computers threads may run on: {}.", allowed.join(", "));
+        return Ok(());
+    }
+    println!("  When agents may start work: {}.", ruled.join(", "));
+    println!(
+        "  The user is away after {} minutes without input. Kept free: {} GB of memory, {} GB of storage.",
+        settings["awayAfterMinutes"], settings["keepFree"]["memoryGb"], settings["keepFree"]["storageGb"]
+    );
+    println!("  ghostex computers shows which are free now.");
     Ok(())
 }
 

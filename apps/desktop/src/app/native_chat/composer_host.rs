@@ -1,4 +1,4 @@
-//! The composer as its own view, so a keystroke or scroll collapse/expand redraws the chat box
+//! The composer as its own view, so a keystroke redraws the chat box
 //! without telling the chat that anything the transcript reads changed, and transcript-only scroll
 //! ticks or scrollbar fades replay the composer from cache.
 
@@ -12,7 +12,7 @@ use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
 
 /// CDXC:SessionChat 2026-10-01 WHY:
-/// The transcript is drawn again whenever the chat itself is notified (transcript_host.rs), and every keystroke notified the chat to repaint the composer, so typing laid out the visible rows on every keystroke (twice, with the unchanged snapshot the chat core also sent then, gx-chat-core core.rs): with an expanded "Worked for" group that was about 20 redraws and 100ms of main-thread time a second in the GPUI web build. The composer is drawn in this view instead, and what only the composer shows (the draft, its pills, the caret's picture, the box's height) notifies this view; the chat still renders around it as its ancestor, which recomputes the composer's inset under the rows, and the transcript is drawn again only if that inset moved. Its state stays on `NativeChatView`, like the transcript's; this view only draws. The maximized composer is drawn by its own window, which follows the chat, so there `notify_composer` notifies the chat.
+/// The transcript is drawn again whenever the chat itself is notified (transcript_host.rs), and every keystroke notified the chat to repaint the composer, so typing laid out the visible rows on every keystroke (twice, with the unchanged snapshot the chat core also sent then, gx-chat-core core.rs): with an expanded "Worked for" group that was about 20 redraws and 100ms of main-thread time a second in the GPUI web build. The composer is drawn in this view instead, and what only the composer shows (the draft, its pills, the caret's picture, the box's height) notifies this view; the chat still renders around it as its ancestor, and the transcript is drawn again only if the box's height moved its end. Its state stays on `NativeChatView`, like the transcript's; this view only draws. The maximized composer is drawn by its own window, which follows the chat, so there `notify_composer` notifies the chat.
 ///
 /// When overlaid over a fixed-height `TranscriptHost`, this view fills the transcript stage's
 /// bounds via `.cached(absolute().inset_0())` and bottom-aligns the composer band with
@@ -25,7 +25,6 @@ pub(crate) struct ComposerHost {
     drawn_glass: bool,
     drawn_art_active: bool,
     drawn_maximized: bool,
-    drawn_collapsed: bool,
     drawn_scale: f32,
     drawn_text_width: f32,
 }
@@ -48,7 +47,6 @@ impl Render for ComposerHost {
                     self.drawn_glass = glass;
                     self.drawn_art_active = art_active;
                     self.drawn_maximized = maximized;
-                    self.drawn_collapsed = chat.composer_collapsed();
                     self.drawn_scale = p.scale;
                     self.drawn_text_width = chat.held_text_width.unwrap_or(chat.frame_text_width);
 
@@ -56,62 +54,19 @@ impl Render for ComposerHost {
                     if maximized {
                         return content;
                     }
-                    let animating = chat.composer_animation.is_animating();
-                    let collapsed = chat.composer_animation.shown_collapsed();
                     let outer_bounds = chat.composer_outer_bounds.clone();
-                    let expanded_height = chat.composer_expanded_outer_height.clone();
-                    let collapsed_height = chat.composer_collapsed_outer_height.clone();
-                    let overlay_travel = chat.composer_overlay_travel.clone();
-                    let travel_now =
-                        ((chat.composer_animation.collapse_travel(p.scale) * 2.0).round() * 0.5)
-                            .max(0.0);
+                    let outer_height = chat.composer_outer_height.clone();
                     let measure = gpui::canvas(
                         move |bounds, window, cx| {
                             outer_bounds.set(bounds);
-                            let h = (bounds.size.height.as_f32() * 2.0).round() * 0.5;
-                            if h <= 0.0 || !h.is_finite() {
+                            let height = (bounds.size.height.as_f32() * 2.0).round() * 0.5;
+                            if height <= 0.0
+                                || !height.is_finite()
+                                || (outer_height.get() - height).abs() < 0.5
+                            {
                                 return;
                             }
-                            let prev_expanded = expanded_height.get();
-                            if prev_expanded > 0.0 && animating {
-                                return;
-                            }
-                            let prev_collapsed = collapsed_height.get();
-                            if collapsed {
-                                if prev_expanded <= 0.0 {
-                                    let est_expanded = ((h + travel_now) * 2.0).round() * 0.5;
-                                    collapsed_height.set(h);
-                                    expanded_height.set(est_expanded);
-                                    overlay_travel.set(travel_now.min(est_expanded));
-                                } else if prev_collapsed <= 0.0 {
-                                    collapsed_height.set(h);
-                                    if h > prev_expanded {
-                                        expanded_height.set(h);
-                                    }
-                                } else {
-                                    if (prev_collapsed - h).abs() < 1.0 {
-                                        return;
-                                    }
-                                    // A structural change while collapsed (e.g. a banner or card
-                                    // appearing above the box) shifts both resting heights equally.
-                                    let delta = h - prev_collapsed;
-                                    collapsed_height.set(h);
-                                    expanded_height.set((prev_expanded + delta).max(h));
-                                }
-                            } else {
-                                let next_travel = travel_now.min(h);
-                                let prev_travel = overlay_travel.get();
-                                let travel_changed = prev_collapsed <= 0.0
-                                    && (prev_travel - next_travel).abs() >= 1.0;
-                                if (prev_expanded - h).abs() < 1.0 && !travel_changed {
-                                    return;
-                                }
-                                expanded_height.set(h);
-                                if prev_collapsed > 0.0 && h < prev_collapsed {
-                                    collapsed_height.set(h);
-                                }
-                                overlay_travel.set(next_travel);
-                            }
+                            outer_height.set(height);
                             let chat_weak = chat_weak.clone();
                             window.defer(cx, move |_, cx| {
                                 let _ = chat_weak.update(cx, |_, cx| cx.notify());
@@ -145,16 +100,6 @@ impl Render for ComposerHost {
                             ))
                             .into_any_element()
                     });
-                    let composer_backdrop = if glass {
-                        crate::app::helpers::window_art_exact_backdrop(cx)
-                    } else {
-                        None
-                    };
-                    let composer_art_panel = if glass {
-                        chat.art_reading_panel(&p)
-                    } else {
-                        None
-                    };
                     div()
                         .size_full()
                         .flex()
@@ -182,8 +127,6 @@ impl Render for ComposerHost {
                                 .on_drop(cx.listener(NativeChatView::drop_composer_files))
                                 .on_drop(cx.listener(NativeChatView::drop_composer_session_rows))
                                 .when(!glass, |band| band.bg(p.background))
-                                .children(composer_backdrop)
-                                .children(composer_art_panel)
                                 .child(composer_band),
                         )
                         .into_any_element()
@@ -211,7 +154,6 @@ impl NativeChatView {
         };
         if window.view_is_pending_render(host.entity_id())
             || (!animation_only && window.view_was_notified(cx.entity_id()))
-            || self.composer_animation.is_animating()
             || self.disclosure_motion.borrow().running()
         {
             return true;
@@ -224,7 +166,6 @@ impl NativeChatView {
             || state.drawn_glass != glass
             || state.drawn_art_active != crate::app::helpers::window_art_active()
             || state.drawn_maximized != maximized
-            || state.drawn_collapsed != self.composer_collapsed()
             || (state.drawn_scale - p.scale).abs() >= 0.001
             || (state.drawn_text_width - text_width).abs() >= 0.5
     }
@@ -250,7 +191,6 @@ impl NativeChatView {
                     drawn_glass: false,
                     drawn_art_active: false,
                     drawn_maximized: false,
-                    drawn_collapsed: false,
                     drawn_scale: 0.0,
                     drawn_text_width: 0.0,
                 })

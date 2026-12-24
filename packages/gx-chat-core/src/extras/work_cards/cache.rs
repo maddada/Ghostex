@@ -301,7 +301,7 @@ pub struct DockInputs {
     board_answer_versions: BTreeMap<String, String>,
     status_note_reopening: std::collections::BTreeSet<String>,
     work_snoozed: BTreeMap<String, crate::state::WorkSnoozeEntry>,
-    page_question_counts: BTreeMap<String, (u64, u64)>,
+    page_question_counts: BTreeMap<String, (u64, u64, u64)>,
     answered_page_ids: std::collections::BTreeSet<String>,
     pending_page_submits: BTreeMap<String, crate::state::PendingPageSubmit>,
     pending_page_withdrawals: BTreeMap<String, crate::state::PendingPageWithdrawal>,
@@ -313,6 +313,7 @@ pub struct DockInputs {
         std::collections::BTreeSet<String>,
     ),
     inbox_statuses_all: bool,
+    inbox_review: super::inbox_review::ReviewState,
     inbox_statuses_section_all: std::collections::BTreeMap<String, bool>,
     being_built_reading: Option<String>,
     being_built_dropped: std::collections::BTreeSet<String>,
@@ -383,6 +384,7 @@ impl DockInputs {
             command_runs: p.command_runs.clone(),
             inbox_pings_read: (p.inbox_pings.read.clone(), p.inbox_pings.unread.clone()),
             inbox_statuses_all: p.inbox_statuses.all,
+            inbox_review: p.inbox_review.clone(),
             inbox_statuses_section_all: p.inbox_statuses.all_map(),
             being_built_reading: p.being_built.reading.clone(),
             being_built_dropped: p.being_built.dropped.clone(),
@@ -445,6 +447,7 @@ impl DockInputs {
             command_runs,
             inbox_pings_read,
             inbox_statuses_all,
+            inbox_review,
             inbox_statuses_section_all,
             being_built_reading,
             being_built_dropped,
@@ -517,6 +520,7 @@ impl DockInputs {
             || inbox_pings_read.0 != p.inbox_pings.read
             || inbox_pings_read.1 != p.inbox_pings.unread
             || *inbox_statuses_all != p.inbox_statuses.all
+            || *inbox_review != p.inbox_review
             || *inbox_statuses_section_all != p.inbox_statuses.all_map()
             || *being_built_reading != p.being_built.reading
             || *being_built_dropped != p.being_built.dropped
@@ -599,7 +603,7 @@ fn dock_changes_at(
         // Finished notes can be the only ticking rows. They come from needsYou.statuses,
         // outside the asks and pages checked below.
         for row in dock["statuses"]["rows"].as_array().into_iter().flatten() {
-            if row["section"] == "finished" {
+            if row["section"] != "suggestions" {
                 if let Some(at) = row["at"].as_i64() {
                     note(next_age(at));
                 }

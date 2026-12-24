@@ -52,8 +52,18 @@ impl GhostexGpuiApp {
             );
             return;
         };
+        if message.action == GpuiSidebarNativeProjectPathAction::OpenRemoteSessionTerminal
+            && self.islands_take_remote_session(&reference, message.preferred_interface, cx)
+        {
+            return;
+        }
         let Some(target) = self.gpui_remote_gxserver_request_target(&reference.remote_machine_id)
         else {
+            if message.action == GpuiSidebarNativeProjectPathAction::OpenRemoteSessionTerminal
+                && self.open_remote_chat_while_away(&reference, &message, cx)
+            {
+                return;
+            }
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Remote action unavailable",
@@ -83,32 +93,7 @@ impl GhostexGpuiApp {
         };
 
         if message.action == GpuiSidebarNativeProjectPathAction::OpenRemoteSessionTerminal {
-            let remote_key = GpuiRemoteAttachSessionKey::from(&reference);
-            // CDXC:SessionChat 2026-09-20 WHY:
-            // A remote session click now carries the agent's Default Agent View like a local one, so the same rule
-            // applies: a session that already has a tab owns its recorded view, and only one without a tab yet
-            // takes the launch intent (see `focus_local_workspace_terminal_from_message`).
-            let session_has_tab = self
-                .remote_attach_sessions
-                .get(&remote_key)
-                .copied()
-                .is_some_and(|shell_session_id| {
-                    self.agents_workspace
-                        .pane_id_for_session(shell_session_id)
-                        .is_some()
-                });
-            if message.preferred_interface == GpuiPreferredAgentInterface::Chat && !session_has_tab
-            {
-                self.pending_agents_chat_launch_intents
-                    .insert(GpuiWorkspaceTerminalSessionKey::Remote(remote_key.clone()));
-            }
-            // Every open re-decides the intent, so a stale keep-view left by
-            // a failed plan cannot silence a later plain click.
-            if message.keep_view {
-                self.pending_keep_view_remote_focus.insert(remote_key);
-            } else {
-                self.pending_keep_view_remote_focus.remove(&remote_key);
-            }
+            self.arm_remote_session_open(&reference, &message, cx);
             self.begin_gpui_remote_attach_terminal_open(
                 reference,
                 config,
@@ -118,6 +103,71 @@ impl GhostexGpuiApp {
                 cx,
             );
         }
+    }
+
+    /// Puts a remote session's own project on screen and records how its tab is to open.
+    pub(super) fn arm_remote_session_open(
+        &mut self,
+        reference: &GpuiRemoteAttachSessionReference,
+        message: &GpuiSidebarNativeProjectPathActionMessage,
+        cx: &mut gpui::Context<Self>,
+    ) -> GpuiRemoteAttachSessionKey {
+        let remote_key = GpuiRemoteAttachSessionKey::from(reference);
+        // CDXC:Drafts 2026-12-22 WHY:
+        // GitHub #2073: a project switch drops every pending Chat intent, so one armed before the switch was gone when the chat opened, its first message was never claimed and a handoff to another computer opened an empty chat. The switch comes first, and an intent the caller armed for this session is carried across it. The tab check below also needs the session's own project on screen: tab numbers are per project. The previous selection's follow-up is finished before the switch: left waiting, the open below runs it in the middle, and it publishes the old project, which switches back and drops the intent again (seen from one project of a connected computer to another).
+        let workspace_key = GpuiWorkspaceTerminalSessionKey::Remote(remote_key.clone());
+        let armed = self
+            .pending_agents_chat_launch_intents
+            .contains(&workspace_key);
+        let follow_view = self
+            .pending_agents_chat_launch_follow_view
+            .contains(&workspace_key);
+        self.gx_store_flush_local_selection(cx);
+        self.swap_agents_workspace_to_project_id(
+            Some(gpui_remote_scoped_project_id(
+                remote_key.remote_machine_id.as_str(),
+                remote_key.project_id.as_str(),
+            )),
+            cx,
+        );
+        if armed {
+            self.pending_agents_chat_launch_intents
+                .insert(workspace_key.clone());
+        }
+        if follow_view {
+            self.pending_agents_chat_launch_follow_view
+                .insert(workspace_key.clone());
+        }
+        // CDXC:SessionChat 2026-09-20 WHY:
+        // A remote session click now carries the agent's Default Agent View like a local one, so the same rule
+        // applies: a session that already has a tab owns its recorded view, and only one without a tab yet
+        // takes the launch intent (see `focus_local_workspace_terminal_from_message`). A session this app just
+        // created takes it either way: its tab came from the new row, not from a view the user chose
+        // (see `arm_created_session_chat_launch_intent`).
+        let session_has_tab = self
+            .remote_attach_sessions
+            .get(&remote_key)
+            .copied()
+            .is_some_and(|shell_session_id| {
+                self.agents_workspace
+                    .pane_id_for_session(shell_session_id)
+                    .is_some()
+            });
+        if message.preferred_interface == GpuiPreferredAgentInterface::Chat
+            && (message.created || !session_has_tab)
+        {
+            self.pending_agents_chat_launch_intents
+                .insert(workspace_key);
+        }
+        // Every open re-decides the intent, so a stale keep-view left by
+        // a failed plan cannot silence a later plain click.
+        if message.keep_view {
+            self.pending_keep_view_remote_focus
+                .insert(remote_key.clone());
+        } else {
+            self.pending_keep_view_remote_focus.remove(&remote_key);
+        }
+        remote_key
     }
 
     pub(crate) fn handle_gpui_remote_project_native_action(
@@ -213,14 +263,20 @@ impl GhostexGpuiApp {
                         Ok((reference, plan)) => {
                             let key = GpuiRemoteAttachSessionKey::from(&reference);
                             this.set_sidebar_gxserver_remote_attach_focus_state(&key, cx);
-                            this.open_gpui_remote_attach_terminal(
-                                reference,
-                                plan,
-                                None,
-                                AgentsWorkspaceNewTerminalPlacement::Tab,
-                                GpuiRemoteAttachOpenIntent::CreatedByThisAction,
+                            if !this.islands_take_remote_session(
+                                &reference,
+                                message.preferred_interface,
                                 cx,
-                            );
+                            ) {
+                                this.open_gpui_remote_attach_terminal(
+                                    reference,
+                                    plan,
+                                    None,
+                                    AgentsWorkspaceNewTerminalPlacement::Tab,
+                                    GpuiRemoteAttachOpenIntent::CreatedByThisAction,
+                                    cx,
+                                );
+                            }
                             this.refresh_gpui_remote_gxserver_presentation_in_background(
                                 &remote_machine_id,
                             );

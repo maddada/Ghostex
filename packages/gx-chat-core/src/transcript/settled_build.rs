@@ -145,14 +145,14 @@ fn build_after(
         }
     }
     // A turn closed after the running turn's chunks: they go, and the turn joins whole below.
-    if settled.has_active() && !seams(&stretch, summary, grouped, coordinator).is_empty() {
+    if settled.has_active() && !seams(&stretch, summary, grouped).is_empty() {
         settled.drop_active();
         stretch = rows_after(settled);
         if !settled.can_follow(&stretch) {
             return None;
         }
     }
-    let mut tail = project_chat_segment(&stretch, working, &settled.redone, grouped, coordinator);
+    let mut tail = project_chat_segment(&stretch, working, &settled.redone, grouped);
     // A prompt or a wake after them restarts the response, which folds what came before it.
     if settled.has_active() && restarts_response(&tail.0) {
         settled.drop_active();
@@ -160,7 +160,7 @@ fn build_after(
         if !settled.can_follow(&stretch) {
             return None;
         }
-        tail = project_chat_segment(&stretch, working, &settled.redone, grouped, coordinator);
+        tail = project_chat_segment(&stretch, working, &settled.redone, grouped);
     }
     let later = settled.later_scans(order, &stretch);
     let scans = later.as_ref().unwrap_or(&settled.prefix_scans);
@@ -184,6 +184,8 @@ fn build_after(
         question_tags,
         askers,
         agent_message_deliveries: state.session.agent_message_deliveries.as_ref(),
+        sent_texts: Some(&view.sent_texts.found),
+        sent_texts_revision: view.sent_texts.revision,
         backfilled: &view.backfilled,
         question_forms: std::cell::OnceCell::from(forms),
         tool_cards: view.effective_tool_cards(),
@@ -215,24 +217,13 @@ fn build_after(
     // Turns a newer accepted prompt has closed since the prefix was settled join it, one chunk
     // each, so the stretch built below is only the newest turn.
     let mut fresh: Vec<Unresolved> = Vec::new();
-    while let Some(&next) = seams(&stretch, summary, grouped, coordinator)
+    while let Some(&next) = seams(&stretch, summary, grouped)
         .first()
         .filter(|_| live_side_question.is_none())
     {
-        let rest = project_chat_segment(
-            &stretch[next..],
-            working,
-            &settled.redone,
-            grouped,
-            coordinator,
-        );
-        let (projection, own_redone) = project_chat_segment(
-            &stretch[..next],
-            false,
-            &settled.redone,
-            grouped,
-            coordinator,
-        );
+        let rest = project_chat_segment(&stretch[next..], working, &settled.redone, grouped);
+        let (projection, own_redone) =
+            project_chat_segment(&stretch[..next], false, &settled.redone, grouped);
         if !own_redone.is_empty() {
             break;
         }
@@ -304,7 +295,7 @@ fn build_after(
             .find(|cut| **cut <= keep)
         {
             let (projection, own_redone) =
-                project_chat_segment(&stretch[..cut], true, &settled.redone, grouped, coordinator);
+                project_chat_segment(&stretch[..cut], true, &settled.redone, grouped);
             if own_redone.is_empty() && !asks_resend(&stretch[..cut]) {
                 let start = settled.messages.len();
                 let eager_from = (settled.render_count() + render_len(&tail.0, summary))
@@ -330,13 +321,7 @@ fn build_after(
                     if !settled.can_follow(&stretch) {
                         return None;
                     }
-                    tail = project_chat_segment(
-                        &stretch,
-                        working,
-                        &settled.redone,
-                        grouped,
-                        coordinator,
-                    );
+                    tail = project_chat_segment(&stretch, working, &settled.redone, grouped);
                 }
             }
         }
@@ -353,7 +338,6 @@ fn build_after(
                 &settled.redone,
                 Some(question),
                 grouped,
-                coordinator,
             );
             let settled_asks = settled.chunks.iter().any(|chunk| {
                 chunk
@@ -451,7 +435,7 @@ fn build_after(
     let tail_queued = std::mem::take(&mut builder.backfill);
     let tail_used = std::mem::take(&mut builder.used);
     drop(builder);
-    drop_hidden_rows(&mut items, &projection, scope.coordinator);
+    drop_hidden_rows(&mut items, &projection);
     let tail_learned = learn_names(&items);
     settled.name_chunks(
         fresh,
@@ -464,14 +448,20 @@ fn build_after(
         cache,
     )?;
     let layers = [&settled.names, &tail_learned];
-    resolve_recipients_after(
+    let tail_lookups = resolve_recipients_after(
         &mut items,
         scope.agent_fleet,
         scope.session_directory,
-        scope.agent_message_deliveries,
+        scope.sent_facts(),
         &layers,
-        false,
     );
+    let text_asks = settled
+        .chunks
+        .iter()
+        .flat_map(|chunk| chunk.lookups.asks())
+        .chain(tail_lookups.asks())
+        .cloned()
+        .collect();
     let worked_turn = latest_worked_turn(&projection.items, working);
     // The call an approval waits on is the newest one: in the stretch, or the prefix has to be
     // built with the mark.
@@ -549,6 +539,7 @@ fn build_after(
             backfill,
             minimap,
             worked_turn,
+            text_asks,
         },
         chunks,
     ))

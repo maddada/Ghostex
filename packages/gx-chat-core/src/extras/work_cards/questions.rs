@@ -234,6 +234,11 @@ pub(super) fn snoozed_question_rows(state: &ChatState, now_ms: i64) -> Vec<(i64,
             // When it is back, in the age's place.
             row["age"] = json!(back_in(back, now_ms));
             row["unsnooze"] = json!({ "type": "questionForLater", "id": id, "later": false });
+            // One that asks nothing keeps the actions it has under Review or Finished.
+            if row["seenOnly"] == true {
+                row["seen"] = row["dismiss"].clone();
+                crate::extras::inbox_review::mark(state, &mut row, None);
+            }
             (back, row)
         })
         .collect()
@@ -271,8 +276,9 @@ fn question_rows_of(
                 // next message (server/src/session_chat_dismissed.rs).
                 //
                 // CDXC:Coordinators 2026-11-25 DECISION:
-                // User (Q4918): the Inbox's Archive says "Seen" on a page and "Not needed" on a
-                // to-do, lives only in the row's menu and the phone's swipe (Q4917). Its small
+                // User (Q4918): the Inbox's Archive says "Seen" on a page (a to-do's word is Dismiss
+                // since 2026-12-24, inbox_menu.rs), lives only in the row's menu and the phone's
+                // swipe (Q4917). Its small
                 // Undo toast went on 2026-12-08 (extras/actions.rs). Statuses (pages that
                 // ask nothing) are the exception since 2026-12-06: their Seen is the row's own
                 // check and they have no menu or swipe (inbox_statuses.rs, Q706).
@@ -447,11 +453,6 @@ fn question_rows_of(
                             "title": title,
                         },
                     });
-                    row["withdraw"] = json!({
-                        "type": "withdrawPage",
-                        "id": asker.id,
-                        "title": title,
-                    });
                 }
                 // Reference in chat and Copy reference name the page itself, or a form's questions
                 // (`item_references.rs`); `mention` above stays the Reply box's name for it.
@@ -465,8 +466,6 @@ fn question_rows_of(
                 };
                 row["mention"] = json!(pointed);
                 row["reference"] = json!(copied);
-                // Its title linked to its page, with its open tags: Copy as Markdown's heading.
-                row["titleLink"] = json!(mention);
             }
             (at, row)
         })
@@ -602,12 +601,14 @@ pub fn settle_page_counts(
             result["questionsAnswered"].as_u64(),
             result["questionsTotal"].as_u64(),
         ) {
+            // An older gxserver sends no single cards.
+            let sent = result["questionsSent"].as_u64().unwrap_or(0);
             if state
                 .extras
                 .panels
                 .page_question_counts
-                .insert(page_id.clone(), (answered, total))
-                != Some((answered, total))
+                .insert(page_id.clone(), (answered, total, sent))
+                != Some((answered, total, sent))
             {
                 changed = true;
             }
@@ -625,7 +626,7 @@ pub fn settle_page_counts(
 }
 
 /// How much a page still asks, after its name in the quieter colour: answered of total ("0/14",
-/// "10/16"; a pick or words in the page's saved draft counts, sent or not), nothing for a page
+/// "10/16"; an answer the reader gave in the page's saved draft counts, sent or not), nothing for a page
 /// that asks nothing and waits to be marked seen. Before its gxserver has said, the questions its
 /// block lists, none answered.
 ///
@@ -638,6 +639,10 @@ pub fn settle_page_counts(
 /// how many questions answered". Page and form rows say answered/total ("0/1", "2/7") in place of
 /// "(N questions)" and "(N/M answered)", following the draft as answers arrive. Supersedes the
 /// 2026-11-11 wording above.
+///
+/// CDXC:LivePages 2026-12-23 DECISION:
+/// On the proposal page for "Send this one" (W874): a page some of whose cards were sent keeps its
+/// one Inbox row, which says how many went ("1 of 22 sent") in place of how many are answered.
 pub(crate) fn page_count(
     state: &ChatState,
     asker: &crate::transcript::open_questions::Asker,
@@ -648,13 +653,16 @@ pub(crate) fn page_count(
     if asker.seen_only {
         return String::new();
     }
-    let (answered, total) = state
+    let (answered, total, sent) = state
         .extras
         .panels
         .page_question_counts
         .get(&asker.id.to_ascii_lowercase())
         .copied()
-        .unwrap_or((0, asker.tags.len() as u64));
+        .unwrap_or((0, asker.tags.len() as u64, 0));
+    if sent > 0 {
+        return format!("{sent} of {total} sent");
+    }
     answered_of(answered, total)
 }
 

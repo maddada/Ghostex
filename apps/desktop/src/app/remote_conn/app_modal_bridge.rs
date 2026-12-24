@@ -367,6 +367,8 @@ fn gpui_app_modal_open_message_allowed_fields(
             "ownerSessionId",
         ]),
         GpuiAppModalKind::RecentProjects => Some(&["machineId", "machineName"]),
+        GpuiAppModalKind::HexSetup => Some(&["machineId"]),
+        GpuiAppModalKind::HeyGhostexSetup => Some(&["mode"]),
         GpuiAppModalKind::SidebarSpaceEditor => Some(&[
             "memberCollectionId",
             "memberProjectId",
@@ -375,6 +377,7 @@ fn gpui_app_modal_open_message_allowed_fields(
             "sectionKey",
             "spaceColor",
             "spaceIcon",
+            "spaceIconSource",
             "spaceId",
             "spaceLogo",
             "spaceName",

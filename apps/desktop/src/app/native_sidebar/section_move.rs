@@ -42,7 +42,7 @@ impl GhostexGpuiApp {
         group_id: Option<&str>,
         position: &str,
     ) -> Option<Value> {
-        let snapshot = self.native_sidebar.snapshot.as_ref()?;
+        let snapshot = self.native_sidebar.listed()?;
         let group = snapshot.groups.iter().find(|group| {
             group
                 .sessions
@@ -51,7 +51,9 @@ impl GhostexGpuiApp {
         })?;
         // Another machine's group moves its rows between sections too: the pin and park calls go
         // to that machine (CDXC:Sidebar 2026-11-13 in sessions.rs).
-        if group.is_stale {
+        let mut rows = group.sessions.iter();
+        let row = rows.find(|session| session.session_id == session_id)?;
+        if group.is_out_of_reach(row) {
             return None;
         }
         let from = section_of(group, session_id)?;
@@ -93,7 +95,9 @@ impl GhostexGpuiApp {
             .is_some_and(|command| {
                 command["type"] == "moveSessionToSection"
                     && command["landing"]["groupId"] == group_id
-                    && command["landing"]["section"] == section
+                    && command["landing"]["section"]
+                        .as_str()
+                        .is_some_and(|lands| lands == section)
             })
     }
 

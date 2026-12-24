@@ -54,7 +54,8 @@ impl GhostexGpuiApp {
             self.gx_store.sidebar_modals.declined_source += 1;
             return false;
         }
-        let Some(action) = plan_modal_action(self.gx_store.sidebar_list.view(), command) else {
+        let view = self.gx_store_view_for_row(command["sessionId"].as_str());
+        let Some(action) = plan_modal_action(view, command) else {
             self.gx_store.sidebar_modals.declined_row += 1;
             return false;
         };

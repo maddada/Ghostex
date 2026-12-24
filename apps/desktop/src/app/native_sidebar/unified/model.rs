@@ -28,6 +28,9 @@ pub(crate) struct UnifiedCard {
     pub(crate) branch_line: UnifiedBranchLine,
     /// It sits under its project's header, which names the project.
     pub(crate) in_group: bool,
+    /// The open Space shows its first project's icon, so the project's name stands without one
+    /// (gx-core `UnifiedSpaceScope::hides_project_icons_of`).
+    pub(crate) hide_project_icon: bool,
     /// Set on a row with threads under it: its fold, crew count and folded dots (gx-core
     /// `UnifiedCrew`).
     pub(crate) crew: Option<UnifiedCrew>,

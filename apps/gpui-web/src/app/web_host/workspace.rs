@@ -69,7 +69,7 @@ impl GhostexGpuiApp {
         self.receive_native_app_modal_message(&message, cx);
     }
 
-    /// Handoff / Export's Open Location: the file is on the computer, which a page can't open.
+    /// Export's Open Location: the file is on the computer, which a page can't open.
     pub(crate) fn reveal_gpui_exported_transcript(&mut self, cx: &mut Context<Self>) {
         self.dispatch_gpui_workspace_action_toast(
             "info",
@@ -77,25 +77,6 @@ impl GhostexGpuiApp {
             "Copy the path, or open it from the Ghostex app.",
             cx,
         );
-    }
-
-    /// The page's agents arrive with the HUD (gx_store/host.rs), so there is nothing to refresh.
-    pub(crate) fn refresh_gpui_new_thread_picker_agents(&mut self, _cx: &mut Context<Self>) {}
-
-    /// A handoff's computers: a page reaches only the computer that serves it.
-    pub(crate) fn gpui_add_project_dialog_machine_options(&self) -> Value {
-        serde_json::json!([{
-            "label": crate::host_name::local_computer_name(),
-            "machineId": "local"
-        }])
-    }
-
-    /// The page reaches one computer, so a handoff there has nothing to clone.
-    pub(crate) fn open_gpui_add_project_modal(
-        &mut self,
-        _message: &Value,
-        _cx: &mut Context<Self>,
-    ) {
     }
 
     /// A project menu's Clone on…: the page draws only the computer that serves it, so the menu
@@ -183,12 +164,26 @@ impl GhostexGpuiApp {
         let session = SessionKey::local(message.project_id.as_str(), message.session_id.as_str());
         let terminal = self.web_surface_is_terminal(&session, message.preferred_interface);
         self.web_open_session_in_work_area(session.clone(), terminal, cx);
-        if !terminal {
+        if terminal {
+            if !message.keep_sleeping {
+                self.web_wake_shown_terminal(&session, cx);
+                self.defer_in_main_window(cx, Self::sidebar_keyboard_active_surface);
+            }
+        } else {
+            // The box takes the typing at once, as the desktop's launch does (native_chat/launch.rs).
+            if !message.keep_sleeping
+                && let Some((_, view)) = self.native_chats.get(&session).cloned()
+            {
+                view.update(cx, |view, cx| {
+                    view.focus_requested = true;
+                    cx.notify();
+                });
+            }
             self.web_claim_session_chat_launch_draft(session, cx);
         }
     }
 
-    /// Claims a staged first-input draft (`firstUserInputDraft` from Handoff / Export) into the
+    /// Claims a staged first-input draft (`firstUserInputDraft`, a continued chat's transcript mention) into the
     /// session's chat box when the session opens in Chat (`request_session_chat_launch_draft` on
     /// the desktop).
     fn web_claim_session_chat_launch_draft(&mut self, session: SessionKey, cx: &mut Context<Self>) {

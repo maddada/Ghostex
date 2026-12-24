@@ -36,6 +36,8 @@ impl GhostexGpuiApp {
                     &serde_json::Value::Object(command.clone()),
                 );
             }
+            // Past recordings' Send to: Hey Ghostex's list of chats, over whatever is on screen.
+            "sendDictationTo" => self.send_dictation_with_hey_ghostex(command, cx),
             "setAppIcon" => {
                 self.handle_gpui_set_app_icon_message(
                     &serde_json::Value::Object(command.clone()),

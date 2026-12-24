@@ -73,6 +73,7 @@ pub(crate) fn dispatch_agent_http_blocking(
     // no Live page, coordinators/stop_guard.rs). Short-circuit before activity transition so the
     // session stays working and raises no premature notification or thread report.
     if endpoint_path == "/api/ingestAgentHookEvent" {
+        crate::free_computers::note_agent_tool(&params);
         if let Some(reason) = crate::coordinators::hook_stop_block(state, &db, &params) {
             return routed_json(
                 Some(endpoint_path),
@@ -144,7 +145,12 @@ pub(crate) fn dispatch_agent_http_blocking(
             log_agent_hook_passive_identity_conflict(state, &endpoint_path, &params, &result);
             log_agent_activity_transition(state, &endpoint_path, &params, &result);
             crate::hookless_activity::observe_hook_event(state, &endpoint_path, &params, &result);
-            crate::accounts::api_errors::observe_agent_hook(state, &endpoint_path, &params);
+            crate::accounts::api_errors::observe_agent_hook(
+                state,
+                &endpoint_path,
+                &params,
+                &result,
+            );
             crate::notification_feed::observe_agent_activity_result(
                 state,
                 &endpoint_path,
@@ -190,6 +196,7 @@ pub(crate) fn dispatch_agent_http_blocking(
                     params.get("sessionId").and_then(Value::as_str),
                 ) {
                     if card_stored {
+                        crate::coordinators::thread_card_changed();
                         crate::autopilot::card::card_stored(project_id, session_id);
                         super::never_stop::card_stored(state, project_id, session_id);
                     }

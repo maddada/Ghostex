@@ -30,11 +30,25 @@ use crate::wire::RpcOutcome;
 /// same inputs always produce the same ids and a late answer to a retired read cannot reach
 /// another family.
 pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Effect> {
+    // Catch up's held answers allocate ids of their own, so they go before the ones below.
+    let mut effects = match event {
+        Event::Tick => crate::extras::inbox_catch_up::held::tick(state, context),
+        Event::RpcSettled {
+            request_id,
+            outcome,
+        } => crate::extras::inbox_catch_up::held::settle(
+            state,
+            *request_id,
+            outcome.as_ref(),
+            context,
+        ),
+        _ => Vec::new(),
+    };
     let mut allocated = state.core.next_request_id;
-    let effects = settle_with_ids(state, event, context, || {
+    effects.extend(settle_with_ids(state, event, context, || {
         allocated += 1;
         allocated
-    });
+    }));
     state.core.next_request_id = allocated;
     effects
 }
@@ -111,6 +125,7 @@ fn settle_with_ids(
                 answer.clone(),
                 next_request_id(),
             ) {
+                crate::extras::coordinator_board::draw_answers(state, context);
                 effects.extend(more);
             } else if let Some(more) =
                 crate::extras::autopilot::settle_toggle(state, *request_id, answer.clone())
@@ -183,7 +198,10 @@ fn settle_with_ids(
             } else if crate::extras::secret_requests::settle(state, *request_id, answer.clone()) {
             } else if crate::extras::composer_cards::settle_rpc(state, *request_id, answer.clone())
             {
-            } else if crate::extras::relayed_approvals::settle(state, *request_id, answer.clone()) {
+            } else if let Some(more) =
+                crate::extras::relayed_approvals::settle(state, *request_id, answer.clone())
+            {
+                effects.extend(more);
             } else if let Some(more) =
                 settle_terminal_tail_rpc(state, *request_id, answer, context.now_ms)
             {
@@ -205,7 +223,7 @@ fn settle_with_ids(
                 state.core.request_publish();
             }
             // A red Terminal View verdict looks at the screen again by itself.
-            if !state.session.non_cli_mode
+            if !state.session.is_native()
                 && terminal_tail::recheck_due(&mut state.extras.terminal_tail, context.now_ms)
             {
                 let request_id = next_request_id();
@@ -262,6 +280,11 @@ fn settle_with_ids(
         {
             crate::extras::coordinator_quality::collapsed_loaded(state, key, value.as_deref());
         }
+        Event::StorageLoaded { key, value }
+            if crate::composer::compact_prompt::is_dismissed_key(key) =>
+        {
+            crate::composer::compact_prompt::dismissed_loaded(state, key, value.as_deref());
+        }
         Event::StorageLoaded { key, value } if *key == panels::tasks_collapsed_key() => {
             state.extras.panels.tasks_collapsed = panels::read_tasks_collapsed(value.as_deref());
         }
@@ -283,6 +306,7 @@ fn settle_with_ids(
         &mut next_request_id,
     ));
     effects.extend(crate::extras::coordinator_quality::read_hidden(state));
+    effects.extend(crate::composer::compact_prompt::read_dismissed(state));
     // The open "N more" list follows the threads: a new revision on a frame reads it again.
     effects.extend(coordinator_threads::read_all_threads(
         &mut state.extras.panels,
@@ -302,7 +326,7 @@ fn settle_with_ids(
     if state.core.operation_error_code.as_deref() != Some("composerNotReady") {
         terminal_tail::retire(&mut state.extras.terminal_tail);
     }
-    if state.session.non_cli_mode {
+    if state.session.is_native() {
         state.extras.terminal_tail.tail = None;
         state.extras.terminal_tail.tail_measured_during = None;
         state.extras.terminal_tail.recheck_at_ms = None;
@@ -329,10 +353,7 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
             .values()
             .any(|(k, _, _, _)| k == key)
             || panels.board_answer_sends.values().any(|(k, _, _)| k == key)
-            || panels
-                .board_answer_waiting
-                .iter()
-                .any(|(k, _, _, _, _, _)| k == key)
+            || panels.board_answer_waiting.iter().any(|(k, ..)| k == key)
             || panels.board_change_requests.values().any(|req| match req {
                 crate::state::PendingBoardChange::MarkNoteSeen { key: k, .. }
                 | crate::state::PendingBoardChange::AnswerSuggestion { key: k, .. }
@@ -488,8 +509,8 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
         .extras
         .panels
         .pending_page_updates
-        .keys()
-        .filter(|lower| {
+        .iter()
+        .filter(|(lower, _)| {
             !state
                 .extras
                 .panels
@@ -503,13 +524,14 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
                     )
                 })
         })
-        .filter(|lower| {
+        .filter(|(lower, update)| {
             index_view.updating_page(lower).is_some()
-                || index_view
-                    .page_by_id_ignore_ascii_case(lower)
-                    .is_some_and(|e| e.status != "waiting")
+                || (!update.in_flight
+                    && index_view
+                        .page_by_id_ignore_ascii_case(lower)
+                        .is_some_and(|e| e.status != "waiting"))
         })
-        .cloned()
+        .map(|(lower, _)| lower.clone())
         .collect();
     for lower in confirmed_updates {
         state.extras.panels.pending_page_updates.remove(&lower);
@@ -699,7 +721,7 @@ fn settle_terminal_tail_rpc(
     if tail.hover_request == Some(request_id) {
         tail.hover_request = None;
         let rechecked = std::mem::take(&mut tail.rechecking);
-        if state.session.non_cli_mode {
+        if state.session.is_native() {
             tail.tail = None;
             tail.tail_measured_during = None;
             tail.recheck_at_ms = None;

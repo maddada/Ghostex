@@ -2,7 +2,7 @@
 //!
 //! Keys are `<category>/setting/<settings key>` for a value of the settings file (Sidebar
 //! organization's settings: `spaces/setting/<settings key>`; Keybindings:
-//! `keybindings/setting/<os>/hotkeys`), `agents/modelPin/<agent>` for an agent's remembered
+//! `keybindings/setting/<os>/hotkeys` and the keys held to swipe), `agents/modelPin/<agent>` for an agent's remembered
 //! default model and effort, `coordinator/playbook/overrides` for the user's playbook overrides,
 //! and `coordinator/playbook/all` or `coordinator/playbook/project/<repo>` for a full copy of the
 //! coordinator playbook saved before overrides.
@@ -12,7 +12,8 @@
 
 use std::collections::BTreeMap;
 
-use ghostex_settings_catalog::{general_sections, Platform, ToJson};
+use ghostex_settings_catalog::availability::default_value_on;
+use ghostex_settings_catalog::{general_sections, swipe_keys, Platform, ToJson};
 use serde_json::Value;
 
 use super::entries::{SyncConflict, SyncEntry};
@@ -57,6 +58,7 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
     "backgroundModelNameBoardItems",
     "backgroundModelGbotMemory",
     "backgroundModelCommitMessages",
+    "backgroundModelFlowLanes",
     "agentSessionMode",
     "agentDefaultModels",
     "agentDefaultEfforts",
@@ -101,6 +103,8 @@ pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "chatPageKeepOpen",
     "chatEnterSends",
     "chatQueueWhileWorking",
+    "chatUnsend",
+    "chatUnsendSeconds",
     "chatAutoList",
     "workItemTopics",
     "agentSignIns",
@@ -136,7 +140,7 @@ pub const SIDEBAR_ORGANIZATION_KEYS: &[&str] = &[
     "sidebarSessionTagListItems",
 ];
 
-const COORDINATOR_KEYS: &[&str] = &["orchestratorAllEfforts", "coordinatorBoardView"];
+const COORDINATOR_KEYS: &[&str] = &["coordinatorBoardView"];
 
 /// This computer's system, as the Keybindings keys name it.
 fn os_name() -> &'static str {
@@ -170,7 +174,10 @@ pub fn category_setting_keys(prefix: &str) -> Vec<&'static str> {
             .filter(|key| !ALWAYS_SYNCED_KEYS.contains(key))
             .collect(),
         "agents" => AGENT_DEFAULT_KEYS.to_vec(),
-        "keybindings" => vec!["hotkeys"],
+        // The keys held to swipe go with the hotkeys, each kind of system by itself.
+        "keybindings" => std::iter::once("hotkeys")
+            .chain(swipe_keys::SETTING_KEYS)
+            .collect(),
         "coordinator" => COORDINATOR_KEYS.to_vec(),
         "spaces" => SIDEBAR_ORGANIZATION_KEYS.to_vec(),
         super::ALWAYS_CATEGORY => ALWAYS_SYNCED_KEYS.to_vec(),
@@ -203,8 +210,13 @@ pub fn category_setting_values(
     let mut defaults = Vec::new();
     for setting in category_setting_keys(prefix) {
         let key = setting_sync_key(prefix, setting);
-        let default =
-            ghostex_settings_catalog::default_value(setting).map(|j| j.to_json().to_value());
+        // The keybindings are this system's own, so their default is too.
+        let default = if prefix == "keybindings" {
+            default_value_on(Platform::current(), setting)
+        } else {
+            ghostex_settings_catalog::default_value(setting)
+        }
+        .map(|j| j.to_json().to_value());
         let saved = settings.and_then(|settings| settings.get(setting)).cloned();
         // Only what the app's settings patch can carry (a list or an empty value can't).
         let value = match (saved, default) {

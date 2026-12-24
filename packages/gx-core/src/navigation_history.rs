@@ -25,6 +25,8 @@ pub const NAVIGATION_HISTORY_VISIT_ENDPOINT: &str = "/api/recordNavigationVisit"
 pub const NAVIGATION_HISTORY_NAVIGATE_ENDPOINT: &str = "/api/navigateHistory";
 /// The desktop's trail, so a browser on the same daemon keeps a cursor of its own.
 pub const NAVIGATION_HISTORY_SCOPE_GPUI: &str = "gpui-desktop";
+/// Ghostex Flow's trail, so its chats are no stops of Classic's.
+pub const NAVIGATION_HISTORY_SCOPE_FLOW: &str = "gpui-desktop-flow";
 /// How long a changed stop waits before it is sent, so a burst of focus changes is one visit.
 pub const NAVIGATION_VISIT_DEBOUNCE_MS: u64 = 150;
 /// How long a Back or Forward target stays authoritative while it activates.
@@ -186,7 +188,16 @@ struct Settle {
     /// The target named a session. Only a project-only target can be refined by the session that
     /// takes focus inside it a moment later.
     target_has_session: bool,
+    /// The target was on screen when the window opened, so nothing is left to wait for.
+    arrived: bool,
     deadline_ms: u64,
+}
+
+/// The key of a stop whose focus can come back after the user left it: a session on another
+/// computer, which its attach selects again when it completes. A session of this computer cannot,
+/// since its attach checks it is still the selected one (`gx_store_selection_names_local_session`).
+fn late_focus_key(entry: &NavigationHistoryEntry) -> Option<String> {
+    entry.project_id.starts_with("remote:").then(|| entry.key())
 }
 
 /// The controller's bookkeeping, without the timer or the calls.
@@ -196,26 +207,41 @@ pub struct NavigationTrail {
     pending: Option<NavigationHistoryEntry>,
     pending_replaces_current: bool,
     settle: Option<Settle>,
+    /// Stops the walk left whose focus can still come back late ([`late_focus_key`]), refused
+    /// until `left_until_ms`.
+    left: Vec<String>,
+    left_until_ms: u64,
+    /// The row the user has clicked since the last landing and that has not taken focus yet: its
+    /// focus is their own move whatever is refused.
+    clicked_session_id: Option<String>,
 }
 
 impl NavigationTrail {
     /// `recordVisit`, called whenever the sidebar may have moved. Returns whether a visit is now
     /// pending and the debounce should be armed.
     ///
-    /// CDXC:Navigation 2026-10-15 WHY:
-    /// The user: "when i click on a thread here [the orchestrator chat's Threads panel] i see that it's not saving that to the list of threads to go forward/backwards between." Activating a Back/Forward target focuses it before `landed` opens the settle window, so no update names the target while the window is open, and the first update after it is the user's next click. That click, a session of the same project, used to be taken for the landing refining its own target and replaced the stop the user had walked to instead of pushing a new one. Only a project-only target is refined that way now, and only inside the window.
+    /// CDXC:Navigation 2026-12-22 WHY:
+    /// Activating a Back/Forward target usually focuses it before `landed` opens the settle window, so no update names the target while the window is open. A window that refused every other stop until the target reported itself therefore swallowed the user's next click for 4 s, and that session was missing from the trail (GitHub #2070). Once the target has arrived, only a late focus of a stop the walk left is refused; a row the user clicked always counts. A window whose target has not arrived yet (a session on another computer still opening) refuses everything else.
+    /// Only a project-only target is refined in place, and only inside the window: a click on a session of the target's project used to be taken for the landing and replaced the stop the user had walked to (user, 2026-10-15: "when i click on a thread here [the orchestrator chat's Threads panel] i see that it's not saving that to the list of threads to go forward/backwards between.").
     pub fn record_visit(&mut self, entry: NavigationHistoryEntry, now_ms: u64) -> bool {
         let key = entry.key();
+        let clicked = entry.session_id.is_some() && entry.session_id == self.clicked_session_id;
+        if clicked {
+            self.clicked_session_id = None;
+            self.left.retain(|left| *left != key);
+        }
         if let Some(settle) = &self.settle {
             if key == settle.key {
-                // The target became active: the daemon's cursor is already on it.
-                self.settle = None;
+                // The target is active: the daemon's cursor is already on it.
+                if !settle.arrived {
+                    self.settle = None;
+                }
                 self.last_visit = Some(entry);
                 return false;
             }
-            if now_ms >= settle.deadline_ms {
-                // The landing is long over: whatever is active now is the user's own move, even
-                // in the target's project.
+            if clicked || now_ms >= settle.deadline_ms {
+                // The user's own click, or the landing is long over: whatever is active now is
+                // the user's own move, even in the target's project.
                 self.settle = None;
             } else if entry.project_id == settle.project_id && !settle.target_has_session {
                 // Landing refined the target (Back went to a project, then a session in it took
@@ -225,10 +251,14 @@ impl NavigationTrail {
                 self.pending = Some(entry);
                 self.pending_replaces_current = true;
                 return true;
-            } else {
+            } else if !settle.arrived {
                 return false;
             }
         }
+        if now_ms < self.left_until_ms && self.left.contains(&key) {
+            return false;
+        }
+        self.settle = None;
         if self.last_visit.as_ref() == Some(&entry) {
             return false;
         }
@@ -253,13 +283,54 @@ impl NavigationTrail {
         self.last_visit = None;
     }
 
+    /// The user clicked a session's row: its focus counts as a visit even while a landing settles.
+    pub fn session_clicked(&mut self, session_id: &str) {
+        self.clicked_session_id = Some(session_id.to_string());
+    }
+
+    /// What a Back or Forward is about to leave, for [`Self::landed`]. Read before the target is
+    /// activated: `current` is the stop on screen, and an earlier landing that is still settling
+    /// adds its own target and what it left.
+    pub fn leaving(&self, current: Option<&NavigationHistoryEntry>, now_ms: u64) -> Vec<String> {
+        let mut left = match now_ms < self.left_until_ms {
+            true => self.left.clone(),
+            false => Vec::new(),
+        };
+        left.extend(
+            self.settle
+                .as_ref()
+                .filter(|settle| now_ms < settle.deadline_ms)
+                .filter(|settle| settle.project_id.starts_with("remote:"))
+                .map(|settle| settle.key.clone()),
+        );
+        left.extend(current.and_then(late_focus_key));
+        left
+    }
+
     /// A Back or Forward target was activated: it is the stop now, and nothing older is sent.
-    pub fn landed(&mut self, target: NavigationHistoryEntry, now_ms: u64) {
-        self.settle = Some(Settle {
-            key: target.key(),
+    /// `active` is the stop on screen after the activation, `left` is [`Self::leaving`]'s answer.
+    pub fn landed(
+        &mut self,
+        target: NavigationHistoryEntry,
+        active: Option<&NavigationHistoryEntry>,
+        mut left: Vec<String>,
+        now_ms: u64,
+    ) {
+        let key = target.key();
+        let arrived = active.is_some_and(|active| active.key() == key);
+        let target_has_session = target.session_id.is_some();
+        left.retain(|left| *left != key);
+        let deadline_ms = now_ms + NAVIGATION_SETTLE_TIMEOUT_MS;
+        self.left = left;
+        self.left_until_ms = deadline_ms;
+        self.clicked_session_id = None;
+        // A session that is already on screen has nothing left to settle.
+        self.settle = (!(arrived && target_has_session)).then(|| Settle {
+            key,
             project_id: target.project_id.clone(),
-            target_has_session: target.session_id.is_some(),
-            deadline_ms: now_ms + NAVIGATION_SETTLE_TIMEOUT_MS,
+            target_has_session,
+            arrived,
+            deadline_ms,
         });
         self.last_visit = Some(target);
         self.pending = None;

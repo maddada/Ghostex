@@ -7,6 +7,8 @@
 //! CDXC:SessionChat 2026-11-25 DECISION:
 //! User, of the Live page window's ⋯ menu ("color of the bg of that menu and it's style in general is bit too basic"), picked from the mockup page (page-window/page.html, Q4904): "A (but bit darker bg in darkmode pls) + D + G". A: raised glass, a thinner grey glass over a stronger blur with a 14% hairline, a lit 1px top edge, 12px corners and a soft shadow (the host window's own, `more_menu.rs`), a 10% hover wash with 8px corners, and in dark mode a fill a step darker than A's. D: the rows in sections under 11px headings in the chat box ⋯ menu's style, "This page" (Snooze, Star page) and "Share" (Share link, Export page, Import answers), then a line before Open in browser. G: a header above them with the page's title and "Live page · <age>". Supersedes the sidebar menu's look (34px rows, 8px corners, no sections) this menu had since 2026-11-13.
 
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key};
+use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters};
 use ghostex_gx_protocol::snooze::{CUSTOM_LABEL, SNOOZE_CHOICES};
 use gpui::{
     AnyElement, App, BoxShadow, Div, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -74,7 +76,7 @@ pub(crate) fn menu_lines(
     star: Option<bool>,
     reference: (bool, bool),
     ask_for_changes: bool,
-    withdraw: bool,
+    dismiss: bool,
     theme: Option<&str>,
 ) -> Vec<MenuLine> {
     let row = |label, icon| {
@@ -110,9 +112,13 @@ pub(crate) fn menu_lines(
             checked: false,
         }));
     }
+    // The Inbox row's Dismiss, beside Snooze as there (gx-chat-core `extras/inbox_menu.rs`).
+    if dismiss {
+        this_page.push(row("Dismiss", "titlebar/x.svg"));
+    }
     // CDXC:SessionChat 2026-11-16 DECISION: the user picked the ⋯ menu for the page window's
     // star (Q3545 on the star-resources page); the rest is on gx-chat-core questions/later.rs
-    // `starred_page_ids`. It follows Snooze, which stays first so its lengths line up with it.
+    // `starred_page_ids`. It follows Snooze (which stays first so its lengths line up with it) and Dismiss.
     match star {
         Some(true) => this_page.push(row("Unstar page", "titlebar/star-filled.svg")),
         Some(false) => this_page.push(row("Star page", "titlebar/star.svg")),
@@ -130,14 +136,9 @@ pub(crate) fn menu_lines(
         lines.extend(this_page);
         lines.push(MenuLine::Separator);
     }
-    if ask_for_changes || withdraw {
+    if ask_for_changes {
         lines.push(MenuLine::Heading("Ask the agent"));
-        if ask_for_changes {
-            lines.push(row("Ask for changes\u{2026}", "titlebar/edit.svg"));
-        }
-        if withdraw {
-            lines.push(row("Withdraw page", "titlebar/file-minus.svg"));
-        }
+        lines.push(row("Ask for changes\u{2026}", "titlebar/edit.svg"));
         lines.push(MenuLine::Separator);
     }
     // The page's Dark / Light switch lives here, not on the page (CDXC:SessionChat 2026-12-06
@@ -216,6 +217,18 @@ pub(crate) fn first_row_top(lines: &[MenuLine]) -> f32 {
             .sum::<f32>()
 }
 
+/// The letter each row is picked with (gx-core menu_letters.rs), counting rows only.
+pub(crate) fn row_letters(lines: &[MenuLine]) -> Vec<Option<MenuLetter>> {
+    let labels: Vec<_> = lines
+        .iter()
+        .filter_map(|line| match line {
+            MenuLine::Row(row) => Some(Some(MenuLabel::english(row.label))),
+            _ => None,
+        })
+        .collect();
+    menu_letters(&labels)
+}
+
 /// A panel of `lines`, filling what holds it; `pick` gets the index of the row pressed (counting
 /// rows only), `open` marks the submenu row whose submenu is open.
 pub(crate) fn panel(
@@ -226,7 +239,12 @@ pub(crate) fn panel(
     pick: Rc<dyn Fn(usize, &mut App)>,
 ) -> AnyElement {
     let hover = ink.hover;
+    let letters = row_letters(&lines);
     let mut rows = 0;
+    // A menu with an arrow or a tick keeps their column in every row, so its letters line up.
+    let right_marks = lines
+        .iter()
+        .any(|line| matches!(line, MenuLine::Row(row) if row.submenu || row.checked));
     frame(id, ink)
         .role(gpui::Role::Menu)
         .aria_label("Page actions")
@@ -308,6 +326,9 @@ pub(crate) fn panel(
                         );
                     }
                     item = item.child(div().flex_1().min_w_0().truncate().child(row.label));
+                    if let Some(key) = menu_row_key(letters[index], None) {
+                        item = item.child(menu_key_cell(key, ink.foreground.into(), 1.0));
+                    }
                     if row.checked {
                         item = item.child(
                             svg()
@@ -316,6 +337,9 @@ pub(crate) fn panel(
                                 .flex_shrink_0()
                                 .text_color(ink.foreground),
                         );
+                    }
+                    if right_marks && !row.checked && !row.submenu {
+                        item = item.child(div().flex_none().w(px(14.0)));
                     }
                     if row.submenu {
                         item = item.child(

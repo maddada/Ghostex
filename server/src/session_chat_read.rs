@@ -64,6 +64,10 @@ pub(crate) struct SessionChatReadResolution {
     client learns about a project agent edit through the long-polled read.
     */
     switchable_agents: Option<Value>,
+    /// The agents this chat can go on with in place, once it has a conversation (`chatAgents`).
+    chat_agents: Option<Value>,
+    /// The chat can't go to another project or computer (`chatStays`).
+    chat_stays: bool,
     /// Whether the session runs on its own login, so the chat offers no account (CDXC:AgentProviders 2026-10-09 in accounts/launch.rs).
     uses_own_login: bool,
     /// The agents turned on in Settings › Agents and installed here
@@ -184,7 +188,32 @@ pub(crate) fn resolve_session_chat_read_state(
     let native_mode_switch_capable = !crate::chat_import::is_read_only_import(&session)
         && crate::acp::channel::session_is_switch_eligible(&session);
     // A continued import between its first message and the agent's first record shows its history.
-    let starting_history = crate::chat_import::continued::history_while_starting(&session);
+    // So does a chat whose new agent has not written anything yet (joined_chat/).
+    crate::joined_chat::registry::note_session(&session);
+    let joined = crate::joined_chat::record::JoinedChat::of_session(&session);
+    let starting_history = crate::chat_import::continued::history_while_starting(&session)
+        .or_else(|| joined.as_ref().map(|joined| joined.history.clone().into()));
+    // The agents a chat with a conversation can continue with, in place. Its own field: a phone
+    // that predates it switches an `availableAgents` chat as an empty draft. Empty for a chat that
+    // keeps its agent, so a client tells it from a gxserver that can't switch any chat, which
+    // sends nothing (gx-chat-core menus/chat_switch.rs `hands_off`).
+    let switches = !no_conversation && crate::joined_chat::switch::offered(&db, &session);
+    let chat_agents = project
+        .as_ref()
+        .filter(|_| !no_conversation)
+        .map(|project| {
+            if switches {
+                crate::joined_chat::role::Role::of(&db, &session).agents(
+                    project,
+                    &session,
+                    crate::agents::available_draft_agents(project),
+                )
+            } else {
+                json!([])
+            }
+        });
+    // Its agent can change here, but it can't go to another project or computer.
+    let chat_stays = switches && crate::joined_chat::switch::kept_apart(&db, &session).is_some();
     drop(session);
     drop(repository);
     drop(db);
@@ -214,6 +243,9 @@ pub(crate) fn resolve_session_chat_read_state(
                 }
             }
         };
+    if let (Some(_), Some(path)) = (joined.as_ref(), transcript_path.as_deref()) {
+        crate::joined_chat::registry::note_file(project_id, session_id, path);
+    }
 
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -385,6 +417,13 @@ pub(crate) fn resolve_session_chat_read_state(
         .map(Value::to_string)
         .hash(&mut hasher);
     // Hashed only when set, so an ordinary session keeps the fingerprint it had.
+    if let Some(joined) = joined.as_ref() {
+        (&joined.history, joined.history_bytes, &joined.divider).hash(&mut hasher);
+    }
+    if let Some(agents) = chat_agents.as_ref() {
+        agents.to_string().hash(&mut hasher);
+        chat_stays.hash(&mut hasher);
+    }
     if uses_own_login {
         uses_own_login.hash(&mut hasher);
     }
@@ -411,6 +450,8 @@ pub(crate) fn resolve_session_chat_read_state(
         queue,
         available_agents,
         switchable_agents,
+        chat_agents,
+        chat_stays,
         uses_own_login,
         enabled_agent_icons,
         is_coordinator_thread,
@@ -564,6 +605,7 @@ pub(crate) async fn handle_read_session_chat_http(
                         &project_id,
                         &session_id,
                     );
+                    crate::chat_compactions::annotate_result(page, &project_id, &session_id);
                     crate::chat_message_numbers::annotate_result_async(
                         page,
                         &project_id,
@@ -629,6 +671,8 @@ pub(crate) async fn handle_read_session_chat_http(
         queue,
         available_agents,
         switchable_agents,
+        chat_agents,
+        chat_stays,
         uses_own_login,
         enabled_agent_icons,
         is_coordinator_thread,
@@ -677,6 +721,10 @@ pub(crate) async fn handle_read_session_chat_http(
     }
     if let Some(switchable_agents) = switchable_agents.clone() {
         result.insert("switchableAgents".to_string(), switchable_agents);
+    }
+    if let Some(chat_agents) = chat_agents {
+        result.insert("chatAgents".to_string(), chat_agents);
+        result.insert("chatStays".to_string(), json!(chat_stays));
     }
     // On every answer, so a client tells "this daemon says no" from an older daemon that never sends it.
     result.insert("usesOwnLogin".to_string(), json!(uses_own_login));
@@ -730,12 +778,8 @@ pub(crate) async fn handle_read_session_chat_http(
         "answersWaitForIdle".to_string(),
         json!(setting_bool("chatAnswersWaitForIdle")),
     );
-    // Show all effort levels rides every read too, so an orchestrator's pickers on the phone follow
-    // the computer's value (CDXC:Coordinators 2026-10-20 in packages/gx-chat-core/src/menus/orchestrator_effort.rs).
-    result.insert(
-        "allOrchestratorEfforts".to_string(),
-        json!(setting_bool("orchestratorAllEfforts")),
-    );
+    // Off, so a phone on a chat core older than CDXC:Coordinators 2026-12-22 (packages/gx-chat-core/src/menus/orchestrator_effort.rs) keeps hiding the levels a coordinator can't use. Newer clients dim them and don't read it.
+    result.insert("allOrchestratorEfforts".to_string(), json!(false));
     // Handover heading color strength rides every read too, so the phone draws the computer's
     // strength (CDXC:MarkedHandovers 2026-10-20 in packages/gx-chat-core/src/transcript/marked_sections.rs).
     result.insert(
@@ -816,8 +860,8 @@ pub(crate) async fn handle_read_session_chat_http(
     if let Some(pins) = crate::session_chat_status_line::status_line_pins(&state.paths) {
         result.insert("statusLinePins".to_string(), json!(pins));
     }
-    // Offer to compact long chats before sending (Q4396) and its size threshold ride every read
-    // so web and phone follow this computer's settings; older clients ignore both optional fields.
+    // Offer to compact before sending (Q4396) and the size it starts at ride every read so web and
+    // phone follow this computer's settings; older clients ignore the optional fields.
     result.insert(
         "offerCompactBeforeSending".to_string(),
         json!(settings
@@ -825,17 +869,33 @@ pub(crate) async fn handle_read_session_chat_http(
             .and_then(Value::as_bool)
             .unwrap_or(true)),
     );
+    result.insert(
+        "compactBeforeSendingAbove".to_string(),
+        json!(
+            crate::agents::claude_idle_compaction::compact_before_sending_above(Some(
+                settings.as_ref()
+            ))
+        ),
+    );
+    // Which automatic compactions are on, so a compaction's row can turn its own off
+    // (chat_compactions.rs).
+    result.insert(
+        "automaticCompactions".to_string(),
+        json!(crate::chat_compactions::switches(Some(settings.as_ref()))),
+    );
+    // What a phone from before Automatic (2026-12-22) asks at.
     let compact_above = crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(
         Some(settings.as_ref()),
     )
     .min_tokens;
     result.insert("compactChatsAbove".to_string(), json!(compact_above));
-    // The compact card's last pick, which its countdown runs (CDXC:SessionChat 2026-12-07 in
-    // packages/gx-chat-core/src/composer/compact_prompt.rs); absent before the first pick.
+    // The compact card's last pick, which its countdown runs (CDXC:SessionChat 2026-12-22 at
+    // `PICKED_COMPACT` in packages/gx-chat-core/src/composer/compact_prompt.rs, where "compact" is an
+    // older Ghostex's value); absent before the first pick.
     if let Some(choice) = settings
         .get("compactBeforeSendingChoice")
         .and_then(Value::as_str)
-        .filter(|choice| matches!(*choice, "compact" | "send"))
+        .filter(|choice| matches!(*choice, "compact-picked" | "compact" | "send"))
     {
         result.insert("compactBeforeSendingChoice".to_string(), json!(choice));
     }
@@ -1489,6 +1549,7 @@ pub(crate) async fn handle_read_session_chat_http(
         }
     }
     crate::session_chat_mention_paths::annotate_result(&mut result, &project_id, &session_id);
+    crate::chat_compactions::annotate_result(&mut result, &project_id, &session_id);
     crate::chat_message_numbers::annotate_result_async(&mut result, &project_id, &session_id).await;
     routed_json(
         Some(endpoint_path),

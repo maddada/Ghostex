@@ -31,6 +31,9 @@ const RESTORED_RUNTIME_KEYS: &[&str] = &[
     "accountSlot",
     "accountProvider",
     "accountPolicyOverride",
+    crate::accounts::space_pool::PICK_KEY,
+    crate::flow_lanes::MADE_IN_KEY,
+    crate::flow_agent::FLOW_CHAT_KEY,
     "agentModelPin",
     "agentName",
     "agentSessionPath",
@@ -188,7 +191,7 @@ pub fn restore_previous_session_with_db(
     )?;
     let Some(row) = closed_row(&previous, project_id, session_id) else {
         return Err(DomainStateError::not_found(
-            "This closed session is no longer in Previous Sessions.",
+            "This closed chat is gone, so it can't be restored.",
         ));
     };
     let mut create_body = create_params(project_id, session_id, row, stored.as_ref());
@@ -245,6 +248,11 @@ pub fn restore_previous_session_with_db(
             (project_id, session_id),
             (&restored_project, &restored_id),
         );
+        crate::session_chat_draft_versions::carry_unsent(
+            db,
+            (project_id, session_id),
+            (&restored_project, &restored_id),
+        )?;
         crate::coordinators::carry_role_addresses_on_restore(
             db,
             repository.server_id.as_str(),
@@ -273,6 +281,13 @@ pub fn restore_previous_session_with_db(
                     "{} (replacement session {restored_project}/{restored_id} was created and could not be removed automatically)",
                     error.message
                 ),
+            });
+        }
+        if error.code == "internalError" {
+            eprintln!("Could not carry a closed chat's work: {}", error.message);
+            return Err(DomainStateError {
+                code: error.code,
+                message: "Couldn't bring this chat's work along, so it wasn't restored. Try again, or restart Ghostex if it keeps happening.".to_string(),
             });
         }
         return Err(error);

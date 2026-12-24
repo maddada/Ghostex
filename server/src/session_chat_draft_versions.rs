@@ -144,6 +144,25 @@ pub fn read(
     Ok(draft)
 }
 
+/// Who saved the unsent text of a chat that moved to another project or computer. An empty box takes
+/// it as its own (packages/gx-chat-core/src/composer/draft_sync.rs, `MOVED_DRAFT_CLIENT_ID`); the
+/// chat's id is new to every client, so none has it typed there.
+pub(crate) const MOVED_DRAFT_CLIENT_ID: &str = "gxserver-chat-move";
+
+/// The chat's unsent text came along with it when it moved to `project` + `session`.
+pub(crate) fn moved_with_chat(
+    db: &Connection,
+    project: &str,
+    session: &str,
+) -> Result<(), DomainStateError> {
+    db.execute(
+        "UPDATE session_chat_drafts SET originClientId=?3 WHERE projectId=?1 AND sessionId=?2 AND content<>'' AND parked=0",
+        params![project, session, MOVED_DRAFT_CLIENT_ID],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
 /// CDXC:Drafts 2026-09-19 WHY:
 /// Draft writes read the current revision before writing. In a deferred transaction that read pins a WAL snapshot, and if any other connection commits before the first write SQLite fails at once with "database is locked" without consulting the busy timeout (all 220 logged failures ended in under 51 ms). The composer showed that text above the input. Every draft write transaction (here, handoffs, the queue, and prompt app data) therefore starts Immediate, which takes the write lock first and waits for it.
 pub fn save(
@@ -250,6 +269,37 @@ pub fn save(
         .ok_or_else(|| DomainStateError::bad_request("Draft state is missing."))?;
     transaction.commit().map_err(sql_error)?;
     Ok(result)
+}
+
+/// The client id a restored chat's text is saved under: it goes straight into the chat box, since
+/// it is the chat's own and no other device's
+/// (`RESTORED_DRAFT_CLIENT_ID` in packages/gx-chat-core/src/composer/draft_sync.rs).
+const RESTORED_DRAFT_CLIENT_ID: &str = "gxserver-restore";
+
+/// The unsent text of a closed chat comes along to the row it is restored as, as a draft of its
+/// own: the closed row's identities and what they sent stay with it.
+pub(crate) fn carry_unsent(
+    db: &Connection,
+    from: (&str, &str),
+    to: (&str, &str),
+) -> Result<(), DomainStateError> {
+    let Some(draft) = read(db, from.0, from.1)?.filter(|draft| !draft.content.trim().is_empty())
+    else {
+        return Ok(());
+    };
+    let version = DraftVersion {
+        draft_id: uuid::Uuid::new_v4().to_string(),
+        revision: 1,
+    };
+    save(
+        db,
+        to.0,
+        to.1,
+        RESTORED_DRAFT_CLIENT_ID,
+        &draft.content,
+        &version,
+    )?;
+    Ok(())
 }
 
 pub fn require_saved(

@@ -56,11 +56,11 @@ fn is_path_inside_git_work_tree(path: &str) -> bool {
             }
         }
     }
-    let output = crate::platform::process::background_command("git")
-        .current_dir(path)
-        .arg("rev-parse")
-        .arg("--is-inside-work-tree")
-        .output();
+    let output = crate::platform::git_program::git_command(
+        std::path::Path::new(path),
+        &["rev-parse", "--is-inside-work-tree"],
+    )
+    .output();
     let is_work_tree = matches!(
         output,
         Ok(ref output)

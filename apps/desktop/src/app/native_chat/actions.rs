@@ -215,7 +215,7 @@ impl NativeChatView {
 
     /// The chat box ⋯: the one session menu (gx-core sidebar_menu/layout.rs) as the chat box fills
     /// it. The shared rows the chat core has no action for (Coordinator, Mark Thread Done, Copy,
-    /// Tag As, Close After Done, Handoff / Export, Link to, Make Coordinator, Postpone By, Close)
+    /// Tag As, Close After Done, Export, Link to, Make Coordinator, Postpone By, Close)
     /// are the sidebar menu's own rows for this session, read from the store, so both menus run
     /// the same commands; the store is read after this click, never while the app is mid-update.
     pub(crate) fn show_actions(
@@ -435,19 +435,42 @@ impl NativeChatView {
             .find(|action| action["id"] == id)
     }
 
+    /// Attach, which has no button on the chat box (toolbar.rs, CDXC:SessionChat 2026-12-22). Its
+    /// submenu holds the kinds to pick from where there is more than one.
+    fn attach_row(&self) -> Option<Value> {
+        self.composer_control_available("attach").then(|| {
+            let kinds = self.attach_rows();
+            let mut row = json!({"label":"Attach a file or folder","iconPath":"titlebar/paperclip.svg","hotkeyAction":"attachFileOrFolder"});
+            if kinds.is_empty() {
+                row["command"] = json!({"type":"composerHost","action":"attachPath"});
+            } else {
+                row["openOnHover"] = json!(false);
+                row["children"] = json!(kinds);
+            }
+            row
+        })
+    }
+
     /// The chat box controls that overflowed its toolbar fold in here, on top. A folded Session
     /// Note is the menu's Note row instead.
     fn folded_toolbar_rows(&self) -> Vec<Value> {
         let mut rows = Vec::new();
+        rows.extend(self.attach_row());
+        // The chat box draws this button only beside a long text (composer_rows.rs).
+        if self.maximized_window.is_none() && !self.composer_expand_shown() {
+            rows.push(json!({
+                "label":"Maximize chat box","iconPath":"titlebar/maximize.svg",
+                "command":{"type":"composerHost","action":"maximizeComposer"},
+                "hotkeyAction":"toggleChatComposerMaximized",
+            }));
+        }
         for (id, action, label, icon) in super::toolbar::COMPOSER_CONTROLS {
             // An overflowed control folds into this menu only when the host gave it a handler.
             if id != "note"
                 && self.composer_control_overflowed(id)
                 && self.composer_control_available(id)
             {
-                let (label, icon) = if id == "maximize" && self.maximized_window.is_some() {
-                    ("Exit maximize", "titlebar/minimize.svg")
-                } else if id == "terminal" && self.snapshot["nonCliMode"] == true {
+                let (label, icon) = if id == "terminal" && self.snapshot["nonCliMode"] == true {
                     ("Switch to Terminal-based", icon)
                 } else {
                     (label, icon)
@@ -457,9 +480,6 @@ impl NativeChatView {
                     row["info"] =
                         json!(ghostex_gx_chat_core::extras::native_switch::SWITCH_MODES_INFO);
                     row["infoCard"] = json!("switchModes");
-                }
-                if id == "maximize" {
-                    row["hotkeyAction"] = json!("toggleChatComposerMaximized");
                 }
                 // Off the row, a terminal problem shows here: the reason under Terminal View
                 // and Copy Report after it (CDXC:Experience 2026-11-15 in gx-chat-core

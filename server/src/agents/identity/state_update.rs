@@ -216,6 +216,7 @@ pub(crate) fn apply_session_state_update(
             "accountSwitch",
             "accountRecovery",
             "accountRecoverySuppressed",
+            crate::accounts::carry_on::RUNTIME_KEY,
             "accountPolicyOverride",
             "accountPolicyDefault",
             crate::accounts::hub::launch::RUNTIME_KEY,
@@ -413,6 +414,8 @@ pub(crate) fn apply_session_state_update(
     no-ops on identical ids and never overwrites a note already written
     against the new id. An agent change removes the stored id instead of
     replacing it, so no re-key fires and the old conversation keeps its note.
+    A chat the user moved to another agent is the exception: its record names the
+    conversation the note is filed under (joined_chat/record.rs `notes_from`).
 
     CDXC:SavedPrompts 2026-08-24:
     Stashed prompts are keyed by the same conversation id (0026) and ride the
@@ -421,8 +424,7 @@ pub(crate) fn apply_session_state_update(
     the composer count and the "This session" scope.
     */
     if needs_update {
-        let previous_agent_session_id =
-            read_text_from_map(&object_field(&session, "runtimeSettings"), "agentSessionId");
+        let previous_agent_session_id = crate::joined_chat::record::JoinedChat::notes_key(&session);
         let next_agent_session_id = runtime_settings
             .get("agentSessionId")
             .and_then(Value::as_str);

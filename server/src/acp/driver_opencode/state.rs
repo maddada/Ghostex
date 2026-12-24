@@ -11,7 +11,10 @@ use base64::Engine as _;
 use serde_json::{json, Map, Value};
 
 use super::super::approval::AcpApprovalLevel;
-use super::super::host::{now_ms, GxserverEndpoint};
+use super::super::host::{
+    append_bounded, end_live_segment, now_iso_rfc3339, now_ms, GxserverEndpoint,
+    LIVE_STREAM_MAX_CHARS,
+};
 use super::approvals::PendingOpenCodeRequest;
 use super::mirror::{
     build_fleet, extract_tasks_from_messages, mirror_path, serialize_mirror_jsonl,
@@ -234,6 +237,10 @@ pub(super) struct OpenCodeState {
     pub(super) live_stream_started_at: Option<String>,
     pub(super) live_thought_text: String,
     pub(super) live_thought_started_at: Option<String>,
+    /// The text part streaming now lost deltas to a reconnect (see
+    /// `events::follow_interrupted_text`).
+    pub(super) live_text_interrupted: bool,
+    pub(super) last_interrupted_read: Instant,
     pub(super) live_tool_label: Option<String>,
     pub(super) live_tool_detail: Option<String>,
     pub(super) live_tool_started_at: Option<String>,
@@ -302,6 +309,8 @@ impl OpenCodeState {
             live_stream_started_at: None,
             live_thought_text: String::new(),
             live_thought_started_at: None,
+            live_text_interrupted: false,
+            last_interrupted_read: Instant::now(),
             live_tool_label: None,
             live_tool_detail: None,
             live_tool_started_at: None,
@@ -323,6 +332,40 @@ impl OpenCodeState {
         self.live_tool_label = None;
         self.live_tool_detail = None;
         self.live_tool_started_at = None;
+    }
+
+    /// Shows the newest unfinished text part from `messages` as the live text, after a reconnect
+    /// lost some of its deltas. With no unfinished part, the live segment is over.
+    pub(super) fn show_saved_live_text(&mut self) {
+        let Some(part) = self
+            .messages
+            .iter()
+            .rev()
+            .find(|row| row["type"] == "assistant")
+            .filter(|row| row["time"]["completed"].is_null())
+            .and_then(|row| row["content"].as_array()?.last())
+        else {
+            end_live_segment!(self);
+            return;
+        };
+        match part["type"].as_str() {
+            Some("text") => {}
+            // `/message` returns reasoning empty until it ends, so its deltas go on as they come.
+            Some("reasoning") => return,
+            _ => {
+                end_live_segment!(self);
+                return;
+            }
+        }
+        let Some(saved) = part["text"].as_str().filter(|text| !text.is_empty()) else {
+            return;
+        };
+        // The start time is the segment's id in the chat, so only another part gets a new one.
+        if self.live_stream_started_at.is_none() || !saved.contains(&self.live_stream_text) {
+            self.live_stream_started_at = Some(now_iso_rfc3339());
+        }
+        self.live_stream_text.clear();
+        append_bounded(&mut self.live_stream_text, saved, LIVE_STREAM_MAX_CHARS);
     }
 
     pub(super) fn transcript_path_string(&self) -> Option<String> {
@@ -496,62 +539,44 @@ impl OpenCodeActivityReporter {
         };
         let (tx, rx) = mpsc::channel::<()>();
         thread::spawn(move || {
-            while rx.recv().is_ok() {
-                while rx.try_recv().is_ok() {}
-                let snapshot = || {
-                    let s = state.lock().unwrap_or_else(|p| p.into_inner());
-                    let front = s
-                        .pending_requests
-                        .front()
-                        .map(|p| p.to_activity_permission());
-                    let act = if front.is_some() {
-                        "attention"
-                    } else if s.working {
-                        "working"
-                    } else {
-                        "idle"
+            crate::acp::activity_report::deliver_reports(
+                &rx,
+                &crate::acp::activity_report::RETRY_DELAYS,
+                crate::acp::activity_report::newest,
+                |()| {
+                    let (act, sid, tpath, perm, interrupted, stop_error) = {
+                        let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        let front = s
+                            .pending_requests
+                            .front()
+                            .map(|p| p.to_activity_permission());
+                        let act = if front.is_some() {
+                            "attention"
+                        } else if s.working {
+                            "working"
+                        } else {
+                            "idle"
+                        };
+                        (
+                            act,
+                            s.session_id.clone(),
+                            s.transcript_path_string(),
+                            front,
+                            s.last_turn_interrupted,
+                            s.last_turn_stop_error.clone(),
+                        )
                     };
-                    (
+                    ep.report_activity_with_error(
+                        "opencode",
                         act,
-                        s.session_id.clone(),
-                        s.transcript_path_string(),
-                        front,
-                        s.last_turn_interrupted,
-                        s.last_turn_stop_error.clone(),
+                        sid.as_deref(),
+                        tpath.as_deref(),
+                        perm.as_ref(),
+                        interrupted,
+                        stop_error.as_deref(),
                     )
-                };
-                let (act, sid, tpath, perm, interrupted, stop_error) = snapshot();
-                let mut ok = ep.report_activity_with_error(
-                    "opencode",
-                    act,
-                    sid.as_deref(),
-                    tpath.as_deref(),
-                    perm.as_ref(),
-                    interrupted,
-                    stop_error.as_deref(),
-                );
-                for delay_ms in [500u64, 1_000, 2_000] {
-                    if ok {
-                        break;
-                    }
-                    match rx.recv_timeout(Duration::from_millis(delay_ms)) {
-                        Ok(()) => break,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            let (act, sid, tpath, perm, interrupted, stop_error) = snapshot();
-                            ok = ep.report_activity_with_error(
-                                "opencode",
-                                act,
-                                sid.as_deref(),
-                                tpath.as_deref(),
-                                perm.as_ref(),
-                                interrupted,
-                                stop_error.as_deref(),
-                            );
-                        }
-                    }
-                }
-            }
+                },
+            );
         });
         Self { tx: Some(tx) }
     }

@@ -212,6 +212,10 @@ pub(crate) struct AlertEvent {
     /// alerts that have no single session behind them; v11.2.1+ phones pass `data.url` to
     /// `handleDeepLink` instead of trying to open `sessionId` as a session).
     pub(crate) url: Option<String>,
+    /// Optional privacy-safe screen target routing metadata: carries only opaque
+    /// window/display IDs, reason, host mode and app name (redacted in broadcast mode).
+    /// Never carries pixels, window titles, prompts or secrets; older phones ignore it.
+    pub(crate) screen_target: Option<crate::notification_feed::screen_target::PushScreenTarget>,
 }
 
 impl AlertEvent {
@@ -296,6 +300,7 @@ pub(crate) fn alert_message(
     hide_project_names: bool,
     broadcast: bool,
     sound: Option<&str>,
+    channel: Option<&str>,
     kind: AlertKind,
     ttl_secs: i64,
 ) -> Option<String> {
@@ -336,6 +341,15 @@ pub(crate) fn alert_message(
         if event.worker {
             data["worker"] = json!(true);
         }
+        if let Some(target) = &event.screen_target {
+            let mut sanitized = target.clone();
+            if broadcast {
+                sanitized.app_name = None;
+            }
+            if let Ok(value) = serde_json::to_value(sanitized) {
+                data["screenTarget"] = value;
+            }
+        }
         data
     });
     message.insert(CONTENT_AVAILABLE_FIELD.into(), json!(true));
@@ -343,6 +357,10 @@ pub(crate) fn alert_message(
     // sound is the file the phone chose for the kind (push/sounds.rs), else `default`.
     if let Some(sound) = sound {
         message.insert("sound".into(), json!(sound));
+    }
+    // Android plays what the channel says (push/channels.rs), not `sound`.
+    if let Some(channel) = channel {
+        message.insert("channelId".into(), json!(channel));
     }
     // The notices of one session of one computer stack together on iOS (`aps.thread-id`), and
     // replace each other on Android (`tag`), instead of a row each.

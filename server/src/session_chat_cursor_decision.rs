@@ -263,7 +263,7 @@ pub fn cursor_decision_dismiss_key(text: &str) -> Option<&'static str> {
 }
 
 /// A decision panel owns Cursor's input. Its rows answer to keys the chat also sends for other
-/// reasons (Shift+Tab is the Mode pill's cycle key and the approval's "Run Everything").
+/// reasons (Shift+Tab is the Mode row's cycle key and the approval's "Run Everything").
 pub fn cursor_decision_visible(text: &str) -> bool {
     detect_cursor_decision(text).is_some()
 }

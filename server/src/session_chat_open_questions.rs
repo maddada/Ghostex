@@ -162,6 +162,8 @@ const PUBLISHED_LIMIT: usize = 80;
 pub(crate) const UNPASTED_IDLE_GRACE_MS: i64 = 2_000;
 /// Grace period while a session is still marked working before an unpasted page is auto-surfaced.
 const UNPASTED_WORKING_GRACE_MS: i64 = 5 * 60 * 1_000;
+/// How old an unpasted page whose questions have no tags may be and still notify.
+const UNTAGGED_RING_MAX_AGE_MS: i64 = 10 * 60 * 1_000;
 /// Marker stored in `ResourceEntry::linked_from` for a `ghostex show` page surfaced into Needs you
 /// because no reply held its ```visual block. Existing desktop, web and phone clients already lift
 /// `linked_from` entries into Needs you (`resource_index::add_linked_pages`).
@@ -327,6 +329,28 @@ fn get_or_insert_ledger(key: String) -> Option<Arc<Mutex<Ledger>>> {
 /// transcript yet, so snoozed asks never feed the pink dot until their snooze ends.
 pub(crate) fn open_question_count(session: &Value) -> usize {
     recorded_count(session, "ids", "count", &read_ping_question_ids(session))
+}
+
+/// The forms and pages this session's Inbox lists as waiting, as last recorded: not the ones put
+/// off For later, removed or opened.
+pub(crate) fn open_question_ids(session: &Value) -> Vec<String> {
+    let skipped: HashSet<String> = [
+        later_ids(session),
+        removed_ids(session),
+        opened_ids(session),
+    ]
+    .concat()
+    .into_iter()
+    .collect();
+    session
+        .pointer(&format!("/runtimeSettings/{RUNTIME_KEY}/ids"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|id| !skipped.contains(*id))
+        .map(str::to_string)
+        .collect()
 }
 
 /// How many of [`open_question_count`] were asked after the user's latest message in the chat
@@ -765,6 +789,18 @@ pub(crate) fn set_removed(
     session_id: &str,
     id: &str,
 ) -> anyhow::Result<()> {
+    set_removed_when(state, project_id, session_id, id, || true)
+}
+
+/// [`set_removed`], unless `still` says no once the page is on the list: then it is taken off again
+/// before anyone reads it. `still` runs under the list's lock.
+pub(crate) fn set_removed_when(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    id: &str,
+    still: impl FnOnce() -> bool,
+) -> anyhow::Result<()> {
     // Acquire the DB checkout BEFORE `REMOVED_WRITE_LOCK` so this matches callers that already
     // hold a checkout (such as `visual_pages/retire.rs`) and cannot invert lock order against the
     // pool's active-checkout gate.
@@ -774,7 +810,13 @@ pub(crate) fn set_removed(
             let _guard = REMOVED_WRITE_LOCK
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            remove_without_refresh(state, &db, project_id, session_id, id)?
+            let changed = remove_without_refresh(state, &db, project_id, session_id, id)?;
+            if changed && !still() {
+                take_off_removed(state, &db, project_id, session_id, id)?;
+                false
+            } else {
+                changed
+            }
         };
         if changed {
             let repository =
@@ -814,23 +856,35 @@ pub(crate) fn unset_removed(
         let _guard = REMOVED_WRITE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut removed = read_removed_ids(&db, project_id, session_id);
-        let before = removed.len();
-        removed.retain(|known| known != id);
-        if removed.len() != before {
-            remove_timestamp_entry(&db, project_id, session_id, REMOVED_AT_KEY, id);
-            crate::session_chat_resources::forget_page_answered_immediately(id);
-            crate::session_chat_resources::invalidate_session(project_id, session_id);
-            write_id_list(state, &db, project_id, session_id, REMOVED_KEY, &removed)?;
-            true
-        } else {
-            false
-        }
+        // Its reason goes with it: dismissed later by the reader, it says Dismissed.
+        crate::visual_pages::forget_over_reason(&state.paths.root_dir, id);
+        take_off_removed(state, &db, project_id, session_id, id)?
     };
     if changed {
         refresh(state, project_id, session_id, None);
     }
     Ok(())
+}
+
+/// Takes `id` off the removed list, without a refresh. `false` when it was not on it.
+fn take_off_removed(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    id: &str,
+) -> anyhow::Result<bool> {
+    let mut removed = read_removed_ids(db, project_id, session_id);
+    let before = removed.len();
+    removed.retain(|known| known != id);
+    if removed.len() == before {
+        return Ok(false);
+    }
+    remove_timestamp_entry(db, project_id, session_id, REMOVED_AT_KEY, id);
+    crate::session_chat_resources::forget_page_answered_immediately(id);
+    crate::session_chat_resources::invalidate_session(project_id, session_id);
+    write_id_list(state, db, project_id, session_id, REMOVED_KEY, &removed)?;
+    Ok(true)
 }
 
 /// Serializes concurrent `record_withdrawn_tags` updates so parallel CLI calls never drop sibling
@@ -1513,6 +1567,15 @@ pub(crate) fn set_opened(
         session_id,
         page_id,
     );
+    crate::session_needs_you::note_review_opened(
+        state,
+        &db,
+        &repository,
+        project_id,
+        session_id,
+        page_id,
+        true,
+    );
     crate::coordinators::forget_unlinked_coordinator_pages(
         &db,
         &(project_id.to_string(), session_id.to_string()),
@@ -1542,6 +1605,16 @@ pub(crate) fn unset_opened(
     remove_timestamp_entry(&db, project_id, session_id, OPENED_AT_KEY, page_id);
     crate::session_chat_resources::invalidate_session(project_id, session_id);
     write_id_list(state, &db, project_id, session_id, OPENED_KEY, &ids)?;
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    crate::session_needs_you::note_review_opened(
+        state,
+        &db,
+        &repository,
+        project_id,
+        session_id,
+        page_id,
+        false,
+    );
     refresh(state, project_id, session_id, None);
     Ok(())
 }
@@ -1738,7 +1811,8 @@ pub(crate) fn note_published_page(
     let _ = published_page_tags(&state.paths.root_dir, db, key);
 }
 
-/// Question tags on unretired pages published by `key` via `ghostex show`:
+/// Question tags on unretired pages published by `key` via `ghostex show`, and on the sections
+/// opened through their links:
 /// `TAG -> (answered, page_id, page_title)`. Refreshes the in-memory `published_tags_cache`.
 pub(crate) fn published_page_tags(
     root_dir: &Path,
@@ -1773,6 +1847,21 @@ pub(crate) fn published_page_tags(
                     != PublishedTagStatus::Open;
             simple.insert(upper.clone(), settled);
             out.insert(upper, (settled, summary.id.clone(), summary.title.clone()));
+        }
+    }
+    // The sections opened through links on those pages ask under tags of this chat too.
+    for id in read_linked_page_ids(db, &key.0, &key.1) {
+        let Some(summary) = crate::visual_pages::linked_page_summary(root_dir, &id, &key.0, &key.1)
+        else {
+            continue;
+        };
+        for tag in summary.tags {
+            let settled = summary.answered
+                || published_tag_status(&tag, summary.created_ms, &tag_times, &cli_withdrawn)
+                    != PublishedTagStatus::Open;
+            simple.entry(tag.clone()).or_insert(settled);
+            out.entry(tag)
+                .or_insert_with(|| (settled, id.clone(), summary.title.clone()));
         }
     }
     if let Ok(mut cache) = published_tags_cache().lock() {
@@ -1906,6 +1995,13 @@ fn unpasted_published_pages(
             }
         }
     }
+    let twins = published_again(
+        &state.paths.root_dir,
+        db,
+        project_id,
+        session_id,
+        &summaries,
+    );
     let is_v2_coordinator = crate::coordinators::is_coordinator_v2(
         db,
         &(project_id.to_string(), session_id.to_string()),
@@ -1919,7 +2015,8 @@ fn unpasted_published_pages(
             .source_path
             .as_deref()
             .and_then(|src| newest_by_source.get(src))
-            .is_some_and(|&best| best != rank);
+            .is_some_and(|&best| best != rank)
+            || twins.contains(&id);
         let anchor_ms = summary.imported_ms.or(summary.created_ms);
         let mut remaining_tags: Vec<String> = Vec::new();
         let mut any_answered_in_words = false;
@@ -1985,7 +2082,9 @@ fn unpasted_published_pages(
                 from_thread: thread_ref,
                 linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
                 awaits_seen: summary.awaits_seen,
+                untagged_questions: summary.untagged_questions,
                 requested: summary.requested,
+                has_pictures: summary.has_pictures,
                 ..ResourceEntry::default()
             });
             continue;
@@ -2010,7 +2109,9 @@ fn unpasted_published_pages(
                 from_thread: thread_ref,
                 linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
                 awaits_seen: summary.awaits_seen,
+                untagged_questions: summary.untagged_questions,
                 requested: summary.requested,
+                has_pictures: summary.has_pictures,
                 ..ResourceEntry::default()
             });
             continue;
@@ -2050,7 +2151,8 @@ fn unpasted_published_pages(
                 latest_turn: true,
                 tags: active_tags.clone(),
                 at: summary.created_ms,
-                seen_only: summary.awaits_seen || active_tags.is_empty(),
+                seen_only: summary.awaits_seen
+                    || (active_tags.is_empty() && !summary.untagged_questions),
                 unpasted_published: true,
             });
         }
@@ -2071,7 +2173,9 @@ fn unpasted_published_pages(
             from_thread: thread_ref,
             linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
             awaits_seen: summary.awaits_seen,
+            untagged_questions: summary.untagged_questions,
             requested: summary.requested,
+            has_pictures: summary.has_pictures,
             ..ResourceEntry::default()
         });
     }
@@ -2084,6 +2188,57 @@ fn unpasted_published_pages(
         }
     }
     (open, entries)
+}
+
+/// Of `summaries` (a chat's published pages), the unanswered ones published again later with the
+/// very same content: the newer copy is the page, answered or not.
+///
+/// CDXC:SessionChat 2026-12-24 WHY: a page published from standard input records no file, so the
+/// `sourcePath` rule cannot tell its second copy from a new page: a coordinator's "Weekly Churn"
+/// page was published twice in 14 seconds, the user answered the second, and the first went on
+/// waiting for three days. Only byte for byte copies count, never the title alone, and never one that
+/// holds answers not sent yet.
+fn published_again(
+    root_dir: &Path,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    summaries: &[(usize, String, crate::visual_pages::PublishedPageSummary)],
+) -> HashSet<String> {
+    let open: Vec<_> = summaries
+        .iter()
+        .filter(|(_, _, page)| !page.answered && page.source_path.is_none())
+        .collect();
+    if open.is_empty() {
+        return HashSet::new();
+    }
+    // The index too: an answered copy leaves the published list (`note_published_page`'s trim).
+    let indexed = crate::session_chat_resources::read_entries(db, project_id, session_id);
+    let copies: Vec<(&str, &str, i64)> = summaries
+        .iter()
+        .filter_map(|(_, id, page)| Some((id.as_str(), page.title.as_str(), page.created_ms?)))
+        .chain(
+            indexed
+                .iter()
+                .filter(|entry| {
+                    entry.kind == "page"
+                        && matches!(entry.status.as_str(), "waiting" | "answered" | "seen")
+                })
+                .filter_map(|entry| Some((entry.id.as_str(), entry.title.as_str(), entry.at_ms?))),
+        )
+        .collect();
+    open.into_iter()
+        .filter(|(_, id, page)| {
+            page.created_ms.is_some_and(|created| {
+                copies.iter().any(|&(newer, title, at)| {
+                    at > created
+                        && title == page.title
+                        && crate::visual_pages::same_page_content(root_dir, id, newer)
+                })
+            }) && !crate::visual_pages::has_unsent_edits(root_dir, id)
+        })
+        .map(|(_, id, _)| id.clone())
+        .collect()
 }
 
 /// One unretired, unanswered `ghostex show` page whose ```visual block is not pasted in chat.
@@ -2193,13 +2348,19 @@ pub(crate) fn list_unpasted_pages(
 
 /// The pages opened through links on this session's cover pages (`note_linked_page`), as the
 /// open list's askers (those still waiting) and as resource index entries (all of them, so an
-/// answered one reads answered). A page's address is its cover's, with its own id.
+/// answered one reads answered). A page's address is its cover's, with its own id, or this
+/// gxserver's own when no reply holds the cover.
+///
+/// CDXC:Coordinators 2026-12-24 WHY:
+/// User, of a page's row in Pings on the phone: "When I click on it, I see this notice. It says this question is not in the chat anymore." Its cover was published straight into the coordinator's Inbox by a thread, so no reply held the cover, the section was listed with no address, and every client's tap gave up.
 fn linked_pages(
     state: &AppState,
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
     read: &[ResourceEntry],
+    tag_times: &TranscriptTagTimes,
+    cli_withdrawn: &HashMap<String, i64>,
 ) -> (Vec<OpenAsker>, Vec<ResourceEntry>) {
     let ids = read_id_list(db, project_id, session_id, LINKED_KEY);
     if ids.is_empty() {
@@ -2221,16 +2382,54 @@ fn linked_pages(
             .iter()
             .find(|entry| entry.id == summary.cover)
             .and_then(|entry| entry.url.as_deref())
-            .and_then(|url| url.find("/visual/").map(|at| &url[..at]))
-            .map(|base| format!("{base}/visual/{id}"));
-        if !summary.answered {
+            .and_then(|url| url.find("/visual/").map(|at| url[..at].to_string()))
+            .unwrap_or_else(|| format!("http://127.0.0.1:{}", state.metadata.port));
+        let url = Some(format!("{url}/visual/{id}"));
+        // Its questions settle as a published page's do: answered in the reader's own words, or
+        // withdrawn by the agent.
+        let states: Vec<PublishedTagStatus> = summary
+            .tags
+            .iter()
+            .map(|tag| published_tag_status(tag, summary.created_ms, tag_times, cli_withdrawn))
+            .collect();
+        let status = if summary.answered {
+            "answered"
+        } else if states.is_empty() || states.contains(&PublishedTagStatus::Open) {
+            "waiting"
+        } else if states
+            .iter()
+            .all(|state| *state == PublishedTagStatus::AnsweredInWords)
+        {
+            "answered"
+        } else {
+            "withdrawn"
+        };
+        let tags: Vec<String> = if status == "waiting" {
+            summary
+                .tags
+                .iter()
+                .zip(&states)
+                .filter(|(_, state)| **state == PublishedTagStatus::Open)
+                .map(|(tag, _)| tag.clone())
+                .collect()
+        } else {
+            summary.tags.clone()
+        };
+        if status == "waiting" {
             open.push(OpenAsker {
                 id: id.clone(),
                 kind: AskerKind::Page,
                 form: None,
-                waiting: 1,
+                waiting: crate::visual_pages::page_question_counts(&state.paths.root_dir, &id)
+                    .map_or(1, |(answered, total)| total.saturating_sub(answered))
+                    .min(if tags.is_empty() {
+                        usize::MAX
+                    } else {
+                        tags.len()
+                    })
+                    .max(1),
                 latest_turn: false,
-                tags: Vec::new(),
+                tags: tags.clone(),
                 at: summary.created_ms,
                 seen_only: summary.awaits_seen,
                 unpasted_published: false,
@@ -2240,13 +2439,10 @@ fn linked_pages(
             id,
             kind: "page".to_string(),
             title: summary.title,
+            untagged_questions: !summary.awaits_seen && tags.is_empty(),
+            tags,
             at_ms: summary.created_ms,
-            status: if summary.answered {
-                "answered"
-            } else {
-                "waiting"
-            }
-            .to_string(),
+            status: status.to_string(),
             url,
             linked_from: Some(summary.cover),
             awaits_seen: summary.awaits_seen,
@@ -2774,7 +2970,15 @@ fn read_open(
             .collect()
     };
     // The sections opened through links on this session's cover pages, which no reply holds.
-    let (linked_open, linked_entries) = linked_pages(state, db, project_id, session_id, &read);
+    let (linked_open, linked_entries) = linked_pages(
+        state,
+        db,
+        project_id,
+        session_id,
+        &read,
+        &tag_times,
+        &cli_withdrawn,
+    );
     let (unpasted_open, unpasted_entries) = unpasted_published_pages(
         state,
         db,
@@ -3556,7 +3760,7 @@ fn refresh_with_session(
             retry_needed = true;
         }
     }
-    let (open, newly) = leave_out_removed(open, newly, &opened);
+    let (open, newly) = leave_out_removed(open, newly, &still_opened);
     let raw_later_len = session
         .pointer(&format!("/runtimeSettings/{LATER_KEY}"))
         .and_then(Value::as_array)
@@ -3603,6 +3807,16 @@ fn refresh_with_session(
             }
             notified_ids.push(asker.id.clone());
             notified_changed = true;
+            // Pages that sat among the statuses because their questions had no tags come back to
+            // Pings with an update (`untagged_questions`): none of them rings for that.
+            if asker.tags.is_empty()
+                && asker
+                    .at
+                    .is_some_and(|at| now_ms() - at > UNTAGGED_RING_MAX_AGE_MS)
+            {
+                newly.retain(|known| known.id != asker.id);
+                continue;
+            }
             if !newly.iter().any(|known| known.id == asker.id) {
                 newly.push(asker.clone());
                 sweep_unpasted_notify = true;
@@ -3743,8 +3957,8 @@ fn leave_out_removed(
     )
 }
 
-/// The opened pages whose page still waits (`refresh` forgets the others): one of the session's
-/// own (`open`) or, for a coordinator, one of its threads' pages its Inbox lists (`thread_waiting`,
+/// The opened pages whose page still waits to be seen (`refresh` forgets the others; a page that
+/// asks stays counted however often it is opened): one of the session's own (`open`) or, for a coordinator, one of its threads' pages its Inbox lists (`thread_waiting`,
 /// lower case; session_chat_resources.rs `waiting_thread_page_ids`).
 fn opened_still_open(
     opened: &[String],
@@ -3754,7 +3968,8 @@ fn opened_still_open(
     opened
         .iter()
         .filter(|id| {
-            open.iter().any(|asker| asker.id.eq_ignore_ascii_case(id))
+            open.iter()
+                .any(|asker| asker.seen_only && asker.id.eq_ignore_ascii_case(id))
                 || thread_waiting.contains(&id.to_ascii_lowercase())
         })
         .cloned()
@@ -4230,7 +4445,12 @@ fn notification_body(newly: &[OpenAsker]) -> String {
     let first_title = newly
         .iter()
         .find_map(|asker| asker.form.as_ref()?.questions.first())
-        .map(|question| question.title.trim().to_string())
+        .map(|question| {
+            ghostex_gx_chat_core::transcript::reference_words::reference_words(
+                question.title.trim(),
+            )
+            .into_owned()
+        })
         .filter(|title| !title.is_empty());
     match first_title {
         Some(title) => format!("{waiting}: {title}"),
@@ -4425,17 +4645,31 @@ mod tests {
     fn an_opened_page_leaves_the_count() {
         let session = json!({"runtimeSettings": {OPENED_KEY: ["p1", 3]}});
         assert_eq!(opened_ids(&session), vec!["p1".to_string()]);
-        let open = vec![asker("p1", 1), asker("f2", 2)];
-        let (counted, notify) =
-            leave_out_removed(open, vec![asker("p1", 1)], &opened_ids(&session));
+        let status = |id: &str| OpenAsker {
+            seen_only: true,
+            ..asker(id, 1)
+        };
+        let open = vec![status("p1"), asker("f2", 2)];
+        let (counted, notify) = leave_out_removed(open, vec![status("p1")], &opened_ids(&session));
         assert_eq!(counted.iter().map(OpenAsker::count).sum::<usize>(), 2);
         assert!(notify.is_empty());
         // Answered or withdrawn, it is forgotten.
         let opened = vec!["p1".to_string(), "gone".to_string()];
         assert_eq!(
-            opened_still_open(&opened, &[asker("p1", 1)], &HashSet::new()),
+            opened_still_open(&opened, &[status("p1")], &HashSet::new()),
             vec!["p1".to_string()]
         );
+    }
+
+    /// A page that asks keeps counting once opened: its opened mark (left from when it was filed
+    /// as a status, or sent by an older phone) is forgotten.
+    #[test]
+    fn an_opened_page_that_asks_still_counts() {
+        let opened = vec!["p1".to_string()];
+        let still = opened_still_open(&opened, &[asker("p1", 8)], &HashSet::new());
+        assert!(still.is_empty());
+        let (counted, _) = leave_out_removed(vec![asker("p1", 8)], Vec::new(), &still);
+        assert_eq!(counted.iter().map(OpenAsker::count).sum::<usize>(), 8);
     }
 
     #[test]

@@ -16,7 +16,9 @@ pub fn send_gxserver_cli_action(action: &str, payload: &Value, flags: &Flags) ->
     and unsupported-action failures stay daemon-owned.
     */
     match action {
-        "listSessions" => sessions::fetch_gxserver_session_list(flags),
+        "listSessions" => {
+            sessions::fetch_gxserver_session_list(flags, sessions::ListParts::Everything)
+        }
         "state" | "dumpState" => sessions::fetch_gxserver_state(flags),
         "createQuickTerminal" => create_gxserver_quick_terminal(payload, flags),
         "createSession" => create_gxserver_session(payload, flags),
@@ -83,6 +85,10 @@ pub fn send_gxserver_cli_action(action: &str, payload: &Value, flags: &Flags) ->
         "moveSessionToProject" => {
             let params = with_resolved_gxserver_session_params(payload, flags)?;
             rpc::call_gxserver_rpc("/api/moveSessionToProject", &params, flags)
+        }
+        "switchChatAgent" => {
+            let params = with_resolved_gxserver_session_params(payload, flags)?;
+            rpc::call_gxserver_rpc("/api/switchChatAgent", &params, flags)
         }
         "switchDraftAgent" => {
             let params = with_resolved_gxserver_session_params(payload, flags)?;
@@ -312,6 +318,7 @@ pub fn send_gxserver_cli_action(action: &str, payload: &Value, flags: &Flags) ->
         | "openSettings"
         | "openRemoteScreen"
         | "openDocs"
+        | "openPage"
         | "readResourcesSnapshot"
         | "restartSession"
         | "runCommand"

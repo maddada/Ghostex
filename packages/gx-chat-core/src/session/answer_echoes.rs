@@ -864,7 +864,10 @@ pub fn settle(state: &mut ChatState, context: &ChatContext, transcript: &[ChatRo
         }
     });
     for (id, form_state) in &state.questions.forms {
-        if form_state.confirmed || form_state.held_for_owner.is_some() {
+        if form_state.confirmed
+            || form_state.held_for_owner.is_some()
+            || crate::composer::queue_press::deletes_answers(state, id)
+        {
             continue;
         }
         let answers = if let Some(send) = form_state.send.as_ref() {

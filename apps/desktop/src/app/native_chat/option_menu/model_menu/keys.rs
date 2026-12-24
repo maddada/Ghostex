@@ -64,11 +64,13 @@ pub(super) fn register(cx: &mut gpui::App) {
 
 /// CDXC:SessionChat 2026-09-24 DECISION:
 /// User: each footer button has a letter hotkey: R Reasoning, C Context, F Fast mode, A Account ("i want a as hotkey for accounts"). Since 2026-12-12 the letter is named only in the button's tooltip, not drawn on the button (CDXC:SessionChat 2026-12-12 in render.rs). The picker had no search field ("just remove the search it's useless"), so the plain letter is the key; on a list long enough for the 2026-11-02 search field (`MODEL_MENU_SEARCH_THRESHOLD` in gx-chat-core), letters type into the field instead.
-const BUTTON_LETTERS: [(&str, &str); 4] = [
+/// The Mode row, above the buttons, answers to M (2026-12-23, when the mode moved into this list).
+const BUTTON_LETTERS: [(&str, &str); 5] = [
     ("reasoning", "R"),
     ("context", "C"),
     ("fast", "F"),
     ("account", "A"),
+    ("mode", "M"),
 ];
 
 /// The letter the footer button with this icon answers to.
@@ -131,9 +133,10 @@ impl ChatOptionMenuPanel {
             return false;
         };
         let rows = state.rows().len();
-        // The cursor runs through the models, the Legacy models row (when the tab has one), then
-        // the footer buttons.
+        // The cursor runs through the models, the Legacy models row (when the tab has one), the
+        // Mode row (when the agent has modes), then the footer buttons.
         let fold = state.fold_stop();
+        let mode = state.mode_stop();
         let footer = state.footer_start();
         let count = footer + state.traits().len();
         let search_enabled = state.view["searchEnabled"] == true;
@@ -173,7 +176,7 @@ impl ChatOptionMenuPanel {
             "up" | "ctrl-p" | "down" | "ctrl-n" if count > 0 => {
                 let up = key == "up" || key == "ctrl-p";
                 // Up and Down walk the stops in the order they are drawn: the current models, the
-                // Legacy models row, its models once it is open, then the footer (Left and Right
+                // Legacy models row, its models once it is open, Mode, then the footer (Left and Right
                 // move along its buttons); the first model and the footer are the ends.
                 let stops = state.drawn_stops();
                 state.active = if state.active >= footer {
@@ -211,6 +214,8 @@ impl ChatOptionMenuPanel {
                 } else if fold == Some(active) {
                     let open = state.fold_open();
                     self.model_menu_send(json!({"type":"modelMenuView","legacyOpen":!open}), cx);
+                } else if mode == Some(active) {
+                    self.open_model_mode_list(window, cx);
                 } else {
                     self.activate_model_button(active - footer, session_only, window, cx);
                 }
@@ -221,6 +226,9 @@ impl ChatOptionMenuPanel {
                 if open == (key == "left") {
                     self.model_menu_send(json!({"type":"modelMenuView","legacyOpen":!open}), cx);
                 }
+            }
+            "left" | "right" if mode == Some(state.active) => {
+                self.open_model_mode_list(window, cx);
             }
             // Left or Right opens a backend's side list (fx), whichever side it goes to; the arrow
             // back to the picker shuts it (`model_flyout_key`).
@@ -257,6 +265,10 @@ impl ChatOptionMenuPanel {
                     return false;
                 }
                 let letter = key.to_uppercase();
+                if mode.is_some() && button_letter("mode") == Some(letter.as_str()) {
+                    self.open_model_mode_list(window, cx);
+                    return true;
+                }
                 let Some(index) = state.traits().iter().position(|setting| {
                     setting["icon"]
                         .as_str()

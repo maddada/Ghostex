@@ -7,18 +7,20 @@ Usage:
   ghostex work item skip <R12> "<why>" [--json]
   ghostex work item link <W7> --from <R12|last>... [--json]
   ghostex work item transfer <from-coordinator-ref> (<W1>... | --all-open) [--json]
+  ghostex work item search "<words>" [--json]
+  ghostex work item scope <W7> "<updated requirements>" [--no-retire-reviews] [--json]
   ghostex work item page [<W1>... | --turn] [--title "<title>"] [--out <file.html>]
                          [--ping] [--json]
   ghostex work item now [<W7>] "<where it stands>" [--thread <session-ref>]... [--json]
   ghostex work item step [<W7>] ("<step>" [--done] [--chore] | --request <R12> [--done | --undone]) [--json]
-  ghostex work item ask [<W7>] "<title>" [--detail "<the rest>"] [--command "<ghostex ...>"]
+  ghostex work item ask [<W7>] "<title>" --detail "<the rest>" [--command "<ghostex ...>"]
                         [--answers "A,B" | --answer "A" --answer "B"] [--recommended B]
                         [--free-text] [--holds] [--steps <file|url>] [--tag Q12] [--json]
   ghostex work item ask [<W7>] (--done <Q12> | --withdraw <Q12>) [--json]
   ghostex work item wait [<W7>] [--on <W8|Q12|release|ota|rebuild>]... [--until <YYYY-MM-DD>] [--every <7d>] ["<line>"] [--json]
   ghostex work item done [<W7>] "<what changed>" [--landed main|app|release|phone|posted|none]
                          [--release <name>] [--link <url|path>] [--final] [--force] [--wake]
-                         [--no-status] [--no-page] [--json]
+                         [--review "<what to check>"] [--no-status] [--no-page] [--json]
   ghostex work item drop <W7> [--json]
   ghostex work item restore <W7> [--json]
   ghostex work item edit <W7> [--title "<name>"] [--status <status>] [--link <url|path>]...
@@ -51,8 +53,9 @@ Worker threads may omit <W7> on now, step, ask, wait and done (they act on their
 now says where it stands, in one line that replaces the last: never append.
 step records a step (--done when it is; --chore keeps a test run out of sight).
 ask puts a question or a task before the user with a question tag: a short
-plain title, the rest in --detail (only when it is needed to decide: the row
-then shows Details), one-click answers with --answers and
+plain title, the rest in --detail (always, 120 to 700 characters, no paragraph
+over 360: what it is, what each answer does and what you recommend), one-click
+answers with --answers (at most 4, about 40 characters each) and
 --recommended (choices written only in --detail are refused: pass them as
 answers, or add --free-text for a question answered in words), --holds when
 the work stops until they answer. next-tag prints

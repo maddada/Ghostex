@@ -54,11 +54,7 @@ pub(crate) use session_tree::linux_acp_host_pid;
 pub(crate) use session_tree::{all_process_ids, process_tree_rows_below, process_tree_rows_limit};
 pub(crate) use session_tree::{read_zmx_session_tree, SessionTree};
 mod session_host;
-#[cfg(target_os = "macos")]
-pub(crate) use session_host::unregister_session_host_for_zmx;
-pub(crate) use session_host::{
-    remove_unused_session_hosts, session_daemon_zmx, watch_session_host_registrations,
-};
+pub(crate) use session_host::{remove_unused_session_hosts, session_daemon_zmx};
 #[cfg(unix)]
 mod stranded_daemons;
 #[cfg(test)]
@@ -82,6 +78,6 @@ pub(crate) use screen_capture::*;
 pub(crate) use scripts::*;
 pub(crate) use session_glue::*;
 #[cfg(unix)]
-pub(crate) use stranded_daemons::end_stranded_zmx_session_daemons;
+pub(crate) use stranded_daemons::{end_stranded_zmx_session_daemons, on_present_volume};
 pub use types::*;
 pub(crate) use wire_cycle::*;

@@ -81,7 +81,7 @@ pub(crate) fn decision_prompt_setting(
 /// The host's `pendingPermission` (its `to_ghostex_prompt`) as a stored card: an approval is the
 /// tool and summary it reports, derived as `/api/ingestAgentHookEvent` derives them; a question
 /// is its questions.
-fn prompt_from_host_request(request: &Value) -> Option<SessionChatInteractivePrompt> {
+pub(super) fn prompt_from_host_request(request: &Value) -> Option<SessionChatInteractivePrompt> {
     let text = |key: &str| {
         request
             .get(key)

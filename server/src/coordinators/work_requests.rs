@@ -22,8 +22,11 @@ const MAX_REQUEST_CHARS: usize = 300;
 /// Hard ceiling on a stored request line, words and picture links together, so a message with a
 /// pile of pasted pictures still stores a bounded row.
 const MAX_REQUEST_STORED_CHARS: usize = 2_000;
-/// Requests older than this stop nagging in `item list --check` once archived/aged out.
-const UNLINKED_WINDOW_DAYS: i64 = 30;
+/// Requests older than this stop nagging in `item list --check`.
+///
+/// CDXC:Coordinators 2026-12-23 WHY:
+/// This is the age items are archived at. Coordinators whose items were removed before requests were marked (`mark_requests_tracked`) have no link left to tell a handled request from a forgotten one, but a request is older than the day its item finished, so past the archive age it cannot be judged. With 30 days here the check walked back through that whole history, ten requests at a time.
+const UNLINKED_WINDOW_DAYS: i64 = super::work_prune::PRUNE_FINISHED_DAYS;
 /// Maximum unlinked requests embedded on the live `work` payload.
 const MAX_UNLINKED_IN_WORK: usize = 10;
 
@@ -60,7 +63,7 @@ pub struct WorkRequestLink {
     pub done_at: Option<String>,
 }
 
-/// One compact row in `coordinator_work_archive` (created when finished items age past 14 days).
+/// One compact row in `coordinator_work_archive` (created when finished items age past `PRUNE_FINISHED_DAYS`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ArchivedWorkItem {
@@ -348,7 +351,7 @@ fn is_non_request_chatter(collapsed: &str) -> bool {
 
 /// Extracts the user's real request words from a message sent to a coordinator, or `None` when the
 /// message is only a slash/shell command, an agent message, a `<ghostex-page-answers>` envelope,
-/// Boost-only links, pure `W7 Q12:` / `W7: Done` / `Q12:` answers, or short non-request chatter.
+/// Boost-only links, an approval from the Inbox's Review, pure `W7 Q12:` / `W7: Done` / `Q12:` answers, or short non-request chatter.
 pub fn extract_recordable_request_text(text: &str) -> Option<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -360,10 +363,11 @@ pub fn extract_recordable_request_text(text: &str) -> Option<String> {
     if trimmed
         .lines()
         .any(|line| line.trim() == super::AGENT_MESSAGE_OPENER)
+        || crate::session_needs_you::is_approval_message(trimmed)
     {
         return None;
     }
-    let without_sys = ghostex_gx_chat_core::session::appended_notes::without_notes(trimmed);
+    let without_sys = ghostex_gx_chat_core::transcript::internal_wake::shown_words(trimmed);
     let without_page_actions = crate::visual_pages::strip_page_action_envelopes(&without_sys);
     let (_, around_envelopes) =
         ghostex_gx_chat_core::transcript::page_answers::split_all_page_answers(
@@ -744,6 +748,35 @@ pub fn skip_user_request(
         },
     )
     .map_err(sql_error)
+}
+
+/// Records on each request linked to `item` that it had an item, before the item leaves the active
+/// table: the link goes with the item, and an archive row can be restored away. A skip reason
+/// already there stays.
+pub(super) fn mark_requests_tracked(
+    db: &Connection,
+    key: &SessionKey,
+    item: &WorkItem,
+) -> Result<(), DomainStateError> {
+    for number in item
+        .requests
+        .iter()
+        .filter_map(|req| request_number_of(&req.id))
+    {
+        db.execute(
+            "UPDATE coordinator_user_requests SET skippedReason = ?4, skippedAt = ?5 \
+             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND requestNumber = ?3 AND skippedAt IS NULL",
+            params![
+                key.0,
+                key.1,
+                number,
+                format!("Tracked by {}", item.reference()),
+                now_iso()
+            ],
+        )
+        .map_err(sql_error)?;
+    }
+    Ok(())
 }
 
 /// Normalizes multi-link storage (`links` + legacy single `link`), deduplicating while preserving

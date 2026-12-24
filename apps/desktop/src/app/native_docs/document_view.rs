@@ -194,11 +194,10 @@ impl GhostexGpuiApp {
         let tooltip: SharedString = if copied {
             "Copied!".into()
         } else if dirty {
-            if cfg!(target_os = "macos") {
-                "Unsaved changes. Press ⌘S to save. Click to copy the full path"
-            } else {
-                "Unsaved changes. Press Ctrl+S to save. Click to copy the full path"
-            }
+            format!(
+                "Unsaved changes. Press {} to save. Click to copy the full path",
+                crate::hotkey_label::terminal_overlay_hotkey_chord_label("cmd+s")
+            )
             .into()
         } else if published_page {
             "Copy page address".into()
@@ -624,6 +623,9 @@ impl GhostexGpuiApp {
                 .child(titlebar_svg_icon(icon, 14.0, p.text))
                 .child(label)
         };
+        // A file on another computer can't open in this computer's apps: its button downloads it.
+        let can_download = self.native_docs_can_download(&document.path);
+        let download_label = self.native_docs_download_label(&document.path);
         let open_externally = |path: String, reason: String, cx: &mut Context<Self>| {
             div()
                 .size_full()
@@ -637,7 +639,17 @@ impl GhostexGpuiApp {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.muted)
                 .child(reason)
-                .child(
+                .child(if can_download {
+                    action_button(
+                        "native-docs-download-button",
+                        "titlebar/download.svg",
+                        download_label,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.native_docs_download(&path, cx);
+                        this.native_docs_notify(cx);
+                    }))
+                } else {
                     action_button(
                         "native-docs-open-system-app-button",
                         "titlebar/external-link.svg",
@@ -645,8 +657,8 @@ impl GhostexGpuiApp {
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.native_docs_open_with_system_app(&path, cx);
-                    })),
-                )
+                    }))
+                })
                 .into_any_element()
         };
         match &document.load {
@@ -693,7 +705,12 @@ impl GhostexGpuiApp {
         match document.kind {
             DocsFileKind::SystemApp => {
                 let path = document.path.to_string();
-                return open_externally(path, "This file opens in its own app.".to_string(), cx);
+                let reason = if can_download {
+                    "Files can't show this kind of file."
+                } else {
+                    "This file opens in its own app."
+                };
+                return open_externally(path, reason.to_string(), cx);
             }
             DocsFileKind::Image if document.svg_source => {}
             DocsFileKind::Image => {

@@ -17,6 +17,36 @@ const INTERFACE_SCALE: &[&str] = &["interface scale"];
 const SIGN_INS: &[&str] = &["privacy", "tokens", "credentials", "keychain"];
 const OUTSIDE_CHATS: &[&str] = &["privacy", "history", "transcripts", "external sessions"];
 
+/// What people call Broadcast mode, its first name (Screenshot mode) included.
+const BROADCAST: &[&str] = &[
+    "privacy",
+    "broadcast privacy",
+    "screenshot mode",
+    "screen sharing",
+    "screen recording",
+    "live stream",
+    "streamer mode",
+    "streaming",
+    "obs",
+];
+
+/// What people type when macOS stands in the way (Settings > macOS Permissions).
+const MACOS_SCREEN: &[&str] = &[
+    "screen recording",
+    "screen & system audio recording",
+    "screen capture",
+    "privacy & security",
+    "tcc",
+];
+const MACOS_CONTROL: &[&str] = &[
+    "screen recording",
+    "screen & system audio recording",
+    "accessibility",
+    "device control and data access",
+    "privacy & security",
+    "tcc",
+];
+
 /// Settings > Updates > Release notes on GitHub (CDXC:Updates 2026-12-04).
 const RELEASE_NOTES: &[&str] = &["changelog", "release notes", "releases", "what's new"];
 
@@ -30,6 +60,22 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "codeServerNewWindowsAsTabs"
         | "switchSourceView" => CODE_EDITOR,
         "agentSignIns" => SIGN_INS,
+        "macPermissionScreenshots" => MACOS_SCREEN,
+        "macPermissionRemoteScreen"
+        | "macPermissionComputerUse"
+        | "macPermissionSpaceo"
+        | "macPermissionFreefall" => MACOS_CONTROL,
+        "macPermissionMicrophone" => &["mic", "privacy & security", "tcc"],
+        "macPermissionFolders" => &["full disk access", "files and folders", "tcc"],
+        "macPermissionStartWithMac" => &["login items", "background items", "launch at login"],
+        // The Broadcast Mode page (Accounts > Privacy > Broadcast privacy until 2026-12-23).
+        "screenshotMode" | "broadcastAutoOn" => BROADCAST,
+        "hideAccountEmails" => &[
+            "privacy",
+            "broadcast privacy",
+            "mask emails",
+            "email address",
+        ],
         // A query matches when one of these holds all its words ("move buttons", "buttons right").
         "closeButtonsOnRight" => &[
             "move the close buttons to the right side on mac",
@@ -82,6 +128,18 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "filesZoomPercent"
         | "terminalFontSize"
         | "linuxDisplayScale" => INTERFACE_SCALE,
+        // What people call the mesh, and the buttons and menu rows of its card.
+        "computerMesh" => &[
+            "add to mesh",
+            "remove from mesh",
+            "leave mesh",
+            "mesh network",
+            "meshnet",
+            "hub",
+            "link computers",
+            "connect computers together",
+            "connect all my computers",
+        ],
         "secretReferenceCheck" => &["check a reference"],
         // Its name until 2026-12-17 (CDXC:CefRuntime 2026-12-17 in help/mod.rs) and the menu row.
         "windowlessWebViews" => &[
@@ -151,6 +209,15 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "custom title command",
             "title command",
             "background command",
+        ],
+        "chatUnsend" | "chatUnsendSeconds" => &[
+            "undo",
+            "undo send",
+            "take back",
+            "recall",
+            "cancel",
+            "delay",
+            "seconds",
         ],
         "chatQueueWhileWorking" => &[
             "busy",
@@ -241,6 +308,93 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "notification volume",
         ],
         "keepAwakeWhileWorkingSessions" => &["stay awake", "prevent sleep", "caffeinate"],
+        "remoteScreenEnabled" => &["remote desktop", "screen sharing", "view screen"],
+        "remoteScreenClipboard" => &["remote screen", "copy", "paste", "clipboard sharing"],
+        "remoteScreenMic" => &[
+            "remote screen",
+            "microphone",
+            "mic",
+            "virtual microphone",
+            "ghostex microphone",
+            "push to talk",
+            "ptt",
+            "audio input",
+            "blackhole",
+        ],
+        "remoteScreenMicDriver" => &[
+            "remote screen",
+            "ghostex microphone",
+            "audio driver",
+            "sound driver",
+            "install driver",
+            "remove driver",
+            "pipewire",
+            "vb-cable",
+        ],
+        "remoteScreenNotificationTarget" => &[
+            "remote screen",
+            "notification",
+            "that window",
+            "whole screen",
+            "waiting window",
+            "single window",
+            "snapshot",
+            "full screen",
+            "window only",
+        ],
+        "remoteScreenLockOnEnd" => &[
+            "remote screen",
+            "lock",
+            "lock screen",
+            "lock this computer",
+            "auto lock",
+            "end session",
+        ],
+        "remoteScreenApprovedDevices" => &["remote screen", "trusted devices"],
+        // CDXC:Hotkeys 2026-12-24: what people call the keys and the gesture (swipe_keys.rs).
+        crate::swipe_keys::FLOW_KEY => &[
+            "alt swipe",
+            "option swipe",
+            "alt scroll",
+            "option scroll",
+            "modifier keys",
+            "trackpad gesture",
+            "two finger swipe",
+            "change lanes",
+            "canvas",
+        ],
+        crate::swipe_keys::FLOW_SIDEWAYS_KEY => &[
+            "alt shift scroll",
+            "option shift scroll",
+            "horizontal scroll",
+            "modifier keys",
+            "scroll wheel",
+        ],
+        crate::swipe_keys::SPACES_KEY => &[
+            "switch spaces",
+            "change space",
+            "next space",
+            "previous space",
+            "profiles",
+            "modifier keys",
+            "trackpad gesture",
+            "scroll wheel",
+        ],
+        "remoteScreenReverseMouseScroll" => &[
+            "remote screen",
+            "invert scrolling",
+            "scroll direction",
+            "natural scrolling",
+            "mouse wheel",
+        ],
+        "remoteScreenReverseTrackpadScroll" => &[
+            "remote screen",
+            "invert scrolling",
+            "scroll direction",
+            "natural scrolling",
+            "touchpad",
+            "magic mouse",
+        ],
         _ => &[],
     }
 }
@@ -253,6 +407,12 @@ pub fn section_search_keywords(section_id: &str) -> &'static [&'static str] {
         "terminalBehavior" => &["terminal behavior"],
         "terminalScrolling" => &["terminal scrolling"],
         "dictations" => &["dictation history"],
+        "heyGhostex" => &[
+            "wake word",
+            "always listening",
+            "hands free",
+            "voice command",
+        ],
         _ => &[],
     }
 }

@@ -38,6 +38,8 @@ LID_SLEEP_HELPER_BUILD_DIR="$GPUI_DIR/build/macos-lid-sleep-helper"
 GHOSTEX_EDITOR_BUILD_SCRIPT="$REPO_ROOT/apps/editor/scripts/build-editor-app.sh"
 GHOSTEX_EDITOR_APP_SOURCE="$REPO_ROOT/apps/editor/dist/GhostexEditor.app"
 GHOSTEX_EDITOR_APP_DEST="$APP_PATH/Contents/Resources/GhostexEditor.app"
+GHOSTEX_MICROPHONE_SOURCE_DIR="$GPUI_DIR/native/macos/ghostex-microphone"
+GHOSTEX_MICROPHONE_DRIVER_DEST="$APP_PATH/Contents/Resources/GhostexMicrophone.driver"
 GHOSTEX_REMOTE_GXSERVER_LINUX_X64_DEFAULT_PACKAGE="$REPO_ROOT/build/remote-gxserver-linux/x64/package"
 GHOSTEX_REMOTE_GXSERVER_LINUX_ARM64_DEFAULT_PACKAGE="$REPO_ROOT/build/remote-gxserver-linux/arm64/package"
 GHOSTEX_REMOTE_GXSERVER_LINUX_X64_STAGED_PACKAGE="$WEB_SOURCE_DIR/gxserver-linux-x64"
@@ -638,6 +640,50 @@ stage_gpui_lid_sleep_helper() {
 		echo "Packaged GPUI lid-sleep helper is missing or not executable." >&2
 		exit 1
 	fi
+}
+
+stage_gpui_ghostex_microphone_driver() {
+	local driver_executable="$GHOSTEX_MICROPHONE_DRIVER_DEST/Contents/MacOS/GhostexMicrophone"
+	local driver_digest
+
+	# The driver keeps its own version in VERSION (independent of the app version) so routine
+	# Ghostex updates do not change CFBundleShortVersionString or ask for an admin password again.
+	driver_digest="$(fingerprint_inputs \
+		--value "gpui-ghostex-microphone-driver-v2" \
+		--value "arch=$GHOSTEX_MACOS_ARCH" \
+		--value "clang=$(xcrun clang --version 2>/dev/null | head -n 1 || true)" \
+		--path "$GHOSTEX_MICROPHONE_SOURCE_DIR/VERSION" \
+		--path "$GHOSTEX_MICROPHONE_SOURCE_DIR/SOURCE_SHA256" \
+		--path "$GHOSTEX_MICROPHONE_SOURCE_DIR/GhostexMicrophoneDriver.h" \
+		--path "$GHOSTEX_MICROPHONE_SOURCE_DIR/ring.h" \
+		--path "$GHOSTEX_MICROPHONE_SOURCE_DIR/ring.c" \
+		--path "$GHOSTEX_MICROPHONE_SOURCE_DIR/driver.c" \
+		--path "$GHOSTEX_MICROPHONE_SOURCE_DIR/test_driver.c" \
+		--path "$GHOSTEX_MICROPHONE_SOURCE_DIR/Info.plist.in" \
+		--path "$GHOSTEX_MICROPHONE_SOURCE_DIR/LICENSE" \
+		--path "$GHOSTEX_MICROPHONE_SOURCE_DIR/build.sh")"
+	if cache_matches "$(bundle_stamp_key gpui-ghostex-microphone-driver-$GHOSTEX_MACOS_ARCH)" "$driver_digest" \
+		"$driver_executable" \
+		"$GHOSTEX_MICROPHONE_DRIVER_DEST/Contents/Info.plist" &&
+		[[ -x "$driver_executable" ]]; then
+		echo "Bundled GhostexMicrophone.driver is current; skipping rebuild." >&2
+		return 0
+	fi
+
+	echo "Building bundled GhostexMicrophone.driver for $GHOSTEX_MACOS_ARCH" >&2
+	bash "$GHOSTEX_MICROPHONE_SOURCE_DIR/build.sh" \
+		--out "$GHOSTEX_MICROPHONE_DRIVER_DEST" \
+		--arch "$GHOSTEX_MACOS_ARCH"
+
+	if [[ ! -x "$driver_executable" ]]; then
+		echo "Packaged GhostexMicrophone.driver is missing or not executable: $driver_executable" >&2
+		exit 1
+	fi
+	if ! /usr/bin/lipo -archs "$driver_executable" | tr ' ' '\n' | grep -Fxq "$GHOSTEX_MACOS_ARCH"; then
+		echo "Packaged GhostexMicrophone.driver does not contain $GHOSTEX_MACOS_ARCH: $driver_executable" >&2
+		exit 1
+	fi
+	write_cache_stamp "$(bundle_stamp_key gpui-ghostex-microphone-driver-$GHOSTEX_MACOS_ARCH)" "$driver_digest"
 }
 
 validate_remote_gxserver_linux_package() {
@@ -1376,6 +1422,8 @@ CEF_DISTRIBUTION_DIR="$(ghostex_cef_distribution_dir "$CEF_CACHE_DIR" "$RUST_TAR
 BUILD_CACHE_DIR="${GHOSTEX_BUILD_CACHE_DIR:-$REPO_ROOT/build/$GHOSTEX_MACOS_ARCH/build-cache}"
 # shellcheck source=build-cache.sh
 source "$SCRIPT_DIR/build-cache.sh"
+# shellcheck source=session-host-app.sh
+source "$SCRIPT_DIR/session-host-app.sh"
 # Stamp fingerprints run on the Node runtime that prepare-macos-runtime.sh
 # staged, the same one it used for its own stamps; on-demand release bundles
 # ship no Node runtime and use the packager host's node like the release tooling.
@@ -1669,7 +1717,8 @@ EOF_PLIST
 
 if [[ "${GHOSTEX_GPUI_ISOLATED_START:-0}" == "1" ]]; then
 	# Persist the profile for Finder/Dock launches, without changing launchctl's global environment.
-	python3 - "$APP_PATH/Contents/Info.plist" <<'PY_ISOLATED_PLIST'
+	# The temporary plist, like every other edit here: the staged one is replaced by it below, and a first build has none yet.
+	python3 - "$APP_INFO_PLIST_TMP" <<'PY_ISOLATED_PLIST'
 import os
 import plistlib
 import sys
@@ -1679,7 +1728,7 @@ with open(plist_path, "rb") as file:
     info = plistlib.load(file)
 info["LSEnvironment"] = {key: os.environ[key] for key in (
     "GHOSTEX_HOME", "GHOSTEX_GXSERVER_DEV_PORT", "GHOSTEX_GPUI_CEF_REMOTE_DEBUGGING_PORT", "GHOSTEX_CODE_SERVER_PORT", "CODE_SERVER_CONFIG",
-    "GHOSTEX_GXSERVER_CLI", "GHOSTEX_GXSERVER_BIN", "GHOSTEX_TELEMETRY_DISABLED",
+    "GHOSTEX_GXSERVER_CLI", "GHOSTEX_GXSERVER_BIN", "GHOSTEX_TELEMETRY_DISABLED", "GHOSTEX_OWNER_KEYS_STORE",
 ) if key in os.environ}
 with open(plist_path, "wb") as file:
     plistlib.dump(info, file)
@@ -1761,8 +1810,10 @@ EOF_HELPER
 	fi
 done
 
+stage_session_host_app
 stage_gpui_lid_sleep_helper
 stage_gpui_ghostex_editor_app
+stage_gpui_ghostex_microphone_driver
 stage_gpui_sparkle_framework_if_available
 
 # CDXC:Release 2026-08-03:

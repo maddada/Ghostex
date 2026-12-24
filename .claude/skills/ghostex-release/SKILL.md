@@ -54,6 +54,12 @@ longer run their own coordinators. Three computers push to the same `main`:
 - **The MacBook** (macOS, `/Users/madda/dev/_active/Ghostex`).
 - **M7-DESKTOP** (Windows, `C:\dev\Ghostex`). It is often off for days.
 
+The user's rule for each computer (Settings > Coordinators > Where threads run)
+applies to every thread. A computer set to Never still takes one kind: a thread
+that installs a published Ghostex release there, when the user asked for all
+their computers. Start that one with `--install-release`, and give it no other
+work.
+
 Their uncommitted or unpushed work must be in the release (user, 2026-11-15:
 "I don't want you to push a release and miss including things from the other
 machines"), so step 2 checks them with `ghostex project status`.
@@ -134,6 +140,15 @@ An update can't carry native code, so that change needs a full release
 newest release tag. A runtime that was rolled back (`ota-publish.mjs
 rollback-to-embedded`) is still live: an OTA-only release replaces the rollback
 and says so.
+
+**Move the phone update card.** After a full release with a new phone runtime,
+once that release's apps are live in the App Store and as the Android download,
+set `IPHONE_UPDATES_SINCE` and `ANDROID_UPDATES_SINCE` in
+`apps/desktop/src/app/native_sidebar/phone_card.rs` to that release (only the
+platform whose runtime changed), and the version in the "From a phone" part of
+`server/src/ghostex_cli/guide/features.md`. It ships with the next computer
+release: the "Update Ghostex on your phone" card then reaches everyone whose
+app gets no more over-the-air updates.
 
 The workflow's `dry_run` input (Actions UI only) exports, checks and signs but
 uploads nothing. Publishing goes through
@@ -532,6 +547,14 @@ while any other exit `0` means only that a job changed state.
       killed the first 10.9.0 attempt (run 36884637494). Nobody may push in that window.
    5. Watch the rebuild to the end, then check the release's assets (step 8).
 
+   **When a desktop platform failed, the phone update waits too**: `publish_ota`
+   runs only when every desktop stage of its run succeeded and Android was
+   built in that run. If the release has a new phone runtime, add
+   `--force android` instead of `--skip-android` to the rebuild. It rebuilds
+   the same app and then publishes the update. Without it nothing is served
+   on the new runtimes, and `release:ota` refuses them until the next full
+   release (14.1.0's Linux rebuild).
+
    **Adding Linux ARM64 to a release that is already public** (10.27.0 was the
    first) follows the same restore, dispatch and revert steps, with the Linux
    ARM64 commit(s) as the fix and this scope:
@@ -558,6 +581,10 @@ while any other exit `0` means only that a job changed state.
   and `*.nupkg` assets on the GitHub release (`windows-update-feed.mjs`).
 - **Android**: `ghostex-android.apk` on the GitHub release, built from the
   `apps/mobile/app` submodule at the dispatched commit.
+- **Phone runtimes**: when the release ships a new iPhone or Android runtime
+  (`ota-runtime-version.js`, below), replace the row in the table at the
+  top of `ai/phone-apps.md`. Every phone change is checked against that table
+  before it lands.
 - **Google Play: only when the Android native side changed** (user decision
   2026-12-17: "we shouldn't release all apk versions to play store, only when
   we have a change on the native side that needs new release on play store

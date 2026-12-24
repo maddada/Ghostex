@@ -62,8 +62,8 @@ impl GhostexGpuiApp {
             return false;
         }
         let now_ms = chrono::Utc::now().timestamp_millis();
-        let Some(action) = plan_snooze_action(self.gx_store.sidebar_list.view(), command, now_ms)
-        else {
+        let view = self.gx_store_view_for_row(command["sessionId"].as_str());
+        let Some(action) = plan_snooze_action(view, command, now_ms) else {
             self.gx_store.sidebar_snooze.declined_row += 1;
             return false;
         };
@@ -121,6 +121,7 @@ impl GhostexGpuiApp {
             SnoozeCall::Snooze => self.gx_store.sidebar_snooze.snoozes += 1,
             SnoozeCall::Unsnooze => self.gx_store.sidebar_snooze.unsnoozes += 1,
         }
+        let press = self.gx_store_show_session_press(message, cx);
         let path = request.rpc_path;
         let params = request.rpc_params.clone();
         let background = cx.background_executor().clone();
@@ -135,6 +136,9 @@ impl GhostexGpuiApp {
             .await;
             let round_trip_ms = started.elapsed().as_millis() as u64;
             let _ = this.update(cx, |this, cx| {
+                if let (Err(_), Some(press)) = (&result, &press) {
+                    this.gx_store_take_back_session_press(press, cx);
+                }
                 this.gx_store_apply_snooze_answer(&request, result.is_ok(), round_trip_ms, cx);
             });
         })

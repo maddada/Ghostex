@@ -487,8 +487,6 @@ impl NativeChatView {
         Enter keeps its view-level meaning from React (send, Shift+Enter newline, Option+Enter compact and send) by running the composer's own Enter handling once the composer has focus.
         */
         if keystroke.key == "enter" && !modifiers.platform && !modifiers.control {
-            self.short_pane_composer_open = true;
-            self.expand_composer(true, cx);
             if modifiers.shift {
                 // The composer's key handling leaves Shift+Enter to the input's own newline, which a replay never reaches.
                 input.update(cx, |input, cx| {
@@ -515,8 +513,6 @@ impl NativeChatView {
         }
         if let Some(text) = typed_text(keystroke) {
             let text = text.to_owned();
-            self.short_pane_composer_open = true;
-            self.expand_composer(true, cx);
             input.update(cx, |input, cx| {
                 input.focus(window, cx);
                 input.replace_text_in_range(None, &text, window, cx);
@@ -660,6 +656,8 @@ impl NativeChatView {
             )
             .any(|focus| focus.is_focused(window))
             || self.terminal_dialog_key_focus.is_focused(window)
+            // The "Ask for changes" box under Catch up's Live page (app/page_change_box.rs).
+            || self.board.catch_up_page.change_box.has_keyboard(window, cx)
     }
 }
 

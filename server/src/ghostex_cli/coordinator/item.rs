@@ -603,7 +603,12 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                                 flag_text(&parsed.flags, "recommended").unwrap_or_default();
                             params.insert(
                                 "answers".into(),
-                                json!(crate::coordinators::mark_answers(&answers, &recommended)),
+                                json!(crate::coordinators::mark_answers(
+                                    &answers,
+                                    &recommended,
+                                    params.contains_key("multiple"),
+                                )
+                                .map_err(|error| usage_error(&error))?),
                             );
                         } else if flag_text(&parsed.flags, "recommended").is_some() {
                             return Err(usage_error(
@@ -666,6 +671,9 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     let checkpoint = switch(parsed, "checkpoint", &mut words);
                     if checkpoint {
                         params.insert("checkpoint".into(), json!(true));
+                    }
+                    if let Some(what) = super::super::needs_you::review_flag(args)? {
+                        params.insert("review".into(), json!(what));
                     }
                     // `--link-purpose "<purpose>=<Live page url>"`, repeated: links the page like
                     // `--link` and says what it is, so the Finished card's button names it

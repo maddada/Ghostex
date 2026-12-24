@@ -17,11 +17,13 @@ use gpui::{
 };
 
 use crate::GhostexGpuiApp;
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_letter_reader, menu_row_key};
 use crate::app::helpers::titlebar_svg_icon;
 use crate::app::model::{GpuiRemoteGxserverRequestTarget, TitlebarMode};
 use crate::app::native_kanban::actions::NativeKanbanAction;
 use crate::app::native_kanban::palette::KanbanPalette;
 use crate::app::native_kanban::state::{KanbanProject, KanbanProjectKey};
+use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters};
 
 /// The desktop's `ProjectBoardBridgeRuntimeContext` (`helpers/board_gxserver/project_board_bridge.rs`):
 /// the project a Beads call is for. The page reaches only this computer's gxserver, so
@@ -83,6 +85,57 @@ struct WebMenuState {
     trigger: Option<Bounds<Pixels>>,
     /// The row that took the first press of its in-place confirmation, and when.
     armed: Option<(usize, web_time::Instant)>,
+}
+
+/// Reads Enter for as long as the board's menu is drawn, as `menu_letter_reader` reads its letters;
+/// `answer` says whether the key was the menu's.
+fn menu_enter_reader(
+    id: &'static str,
+    answer: impl Fn(&mut Window, &mut App) -> bool + 'static,
+) -> impl IntoElement {
+    gpui::canvas(
+        move |_, window, cx| {
+            window.use_keyed_state(id, cx, |window, cx| {
+                let here = window.window_handle();
+                cx.intercept_keystrokes(move |event, window, cx| {
+                    let key = &event.keystroke;
+                    if Window::window_handle(window) == here
+                        && key.key == "enter"
+                        && !key.modifiers.modified()
+                        && answer(window, cx)
+                    {
+                        cx.stop_propagation();
+                    }
+                })
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
+}
+
+impl WebMenuState {
+    /// The letter each row is picked with, as the desktop's `GpuiContextMenu` gives them.
+    fn row_letters(&self) -> Vec<Option<MenuLetter>> {
+        let labels: Vec<_> = self
+            .rows
+            .iter()
+            .map(|row| match row {
+                WebMenuRow::Item { label, .. } => Some(MenuLabel::english(label)),
+                WebMenuRow::Separator => None,
+            })
+            .collect();
+        menu_letters(&labels)
+    }
+
+    /// Whether row `index` reads "Are you sure?" now.
+    fn row_is_armed(&self, index: usize) -> bool {
+        self.armed.is_some_and(|(armed, at)| {
+            armed == index
+                && at.elapsed() < ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_TIMEOUT
+        })
+    }
 }
 
 thread_local! {
@@ -429,6 +482,69 @@ impl GhostexGpuiApp {
         request_id_valid && self.gx_store_run_board_conversation_request(request, cx)
     }
 
+    /// A press on row `index` of the board's menu.
+    fn press_kanban_menu_row(
+        &mut self,
+        index: usize,
+        confirm: bool,
+        action: &NativeKanbanAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if confirm && !press_confirm_row(index, window, cx) {
+            return;
+        }
+        close_menu();
+        self.handle_native_kanban_action(action, window, cx);
+    }
+
+    /// An action's letter pressed while the board's menu is open: what a click on its row does.
+    fn pick_kanban_menu_letter(
+        &mut self,
+        letter: char,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(menu) = OPEN_MENU.with(|open| open.borrow().clone()) else {
+            return;
+        };
+        let picked = menu
+            .row_letters()
+            .iter()
+            .position(|row| row.is_some_and(|row| row.letter == letter))
+            .filter(|index| !menu.row_is_armed(*index));
+        if let Some(index) = picked
+            && let WebMenuRow::Item {
+                disabled: false,
+                confirm,
+                action: Some(action),
+                ..
+            } = &menu.rows[index]
+        {
+            self.press_kanban_menu_row(index, *confirm, action, window, cx);
+        }
+    }
+
+    /// Enter pressed while a row of the board's menu asks "Are you sure?": what a second click on
+    /// it does. False when no row asks.
+    fn answer_kanban_menu_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(menu) = OPEN_MENU.with(|open| open.borrow().clone()) else {
+            return false;
+        };
+        let Some(index) = (0..menu.rows.len()).find(|index| menu.row_is_armed(*index)) else {
+            return false;
+        };
+        if let WebMenuRow::Item {
+            confirm,
+            action: Some(action),
+            ..
+        } = &menu.rows[index]
+        {
+            self.press_kanban_menu_row(index, *confirm, action, window, cx);
+        }
+        true
+    }
+
     /// The menu open over the board (Filters, card details, a card's right-click menu).
     pub(crate) fn native_kanban_menu_overlay(
         &self,
@@ -438,7 +554,8 @@ impl GhostexGpuiApp {
         let menu = OPEN_MENU.with(|open| open.borrow().clone())?;
         let hover = p.control_hover;
         let trigger = menu.trigger;
-        let armed = menu.armed;
+        let letters = menu.row_letters();
+        let armed_row = (0..menu.rows.len()).find(|index| menu.row_is_armed(*index));
         let rows = menu
             .rows
             .into_iter()
@@ -456,12 +573,8 @@ impl GhostexGpuiApp {
                     confirm,
                     action,
                 } => {
-                    let is_armed = confirm
-                        && armed.is_some_and(|(armed, at)| {
-                            armed == index
-                                && at.elapsed()
-                                    < ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_TIMEOUT
-                        });
+                    let is_armed = confirm && armed_row == Some(index);
+                    let letter = letters[index].filter(|_| !is_armed && !disabled);
                     let label: SharedString = if is_armed {
                         ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL.into()
                     } else {
@@ -504,16 +617,16 @@ impl GhostexGpuiApp {
                                         .child(subtitle),
                                 ),
                         })
+                        .children(
+                            menu_row_key(letter, None)
+                                .map(|key| menu_key_cell(key, p.foreground.into(), 1.0)),
+                        )
                         .when(checked, |this| {
                             this.child(titlebar_svg_icon("titlebar/check.svg", 14.0, p.muted))
                         })
                         .when_some(action.filter(|_| !disabled), |this, action| {
                             this.on_click(cx.listener(move |this, _, window, cx| {
-                                if confirm && !press_confirm_row(index, window, cx) {
-                                    return;
-                                }
-                                close_menu();
-                                this.handle_native_kanban_action(&action, window, cx);
+                                this.press_kanban_menu_row(index, confirm, &action, window, cx);
                             }))
                         })
                         .into_any_element()
@@ -548,6 +661,21 @@ impl GhostexGpuiApp {
                                 window.refresh();
                             },
                         ))
+                        .child(menu_letter_reader("kanban-web-menu-letters", {
+                            let app = cx.weak_entity();
+                            move |letter, window, cx| {
+                                let _ = app.update(cx, |app, cx| {
+                                    app.pick_kanban_menu_letter(letter, window, cx);
+                                });
+                            }
+                        }))
+                        .child(menu_enter_reader("kanban-web-menu-enter", {
+                            let app = cx.weak_entity();
+                            move |window, cx| {
+                                app.update(cx, |app, cx| app.answer_kanban_menu_row(window, cx))
+                                    .unwrap_or(false)
+                            }
+                        }))
                         .children(rows),
                 ),
             )

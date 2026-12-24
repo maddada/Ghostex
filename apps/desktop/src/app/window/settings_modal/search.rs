@@ -83,7 +83,7 @@ pub(crate) fn grouped_search(
 /// fields/advanced.rs), so it doesn't invite a click.
 ///
 /// CDXC:Coordinators 2026-12-04 DECISION:
-/// User (Q402): the coordinator rows (playbook, every effort level, board view, Quiet View for coordinators) live on Settings > Coordinators, not in a Chat page fold. Supersedes the 2026-11-27 "keep coordinator rows as is".
+/// User (Q402): the coordinator rows (playbook, board view, Quiet View for coordinators) live on Settings > Coordinators, not in a Chat page fold. Supersedes the 2026-11-27 "keep coordinator rows as is".
 ///
 /// Which rows a render pass draws: the everyday rows (the page body) or the Power User Flags
 /// (their fold). `None` draws all, for the search's own
@@ -214,7 +214,13 @@ pub(crate) fn extra_tab_search(
             section.title.as_str()
         };
         let mut result = section_search(query, title, &rows);
-        if tab_title_matches {
+        // A Devices section is found by the name of the page that shows it, too, unless every row of
+        // it is hidden (Advanced); the Overview draws the computers without any row.
+        let page_name_matches = tab == "remote"
+            && (!rows.is_empty() || section.id == super::tabs::remote::YOUR_COMPUTERS)
+            && ghostex_settings_catalog::devices_page_title(&section.id)
+                .is_some_and(|title| title_matches(query, title));
+        if tab_title_matches || page_name_matches {
             result.section_matches = true;
         }
         sections.insert(section.id.clone(), result);

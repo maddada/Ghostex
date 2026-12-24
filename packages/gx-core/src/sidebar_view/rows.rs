@@ -37,6 +37,7 @@ pub(crate) struct RowContext<'a> {
     pub(crate) show_coordinator_links: bool,
     /// What the side chats of each main session wait on (`side_chat_needs`).
     pub(crate) side_chat_needs: &'a HashMap<(String, String), SideChatNeeds>,
+    pub(crate) store: &'a PresentationStore,
 }
 
 /// The questions and approvals a main session's side chats wait on, shown on its own row.
@@ -152,8 +153,8 @@ pub(crate) fn delayed_send(
 /// [`SessionRow::is_worker`] read off the session itself: a coordinator's thread (not a session
 /// linked to a lead, not a browser tab). The machine tabs count with it (`machines.rs`).
 pub(crate) fn session_is_worker(session: &PresentationSession) -> bool {
-    session.coordinator_project_id.is_some()
-        && session.coordinator_session_id.is_some()
+    (session.coordinator_project_id.is_some() && session.coordinator_session_id.is_some()
+        || session.is_subworker && session.started_by_coordinator)
         && session_kind(&session.kind) != "browser"
 }
 
@@ -442,6 +443,11 @@ pub(crate) fn session_row(
         is_generating_first_prompt_title: session.is_generating_first_prompt_title,
         rename_failed_title: session.rename_failed_title.clone(),
         rename_failed_at: session.rename_failed_at.clone(),
+        // A row that sleeps says so itself, a moment before the call that put it to sleep answers.
+        work_in_progress: context
+            .store
+            .row_work(&key)
+            .filter(|work| *work != crate::RowWork::GoingToSleep || lifecycle_state != "sleeping"),
         menu_facts: SessionMenuFacts {
             agent_name: session
                 .agent_name
@@ -498,7 +504,9 @@ pub(crate) fn session_row(
             .map_or(0, |count| u16::try_from(count).unwrap_or(u16::MAX)),
         lead_linked: session.coordinator_session_id.is_none()
             && session.lead_project_id.is_some()
-            && session.lead_session_id.is_some(),
+            && session.lead_session_id.is_some()
+            && !(session.is_subworker && session.started_by_coordinator),
+        is_subworker: session.is_subworker,
         thread_state: session.coordinator_thread_state.clone(),
         coordinator_remote_threads: session
             .coordinator_remote_threads
@@ -508,6 +516,7 @@ pub(crate) fn session_row(
         machine_name: None,
         machine_short_name: None,
         thread_project: None,
+        is_out_of_reach: None,
         worktree: None,
         agentbox: session
             .agentbox

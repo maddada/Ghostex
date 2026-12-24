@@ -34,4 +34,5 @@ mod spend;
 mod store;
 mod time;
 
+pub(crate) use project::without_credentials;
 pub(crate) use scheduler::start_cloud_boxes_scheduler;

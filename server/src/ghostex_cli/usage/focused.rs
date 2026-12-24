@@ -67,7 +67,8 @@ Commands:
   state <id> [--set k=v] [--json]       Read or update extension state
   panel get|set|patch|events <id>       Read, write or follow a sidebar extension's panel
                                         (ghostex extensions panel --help)
-  message <id> <name> [<json>|-]        Inside an agent: send the extension a message about
+  message <id> <name> [<file.json>|-] [--data <json>]
+                                        Inside an agent: send the extension a message about
                                         this session and print its answer
   open <id> [--session <ref>] [--placement view] [--background] [--json]
                                         Open or focus an installed extension's view in the
@@ -463,7 +464,7 @@ Commands:
 Lifecycle:
   gxserver is the Ghostex background control plane for projects, sessions,
   zmx lifecycle, auth, local APIs, logs, and remote/headless access.
-  Closing the macOS app does not stop gxserver.
+  Closing the Ghostex app does not stop gxserver.
   gx server stop stops only the control plane; it does not kill zmx, tmux,
   zellij, shell, or agent sessions.
   gx server stop-all kills gxserver-tracked zmx sessions, marks killed
@@ -689,8 +690,12 @@ Export and import:
   shortcuts from another system are skipped and counted.
 
 Tabs (for --tab):
-  settings integrations extensions osIntegration remote projects agents
-  accounts actions openTargets beads hotkeys debugging about
+  settings updates experience chat sidebar terminal notifications tools browser
+  system theme interface textFonts sizeZoom windowLayout broadcastMode
+  integrations browserUse computerUse grokBot voiceAgent voice dictation
+  connectors collab sharing workspaces cloudBoxes extensions osIntegration
+  remote sync projects agents accounts coordinators autopilot boosts secrets
+  security actions openTargets beads hotkeys debugging about
 "
     .to_string()
 }
@@ -824,7 +829,7 @@ Exported pages:
   reads Export answers and gives the answers as JSON (copy or download). The
   user drops or pastes that JSON into the chat, and it reaches you as the
   page's usual <ghostex-page-answers> message, keyed the same way. The page
-  card and page window have an Export button; `gx visual export` writes the
+  card and page window have Export page in their ⋯ menu; `gx visual export` writes the
   same file (default name: the page's title, in this folder). An exported
   page makes no requests; only what the page itself loads from https (a CDN
   library, a web font) needs the internet, so a self-contained page also
@@ -1067,9 +1072,9 @@ did it.
 
 pub fn needs_you_usage() -> String {
     r#"Usage:
-  ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
-  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--details <markdown>] [--availability <text>] [--checkpoint] [--session <alias|id|title>]
-  ghostex needs-you answer "<short headline>" --detail <markdown> [--link <url|label=url>] [--details <markdown>] [--session <alias|id|title>]
+  ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--window <id|app>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
+  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--details <markdown>] [--availability <text>] [--review "<what to check>"] [--checkpoint] [--session <alias|id|title>]
+  ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--details <markdown>] [--review "<what to check>"] [--session <alias|id|title>]
   ghostex needs-you list [--all] [--session <alias|id|title>]
   ghostex needs-you done Q<n> [--session <alias|id|title>]
   ghostex needs-you drop Q<n>|S<n> [--session <alias|id|title>]
@@ -1084,6 +1089,11 @@ browser window that opened). It takes the session's next Q tag and stays until t
 Done or you clear it, even if the chat is cleared. The user reads it with nothing else on screen,
 often in another chat: its title names what it is about ("Run the signing setup on this computer"),
 never "it", "this" or "that" without the thing. --command shows as a chip the user clicks to copy.
+--window <id|app>: on a Mac, when the step happens in another window on this computer (a browser
+sign-in, system prompt or app dialog), pass that window's numeric id or app name (if an app has
+several windows open, pass its numeric id). Tapping the notification on the phone
+then opens only that window (and offers the chat if it closed); approvals and questions inside
+Ghostex keep opening the chat.
 --detail says what it is about and why, always, and holds everything the user needs to do it: the
 text to paste or post somewhere else (in a ``` block, which gets a Copy button), the link, the
 code, the steps. The row above the chat shows the title only; the detail is in Details.
@@ -1105,12 +1115,18 @@ its content) under Needs you in your reply. The user's answer arrives as a messa
 own words). Inside a coordinator's thread the to-do goes to the coordinator's Needs you list,
 and the user's answer still reaches you.
 status: a short report that asks nothing ("Settings search fixed and pushed"), shown under
-Statuses in the Inbox with the to-do's row and card and a Seen button. It never pings, plays no
+Review or Finished in the Inbox with the to-do's row and card and a Seen button. It never pings, plays no
 sound and never counts as Needs you. --detail is Markdown (text, bullets, links, ``` blocks), up to
-4000 characters, no pictures. Use it for a short status without pictures; publish a Live page
-(`ghostex visual guide`) for a long report, a mockup, pictures or anything that asks. It takes its
-own id (S3); the user's Seen reaches you with your next message. Inside a coordinator's thread it
+4000 characters, no pictures. In an ordinary chat send one only when the user asked for it, and
+answer in the chat otherwise, however long; a coordinator uses it for a short status without
+pictures and a Live page (`ghostex visual guide`) for a long report, a mockup, pictures or anything
+that asks. It takes its own id (S3); the user's Seen reaches you with your next message. Inside a coordinator's thread it
 goes to the coordinator's Inbox, named by the thread.
+--review "<what to check>": the user should look at this one, not only read it. It waits under Review
+in the Inbox, above Finished, with your words on its card; say in one or two sentences what to look
+at and where. A Live page that asks nothing, a report with pictures and work whose pull request
+is not merged go there by themselves, so leave the flag out for those. The user's Approve arrives as
+a message and means go ahead: merge what was waiting. Leave it out for plain news.
 list: the open to-dos and unseen statuses (--all adds the to-dos settled lately and how).
 done: you saw it happen yourself (the port answers now), so it leaves the user's list.
 drop: it is no longer needed (a to-do Q<n>, or a status S<n> you sent by mistake).
@@ -1186,10 +1202,9 @@ Never print, echo, copy or commit the value. The user may answer with a 1Passwor
 (op://vault/item/field) when a 1Password provider is set up; Ghostex reads it for them.
 
 providers: the 1Password accounts Ghostex reads saved keys and tokens from (Settings >
-Secrets). They need the 1Password CLI (op) signed in on this computer. Only the user adds,
-changes or removes one, in Settings > Secrets; add and remove are refused here. check reads one
+Secrets). They need the 1Password CLI (op) signed in on this computer. check reads one
 reference (1Password may ask to unlock) and says only whether it worked; only the user can
-run it, from Settings > Secrets, so the CLI is refused. Only the user answers a secret
+run it, in Settings > Secrets or a terminal outside Ghostex. Only the user answers a secret
 request, from Ghostex on their computer or phone."#
         .to_string()
 }

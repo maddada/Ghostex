@@ -87,7 +87,32 @@ const INJECTED_PROMPT_PREFIXES: &[&str] = &[
     "You write concise git commit messages.",
 ];
 
+/// The words of a user-role record that the user sees as a prompt: none for what Ghostex wrote to
+/// the agent by itself, and only the user's part of a message that holds both, the chat's own rule
+/// (`transcript/internal_wake.rs` in gx-chat-core). A prompt with nothing of Ghostex's in it keeps
+/// its exact text, which its star is saved by (`favorites.rs`).
 pub(super) fn visible_user_prompt(text: &str) -> Option<String> {
+    use ghostex_gx_chat_core::session::appended_notes::without_added_notes;
+    use ghostex_gx_chat_core::transcript::{
+        ghostex_words::{marked_as_the_users, Words},
+        internal_wake::read,
+    };
+    match read(text) {
+        Words::Hidden => None,
+        Words::Mixed(kept) => prompt_text(&kept),
+        // The user quoted one of Ghostex's texts: theirs, without the mark that says so.
+        Words::Shown if marked_as_the_users(text) => prompt_text(&without_added_notes(text)),
+        Words::Shown => prompt_text(text),
+    }
+}
+
+/// Whether a user-role record starts a turn, whoever wrote it: the reply after one of Ghostex's own
+/// messages answers that message, not the user's prompt before it.
+pub(super) fn starts_a_turn(text: &str) -> bool {
+    prompt_text(text).is_some()
+}
+
+fn prompt_text(text: &str) -> Option<String> {
     let trimmed = text.trim_matches(|ch: char| ch.is_whitespace() || ch.is_control());
     if trimmed.is_empty()
         || starts_with_injected_provider_envelope(trimmed)
@@ -97,7 +122,9 @@ pub(super) fn visible_user_prompt(text: &str) -> Option<String> {
     {
         return None;
     }
-    if let Some(clean) = unwrap_page_change_prompt(trimmed) {
+    if let Some(clean) =
+        unwrap_page_change_prompt(trimmed).or_else(|| unwrap_page_card_prompt(trimmed))
+    {
         return (!clean.is_empty()).then_some(clean);
     }
     if let Some(first_token) = trimmed.split_whitespace().next() {
@@ -119,23 +146,8 @@ fn unwrap_page_change_prompt(text: &str) -> Option<String> {
     const CLOSE: &str = "</ghostex-page-change>";
     let rest = text.strip_prefix(OPEN)?;
     let head_end = rest.find('>')?;
-    let head = &rest[..head_end];
     let body = rest[head_end + 1..].strip_suffix(CLOSE)?.trim();
-    let title = head
-        .find("title=\"")
-        .and_then(|start| {
-            let after = &head[start + 7..];
-            let end = after.find('"')?;
-            Some(
-                after[..end]
-                    .replace("&quot;", "\"")
-                    .replace("&lt;", "<")
-                    .replace("&gt;", ">")
-                    .replace("&amp;", "&"),
-            )
-        })
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let title = page_title(&rest[..head_end]);
     let note = if body.starts_with('{') {
         let mut stream = serde_json::Deserializer::from_str(body).into_iter::<serde_json::Value>();
         stream
@@ -171,9 +183,99 @@ fn unwrap_page_change_prompt(text: &str) -> Option<String> {
     })
 }
 
+/// The `title` attribute of a Live page message's opening tag.
+fn page_title(head: &str) -> Option<String> {
+    let after = &head[head.find("title=\"")? + 7..];
+    let title = after[..after.find('"')?]
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    Some(title.trim().to_string()).filter(|title| !title.is_empty())
+}
+
+/// Cards of a Live page sent on their own (`<ghostex-page-card>`, written by
+/// server/src/visual_pages/cards.rs) as the words they sent: their picks and notes, then the page.
+/// New cards and changed ones that went together are an envelope each.
+fn unwrap_page_card_prompt(text: &str) -> Option<String> {
+    const CLOSE: &str = "</ghostex-page-card>";
+    let mut rest = text;
+    let mut sent: Vec<String> = Vec::new();
+    while rest.starts_with("<ghostex-page-card") {
+        let (words, after) = unwrap_one_page_card(rest)?;
+        sent.push(words);
+        rest = after[after.find(CLOSE)? + CLOSE.len()..].trim_start();
+    }
+    (!sent.is_empty()).then(|| sent.join("\n"))
+}
+
+/// The first envelope's words, and the text after its answers (which may hold the closing tag's own
+/// words, so it is looked for only behind them).
+fn unwrap_one_page_card(text: &str) -> Option<(String, &str)> {
+    let rest = text.strip_prefix("<ghostex-page-card")?;
+    let head_end = rest.find('>')?;
+    let head = &rest[..head_end];
+    let title = page_title(head);
+    let body = rest[head_end + 1..].trim_start();
+    let mut stream = serde_json::Deserializer::from_str(body).into_iter::<serde_json::Value>();
+    let sent = stream.next()?.ok()?;
+    let after = &body[stream.byte_offset()..];
+    // Only a changed card is wrapped in `was` and `now`; a question may be called "now".
+    let answers = if head.contains(" change=\"true\"") {
+        sent.get("now")?
+    } else {
+        &sent
+    }
+    .as_object()?;
+    let words = answers
+        .iter()
+        .filter_map(|(key, value)| {
+            let value = match value {
+                serde_json::Value::String(text) => text.trim().to_string(),
+                serde_json::Value::Array(items) => items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                other => other.to_string(),
+            };
+            (!value.is_empty() && value != "skipped").then(|| match key.strip_suffix(" (note)") {
+                Some(_) => value,
+                None => format!("{key}: {value}"),
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ");
+    let page = title.map_or("a Live page".to_string(), |title| {
+        format!("\u{201c}{title}\u{201d}")
+    });
+    Some((format!("{words} \u{b7} Sent on its own from {page}"), after))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::visible_user_prompt;
+    use super::{starts_a_turn, visible_user_prompt};
+    use ghostex_gx_chat_core::session::appended_notes::with_system_notes;
+    use ghostex_gx_chat_core::transcript::ghostex_words::{mark_note, SentBy};
+
+    #[test]
+    fn only_the_users_part_of_a_message_ghostex_sent_is_a_prompt() {
+        let guide = "Read and adhere to this skill: run `ghostex coordinator guide` and follow what it prints for the whole session.";
+        assert_eq!(visible_user_prompt(guide), None);
+        assert!(starts_a_turn(guide));
+        assert_eq!(
+            visible_user_prompt(&format!("{guide}\n\nClean up the release notes.")).as_deref(),
+            Some("Clean up the release notes.")
+        );
+        let quoted = format!("What does this mean?\n\n{guide}");
+        assert_eq!(visible_user_prompt(&quoted), Some(quoted.clone()));
+        let carry_on = "Ghostex closed while you were working. Carry on where you left off, or say you're finished.";
+        let mark = mark_note(carry_on, SentBy::User).expect("a mark");
+        assert_eq!(
+            visible_user_prompt(&with_system_notes(carry_on, &[&mark])).as_deref(),
+            Some(carry_on)
+        );
+    }
 
     #[test]
     fn visible_user_prompt_unwraps_page_change_and_drops_withdrawn() {

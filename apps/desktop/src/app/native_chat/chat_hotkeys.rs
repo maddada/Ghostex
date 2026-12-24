@@ -199,8 +199,8 @@ impl NativeChatView {
         if self.effective_dock_hidden() {
             self.set_optimistic_dock_hidden(false, cx);
         }
-        if self.board.dock_error_active {
-            self.board.dock_peek_over_error = true;
+        if self.board.dock_folded_for_room {
+            self.board.dock_peeked = true;
         }
         let handle = self
             .board
@@ -210,6 +210,29 @@ impl NativeChatView {
         self.board.inbox_focus = Some(0);
         handle.focus(window, cx);
         cx.notify();
+        true
+    }
+
+    /// The Open Catch up hotkey: what the Inbox's ▶ does (inbox_catch_up.rs); with nothing waiting
+    /// the core says so. A run already open stays as it is.
+    pub(crate) fn open_catch_up_from_hotkey(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let dock = &self.snapshot["workDock"];
+        if dock["catchUp"].is_object() {
+            return true;
+        }
+        let button = &dock["catchUpButton"]["command"];
+        let command = if button.is_object() {
+            button.clone()
+        } else {
+            serde_json::json!({ "type": "inboxCatchUp", "op": "start" })
+        };
+        // Its keys reach it only while the chat has the keyboard.
+        self.focus_composer_from_hotkey(window, cx);
+        self.invoke(command, cx);
         true
     }
 
@@ -223,7 +246,7 @@ impl NativeChatView {
         true
     }
 
-    /// The Attach File or Folder hotkey: what the chat box's Attach button does. Answers false
+    /// The Attach File or Folder hotkey: what More actions > Attach does. Answers false
     /// where the chat box offers no attaching, so the chord keeps its ordinary meaning.
     pub(crate) fn attach_from_hotkey(
         &mut self,
@@ -233,7 +256,7 @@ impl NativeChatView {
         if !self.composer_control_available("attach") {
             return false;
         }
-        let position = self.composer_button_bounds.attach.get().origin;
+        let position = self.composer_button_bounds.more_actions.get().origin;
         self.perform_composer_action("attachPath", position, window, cx);
         true
     }

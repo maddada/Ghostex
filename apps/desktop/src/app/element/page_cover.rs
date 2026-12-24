@@ -26,6 +26,9 @@ pub(crate) fn page_cover() -> impl IntoElement {
         |_, _, _, _| {},
     )
     .absolute()
+    // Without a corner it would be laid out below the parent's other children.
+    .top_0()
+    .left_0()
     .size_full()
 }
 

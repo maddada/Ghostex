@@ -8,6 +8,7 @@ mod resources_tooltips;
 use super::resources_style::*;
 use crate::app::helpers::*;
 use crate::app::titlebar::actions_menu_rows::{StartMenuPick, on_start_menu_picks};
+use crate::app::titlebar::menu_picks::{MenuPicks, watch_menu_picks};
 use crate::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +118,11 @@ pub(crate) struct GpuiTitlebarPopupWindow {
     content: GpuiTitlebarPopupContent,
     /// Its root's focus: a panel drawn inside the main window takes the keyboard on it.
     focus_handle: gpui::FocusHandle,
+    /// What the menu's letters pick (titlebar/menu_picks.rs).
+    pub(crate) picks: MenuPicks,
+    /// The letter whose row asks "Are you sure?" since it was pressed: Enter answers it.
+    pub(crate) armed_letter: Option<char>,
+    _letters: Option<gpui::Subscription>,
     _dismiss_subscription: Option<gpui::Subscription>,
 }
 
@@ -126,6 +132,7 @@ impl GpuiTitlebarPopupWindow {
         owner_window: gpui::AnyWindowHandle,
         kind: GpuiTitlebarPopupKind,
         content: GpuiTitlebarPopupContent,
+        picks: MenuPicks,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
@@ -240,6 +247,8 @@ impl GpuiTitlebarPopupWindow {
                 GpuiTitlebarPopupContent::SessionLinks(_) => None,
                 GpuiTitlebarPopupContent::AccountUsage(_) => None,
             };
+            let letters = matches!(content, GpuiTitlebarPopupContent::Menu(_))
+                .then(|| watch_menu_picks(cx.weak_entity(), popup_window, cx));
             Self {
                 main_app,
                 popup_window,
@@ -247,6 +256,9 @@ impl GpuiTitlebarPopupWindow {
                 kind,
                 content,
                 focus_handle: cx.focus_handle(),
+                picks,
+                armed_letter: None,
+                _letters: letters,
                 _dismiss_subscription: dismiss_subscription,
             }
         })
@@ -256,9 +268,18 @@ impl GpuiTitlebarPopupWindow {
         self.focus_handle.clone()
     }
 
+    /// The menu it shows, when it shows one.
+    pub(crate) fn menu(&self) -> Option<Entity<PopupMenu>> {
+        match &self.content {
+            GpuiTitlebarPopupContent::Menu(menu) => Some(menu.clone()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn replace_menu(
         &mut self,
         menu: Entity<PopupMenu>,
+        picks: MenuPicks,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -267,6 +288,8 @@ impl GpuiTitlebarPopupWindow {
             this.close_from_popup_window(cx)
         }));
         self.content = GpuiTitlebarPopupContent::Menu(menu);
+        self.picks = picks;
+        self.armed_letter = None;
         cx.notify();
     }
 

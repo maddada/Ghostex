@@ -650,7 +650,7 @@ fn newest_user_prompt_in(entries: &[Value]) -> Option<String> {
     entries.iter().rev().find_map(|entry| {
         if entry["type"] != "user"
             || entry["isMeta"] == true
-            || entry["isCompactSummary"] == true
+            || crate::acp::claude_in_place_compaction::is_compaction_row(entry)
             || entry["isSidechain"] == true
         {
             return None;

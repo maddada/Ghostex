@@ -28,19 +28,31 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// What had the keyboard is not drawn any more: `note_chat_key_route_after_handoff` says why
+    /// a chat box that had it has to let go.
+    ///
+    /// CDXC:FocusRouting 2026-12-24 WHY:
+    /// With a chat or page in front that sleeps nothing takes the keyboard over, so it stayed with what was gone, and after picking a Space whose chat sleeps no hotkey worked until a click. The root has it then, whatever had it before.
     pub(crate) fn move_keyboard_off_hidden_chat_field(
         &mut self,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let ShellKeyboardOwner::ChatComposer(owner_session_id) = self.shell_keyboard_owner() else {
+        let owner = self.shell_keyboard_owner();
+        if self.root_keeps_the_keys(&owner) {
+            self.park_keyboard_on_root_for_loading_chat(window, cx);
+            return;
+        }
+        let ShellKeyboardOwner::ChatComposer(owner_session_id) = owner else {
             return;
         };
-        // Side panel chats are drawn in this window too (see `sync_session_chat_pane_focus`).
+        // Side panel chats and islands are drawn in this window too (see
+        // `sync_session_chat_pane_focus`).
         let Some(lost_session_id) = self
             .native_chat_views
             .values()
             .chain(self.side_panel_chat_views())
+            .chain(self.island_chat_views())
             .map(|view| view.read(cx))
             .find(|view| view.chat_text_field_focused(window, cx))
             .map(|view| view.config.shell_session_id)
@@ -91,6 +103,7 @@ impl GhostexGpuiApp {
     ) {
         for (session_id, view) in &self.native_chat_views {
             let focused = window.is_window_active()
+                && !self.islands_on()
                 && self.agents_chat_mode_sessions.contains(session_id)
                 && self
                     .agents_workspace
@@ -104,10 +117,6 @@ impl GhostexGpuiApp {
             view.update(cx, |view, cx| {
                 if view.pane_focused != focused {
                     view.set_pane_focused(focused);
-                    // Another pane took focus: a short pane's open chat box closes behind it.
-                    if !focused && window.is_window_active() {
-                        view.short_pane_composer_open = false;
-                    }
                     view.sync_suggestion_window(cx);
                     cx.notify();
                 }
@@ -120,6 +129,19 @@ impl GhostexGpuiApp {
         for view in self.side_panel_chat_views() {
             view.update(cx, |view, cx| {
                 let focused = side_chat_focused && on_screen == Some(view.config.shell_session_id);
+                if view.pane_focused != focused {
+                    view.set_pane_focused(focused);
+                    view.sync_suggestion_window(cx);
+                    cx.notify();
+                }
+            });
+        }
+        let island = self
+            .islands_focused_shell_session()
+            .filter(|_| window.is_window_active());
+        for view in self.island_chat_views() {
+            view.update(cx, |view, cx| {
+                let focused = island == Some(view.config.shell_session_id);
                 if view.pane_focused != focused {
                     view.set_pane_focused(focused);
                     view.sync_suggestion_window(cx);

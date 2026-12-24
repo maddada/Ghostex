@@ -40,6 +40,9 @@ pub struct UnifiedSpaceScope {
     /// The one list's shared Spaces (`sidebar_view/merged.rs`): every machine's cards are scoped,
     /// each by its own copy of the Space.
     pub every_machine: bool,
+    /// The Space's tile shows its first project's icon, so its cards draw no project icons beside
+    /// their project's name (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs).
+    pub hide_project_icons: bool,
 }
 
 impl UnifiedSpaceScope {
@@ -47,6 +50,11 @@ impl UnifiedSpaceScope {
     /// (`sidebar_view/active_projects.rs`).
     pub fn is_active_projects(&self) -> bool {
         self.space_id == crate::sidebar_view::ACTIVE_SPACE_ID
+    }
+
+    /// Whether this machine's cards draw no project icons: the Space scopes them and says so.
+    pub fn hides_project_icons_of(&self, machine: &MachineId) -> bool {
+        self.hide_project_icons && (self.every_machine || self.machine == *machine)
     }
 }
 
@@ -65,17 +73,21 @@ pub fn unified_space_scope(
     {
         return None;
     }
+    picked_space_scope(store, list_inputs)
+}
+
+/// The same whatever list the sidebar shows. Ghostex Flow's lanes are in the window beside the bots
+/// too, so they stay those of the Space the user picked.
+pub(crate) fn picked_space_scope(
+    store: &PresentationStore,
+    list_inputs: &SidebarInputs,
+) -> Option<UnifiedSpaceScope> {
     let machine = match list_inputs.ui.selected_machine_id.as_str() {
         LOCAL_MACHINE_ID => MachineId::Local,
         remote => MachineId::Remote(remote.to_string()),
     };
-    let spaces = unified_machine_spaces(store, list_inputs, &machine)?;
-    // The Space row of the one list draws every machine's Spaces together.
     let every_machine = list_inputs.host.merge_machines && machine.is_local();
-    let spaces = match every_machine {
-        true => crate::sidebar_view::merged::union_spaces_of(store, list_inputs, spaces),
-        false => spaces,
-    };
+    let spaces = space_row_spaces(store, list_inputs, &machine)?;
     let selection = resolve_selected_space(
         &spaces,
         list_inputs
@@ -90,6 +102,8 @@ pub fn unified_space_scope(
     let space_id = selection.space_id().to_string();
     let label = if selection.is_active_projects() {
         crate::sidebar_view::ACTIVE_SPACE_LABEL.to_string()
+    } else if selection.is_home() {
+        crate::sidebar_view::HOME_SPACE_LABEL.to_string()
     } else {
         spaces
             .spaces
@@ -97,10 +111,29 @@ pub fn unified_space_scope(
             .filter(|_| space_id != OTHER_SPACE_ID)
             .map_or_else(|| "Other".to_string(), |space| space.name.clone())
     };
+    let hide_project_icons = !selection.is_active_projects()
+        && spaces
+            .spaces
+            .get(&space_id)
+            .is_some_and(|space| space.icon_choice().first_project);
     Some(UnifiedSpaceScope {
+        hide_project_icons,
         machine,
         space_id,
         label,
         every_machine,
     })
+}
+
+/// The Spaces the Space row of `machine` draws; the row of the one list draws every machine's
+/// together. `None` when `machine` has Spaces off.
+pub(crate) fn space_row_spaces(
+    store: &PresentationStore,
+    list_inputs: &SidebarInputs,
+    machine: &MachineId,
+) -> Option<SpacesState> {
+    if !crate::sidebar_view::machine_spaces::spaces_enabled_on(store, list_inputs, machine) {
+        return None;
+    }
+    crate::sidebar_view::home_space::row_spaces(store, list_inputs, machine)
 }

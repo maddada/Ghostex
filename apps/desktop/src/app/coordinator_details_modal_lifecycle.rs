@@ -145,15 +145,39 @@ impl GhostexGpuiApp {
     ) {
         let palette = self.gpui_native_panel_palette();
         use coordinator_control::PanelAction;
+        #[cfg(not(ghostex_web))]
+        let sidebar_id = ghostex_gx_core::SessionKey {
+            machine: remote
+                .as_ref()
+                .map_or(ghostex_gx_core::MachineId::Local, |remote| {
+                    ghostex_gx_core::MachineId::Remote(remote.machine_id.clone())
+                }),
+            project_id: project.clone(),
+            session_id: sid.clone(),
+        }
+        .to_sidebar_session_id();
         let host = self.native_app_modal_host(cx, move |app, action:PanelAction, cx| {
-            let _=chat.update(cx,|view,cx|{
+            let chat = chat.upgrade();
+            // A panel opened by `ghostex open-page` can come up before its chat does.
+            #[cfg(not(ghostex_web))]
+            let chat = chat.or_else(|| app.visible_native_chat(&sidebar_id));
+            if chat.is_none() && matches!(action, PanelAction::Ask(_)) {
+                app.dispatch_gpui_app_modal_toast(
+                    "warning",
+                    "Open the chat first",
+                    "Your words are still here. Show this coordinator's chat in this window, then press Add to chat again.",
+                    cx,
+                );
+                return;
+            }
+            let _=chat.map(|chat|chat.update(cx,|view,cx|{
                 match action {
                     PanelAction::Close=>{},
                     PanelAction::Launch(v)=>view.coordinator_control=Some(v),
-                    PanelAction::Ask(request)=>view.append_prompt(&format!("Read ghostex coordinator panel show --json and propose this change for my review with ghostex coordinator panel propose. {request}"),cx),
+                    PanelAction::Ask(request)=>view.append_prompt(&format!("Read ghostex coordinator panel show --json and make this change. Use ghostex coordinator panel set for a switch panel show marks as yours to change. If it refuses, do what it says. Propose thread rules, playbook text and prompts for my review with ghostex coordinator panel propose. {request}"),cx),
                 }
                 cx.notify()
-            });
+            }));
             if app.native_app_modal_kind()==Some(GpuiAppModalKind::CoordinatorDetails){
                 app.remove_native_app_modal_window(cx);
             }

@@ -10,15 +10,15 @@
 
 mod home_threads;
 mod move_chat;
-mod moved_refs;
+pub(crate) mod moved_refs;
 mod project;
 mod upgrade;
 
 pub(crate) use move_chat::{handle_move_session_to_project, MOVED_FROM_NO_PROJECT_KEY};
 pub(crate) use moved_refs::follow_moved_refs;
 pub(crate) use project::{
-    ensure_no_project_project, is_no_project_project, place_create_alias, place_home_cwd,
-    NO_PROJECT_ALIAS,
+    ensure_no_project_project, is_no_project_path, is_no_project_project, place_create_alias,
+    place_home_cwd, NO_PROJECT_ALIAS,
 };
 
 use std::sync::Arc;
@@ -35,6 +35,7 @@ pub(crate) fn start_no_project_pass(state: Arc<AppState>) {
             };
             // Old refs of sessions moved earlier keep resolving (moved_refs.rs).
             moved_refs::load(&db);
+            crate::joined_chat::load(&db, &state.metadata.server_id);
             let repository = crate::domain::DomainRepository::new(&db, &state.metadata.server_id);
             match ensure_no_project_project(&state, &db, &repository) {
                 Ok(project) => {

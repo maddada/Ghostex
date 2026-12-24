@@ -75,6 +75,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("backgroundModelNameBoardItems", J::Bool(true)),
     ("backgroundModelGbotMemory", J::Bool(true)),
     ("backgroundModelCommitMessages", J::Bool(true)),
+    ("backgroundModelFlowLanes", J::Bool(true)),
     // CDXC:Navigation 2026-07-02-13:05:
     // In-app link routing is the default so cmd-clicked web links land in the
     // project Browser view unless the user opts back into the system browser in
@@ -272,7 +273,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("voiceAgentHidden", J::Bool(false)),
     // CDXC:Chief 2026-11-24 DECISION: User: "disable turning off main hub please make it always on thingy ppl can just keep it collapsed". Main Hub is always on and cannot be turned off; `mainHubHidden` is retired and ignored (supersedes the 2026-11-08 and 2026-11-21 Main Hub switch decisions).
     // CDXC:Chief 2026-11-08 DECISION: User (Q1910): New Chat asks first, with a Don't ask again box that turns this off.
-    // CDXC:Chief 2026-11-08 DECISION: User: the home row "should remain top of the space that it's a part of ... not show on top of all spaces like we have now (make this a setting, default off, 'Show on all spaces')".
+    // CDXC:Chief 2026-12-24 DECISION: User (Q56, Q57): Ghostex AI stands at Home, the first Space, which replaces "should remain top of the space that it's a part of" of 2026-11-08; showing it on top of all Spaces stays a setting, off by default.
     ("chiefShowOnAllSpaces", J::Bool(false)),
     // CDXC:Chief 2026-11-08 DECISION: User (Q1915): agents Ghostex starts in the home folder are kept out of secret folders (server/src/agents/home_secret_folders.rs). Paths start with ~/ or are absolute; a missing one costs nothing.
     (
@@ -602,6 +603,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarSpacesEnabled", J::Bool(true)),
     ("sidebarSpaceSwitchBehavior", J::Str("restore")),
     ("sidebarView", J::Str("project")),
+    // CDXC:Sidebar 2026-12-24 DECISION in apps/desktop sidebar_rail/closed.rs: hidden by default.
+    ("sidebarWhenClosed", J::Str("hidden")),
     // CDXC:Sidebar 2026-11-20 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_ITEMS`, the keys; `RAIL_DEFAULT_PINS`, which this matches: no Notifications, whose bell is in the sidebar's top bar with the rail on; Settings, the gear at the rail's very bottom since 2026-11-25; Usage, at the rail's foot over the Account usage switch since 2026-12-03); the rail's pinned icons, top to bottom. No Settings row: the rail's ⋯ menu and dragging are how it is set.
     (
         "sidebarRailPins",
@@ -618,6 +621,16 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             J::Str("storage"),
             J::Str("docs"),
             J::Str("usage"),
+            J::Str("settings"),
+        ]),
+    ),
+    // CDXC:Sidebar 2026-12-22 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_DEFAULT_KEPT`, the same list): the rail's icons that stay in view while the others are tucked away.
+    (
+        "sidebarRailKept",
+        J::Arr(&[
+            J::Str("search"),
+            J::Str("mainHub"),
+            J::Str("agentsHub"),
             J::Str("settings"),
         ]),
     ),
@@ -694,7 +707,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sessionChatDetailedView", J::Bool(false)),
     ("sessionChatFileEditPreviews", J::Bool(false)),
     // CDXC:Experience 2026-11-15 SEE-ALSO: the chat box switches and Chill's Quiet View that Settings > Experience sets (packages/settings-catalog/src/experience.rs, where the user's decisions are). On by default except the calm Quiet View, so nothing moves on update (Q3287).
-    ("chatComposerModePicker", J::Bool(true)),
+    // CDXC:SessionChat 2026-12-23 DECISION: User, on whether the two-row chat box with the mode in the model list should be a setting: "No, change it for everyone". `chatComposerModePicker` (Mode in the chat box) is retired; a saved value is ignored.
     ("chatComposerTerminalButton", J::Bool(true)),
     ("chatComposerContextRing", J::Bool(true)),
     ("chatComposerMaximize", J::Bool(true)),
@@ -705,7 +718,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("experienceLevel", J::Str("")),
     // CDXC:SessionChat 2026-10-16 DECISION: User, on a tester's request to draw the agent's thinking grey and its output white as terminals do: "Sure please do it as a toggle (disabled by default) so we can check how it looks." Off keeps the unified look; on, thinking takes the theme's muted text colour and replies its full foreground, in the desktop, web and phone chats.
     ("sessionChatMutedThinking", J::Bool(true)),
-    ("sessionChatKeepComposerExpanded", J::Bool(false)),
     ("sessionChatConfirmEscapeInterrupt", J::Bool(true)),
     ("chatTabQueues", J::Bool(true)),
     // CDXC:SessionChat 2026-12-09 SEE-ALSO: Auto List, off by default (the user's words are in packages/gx-chat-core/src/composer/auto_list.rs).
@@ -719,8 +731,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatEnterSends", J::Bool(true)),
     // CDXC:CatchMeUp 2026-10-11 DECISION: User: "disable this feature by default. add a toggle to enable it under chat". The composer's Catch me up button shows only while this is on.
     ("chatCatchMeUp", J::Bool(false)),
-    // CDXC:AgentProviders 2026-12-17 SEE-ALSO: Background compaction, off by default (packages/settings-catalog/src/data/official_extensions.rs, where the user's decision is).
-    ("backgroundCompactionEnabled", J::Bool(false)),
+    // CDXC:AgentProviders 2026-12-22 SEE-ALSO: Quick Compact, on by default (packages/settings-catalog/src/data/official_extensions.rs, where the user's decision is).
+    ("backgroundCompactionEnabled", J::Bool(true)),
     // CDXC:Onboarding 2026-11-11 SEE-ALSO: the tips card under a new chat's headline (packages/gx-chat-core/src/extras/new_chat_tips.rs, where the user's decision is); on by default, off from the card's Hide tips.
     ("newChatTips", J::Bool(true)),
     ("sessionDetailsClaudeTaskTools", J::Bool(true)),
@@ -741,10 +753,12 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("antigravityIdleCompactAbove", J::Str("inherit")),
     ("opencodeIdleCompactAbove", J::Str("inherit")),
     ("grokIdleCompactAbove", J::Str("inherit")),
-    // CDXC:SessionChat 2026-11-22 DECISION: User (Q4396, ask on enter): when pressing Enter on a long chat (>= Compact chats above) whose prompt cache has expired, offer to compact first to save usage, with Don't ask again for This chat or Always (which turns this off). On by default.
+    // CDXC:SessionChat 2026-11-22 DECISION: User (Q4396, ask on enter): when pressing Enter on a long chat whose prompt cache has expired, offer to compact first to save usage, with Don't ask again for This chat or Always (which turns this off). On by default.
     ("offerCompactBeforeSending", J::Bool(true)),
-    // CDXC:SessionChat 2026-12-07 SEE-ALSO: the compact card's last pick ("compact" or "send"), which its 10-second countdown runs (packages/gx-chat-core/src/composer/compact_prompt.rs, where the user's decision is).
-    ("compactBeforeSendingChoice", J::Str("compact")),
+    // CDXC:SessionChat 2026-12-22 SEE-ALSO: the size at which that offer starts: "auto" (the size Claude compacts at by itself, 80% of it for the other agents) or tokens (packages/gx-chat-core/src/composer/compact_prompt.rs, where the user's decision is).
+    ("compactBeforeSendingAbove", J::Str("auto")),
+    // CDXC:SessionChat 2026-12-22 SEE-ALSO: the compact card's last pick ("compact-picked" or "send"), which its 5-second countdown runs; "send" before any (packages/gx-chat-core/src/composer/compact_prompt.rs, where the user's decision is).
+    ("compactBeforeSendingChoice", J::Str("send")),
     ("compactWorkersBeforeReturn", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-20 SEE-ALSO: a message sent to a busy OMP or Pi steers it, as Enter does in its own terminal (server/src/session_chat_queue_runtime/pi_channel_send.rs, where the user's decision is).
     ("piMessagesWhileWorking", J::Str("steer")),
@@ -754,10 +768,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Freefall 2026-12-15 SEE-ALSO: Freefall's settings (pages/freefall.rs; gxserver reads them in server/src/freefall/brain.rs). Off by default, on a Mac, Linux and Windows; it starts in Live (the user's Q1656) and acts in Background, so it never moves the real pointer until Allow Drive is on. The keys are not settings.
     ("freefallEnabled", J::Bool(false)),
     ("freefallStartIn", J::Str("live")),
-    ("freefallLiveModel", J::Str("gemini-live:gemini-4-live")),
+    ("freefallLiveModel", J::Str("gemini-live:gemini-live-1")),
     (
         "freefallModel",
-        J::Str("openrouter:google/gemini-3.1-flash-lite"),
+        J::Str("openrouter:anthropic/claude-haiku-5.5"),
     ),
     ("freefallCustomModel", J::Str("")),
     ("freefallDecider", J::Str("openai:gpt-6-luna")),
@@ -785,6 +799,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("dictateHotkeyMode", J::Str("auto")),
     ("dictateMicrophone", J::Str("")),
     ("dictateInsertSpacing", J::Bool(true)),
+    ("heyGhostexEnabled", J::Bool(false)),
     // Read aloud's Voice (empty is the system voice) and Speed, on Settings > Chat. Auto-read has no
     // saved value: CDXC:VoiceMode 2026-10-21 DECISION in packages/gx-chat-core/src/read_aloud/events.rs.
     ("readAloudVoice", J::Str("")),
@@ -792,6 +807,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-10-16 DECISION: User: "please add a setting to enable the behavior ... but keep it disabled by default" and "make it an advanced setting". Picking an answer sends a one-question card only while this is on.
     ("chatSendOnPick", J::Bool(false)),
     ("chatAnswersWaitForIdle", J::Bool(false)),
+    // CDXC:SessionChat 2026-12-24 DECISION: User: "looks great make it 5s by default", replacing the 3 seconds of 2026-12-23; on by default as before (packages/gx-chat-core/src/composer/unsend.rs).
+    ("chatUnsend", J::Bool(true)),
+    ("chatUnsendSeconds", J::Num(5.0)),
     ("chatQueueWhileWorking", J::Bool(false)),
     ("chatCopyOnSelect", J::Bool(false)),
     ("chatTypeToReply", J::Bool(true)),
@@ -827,6 +845,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Coordinators 2026-12-07 SEE-ALSO: "Use Coordinator v2" is off by default for everyone; the user decision is on `new_coordinator_generation` in server/src/coordinators/versions.rs.
     ("coordinatorUseV2", J::Bool(false)),
     ("coordinatorContinueWorkersAfterRestart", J::Bool(false)),
+    // CDXC:Coordinators 2026-12-24 SEE-ALSO: finished workers close by themselves unless this is turned off; the user decision is in server/src/coordinators/finished_workers.rs.
+    ("closeFinishedWorkers", J::Bool(true)),
     // CDXC:Coordinators 2026-12-10 SEE-ALSO: per-project Reply-length check and Coordinator reminders switches (GitHub #1534), `{ "<projectId>": { replyLengthCheck, replyMaxLines, replyMaxChars, reminders } }`; empty is the recommended setup (server/src/coordinators/project_checks.rs holds the decision).
     ("coordinatorChecksByProject", J::Obj(&[])),
     ("chatQuietViewChats", J::Bool(true)),
@@ -839,8 +859,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("agentGhostexNote", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-20 SEE-ALSO: Lean Codex workers, off by default (server/src/agents/codex_lean.rs).
     ("leanCodexWorkers", J::Bool(false)),
-    // CDXC:AgentProviders 2026-11-29 SEE-ALSO: Antigravity's private profile for Native chats, off until the user turns it on (server/src/acp/antigravity_profile.rs).
-    ("antigravityPrivateProfile", J::Bool(false)),
+    ("codexShowGhostexChats", J::Bool(true)),
     ("readAgentLiveStatus", J::Bool(true)),
     // CDXC:AgentGuide 2026-11-02 DECISION: User (#263): "if user asks for browser we ask which the user prefers (internal ghostex browser, or external browser)", and (Q1069) the answer is kept in this setting, which the note and `ghostex agent-guide` then state so agents stop asking. Ask until the user picks.
     ("agentPreviewBrowser", J::Str("ask")),
@@ -852,8 +871,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:MarkedHandovers 2026-10-11 DECISION: User: "force the marked handovers for coordinators/orchestrator threads and their children by default and make it disabled by default for non-orchestrator/child threads". This switch covers every other session and stays off by default; threads mark regardless. Since 2026-11-11 coordinators follow this switch too, unless `orchestratorPlainReplies` is on (CDXC:Coordinators 2026-11-11 DECISION in server/src/coordinators/role.rs).
     // CDXC:MarkedHandovers 2026-11-13 DECISION: User (Q2963 "A"), after a user lost their coordinators' marked sections in 11.4.0 without changing anything: Marked handovers is one setting with three values, Off, Coordinators only and Every session (`MARKED_HANDOVERS_OPTIONS`), "Coordinators only" by default, so coordinators mark their replies again out of the box while other sessions stay as they were. Supersedes the boolean above and `orchestratorPlainReplies` (Coordinators answer without markers), which is gone: a saved true here reads as Every session, false or nothing as Coordinators only, and plain coordinator replies with this off as Off (`migrate_marked_handovers` in lib.rs). Threads mark their reports under every value.
     ("markedHandovers", J::Str("coordinators")),
-    // CDXC:Coordinators 2026-10-20 DECISION: User: "By default, we just show high and X high, but if he enables this, he can see all of the effort levels ... make the settings advanced." Off by default, so orchestrator effort pickers list only Low, Medium, High and XHigh since 2026-10-31 ("please allow setting low as the orchestrator effort level"; Medium joined on 2026-10-29 with "allow picking medium here but default to high"; `orchestrator_efforts` in packages/gx-chat-core/src/menus/orchestrator_effort.rs).
-    ("orchestratorAllEfforts", J::Bool(false)),
     // CDXC:MarkedHandovers 2026-10-11 DECISION: User: coloured labels (style D) by default, their first pick of the three.
     ("markedHandoversStyle", J::Str("labels")),
     // CDXC:MarkedHandovers 2026-10-11 DECISION: User: "add a toggle for emojis in the colorful handover please. and set it to off by default."
@@ -991,6 +1008,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("terminalCursorStyleBlink", J::Bool(true)),
     // macOS Metal terminal effect; ordinary rendering remains the default.
     ("terminalShadersEnabled", J::Bool(false)),
+    // Ghostex Flow and its two rail buttons (macOS).
+    ("islandsEnabled", J::Bool(false)),
     // CDXC:PlatformSupport 2026-09-14 DECISION: User: make PowerShell the default Windows environment.
     ("windowsTerminalBackend", J::Str("powershell")),
     ("windowsWslDistribution", J::Str("")),
@@ -1041,11 +1060,17 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:PromptEditor 2026-06-30-00:08:
     // Settings must expose only Monaco and the user's machine default editor. Removed gte and custom selections migrate to inherit so Ctrl+G stops injecting a Ghostex-owned editor command when users choose the machine default path.
     ("promptEditorBackend", J::Str("monaco")),
+    // The keys held to swipe or scroll around (swipe_keys.rs).
+    (crate::swipe_keys::FLOW_KEY, J::Str("alt")),
+    (crate::swipe_keys::FLOW_SIDEWAYS_KEY, J::Str("alt+shift")),
+    (crate::swipe_keys::SPACES_KEY, J::Str("cmd+ctrl+shift")),
     (
         "hotkeys",
         J::Obj(&[
             ("scrollChatToBottom", J::Str("ctrl+shift+down")),
             ("focusChatComposer", J::Str("")),
+            ("unsendMessage", J::Str("cmd+z")),
+            ("sendWaitingNow", J::Str("cmd+enter")),
             ("replyAddToPrompt", J::Str("alt+enter")),
             ("replySend", J::Str("enter")),
             ("copyLastChatCodeBlock", J::Str("cmd+shift+;")),
@@ -1294,10 +1319,16 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:RemoteScreen 2026-11-26: off until the person turns it on (server/src/remote_screen/gate.rs).
     ("remoteScreenEnabled", J::Bool(false)),
     ("remoteScreenSound", J::Bool(true)),
-    // CDXC:RemoteScreen 2026-12-18: big moves at up to 30 frames a second (server/src/remote_screen/gate.rs `Quality`).
+    // CDXC:RemoteScreen 2026-12-22: big moves at up to 60 frames a second on a fast connection, else 30 (server/src/remote_screen/gate.rs `Quality`).
     ("remoteScreenQuality", J::Str("balanced")),
     ("remoteScreenFileTransfer", J::Bool(true)),
+    ("remoteScreenClipboard", J::Bool(false)),
+    ("remoteScreenMic", J::Bool(false)),
+    ("remoteScreenLockOnEnd", J::Bool(false)),
+    ("remoteScreenNotificationTarget", J::Str("windowOnly")),
     ("remoteScreenAgentAccess", J::Bool(false)),
+    ("remoteScreenReverseMouseScroll", J::Bool(false)),
+    ("remoteScreenReverseTrackpadScroll", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),
     ("commandsPanelSide", J::Str("bottom")),
     ("commandsPanelAutoMinimize", J::Bool(true)),

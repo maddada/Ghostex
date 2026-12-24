@@ -105,7 +105,7 @@ impl GhostexGpuiApp {
             {
                 self.close_gpui_quick_access_window(cx);
                 if let Some(history_id) = self.gx_store_pop_recently_closed_history_id() {
-                    self.web_restore_previous_session_from_history(history_id, cx);
+                    self.web_restore_previous_session_from_history(history_id, None, cx);
                 }
             }
             "runGhostexHotkeyAction"
@@ -134,7 +134,10 @@ impl GhostexGpuiApp {
             "restorePreviousSession" => {
                 if let Some(history_id) = text("historyId") {
                     self.close_gpui_quick_access_window(cx);
-                    self.web_restore_previous_session_from_history(history_id, cx);
+                    let named = text("title")
+                        .filter(|title| !title.trim().is_empty())
+                        .map(|title| (title, text("agentIcon")));
+                    self.web_restore_previous_session_from_history(history_id, named, cx);
                 }
             }
             "openBrowserChat" => {
@@ -162,6 +165,22 @@ impl GhostexGpuiApp {
             }
             "toggleCloseAfterDone" => {
                 self.handle_gpui_toggle_close_after_done_command(&command, cx)
+            }
+            // Run in terminal beside a command Settings shows, and an agent update that asks for the
+            // password in a popup, which leaves Settings as it is (the desktop's settings_tools.rs).
+            "openShownCommandTerminal" => {
+                if let Some(command_id) = text("commandId") {
+                    if !command_id.starts_with("agentSystemUpdate:") {
+                        self.remove_settings_window(cx);
+                    }
+                    let args = command.get("args").filter(|args| args.is_object()).cloned();
+                    self.gx_store_open_shown_command_terminal(
+                        text("machineId"),
+                        command_id,
+                        args,
+                        cx,
+                    );
+                }
             }
             // Transcript sizes are an optional column; the page leaves them out.
             "requestSessionTranscriptSizes" => {}
@@ -228,6 +247,7 @@ impl GhostexGpuiApp {
     pub(crate) fn web_restore_previous_session_from_history(
         &mut self,
         history_id: String,
+        named: Option<(String, Option<String>)>,
         cx: &mut gpui::Context<Self>,
     ) {
         self.gx_store_forget_closed_session_history_id(&history_id);
@@ -248,6 +268,8 @@ impl GhostexGpuiApp {
             );
             return;
         };
+        let closed = SessionKey::local(project_id.clone(), session_id.clone());
+        let reopening = self.gx_store_show_chat_reopening(&closed, named, cx);
         let params = json!({
             "projectId": project_id,
             "reason": "restorePreviousSession",
@@ -267,6 +289,7 @@ impl GhostexGpuiApp {
             });
             let _ = this.update(cx, |this, cx| {
                 let Some((restored_project_id, restored_session_id)) = ids else {
+                    this.gx_store_chat_was_made(reopening, None, cx);
                     let notice = ghostex_gx_core::session_link_restore_failed_notice();
                     this.dispatch_gpui_workspace_action_toast(
                         "warning",
@@ -277,6 +300,9 @@ impl GhostexGpuiApp {
                     return;
                 };
                 let session = SessionKey::local(restored_project_id, restored_session_id);
+                if this.gx_store_chat_was_made(reopening, Some(&session), cx) {
+                    return;
+                }
                 let preferred = match this.show_terminal {
                     true => crate::app::model::GpuiPreferredAgentInterface::Terminal,
                     false => crate::app::model::GpuiPreferredAgentInterface::Chat,

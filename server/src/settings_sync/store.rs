@@ -2,7 +2,7 @@
 //! entry, its clock, what the last sync left its own documents as, the recent notes and the
 //! computers it has synced with.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ghostex_gx_core::settings_sync::{SyncConflict, SyncEntry};
 use rusqlite::{Connection, OptionalExtension};
@@ -31,14 +31,23 @@ pub(crate) struct SyncStore {
     /// Spaces sync keys projects by repository and folder here, and the Spaces an older sync
     /// folded together were put back from the backup (#488, `repair_folded_spaces`).
     pub(crate) spaces_keyed_by_folder: bool,
+    /// The places this computer kept while versions before 13.9.0 ignored a null were written back
+    /// (gx-core `places_kept_over_null`).
+    pub(crate) ignored_places_settled: bool,
+    /// The projects taken out of their Space here while another checkout of the repository stayed
+    /// (gx-core `checkouts_kept_out`). Never sent to another computer.
+    pub(crate) checkouts_kept_out: BTreeSet<String>,
     /// A coordinator playbook edited for one project syncs under `coordinator/playbook/folder/`,
     /// keyed by repository and folder, instead of the repository-only `…/project/` keys (#488).
     pub(crate) playbooks_keyed_by_folder: bool,
     /// Each value category's keys and values as the last sync left this computer (missing while
     /// the category is off, so turning it on seeds again).
     pub(crate) value_baselines: BTreeMap<String, BTreeMap<String, Value>>,
+    /// Ghostex Flow's lanes as the last sync left them here (flow_bridge.rs); none before the first.
+    pub(crate) flow_baseline: Option<BTreeMap<String, Value>>,
     pub(crate) peers: BTreeMap<String, PeerRecord>,
-    /// The times one sync step moved several projects between Spaces here, newest last.
+    /// The times one sync step moved several projects between Spaces here, or took one out,
+    /// newest last.
     pub(crate) moves: Vec<MoveNote>,
     /// The stamp of the primary pick this computer last took over for as the primary
     /// (primary.rs `take_over_when_picked`).

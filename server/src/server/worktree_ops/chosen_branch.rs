@@ -33,6 +33,7 @@ pub(crate) async fn prepare_chosen_branch_checkout(
         return Ok(PreparedWorktreeCheckout {
             branch: branch.to_string(),
             created: false,
+            created_branch: false,
             path: existing.path,
         });
     }
@@ -44,6 +45,7 @@ pub(crate) async fn prepare_chosen_branch_checkout(
             .await
             .unwrap_or(ChosenBranchSource::New);
 
+    let creates_branch = !matches!(source, ChosenBranchSource::Local);
     let path = reserve_chosen_branch_worktree_path(context, branch).await?;
     let mut create_params = Map::new();
     create_params.insert("worktreePath".to_string(), Value::String(path.clone()));
@@ -66,9 +68,10 @@ pub(crate) async fn prepare_chosen_branch_checkout(
             create_params.insert("noTrack".to_string(), Value::Bool(true));
         }
     }
-    let prepared = PreparedWorktreeCheckout {
+    let mut prepared = PreparedWorktreeCheckout {
         branch: branch.to_string(),
         created: true,
+        created_branch: false,
         path,
     };
     let create = run_project_worktree_action(
@@ -79,7 +82,8 @@ pub(crate) async fn prepare_chosen_branch_checkout(
     )
     .await?;
     if exit_code(&create) != 0 {
-        // Removes a half-registered checkout; a ticket branch is never deleted by it.
+        // Removes a half-registered checkout, never the branch: the add may have failed because the
+        // branch was there all along.
         rollback_worktree_session_checkout(context, &prepared).await;
         return Err(TypedOperationError {
             code: "badRequest",
@@ -89,6 +93,7 @@ pub(crate) async fn prepare_chosen_branch_checkout(
         }
         .into());
     }
+    prepared.created_branch = creates_branch;
     if let Err(error) = run_worktree_session_setup_command(context, &prepared.path).await {
         rollback_worktree_session_checkout(context, &prepared).await;
         return Err(error);

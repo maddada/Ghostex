@@ -463,9 +463,11 @@ impl GhostexGpuiApp {
                 });
             }
             if terminal {
+                self.web_wake_shown_terminal(&session, cx);
                 self.ensure_terminal(&session, cx);
             }
         }
+        self.web_remember_open_session();
         cx.notify();
     }
 }
@@ -478,7 +480,8 @@ impl GhostexGpuiApp {
     }
 
     /// Reports whether this GPUI web window is focused and which sessions it currently shows so
-    /// gxserver stays quiet for finished replies in the open chat (GitHub #1312).
+    /// gxserver stays quiet for finished replies in the open chat (GitHub #1312). While the Inbox,
+    /// Storage or Media Gen fills the work area, no chat is on screen.
     pub(crate) fn web_sync_client_viewed_sessions(&self, window: &Window, cx: &gpui::App) {
         let window_id = gpui::Window::window_handle(window).window_id();
         if !window.is_window_active() {
@@ -486,11 +489,9 @@ impl GhostexGpuiApp {
             return;
         }
         let mut visible = std::collections::BTreeSet::new();
-        if let Some(session) = self.web_visible_session() {
-            visible.insert(session.clone());
-        }
-        if let Some(session) = self.web_side_chat_shown() {
-            visible.insert(session.clone());
+        if !self.web_hub_page_open() {
+            visible.extend(self.web_visible_session().cloned());
+            visible.extend(self.web_side_chat_shown().cloned());
         }
         crate::app::gx_store::client_presence::update_window_viewed_sessions(
             window_id, true, visible, cx,
@@ -501,7 +502,7 @@ impl GhostexGpuiApp {
 impl Render for GhostexGpuiApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // No chat has drawn in this frame yet (window/toast/placement.rs).
-        crate::app::window::toast::begin_toast_frame();
+        crate::app::window::toast::begin_toast_frame(cx.entity_id());
         if crate::app::collab_guest::guest().is_some() {
             return self.render_collab_guest_shell(window, cx);
         }
@@ -551,9 +552,14 @@ impl Render for GhostexGpuiApp {
                 let (horizontal_padding, vertical_padding, width) =
                     crate::shared_settings::shared_sidebar_settings_snapshot()
                         .terminal_pane_layout(true);
+                let notice = self.render_web_terminal_notice(session, window, cx);
                 self.terminals.get(session).map(|view| {
                     crate::app::render::terminal_content_layout::terminal_content_frame(
-                        div().size_full().child(view.clone()),
+                        div()
+                            .relative()
+                            .size_full()
+                            .child(view.clone())
+                            .children(notice),
                         horizontal_padding,
                         vertical_padding,
                         width,
@@ -616,6 +622,7 @@ impl Render for GhostexGpuiApp {
         let header = self.render_workarea_header(cx);
         let changes = self.render_web_changes_panel(window, cx);
         let beads = self.render_web_beads_panel(window, cx);
+        let inbox = self.render_web_inbox_page(window, cx);
         let storage = self.render_web_storage_page(window, cx);
         let media_gen = self.render_web_media_gen_page(window, cx);
         let side_chat = self.render_web_side_chat_panel(cx);
@@ -647,8 +654,10 @@ impl Render for GhostexGpuiApp {
             } else {
                 gpui::transparent_black()
             });
-        // The rail's Storage or Media Gen page takes the whole column while open.
-        let column = if let Some(media_gen) = media_gen {
+        // The Inbox, or the rail's Storage or Media Gen page, takes the whole column while open.
+        let column = if let Some(inbox) = inbox {
+            column.child(inbox)
+        } else if let Some(media_gen) = media_gen {
             column.child(media_gen)
         } else if let Some(storage) = storage {
             column.child(storage)
@@ -696,6 +705,8 @@ impl Render for GhostexGpuiApp {
             .flex()
             .flex_col()
             .bg(window_shell_background())
+            // First, so it hears a scroll before anything else in the page.
+            .child(self.swipe_keys_listener(cx))
             .children(art_backdrop)
             // Zero-size and never hovered, so a click on it can't take focus from a field (the
             // desktop's handle, render/root.rs).
@@ -802,7 +813,7 @@ impl Render for GhostexGpuiApp {
             )
             .children(self.render_web_git_menu(cx))
             .children(self.render_web_privacy_dialog(cx))
-            .children(self.render_web_toasts(cx))
+            .children(self.render_web_toasts())
             .into_any_element()
     }
 }

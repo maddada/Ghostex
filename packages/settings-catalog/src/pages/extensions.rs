@@ -1,4 +1,4 @@
-use crate::hotkey_label::hotkey_label;
+use crate::hotkey_label::hotkey_words;
 use crate::json::J;
 use crate::rows::{row, section, Page, Section};
 use crate::Platform;
@@ -24,7 +24,7 @@ pub(crate) fn view_order(platform: Platform) -> Section {
         "viewOrder",
         "Views",
         vec![
-            row("titlebarViewOrder", "Arrange views", format!("Reorder built-in, extension, and custom views. New tabs open in this order, and {} through {} follow the tabs in the view panel.", hotkey_label("alt+1", platform), hotkey_label("alt+9", platform))),
+            row("titlebarViewOrder", "Arrange views", format!("Reorder built-in, extension, and custom views. New tabs open in this order, and {} through {} follow the tabs in the view panel.", hotkey_words("alt+1", platform), hotkey_words("alt+9", platform))),
         ],
     )
 }
@@ -59,7 +59,7 @@ pub(crate) fn official(platform: Platform) -> Section {
         row("gitActions", "Git actions", "A work area header button for commit, branch, and worktree helpers on the active project."),
         row("quickActions", "Actions", "Saved terminal commands and web pages you start in one click from the Start button, a hotkey, Quick Access or a project row."),
         row("openIn", "Open In", "Open the active project or a session's folder in your editor, terminal or file manager from the Open button and the Open In menus."),
-        row("cloudBoxes", "Cloud Boxes", "Run agent sessions on a Cloud Box: a Linux machine on your Instabox or Boat account, started from a new chat, with more providers through agentbox."),
+        row("cloudBoxes", "Cloud Boxes", "Run agent sessions on a Cloud Box: a Linux machine on your Instabox, Boat or Agent 37 account, started from a new chat, with more providers through agentbox."),
         row("workspaces", "Workspaces", "Keep each company's projects, Spaces, browser sign-ins, Linear key and Claude account in its own workspace, pick each one's primary tracker, and share a team backend for your team's Slack flow."),
         row("connectors", "Connectors", "Connect Gmail, Slack, Linear and more apps to a workspace so its agents can use them, from the Connectors page and the ghostex connectors commands."),
         row("osIntegration", "Default Apps", "Make Ghostex your default editor, terminal-link handler and script runner, and check how this computer opens its files and links."),

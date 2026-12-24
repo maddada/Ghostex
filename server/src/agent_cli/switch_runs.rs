@@ -52,12 +52,21 @@ fn definition(agent_id: &str) -> Result<&'static Definition, String> {
 
 /// The agent's own copy in one of its installer's folders (`~/.local/bin/claude`), other than
 /// `except`.
+///
+/// CDXC:Updates 2026-12-23 WHY: a link there back to the package manager's copy is not a copy of
+/// the agent's own: counted as one, the switch would skip the installer and remove the only copy.
 fn own_copy(definition: &Definition, home: &Path, except: Option<&Path>) -> Option<PathBuf> {
+    let real = |path: &Path| std::fs::canonicalize(path).ok();
+    let system = real(&Path::new("/usr/bin").join(&definition.binary));
     definition
         .install_dirs(home)
         .into_iter()
         .map(|folder| folder.join(&definition.binary))
-        .find(|path| path.is_file() && Some(path.as_path()) != except)
+        .find(|path| {
+            path.is_file()
+                && Some(path.as_path()) != except
+                && (system.is_none() || real(path) != system)
+        })
 }
 
 /// The system package that owns a copy of `binary` in the system's program folder, other than the

@@ -17,6 +17,8 @@ pub(crate) struct Definition {
     /// Packages a package-manager install puts on the computer in the same command, before `npm_package`.
     #[serde(default)]
     pub npm_companions: Vec<NpmCompanion>,
+    /// The agent's own install guide, linked from the password popup (password_prompt.rs).
+    pub docs_url: Option<String>,
     pub package_managers: Option<Vec<String>>,
     pub brew_formula: Option<String>,
     #[serde(default)]
@@ -810,8 +812,9 @@ pub(super) fn omarchy_dispatched_cli(path: &str) -> Option<PathBuf> {
 /// Whether `normalized` (a resolved, lowercased path) is in the system's own program folders on
 /// Linux, where only the distribution's package manager (pacman, apt, dnf) installs: Ghostex
 /// updates it only through that manager (system_package/), and the CLI's own updater refuses it
-/// (`codex update` on Arch's `openai-codex`). A global npm install under `/usr` resolves into
-/// `node_modules` and is detected as npm before this.
+/// (`codex update` on Arch's `openai-codex`). A CLI in one of them that is a link to somewhere
+/// else is told apart by its owner (system_package/plan.rs `system_owner`): a package's is updated
+/// the same way, a global npm install under `/usr` belongs to no package and stays npm's.
 pub(super) fn linux_system_package(normalized: &str) -> bool {
     cfg!(target_os = "linux")
         && ["/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"]
@@ -843,6 +846,10 @@ pub(crate) fn detected_method(path: &str, definition: &Definition) -> Option<Str
     }
     if normalized.contains("/cellar/") || normalized.contains("/caskroom/") {
         return definition.brew_formula.as_ref().map(|_| "brew".into());
+    }
+    // Before npm: a package's own copy can sit in `/usr/lib/node_modules` (the AUR's `github-copilot-cli`).
+    if super::system_package::system_owner(path, &definition.binary).is_some() {
+        return Some("manual".into());
     }
     if definition.npm_package.is_some() {
         // On Windows npm leaves only a `.cmd` shim beside Ghostex's node.exe, which never resolves

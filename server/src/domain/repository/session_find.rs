@@ -86,8 +86,8 @@ impl DomainRepository<'_> {
                     add(&mut keys, project_id, session_id);
                 }
             }
-            // The agent session id, which lives in the runtime settings JSON: the rows whose text
-            // holds it, kept when the parsed value matches. A character JSON escapes would not be
+            // The agent session id and the refs a moved session had before, which live in the
+            // runtime settings JSON: the rows whose text holds the form, kept when the parsed value matches. A character JSON escapes would not be
             // found in the text, so such a selector is answered as incomplete.
             if form
                 .chars()
@@ -113,15 +113,17 @@ impl DomainRepository<'_> {
                 .map_err(sql_error)?;
             for row in rows {
                 let (project_id, session_id, runtime_settings) = row.map_err(sql_error)?;
-                let agent_session_id = serde_json::from_str::<Value>(&runtime_settings)
-                    .ok()
-                    .and_then(|settings| {
-                        settings
-                            .get("agentSessionId")
-                            .and_then(Value::as_str)
-                            .map(|value| value.trim() == *form)
+                let named =
+                    serde_json::from_str::<Value>(&runtime_settings).is_ok_and(|settings| {
+                        let same =
+                            |value: &Value| value.as_str().is_some_and(|id| id.trim() == *form);
+                        settings.get("agentSessionId").is_some_and(same)
+                            || settings
+                                .get(crate::no_project::moved_refs::MOVED_FROM_REFS_KEY)
+                                .and_then(Value::as_array)
+                                .is_some_and(|refs| refs.iter().any(same))
                     });
-                if agent_session_id == Some(true) {
+                if named {
                     add(&mut keys, project_id, session_id);
                 }
             }

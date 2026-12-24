@@ -1,6 +1,7 @@
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde_json::{Map, Value};
 
+use crate::acp::claude_in_place_compaction::{is_repeated_row, is_summary_row};
 use crate::session_chat::*;
 
 fn is_tool_result_block(block: &SessionChatBlock) -> bool {
@@ -409,6 +410,7 @@ pub(crate) fn claude_transcript_lineage_record(
             queue: Some(claude_queue_operation(record)?),
             delivered_queue_keys: Vec::new(),
             leaf_marker: None,
+            start_hook: false,
         });
     }
     if record_type == Some(CLAUDE_LEAF_MARKER_RECORD_TYPE) {
@@ -426,6 +428,7 @@ pub(crate) fn claude_transcript_lineage_record(
             queue: None,
             delivered_queue_keys: Vec::new(),
             leaf_marker: Some(leaf_marker),
+            start_hook: false,
         });
     }
     Some(TranscriptLineage {
@@ -435,6 +438,11 @@ pub(crate) fn claude_transcript_lineage_record(
         queue: None,
         delivered_queue_keys: claude_delivered_queue_keys(record),
         leaf_marker: None,
+        start_hook: record
+            .get("attachment")
+            .and_then(|attachment| attachment.get("hookEvent"))
+            .and_then(Value::as_str)
+            == Some("SessionStart"),
     })
 }
 
@@ -489,6 +497,14 @@ struct ClaudeLineageFields {
     subtype: Option<Value>,
     #[serde(rename = "logicalParentUuid", default, deserialize_with = "present")]
     logical_parent_uuid: Option<Value>,
+    #[serde(default)]
+    attachment: Option<ClaudeHookFields>,
+}
+
+#[derive(serde::Deserialize)]
+struct ClaudeHookFields {
+    #[serde(rename = "hookEvent", default)]
+    hook_event: Option<Value>,
 }
 
 /// A field that is there, `null` included (a plain `Option` would read `null` as missing).
@@ -529,6 +545,12 @@ pub(crate) fn claude_lineage_fields(line: &str) -> Option<Map<String, Value>> {
         if let Some(value) = value {
             record.insert(key.to_string(), value);
         }
+    }
+    if let Some(event) = fields.attachment.and_then(|hook| hook.hook_event) {
+        record.insert(
+            "attachment".to_string(),
+            serde_json::json!({ "hookEvent": event }),
+        );
     }
     Some(record)
 }
@@ -579,6 +601,9 @@ fn cross_session_queue_key(text: &str) -> Option<String> {
 /// The delivered `user` row names the actual content; `queued_command` attachments already have a keyed `remove` and must not release a second identical entry.
 /// Match each delivery, not task ids globally, because a resumed agent can finish more than once.
 fn claude_delivered_queue_keys(record: &Map<String, Value>) -> Vec<String> {
+    if is_repeated_row(record) {
+        return Vec::new();
+    }
     if let Some(command) = claude_bash_input_command(record) {
         return vec![queued_prompt_key(&command)];
     }
@@ -932,8 +957,8 @@ fn decode_claude_local_command_output(
     })
 }
 
-/// Token counts recorded on Claude Code's `compact_boundary` row (`compactMetadata.preTokens` and,
-/// when present, `postTokens`).
+/// What Claude Code's `compact_boundary` row records: `compactMetadata.preTokens`, `postTokens`
+/// when present, and whether a `/compact` started it (`trigger`).
 fn claude_compaction_info(record: &Map<String, Value>) -> Option<SessionChatCompaction> {
     let metadata = record
         .get("compactMetadata")
@@ -947,7 +972,21 @@ fn claude_compaction_info(record: &Map<String, Value>) -> Option<SessionChatComp
         .get("postTokens")
         .or_else(|| metadata.get("post_tokens"))
         .and_then(Value::as_u64);
-    SessionChatCompaction::from_counts(tokens_before, tokens_after)
+    let trigger = metadata
+        .get("trigger")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let counts = SessionChatCompaction::from_counts(tokens_before, tokens_after);
+    if counts.is_none() && trigger.is_none() {
+        return None;
+    }
+    let (tokens_before, tokens_after) =
+        counts.map_or((None, None), |info| (info.tokens_before, info.tokens_after));
+    Some(SessionChatCompaction {
+        tokens_before,
+        tokens_after,
+        trigger,
+    })
 }
 
 /// A Claude Code transcript line as a chat row; a continued import's first message shows without
@@ -999,6 +1038,29 @@ fn decode_claude_record(
     fallback_id: &str,
     keep_pasted_pictures: bool,
 ) -> Option<SessionChatMessage> {
+    let mut message = decode_claude_record_as_written(record, fallback_id, keep_pasted_pictures)?;
+    // Here and not in the chat core, so phones already installed don't show it either.
+    for block in &mut message.blocks {
+        if let SessionChatBlock::Text { text } = block {
+            if let Some(shown) =
+                crate::acp::claude_session_start_hook::without_compact_receipt(text)
+            {
+                *text = shown;
+            }
+        }
+    }
+    Some(message)
+}
+
+fn decode_claude_record_as_written(
+    record: &Map<String, Value>,
+    fallback_id: &str,
+    keep_pasted_pictures: bool,
+) -> Option<SessionChatMessage> {
+    // Quick Compact's summary, and the messages it kept: those are further up already.
+    if is_summary_row(record) || is_repeated_row(record) {
+        return None;
+    }
     let role = record.get("type").and_then(Value::as_str)?;
     if role == CLAUDE_ATTACHMENT_RECORD_TYPE {
         return decode_claude_queued_command(record, fallback_id);
@@ -1008,6 +1070,15 @@ fn decode_claude_record(
     }
     if let Some(output) = decode_claude_local_command_output(record, fallback_id) {
         return Some(output);
+    }
+    if role == "system" {
+        if let Some(row) = crate::session_chat_claude_model_change::decode_claude_model_change(
+            record,
+            extract_string(record.get("uuid")).unwrap_or_else(|| fallback_id.to_string()),
+            parse_timestamp(record.get("timestamp")),
+        ) {
+            return Some(row);
+        }
     }
     if role == "system" && record.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
     {
@@ -1411,6 +1482,10 @@ pub(crate) fn decode_claude_turn_lifecycle_record(
     record: &Map<String, Value>,
     fallback_id: &str,
 ) -> Option<SessionChatTurnLifecycle> {
+    // A message written again after a compaction started or ended its turn the first time.
+    if is_repeated_row(record) {
+        return None;
+    }
     let message = record.get("message").and_then(Value::as_object);
     let timestamp = parse_timestamp(record.get("timestamp"));
 

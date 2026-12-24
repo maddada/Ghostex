@@ -236,6 +236,8 @@ pub(super) fn to_cli_session(
         "startedByCoordinator",
         &[p("startedByCoordinator")],
     );
+    // The phone's list leaves it out (`is_flow_chat` in server/src/flow_agent/chat.rs).
+    insert_js(&mut map, "isFlowChat", &[p("isFlowChat")]);
     // CDXC:Chief 2026-11-08 WHY: the phone draws Chief's row from this flag and leaves the session out of its project (apps/mobile/app ChiefRow).
     insert_js(&mut map, "isChief", &[p("isChief")]);
     insert_js(&mut map, "chiefEarlier", &[p("chiefEarlier")]);
@@ -265,6 +267,8 @@ pub(super) fn to_cli_session(
     insert_js(&mut map, "leadSessionId", &[p("leadSessionId")]);
     insert_js(&mut map, "isLead", &[p("isLead")]);
     insert_js(&mut map, "leadLinkCount", &[p("leadLinkCount")]);
+    // A subworker (server/src/agents/subworker_links), which the phone folds under its opener.
+    insert_js(&mut map, "isSubworker", &[p("isSubworker")]);
     // CDXC:Sidebar 2026-11-09 SEE-ALSO: the threads a coordinator here runs on other computers
     // (server/src/coordinators/remote_threads.rs), so the phone's Unified list nests them under it
     // too (gx-core unified_sidebar/tree.rs); absent when it has none, which is also what an older

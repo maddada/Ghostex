@@ -1,5 +1,5 @@
 //! A chat menu row's hint: a row that carries a `tooltip` (the Inbox row's ⋯ and right-click
-//! menu, work_cards.rs `page_row_menu` and `row_menu`) shows it in a small card beside the menu
+//! menu, work_cards.rs `row_menu`) shows it in a small card beside the menu
 //! once the pointer has rested on the row for the app's tooltip delay, and the card goes when the
 //! pointer leaves the row.
 //!

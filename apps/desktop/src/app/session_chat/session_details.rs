@@ -153,7 +153,7 @@ impl GhostexGpuiApp {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(chat) = self.native_chat_views.get(&session_id).cloned() else {
+        let Some(chat) = self.native_chat_view_for_shell_session(session_id) else {
             return;
         };
         let (opening, details_shown) = {
@@ -283,6 +283,7 @@ impl GhostexGpuiApp {
     fn open_settings_page_from_chat(
         &mut self,
         page: &str,
+        search: Option<&str>,
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -293,6 +294,9 @@ impl GhostexGpuiApp {
             "modal": modal.modal_id(),
             "type": "open",
         });
+        if let Some(search) = search {
+            open_message["initialSearchQuery"] = search.into();
+        }
         open_message["latestSidebarStateMessage"] = sidebar_state_message.clone();
         self.open_gpui_app_modal_window(
             modal,
@@ -359,7 +363,11 @@ impl GhostexGpuiApp {
                     .and_then(Value::as_str)
                     .unwrap_or("connectors")
                     .to_string();
-                self.open_settings_page_from_chat(&page, window, cx);
+                let search = message
+                    .get("search")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                self.open_settings_page_from_chat(&page, search.as_deref(), window, cx);
             }
             "gitAction" => {
                 let git = message

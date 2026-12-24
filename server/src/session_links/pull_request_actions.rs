@@ -50,6 +50,7 @@ pub(crate) fn run_gh_keeping_errors(cwd: Option<&str>, args: &[&str]) -> Result<
     let mut command = Command::new("gh");
     command
         .args(args)
+        .envs(ghostex_paths::git_safety::environment_for_git_users())
         .env("PATH", crate::managed_tools::run::job_path(&[]))
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .env("GH_PROMPT_DISABLED", "1")

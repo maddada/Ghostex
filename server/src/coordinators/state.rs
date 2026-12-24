@@ -242,6 +242,10 @@ pub fn classify_thread_session(
             )
         )
         && !is_antigravity_session(session)
+        // A Native chat asks only through a card (caught above) and has no screen to look at, so
+        // attention without a card asks nothing (CDXC:Coordinators 2026-12-24 in
+        // server/coordinator_remote_runtime.rs).
+        && !crate::acp::session_is_non_cli(session)
     {
         return ThreadState::Waiting;
     }
@@ -512,6 +516,15 @@ fn session_usage_limit_info(
     screen_resets_at: Option<&str>,
     screen_auto_recover: bool,
 ) -> Option<ThreadWaitInfo> {
+    if crate::accounts::carry_on::blocked_state(session).is_some() {
+        return Some(ThreadWaitInfo {
+            kind: ThreadWaitKind::UsageLimit,
+            summary: "Moved to another account but didn't continue".to_string(),
+            resets_at: None,
+            auto_recover: false,
+            needs_user: true,
+        });
+    }
     let runtime = session.get("runtimeSettings");
     let recovery = runtime.and_then(|rt| rt.get("accountRecovery"));
     let fallback_reset = || {

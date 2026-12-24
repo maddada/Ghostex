@@ -62,6 +62,26 @@ pub(crate) fn quiet_turn_end(
     quiet_background_turn_end(repository, session, update)
         || quiet_coordinator_turn_end(repository, session, update)
         || quiet_thread_turn_end(repository, session, update)
+        || quiet_unseen_turn_end(session, update)
+}
+
+/// Stores the finished turn `update` enters as already seen, in any chat, when nothing of it shows
+/// there: a message Ghostex sent by itself, answered with a bare `ok` (gx-chat-core
+/// `transcript/internal_wake.rs`, the 2026-12-24 decision). A dot would lead to a chat with nothing
+/// new in it.
+pub(crate) fn quiet_unseen_turn_end(session: &Value, update: &mut ActivityUpdate) -> bool {
+    if !update_enters_turn_complete_attention(update)
+        || update.activity.get("sessionChatPrompt").is_some()
+        || crate::agents::session_chat_prompt_setting(session).is_some()
+        || crate::session_approval::session_has_question(session)
+        || !turn_ended_with_an_ack_to(session, |prompt| {
+            ghostex_gx_chat_core::transcript::internal_wake::shown_words(prompt).is_empty()
+        })
+    {
+        return false;
+    }
+    settle_entered_turn_end_as_seen(update);
+    true
 }
 
 /// Stores a Ghostex background session's finished turn `update` enters as already seen on every
@@ -123,7 +143,6 @@ pub(crate) fn quiet_coordinator_turn_end(
     if !update_enters_turn_complete_attention(update)
         || update.activity.get("sessionChatPrompt").is_some()
         || crate::agents::session_chat_prompt_setting(session).is_some()
-        || crate::session_approval::session_has_question(session)
     {
         return false;
     }
@@ -133,8 +152,15 @@ pub(crate) fn quiet_coordinator_turn_end(
     if !read_coordinator(db, &key.0, &key.1).is_ok_and(|record| record.is_some()) {
         return false;
     }
-    let quiet_reason =
-        coordinator_threads_still_working(repository, &key) || is_quiet_internal_ack_turn(session);
+    // CDXC:Coordinators 2026-12-23 DECISION (Q1129 `one-place-no-auto-mirror`):
+    // An internal wake/report turn ending in bare `ok` / `noted` must always settle quietly even
+    // while unrelated Live pages or Pings wait in Inbox; otherwise every internal wake with an
+    // open page bypassed `is_quiet_internal_ack_turn` and wrote an `"ok"` Finished feed row.
+    let quiet_ack = is_quiet_internal_ack_turn(session);
+    if !quiet_ack && crate::session_approval::session_has_question(session) {
+        return false;
+    }
+    let quiet_reason = quiet_ack || coordinator_threads_still_working(repository, &key);
     if !quiet_reason {
         return false;
     }
@@ -176,6 +202,12 @@ pub(crate) fn is_internal_coordinator_wake_text(text: &str) -> bool {
 /// Returns `true` when the session's newest completed turn was triggered by an internal wake or
 /// thread report and the coordinator answered with a bare quiet acknowledgement (`ok`/`noted`).
 fn is_quiet_internal_ack_turn(session: &Value) -> bool {
+    turn_ended_with_an_ack_to(session, is_internal_coordinator_wake_text)
+}
+
+/// Whether the session's newest prompt is one `prompt_is` accepts and its turn ended with a bare
+/// quiet acknowledgement.
+fn turn_ended_with_an_ack_to(session: &Value, prompt_is: impl Fn(&str) -> bool) -> bool {
     use crate::session_chat::{SessionChatBlock, SessionChatRole};
     let Some(messages) = crate::notification_feed::body::tail_messages_within(session, 24) else {
         return false;
@@ -198,7 +230,7 @@ fn is_quiet_internal_ack_turn(session: &Value) -> bool {
     }) else {
         return false;
     };
-    if !is_internal_coordinator_wake_text(&join_text(&messages[prompt_idx])) {
+    if !prompt_is(&join_text(&messages[prompt_idx])) {
         return false;
     }
     messages[prompt_idx + 1..]

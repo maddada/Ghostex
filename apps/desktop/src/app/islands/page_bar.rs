@@ -1,0 +1,496 @@
+//! What a page adds to its island's bar: back, forward, reload, and its address, which turns into a
+//! field when it is clicked.
+
+use ghostex_islands_core::{Action, ContentId, TileId};
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, MouseButton, MouseUpEvent, ParentElement as _, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+};
+use gpui_component::input::{Escape, Input, InputEvent, InputState};
+use gpui_component::{Sizable as _, Size as ComponentSize};
+
+use super::bar::{button, still_button, text_width};
+use super::page_cover::shown_address;
+use super::pages::PageKey;
+use super::stage::{Favicon, IslandsStage, KeyboardLeft};
+use crate::GhostexGpuiApp;
+use crate::app::broadcast_cover::browser_tab_cover;
+use crate::app::browser_tab_sound::tab_sound;
+use crate::app::consts::{
+    BROWSER_ICON_CHEVRON_RIGHT, BROWSER_ICON_RELOAD, BROWSER_KEY_CONTEXT,
+    TITLEBAR_ICON_CHEVRON_LEFT,
+};
+use crate::app::helpers::*;
+use crate::app::model::{BrowserTab, GpuiFocusedSurfaceZoomCommand, TabSound};
+use crate::app::page_find_bar::PageFindCommand;
+use crate::app::titlebar::browser_toolbar_buttons::show_address_field_menu;
+
+const TEXT: f32 = 13.5;
+const BUTTON: f32 = 26.0;
+const ADDRESS_LEAST: f32 = 60.0;
+const ADDRESS_MOST: f32 = 340.0;
+/// Room for a whole address while it is typed.
+const FIELD: f32 = 420.0;
+const FAINT: f32 = 0.35;
+const GAP: f32 = 2.0;
+/// Beside the letters of the address.
+const ADDRESS_PAD: f32 = 10.0;
+/// A page's buttons with the least of its address.
+pub(super) const PAGE_CONTROLS_LEAST: f32 = 3.0 * (BUTTON + GAP) + ADDRESS_LEAST;
+
+/// What the bar says of a page.
+#[derive(Clone, PartialEq)]
+pub(super) struct PageFace {
+    pub(super) favicon: Favicon,
+    /// Whole, as it is edited.
+    address: SharedString,
+    /// Broadcast mode hides the page, and all of its address but the site.
+    covered: bool,
+    /// Short, as it is read.
+    pub(super) site: SharedString,
+    back: bool,
+    forward: bool,
+    loading: bool,
+    pub(super) sound: Option<TabSound>,
+}
+
+/// What a page's buttons and its address ask for.
+#[derive(Clone)]
+pub(super) enum PageWish {
+    Back,
+    Forward,
+    Reload,
+    Stop,
+    Go(String),
+    /// Opens the find bar, or goes to another match.
+    Find(Option<PageFindCommand>),
+    Zoom(GpuiFocusedSurfaceZoomCommand),
+    History,
+    ToggleMuted,
+    CopyAddress,
+    OpenOutside,
+    OpenInClassic,
+}
+
+pub(crate) struct PageAsked {
+    pub(super) page: ContentId,
+    pub(super) wish: PageWish,
+}
+
+/// A page's address while it is typed.
+pub(super) struct Address {
+    page: ContentId,
+    input: Entity<InputState>,
+    menu: FieldMenu,
+    _subscription: Subscription,
+}
+
+/// The field's own menu. It holds the keyboard while it is open and gives it back.
+enum FieldMenu {
+    Closed,
+    Asked,
+    Open { _left: Subscription },
+}
+
+impl PageFace {
+    pub(super) fn of(tab: &BrowserTab, runs: bool) -> Self {
+        let covered = browser_tab_cover(tab).is_some();
+        let address = match covered {
+            true => shown_address(tab),
+            false => tab.address_value(),
+        };
+        Self {
+            favicon: Favicon {
+                image: tab.runtime_favicon_image.clone(),
+                fetch: tab.runtime_favicon_fetch.clone(),
+            },
+            site: crate::app::screenshot_mode::masked_string(short(&address)).into(),
+            address: address.into(),
+            covered,
+            back: tab.runtime_can_go_back,
+            forward: tab.runtime_can_go_forward,
+            loading: tab.runtime_is_loading,
+            sound: tab_sound(tab, runs),
+        }
+    }
+}
+
+fn short(address: &str) -> &str {
+    let whole = address.split(['?', '#']).next().unwrap_or(address);
+    // The bar has no room for the folders of a file.
+    if let Some(name) = whole.strip_prefix("file://") {
+        return name.rsplit('/').next().unwrap_or(name);
+    }
+    let rest = whole.split_once("://").map_or(whole, |(_, rest)| rest);
+    rest.trim_start_matches("www.").trim_end_matches('/')
+}
+
+impl IslandsStage {
+    /// How wide a page's buttons and its address are when there is room for all of it.
+    pub(super) fn page_controls_width(
+        &self,
+        page: ContentId,
+        face: &PageFace,
+        window: &Window,
+    ) -> f32 {
+        let editing = self.address.as_ref();
+        let address = match editing.is_some_and(|address| address.page == page) {
+            true => FIELD,
+            false => (text_width(&face.site, TEXT, window) + 2.0 * ADDRESS_PAD).min(ADDRESS_MOST),
+        };
+        3.0 * (BUTTON + GAP) + address
+    }
+
+    pub(super) fn page_controls(
+        &self,
+        island: TileId,
+        page: ContentId,
+        face: &PageFace,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let press = |id, icon, label, keys, wish: PageWish, can: bool| {
+            if !can {
+                return still_button(id, icon, 15.0, BUTTON, label, keys).opacity(FAINT);
+            }
+            button(id, icon, 15.0, BUTTON, label, keys).on_click(cx.listener(
+                move |stage, _, _, cx| {
+                    stage.act(Action::FocusTile(island), cx);
+                    let wish = wish.clone();
+                    cx.emit(PageAsked { page, wish });
+                },
+            ))
+        };
+        let back = TITLEBAR_ICON_CHEVRON_LEFT;
+        let forward = BROWSER_ICON_CHEVRON_RIGHT;
+        let again = if face.loading {
+            press("stop", "titlebar/x.svg", "Stop", "", PageWish::Stop, true)
+        } else {
+            press(
+                "reload",
+                BROWSER_ICON_RELOAD,
+                "Reload",
+                "cmd+r",
+                PageWish::Reload,
+                true,
+            )
+        };
+        let editing = self.address.as_ref().filter(|address| address.page == page);
+        div()
+            .min_w(px(PAGE_CONTROLS_LEAST))
+            .flex()
+            .items_center()
+            .gap(px(GAP))
+            .child(press(
+                "back",
+                back,
+                "Back",
+                "cmd+[",
+                PageWish::Back,
+                face.back,
+            ))
+            .child(press(
+                "forward",
+                forward,
+                "Forward",
+                "cmd+]",
+                PageWish::Forward,
+                face.forward,
+            ))
+            .child(again)
+            .child(match editing {
+                Some(address) => self.address_field(address, cx),
+                None => self.address(island, page, face, cx),
+            })
+            .into_any_element()
+    }
+
+    fn address(
+        &self,
+        island: TileId,
+        page: ContentId,
+        face: &PageFace,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let whole = face.address.clone();
+        div()
+            .id("address")
+            .role(Role::Button)
+            .aria_label(ghostex_i18n::tr("Edit address").to_string())
+            .min_w_0()
+            .max_w(px(ADDRESS_MOST))
+            .h(px(BUTTON))
+            .px(px(ADDRESS_PAD))
+            .rounded(px(6.0))
+            .flex()
+            .items_center()
+            .cursor_text()
+            .hover(|address| address.bg(titlebar_button_hover_color()))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |stage, _, window, cx| {
+                stage.act(Action::FocusTile(island), cx);
+                stage.edit_address(page, false, window, cx);
+            }))
+            .tooltip(move |window, cx| titlebar_tooltip(whole.clone(), window, cx))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(TEXT))
+                    .text_color(titlebar_text_color().opacity(0.6))
+                    .child(face.site.clone()),
+            )
+            .into_any_element()
+    }
+
+    fn address_field(&self, address: &Address, cx: &mut Context<Self>) -> AnyElement {
+        let input = address.input.clone();
+        div()
+            .id("address-field")
+            .key_context(BROWSER_KEY_CONTEXT)
+            .w(px(FIELD))
+            .min_w_0()
+            .h(px(BUTTON))
+            .px(px(9.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(titlebar_text_color().opacity(0.5))
+            .bg(workspace_column_background())
+            .flex()
+            .items_center()
+            // Neither picks the island up nor opens its menu.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(move |stage, event: &MouseUpEvent, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(address) = &mut stage.address {
+                        address.menu = FieldMenu::Asked;
+                    }
+                    show_address_field_menu(&input, event.position, window, cx);
+                }),
+            )
+            .on_action(cx.listener(|stage, _: &Escape, _, cx| {
+                cx.stop_propagation();
+                stage.end_address(cx);
+            }))
+            .child(
+                Input::new(&address.input)
+                    // Its own menu is the system's.
+                    .context_menu(|menu, _, _| menu)
+                    .with_size(ComponentSize::Small)
+                    .appearance(false)
+                    .bordered(false)
+                    .focus_bordered(false)
+                    .w_full()
+                    .p(px(0.0))
+                    .text_size(px(TEXT))
+                    .text_color(titlebar_active_text_color()),
+            )
+            .into_any_element()
+    }
+
+    /// Opens the field for a page's address, all of it selected, or empty for a `new` page.
+    pub(super) fn edit_address(
+        &mut self,
+        page: ContentId,
+        new: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let face = self.face(page).and_then(|face| face.page.as_ref());
+        // A new one has no face yet.
+        let address = match new {
+            true => Some(SharedString::default()),
+            false => face
+                .filter(|face| !face.covered)
+                .map(|face| face.address.clone()),
+        };
+        let Some(address) = address else {
+            return false;
+        };
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Search or enter address")
+                .default_value(address.clone())
+        });
+        let subscription = cx.subscribe_in(
+            &input,
+            window,
+            |stage, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => stage.go_to_address(cx),
+                InputEvent::Blur => stage.keyboard_left_address(window, cx),
+                InputEvent::Focus | InputEvent::Change => {}
+            },
+        );
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.set_selected_range(0..address.len(), cx);
+        });
+        self.address = Some(Address {
+            page,
+            input,
+            menu: FieldMenu::Closed,
+            _subscription: subscription,
+        });
+        cx.notify();
+        true
+    }
+
+    fn go_to_address(&mut self, cx: &mut Context<Self>) {
+        let Some(address) = &self.address else {
+            return;
+        };
+        let page = address.page;
+        if let Some(url) = normalize_address(address.input.read(cx).value().as_ref()) {
+            let wish = PageWish::Go(url);
+            cx.emit(PageAsked { page, wish });
+        }
+        self.end_address(cx);
+    }
+
+    /// Closes the field, unless it is its menu that has the keyboard now.
+    fn keyboard_left_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = window.focused(cx);
+        let asked = self.address.as_mut().zip(menu);
+        let Some((address, menu)) =
+            asked.filter(|(address, _)| matches!(address.menu, FieldMenu::Asked))
+        else {
+            return self.end_address(cx);
+        };
+        let left = cx.on_focus_out(&menu, window, |stage, _, window, cx| {
+            if stage.address_focused(window, cx) {
+                if let Some(address) = &mut stage.address {
+                    address.menu = FieldMenu::Closed;
+                }
+            } else {
+                stage.end_address(cx);
+            }
+        });
+        address.menu = FieldMenu::Open { _left: left };
+    }
+
+    /// Closes the field. The page stays where it is.
+    pub(super) fn end_address(&mut self, cx: &mut Context<Self>) {
+        if self.address.take().is_some() {
+            cx.emit(KeyboardLeft);
+            cx.notify();
+        }
+    }
+
+    /// The page whose address is typed has to stay in front.
+    pub(super) fn keep_address_of(&mut self, focused: Option<ContentId>, cx: &mut Context<Self>) {
+        let address = self.address.as_ref();
+        if address.is_some_and(|address| focused != Some(address.page)) {
+            self.end_address(cx);
+        }
+    }
+
+    /// The keyboard would leave a field that is not in the frame, as one of a page that is only just
+    /// opening. This is, in its place.
+    pub(super) fn undrawn_address(
+        &self,
+        drawn: impl Fn(ContentId) -> bool,
+        cx: &App,
+    ) -> Option<impl IntoElement> {
+        let address = self
+            .address
+            .as_ref()
+            .filter(|address| !drawn(address.page))?;
+        let keyboard = address.input.focus_handle(cx);
+        Some(div().absolute().size_0().track_focus(&keyboard))
+    }
+
+    pub(super) fn address_focused(&self, window: &Window, cx: &App) -> bool {
+        let address = self.address.as_ref();
+        address.is_some_and(|address| address.input.focus_handle(cx).is_focused(window))
+    }
+}
+
+impl GhostexGpuiApp {
+    pub(super) fn island_page_asked(&mut self, asked: &PageAsked, cx: &mut Context<Self>) {
+        let Some(page) = self.islands.contents.page(asked.page).cloned() else {
+            return;
+        };
+        let surface = self.island_page_surface(asked.page).cloned();
+        match &asked.wish {
+            PageWish::Go(url) => self.go_island_page_to(&page, url, cx),
+            PageWish::History => self.show_island_page_history(asked.page, cx),
+            PageWish::ToggleMuted => self.toggle_island_page_muted(&page, surface.as_ref(), cx),
+            PageWish::CopyAddress => self.copy_island_page_address(&page, cx),
+            PageWish::OpenOutside => self.open_island_page_outside(&page, cx),
+            PageWish::OpenInClassic => self.open_island_page_in_classic(&page, cx),
+            _ => {}
+        }
+        let Some(surface) = surface else {
+            return;
+        };
+        if let PageWish::Find(command) = asked.wish
+            && let Some(page) = self.islands.pages.get(&asked.page)
+        {
+            let pane = page.pane().clone();
+            pane.update(cx, |pane, cx| pane.find(command, cx));
+        }
+        surface.update(cx, |surface, _| match &asked.wish {
+            PageWish::Back => surface.go_back(),
+            PageWish::Forward => surface.go_forward(),
+            PageWish::Reload => surface.reload(),
+            PageWish::Stop => surface.stop_load(),
+            PageWish::Go(url) => surface.load_url(url),
+            PageWish::Find(_)
+            | PageWish::History
+            | PageWish::ToggleMuted
+            | PageWish::CopyAddress
+            | PageWish::OpenOutside
+            | PageWish::OpenInClassic => {}
+            PageWish::Zoom(GpuiFocusedSurfaceZoomCommand::In) => surface.zoom_in(),
+            PageWish::Zoom(GpuiFocusedSurfaceZoomCommand::Out) => surface.zoom_out(),
+            PageWish::Zoom(GpuiFocusedSurfaceZoomCommand::Reset) => surface.reset_zoom(),
+        });
+    }
+
+    fn go_island_page_to(&mut self, page: &PageKey, url: &str, cx: &mut Context<Self>) {
+        if let Some(tabs) = self.browser_tabs_of_mut(&page.project) {
+            tabs.load_tab_url(page.tab, url.to_string());
+            self.persist_shell_layout_state();
+            cx.notify();
+        }
+    }
+
+    /// The same from the keyboard, for the page that has the focus. `None` when a session has it.
+    pub(super) fn ask_focused_island_page(
+        &mut self,
+        wish: PageWish,
+        cx: &mut Context<Self>,
+    ) -> Option<()> {
+        let page = self.islands.focused?;
+        self.islands.contents.page(page)?;
+        self.ask_island_page(page, wish, cx);
+        Some(())
+    }
+
+    pub(super) fn ask_island_page(
+        &mut self,
+        page: ContentId,
+        wish: PageWish,
+        cx: &mut Context<Self>,
+    ) {
+        self.island_page_asked(&PageAsked { page, wish }, cx);
+    }
+
+    /// The address of the page that has the focus, ready to be typed over.
+    pub(super) fn edit_focused_island_address(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(page) = self.islands.focused else {
+            return false;
+        };
+        let stage = self.islands_stage(cx);
+        stage.update(cx, |stage, cx| {
+            !stage.scene.in_overview() && stage.edit_address(page, false, window, cx)
+        })
+    }
+}

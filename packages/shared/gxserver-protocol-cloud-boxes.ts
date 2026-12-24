@@ -12,7 +12,7 @@ export const GXSERVER_CLOUD_BOXES_ROUTE = '/api/cloudBoxes' as const;
 export const GXSERVER_CLOUD_BOXES_CHANGED_EVENT_TYPE = 'cloudBoxesChanged' as const;
 
 /** `local` is the development provider: listed only with Show debug UI controls on. */
-export type GxserverCloudProviderId = 'instabox' | 'boat' | 'local' | (string & {});
+export type GxserverCloudProviderId = 'instabox' | 'boat' | 'agent37' | 'local' | (string & {});
 
 export type GxserverCloudBoxState =
   | 'pending'
@@ -183,6 +183,7 @@ export interface GxserverCloudSnapshot {
 export interface GxserverCloudSpendLine {
   provider: GxserverCloudProviderId;
   usd: number;
+  todayUsd?: number;
   scope: GxserverCloudSpendScope;
   readAt?: string;
   estimated?: true;

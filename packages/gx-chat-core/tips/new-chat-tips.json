@@ -12,14 +12,22 @@
       "first": 2,
       "icon": "layout-columns",
       "title": "Split the view by dragging",
-      "body": "Drag a session from the sidebar onto an edge of the chat to open it in a split beside it."
+      "body": "Drag a session from the sidebar onto an edge of the chat to open it in a split beside it.",
+      "flow": {
+        "title": "See two chats side by side",
+        "body": "Click a chat of this lane in the sidebar to open it beside this one. Drag it by its bar to move it."
+      }
     },
     {
       "id": "start-a-coordinator",
       "first": 3,
       "icon": "coordinator-crown-points",
       "title": "Let a coordinator delegate",
-      "body": "A coordinator hands work to threads and brings results back. Click New session and turn on Coordinator in the bar above the chat box."
+      "body": "A coordinator hands work to threads and brings results back. Click New session and turn on Coordinator in the bar above the chat box.",
+      "flow": {
+        "title": "Let a coordinator lead the lane",
+        "body": "A coordinator hands work to threads and brings results back. Click a lane without one and send it a message."
+      }
     },
     {
       "id": "connect-a-device",
@@ -58,19 +66,25 @@
       "icon": "headset",
       "title": "Talk to your agents",
       "body": "Press the headset at the top of the window and ask out loud what your sessions are doing.",
-      "requires": "voiceAgent"
+      "requires": "voiceAgent",
+      "flow": false
     },
     {
       "id": "group-projects-into-spaces",
       "icon": "layout-dashboard",
       "title": "Group projects into Spaces",
-      "body": "Turn on Spaces in Settings > Sidebar, then swipe sideways on the sidebar to switch."
+      "body": "Turn on Spaces in Settings > Sidebar, then swipe sideways on the sidebar to switch.",
+      "flow": {
+        "title": "Sort lanes into Spaces",
+        "body": "Turn on Spaces in Settings > Sidebar, then drag a lane onto a Space's button to put it there."
+      }
     },
     {
       "id": "unified-sidebar",
       "icon": "layout-sidebar",
       "title": "Every session in one list",
-      "body": "The sidebar's menu > Sort & Filter > Switch to Unified View lists every session from every project."
+      "body": "The sidebar's menu > Sort & Filter > Switch to Unified View lists every session from every project.",
+      "flow": false
     },
     {
       "id": "command-palette-all-actions",
@@ -82,7 +96,11 @@
       "id": "quick-access-sessions-and-files",
       "icon": "search",
       "title": "Jump to sessions and files",
-      "body": "Click Search at the top of the sidebar for recent sessions and project files. Type a few letters, then Enter."
+      "body": "Click Search at the top of the sidebar for recent sessions and project files. Type a few letters, then Enter.",
+      "flow": {
+        "title": "Jump to chats and files",
+        "body": "Click Search in the rail for recent chats and project files. Type a few letters, then Enter."
+      }
     },
     {
       "id": "find-in-chat",
@@ -106,26 +124,36 @@
       "id": "switch-account-mid-session",
       "icon": "switch-horizontal",
       "title": "Switch accounts mid-session",
-      "body": "Hit a limit? In a Claude or Codex chat, More actions (⋯) > Switch Account moves to another account."
+      "body": "Hit a limit? In a Claude or Codex chat, More actions (⋯) > Switch Account moves to another account.",
+      "flow": {
+        "title": "Switch accounts mid-chat"
+      }
     },
     {
       "id": "autopilot-while-away",
       "icon": "plane",
       "title": "Keep agents going while away",
-      "body": "Turn on Settings > Autopilot and Ghostex nudges stuck sessions and moves sessions off a usage limit."
+      "body": "Turn on Settings > Autopilot and Ghostex nudges stuck sessions and moves sessions off a usage limit.",
+      "flow": {
+        "body": "Turn on Settings > Autopilot and Ghostex nudges stuck chats and moves chats off a usage limit."
+      }
     },
     {
       "id": "connect-another-computer",
       "icon": "device-laptop",
       "title": "Run agents on another computer",
-      "body": "Open the sidebar's menu > Connect a Computer to add another computer. Its projects and sessions join your sidebar."
+      "body": "Open the sidebar's menu > Connect a Computer to add another computer. Its projects and sessions join your sidebar.",
+      "flow": {
+        "body": "Open the sidebar's menu > Connect a Computer to add another computer. Its projects join your lanes."
+      }
     },
     {
       "id": "run-in-a-cloud-box",
       "icon": "cloud",
       "title": "Run sessions in the cloud",
       "body": "Connect a provider in Settings > Cloud Boxes, then pick Cloud Box in a new chat's bar.",
-      "requires": "cloudBoxes"
+      "requires": "cloudBoxes",
+      "flow": false
     },
     {
       "id": "extensions-on-tab",
@@ -138,13 +166,19 @@
       "icon": "bell",
       "title": "Jump to what's waiting",
       "body": "Press {key:jumpToLatestUnreadNotification} to jump to your latest unread notification's session, or click the bell at the top.",
-      "requires": "notifications"
+      "requires": "notifications",
+      "flow": {
+        "body": "Press {key:jumpToLatestUnreadNotification} to jump to the chat of your latest unread notification."
+      }
     },
     {
       "id": "focus-sidebar-hotkey",
       "icon": "layout-sidebar-left-expand",
       "title": "Drive the sidebar by keyboard",
-      "body": "{key:focusSidebar} moves the keyboard to the sidebar: arrows move, Enter opens a session, Escape gives the keyboard back."
+      "body": "{key:focusSidebar} moves the keyboard to the sidebar: arrows move, Enter opens a session, Escape gives the keyboard back.",
+      "flow": {
+        "body": "{key:focusSidebar} moves the keyboard to the sidebar: arrows move, Enter opens a chat, Escape gives the keyboard back."
+      }
     },
     {
       "id": "model-and-effort-picker",
@@ -156,7 +190,11 @@
       "id": "focus-mode",
       "icon": "focus-2",
       "title": "Focus on one pane",
-      "body": "When the screen is split, {key:toggleAgentsFocusMode} shows only the pane you are in. Press it again to bring the rest back."
+      "body": "When the screen is split, {key:toggleAgentsFocusMode} shows only the pane you are in. Press it again to bring the rest back.",
+      "flow": {
+        "title": "Fill the window with one chat",
+        "body": "{key:toggleAgentsFocusMode} fills the window with the chat you are in. Press it again to bring the rest back."
+      }
     },
     {
       "id": "see-every-hotkey",
@@ -186,7 +224,10 @@
       "id": "cli-gx-f",
       "icon": "terminal-2",
       "title": "Find prompts from a terminal",
-      "body": "Type gx f in any terminal to search every prompt you sent an agent. Pick one and Enter resumes that session."
+      "body": "Type gx f in any terminal to search every prompt you sent an agent. Pick one and Enter resumes that session.",
+      "flow": {
+        "body": "Type gx f in any terminal to search every prompt you sent an agent. Pick one and Enter resumes that chat."
+      }
     },
     {
       "id": "ghostex-pages-and-forms",
@@ -204,19 +245,24 @@
       "id": "files-and-links",
       "icon": "link",
       "title": "Every file the chat touched",
-      "body": "Open More actions (⋯) > Files and links to see every picture, file and link this session used."
+      "body": "Open More actions (⋯) > Files and links to see every picture, file and link this session used.",
+      "flow": {
+        "body": "Open More actions (⋯) > Files and links to see every picture, file and link this chat used."
+      }
     },
     {
       "id": "new-worktree-with-base-branch",
       "icon": "git-branch",
       "title": "Work on a fresh branch",
-      "body": "In a new chat's bar, pick New worktree and its base branch. Your first message creates it."
+      "body": "In a new chat's bar, pick New worktree and its base branch. Your first message creates it.",
+      "flow": false
     },
     {
       "id": "share-a-chat",
       "icon": "users",
       "title": "Share a chat by link",
-      "body": "Press Share at the top of a chat, then Create link. Anyone with the link and code can follow along."
+      "body": "Press Share at the top of a chat, then Create link. Anyone with the link and code can follow along.",
+      "flow": false
     },
     {
       "id": "find-session-by-prompt-text",
@@ -265,7 +311,10 @@
       "id": "catch-me-up",
       "icon": "history",
       "title": "Catch up on a session",
-      "body": "Turn on Catch Me Up in Settings > Extensions, then click it in an empty chat box for a summary."
+      "body": "Turn on Catch Me Up in Settings > Extensions, then click it in an empty chat box for a summary.",
+      "flow": {
+        "title": "Catch up on a chat"
+      }
     },
     {
       "id": "read-replies-aloud",
@@ -301,27 +350,42 @@
       "icon": "moon",
       "title": "Sleep idle sessions",
       "body": "The sidebar's menu > Tools > Resources shows each session's CPU and memory, and puts idle ones to sleep.",
-      "requires": "resources"
+      "requires": "resources",
+      "flow": {
+        "title": "Sleep idle chats",
+        "body": "The sidebar's menu > Tools > Resources shows each chat's CPU and memory, and puts idle ones to sleep."
+      }
     },
     {
       "id": "fork-a-session",
       "icon": "git-fork",
       "title": "Fork a session",
-      "body": "Right-click a session > More > Fork to copy it into a new session and try another direction."
+      "body": "Right-click a session > More > Fork to copy it into a new session and try another direction.",
+      "flow": {
+        "title": "Fork a chat",
+        "body": "Right-click a chat > More > Fork to copy it into a new chat and try another direction."
+      }
     },
     {
       "id": "delayed-send",
       "icon": "clock-check",
       "title": "Send a message later",
       "body": "Type a message, then right-click the session > More > Delayed Send to send it later.",
-      "requires": "delayedSend"
+      "requires": "delayedSend",
+      "flow": {
+        "body": "Type a message, then right-click the chat > More > Delayed Send to send it later."
+      }
     },
     {
       "id": "session-notes",
       "icon": "note",
       "title": "Leave notes on sessions",
       "body": "Right-click a session > More > Note to write down what's next. The note stays when you resume.",
-      "requires": "sessionNotes"
+      "requires": "sessionNotes",
+      "flow": {
+        "title": "Leave notes on chats",
+        "body": "Right-click a chat > More > Note to write down what's next. The note stays when you resume."
+      }
     },
     {
       "id": "use-ghostex-computer-use-skill",

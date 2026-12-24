@@ -89,12 +89,7 @@ pub fn apply_state_frame(
                 if frame.base.epoch > state.session.server_inbox_epoch {
                     state.session.server_inbox_epoch = frame.base.epoch;
                 }
-                state.session.server_inbox_version = Some(
-                    state
-                        .session
-                        .server_inbox_version
-                        .map_or(version, |prev| prev.max(version)),
-                );
+                state.session.server_inbox_version = Some(version);
             }
         }
     }
@@ -106,6 +101,9 @@ pub fn apply_state_frame(
     if let Some(times) = frame.state.agent_restarted_at.clone() {
         state.session.agent_restarted_at = times;
     }
+    if let Some(lines) = frame.state.secret_lines.clone() {
+        state.session.secret_lines = Some(lines);
+    }
     if let Some(modes) = frame.state.unavailable_modes.clone() {
         state.session.unavailable_modes = modes;
     }
@@ -116,7 +114,7 @@ pub fn apply_state_frame(
         state.session.connectors_reload = reload;
     }
     if let Some(non_cli) = frame.state.non_cli_mode {
-        state.session.non_cli_mode = non_cli;
+        state.session.non_cli_mode = Some(non_cli);
     }
     if let Some(pills) = frame.state.quote_pills {
         state.session.quote_pills = pills;
@@ -280,19 +278,24 @@ pub fn apply_agent_identity(state: &mut ChatState, patch: &AgentIdentity) {
         session.forked_at = None;
         session.retired_async_question_ids = Vec::new();
         session.agent_restarted_at = Vec::new();
+        session.secret_lines = None;
         session.unavailable_modes = Vec::new();
         session.claude_chrome = Default::default();
         session.connectors_reload = Default::default();
-        session.non_cli_mode = false;
-        session.quote_pills = false;
-        session.switch_to_native_queued = false;
-        session.switch_to_native_wait = None;
         // Ghostex-owned session Inbox state (later/removed/opened/read_pings/resource_index)
         // belongs to the Ghostex session row in SQLite, not to a single underlying agent
         // transcript UUID: wiping it on a reconnect/compaction `agent_session_id` change when a
         // deduped state frame omits `resourceIndex` unmasked removed/snoozed items and flickered
         // them back into the Inbox. Only clear on an explicit agent/account replacement.
         if account_changed {
+            // CDXC:SessionChat 2026-12-24 WHY: Native or Terminal-based belongs to the Ghostex
+            // session, so a new `agent_session_id` alone (a compaction, a fresh start) keeps it.
+            // Clearing it to "Terminal-based" there offered Switch to Native on a Native chat
+            // until the next frame. Another agent leaves it unknown until gxserver says.
+            session.non_cli_mode = None;
+            session.quote_pills = false;
+            session.switch_to_native_queued = false;
+            session.switch_to_native_wait = None;
             *session.later_question_ids = Vec::new();
             *session.removed_question_ids = Vec::new();
             session.retired_page_ids = Vec::new();
@@ -383,7 +386,7 @@ pub(crate) fn apply_server_queue_versioned(
         .is_some_and(|known| known != queue)
         || (state.session.server_queue_prompts.is_none()
             && state.session.queue_prompts.as_deref() != Some(queue));
-    let optimistically_diverged = state.composer.queue_mutation.is_none()
+    let optimistically_diverged = state.composer.queue_mutations.is_empty()
         && !crate::questions::inline_answers::has_pending_queue_updates(state)
         && state.session.queue_prompts.as_deref() != Some(queue);
     if !force
@@ -410,8 +413,9 @@ pub(crate) fn apply_server_queue_versioned(
         // heartbeats while ensuring in-flight updates still project any missing edits.
         return false;
     }
-    if state.session.queue_prompts.as_deref() != Some(queue) {
-        *state.session.queue_prompts = Some(queue.to_vec());
+    let shown = crate::composer::queue_press::project(state, queue);
+    if state.session.queue_prompts.as_deref() != Some(shown.as_slice()) {
+        *state.session.queue_prompts = Some(shown);
         state.messages.new_composition_identity();
     }
     crate::questions::inline_answers::on_server_queue_prompts(state);
@@ -554,6 +558,14 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
         },
     );
     state.session.available_agents = result.available_agents.clone();
+    state.session.chat_agents = result.chat_agents.clone();
+    // A snapshot synthesized from a read names the agents alone.
+    match result.chat_stays {
+        Some(stays) => state.session.chat_stays = stays,
+        None if result.chat_agents.is_none() => state.session.chat_stays = false,
+        None => {}
+    }
+    state.session.agent_fields_known = true;
     state.session.switchable_agents = result
         .switchable_agents
         .clone()
@@ -577,9 +589,6 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
     }
     if let Some(wait) = result.answers_wait_for_idle {
         state.core.answers_wait_for_idle = wait;
-    }
-    if let Some(all_efforts) = result.all_orchestrator_efforts {
-        state.core.all_orchestrator_efforts_enabled = all_efforts;
     }
     if let Some(varied) = result.varied_working_words {
         state.core.varied_working_words = varied;
@@ -609,14 +618,17 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
     if let Some(pins) = &result.status_line_pins {
         state.pickers.context.computer.records = Some(pins.clone());
     }
+    if let Some(on) = &result.automatic_compactions {
+        crate::transcript::compaction::apply_read(state, on);
+    }
     if !state.core.offer_compact_before_sending_from_host {
         if let Some(offer) = result.offer_compact_before_sending {
             state.core.offer_compact_before_sending = Some(offer);
         }
     }
-    if !state.core.compact_chats_above_from_host {
-        if let Some(above) = result.compact_chats_above {
-            state.core.compact_chats_above = Some(above);
+    if !state.core.compact_before_sending_above_from_host {
+        if let Some(above) = &result.compact_before_sending_above {
+            state.core.compact_before_sending_above = Some(above.clone());
         }
     }
     if !state.core.compact_before_sending_choice_from_host {
@@ -637,8 +649,60 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
         state.session.preferred_chat_first = Some(chat_first);
     }
     if let Some(is_thread) = result.is_coordinator_thread {
-        state.session.is_coordinator_thread = is_thread;
+        state.session.is_coordinator_thread = Some(is_thread);
     }
+}
+
+/// Takes whether the chat is Native, and its queued switch, from a read whose transcript is not
+/// applied (a light seed, or a seed a snapshot outran). `newest` is false once a frame has landed:
+/// the frame's word stands then, and the read only fills in what is still unknown.
+///
+/// CDXC:SessionChat 2026-12-24 WHY:
+/// These reads bring `nativeModeSwitchCapable`, so taking that without the mode the same read
+/// carries showed Switch to Native on every loading Native chat until its first snapshot.
+pub fn apply_read_mode(state: &mut ChatState, result: &ReadSessionChatResult, newest: bool) {
+    if !newest && state.session.non_cli_mode.is_some() {
+        return;
+    }
+    let before = (
+        state.session.non_cli_mode,
+        state.session.switch_to_native_queued,
+    );
+    if let Some(non_cli) = result.state.non_cli_mode {
+        state.session.non_cli_mode = Some(non_cli);
+    }
+    if let Some(queued) = result.state.switch_to_native_queued {
+        state.session.switch_to_native_queued = queued;
+        state.session.switch_to_native_wait = result.state.switch_to_native_wait.clone();
+    }
+    if before
+        != (
+            state.session.non_cli_mode,
+            state.session.switch_to_native_queued,
+        )
+    {
+        state.core.request_publish();
+    }
+}
+
+/// Applies a saved copy with `apply`, keeping what only a live read may say about the Switch to
+/// Native offer, and the mode when something newer than the copy already named it.
+pub fn apply_saved_copy(state: &mut ChatState, apply: impl FnOnce(&mut ChatState)) {
+    let session = &state.session;
+    let mode = session.non_cli_mode;
+    let capable = session.native_mode_switch_capable;
+    let default_native = session.native_default_for_agent;
+    let dismissed = session.native_switch_dismissed;
+    let chat_first = session.preferred_chat_first;
+    let is_thread = session.is_coordinator_thread;
+    apply(state);
+    let session = &mut state.session;
+    session.non_cli_mode = mode.or(session.non_cli_mode);
+    session.native_mode_switch_capable = capable;
+    session.native_default_for_agent = default_native;
+    session.native_switch_dismissed = dismissed;
+    session.preferred_chat_first = chat_first;
+    session.is_coordinator_thread = is_thread;
 }
 
 /// Applies one authoritative result: a seed read, a resync read, a snapshot, or the cached
@@ -800,12 +864,7 @@ pub fn apply_authoritative(
                 if result.epoch > state.session.server_inbox_epoch {
                     state.session.server_inbox_epoch = result.epoch;
                 }
-                state.session.server_inbox_version = Some(
-                    state
-                        .session
-                        .server_inbox_version
-                        .map_or(version, |prev| prev.max(version)),
-                );
+                state.session.server_inbox_version = Some(version);
             }
         }
         if let Some(ids) = result.state.later_question_ids.clone() {
@@ -814,6 +873,9 @@ pub fn apply_authoritative(
     }
     if let Some(times) = result.state.agent_restarted_at.clone() {
         state.session.agent_restarted_at = times;
+    }
+    if let Some(lines) = result.state.secret_lines.clone() {
+        state.session.secret_lines = Some(lines);
     }
     if let Some(modes) = result.state.unavailable_modes.clone() {
         state.session.unavailable_modes = modes;
@@ -825,7 +887,7 @@ pub fn apply_authoritative(
         state.session.connectors_reload = reload;
     }
     if let Some(non_cli) = result.state.non_cli_mode {
-        state.session.non_cli_mode = non_cli;
+        state.session.non_cli_mode = Some(non_cli);
     }
     if let Some(pills) = result.state.quote_pills {
         state.session.quote_pills = pills;

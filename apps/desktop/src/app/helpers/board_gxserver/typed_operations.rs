@@ -271,7 +271,7 @@ fn gxserver_post_typed_operation_on_connection(
     // A pairing code or an Approve goes with the app's owner session (CDXC:Security 2026-11-16
     // in app/owner_security/mod.rs); `/api/approvedComputerPair` requires full owner sign-in
     // (both the full server auth token and an active owner session header); every other call as before.
-    let is_pair_endpoint = path == "/api/approvedComputerPair";
+    let is_pair_endpoint = crate::app::owner_security::is_computer_link_path(path);
     let (token, pair_owner_header) = if is_pair_endpoint {
         let owner = match crate::app::owner_security::door_token(path, params) {
             Some(token) => Some(token?),
@@ -574,11 +574,20 @@ pub(crate) fn gxserver_get_typed_operation(
 pub(crate) struct GpuiGxserverReadAgentSettingsResult {
     pub(crate) is_persisted: bool,
     pub(crate) settings: shared_settings::SharedGxserverAgentSettings,
+    /// When any of them was last written there; `None` from an older gxserver.
+    pub(crate) updated_at_ms: Option<i64>,
+    /// When the permission level's switch was last given; `None` until it is given again.
+    pub(crate) accept_all_set_at_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum GpuiGxserverAgentSettingsReconciliationAction {
     SeedLocal(shared_settings::SharedGxserverAgentSettings),
+    /// The lower level saved here never arrived. `unsure`: gxserver may have a later one.
+    SendUnsent {
+        settings: shared_settings::SharedGxserverAgentSettings,
+        unsure: bool,
+    },
     ApplyCanonical(shared_settings::SharedGxserverAgentSettings),
     Noop,
 }
@@ -587,49 +596,69 @@ pub(crate) enum GpuiGxserverAgentSettingsReconciliationAction {
 pub(crate) struct GpuiGxserverAgentSettingsHydrationResult {
     pub(crate) expected_local_settings: shared_settings::SharedGxserverAgentSettings,
     pub(crate) canonical_settings: shared_settings::SharedGxserverAgentSettings,
+    /// The lower level was kept without knowing which one is later.
+    pub(crate) kept_lower_unsure: bool,
 }
 
 pub(crate) fn gpui_gxserver_agent_settings_reconciliation_action(
     local_settings: &shared_settings::SharedGxserverAgentSettings,
+    unsent: Option<&UnsentLevel>,
     daemon_result: &GpuiGxserverReadAgentSettingsResult,
 ) -> GpuiGxserverAgentSettingsReconciliationAction {
     if !daemon_result.is_persisted {
         return GpuiGxserverAgentSettingsReconciliationAction::SeedLocal(local_settings.clone());
     }
-    if daemon_result.settings != *local_settings {
-        return GpuiGxserverAgentSettingsReconciliationAction::ApplyCanonical(
-            daemon_result.settings.clone(),
-        );
+    if daemon_result.settings == *local_settings {
+        return GpuiGxserverAgentSettingsReconciliationAction::Noop;
     }
-    GpuiGxserverAgentSettingsReconciliationAction::Noop
+    if let Some(unsent) = unsent {
+        let later = later_level(unsent, daemon_result);
+        if later != LaterLevel::There {
+            return GpuiGxserverAgentSettingsReconciliationAction::SendUnsent {
+                settings: local_settings.clone(),
+                unsure: later == LaterLevel::Unknown
+                    && daemon_result.settings.agent_accept_all_enabled,
+            };
+        }
+    }
+    GpuiGxserverAgentSettingsReconciliationAction::ApplyCanonical(daemon_result.settings.clone())
 }
 
 pub(crate) fn reconcile_gpui_gxserver_agent_settings_with_daemon()
 -> Result<Option<GpuiGxserverAgentSettingsHydrationResult>, String> {
     let daemon_agent_settings = read_gpui_gxserver_agent_settings()?;
-    let local_agent_settings =
-        shared_settings::shared_sidebar_settings_snapshot().gxserver_agent_settings();
-    match gpui_gxserver_agent_settings_reconciliation_action(
+    let local_snapshot = shared_settings::shared_sidebar_settings_snapshot();
+    let local_agent_settings = local_snapshot.gxserver_agent_settings();
+    // Only a level the settings file really says, not one missing because it couldn't be read.
+    let saved_off_here = local_snapshot.object().get("agentAcceptAllEnabled")
+        == Some(&serde_json::Value::Bool(false));
+    let unsent = unsent_level().filter(|_| saved_off_here);
+    let hydration = |settings, kept_lower_unsure| GpuiGxserverAgentSettingsHydrationResult {
+        expected_local_settings: local_agent_settings.clone(),
+        canonical_settings: settings,
+        kept_lower_unsure,
+    };
+    let result = match gpui_gxserver_agent_settings_reconciliation_action(
         &local_agent_settings,
+        unsent.as_ref(),
         &daemon_agent_settings,
     ) {
-        GpuiGxserverAgentSettingsReconciliationAction::SeedLocal(settings) => {
-            let expected_local_settings = settings.clone();
-            update_gpui_gxserver_agent_settings(&settings).map(|canonical_settings| {
-                Some(GpuiGxserverAgentSettingsHydrationResult {
-                    expected_local_settings,
-                    canonical_settings,
-                })
-            })
-        }
+        GpuiGxserverAgentSettingsReconciliationAction::SeedLocal(settings) => Some(hydration(
+            update_gpui_gxserver_agent_settings(&settings)?,
+            false,
+        )),
+        GpuiGxserverAgentSettingsReconciliationAction::SendUnsent { settings, unsure } => Some(
+            hydration(update_gpui_gxserver_agent_settings(&settings)?, unsure),
+        ),
         GpuiGxserverAgentSettingsReconciliationAction::ApplyCanonical(settings) => {
-            Ok(Some(GpuiGxserverAgentSettingsHydrationResult {
-                expected_local_settings: local_agent_settings,
-                canonical_settings: settings,
-            }))
+            Some(hydration(settings, false))
         }
-        GpuiGxserverAgentSettingsReconciliationAction::Noop => Ok(None),
+        GpuiGxserverAgentSettingsReconciliationAction::Noop => None,
+    };
+    if let Some(unsent) = &unsent {
+        clear_unsent_level(unsent);
     }
+    Ok(result)
 }
 
 pub(crate) fn read_gpui_gxserver_agent_settings()
@@ -685,9 +714,18 @@ pub(crate) fn parse_gpui_gxserver_read_agent_settings_response(
         .and_then(serde_json::Value::as_bool)
         .ok_or_else(|| "gxserver returned an invalid agent settings response.".to_string())?;
     let settings = parse_gpui_gxserver_agent_settings_from_result(&result)?;
+    let time = |key: &str| {
+        result
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+            .map(|at| at.timestamp_millis())
+    };
     Ok(GpuiGxserverReadAgentSettingsResult {
         is_persisted,
         settings,
+        updated_at_ms: time("updatedAt"),
+        accept_all_set_at_ms: time("agentAcceptAllSetAt"),
     })
 }
 

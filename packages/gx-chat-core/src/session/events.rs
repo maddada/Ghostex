@@ -7,7 +7,8 @@
 use crate::effect::Effect;
 use crate::event::{ChatSettings, ComposerBootRead, ConnectionUpdate, Event, StartConfig};
 use crate::session::apply::{
-    apply_authoritative, apply_draft_agent_carriage, apply_selected_options,
+    apply_authoritative, apply_draft_agent_carriage, apply_read_mode, apply_saved_copy,
+    apply_selected_options,
 };
 use crate::session::constants::{
     INITIAL_LIMIT, INITIAL_STALL_THRESHOLD_MS, MAX_AUTOMATIC_RECONNECTS, MAX_LIMIT,
@@ -180,9 +181,6 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if let Some(wait) = settings.queue_while_working {
                 state.core.queue_while_working = wait;
             }
-            if let Some(all_efforts) = settings.all_orchestrator_efforts {
-                state.core.all_orchestrator_efforts_enabled = all_efforts;
-            }
             if let Some(varied) = settings.varied_working_words {
                 state.core.varied_working_words = varied;
             }
@@ -225,9 +223,9 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
                 state.core.offer_compact_before_sending_from_host = true;
                 state.core.offer_compact_before_sending = Some(offer);
             }
-            if let Some(above) = settings.compact_chats_above {
-                state.core.compact_chats_above_from_host = true;
-                state.core.compact_chats_above = Some(above);
+            if let Some(above) = &settings.compact_before_sending_above {
+                state.core.compact_before_sending_above_from_host = true;
+                state.core.compact_before_sending_above = Some(above.clone());
             }
             if let Some(choice) = &settings.compact_before_sending_choice {
                 state.core.compact_before_sending_choice_from_host = true;
@@ -369,9 +367,6 @@ pub fn boot_read(
         if let Some(wait) = settings.queue_while_working {
             state.core.queue_while_working = wait;
         }
-        if let Some(all_efforts) = settings.all_orchestrator_efforts {
-            state.core.all_orchestrator_efforts_enabled = all_efforts;
-        }
         if let Some(varied) = settings.varied_working_words {
             state.core.varied_working_words = varied;
         }
@@ -414,9 +409,9 @@ pub fn boot_read(
             state.core.offer_compact_before_sending_from_host = true;
             state.core.offer_compact_before_sending = Some(offer);
         }
-        if let Some(above) = settings.compact_chats_above {
-            state.core.compact_chats_above_from_host = true;
-            state.core.compact_chats_above = Some(above);
+        if let Some(above) = &settings.compact_before_sending_above {
+            state.core.compact_before_sending_above_from_host = true;
+            state.core.compact_before_sending_above = Some(above.clone());
         }
         if let Some(choice) = &settings.compact_before_sending_choice {
             state.core.compact_before_sending_choice_from_host = true;
@@ -463,10 +458,12 @@ pub fn boot_read(
         // A retained fold whose identity contradicts the cache belongs to a conversation this one
         // has moved on from, so its read-only draft-agent fields stay out.
         let matching = crate::session::presentation::identity_matches(state, &cached.result);
-        if matching {
-            apply_draft_agent_carriage(state, &cached.result);
-        }
-        apply_authoritative(state, &cached.read_result(), matching, false, context);
+        apply_saved_copy(state, |state| {
+            if matching {
+                apply_draft_agent_carriage(state, &cached.result);
+            }
+            apply_authoritative(state, &cached.read_result(), matching, false, context);
+        });
         let mut cached = cached;
         crate::session::merge::share_with_list(&mut cached.rows, &state.messages);
         state.messages.snapshot = Some(cached);
@@ -601,6 +598,7 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
                     state.session.session_agent_id.clone(),
                     state.session.available_agents.clone(),
                     state.session.switchable_agents.clone(),
+                    state.session.chat_agents.clone(),
                 );
                 apply_draft_agent_carriage(state, &own);
                 moved |= carries_new_agents(&own)
@@ -609,6 +607,7 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
                             state.session.session_agent_id.clone(),
                             state.session.available_agents.clone(),
                             state.session.switchable_agents.clone(),
+                            state.session.chat_agents.clone(),
                         );
             }
             apply_authoritative(state, &own, true, true, context);
@@ -788,6 +787,10 @@ fn rpc_settled(
     if crate::transcript::output_cut::settle(state, request_id, outcome, context) {
         return Vec::new();
     }
+    // The text of a message this session sent (transcript/sent_texts.rs).
+    if crate::transcript::sent_texts::settle(state, request_id, outcome, context) {
+        return Vec::new();
+    }
     // Any answer, a refusal included, means the service is there again.
     let answered = match outcome {
         RpcOutcome::Ok { .. } => true,
@@ -865,6 +868,7 @@ fn seed_read_settled(
         let before = FrameIdentity::capture(state);
         let moved = carries_new_agents(read);
         apply_draft_agent_carriage(state, read);
+        apply_read_mode(state, read, false);
         apply_selected_options(state, read.state.selected_options.as_ref());
         if read.state.screen_probed == Some(true) {
             state.session.screen_probed = true;
@@ -912,6 +916,8 @@ fn light_seed_settled(
     let before = FrameIdentity::capture(state);
     let moved = carries_new_agents(read);
     apply_draft_agent_carriage(state, read);
+    let newest = !state.messages.position.frame_arrived;
+    apply_read_mode(state, read, newest);
     apply_selected_options(state, read.state.selected_options.as_ref());
     if read.state.screen_probed == Some(true) {
         state.session.screen_probed = true;
@@ -980,11 +986,11 @@ fn apply_read_result(
 /// freshly parsed array.
 fn carries_new_agents(read: &ghostex_gx_protocol::ReadSessionChatResult) -> bool {
     read.available_agents.is_some()
-        || read
-            .switchable_agents
-            .as_ref()
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|rows| !rows.is_empty())
+        || [&read.switchable_agents, &read.chat_agents]
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_array)
+            .any(|rows| !rows.is_empty())
 }
 
 /// The resync read's answer.

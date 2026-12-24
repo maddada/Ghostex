@@ -53,7 +53,7 @@ pub(crate) fn page_for_file(
         linked_from(record).is_none()
     }) {
         let published = record.get("sourceModifiedMs").and_then(Value::as_u64);
-        if published != modified {
+        if published != modified && !doubled(&source) {
             let prepared = prepare()?;
             replace_page_html(gxserver_state_dir, &id, &prepared.html, modified)
                 .map_err(|_| "Could not save the page.".to_string())?;
@@ -67,6 +67,9 @@ pub(crate) fn page_for_file(
                 .to_string(),
             answerable: has_session(&record),
         }));
+    }
+    if let Some(refusal) = super::doubled_page_refusal(&source) {
+        return Err(refusal);
     }
     let prepared = prepare()?;
     let title = prepared.title.clone().unwrap_or_else(|| {
@@ -88,6 +91,12 @@ pub(crate) fn page_for_file(
         title,
         answerable: false,
     }))
+}
+
+/// Whether an edit left the file holding its page twice (doubled.rs). A page already made from it
+/// then keeps its last good version until the file is repaired.
+fn doubled(source: &str) -> bool {
+    super::doubled_page_refusal(source).is_some()
 }
 
 /// The canonical path, the text and the modification time of a Ghostex page file (an `.html` file
@@ -138,6 +147,11 @@ pub(super) fn page_for_linked_file(
     )
 }
 
+/// Gives a page's unnumbered questions their Q numbers in the chat of a session (its global ref),
+/// keeping those the stored page `id` (empty for a new one) already has: `(session, id, html, file)`
+/// (question_numbers.rs `numbered`).
+pub(super) type NumberQuestions<'a> = dyn Fn(&str, &str, &str, &Path) -> String + 'a;
+
 /// The page a published cover's link opens for `file`, a file inside the cover's own folder
 /// (linked.rs checks that), when the cover answers to a session: the page a session published from
 /// the file with `ghostex show` when there is one (a real publisher wins), else the cover's own page
@@ -157,6 +171,7 @@ pub(super) fn page_for_cover_link(
     gxserver_state_dir: &Path,
     file: &Path,
     cover_id: &str,
+    number: &NumberQuestions,
 ) -> Result<Option<CoverLinkPage>, String> {
     let Some(cover) = read_record(gxserver_state_dir, cover_id).filter(has_session) else {
         return Ok(None);
@@ -187,9 +202,18 @@ pub(super) fn page_for_cover_link(
         shown_by_a_session(record) && has_session(record)
     }) {
         if let Some((_, source, modified)) = read_page_file(&canonical) {
-            if record.get("sourceModifiedMs").and_then(Value::as_u64) != modified {
+            if record.get("sourceModifiedMs").and_then(Value::as_u64) != modified
+                && !doubled(&source)
+            {
                 let prepared = prepare_page(&source, canonical.parent().unwrap_or(Path::new("/")))?;
-                replace_page_html(gxserver_state_dir, &id, &prepared.html, modified)
+                let owner = record.get("sessionRef").and_then(Value::as_str);
+                let html = number(
+                    owner.unwrap_or(&session_ref),
+                    &id,
+                    &prepared.html,
+                    &canonical,
+                );
+                replace_page_html(gxserver_state_dir, &id, &html, modified)
                     .map_err(|_| "Could not save the page.".to_string())?;
             }
         }
@@ -208,9 +232,10 @@ pub(super) fn page_for_cover_link(
     if let Some((id, record)) = published_from(gxserver_state_dir, &file, |record| {
         linked_from(record) == Some(cover_id)
     }) {
-        if record.get("sourceModifiedMs").and_then(Value::as_u64) != modified {
+        if record.get("sourceModifiedMs").and_then(Value::as_u64) != modified && !doubled(&source) {
             let prepared = prepare()?;
-            replace_page_html(gxserver_state_dir, &id, &prepared.html, modified)
+            let html = number(&session_ref, &id, &prepared.html, &file);
+            replace_page_html(gxserver_state_dir, &id, &html, modified)
                 .map_err(|_| "Could not save the page.".to_string())?;
         }
         return Ok(Some(CoverLinkPage {
@@ -225,6 +250,9 @@ pub(super) fn page_for_cover_link(
     // read-only, as a file nobody published (the caller's fallback).
     if pages_linked_from(gxserver_state_dir, cover_id) >= LINKED_PAGES_PER_COVER {
         return Ok(None);
+    }
+    if let Some(refusal) = super::doubled_page_refusal(&source) {
+        return Err(refusal);
     }
     let prepared = prepare()?;
     let title = prepared.title.clone().unwrap_or_else(|| {
@@ -259,7 +287,7 @@ pub(super) fn page_for_cover_link(
     let id = super::store::write_page_marked(
         gxserver_state_dir,
         &title,
-        &prepared.html,
+        &number(&session_ref, "", &prepared.html, &file),
         Some(&session_ref),
         Some(&file),
         &marks,
@@ -352,6 +380,8 @@ pub(crate) struct LinkedPageSummary {
     pub(crate) created_ms: Option<i64>,
     /// Its answers (or its Mark as read) came back.
     pub(crate) answered: bool,
+    /// Its questions' tags, uppercase.
+    pub(crate) tags: Vec<String>,
 }
 
 /// The page `id` when a cover's link made it to answer to the session `project_id`/`session_id`,
@@ -384,12 +414,20 @@ pub(crate) fn linked_page_summary(
             .to_string(),
         cover,
         awaits_seen: record.get("awaitsSeen") == Some(&Value::Bool(true)),
+        // An imported page's questions count from its import, as a published page's do.
         created_ms: record
-            .get("createdAt")
+            .get("importedAt")
+            .filter(|at| !at.is_null())
+            .or_else(|| record.get("createdAt"))
             .and_then(Value::as_str)
             .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
             .map(|at| at.timestamp_millis()),
         answered: record.get("answeredAt").is_some_and(|at| !at.is_null()),
+        tags: super::store::indexed_question_tags(gxserver_state_dir, id, &record)
+            .unwrap_or_else(|| super::questions::stored_page_tags(gxserver_state_dir, id))
+            .iter()
+            .map(|tag| tag.to_ascii_uppercase())
+            .collect(),
     })
 }
 
@@ -557,5 +595,23 @@ mod tests {
         assert_eq!(page.id, published);
         let served = super::super::store::read_page(state.path(), &published).unwrap();
         assert!(String::from_utf8(served).unwrap().contains("changed"));
+        // An edit that doubles the file leaves the last good page.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(
+            &file,
+            PAGE.replace("<gx-card>x", "<gx-card>twice").repeat(2),
+        )
+        .unwrap();
+        assert_eq!(
+            page_for_file(state.path(), &file).unwrap().unwrap().id,
+            published
+        );
+        let served = super::super::store::read_page(state.path(), &published).unwrap();
+        assert!(!String::from_utf8(served)
+            .unwrap()
+            .contains("<gx-card>twice"));
+        // A doubled file no page was made from makes none.
+        let fresh = write(files.path(), "fresh.html", &PAGE.repeat(2));
+        assert!(page_for_file(state.path(), &fresh).is_err());
     }
 }

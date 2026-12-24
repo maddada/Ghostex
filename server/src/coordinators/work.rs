@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::records::{now_iso, sql_error, SessionKey};
+use super::work_prune::prune;
 use crate::domain::DomainStateError;
 
 /// The statuses, in the order the Work panel lists them: Needs you first. `idle` (Not being worked
@@ -48,10 +49,6 @@ pub const WORK_STATUSES: [&str; 7] = [
 pub(super) const HISTORY_KEEP: usize = 40;
 /// How many of them the chat's copy carries.
 const PANEL_HISTORY: usize = 8;
-/// Finished items older than this are deleted.
-const PRUNE_FINISHED_DAYS: i64 = 14;
-/// Dropped items stay this long, so `item restore` can bring one back.
-const DROPPED_KEEP_DAYS: i64 = 7;
 /// Finished and dropped items stay in the chat's copy this long, so a card in a recent turn can
 /// still be drawn; the panel shows only today's under Finished.
 const PANEL_RECENT_DAYS: i64 = 3;
@@ -312,6 +309,9 @@ pub struct WorkAsk {
     /// "i" on that answer's button (session_needs_you/answer_details.rs). Additive.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub answer_details: std::collections::BTreeMap<String, String>,
+    /// Optional verified desktop window (`ghostex needs-you add --window <id or app>`). Additive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) screen_target: Option<crate::notification_feed::screen_target::ScreenTarget>,
 }
 
 impl WorkAsk {
@@ -606,7 +606,7 @@ fn json_list<T: for<'de> Deserialize<'de>>(row: &Row<'_>, column: &str) -> Vec<T
         .unwrap_or_default()
 }
 
-fn item_from_row(row: &Row<'_>) -> rusqlite::Result<WorkItem> {
+pub(super) fn item_from_row(row: &Row<'_>) -> rusqlite::Result<WorkItem> {
     Ok(WorkItem {
         number: row.get("itemNumber")?,
         title: row.get("title")?,
@@ -849,8 +849,9 @@ pub fn list_all_work_items(db: &Connection) -> HashMap<SessionKey, Arc<Vec<WorkI
     items
 }
 
-/// How many open, unsnoozed asks a coordinator's active work items currently hold.
-/// Snoozed asks are excluded until `snoozed_until` has passed.
+/// How many open, unsnoozed asks a coordinator's work items currently hold, those of finished items
+/// too: a question outlives its item (`withdraw_open_asks`). Snoozed asks are excluded until
+/// `snoozed_until` has passed.
 pub fn open_unsnoozed_ask_count(db: &Connection, key: &SessionKey) -> usize {
     if super::v2_rollout::is_v1_silenced(db, key) {
         return 0;
@@ -859,7 +860,7 @@ pub fn open_unsnoozed_ask_count(db: &Connection, key: &SessionKey) -> usize {
     let Ok(mut statement) = db.prepare_cached(
         "SELECT asksJson FROM coordinator_work_items \
          WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
-         AND finishedAt IS NULL AND droppedAt IS NULL",
+         AND droppedAt IS NULL AND asksJson != '[]'",
     ) else {
         return 0;
     };
@@ -885,7 +886,7 @@ pub fn open_unsnoozed_ask_counts(db: &Connection) -> HashMap<SessionKey, usize> 
     let Ok(mut statement) = db.prepare_cached(
         "SELECT coordinatorProjectId, coordinatorSessionId, asksJson \
          FROM coordinator_work_items \
-         WHERE finishedAt IS NULL AND droppedAt IS NULL",
+         WHERE droppedAt IS NULL AND asksJson != '[]'",
     ) else {
         return counts;
     };
@@ -898,15 +899,12 @@ pub fn open_unsnoozed_ask_counts(db: &Connection) -> HashMap<SessionKey, usize> 
         return counts;
     };
     for (key, asks_json) in rows.flatten() {
-        if super::v2_rollout::is_v1_silenced(db, &key) {
-            continue;
-        }
         let open = serde_json::from_str::<Vec<WorkAsk>>(&asks_json)
             .unwrap_or_default()
             .into_iter()
             .filter(|ask| ask.is_open() && !ask.is_snoozed(now))
             .count();
-        if open > 0 {
+        if open > 0 && !super::v2_rollout::is_v1_silenced(db, &key) {
             *counts.entry(key).or_default() += open;
         }
     }
@@ -975,6 +973,76 @@ pub fn raised_for_user_since(items: &[WorkItem], since: DateTime<Utc>) -> bool {
         })
 }
 
+/// Open, non-snoozed waiting-window targets held by `key`'s non-dropped work items, as
+/// `(asked_at, tag, screen_target)`.
+pub(crate) fn open_window_targets(
+    db: &Connection,
+    key: &SessionKey,
+) -> Vec<(
+    String,
+    String,
+    crate::notification_feed::screen_target::ScreenTarget,
+)> {
+    let now = Utc::now();
+    let Ok(mut statement) = db.prepare_cached(
+        "SELECT asksJson FROM coordinator_work_items \
+         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
+         AND droppedAt IS NULL AND asksJson != '[]'",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = statement.query_map([&key.0, &key.1], |row| row.get::<_, String>(0)) else {
+        return Vec::new();
+    };
+    rows.flatten()
+        .flat_map(|asks_json| serde_json::from_str::<Vec<WorkAsk>>(&asks_json).unwrap_or_default())
+        .filter(|ask| ask.is_open() && !ask.is_snoozed(now))
+        .filter_map(|ask| {
+            let target = ask
+                .screen_target
+                .filter(|t| t.verified && t.window_id.is_some())?;
+            Some((ask.asked_at, ask.tag, target))
+        })
+        .collect()
+}
+
+/// Clears `screen_target` from any open work ask on `key` pointing at `window_id`.
+/// Returns whether any item changed.
+pub(crate) fn clear_window_target_for_coordinator(
+    db: &Connection,
+    key: &SessionKey,
+    window_id: u32,
+) -> bool {
+    let Ok(items) = list_work_items_where(
+        db,
+        key,
+        "SELECT * FROM coordinator_work_items \
+         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
+         AND droppedAt IS NULL AND asksJson != '[]' ORDER BY itemNumber",
+    ) else {
+        return false;
+    };
+    let mut changed = false;
+    for mut item in items {
+        let mut item_changed = false;
+        for ask in &mut item.asks {
+            if ask.is_open()
+                && ask
+                    .screen_target
+                    .as_ref()
+                    .is_some_and(|t| t.window_id == Some(window_id))
+            {
+                ask.screen_target = None;
+                item_changed = true;
+            }
+        }
+        if item_changed && write_work_item(db, key, &item).is_ok() {
+            changed = true;
+        }
+    }
+    changed
+}
+
 pub(crate) fn write_work_item(
     db: &Connection,
     key: &SessionKey,
@@ -1032,6 +1100,11 @@ pub(crate) fn write_work_item(
     )
     .map_err(sql_error)?;
     note_work_items_written();
+    if item.asks.iter().any(|ask| ask.screen_target.is_some())
+        || crate::notification_feed::screen_target::has_window_target_for_session(&key.1)
+    {
+        crate::session_needs_you::window::sync_after_work_item_write(db, &key.0, &key.1);
+    }
     Ok(())
 }
 
@@ -1040,12 +1113,18 @@ pub(crate) fn delete_work_item(
     key: &SessionKey,
     number: i64,
 ) -> Result<(), DomainStateError> {
+    if let Some(item) = read_item(db, key, number)? {
+        super::work_requests::mark_requests_tracked(db, key, &item)?;
+    }
     db.execute(
         "DELETE FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND itemNumber = ?3",
         params![key.0, key.1, number],
     )
     .map_err(sql_error)?;
     note_work_items_written();
+    if crate::notification_feed::screen_target::has_window_target_for_session(&key.1) {
+        crate::session_needs_you::window::sync_after_work_item_write(db, &key.0, &key.1);
+    }
     Ok(())
 }
 
@@ -1069,41 +1148,6 @@ pub(crate) fn next_item_number(db: &Connection, key: &SessionKey) -> Result<i64,
         .unwrap_or(0);
     let archived = super::work_requests::max_archived_item_number(db, key);
     Ok(work.max(board).max(archived) + 1)
-}
-
-fn cutoff(days: i64) -> String {
-    (Utc::now() - chrono::Duration::days(days)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-}
-
-/// Archives finished items past `PRUNE_FINISHED_DAYS` as searchable one-line summaries instead of
-/// deleting them forever (work-items review Card 1), and drops abandoned items past
-/// `DROPPED_KEEP_DAYS`.
-fn prune(db: &Connection, key: &SessionKey) -> Result<(), DomainStateError> {
-    let finished_cutoff = cutoff(PRUNE_FINISHED_DAYS);
-    let dropped_cutoff = cutoff(DROPPED_KEEP_DAYS);
-    if let Ok(mut stmt) = db.prepare_cached(
-        "SELECT * FROM coordinator_work_items \
-         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
-           AND finishedAt IS NOT NULL AND finishedAt < ?3",
-    ) {
-        if let Ok(rows) = stmt.query_map(params![key.0, key.1, finished_cutoff], item_from_row) {
-            for item in rows.flatten() {
-                if !item.for_thread {
-                    let _ = super::work_requests::archive_work_item(db, key, &item);
-                }
-            }
-        }
-    }
-    let deleted = db
-        .execute(
-            "DELETE FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND ((finishedAt IS NOT NULL AND finishedAt < ?3) OR (droppedAt IS NOT NULL AND droppedAt < ?4))",
-            params![key.0, key.1, finished_cutoff, dropped_cutoff],
-        )
-        .map_err(sql_error)?;
-    if deleted > 0 {
-        note_work_items_written();
-    }
-    Ok(())
 }
 
 /// The status a word names (`needs-you`, `in-progress`, `on-hold`…) and the Later kind it implies.
@@ -1337,7 +1381,7 @@ impl<'a> WorkContext<'a> {
             out["kind"] = json!("item");
             out["label"] = json!("another item");
             // CDXC:Coordinators 2026-12-13 FIX (W181, Q1119 `unowned-pipeline-wake`):
-            // Finished items are pruned after `PRUNE_FINISHED_DAYS` (14d). When a waited-on
+            // Finished items are pruned after `PRUNE_FINISHED_DAYS`. When a waited-on
             // `W<n>` has a lower number than existing items (so it existed and was pruned after
             // finishing), treat it as settled (`open: false`) instead of leaving waits stuck open.
             let max_num = self.items.iter().map(|it| it.number).max().unwrap_or(0);
@@ -2071,8 +2115,17 @@ pub fn parse_answers(answers: &str) -> Vec<Value> {
 /// answers. An answer may hold a comma: the repeatable `--answer` flag takes it as is, and
 /// `--answers` takes `\,`; both are stored with the comma escaped.
 fn split_answers(answers: &str) -> Vec<String> {
+    split_answers_spaced(answers)
+        .into_iter()
+        .map(|(answer, _)| answer)
+        .collect()
+}
+
+/// `split_answers`, each answer with whether a space followed the comma before it.
+fn split_answers_spaced(answers: &str) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     let mut current = String::new();
+    let mut spaced = false;
     let mut chars = answers.chars().peekable();
     while let Some(character) = chars.next() {
         match character {
@@ -2080,18 +2133,48 @@ fn split_answers(answers: &str) -> Vec<String> {
                 current.push(',');
                 chars.next();
             }
-            ',' => out.push(std::mem::take(&mut current).trim().to_string()),
+            ',' => {
+                out.push((std::mem::take(&mut current).trim().to_string(), spaced));
+                spaced = chars.peek().is_some_and(|next| next.is_whitespace());
+            }
             _ => current.push(character),
         }
     }
-    out.push(current.trim().to_string());
+    out.push((current.trim().to_string(), spaced));
     out
 }
 
 /// The answers of a `--answers "A,B"` (a `\,` is a comma inside an answer) with `--recommended
-/// B`, as stored ("A,B*").
-pub fn mark_answers(answers: &str, recommended: &str) -> String {
-    mark_answer_list(&split_answers(answers), recommended)
+/// B`, as stored ("A,B*"), or why they can't be told apart.
+///
+/// CDXC:Coordinators 2026-12-24 WHY:
+/// `item ask --answers "Yes, column in Classic too,Only in Flow" --recommended "Yes, column in Classic too"` drew two starred buttons, "Yes" and "column in Classic too": both flags were cut at the comma inside the label. A recommended answer that spans several pieces of a pick-one ask is one label. When some commas have a space after them and others don't, the spaced ones are most likely inside a label, but that is a guess, so the asker is told to give each answer on its own.
+pub fn mark_answers(answers: &str, recommended: &str, multiple: bool) -> Result<String, String> {
+    let mut pieces = split_answers_spaced(answers);
+    pieces.retain(|(answer, _)| !answer.is_empty());
+    let named = split_answers(recommended);
+    if !multiple && named.len() > 1 {
+        let start = pieces.windows(named.len()).position(|run| {
+            run.iter().zip(&named).all(|((answer, _), named)| {
+                answer
+                    .trim_end_matches('*')
+                    .eq_ignore_ascii_case(named.trim_end_matches('*'))
+            })
+        });
+        if let Some(start) = start {
+            let spaced = pieces[start].1;
+            let label = recommended.trim().trim_end_matches('*').to_string();
+            pieces.splice(start..start + named.len(), [(label, spaced)]);
+        }
+    }
+    let between = pieces.iter().skip(1);
+    if between.clone().any(|(_, spaced)| *spaced) && between.clone().any(|(_, spaced)| !spaced) {
+        return Err(format!(
+            "--answers \"{answers}\" can be read two ways: its commas split the answers, and some look like part of an answer. Give each answer with its own --answer \"<label>\", or write \\, for a comma inside an answer."
+        ));
+    }
+    let answers: Vec<String> = pieces.into_iter().map(|(answer, _)| answer).collect();
+    Ok(mark_answer_list(&answers, recommended))
 }
 
 /// A list of answers (`--answer` repeated, commas allowed) with the recommended ones marked, as
@@ -3197,10 +3280,36 @@ fn format_compact_problems(problems: &[WorkProblem], max_named: usize) -> String
     parts.join("; ")
 }
 
+/// Replaces volatile age numbers (`3d`, `14h`, `2 days`, `5m`) so elapsed time alone does not
+/// churn `problems_fingerprint` and defeat Work items check deduplication (Q1132).
+fn normalize_problem_detail_for_fingerprint(detail: &str) -> String {
+    let mut out = String::with_capacity(detail.len());
+    let mut in_digits = false;
+    for ch in detail.chars() {
+        if ch.is_ascii_digit() {
+            if !in_digits {
+                out.push('#');
+                in_digits = true;
+            }
+        } else {
+            in_digits = false;
+            out.push(ch);
+        }
+    }
+    out
+}
+
 fn problems_fingerprint(problems: &[WorkProblem]) -> String {
     let mut keys: Vec<String> = problems
         .iter()
-        .map(|problem| format!("{}:{}:{}", problem.kind, problem.reference, problem.detail))
+        .map(|problem| {
+            format!(
+                "{}:{}:{}",
+                problem.kind,
+                problem.reference,
+                normalize_problem_detail_for_fingerprint(&problem.detail)
+            )
+        })
         .collect();
     keys.sort();
     keys.join("|")
@@ -3635,6 +3744,15 @@ pub fn resume_item_for_page_update(db: &Connection, coordinator: &SessionKey, pa
 
 /// Clears question-tag waits on any work item linked to a withdrawn Live page.
 pub fn clear_wait_for_withdrawn_page(db: &Connection, coordinator: &SessionKey, page_id: &str) {
+    clear_waits_for_page(db, coordinator, page_id, "Live page withdrawn by user");
+}
+
+/// The same for one the user dismissed.
+pub fn clear_wait_for_dismissed_page(db: &Connection, coordinator: &SessionKey, page_id: &str) {
+    clear_waits_for_page(db, coordinator, page_id, "Live page dismissed by user");
+}
+
+fn clear_waits_for_page(db: &Connection, coordinator: &SessionKey, page_id: &str, why: &str) {
     let suffix = format!("/visual/{}", page_id.trim().to_ascii_lowercase());
     let Ok(items) = list_work_items(db, coordinator) else {
         return;
@@ -3666,7 +3784,7 @@ pub fn clear_wait_for_withdrawn_page(db: &Connection, coordinator: &SessionKey, 
                 item.status = "moving".to_string();
                 item.reason.clear();
             }
-            item.record("withdrawn", "Live page withdrawn by user", &now);
+            item.record("withdrawn", why, &now);
             item.updated_at = now.clone();
             let _ = write_work_item(db, coordinator, &item);
         }
@@ -3726,7 +3844,7 @@ pub fn recent_live_pages_summary(
                 .filter(|u| !u.is_empty())
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("/visual/{}", entry.id));
-            let bucket = if entry.awaits_seen || entry.tags.is_empty() {
+            let bucket = if entry.seen_only() {
                 "Statuses"
             } else {
                 "Pings"
@@ -3820,13 +3938,9 @@ pub(super) fn attach_unpasted_pages(work: &mut Value, db: &Connection, key: &Ses
     mark_items_with_open_live_pages(work, &root, db, key);
     // Coordinators v2: `ghostex show` pages surface straight into the Inbox (both direct worker
     // publishes and the coordinator's own pages on turn end), so nagging the coordinator to paste
-    // ```visual blocks bloats chat replies for nothing. Expose additive `unlinkedPages` and
-    // `recentPages` instead so `coordinator status` and compaction always have full URLs.
+    // ```visual blocks or re-list `unlinkedPages` bloats chat replies for nothing (Q1129).
+    // Expose `recentPages` only so `coordinator status` and compaction still carry full URLs.
     if super::v2_rollout::is_coordinator_v2(db, key) {
-        let unlinked = super::digest::list_unlinked_coordinator_pages(&root, db, key);
-        if !unlinked.is_empty() {
-            work["unlinkedPages"] = json!(unlinked);
-        }
         let recent = recent_live_pages_summary(&root, db, key, 8);
         if !recent.is_empty() {
             work["recentPages"] = json!(recent);
@@ -4577,7 +4691,7 @@ pub fn handle_work_request(
     let reference = param_text(params, "item").ok_or_else(|| bad("Name the item (W7)."))?;
     let number = item_number_of(&reference)
         .ok_or_else(|| bad(format!("{reference} is not an item: name one as W7.")))?;
-    // Allow restoring an archived finished item even past 14 days (Card 1).
+    // Allow restoring an archived finished item (Card 1).
     if op == "restore" && read_item(db, key, number)?.is_none() {
         if let Some(archived) = super::work_requests::read_archived_item(db, key, number)? {
             let mut restored = WorkItem {
@@ -4858,6 +4972,9 @@ pub fn handle_work_request(
                     .and_then(|thread| serde_json::from_value(thread.clone()).ok()),
                 chat_question: Some(chat_question),
                 answer_details,
+                screen_target: params
+                    .get("screenTarget")
+                    .and_then(|value| serde_json::from_value(value.clone()).ok()),
                 ..WorkAsk::default()
             });
             // CDXC:Coordinators 2026-11-25 WHY:
@@ -5160,6 +5277,22 @@ pub fn handle_work_request(
                         return Err(bad(format!(
                             "Cannot mark {name} done while its pull request is still open: {}. Merge it first, or pass --force.",
                             open_prs.join("; ")
+                        )));
+                    }
+                    // CDXC:Coordinators 2026-12-24 WHY:
+                    // GitHub #2130: a result finished with a step left unticked was held out of Inbox > Finished (Q1105 in completion_gate.rs) until that step finished, but the item was already closed, so nothing ever ticked it and the user never saw the report. The agent now ticks its steps first, the way it already does for linked requests.
+                    let open_steps = super::open_step_names(&item);
+                    if repeating.is_none()
+                        && !open_steps.is_empty()
+                        && super::is_coordinator_v2(db, key)
+                    {
+                        let named: Vec<String> = open_steps
+                            .iter()
+                            .map(|step| format!("\"{step}\""))
+                            .collect();
+                        return Err(bad(format!(
+                            "Cannot mark {name} done while it has open steps: {}. Tick each one that is finished or no longer needed with `item step {name} \"<step>\" --done`, then run item done again.",
+                            named.join("; ")
                         )));
                     }
                     if repeating.is_none() {
@@ -6168,6 +6301,14 @@ pub fn chat_replies(text: &str) -> Vec<(i64, String, String)> {
     replies
 }
 
+/// Whether `text` answers a question by its tag: "W7 Q12: words", or the "Q12: words" an answer in the Inbox is sent as.
+pub fn answers_question(text: &str) -> bool {
+    text.trim_start()
+        .split_once(':')
+        .is_some_and(|(head, _)| question_tag(head).is_some())
+        || !chat_replies(text).is_empty()
+}
+
 /// Settles the open asks the user answered in a message that reached the coordinator ("W7 Q12:
 /// words"), as the dock's Reply records them (`reply` above), and says whether any changed. An
 /// answer already recorded (the dock's Send answer records before its message goes) is left as it
@@ -6367,4 +6508,78 @@ pub fn ask_tags(db: &Connection, key: &SessionKey) -> std::collections::BTreeSet
         .map(|ask| ask.tag.to_ascii_uppercase())
         .filter(|tag| !tag.is_empty())
         .collect()
+}
+
+#[cfg(test)]
+mod answer_label_tests {
+    use super::{mark_answer_list, mark_answers, parse_answers};
+
+    fn labels(stored: &str) -> Vec<(String, bool)> {
+        parse_answers(stored)
+            .iter()
+            .map(|answer| {
+                (
+                    answer["label"].as_str().unwrap().to_string(),
+                    answer["recommended"] == true,
+                )
+            })
+            .collect()
+    }
+
+    fn pairs(expected: &[(&str, bool)]) -> Vec<(String, bool)> {
+        expected
+            .iter()
+            .map(|(label, recommended)| (label.to_string(), *recommended))
+            .collect()
+    }
+
+    #[test]
+    fn a_recommended_label_with_a_comma_stays_one_answer() {
+        let expected = pairs(&[
+            ("Yes, column in Classic too", true),
+            ("Only in Flow", false),
+        ]);
+        for (answers, recommended) in [
+            (
+                "Yes, column in Classic too,Only in Flow",
+                "Yes, column in Classic too",
+            ),
+            (
+                "Yes, column in Classic too, Only in Flow",
+                "Yes, column in Classic too",
+            ),
+            (
+                "Yes\\, column in Classic too,Only in Flow",
+                "Yes, column in Classic too",
+            ),
+        ] {
+            let stored = mark_answers(answers, recommended, false).unwrap();
+            assert_eq!(labels(&stored), expected, "{answers}");
+        }
+        let each = ["Yes, column in Classic too".into(), "Only in Flow".into()];
+        let stored = mark_answer_list(&each, "Yes, column in Classic too");
+        assert_eq!(labels(&stored), expected);
+    }
+
+    #[test]
+    fn plain_lists_split_as_before() {
+        let expected = pairs(&[("Yes", true), ("No", false)]);
+        for answers in ["Yes,No", "Yes, No", "Yes*,No"] {
+            let stored = mark_answers(answers, "Yes", false).unwrap();
+            assert_eq!(labels(&stored), expected, "{answers}");
+        }
+        for recommended in ["macOS,Windows", "macOS, Windows"] {
+            let stored = mark_answers("macOS,Windows,Linux", recommended, true).unwrap();
+            assert_eq!(
+                labels(&stored),
+                pairs(&[("macOS", true), ("Windows", true), ("Linux", false)])
+            );
+        }
+    }
+
+    #[test]
+    fn commas_that_read_two_ways_are_refused() {
+        assert!(mark_answers("Yes, column in Classic too,Only in Flow", "", false).is_err());
+        assert!(mark_answers("Yes, both,No", "No", true).is_err());
+    }
 }

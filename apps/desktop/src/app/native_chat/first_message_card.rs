@@ -11,6 +11,7 @@
 use super::tone_card::ToneButton;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
+use ghostex_gx_chat_core::transcript::line_breaks::user_line_breaks;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -100,6 +101,24 @@ impl NativeChatView {
             .child(start);
         let has_text = !message.trim().is_empty();
         let body = has_text.then(|| {
+            if expanded {
+                let words = self.prompt_markdown(
+                    "first-message".to_string(),
+                    user_line_breaks(&message),
+                    None,
+                    &serde_json::Value::Null,
+                    p,
+                    cx,
+                );
+                return self.nested_scroll(
+                    "first-message-text",
+                    div()
+                        .min_w_0()
+                        .max_h(px(220.0 * s))
+                        .text_color(p.primary)
+                        .child(words),
+                );
+            }
             div()
                 .id("first-message-text")
                 .min_w_0()
@@ -107,17 +126,14 @@ impl NativeChatView {
                 .line_height(px(19.0 * s))
                 .text_color(p.primary)
                 // GPUI clamps only when the text also asks for an ellipsis (system_cards.rs).
-                .when(!expanded, |body| {
-                    body.line_clamp(collapsed_lines).text_ellipsis()
-                })
-                .when(expanded, |body| {
-                    body.max_h(px(220.0 * s)).overflow_y_scroll()
-                })
-                .child(if expanded || preview.is_empty() {
+                .line_clamp(collapsed_lines)
+                .text_ellipsis()
+                .child(if preview.is_empty() {
                     message.clone()
                 } else {
                     preview
                 })
+                .into_any_element()
         });
         let toggle = expandable.then(|| {
             let label = if expanded {
@@ -239,7 +255,7 @@ impl NativeChatView {
 
     /// None for ordinary chats, otherwise whether to edit the unsent draft.
     pub(super) fn control_panel_target(&self) -> Option<bool> {
-        if self.collab_guest() || self.composer_animation.shown_collapsed() {
+        if self.collab_guest() {
             return None;
         }
         if self.snapshot["firstMessageCard"].is_object() {

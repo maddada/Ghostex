@@ -12,7 +12,13 @@ use std::{
 
 unsafe extern "C" {
     fn GhostexScreenGuideOpen() -> bool;
-    fn GhostexScreenGuideShow(bundle: *const c_char, recording: bool, stale: bool, ready: bool);
+    fn GhostexScreenGuideShow(
+        bundle: *const c_char,
+        recording: bool,
+        stale: bool,
+        ready: bool,
+        remote_desktop: bool,
+    );
     fn GhostexScreenGuideClose();
 }
 
@@ -26,6 +32,17 @@ struct Probe {
     bundle: String,
     permissions: RemoteScreenPermissions,
     changed_signature: bool,
+    /// GhostexScreen is signed for Privacy & Security > Remote Desktop (server permissions.rs);
+    /// the "All set" card then asks to check that row and stays open until Done.
+    #[serde(default)]
+    persistent_content_capture: bool,
+}
+
+/// Ends the guide, so its next check never moves a card that is not its own any more.
+pub(super) fn stop() {
+    GENERATION.with(|v| v.set(v.get() + 1));
+    // SAFETY: called on the main thread.
+    unsafe { GhostexScreenGuideClose() }
 }
 
 pub(super) fn open(cx: &mut gpui::Context<GhostexGpuiApp>) {
@@ -86,12 +103,17 @@ pub(super) fn open(cx: &mut gpui::Context<GhostexGpuiApp>) {
                                 !p.screen_recording,
                                 probe.changed_signature,
                                 next.is_none(),
+                                probe.persistent_content_capture,
                             );
                         }
                     });
                     pane = next;
                 }
                 if next.is_none() {
+                    if probe.persistent_content_capture {
+                        // The Remote Desktop row cannot be read; the card stays until Done.
+                        return;
+                    }
                     bg.timer(Duration::from_secs(3)).await;
                     if GENERATION.with(Cell::get) == id {
                         unsafe {
@@ -105,7 +127,7 @@ pub(super) fn open(cx: &mut gpui::Context<GhostexGpuiApp>) {
                     app.dispatch_gpui_app_modal_toast(
                         "warning",
                         "Couldn't check screen access",
-                        "Open Settings > Devices > Remote screen and try Set up permissions again.",
+                        "Open Settings > macOS Permissions and press Allow beside Remote screen.",
                         cx,
                     );
                 });

@@ -69,6 +69,8 @@ pub(crate) struct RowSpec {
     /// VS Code settings linked (CDXC:CodeEditor 2026-12-08 in tabs/general/chat_tools.rs). Unlike
     /// `subtitle`, it shows on the row, not in the tooltip.
     pub(crate) hint: Option<SharedString>,
+    /// When true, the info circle icon stays subtly visible without requiring a row hover first.
+    pub(crate) always_show_info: bool,
     /// A problem with the setting on this computer: a yellow info circle just left of the control,
     /// with this text behind it (Use VS Code settings when VS Code isn't found, CDXC:CodeEditor
     /// 2026-12-08 in tabs/general/chat_tools.rs). Show each thing once: a row with an issue doesn't
@@ -156,9 +158,13 @@ impl RowSpec {
         self
     }
 
-    #[cfg(target_os = "macos")]
     pub(crate) fn experimental(mut self) -> Self {
         self.experimental = true;
+        self
+    }
+
+    pub(crate) fn always_show_info(mut self) -> Self {
+        self.always_show_info = true;
         self
     }
 
@@ -191,7 +197,11 @@ impl RowSpec {
             .map(|text| ghostex_i18n::tr(text.as_ref()))
             .filter(|text| !text.is_empty())
             .collect();
-        (!parts.is_empty()).then(|| SharedString::from(parts.join("\n\n")))
+        (!parts.is_empty()).then(|| {
+            SharedString::from(crate::hotkey_label::text_with_key_icons(
+                &parts.join("\n\n"),
+            ))
+        })
     }
 }
 
@@ -359,6 +369,7 @@ fn label_action_button(
     icon_path: &'static str,
     color: gpui::Rgba,
     tooltip: SharedString,
+    always_visible: bool,
 ) -> AnyElement {
     let _ = p;
     let button = div()
@@ -369,11 +380,11 @@ fn label_action_button(
         .items_center()
         .justify_center()
         .rounded(px(6.0))
-        .opacity(0.0)
+        .opacity(if always_visible { 0.75 } else { 0.0 })
         .group_hover(group, |this| this.opacity(1.0))
         .child(settings_icon(icon_path, 15.0, color));
     // `SettingDescriptionTooltip`: `side='right' sideOffset={8}`, at most 350px wide.
-    placed_tooltip(
+    let tip = placed_tooltip(
         button,
         tooltip,
         ManagedTooltipPlacement::Right,
@@ -381,8 +392,12 @@ fn label_action_button(
         Some(350.0),
         false,
         true,
-    )
-    .into_any_element()
+    );
+    if always_visible {
+        click_shield(tip)
+    } else {
+        tip.into_any_element()
+    }
 }
 
 /// `SettingDescriptionTooltip` for a row built outside `setting_row` (a management list item):
@@ -400,6 +415,7 @@ pub(crate) fn description_info_button(
         icon::INFO_CIRCLE,
         p.muted,
         tr_text(tooltip),
+        false,
     )
 }
 
@@ -457,6 +473,25 @@ pub(crate) fn editor_row(
     control: AnyElement,
 ) -> AnyElement {
     setting_row_bound(p, id.into(), spec, None, control, None, None)
+}
+
+/// For a private editor switch row that toggles from a click anywhere on the row.
+pub(crate) fn editor_switch_row(
+    p: &SettingsPalette,
+    id: impl Into<SharedString>,
+    spec: RowSpec,
+    control: impl Into<RowControl>,
+) -> AnyElement {
+    let control = control.into();
+    setting_row_bound(
+        p,
+        id.into(),
+        spec,
+        None,
+        control.element,
+        control.toggle,
+        None,
+    )
 }
 
 fn setting_row_bound(
@@ -557,6 +592,7 @@ fn setting_row_bound(
             icon::INFO_CIRCLE,
             p.muted,
             tooltip,
+            spec.always_show_info,
         ));
     }
     // CDXC:SettingsSync 2026-12-19 DECISION: User (Live page Q1977, Q1978, "please let's not show the same text 10 times"): a setting that follows the main computer shows a small computer icon beside its label, with "From <main>" in its tooltip, and the page says it once in a banner above (fields/primary_line.rs `followed_banner`). Supersedes the 2026-12-05 decision (Q487) that put a "From <primary>" line under every such row.

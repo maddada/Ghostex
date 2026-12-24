@@ -237,7 +237,7 @@ fn handle_action(state: &mut ChatState, action: &UserAction, context: &ChatConte
                 message_id: text(action, "messageId"),
                 prompt: text(action, "prompt"),
                 agent: state.session.agent.clone().unwrap_or_default(),
-                native: state.session.non_cli_mode,
+                native: state.session.is_native(),
                 ..RewindRequest::default()
             });
             Vec::new()
@@ -427,20 +427,10 @@ fn handle_action(state: &mut ChatState, action: &UserAction, context: &ChatConte
             /*
             The picture behind an "[Image #N](path)" reference lives on the session's machine, so the
             native chat cannot open it directly: the bytes come back over the chat's transport, and
-            a preview backend answers the same call. A file that has gone reports back as unreadable
-            rather than raising the composer's error bar.
+            a preview backend answers the same call. A file that has gone reports back on the
+            picture rather than raising the composer's error bar.
             */
-            let request_id = state.core.allocate_request_id();
-            let path = text(action, "path");
-            state
-                .transcript_view
-                .image_requests
-                .insert(request_id, path.clone());
-            vec![Effect::SendRpc {
-                request_id,
-                method: ChatRpcMethod::ReadSessionChatImage,
-                params: Box::new(json!({ "path": path })),
-            }]
+            crate::transcript::picture_reads::load(state, text(action, "path"))
         }
         _ => Vec::new(),
     }
@@ -511,32 +501,6 @@ pub fn settle_rpc(state: &mut ChatState, request_id: u64, outcome: &RpcOutcome) 
         }
         state.transcript_view.detail_revision += 1;
         return Vec::new();
-    }
-    if let Some(path) = state.transcript_view.image_requests.remove(&request_id) {
-        // `loadImage`'s arm catches for itself and pushes `chatImage/failed`
-        // (`native-host.ts:1509`), so a picture that has gone does not raise the error bar.
-        state.core.claim_refusal();
-        if let Some(bytes) = result
-            .as_ref()
-            .and_then(|image| image.get("base64Data"))
-            .and_then(Value::as_str)
-        {
-            crate::transcript::read_images::note_picture_bytes(state, &path, bytes);
-        }
-        return vec![Effect::HostAction {
-            action: "chatImage".to_string(),
-            params: Box::new(match &result {
-                Some(image) => json!({ "path": path, "image": image }),
-                None => {
-                    let (code, message) = failure.unwrap_or_default();
-                    json!({
-                        "path": path,
-                        "reason": crate::transcript::images::image_read_failure_reason(code.as_deref().unwrap_or_default(), &message),
-                        "error": message,
-                    })
-                }
-            }),
-        }];
     }
     let Some(request) = state.transcript_view.rewind.as_mut() else {
         return Vec::new();

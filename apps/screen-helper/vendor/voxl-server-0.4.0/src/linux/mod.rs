@@ -48,6 +48,7 @@ struct LinuxSettings {
     display_arg: Option<String>,
     selected_display_id: Option<u32>,
     max_pixels: Option<u64>,
+    initial_max_pixels: Option<u64>,
     fps: u32,
     show_cursor: bool,
     portal_token_file: Option<PathBuf>,
@@ -58,6 +59,7 @@ static SETTINGS: Mutex<LinuxSettings> = Mutex::new(LinuxSettings {
     display_arg: None,
     selected_display_id: None,
     max_pixels: None,
+    initial_max_pixels: None,
     fps: 60,
     show_cursor: false,
     portal_token_file: None,
@@ -69,8 +71,7 @@ pub fn init(a: &HashMap<String, String>) {
         .get("backend")
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_else(|| "auto".into());
-    let has_wayland = std::env::var_os("WAYLAND_DISPLAY")
-        .is_some_and(|v| !v.is_empty());
+    let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
     let has_x11 = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
         || a.get("display").is_some_and(|d| d.starts_with(':'));
 
@@ -134,14 +135,54 @@ pub fn init(a: &HashMap<String, String>) {
     s.display_arg = display_arg;
     s.selected_display_id = None;
     s.max_pixels = max_pixels;
+    s.initial_max_pixels = max_pixels;
     s.fps = fps;
     s.show_cursor = if read_only { true } else { show_cursor };
     s.portal_token_file = portal_token_file;
     log::info!("Linux screen backend: {backend:?}");
 }
 
+/// Waits until the desktop allows sharing its screen, where it asks (the portal's dialog on GNOME
+/// and KDE). Call it before capture and input start.
+pub async fn connect() -> Result<(), String> {
+    let (backend, token_file) = {
+        let s = SETTINGS.lock();
+        (s.backend, s.portal_token_file.clone())
+    };
+    match backend {
+        BackendKind::WaylandPortal => portal::connect(token_file).await,
+        BackendKind::WaylandWlroots | BackendKind::X11 => Ok(()),
+    }
+}
+
 pub fn backend() -> BackendKind {
     SETTINGS.lock().backend
+}
+
+/// Lowers (or restores when `None`) the streamed capture pixel cap for slow-decoding viewers.
+pub fn set_max_pixels_cap(requested: Option<u64>) -> bool {
+    const MIN_CLIENT_MAX_PIXELS: u64 = 640 * 480;
+    let mut s = SETTINGS.lock();
+    // The X11 capture has one size, the screen's: a restart would change nothing.
+    if s.backend == BackendKind::X11 {
+        return false;
+    }
+    let next = match requested {
+        Some(px) if px > 0 => {
+            let clamped = px.max(MIN_CLIENT_MAX_PIXELS);
+            Some(match s.initial_max_pixels {
+                Some(init) => clamped.min(init.max(MIN_CLIENT_MAX_PIXELS)),
+                None => clamped,
+            })
+        }
+        _ => s.initial_max_pixels,
+    };
+    if next == s.max_pixels {
+        return false;
+    }
+    s.max_pixels = next;
+    log::info!("capture pixel cap updated to {:?}", s.max_pixels);
+    true
 }
 
 /// Computes streamed dimensions (even for 4:2:0) respecting optional `--max-capture-pixels`.
@@ -266,7 +307,6 @@ pub mod capture {
             let max_pixels = s.max_pixels;
             let fps = s.fps;
             let show_cursor = s.show_cursor;
-            let portal_token_file = s.portal_token_file.clone();
             drop(s);
 
             match kind {
@@ -291,8 +331,7 @@ pub mod capture {
                     Ok(cap)
                 }
                 BackendKind::WaylandPortal => {
-                    let c =
-                        portal::PortalCapturer::new(portal_token_file, selected_id, max_pixels)?;
+                    let c = portal::PortalCapturer::new(selected_id, max_pixels)?;
                     let mut cap = Self {
                         width: c.width,
                         height: c.height,
@@ -500,7 +539,9 @@ pub mod desktop {
         match backend() {
             BackendKind::WaylandWlroots => wlroots::spawn_desktop(hub, mode),
             BackendKind::WaylandPortal => Ok(ClipboardHandle::Noop),
-            BackendKind::X11 => crate::x11_desktop::spawn(display, hub, mode).map(ClipboardHandle::X11),
+            BackendKind::X11 => {
+                crate::x11_desktop::spawn(display, hub, mode).map(ClipboardHandle::X11)
+            }
         }
     }
 }
@@ -510,7 +551,7 @@ pub mod desktop {
 // ============================================================================
 
 pub mod input {
-    use super::{backend, portal, wlroots, BackendKind, SETTINGS};
+    use super::{backend, portal, wlroots, BackendKind};
     use crate::linux::desktop::{ClipContent, ClipboardHandle};
     use std::sync::mpsc;
 
@@ -533,10 +574,7 @@ pub mod input {
     ) -> Result<mpsc::Sender<InputEvent>, String> {
         match backend() {
             BackendKind::WaylandWlroots => wlroots::spawn_input(clipboard, px_per_notch),
-            BackendKind::WaylandPortal => {
-                let token_file = SETTINGS.lock().portal_token_file.clone();
-                portal::spawn_input(token_file, clipboard, px_per_notch)
-            }
+            BackendKind::WaylandPortal => portal::spawn_input(clipboard, px_per_notch),
             BackendKind::X11 => {
                 let x11_tx = crate::x11_input::spawn(display, clipboard, px_per_notch)?;
                 let (tx, rx) = mpsc::channel::<InputEvent>();
@@ -545,7 +583,9 @@ pub mod input {
                     .spawn(move || {
                         while let Ok(ev) = rx.recv() {
                             let mapped = match ev {
-                                InputEvent::Move { x, y } => crate::x11_input::InputEvent::Move { x, y },
+                                InputEvent::Move { x, y } => {
+                                    crate::x11_input::InputEvent::Move { x, y }
+                                }
                                 InputEvent::Button { button, down } => {
                                     crate::x11_input::InputEvent::Button { button, down }
                                 }
@@ -558,9 +598,12 @@ pub mod input {
                                 InputEvent::Key { keysym, down } => {
                                     crate::x11_input::InputEvent::Key { keysym, down }
                                 }
-                                InputEvent::Clipboard(c) => crate::x11_input::InputEvent::Clipboard(c),
+                                InputEvent::Clipboard(c) => {
+                                    crate::x11_input::InputEvent::Clipboard(c)
+                                }
                                 InputEvent::ReleaseAll => crate::x11_input::InputEvent::ReleaseAll,
                                 InputEvent::DisplayBarrier(done) => {
+                                    let _ = x11_tx.send(crate::x11_input::InputEvent::ReleaseAll);
                                     let _ = done.send(());
                                     continue;
                                 }

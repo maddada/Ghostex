@@ -104,6 +104,22 @@ fn hook_activity_normalizes_provider_events() {
     );
 }
 
+/// gxserver reads Rovo Dev's permission request as the wait on the user it is, whatever status
+/// the notify hook posted with it (agent_hooks/event_mapping.rs).
+#[test]
+fn rovo_dev_tool_permission_hook_enters_attention() {
+    let activity = |status: Option<&str>| {
+        let mut params = json!({ "agentName": "rovodev", "eventName": "on_tool_permission" });
+        if let Some(status) = status {
+            params["status"] = json!(status);
+        }
+        normalize_agent_hook_event_activity(params.as_object().expect("params"))
+    };
+    assert_eq!(activity(Some("attention")), Some("attention".to_string()));
+    assert_eq!(activity(Some("working")), Some("attention".to_string()));
+    assert_eq!(activity(None), Some("attention".to_string()));
+}
+
 #[test]
 fn codex_stop_hook_enters_attention_from_working() {
     let (temp, db) = open_test_database();

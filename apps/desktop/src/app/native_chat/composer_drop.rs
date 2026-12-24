@@ -39,8 +39,6 @@ impl NativeChatView {
         if text.is_empty() {
             return;
         }
-        self.short_pane_composer_open = true;
-        self.expand_composer(true, cx);
         match self.input.clone() {
             Some(input) => input.update(cx, |input, cx| {
                 input.focus(window, cx);

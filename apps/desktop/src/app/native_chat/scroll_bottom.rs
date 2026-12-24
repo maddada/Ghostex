@@ -298,7 +298,6 @@ impl NativeChatView {
         self.release_answer_hold();
         self.clear_message_hover();
         self.list.set_follow_mode(gpui::FollowMode::Tail);
-        self.expand_composer(false, cx);
         cx.notify();
     }
 
@@ -354,6 +353,13 @@ impl NativeChatView {
     /// wheel listener, before the list applies the same event, which keeps following on a downward
     /// scroll.
     pub(super) fn follow_tail_if_wheel_reaches_end(&self, event: &gpui::ScrollEvent, scale: f32) {
+        // gpui's list turns wheel lines into 20px each (`ListElement::paint`).
+        let delta = event.delta.pixel_delta(px(20.0)).y;
+        // Two fingers laid down, or a swipe sideways along Flow's strip, move no list: a hold they
+        // let go never handed the following back, and the rest of the turn ran on below the fold.
+        if delta == px(0.0) {
+            return;
+        }
         // The reader moved the list on purpose: hold the focused field where it lands, and keep
         // the position they chose when the field loses focus.
         self.transcript_focus_field_top.set(None);
@@ -364,8 +370,6 @@ impl NativeChatView {
         if self.list.is_following_tail() || self.disclosure_motion.borrow().follow_paused {
             return;
         }
-        // gpui's list turns wheel lines into 20px each (`ListElement::paint`).
-        let delta = event.delta.pixel_delta(px(20.0)).y;
         if delta < px(0.0)
             && transcript_distance_to_end(&self.list, &self.spliced_height) + delta
                 <= px(SPEC.edge_threshold * scale)

@@ -219,7 +219,6 @@ pub fn summary_mode_turns(
     messages: &[ChatRow],
     final_assistant_message_ids: &[String],
     is_working: bool,
-    coordinator: bool,
 ) -> Vec<SummaryModeTurn> {
     let mut turns: Vec<SummaryModeTurn> = Vec::new();
     let wakes: Vec<&str> = (0..messages.len())
@@ -233,8 +232,7 @@ pub fn summary_mode_turns(
         if opens_turn(message)
             && (turns.is_empty()
                 || !(is_agent_conversation(message)
-                    || (coordinator
-                        && crate::transcript::internal_wake::is_system_prompt(message))))
+                    || crate::transcript::internal_wake::is_system_prompt(message)))
         {
             turns.push(SummaryModeTurn {
                 active: false,
@@ -367,6 +365,7 @@ pub fn partition_completed_work(
             || suppressed_turn_label(message).as_deref() == Some("Interrupted")
             || is_setting_status(message)
             || crate::transcript::autopilot_runs::is_autopilot_run_row(message)
+            || crate::transcript::secret_lines::is_secret_line(message)
             || crate::transcript::open_questions::asks_questions(message)
         {
             visible_artifacts.push(message.clone());
@@ -471,12 +470,13 @@ pub fn wakes_settled_agent(messages: &[ChatRow], index: usize) -> bool {
 }
 
 /// A row [`wakes_settled_agent`] looks past for the row before a delivery: a row the chat never
-/// shows, a harness marker, or an OMP notice of a kind that never starts a turn (the `/tan`
+/// shows, a harness marker, a thread's Live page, or an OMP notice of a kind that never starts a turn (the `/tan`
 /// dispatch notice). The chat drops hidden rows before it looks; gxserver, which reads the rows
 /// as they were written, looks past them here.
 pub fn passed_over_before_wake(row: &ChatMessage) -> bool {
     is_hidden_message(row)
         || suppressed_turn_label(row).is_some()
+        || crate::transcript::published_pages::is_published_page_row(row)
         || (row.role == ChatRole::System && row.custom_message.is_some() && !is_omp_wake_kind(row))
 }
 
@@ -595,7 +595,15 @@ pub fn mid_response_rows(raw: &[ChatRow]) -> HashSet<String> {
         {
             continue;
         }
-        let previous = &raw[at - 1];
+        // A thread's Live page (`published_pages.rs`) is placed by its time and is no row of the
+        // agent's, so the row before it is the one that says.
+        let Some(previous) = raw[..at]
+            .iter()
+            .rev()
+            .find(|row| !crate::transcript::published_pages::is_published_page_row(row))
+        else {
+            continue;
+        };
         let agent_mid_call = is_agent_work_row(previous)
             && !is_background_task_row(previous)
             && matches!(
@@ -757,20 +765,21 @@ pub fn final_assistant_message_ids(
 ///
 /// `grouped` is Agent work Reduced or Quiet (`transcript/chat_look.rs`), where every finished turn
 /// folds and a subagent's report is the agent's work ([`report_lands_mid_response`]).
+/// `mid_response` is [`mid_response_rows`] of the rows as they arrived.
 pub fn completed_work_render_items(
     messages: &[ChatRow],
     is_working: bool,
     interacted_message_ids: &[String],
     raw_messages: &[ChatRow],
+    mid_response: &HashSet<String>,
     grouped: bool,
 ) -> (Vec<RenderItem>, Vec<String>) {
     let mut items = Vec::new();
     // The words a subagent's report cut short, which are commentary rather than a reply.
     let mut demoted = Vec::new();
     let raw_index = |id: &str| raw_messages.iter().position(|message| message.id == id);
-    let mid_response = mid_response_rows(raw_messages);
     let active_start = if is_working {
-        active_response_start_index(messages, &mid_response)
+        active_response_start_index(messages, mid_response)
     } else {
         messages.len()
     };
@@ -1084,12 +1093,7 @@ mod tests {
             row("u2", "user", "Thanks"),
             row("f2", "assistant", "You're welcome."),
         ];
-        let turns = summary_mode_turns(
-            &messages,
-            &["f1".to_string(), "f2".to_string()],
-            false,
-            false,
-        );
+        let turns = summary_mode_turns(&messages, &["f1".to_string(), "f2".to_string()], false);
         assert_eq!(turns.len(), 2);
         let ids: Vec<&str> = turns[0].cards.iter().map(|card| card.id.as_str()).collect();
         assert_eq!(
@@ -1142,7 +1146,7 @@ mod tests {
             row("r3", "assistant", "Anything else?"),
         ];
         let finals = ["r1", "r2", "r3"].map(str::to_string);
-        let turns = summary_mode_turns(&messages, &finals, false, false);
+        let turns = summary_mode_turns(&messages, &finals, false);
         assert_eq!(turns.len(), 2, "the report opens no turn of its own");
         assert_eq!(turns[0].user.id, "u1");
         assert_eq!(
@@ -1167,7 +1171,7 @@ mod tests {
             agent_message("b1", "Task: fix the sidebar"),
             row("r1", "assistant", "On it."),
         ];
-        let turns = summary_mode_turns(&messages, &["r1".to_string()], false, false);
+        let turns = summary_mode_turns(&messages, &["r1".to_string()], false);
         assert_eq!(turns.len(), 1);
         assert_eq!(turns[0].user.id, "b1");
         assert!(is_agent_conversation(&messages[0]));

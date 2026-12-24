@@ -63,7 +63,7 @@ const NO_SESSION_BUS: &str = "unix:path=/nonexistent/ghostex-test-server-has-no-
 /// HOME (CLAUDE_* and CODEX_* go for every server, `INHERITED_PREFIXES`): gnome-keyring's control
 /// socket, a GnuPG home or old agent socket, the pass store, a forwarded p11-kit token server, and
 /// every other agent CLI's config or account folder gxserver knows (server/src/agents, accounts) and
-/// gh's. SSH_AUTH_SOCK stays (see AGENTS.md).
+/// gh's. SSH_AUTH_SOCK stays (see ai/testing.md).
 const LOGIN_STORE_VARIABLES: &[&str] = &[
     "GNOME_KEYRING_CONTROL",
     "GNOME_KEYRING_PID",
@@ -780,6 +780,17 @@ fn prepare_and_check(
     set_network(server, network.unwrap_or("online"))?;
     ensure_isolated(server)?;
     server.write_env_file()?;
+    // The session that starts it, which its coordinator's reports name it by when it is left
+    // running (server/src/coordinators/smoke_sessions.rs). A start from a shell with the server's
+    // own env lines has none and keeps the one recorded before.
+    let opened_by = std::env::var("GHOSTEX_GLOBAL_SESSION_REF")
+        .ok()
+        .filter(|session| !session.trim().is_empty())
+        .or_else(|| {
+            let record = fs::read_to_string(server.folder.join(RECORD_FILE)).ok()?;
+            let record: serde_json::Value = serde_json::from_str(&record).ok()?;
+            record["openedBy"].as_str().map(str::to_string)
+        });
     fs::write(
         server.folder.join(RECORD_FILE),
         serde_json::to_string_pretty(&serde_json::json!({
@@ -788,6 +799,7 @@ fn prepare_and_check(
             "home": server.home().display().to_string(),
             "zmxDir": server.zmx_dir().display().to_string(),
             "createdBy": "cargo xtask test-server",
+            "openedBy": opened_by,
         }))? + "\n",
     )?;
     if dry_run {

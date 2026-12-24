@@ -32,7 +32,7 @@ struct ButtonFade {
 
 impl NativeChatView {
     /// CDXC:CatchMeUp 2026-10-11 DECISION:
-    /// User: the Catch me up button sits in the composer itself, at its top right. It shares the field's row (beside the field's first line) instead of overlapping it, and stays out of the one-line collapsed and the maximized composer.
+    /// User: the Catch me up button sits in the composer itself, at its top right. It shares the field's row (beside the field's first line) instead of overlapping it, and stays out of the maximized composer.
     /// The core's `button` says when it shows (an empty chat box, CDXC:CatchMeUp 2026-10-12 in
     /// gx-chat-core); here it fades in, and fades out before it leaves the row.
     ///
@@ -49,7 +49,7 @@ impl NativeChatView {
     ) -> AnyElement {
         let catch_up = &self.snapshot["catchUp"];
         let visible = catch_up["button"] == true;
-        // Collapsing or maximizing the box drops the button without a fade.
+        // Maximizing the box drops the button without a fade.
         let fade = window.use_keyed_state("catch-me-up-fade", cx, |_, _| ButtonFade {
             visible: visible && shown,
             generation: 0,

@@ -41,9 +41,9 @@ struct ReplyHold {
     id: String,
     extent: Extent,
     started: Instant,
-    /// Where the reply's top is held, once it is too tall to follow. Until then the list follows
-    /// and every paint checks again, since a streaming reply grows.
-    at: Option<f32>,
+    /// The reply is too tall to follow, so its top is held at the top of the view. Until then the
+    /// list follows and every paint checks again, since a streaming reply grows.
+    placed: bool,
     /// Last painted `(top, scroll_y)` when `scroll_by` was asked to move the list, so a hold
     /// pinned against the list's top or bottom clamp stops requesting animation frames instead of
     /// spinning the UI thread.
@@ -120,7 +120,7 @@ impl NativeChatView {
         arrival.newest = newest.clone();
         // The held reply is not the newest any more (the turn carried on, or a new one started):
         // working output follows as it always did.
-        let left = arrival.hold.take().is_some_and(|hold| hold.at.is_some());
+        let left = arrival.hold.take().is_some_and(|hold| hold.placed);
         let Some(id) = newest else {
             drop(arrival);
             if left {
@@ -146,7 +146,7 @@ impl NativeChatView {
                 id,
                 extent: Rc::default(),
                 started: Instant::now(),
-                at: None,
+                placed: false,
                 stalled_at: None,
             });
         }
@@ -158,7 +158,7 @@ impl NativeChatView {
             .borrow()
             .hold
             .as_ref()
-            .is_some_and(|hold| hold.at.is_some())
+            .is_some_and(|hold| hold.placed)
     }
 
     /// The reader moved the list themselves: the reply is theirs to scroll.
@@ -226,12 +226,12 @@ impl NativeChatView {
 
     /// Paints nothing; placed after the transcript list so it reads the layout just made. The
     /// reply's first paint decides: one that fits follows the tail as before, a taller one stops
-    /// with its top near the top of the view; later paints keep that top where it stopped while
-    /// rows above it fold or grow.
+    /// with its top near the top of the view; later paints keep that top there while rows above it
+    /// fold or grow, and while the view itself moves in the window (an island stacked, a pane
+    /// split).
     pub(super) fn reply_hold_sync(&self) -> AnyElement {
         let arrival = self.reply_arrival.clone();
         let list = self.list.clone();
-        let inset = self.transcript_inset;
         let margin = super::scroll_bottom::question_jump_margin()
             * super::appearance::ChatAppearance::current(&self.snapshot).scale;
         gpui::canvas(
@@ -246,7 +246,7 @@ impl NativeChatView {
                     // mode where it is, so dragging to the end (or reaching it later) follows
                     // again. Left in Normal mode it never followed again until the down pill
                     // (GitHub issue #615).
-                    let placed = arrival.hold.take().is_some_and(|hold| hold.at.is_some());
+                    let placed = arrival.hold.take().is_some_and(|hold| hold.placed);
                     if placed && !list.is_following_tail() {
                         let top = list.logical_scroll_top();
                         list.set_follow_mode(FollowMode::Tail);
@@ -258,7 +258,7 @@ impl NativeChatView {
                     // Once placed, a frame where the reply row was not prepainted (scrolled off
                     // screen or skipped by layout caching) has no fresh coordinates to correct
                     // against; do not spin on stale coordinates.
-                    if hold.at.is_some() {
+                    if hold.placed {
                         return;
                     }
                     if hold.started.elapsed() > PLACE_TIMEOUT {
@@ -271,12 +271,12 @@ impl NativeChatView {
                 };
                 let view = list.viewport_bounds();
                 let view_top = view.top().as_f32();
-                let view_bottom = view.bottom().as_f32() - inset;
-                let at = match hold.at {
-                    Some(at) => at,
-                    None => match hold_line(view_top, view_bottom, top, bottom, margin) {
+                let view_bottom = view.bottom().as_f32();
+                let at = match hold.placed {
+                    true => view_top + margin,
+                    false => match hold_line(view_top, view_bottom, top, bottom, margin) {
                         Some(at) => {
-                            hold.at = Some(at);
+                            hold.placed = true;
                             list.set_follow_mode(FollowMode::Normal);
                             at
                         }

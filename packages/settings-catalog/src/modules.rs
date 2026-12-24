@@ -421,6 +421,10 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
                 CLAUDE_IDLE_COMPACT_MIN_TOKENS_OPTIONS.to_json(),
             ),
             (
+                "COMPACT_BEFORE_SENDING_ABOVE_OPTIONS",
+                COMPACT_BEFORE_SENDING_ABOVE_OPTIONS.to_json(),
+            ),
+            (
                 "AGENT_IDLE_COMPACT_ABOVE_OPTIONS",
                 AGENT_IDLE_COMPACT_ABOVE_OPTIONS.to_json(),
             ),
@@ -496,6 +500,10 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
             (
                 "SIDEBAR_SPACE_SWITCH_BEHAVIOR_OPTIONS",
                 SIDEBAR_SPACE_SWITCH_BEHAVIOR_OPTIONS.to_json(),
+            ),
+            (
+                "SIDEBAR_WHEN_CLOSED_OPTIONS",
+                SIDEBAR_WHEN_CLOSED_OPTIONS.to_json(),
             ),
             ("SIDEBAR_VIEW_OPTIONS", SIDEBAR_VIEW_OPTIONS.to_json()),
             ("LANGUAGE_OPTIONS", LANGUAGE_OPTIONS.to_json()),

@@ -24,6 +24,7 @@
 
 use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
 use crate::app::native_sidebar::tooltips::CardInk;
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
@@ -138,25 +139,19 @@ fn icon_path(name: &str) -> String {
 
 /// The computer's icon: this computer's own and the remote computer's own mark (picked for it, else
 /// its system's), a Cloud Box's cloud or a box's.
-fn machine_icon(pill: &Value) -> String {
+fn machine_icon(pill: &Value) -> ComputerGlyph {
     let machine = &pill["machine"];
     match machine["kind"].as_str() {
-        Some("cloudBox") => icon_path("cloud"),
-        Some("box") => icon_path("box"),
-        Some("remote") => {
-            let mark = machine["serverId"]
-                .as_str()
-                .map(crate::app::gx_chat::session_directory::computer_icon)
-                .unwrap_or("titlebar/server.svg");
+        Some("cloudBox") => ComputerGlyph::bare("titlebar/computers/cloud.svg"),
+        Some("box") => ComputerGlyph::bare("titlebar/box.svg"),
+        Some("remote") => machine["serverId"]
+            .as_str()
+            .map(crate::app::gx_chat::session_directory::computer_icon)
             // An unknown computer's mark is the plain desktop, which reads as this computer.
-            if mark == "titlebar/device-desktop.svg" {
-                icon_path("server")
-            } else {
-                mark.to_string()
-            }
-        }
+            .filter(|icon| *icon != ComputerGlyph::PLAIN)
+            .unwrap_or(ComputerGlyph::bare("titlebar/computers/server.svg")),
         _ => crate::app::gx_chat::session_directory::this_computer_icon()
-            .map_or_else(|| icon_path("device-desktop"), str::to_string),
+            .unwrap_or(ComputerGlyph::PLAIN),
     }
 }
 
@@ -220,16 +215,15 @@ fn card_header(pill: &Value, ink: CardInk, s: f32) -> gpui::Div {
                 .child(text(card, "title")),
         )
         .child(div().flex_1())
-        .child(crate::app::native_sidebar::computer_mark::with_here_dot(
-            svg()
-                .path(machine_icon(pill))
-                .size(px(14.0 * s))
-                .flex_shrink_0()
-                .text_color(ink.secondary),
+        .child(crate::app::native_sidebar::computer_mark::computer_icon_in(
+            machine_icon(pill),
             14.0 * s,
             s,
+            ink.secondary,
             here(pill),
             ink.secondary,
+            crate::app::native_sidebar::computer_mark::DOT_GAP,
+            super::fonts::CHAT_MONO,
         ))
         .child(
             // The computer's name gets most of the row (a chosen name such as "Mohamad's MacBook
@@ -328,9 +322,9 @@ fn card_rows(pill: &Value, ink: CardInk, s: f32) -> gpui::Div {
 const COPIED_FOR: std::time::Duration = std::time::Duration::from_millis(1_400);
 
 impl NativeChatView {
-    /// The `wherePill` value, while the session has one.
+    /// The `wherePill` value, while the session has one and its folder is shown.
     pub(super) fn where_pill(&self) -> Option<&Value> {
-        Some(&self.snapshot["wherePill"]).filter(|pill| pill.is_object())
+        Some(&self.snapshot["wherePill"]).filter(|pill| pill.is_object() && !self.config.in_flow)
     }
 
     /// CDXC:Titlebar 2026-11-18 DECISION:
@@ -419,7 +413,7 @@ impl NativeChatView {
         // Main Hub's flower stands for the session's place (its card names the computer).
         let main_hub = pill["mainHub"] == Value::Bool(true);
         let place_icon = if main_hub {
-            crate::app::native_sidebar::chief_row_view::FLOWER_ICON.to_string()
+            ComputerGlyph::bare(crate::app::native_sidebar::chief_row_view::FLOWER_ICON)
         } else {
             machine_icon(&pill)
         };
@@ -441,14 +435,16 @@ impl NativeChatView {
                 cx.stop_propagation();
                 details(this, window, cx);
             }))
-            .child(crate::app::native_sidebar::computer_mark::with_here_dot_at(
-                icon(place_icon),
+            .child(crate::app::native_sidebar::computer_mark::computer_icon_in(
+                place_icon,
                 ICON * s,
                 s,
+                p.card_muted,
                 !main_hub && here(&pill),
                 p.card_muted,
                 // The pill is short: the dot sits 1px under the icon to clear its edge.
                 1.0,
+                super::fonts::CHAT_MONO,
             ))
             .when(project_w > 0.0, |half| {
                 half.child(label(project.clone(), project_w, p.foreground))
@@ -662,6 +658,121 @@ impl NativeChatView {
         .detach();
     }
 
+    /// Opens the project or the computer list in the details' place, above the pill. The details are
+    /// a window of their own that closes here, so the list opens from the window the chat is drawn
+    /// in once that one is gone, or the focus it hands back would close the list.
+    fn open_place_list(&mut self, machines: bool, cx: &mut Context<Self>) {
+        let Some(main) = self.open_main_window(cx) else {
+            return;
+        };
+        let pill = self.pill_bounds.cell(WHERE_MENU).get();
+        self.draft_machine_chip_bounds.set(pill);
+        self.draft_project_chip_bounds.set(pill);
+        self.close_pill_menu(cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(16))
+                .await;
+            let _ = main.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| {
+                    this.toggle_draft_place_picker(machines, window, cx);
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+    }
+
+    /// The details' header while the chat can move: the project and the computer are the two lists a
+    /// new chat's bar has (draft_project_picker.rs), and a pick moves the chat there.
+    ///
+    /// CDXC:SessionChat 2026-12-23 DECISION:
+    /// User: "to actually switch between machines or switch agents it's all done from the machine
+    /// picker pill or the model picker ui".
+    fn movable_header(
+        &self,
+        pill: &Value,
+        ink: CardInk,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let s = p.scale;
+        let wash = p.foreground.opacity(0.06);
+        // With no other computer to go to, its name stays the plain fact it was.
+        let elsewhere = self
+            .draft_machine_part(cx)
+            .is_some_and(|(_, _, others)| others);
+        let list = |machines: bool, name: String| {
+            let opens = !machines || elsewhere;
+            let place_icon = if machines {
+                machine_icon(pill)
+            } else {
+                ComputerGlyph::bare("titlebar/folder.svg")
+            };
+            div()
+                .id(if machines {
+                    "where-pill-computer"
+                } else {
+                    "where-pill-project"
+                })
+                .flex()
+                .items_center()
+                .min_w_0()
+                .gap(px(6.0 * s))
+                .px(px(4.0 * s))
+                .py(px(2.0 * s))
+                .rounded(px(6.0 * s))
+                .when(opens, |list| {
+                    list.role(gpui::Role::Button)
+                        .aria_label(if machines {
+                            format!("Move to another computer, now on {name}")
+                        } else {
+                            format!("Move to another project, now in {name}")
+                        })
+                        .chat_cursor_pointer()
+                        .hover(move |style| style.bg(wash))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_place_list(machines, cx);
+                        }))
+                })
+                .child(place_icon.element_in(14.0 * s, s, ink.secondary, super::fonts::CHAT_MONO))
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(px(if machines { 200.0 } else { 150.0 } * s))
+                        .truncate()
+                        .when(!machines, |name| name.font_weight(FontWeight::SEMIBOLD))
+                        .text_color(if machines {
+                            ink.secondary
+                        } else {
+                            ink.foreground
+                        })
+                        .child(name),
+                )
+                .when(opens, |list| {
+                    list.child(
+                        svg()
+                            .path(icon_path("chevron-down"))
+                            .size(px(CHEVRON * s))
+                            .flex_shrink_0()
+                            .text_color(ink.secondary),
+                    )
+                })
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0 * s))
+            .pb(px(4.0 * s))
+            .border_b_1()
+            .border_color(ink.hairline)
+            .text_size(px(13.0 * s))
+            .child(list(false, text(&pill["card"], "title")))
+            .child(div().flex_1())
+            .child(list(true, text(&pill["card"], "subtitle")))
+    }
+
     /// CDXC:SessionChat 2026-11-18 DECISION:
     /// User: "remove the buttons at the bottom, instead make clicking on different values there copy
     /// them also make folder have 2 buttons next to it for copy path and open folder". The details
@@ -688,7 +799,11 @@ impl NativeChatView {
             .flex_col()
             .justify_end()
             .px(px(4.0 * s))
-            .child(card_header(&pill, ink, s).pb(px(6.0 * s)))
+            .child(if pill["movable"] == true {
+                self.movable_header(&pill, ink, p, cx)
+            } else {
+                card_header(&pill, ink, s).pb(px(6.0 * s))
+            })
             .into_any_element();
         let group_id = {
             let key = if self.config.machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID {

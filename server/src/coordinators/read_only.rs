@@ -11,7 +11,7 @@
 //! mode (it reads and plans, and asks before it edits or runs anything), Codex's read-only
 //! sandbox with approval on request (its Read Only preset). The agent can still ask to leave the
 //! mode; that is an approval card for the user, which a coordinator never answers
-//! (`relayedFrom`, session_chat_send/answer_http.rs). The session's own mode pill can change it
+//! (`relayedFrom`, session_chat_send/answer_http.rs). The session's own Mode row can change it
 //! later; that is the user's choice.
 //!
 //! CDXC:Coordinators 2026-11-18 WHY:

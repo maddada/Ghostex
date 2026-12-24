@@ -8,6 +8,7 @@ use serde_json::{json, Map, Value};
 
 use crate::action::{ActionKind, UserAction};
 use crate::effect::Effect;
+use crate::menus::orchestrator_effort::orchestrator_may_use;
 use crate::menus::picker::favorites::{
     model_favorites_key, serialize_model_favorites, toggle_model_favorite,
 };
@@ -166,9 +167,17 @@ fn model_menu_pick_action(
     let Some(row) = rows.into_iter().find(|row| row.key == key) else {
         return Vec::new();
     };
+    // A coordinator can't move to a level it can't run on (`orchestrator_effort.rs`).
+    let level = action.param("effort").and_then(Value::as_str);
+    if menu.coordinator
+        && level.is_some_and(|level| !orchestrator_may_use(level))
+        && level != menu.effort_value.as_deref()
+    {
+        return Vec::new();
+    }
     // A model on another agent's tab of a new chat starts that agent with it, even when it is of
     // the family the chat runs now (Claude (work) next to Claude).
-    let entries = crate::menus::picker::model_menu::model_menu_entries(&state.pickers.catalogs);
+    let entries = menu.entries(&state.pickers.catalogs);
     let tab_agent = match menu.open_tab(&state.pickers.model_menu_view, &entries) {
         crate::menus::picker::agent_tabs::OpenTab::Models {
             agent: Some(agent), ..
@@ -237,15 +246,15 @@ fn model_menu_pick_action(
             model,
             effort,
         } => {
-            // A draft has no conversation to hand over, so another agent's model switches the
-            // draft to that agent.
+            // Another agent's model switches the chat to that agent, a new chat and a started one
+            // alike (`menus/chat_switch.rs`).
             //
             // CDXC:SessionChat 2026-09-22 WHY:
             // The agent is looked up HERE rather than handed to the host as a
             // `switchDraftAgentForProvider` action nobody performs: `native-host.ts:1058` did the
             // same `availableAgents.find(...)` before it dispatched `switchDraftAgent`, and the
             // core already holds the list.
-            if state.session.available_agents.is_some() {
+            if crate::menus::chat_switch::agents(state).is_some() {
                 // The family's first agent in the list (a favorite names no agent).
                 let agent_id = menu
                     .agent_tabs
@@ -258,12 +267,15 @@ fn model_menu_pick_action(
                 };
                 return switch_draft_to(state, context, &agent_id, provider, model, effort);
             }
-            // Ghostex AI is one pinned chat per computer, so its picker changes its agent, as Change
-            // Agent on its row does, instead of handing the chat to a second one, which gxserver
-            // refuses (GitHub #1807).
+            // Ghostex AI on a computer whose Ghostex is from before 2026-12-24: its picker changes
+            // its agent as Change Agent on its row does there, with a new chat (GitHub #1807).
             let is_chief = crate::extras::coordinator_threads::is_chief(
                 state.session.coordinator_threads.as_deref(),
             );
+            if !is_chief && !crate::menus::chat_switch::hands_off(state) {
+                // Its agent stays, and its picker lists no other agent's models.
+                return Vec::new();
+            }
             if is_chief {
                 state.pickers.model_menu_view = Default::default();
             }
@@ -314,13 +326,18 @@ fn switch_draft_to(
         carry(launch_model, &model),
         carry(launch_effort, &effort),
     );
-    if !launch_model && !model.is_empty() && state.menus.draft_agent_switch.is_some() {
-        state.pickers.draft_handoff_model = Some(crate::state::DraftHandoffModel {
+    if !launch_model && !model.is_empty() {
+        let later = crate::state::DraftHandoffModel {
             agent_id: agent_id.to_string(),
             provider,
             selection: ModelPickerSelection { model, effort },
             until_ms: context.now_millis() + crate::menus::picker::settle::DRAFT_HANDOFF_MODEL_MS,
-        });
+        };
+        if state.menus.draft_agent_switch.is_some() {
+            state.pickers.draft_handoff_model = Some(later);
+        } else {
+            crate::menus::chat_switch::keep_model(state, later);
+        }
     }
     effects
 }

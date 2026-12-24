@@ -203,6 +203,20 @@ impl GhostexGpuiApp {
                     can_go_back,
                     can_go_forward,
                 ) {
+                    self.update_parked_window_page_visibility(cx);
+                    cx.notify();
+                }
+            }
+            cef::BrowserPageMetadataEvent::SoundChanged(sounding) => {
+                let parked_tabs = self.parked_browser_tabs_by_project.get_mut(project_id);
+                if parked_tabs.is_some_and(|tabs| tabs.record_page_sound(tab_id, sounding)) {
+                    cx.notify();
+                }
+            }
+            cef::BrowserPageMetadataEvent::Crashed { out_of_memory } => {
+                let parked_tabs = self.parked_browser_tabs_by_project.get_mut(project_id);
+                if parked_tabs.is_some_and(|tabs| tabs.record_page_crash(tab_id, out_of_memory)) {
+                    self.update_parked_window_page_visibility(cx);
                     cx.notify();
                 }
             }
@@ -356,6 +370,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         if self.browser_tabs_project_id.as_deref() == Some(project_id)
+            || self.island_runs_page(Some(project_id), tab_id)
             || self
                 .parked_browser_runtimes_by_project
                 .get(project_id)
@@ -372,17 +387,7 @@ impl GhostexGpuiApp {
         else {
             return true;
         };
-        let workspace_id = match self.gx_store_local_project_workspace_id(project_id) {
-            Some(workspace_id) => self
-                .gx_store_workspaces_state()
-                .filter(|state| state.default_id() != workspace_id)
-                .map(|_| workspace_id),
-            None => self.gx_store_window_non_default_workspace_id(),
-        };
-        let profile = crate::app::workspace_browser::browser_cef_profile_for_workspace(
-            profile_id,
-            workspace_id.as_deref(),
-        );
+        let profile = self.parked_project_browser_profile(project_id, profile_id);
         let project_name = self
             .parked_project_title(project_id)
             .unwrap_or_else(|| self.project_name.clone());
@@ -433,6 +438,37 @@ impl GhostexGpuiApp {
         true
     }
 
+    /// The CEF profile the pages of a project that is not on screen open in: its Space's when that
+    /// has a choice (gx_store/flow_sign_ins.rs), else its own workspace's.
+    pub(crate) fn parked_project_browser_profile(
+        &self,
+        project_id: &str,
+        profile_id: BrowserProfileId,
+    ) -> String {
+        Some(project_id)
+            .filter(|_| profile_id == BrowserProfileId::default_profile())
+            .and_then(|project_id| self.space_page_profile_of_project(project_id))
+            .unwrap_or_else(|| self.parked_project_workspace_profile(project_id, profile_id))
+    }
+
+    pub(crate) fn parked_project_workspace_profile(
+        &self,
+        project_id: &str,
+        profile_id: BrowserProfileId,
+    ) -> String {
+        let workspace_id = match self.gx_store_local_project_workspace_id(project_id) {
+            Some(workspace_id) => self
+                .gx_store_workspaces_state()
+                .filter(|state| state.default_id() != workspace_id)
+                .map(|_| workspace_id),
+            None => self.gx_store_window_non_default_workspace_id(),
+        };
+        crate::app::workspace_browser::browser_cef_profile_for_workspace(
+            profile_id,
+            workspace_id.as_deref(),
+        )
+    }
+
     /// CDXC:Browser 2026-10-26 WHY:
     /// A CEF page is made 1×1 and only gets its frame when it is painted, so a page made in the background laid out in a 1px window and `ghostex_screenshot` returned a 2×2 blank image until the page had been shown once. It gets the size the Browser panel would give it instead: the side panel's width at its saved split and the window's height. The frame is set after this update, when the window can be read, and only while the page has still not been placed by a paint.
     pub(crate) fn size_background_browser_page(
@@ -461,13 +497,10 @@ impl GhostexGpuiApp {
 
     /// Where the Browser panel would sit at rest in this window: right of the Agents column at the
     /// saved split, left of a right-docked command pane, the window's full height.
-    fn background_browser_page_bounds(&self, window: &gpui::Window) -> Bounds<Pixels> {
+    pub(crate) fn background_browser_page_bounds(&self, window: &gpui::Window) -> Bounds<Pixels> {
         let window_size = window.bounds().size;
-        let workspace_width = crate::app::model::command_pane_workspace_width(
-            window,
-            self.sidebar_width,
-            self.sidebar_layout_collapsed(),
-        );
+        let workspace_width =
+            crate::app::model::command_pane_workspace_width(window, self.sidebar_extent_at_rest());
         let (x, width) = background_browser_page_columns(
             window_size.width.as_f32(),
             workspace_width,
@@ -486,6 +519,7 @@ impl GhostexGpuiApp {
     /// in its live tabs, hidden unless its tab is in front; a tab closed or emptied since is
     /// dropped.
     pub(crate) fn start_waiting_parked_browser_pages(&mut self, cx: &mut gpui::Context<Self>) {
+        self.retry_island_pages(cx);
         let waiting = self
             .waiting_parked_browser_pages
             .iter()
@@ -570,10 +604,7 @@ impl GhostexGpuiApp {
                 tab_id
             }
         };
-        if !self.start_parked_browser_page(project_id, tab_id, cx) {
-            self.waiting_parked_browser_pages
-                .insert((project_id.to_string(), tab_id));
-        }
+        self.run_browser_page_in_background(project_id, tab_id, cx);
         self.persist_shell_layout_state();
         cx.notify();
         Some(tab_id)
@@ -629,6 +660,16 @@ impl GhostexGpuiApp {
         let Some((tab_id, owner)) = self.browser_tab_of_notification(target) else {
             return;
         };
+        if self.islands_on() && !gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Browser) {
+            let project = match owner {
+                BrowserRuntimeOwner::Live => self.browser_tabs_project_id.clone(),
+                BrowserRuntimeOwner::Parked(project_id) => Some(project_id),
+            };
+            if let Some(project) = project {
+                self.islands_show_browser_tab(project, tab_id, cx);
+            }
+            return;
+        }
         let tabs = match &owner {
             BrowserRuntimeOwner::Live => Some(&mut self.browser_tabs),
             BrowserRuntimeOwner::Parked(project_id) => {

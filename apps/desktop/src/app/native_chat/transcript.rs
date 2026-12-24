@@ -130,7 +130,13 @@ impl NativeChatView {
                 this.max_w(px(self.transcript_column_cap(p)))
             })
             .when_some(self.held_text_width, |this, width| {
-                this.flex_shrink_0().w(px(width)).max_w(px(width))
+                // Wider than the pane still is, it keeps its left edge in view instead of its
+                // middle: this margin takes back what centring puts outside.
+                let over = (width - self.bounds.get().size.width.as_f32()).max(0.0);
+                this.flex_shrink_0()
+                    .w(px(width))
+                    .max_w(px(width))
+                    .ml(px(over))
             })
     }
 
@@ -149,15 +155,15 @@ impl NativeChatView {
 
     /// The transcript list's own width: the pane less the minimap's column and its mirror
     /// (minimap.rs).
-    fn transcript_list_width(&self, p: &ChatAppearance) -> f32 {
-        let gutter = self.minimap_gutter(p).map_or(0.0, |gutter| gutter.as_f32());
-        self.bounds.get().size.width.as_f32() - 2.0 * gutter
+    fn transcript_list_width(&self, pane: f32, p: &ChatAppearance) -> f32 {
+        let gutter = self.minimap_gutter_in(px(pane), p);
+        pane - 2.0 * gutter.map_or(0.0, |gutter| gutter.as_f32())
     }
 
     /// The width the rows' column takes when nothing holds it (render.rs): the list, capped at
     /// `transcript_column_cap`.
-    pub(super) fn transcript_text_width(&self, p: &ChatAppearance) -> f32 {
-        self.transcript_list_width(p)
+    pub(super) fn transcript_text_width(&self, pane: f32, p: &ChatAppearance) -> f32 {
+        self.transcript_list_width(pane, p)
             .min(self.transcript_column_cap(p))
     }
 
@@ -823,9 +829,8 @@ impl NativeChatView {
                     )
                     .into_any_element();
             }
-            let indicator = indicator.map(|(icon, slots)| {
-                // Each 24px slot after the first adds its own width and the 2px gap between them.
-                let offset = 31.0 + 26.0 * slots.saturating_sub(1) as f32;
+            let indicator = indicator.map(|(icon, width)| {
+                let offset = 7.0 + width;
                 div()
                     .absolute()
                     .bottom(px(11.0 * s))

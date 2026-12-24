@@ -2,7 +2,7 @@
 //!
 //! - `/api/saveDictationRecording` `{id, offset, chunk (base64), done?, createdAt, durationMs,
 //!   client, dismissed?, language?, transcribe?}`: one piece of a recording's WAV (pieces under
-//!   1 MiB, so the ordinary body limit holds); answers `{received, partialText?}` and, after `done`,
+//!   1 MiB, so the ordinary body limit holds); answers `{received, partialText?, partialMs?}` and, after `done`,
 //!   `{dictation}`. `partialText` is what Hex heard so far while the client still records
 //!   (`speech/hex_live.rs`). `transcribe` with the last piece starts the transcription at once: the
 //!   client's `/api/transcribeDictation` then waits for that one.
@@ -14,6 +14,9 @@
 //!   file is there, `waitingForHex` that it is transcribed by itself once Hex is ready.
 //! - `/api/readDictationAudio` `{id}`: the audio as base64, for a client on another device.
 //! - `/api/deleteDictation` `{id}`.
+//! - `/api/noteDictationRequest` `{id, request?: {text, note, pictures: [{number, path}]}, sentTo?}`:
+//!   what Hey Ghostex made of a recording and which chat got it. Only from this computer: the
+//!   pictures are files of its own.
 
 use axum::http::StatusCode;
 use base64::Engine as _;
@@ -29,6 +32,7 @@ use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse
 
 /// Base64 of a piece may not exceed the 1 MiB JSON limit.
 const MAX_PIECE_BYTES: usize = 640 * 1024;
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
 
 fn failure(code: &'static str, message: impl Into<String>) -> DomainStateError {
     DomainStateError {
@@ -109,9 +113,13 @@ async fn route(state: &AppState, path: &str, body: &Value) -> Result<Value, Doma
             } else {
                 id_param(&params)?
             };
-            let recording = transcribe::transcribe(state, &id)
-                .await
-                .map_err(|message| failure("notFound", message))?;
+            let here = params.get("onThisComputer").and_then(Value::as_bool) == Some(true);
+            let transcribed = if here {
+                transcribe::transcribe_here(state, &id).await
+            } else {
+                transcribe::transcribe(state, &id).await
+            };
+            let recording = transcribed.map_err(|message| failure("notFound", message))?;
             Ok(json!({"dictation": recording.to_client(&paths)}))
         }
         "/api/dismissDictation" => {
@@ -176,6 +184,29 @@ async fn route(state: &AppState, path: &str, body: &Value) -> Result<Value, Doma
                 "audioBase64": base64::engine::general_purpose::STANDARD.encode(audio),
             }))
         }
+        "/api/noteDictationRequest" => {
+            let id = id_param(&params)?;
+            let request = params
+                .get("request")
+                .filter(|request| request.is_object())
+                .cloned();
+            if request
+                .as_ref()
+                .is_some_and(|request| request.to_string().len() > MAX_REQUEST_BYTES)
+            {
+                return Err(failure("badRequest", "That request is too long."));
+            }
+            let sent_to = params
+                .get("sentTo")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let recording = {
+                let paths = paths.clone();
+                blocking(move || recordings::note_request(&paths, &id, request, sent_to.as_deref()))
+                    .await?
+            };
+            Ok(json!({"dictation": recording.to_client(&paths)}))
+        }
         "/api/deleteDictation" => {
             let id = id_param(&params)?;
             hex_live::cancel(&id);
@@ -232,9 +263,11 @@ async fn save(state: &AppState, params: &Map<String, Value>) -> Result<Value, Do
                 })
                 .map(str::to_string),
         });
+    // Hey Ghostex hears "over" in the live words, so it asks for them whatever Dictate's engine is.
+    let live_words = params.get("liveWords").and_then(Value::as_bool) == Some(true);
     let transcribe_now = params.get("transcribe").and_then(Value::as_bool) == Some(true);
     let paths = state.paths.clone();
-    let (saved, heard) = {
+    let (saved, heard, until) = {
         let paths = paths.clone();
         let id = id.clone();
         blocking(move || {
@@ -248,8 +281,9 @@ async fn save(state: &AppState, params: &Map<String, Value>) -> Result<Value, Do
                     done,
                 },
             )?;
-            let heard = hex_live::piece(&id, offset, &chunk, last, || live_start(&paths));
-            Ok((saved, heard))
+            let heard =
+                hex_live::piece(&id, offset, &chunk, last, || live_start(&paths, live_words));
+            Ok((saved, heard, hex_live::heard_until(&id)))
         })
         .await?
     };
@@ -258,6 +292,10 @@ async fn save(state: &AppState, params: &Map<String, Value>) -> Result<Value, Do
             let mut answer = json!({"received": received});
             if let Some(heard) = heard {
                 answer["partialText"] = json!(heard);
+            }
+            // Up to where in the recording those words go.
+            if let Some(until) = until {
+                answer["partialMs"] = json!(until.as_millis() as u64);
             }
             answer
         }
@@ -283,12 +321,13 @@ async fn save(state: &AppState, params: &Map<String, Value>) -> Result<Value, Do
     })
 }
 
-/// What a live transcription starts with, when Hex is what transcribes.
-fn live_start(paths: &crate::paths::GxserverPaths) -> Option<hex_live::Start> {
+/// What a live transcription starts with, when Hex is what transcribes or `always` asks for it.
+fn live_start(paths: &crate::paths::GxserverPaths, always: bool) -> Option<hex_live::Start> {
     let settings = dictate::current_settings(paths);
-    (settings.engine == Engine::Hex).then(|| hex_live::Start {
+    (always || settings.engine == Engine::Hex).then(|| hex_live::Start {
         discovery: hex::discovery_file(&paths.home_dir),
         model: settings.hex_model.clone(),
         language: settings.language_hint().map(str::to_string),
+        words_needed: always,
     })
 }

@@ -448,6 +448,20 @@ fn claude_compaction(line: &str) -> Option<ClaudeCompaction> {
     })
 }
 
+/// The row the conversation sits on once `prompt` is rewound. The first prompt after a rewind hangs off the note Claude writes when it starts again, which stands after the rewound messages: that note is passed, or they would show again.
+fn row_before(rows: &[ClaudeTranscriptRow], prompt: &ClaudeTranscriptRow) -> Option<String> {
+    let mut before = prompt.lineage.parent_id.clone()?;
+    for row in rows.iter().rev() {
+        if row.lineage.id == before && row.lineage.start_hook {
+            let Some(above) = row.lineage.parent_id.clone() else {
+                break;
+            };
+            before = above;
+        }
+    }
+    Some(before)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ClaudeRewindTarget {
     /// `uuid` of the row the caller named.
@@ -656,7 +670,7 @@ fn resolve_rewind_target(
     }
     Ok(ClaudeRewindTarget {
         message_id: target.lineage.id.clone(),
-        leaf_id: target.lineage.parent_id.clone(),
+        leaf_id: row_before(&rows, target),
         first_line,
         confirm_cap: claude_confirm_quote_cap(&text),
         prompts_after: prompts.len() - position - 1,
@@ -1325,6 +1339,16 @@ async fn rewind_session_chat(
         });
     }
     let target = resolve_session_chat_send_target(state, params, "rewindSessionChat")?;
+    if crate::server::blocking_section(|| {
+        crate::joined_chat::from_before_the_change(&target.session, &message_id)
+    })
+    .await
+    {
+        return Err(DomainStateError {
+            code: "beforeChange",
+            message: "This message is from before the chat changed agent or place, so it can't be edited. You can fork from it.".to_string(),
+        });
+    }
     let agent = crate::session_chat_follower::session_chat_agent_for_session(&target.session);
     if agent.as_deref() == Some("opencode") && !crate::acp::session_is_acp(&target.session) {
         let id = crate::session_chat_opencode::session_id(&target.session)?;

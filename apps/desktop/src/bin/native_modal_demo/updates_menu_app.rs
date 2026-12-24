@@ -74,8 +74,8 @@ pub(crate) mod gx_chat {
     }
 
     pub(crate) mod session_directory {
-        pub(crate) fn machine_icon(_machine_id: &str) -> &'static str {
-            "titlebar/device-desktop.svg"
+        pub(crate) fn machine_icon(_machine_id: &str) -> crate::native_modal_kit::ComputerGlyph {
+            crate::native_modal_kit::ComputerGlyph::PLAIN
         }
     }
 }
@@ -139,7 +139,23 @@ pub(crate) mod consts {
 #[path = "../../app/helpers/indicator_animation.rs"]
 mod indicator_animation;
 
+/// A menu's key column, as the app draws it.
+#[allow(dead_code)]
+#[path = "../../app/helpers/menu_letters.rs"]
+pub(crate) mod menu_letters;
+
 pub(crate) mod helpers {
+    pub(crate) use super::menu_letters;
+
+    /// The app's read also logs a slow one (helpers/clipboard_read.rs).
+    pub(crate) fn gpui_read_clipboard(
+        cx: &gpui::App,
+        _source: &'static str,
+    ) -> impl Future<Output = Option<gpui::ClipboardItem>> + 'static {
+        let read = cx.read_from_clipboard_async();
+        async move { read.await.ok().flatten() }
+    }
+
     use gpui::{FontWeight, Hsla, IntoElement, ParentElement as _, Styled as _, div, px, rgb, svg};
     use gpui_component::h_flex;
 
@@ -1055,6 +1071,14 @@ pub(crate) mod screenshot_mode {
 
     pub(crate) fn masked_string(text: impl Into<String>) -> String {
         text.into()
+    }
+
+    pub(crate) fn masked_markdown(text: &str) -> (String, Option<String>) {
+        (text.to_string(), None)
+    }
+
+    pub(crate) fn real_href(_shown: &str, _real: Option<&str>, href: &str) -> String {
+        href.to_string()
     }
 
     pub(crate) fn tooltip(

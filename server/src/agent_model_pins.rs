@@ -361,7 +361,8 @@ pub(crate) fn explicit_settings_default_model(
 ///   1. Explicit per-agent Settings > Agents choice (`agentDefaultModels.<family>`), with its
 ///      `agentDefaultEfforts.<family>` when that model has the level, else the model's own level
 ///   2. Remembered "last used" choice picked in a chat (`launch_default(family)`)
-///   3. Concrete default from the agent's live model list (`preferred_default_model`), except
+///   3. For Codex, the model its own `config.toml` names (`codex_config_default_model`)
+///   4. Concrete default from the agent's live model list (`preferred_default_model`), except
 ///      OpenCode, whose own default is that model already, so its launch is left alone.
 ///
 /// A saved pick (1 and 2) starts on the newest version of its family this computer lists
@@ -460,6 +461,14 @@ pub(crate) fn launch_default_and_saved_pick(
                     None => (pin, None),
                 },
             );
+        }
+    }
+    if family == "codex" {
+        if let Some((model, effort)) = codex_config_default_model() {
+            return Some((
+                enriched_preview_pin(family, model, effort, None, None),
+                None,
+            ));
         }
     }
     // Cursor's `--model` flag rewrites `~/.cursor/cli-config.json` and rejects non-CLI names
@@ -1051,6 +1060,9 @@ pub(crate) fn apply_coordinator_choice(params: &mut Map<String, Value>, family: 
     );
     if let Some(effort) = pin
         .effort
+        .filter(|effort| {
+            ghostex_gx_chat_core::menus::orchestrator_effort::orchestrator_may_use(effort)
+        })
         .filter(|_| ghostex_gx_chat_core::protocol::coordinator_launch_takes_effort(family))
     {
         params.insert("agentEffort".to_string(), json!(effort));
@@ -1151,7 +1163,7 @@ fn observe_coordinator_switch(
     if !switched {
         return;
     }
-    let is_coordinator = crate::storage::open_gxserver_database(paths)
+    let users_switch = crate::storage::open_gxserver_database(paths)
         .ok()
         .and_then(|db| {
             crate::domain::DomainRepository::new(&db, server_id)
@@ -1159,10 +1171,25 @@ fn observe_coordinator_switch(
                 .ok()
                 .flatten()
         })
-        .is_some_and(|session| runtime_is_coordinator(&session));
-    if is_coordinator {
+        .is_some_and(|session| {
+            runtime_is_coordinator(&session) && !moved_by_safety_check(family, &session)
+        });
+    if users_switch {
         record_coordinator_choice(family, pin.clone());
     }
+}
+
+/// Whether the chat runs its model because a safety check stopped Claude, not because someone
+/// picked it. BLOCKING (reads the end of the transcript); asked only when a reading changed.
+///
+/// CDXC:Coordinators 2026-12-24 DECISION:
+/// User (Q2705, "Keep my default"): the other model a safety check moved a chat to stays that chat's own. It never replaces the model the user picked for coordinators, whether Claude switched by itself or the user chose to go on with it. Before, a coordinator on Fable that was moved once made the next one start on Opus. Other chats teach no default this way: Claude's always start on a named model.
+fn moved_by_safety_check(family: &str, session: &Value) -> bool {
+    family == "claude"
+        && session
+            .pointer("/runtimeSettings/agentSessionPath")
+            .and_then(Value::as_str)
+            .is_some_and(crate::session_chat_claude_model_change::runs_on_fallback_model)
 }
 
 /// The session's `runtimeSettings` record of what it was started on.
@@ -1357,6 +1384,26 @@ fn opencode_config_default_model() -> Option<(String, Option<String>)> {
         .filter(|v| !v.is_empty())
         .map(|v| v.to_ascii_lowercase());
     Some((model, variant))
+}
+
+/// The `(model, effort)` Codex's `config.toml` names, its active profile first.
+///
+/// CDXC:AgentProviders 2026-12-24 WHY: with no pick remembered (a new install, or `config.toml` edited since the last one) a new Codex chat was launched with `--model` on the newest Sol, so the model the user set in Codex itself never ran. It is pinned rather than left out of the launch because a Native Codex start without a model also takes the newest Sol (acp/driver_codex.rs). It is the user's exact choice, so it does not follow newer versions.
+fn codex_config_default_model() -> Option<(String, Option<String>)> {
+    if cfg!(test) {
+        return None;
+    }
+    let config = settings_snapshot("codex");
+    let first = |keys: [&str; 2]| {
+        keys.into_iter()
+            .filter_map(|key| config.get(key).and_then(Value::as_str))
+            .map(str::trim)
+            .find(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    let model =
+        first(["profileModel", "model"]).filter(|model| launchable_model("codex", model))?;
+    Some((model, first(["profileEffort", "effort"])))
 }
 
 fn settings_snapshot(family: &str) -> Value {

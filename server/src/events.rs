@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         Arc, OnceLock,
     },
     time::Duration,
@@ -118,9 +118,56 @@ struct EventHubInner {
     /// Events that can change what `/api/readPresentationSnapshot` returns
     /// (`presentation_change_count`). High-frequency chat streaming events do not bump this.
     presentation_changes: AtomicU64,
+    /// Client sockets open now that can show a chat (`viewer_count`).
+    viewers: AtomicUsize,
+    /// Authenticated client event-stream WebSockets open now across all stream modes
+    /// (`client_socket_count`), excluding gxserver's own internal `subscribe()` listeners.
+    client_sockets: AtomicUsize,
+    /// Freefall streams open now (`freefall_watched`).
+    freefall_sockets: AtomicUsize,
     pending_renderer_commands: Mutex<HashMap<String, oneshot::Sender<Value>>>,
     renderer_clients: Mutex<VecDeque<RendererClient>>,
     server_id: String,
+}
+
+/// One counted viewer (`GxserverEventHub::viewer_opened`); dropping it uncounts the socket however
+/// its handler ended.
+pub(crate) struct EventViewerGuard {
+    hub: GxserverEventHub,
+}
+
+impl Drop for EventViewerGuard {
+    fn drop(&mut self) {
+        self.hub.inner.viewers.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// One counted client event-stream socket (`GxserverEventHub::client_socket_opened`); dropping it
+/// uncounts the socket however its handler ended.
+pub(crate) struct EventClientSocketGuard {
+    hub: GxserverEventHub,
+}
+
+impl Drop for EventClientSocketGuard {
+    fn drop(&mut self) {
+        self.hub
+            .inner
+            .client_sockets
+            .fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+pub(crate) struct EventFreefallGuard {
+    hub: GxserverEventHub,
+}
+
+impl Drop for EventFreefallGuard {
+    fn drop(&mut self) {
+        self.hub
+            .inner
+            .freefall_sockets
+            .fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 #[derive(Clone)]
@@ -159,6 +206,9 @@ impl GxserverEventHub {
                 broadcasts: AtomicU64::new(0),
                 tray_changes: AtomicU64::new(0),
                 presentation_changes: AtomicU64::new(0),
+                viewers: AtomicUsize::new(0),
+                client_sockets: AtomicUsize::new(0),
+                freefall_sockets: AtomicUsize::new(0),
                 pending_renderer_commands: Mutex::new(HashMap::new()),
                 renderer_clients: Mutex::new(VecDeque::new()),
                 server_id: server_id.into(),
@@ -203,9 +253,47 @@ impl GxserverEventHub {
         self.inner.broadcast_tx.subscribe()
     }
 
-    /// Event-stream sockets open right now (each WebSocket subscribes once).
-    pub fn subscriber_count(&self) -> usize {
+    /// Receivers on the hub, gxserver's own included; who is looking is `viewer_count`.
+    #[cfg(test)]
+    pub(crate) fn subscriber_count(&self) -> usize {
         self.inner.broadcast_tx.receiver_count()
+    }
+
+    /// Counts one client socket that can show a chat, until the returned guard is dropped.
+    pub(crate) fn viewer_opened(&self) -> EventViewerGuard {
+        self.inner.viewers.fetch_add(1, Ordering::Relaxed);
+        EventViewerGuard { hub: self.clone() }
+    }
+
+    /// Client sockets open right now that can show a chat: the app, the web build, a phone.
+    ///
+    /// CDXC:SessionSleep 2026-12-23 WHY:
+    /// Auto Sleep pauses while a client that does not say what it shows is connected (`sweep_allowed` in session_auto_sleep.rs). It used to count the hub's broadcast receivers, and gxserver subscribes itself (the script extensions' session watcher, for as long as it runs), so with the app closed the count never reached zero and nothing slept. Count sockets, never `receiver_count()`.
+    pub(crate) fn viewer_count(&self) -> usize {
+        self.inner.viewers.load(Ordering::Relaxed)
+    }
+
+    /// Counts one open Freefall stream until the returned guard is dropped.
+    pub(crate) fn freefall_opened(&self) -> EventFreefallGuard {
+        self.inner.freefall_sockets.fetch_add(1, Ordering::Relaxed);
+        EventFreefallGuard { hub: self.clone() }
+    }
+
+    /// Whether somebody watches Freefall now.
+    pub(crate) fn freefall_watched(&self) -> bool {
+        self.inner.freefall_sockets.load(Ordering::Relaxed) > 0
+    }
+
+    /// Counts one authenticated client event-stream WebSocket until the returned guard is dropped.
+    pub(crate) fn client_socket_opened(&self) -> EventClientSocketGuard {
+        self.inner.client_sockets.fetch_add(1, Ordering::Relaxed);
+        EventClientSocketGuard { hub: self.clone() }
+    }
+
+    /// Authenticated client event-stream WebSockets open right now (all modes, including phone
+    /// notification sockets, excluding gxserver's own internal `subscribe()` listeners).
+    pub(crate) fn client_socket_count(&self) -> usize {
+        self.inner.client_sockets.load(Ordering::Relaxed)
     }
 
     pub fn client_channel(&self) -> (EventClientSender, EventClientReceiver) {
@@ -249,6 +337,10 @@ impl GxserverEventHub {
             .lock()
             .await
             .retain(|client| client.client_id != client_id);
+    }
+
+    pub async fn has_renderer_client(&self) -> bool {
+        self.open_renderer_client().await.is_some()
     }
 
     async fn open_renderer_client(&self) -> Option<RendererClient> {
@@ -410,9 +502,11 @@ fn event_affects_tray_status(event: &Value) -> bool {
         "sharedSettingsChanged"
             | "agentModelCatalogChanged"
             | "notificationFeedChanged"
+            | "inboxChanged"
             | "settingsSyncNote"
             | "sharingChanged"
             | "connectorsChanged"
+            | "flowLanesChanged"
             | "accountMetersChanged"
             | "cloudBoxesChanged"
             | "chatExtensionsChanged"
@@ -425,6 +519,7 @@ fn event_affects_tray_status(event: &Value) -> bool {
             | "workspaceGroupsChanged"
             | "remoteScreenStateChanged"
             | "remoteScreenApprovalRequested"
+            | "freefallStateChanged"
             | "approvalsChanged"
             | "switchRequest"
             | "switchRequestChanged"
@@ -448,13 +543,16 @@ fn event_affects_presentation_snapshot(event: &Value) -> bool {
         kind,
         "agentModelCatalogChanged"
             | "notificationFeedChanged"
+            | "inboxChanged"
             | "settingsSyncNote"
             | "sharingChanged"
             | "connectorsChanged"
+            | "flowLanesChanged"
             | "accountMetersChanged"
             | "cloudBoxesChanged"
             | "remoteScreenStateChanged"
             | "remoteScreenApprovalRequested"
+            | "freefallStateChanged"
             | "approvalsChanged"
             | "approvalRequestsChanged"
             | "switchRequest"

@@ -145,6 +145,10 @@ pub fn side_state_moves_with_folded(
             .as_ref()
             .is_some_and(|times| &session.agent_restarted_at != times)
         || side
+            .secret_lines
+            .as_ref()
+            .is_some_and(|lines| session.secret_lines.as_ref() != Some(lines))
+        || side
             .unavailable_modes
             .as_ref()
             .is_some_and(|modes| &session.unavailable_modes != modes)
@@ -158,7 +162,7 @@ pub fn side_state_moves_with_folded(
             .is_some_and(|reload| &session.connectors_reload != reload)
         || side
             .non_cli_mode
-            .is_some_and(|mode| session.non_cli_mode != mode)
+            .is_some_and(|mode| session.non_cli_mode != Some(mode))
         || side
             .quote_pills
             .is_some_and(|pills| session.quote_pills != pills)

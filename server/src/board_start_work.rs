@@ -793,7 +793,11 @@ fn percent_decode(value: &str) -> String {
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16) {
+            // `None` when the two bytes after `%` cut a character in half (`%aé`).
+            if let Some(byte) = value
+                .get(index + 1..index + 3)
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            {
                 decoded.push(byte);
                 index += 3;
                 continue;
@@ -1402,5 +1406,13 @@ mod tests {
         assert!(prompt.contains("No prompt provided."));
         assert!(prompt.contains("- `bd comment gx-12 \"<summary>\"`"));
         assert!(prompt.contains("- When done: `bd close gx-12`"));
+    }
+
+    #[test]
+    fn a_chat_shows_the_card_without_ghostexs_steps() {
+        crate::session_chat_queue_runtime::ghostex_mark_check::shows(
+            &build_board_bead_work_prompt("gx-12", "GX-12", "Fix login", Some("It does nothing.")),
+            "Work on bead gx-12 (GX-12): Fix login\n\nIt does nothing.",
+        );
     }
 }

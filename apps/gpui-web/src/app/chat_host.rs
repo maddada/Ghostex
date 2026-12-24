@@ -386,6 +386,30 @@ impl GhostexGpuiApp {
                 crate::shared_settings::install(settings);
                 cx.refresh_windows();
             }
+            // "Turn off Unsend" in the three dots beside a waiting message (native_chat/unsend.rs).
+            Some(crate::app::native_chat::unsend::TURN_OFF_HOST_ACTION) => {
+                let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
+                    .object()
+                    .clone();
+                settings.insert("chatUnsend".into(), false.into());
+                crate::shared_settings::install(settings);
+                cx.refresh_windows();
+                cx.spawn(async move |_, _| {
+                    let _ = crate::app::gx_store::gx_rpc(
+                        None,
+                        "/api/dispatchRendererCommand",
+                        json!({
+                            "action": "updateSettingsPatch",
+                            "payload": {
+                                "patch": { "chatUnsend": false },
+                                "source": "chat:unsend",
+                            },
+                        }),
+                    )
+                    .await;
+                })
+                .detach();
+            }
             Some("disableOfferCompactBeforeSending") => {
                 let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
                     .object()
@@ -415,7 +439,9 @@ impl GhostexGpuiApp {
                 let choice = message["choice"]
                     .as_str()
                     .or_else(|| message["params"]["choice"].as_str())
-                    .filter(|choice| matches!(*choice, "compact" | "send"))
+                    .filter(|choice| {
+                        ghostex_gx_chat_core::composer::compact_prompt::is_saved_pick(choice)
+                    })
                     .map(str::to_string);
                 if let Some(choice) = choice {
                     let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
@@ -870,11 +896,11 @@ impl GhostexGpuiApp {
                     self.dispatch_gpui_app_modal_toast(level, text, "", cx);
                 }
             }
-            Some("pickAttachments" | "attachPath") => self.web_chat_needs_app_toast(
-                "Attaching files from disk is not available in the browser",
-                "Paste an image into the composer, or attach it in the Ghostex app.",
-                cx,
-            ),
+            Some("pickAttachments" | "attachPath") => {
+                if let Some((_, view)) = self.native_chats.get(session) {
+                    super::web_host::browser_files::pick(view.downgrade(), cx);
+                }
+            }
             Some("promptEditor") => self.web_chat_needs_app_toast(
                 "The prompt editor is not available in the browser",
                 "Open it from the Ghostex app.",
@@ -936,6 +962,20 @@ impl GhostexGpuiApp {
             Some("openSettingsPage") => self.web_chat_needs_app_toast(
                 "Settings are in the Ghostex app",
                 match message["page"].as_str() {
+                    // An automatic compaction's row names its setting; the compact card, only the
+                    // row that says when it asks.
+                    Some("extensions") => {
+                        "Quick Compact is in Settings > Extensions in the Ghostex app."
+                    }
+                    Some("agents")
+                        if message["setting"].is_string()
+                            && message["setting"] != "offerCompactBeforeSending" =>
+                    {
+                        "Search for compact in Settings > Agents in the Ghostex app."
+                    }
+                    Some("agents") if message["search"].is_string() => {
+                        "Choose when it asks in Settings > Agents > Defaults in the Ghostex app."
+                    }
                     Some("agents") => {
                         "Install or turn on agents in Settings > Agents in the Ghostex app."
                     }
@@ -1081,8 +1121,7 @@ impl GhostexGpuiApp {
     }
 
     /// A session's own controls in the chat's More actions menu (Rename, Sleep, Delayed actions,
-    /// Close After Done, Fork, Full Reload, Handoff / Export, Switch Account) and the model
-    /// picker's handoff: the commands the sidebar row's menu sends for the same session, through
+    /// Close After Done, Fork, Full Reload, Export, Switch Account): the commands the sidebar row's menu sends for the same session, through
     /// the same store handlers, as the desktop's terminal bar does
     /// (`gx_store/terminal_lifecycle/runtime_actions.rs`).
     fn web_chat_session_control(
@@ -1151,32 +1190,26 @@ impl GhostexGpuiApp {
                 return true;
             }
             Some("exportTranscript") => {
-                self.git_export_session_transcript(&row, None, cx);
+                self.git_export_session_transcript(&row, cx);
                 return true;
             }
             Some("changeChiefAgent") => {
                 self.change_chief_agent_from_chat(session, message, cx);
                 return true;
             }
-            Some("handoffToModel") => {
-                let text = |key: &str| message[key].as_str().map(str::trim).unwrap_or_default();
-                let (provider, model) = (text("provider"), text("model"));
-                if matches!(
-                    provider,
-                    "claude" | "codex" | "cursor" | "grok" | "antigravity" | "opencode"
-                ) && !model.is_empty()
-                {
-                    let effort = text("effort");
-                    self.git_export_session_transcript(
-                        &row,
-                        Some(crate::app::gx_store::git::HandoffTarget {
-                            provider: provider.to_string(),
-                            model: model.to_string(),
-                            effort: (!effort.is_empty()).then(|| effort.to_string()),
-                        }),
-                        cx,
-                    );
-                }
+            // The where pill's project and computer lists (gx_store/chat_move.rs).
+            Some("moveChat") => {
+                let from = session.clone();
+                self.gx_store_move_chat(
+                    session.clone(),
+                    message,
+                    move |app, answer, cx| {
+                        if let Some((_, chat)) = app.native_chats.get(&from).cloned() {
+                            chat.update(cx, |chat, cx| chat.invoke(answer, cx));
+                        }
+                    },
+                    cx,
+                );
                 return true;
             }
             Some("switchAccount") => {

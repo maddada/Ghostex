@@ -28,6 +28,7 @@ const ANTIGRAVITY_SPEC: AcpAgentSpec = AcpAgentSpec {
     // (isolated from any `toolPermission: always-proceed` in the user's CLI settings.json) while
     // sharing the user's existing login and `~/.gemini/antigravity-cli/brain/` transcripts so
     // Ghostex's four live approval levels (Ask, Auto-edits, Auto, Full access) are authoritative.
+    // The user's saved permission rules are copied into that folder (acp/antigravity_rules.rs).
     acp_argv: &["agy", "acp", "--stdio", "--cli_dir_name", "ghostex-acp"],
     default_cli_bin: "agy",
     cli_resume_flag: "--conversation",
@@ -1839,6 +1840,14 @@ pub fn build_cli_switch_argv_with_options(
                     inner_args.push("--disable".to_string());
                     inner_args.push(feat);
                 }
+            }
+            if crate::coordinators::launched_as_v2_coordinator()
+                && !inner_args
+                    .iter()
+                    .any(|arg| arg.contains("project_doc_max_bytes"))
+            {
+                inner_args.push("-c".to_string());
+                inner_args.push(crate::coordinators::CODEX_SKIP_PROJECT_DOC_CONFIG.to_string());
             }
         }
         if let Some(instr) = profile

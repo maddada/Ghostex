@@ -81,6 +81,8 @@ pub struct UnifiedCrew {
     pub active_below: bool,
     /// Its older threads that are finished (`RowNesting::finished_threads`).
     pub finished: u16,
+    /// Every one of its older threads is a subworker (`RowNesting::older_are_subworkers`).
+    pub older_are_subworkers: bool,
     /// What its merged-worktrees banner says (`RowNesting::cleanup_offers`, `auto_cleaned`).
     pub cleanup_offers: u16,
     pub auto_cleaned: u16,
@@ -106,6 +108,7 @@ impl UnifiedCrew {
             older_threads: if self.older_row { self.older } else { 0 },
             older_threads_shown: self.older_shown,
             finished_threads: if self.older_row { self.finished } else { 0 },
+            older_are_subworkers: self.older_are_subworkers,
             cleanup_offers: self.cleanup_offers,
             auto_cleaned: self.auto_cleaned,
             auto_cleaned_undo: self.auto_cleaned_undo,
@@ -273,7 +276,7 @@ fn gather(
     let session = &row.session;
     let mut facts = Subtree {
         matched: row.matched,
-        listed: session.row.lead_linked
+        listed: (session.row.lead_linked && !session.row.is_subworker)
             || is_recent_thread(&session.row, now_ms)
             || needs_you(&session.row)
             || session.is_focused
@@ -355,12 +358,14 @@ fn lay_out(
     let (mut finished, mut cleanup_offers, mut auto_cleaned, mut auto_cleaned_undo) =
         (0_u16, 0_u16, 0_u16, 0_u16);
     let mut kept = KeptTally::default();
+    let mut older_are_subworkers = true;
     for child in &mut row.threads {
         let session = &child.session.row;
+        if !child.shown && is_finished_thread(session) && (!lead_parent || session.is_subworker) {
+            bump(&mut finished);
+        }
+        older_are_subworkers &= child.shown || session.is_subworker;
         if !lead_parent {
-            if !child.shown && is_finished_thread(session) {
-                bump(&mut finished);
-            }
             child.cleanup_in_banner = offer_in_banner(session, &row.session.row);
             if child.cleanup_in_banner {
                 bump(&mut cleanup_offers);
@@ -387,46 +392,22 @@ fn lay_out(
         let listed_child = child.shown;
         child.shown = if narrowed || forced {
             child.subtree_matched
-        } else if lead_parent {
+        } else if lead_parent && !session.is_subworker {
             true
         } else {
             listed_child || older_shown || (narrowing && child.subtree_matched)
         };
     }
     tally.approval = approvals_below(row);
-    // As the Project list's (sidebar_view/threads.rs): a lead's linked sessions with its own, and
-    // the red dot while a worker under it waits on the user alone; never a worker's own dot
-    // (CDXC:Coordinators 2026-12-07 in sidebar_view/view.rs `SessionRow::is_worker`), and the
-    // yellow dot while a worker under it works (`SessionRow::crew_working_dot`).
-    let mut team_status = FoldedStatus::default();
-    let mut linked = false;
-    let mut workers_need_you = false;
-    let mut workers_working = false;
-    let mut stack: Vec<&UnifiedRow> = row.threads.iter().collect();
-    while let Some(next) = stack.pop() {
-        let thread = &next.session.row;
-        if thread.thread_state.as_deref() != Some("done") {
-            if thread.is_worker() {
-                workers_need_you |= thread.needs_user_only;
-                workers_working |= thread.worker_is_working();
-            } else {
-                team_status.add(thread);
-                linked = true;
-            }
-        }
-        stack.extend(next.threads.iter());
+    let mut below: Vec<&UnifiedRow> = Vec::new();
+    for child in &row.threads {
+        walk_tree(child, &mut below);
     }
-    if linked {
-        team_status.add(&row.session.row);
-    } else if let Some(dot) = row
-        .session
-        .row
-        .crew_working_dot(workers_working, workers_need_you)
-    {
-        team_status = dot;
-    }
-    // No red dot while the crew badge is red: it says a worker waits for approval already.
-    team_status.approval |= workers_need_you && tally.approval == 0;
+    let team_status = crew_team_status(
+        &row.session.row,
+        below.iter().map(|thread| &*thread.session.row),
+        tally.approval > 0,
+    );
     let folded_status = if open {
         FoldedStatus::default()
     } else {
@@ -441,7 +422,7 @@ fn lay_out(
         older: u16::try_from(total - listed).unwrap_or(u16::MAX),
         older_shown,
         held_open: match_below && (narrowed || query),
-        older_row: !lead_parent && open && !narrowed && !forced && total > listed,
+        older_row: open && !narrowed && !forced && total > listed,
         badge: RowNesting {
             threads: tally,
             ..RowNesting::default()
@@ -453,6 +434,7 @@ fn lay_out(
         contains_active: false,
         active_below: false,
         finished,
+        older_are_subworkers,
         cleanup_offers,
         auto_cleaned,
         auto_cleaned_undo,
@@ -462,6 +444,41 @@ fn lay_out(
         let matched = child.subtree_matched;
         lay_out(child, folds, query, narrowing, matched);
     }
+}
+
+/// What a row with threads draws in place of its own dot (`RowNesting::team_status`), from every
+/// row under it at any depth. `crew_is_red` says its crew badge is.
+///
+/// As the Project list's (sidebar_view/threads.rs): a lead's linked sessions with its own, and the
+/// red dot while a worker under it waits on the user alone; never a worker's own dot
+/// (CDXC:Coordinators 2026-12-07 in sidebar_view/view.rs `SessionRow::is_worker`), and the yellow
+/// dot while a worker under it works (`SessionRow::crew_working_dot`).
+fn crew_team_status<'a>(
+    row: &SessionRow,
+    below: impl Iterator<Item = &'a SessionRow>,
+    crew_is_red: bool,
+) -> FoldedStatus {
+    let mut status = FoldedStatus::default();
+    let mut linked = false;
+    let mut workers_need_you = false;
+    let mut workers_working = false;
+    for thread in below.filter(|thread| thread.thread_state.as_deref() != Some("done")) {
+        if thread.is_worker() {
+            workers_need_you |= thread.needs_user_only;
+            workers_working |= thread.worker_is_working();
+        } else {
+            status.add(thread);
+            linked = true;
+        }
+    }
+    if linked {
+        status.add(row);
+    } else if let Some(dot) = row.crew_working_dot(workers_working, workers_need_you) {
+        status = dot;
+    }
+    // No red dot while the crew badge is red: it says a worker waits for approval already.
+    status.approval |= workers_need_you && !crew_is_red;
+    status
 }
 
 /// Sessions under `row`, at any depth, waiting for approval: they turn every crew count above them

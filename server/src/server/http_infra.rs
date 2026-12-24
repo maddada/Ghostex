@@ -124,6 +124,9 @@ pub(crate) fn json_body_limit_bytes(endpoint_path: &str) -> usize {
     } else if endpoint_path == crate::settings_sync::EXCHANGE_ENDPOINT {
         // Synced skills carry their files (up to 8 MB together, base64 in the entries).
         32 * 1024 * 1024
+    } else if endpoint_path == crate::joined_chat::computer::UNPACK_ENDPOINT {
+        // A whole chat with its pictures and files (joined_chat/computer.rs).
+        crate::joined_chat::computer::PACK_MAX_BYTES + 1024 * 1024
     } else if endpoint_path == crate::visual_pages::IMPORT_VISUAL_PAGE_ANSWERS_ENDPOINT {
         crate::visual_pages::IMPORT_VISUAL_PAGE_ANSWERS_BODY_LIMIT_BYTES
     } else if endpoint_path == crate::visual_pages::PUBLISH_VISUAL_PAGE_ENDPOINT {
@@ -150,11 +153,13 @@ pub(crate) async fn read_json_body(
     }
     let idle = std::time::Duration::from_secs(crate::constants::GXSERVER_BODY_IDLE_TIMEOUT_SECS);
     let mut stream = body.into_data_stream();
-    let mut bytes = Vec::with_capacity(
+    // Wiped when dropped: a body can hold a password (agent_cli/password_prompt.rs), and freed
+    // memory would keep it.
+    let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(
         declared
             .unwrap_or(0)
             .min(GXSERVER_JSON_BODY_LIMIT_BYTES as u64) as usize,
-    );
+    ));
     loop {
         match tokio::time::timeout(idle, stream.next()).await {
             Ok(None) => break,

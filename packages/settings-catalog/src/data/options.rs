@@ -664,6 +664,16 @@ pub const CLAUDE_IDLE_COMPACT_MIN_TOKENS_OPTIONS: &[Opt] = &[
     opt("500K", "500000"),
 ];
 
+/// When the card before sending asks (`compactBeforeSendingAbove`). Settings adds Never, which is
+/// `offerCompactBeforeSending` off (packages/gx-chat-core/src/composer/compact_prompt.rs).
+pub const COMPACT_BEFORE_SENDING_ABOVE_OPTIONS: &[Opt] = &[
+    opt("Automatic", "auto"),
+    opt("200K", "200000"),
+    opt("300K", "300000"),
+    opt("400K", "400000"),
+    opt("500K", "500000"),
+];
+
 /// An agent's own Compact chats above for its idle compaction: the page's size (Inherit) or one of
 /// its own (server/src/agents/idle_compaction.rs). Settings shows the first as "Inherit (200K)".
 pub const AGENT_IDLE_COMPACT_ABOVE_OPTIONS: &[Opt] = &[
@@ -777,6 +787,11 @@ pub const CONFIRM_SESSION_CLOSE_OPTIONS: &[Opt] = &[
 pub const PINNED_SESSION_ORDER_OPTIONS: &[Opt] = &[
     opt("Manual (drag to rearrange)", "manual"),
     opt("Most recently updated", "recent"),
+];
+
+pub const SIDEBAR_WHEN_CLOSED_OPTIONS: &[Opt] = &[
+    opt("Keep a narrow column", "column"),
+    opt("Hide it fully", "hidden"),
 ];
 
 /// CDXC:Sidebar 2026-10-30 DECISION:

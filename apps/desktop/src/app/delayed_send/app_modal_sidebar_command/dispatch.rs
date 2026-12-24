@@ -39,6 +39,7 @@ impl GhostexGpuiApp {
             "updateSettings"
             | "updateSettingsPatch"
             | "openExternalUrl"
+            | "sendDictationTo"
             | "setAppIcon"
             | "pickTerminalBackgroundImageFile"
             | "pickWindowGlassImageFile"
@@ -76,6 +77,15 @@ impl GhostexGpuiApp {
             | "setProjectDocsDirectory" => {
                 self.handle_gpui_app_modal_settings_command(command_type, command, cx);
             }
+            "requestMacPermissions"
+            | "allowMacPermission"
+            | "allowAllMacPermissions"
+            | "stopMacPermissions"
+            | "restartForMacPermission"
+            | "showMacPermissionList"
+            | "openMacPermissions" => {
+                self.handle_mac_permissions_message(command_type, command, cx);
+            }
             "refreshDaemonSessions"
             | "killDaemonSession"
             | "killTerminalDaemon"
@@ -104,10 +114,6 @@ impl GhostexGpuiApp {
             | "uninstallSpaceo"
             | "checkSpaceoUpdate"
             | "repairSpaceo"
-            | "requestToolPermissionStatus"
-            | "grantToolPermission"
-            | "restartSpaceo"
-            | "restartCuaDriver"
             | "runManagedToolTerminalCommand"
             | "openLinuxAppImageUpdate"
             | "openShownCommandTerminal"
@@ -142,7 +148,6 @@ impl GhostexGpuiApp {
             | "updates"
             | "requestRemoteMachineConnectStates"
             | "requestDictateDevices"
-            | "hexInstallRun"
             | "hexOpen"
             | "addProjectDialogRequest"
             | "pickReplacementProjectFolder"
@@ -158,7 +163,6 @@ impl GhostexGpuiApp {
             | "commitWorktreeBeforeDelete"
             | "revealExportedTranscript"
             | "cancelExportSessionTranscript"
-            | "startExportedTranscriptConversation"
             | "runExportSessionTranscript"
             | "savePinnedPrompt"
             | "renameSession"

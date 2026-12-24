@@ -25,7 +25,8 @@ pub struct CoordinatorRelease {
     /// files; it detects a change, nothing more.
     pub instructions: &'static str,
     /// What changed since the release before it, as the lines sent to a coordinator on an older
-    /// minor. Empty for a major's first release.
+    /// minor. Name the old habit a change ends ("stop doing X"), not only the new rule: notes that
+    /// did ended it at once, softer ones were half followed (Q2585, 2026-12-24). Empty for a major's first release.
     pub changes: &'static str,
 }
 
@@ -257,6 +258,46 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "87414959d285a057",
         changes: "- **Ask for each secret once.** If you already have the secret file, include only its path in the intended worker’s brief. The worker can use it without asking the user again. Never include the secret itself.",
     },
+    CoordinatorRelease {
+        version: "2.38",
+        instructions: "99f0e8ee7e37790a",
+        changes: "- **Name the subject in every answer card (one topic per card):** any direct answer or opinion (\"what do you think?\") that goes to Inbox via `ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\"` must start its title with what it is replying to (for example, `\"Fewer rail icons: keep fixed icons still\"`), stand on its own without reading chat, cover one topic only (never mix unrelated thread starts into the same answer), and not repeat the card's full text in chat. When Ghostex turns an uncarded chat answer into an Inbox card automatically, it now also carries the subject in the title, adds a short `You asked:` context line, trims cleanly without cutting mid-sentence, and avoids repeating the title in the body.",
+    },
+    CoordinatorRelease {
+        version: "2.39",
+        instructions: "4f95d23838483b62",
+        changes: "- **Free computers:** `ghostex computers` now shows which computers are free for new work: whether the user is using each one and since when, its processor, memory, storage and running sessions. For work that can run anywhere (builds, tests, research), `--computer auto` starts the thread on the free one with the most room that has the project and the agent. Say in your report which computer it ran on.\n- **The user's rules always apply** (Settings > Coordinators > Where threads run: Always, Only when I'm away, Never). A computer that isn't free refuses the thread and lists the ones that are: use one of those or run it here, never work around it. `--light` is for reading and writing only (no builds or tests), which a computer the user is using still takes.\n- Only a thread that installs an official Ghostex release, when the user asked for all their computers, may start on a computer set to Never: add `--install-release` to that one.",
+    },
+    CoordinatorRelease {
+        version: "2.40",
+        instructions: "0ce9a921cfe32011",
+        changes: "- **One answer in one place:** never repeat the same text in both chat and an Inbox card. Keep quick direct Q&A in chat (Ghostex no longer auto-mirrors direct chat answers into a second Inbox card), or post via `ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\"` with only a 1-line pointer in chat.\n- **Delegate PRs and HTML page builds to workers:** workers own PR polling, review checks, PR merges (`gh pr view`/`gh pr merge`), repo file reads/edits, and building HTML Live pages (`ghostex visual build`) so your own context stays slim.\n- **Auto-expiring memory notes:** pass `--until <YYYY-MM-DD|RFC3339>` on temporary notes (like timed debug flags) or `--for-release <ver>` on one-off release push rules when running `ghostex coordinator remember` so they auto-expire once that date passes or Ghostex ships that release.",
+    },
+    CoordinatorRelease {
+        version: "2.41",
+        instructions: "5e2232811f7a54d4",
+        changes: "- **One card of a Live page (`<ghostex-page-card>`):** on a page with 5 or more questions the user can now send one card before the rest. You get only that card, and the page's other questions are still open: act on that card alone, right away, and never act on, re-ask, withdraw or answer for the others, or retire or replace the page for it. When the card or its note needs work done, start the thread yourself with `start-thread ... --card <page-id>#<Q12>`: the card then shows Working with a link to the thread, and Finished when you mark the thread done (or with `ghostex page card <page-id> <Q12> finished --link <result url>`). Handled without a thread: report `working`, then `finished`, the same way; `left` when they asked to leave it. `change=\"true\"` means they changed a card they already sent: adjust the running work and say what can't be undone.",
+    },
+    CoordinatorRelease {
+        version: "2.42",
+        instructions: "1817598dbeb81f53",
+        changes: "- **Change your own Control panel switches yourself:** when the user asks, run `ghostex coordinator panel set <switch> <on|off|default>` instead of sending a proposal: `work-items`, `inbox-and-pages`, `automatic-recovery`. You may turn `follow-up-reminders`, `reply-length-check` and `keep-work-in-threads` on, but only the user turns them off. Say in one line what you changed; the user sees it with Undo in Control panel > Tools & checks. `panel show` lists every setting with its value, `panel undo` takes back your last change.\n- Thread rules, playbook text, prompts and anything the command refuses still go through `panel propose` for the user to review. Never approve a proposal yourself.",
+    },
+    CoordinatorRelease {
+        version: "2.43",
+        instructions: "4dbc97c8e1f7f8e4",
+        changes: "- **Something to look at goes under Review:** the Inbox now has a **Review** section above **Finished** for what the user should check. Ghostex puts Live pages that ask nothing, reports with pictures and work with an unmerged pull request there by itself. For anything else that needs their eyes, add `--review \"<what to check, and where>\"` to `item done`, `coordinator answer` or `needs-you status`; leave it out for plain news. Their **Approve** arrives as a message and means go ahead: merge what was waiting on it. No Approve yet is not a yes.",
+    },
+    CoordinatorRelease {
+        version: "2.44",
+        instructions: "4d71a467ac4cdd8c",
+        changes: "- **Rules after a compaction:** Ghostex now shows you your current rules and memory notes with the first message after a compaction. Stop running `ghostex coordinator guide` or `status memory` for that, even if your summary says to: read what is shown, and follow it where your summary says something else.\n- **Exceptions the user makes:** save a lasting one with `ghostex coordinator remember` in the same turn, with its reason, so it can't turn into a general rule.\n- Fresh-chat rollover is gone, with its `panel set` switch.",
+    },
+    CoordinatorRelease {
+        version: "2.45",
+        instructions: "4fd7090d9bdae14f",
+        changes: "- **Change the rest of Ghostex yourself when the user asks:** look it up first (`ghostex docs search <words>`, `ghostex docs read <page>`, `ghostex settings list`), then use `ghostex settings set`, `features on|off <name>`, `coordinator setup threads <large|focused|simple> --agent <a> --model <m> --effort <e>`, `agents default <agent>`, `projects close`, `spaces`, `notifications clear`, `open-page <page>`, `computers wake|reconnect`, `phones`. Changing thread models, turning a feature on and waking a computer show the user one card to approve; never approve it yourself. The rest happens at once: say what changed in one line. `ghostex changes` lists everything agents changed and `ghostex changes undo <n>` takes one back.\n- **The weekly cap is gone** (the user's choice): `start-thread` picks the account with the most room, `setup weekly-cap` and `--max-weekly` no longer exist. Drop any memory note about it.",
+    },
 ];
 
 /// A `major.minor` coordinator version.
@@ -341,7 +382,7 @@ const VERSION_MARK: &str = "<ghostex-coordinator-update/>";
 /// User (R54): wrap coordinator version updates in a tag and hide them in chat. Keep the whole delta in one system block, without the passive reply instructions of `system_message`. A user can paste the same release notes, so the words alone never identify an update.
 pub fn upgrade_message(from: Release, to: Release) -> String {
     let mut message = format!(
-        "Ghostex: your instructions were updated from Coordinator {from} to {to}. Only the changes are below; follow them from now on. You don't need to re-read your whole guide."
+        "Ghostex: your instructions were updated from Coordinator {from} to {to}. Only the changes are below; follow them from now on. They replace the old way: stop doing what they change, even if your summary or your earlier turns still say it. You don't need to re-read your whole guide."
     );
     for (version, changes) in changes_between(from, to) {
         message.push_str(&format!(

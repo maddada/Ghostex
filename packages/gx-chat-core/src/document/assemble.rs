@@ -51,6 +51,9 @@ pub fn assemble_with(
     context: &ChatContext,
     cache: &mut AssembleCache,
 ) -> Document {
+    if composer::page_box::is_page_box(state) {
+        return composer::page_box::document(state, context);
+    }
     let mut document = Document::default();
     // Broadcast mode turned on or off: the kept work cards and dock hold the other words.
     let screen_mask = crate::transcript::screen_mask::mask_key(state);
@@ -78,15 +81,16 @@ pub fn assemble_with(
     let turns_slice = turns.as_deref().map_or(&[][..], Vec::as_slice);
     let (work_cards, open_asks) =
         crate::extras::work_cards::project_kept(state, context, &mut cache.work, turns_slice);
+    document.work_cards = ghostex_gx_protocol::Tri::Value(work_cards);
+    let work_dock =
+        crate::extras::work_cards::dock_kept(state, context, &mut cache.dock, turns_slice);
     document.open_questions = crate::questions::open_questions::project_with(
         state,
         context,
         &mut cache.question_list,
         &open_asks,
+        crate::questions::open_questions::inbox_asks(&work_dock),
     );
-    document.work_cards = ghostex_gx_protocol::Tri::Value(work_cards);
-    let work_dock =
-        crate::extras::work_cards::dock_kept(state, context, &mut cache.dock, turns_slice);
     document.work_dock = ghostex_gx_protocol::Tri::Value(work_dock.clone());
     document.work_asks_settled =
         ghostex_gx_protocol::Tri::Value(crate::extras::work_cards::settled_asks(state, context));
@@ -273,6 +277,10 @@ pub fn frame_parts_with_items(
     context: &ChatContext,
     items: std::sync::Arc<crate::transcript::items::TranscriptItems>,
 ) -> FrameParts {
+    // A Live page's box draws no transcript.
+    if composer::page_box::is_page_box(state) {
+        return FrameParts::default();
+    }
     let item_identities = items
         .iter()
         .map(|item| item_identity(state, item))

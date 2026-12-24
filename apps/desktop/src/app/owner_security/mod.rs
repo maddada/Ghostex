@@ -23,6 +23,7 @@
 
 mod executor_install;
 pub(crate) mod handover;
+pub(crate) mod mesh_sign;
 mod places;
 pub(crate) mod plain;
 pub(crate) mod re_added;
@@ -213,6 +214,12 @@ User (W524, "Owner only"): only this app or a paired phone makes pairing codes a
 CDXC:Security 2026-11-16 DECISION:
 User (after W524: "build the cross-computer fix first"): this app gets owner power on each connected computer after one Approve per computer, so approving that computer's pairing requests from here keeps working through its connection. Where a connected computer's gxserver says its token file no longer keeps the door there (`mayApproveDevices: false` in `/api/securityStatus`, which this app reaches it with), this app enrolls its owner key there at connect: one "Let <this computer> (Ghostex app) show the pairing code of <that computer> (Ghostex server …) and approve new phones and computers there (key words: …)" card on that computer's own app or a phone paired with it, reused while it waits; denied or lapsed, it isn't asked again until this app restarts (`enroll_owner_key`). Once approved, its owner session there goes only with that computer's door calls ([`remote_door_token`]), as here. Where that computer's token file still keeps the door (it has no owner device yet) nothing is enrolled, so connecting never makes this app the owner of another computer by itself.
 */
+/// The calls that link computers for their agents. gxserver wants both its own token and the
+/// owner session for these.
+pub(crate) fn is_computer_link_path(path: &str) -> bool {
+    matches!(path, "/api/approvedComputerPair" | "/api/computerMesh")
+}
+
 /// A call that makes a pairing code (`openTunnel`), approves, removes a paired device or signs the
 /// ask that has another computer connect back here: it goes with the owner session, which
 /// gxserver asks for these once the computer has an owner device.
@@ -223,6 +230,7 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         | "/api/removePairedDevice"
         | "/api/signComputerConnectBack"
         | "/api/approvedComputerPair"
+        | "/api/computerMesh"
         | "/api/signManagerEnroll"
         // Having that computer connect to another (CDXC:RemotePairing 2026-12-17 in
         // server/src/remote_access/connect_back.rs).
@@ -244,9 +252,13 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         | "/api/disconnectComposioApp"
         | "/api/signOutComposio"
         | "/api/signOutConnectorCli" => true,
-        // Remote screen's "Allow screen control?" answer, which gxserver takes from the owner
-        // session only (`may_answer_screen_request` in server/src/remote_screen/endpoint.rs).
-        "/api/remoteScreenApprove" => true,
+        // Remote screen's "Allow screen control?" answer and virtual microphone driver
+        // install/uninstall, which gxserver takes from the owner session only
+        // (`may_answer_screen_request` in server/src/remote_screen/endpoint.rs).
+        "/api/remoteScreenApprove"
+        | "/api/remoteScreenMicInstall"
+        | "/api/remoteScreenMicReload"
+        | "/api/remoteScreenMicUninstall" => true,
         // GBot Settings: another computer or computer use, and an approval level above ask,
         // which gxserver takes from you alone (CDXC:GBots 2026-12-11 at `Asker::of` in
         // server/src/gbots/endpoint.rs).
@@ -298,10 +310,10 @@ fn door_token_for(
     if !linked_board && !is_door_call(path, params) {
         return None;
     }
-    if path == "/api/approvedComputerPair" && params["background"] == true {
+    if is_computer_link_path(path) && params["background"] == true {
         // Reconnect retries must never open an enrollment or PIN prompt.
         return Some(quiet_owner_session(transport).ok_or_else(|| {
-            "Sign in as an owner in Devices to finish removing the pair.".to_owned()
+            "Sign in as an owner in Settings › Devices to finish this.".to_owned()
         }));
     }
     // Part of LEGACY-SHARED-KEY-SESSION: the old key's door session, for its one Approve there.
@@ -311,7 +323,7 @@ fn door_token_for(
     // Showing a pairing code is the user's own window (Connect a device, Settings > Devices), and
     // having a computer connect to another is the user's own click (Link these computers).
     let own_click = linked_board
-        || path == "/api/approvedComputerPair"
+        || is_computer_link_path(path)
         || path == "/api/remotePairingCode"
         || path == crate::app::link_computers::OWNER_CONNECT_BACK;
     // CDXC:Security 2026-12-21 WHY: #2006. The local QR window polls every second.

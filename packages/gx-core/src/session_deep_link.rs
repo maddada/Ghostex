@@ -34,6 +34,28 @@ pub enum SessionLinkPlace {
     NotKnown { unconnected: Vec<String> },
 }
 
+/// The chat a ref named before it moved, on any computer that can answer: its new row lists the
+/// refs it had (`movedFromRefs`), so an old link opens it with its first computer off.
+fn moved_session(store: &PresentationStore, target: &GlobalSessionRef<'_>) -> Option<SessionKey> {
+    let old = format!(
+        "{}:{}:{}",
+        target.server_id, target.project_id, target.session_id
+    );
+    store
+        .machines()
+        .filter_map(|(machine, _)| Some((machine, store.loaded_live(machine)?)))
+        .find_map(|(machine, loaded)| {
+            loaded
+                .server_sessions()
+                .find(|session| session.moved_from_refs.contains(&old))
+                .map(|session| SessionKey {
+                    machine: machine.clone(),
+                    project_id: session.project_id.clone(),
+                    session_id: session.session_id.clone(),
+                })
+        })
+}
+
 /// Finds the machine a ref names. `machines` are the host's tabs; `launching` says the app has just
 /// started, when a machine that reads `disconnected` may not have begun connecting yet.
 pub fn place_session_link(
@@ -49,6 +71,9 @@ pub fn place_session_link(
     let Some(local_server) = local_server else {
         return SessionLinkPlace::Waiting;
     };
+    if let Some(moved) = moved_session(store, target) {
+        return SessionLinkPlace::Reachable(moved);
+    }
     let key_on = |machine: MachineId| SessionKey {
         machine,
         project_id: target.project_id.to_string(),
@@ -261,7 +286,7 @@ pub fn session_link_gone_notice(machine: Option<&str>) -> SessionLinkNotice {
     let place = machine.unwrap_or("its computer");
     notice(
         "This chat no longer exists",
-        format!("It isn't open or in Previous Sessions on {place}."),
+        format!("It isn't among the open or closed chats on {place}."),
     )
 }
 
@@ -276,7 +301,7 @@ pub fn session_link_unanswered_notice(machine: Option<&str>) -> SessionLinkNotic
 pub fn session_link_restore_failed_notice() -> SessionLinkNotice {
     notice(
         "Couldn't restore this session",
-        "Open Previous Sessions to try again.",
+        "Find it in Quick Access > Sessions > Closed and open it from there.",
     )
 }
 
@@ -310,7 +335,7 @@ pub fn session_link_restore_prompt(title: &str, machine: Option<&str>) -> Sessio
     SessionLinkPrompt {
         title: "Restore this session?".to_string(),
         detail: format!(
-            "{}{} is closed. Restoring it from Previous Sessions starts its agent again.",
+            "{}{} is closed. Restoring it starts its agent again.",
             quoted(title, "This session"),
             on_machine(machine),
         ),
@@ -634,7 +659,7 @@ mod tests {
         assert_eq!(prompt.confirm, "Restore");
         assert_eq!(
             prompt.detail,
-            "\"Fix the build\" on Mini is closed. Restoring it from Previous Sessions starts its agent again."
+            "\"Fix the build\" on Mini is closed. Restoring it starts its agent again."
         );
         let prompt = session_link_start_prompt("", None);
         assert_eq!(

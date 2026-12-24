@@ -309,9 +309,15 @@ fn is_compaction_output(line: &str) -> bool {
 /// but a hook another tool registered answers `{}` (or any object), and matching the JSON demoted the
 /// whole row to a raw "Local command output" marker whenever a second hook was installed. Only "ran
 /// and succeeded" matters here; a failed receipt still falls through and stays readable.
-fn is_post_compact_success(line: &str) -> bool {
+///
+/// CDXC:SessionChat 2026-12-24 WHY:
+/// A PreCompact hook leaves the same receipt before the PostCompact ones, and one that printed nothing ends at "completed successfully" with no colon. Native Claude chats run one of Ghostex's own (server/src/acp/claude_session_start_hook.rs), so every compaction of theirs read as an ordinary command: a coordinator was told that an idle thread it had finished with "finished its turn, but its final message could not be read" (G5hii, G9cfn, G7flu).
+fn is_compact_hook_success(line: &str) -> bool {
     let lower = ascii_lower(line);
-    let Some(rest) = lower.strip_prefix("postcompact") else {
+    let Some(rest) = COMPACT_HOOKS
+        .iter()
+        .find_map(|hook| lower.strip_prefix(hook))
+    else {
         return false;
     };
     let space = leading_space_len(rest);
@@ -321,32 +327,42 @@ fn is_post_compact_success(line: &str) -> bool {
     let Some(rest) = rest[space..].strip_prefix('[') else {
         return false;
     };
-    // `\[.*\]\s+completed successfully:`: any bracket can close the list, so a `]` inside the
+    // `\[.*\]\s+completed successfully(:|$)`: any bracket can close the list, so a `]` inside the
     // hook's command does not hide the one the status follows.
     rest.match_indices(']').any(|(close, _)| {
         let tail = &rest[close + 1..];
         let space = leading_space_len(tail);
-        space > 0 && tail[space..].starts_with("completed successfully:")
+        space > 0
+            && tail[space..]
+                .strip_prefix("completed successfully")
+                .is_some_and(|after| after.is_empty() || after.starts_with(':'))
     })
 }
 
-/// Where each PostCompact receipt starts in one line of `/compact`'s output: a `PostCompact`
-/// word, at the start or after a space, followed by spaces and the `[` of its command list.
-fn post_compact_receipt_starts(line: &str) -> Vec<usize> {
+/// The hooks that leave a receipt under `/compact`, as the receipt names them, in lower case.
+const COMPACT_HOOKS: [&str; 2] = ["precompact", "postcompact"];
+
+/// Where each hook's receipt starts in one line of `/compact`'s output: a `PreCompact` or
+/// `PostCompact` word, at the start or after a space, followed by spaces and the `[` of its
+/// command list.
+fn compact_receipt_starts(line: &str) -> Vec<usize> {
     let lower = ascii_lower(line);
-    lower
-        .match_indices("postcompact")
-        .map(|(at, _)| at)
-        .filter(|&at| {
+    let mut starts: Vec<usize> = COMPACT_HOOKS
+        .iter()
+        .flat_map(|hook| lower.match_indices(hook))
+        .filter(|&(at, hook)| {
             let after_space = lower[..at]
                 .chars()
                 .next_back()
                 .is_none_or(crate::transcript::jsstr::is_js_space);
-            let rest = &lower[at + "postcompact".len()..];
+            let rest = &lower[at + hook.len()..];
             let space = leading_space_len(rest);
             after_space && space > 0 && rest[space..].starts_with('[')
         })
-        .collect()
+        .map(|(at, _)| at)
+        .collect();
+    starts.sort_unstable();
+    starts
 }
 
 /*
@@ -398,7 +414,7 @@ fn is_compaction_command_output(text: &str) -> bool {
     let lines: Vec<&str> = split_newlines(&body)
         .into_iter()
         .flat_map(|line| {
-            let starts = post_compact_receipt_starts(line);
+            let starts = compact_receipt_starts(line);
             let bounds: Vec<usize> = std::iter::once(0)
                 .chain(starts)
                 .chain(std::iter::once(line.len()))
@@ -417,7 +433,7 @@ fn is_compaction_command_output(text: &str) -> bool {
     is_compaction_output(completion)
         && hook_results
             .iter()
-            .all(|line| is_post_compact_success(line))
+            .all(|line| is_compact_hook_success(line))
 }
 
 /// What `/model`'s local-command output said.
@@ -609,8 +625,13 @@ pub fn fold_compaction_pairs(messages: &[ChatRow]) -> Vec<ChatRow> {
             {
                 let boundary = folded.pop().expect("checked last");
                 let mut merged = message.clone();
-                if merged.compaction.is_none() && boundary.compaction.is_some() {
-                    std::sync::Arc::make_mut(&mut merged).compaction = boundary.compaction.clone();
+                if let Some(counts) = &boundary.compaction {
+                    // The notice says why (`transcript/compaction.rs`), the record how much.
+                    let info = std::sync::Arc::make_mut(&mut merged)
+                        .compaction
+                        .get_or_insert_with(Default::default);
+                    info.tokens_before = info.tokens_before.or(counts.tokens_before);
+                    info.tokens_after = info.tokens_after.or(counts.tokens_after);
                 }
                 folded.push(merged);
                 continue;
@@ -873,8 +894,37 @@ fn compaction_tokens_detail(compaction: Option<&CompactionInfo>) -> Option<Strin
     }
 }
 
-/// Also Claude's idle compaction notice, which gxserver keeps as a system row
-/// (`claude_idle_compaction_notice`), and Pi/OMP's `compaction` entries that carry token counts.
+/// Claude Code's own "Compacted while idle" line, which gxserver keeps as a system row
+/// (`claude_idle_compaction_notice`).
+pub(crate) fn is_idle_compaction_notice(message: &ChatMessage) -> bool {
+    message.role == ChatRole::System
+        && message.source == ChatSource::Transcript
+        && js_trim(&joined_text(&message.blocks)).starts_with(IDLE_COMPACTION_PREFIX)
+}
+
+/// A user row that is only `/compact`: the words themselves, or the envelope Claude records.
+pub(crate) fn is_compact_command_row(message: &ChatMessage) -> bool {
+    if message.role != ChatRole::User {
+        return false;
+    }
+    is_compact_command(js_trim(&joined_text(&message.blocks)))
+}
+
+fn is_compact_command(text: &str) -> bool {
+    is_compact_command_text(text)
+        || parse_command_envelope(text)
+            .is_some_and(|envelope| ascii_lower(&envelope.name) == "/compact")
+}
+
+/// User-row text that is only a compaction's: the `/compact` or what it printed. Not a turn.
+pub fn is_compaction_user_text(text: &str) -> bool {
+    let text = js_trim(text);
+    is_compact_command(text)
+        || (harness_injected_turn_label(text).as_deref() == Some("Local command output")
+            && is_compaction_command_output(text))
+}
+
+/// Also Claude's idle compaction notice, and Pi/OMP's `compaction` entries that carry token counts.
 fn is_context_compaction_record(message: &ChatMessage, text: &str) -> bool {
     if message.role != ChatRole::System || message.source != ChatSource::Transcript {
         return false;
@@ -907,7 +957,7 @@ fn idle_compaction_note(label: &str, detail: Option<String>) -> Value {
         "statuses": [
             first,
             {
-                "label": "Compacted while idle, before the prompt cache expired. Turn off in Settings > Agents > Claude Code.",
+                "label": "Compacted while you were away, to save usage. Turn this off in Settings > Agents > Claude Code.",
                 "tone": "neutral",
             },
         ],
@@ -934,18 +984,25 @@ fn setting_status_label(message: &ChatMessage, text: &str) -> Option<String> {
     if let Some(effort) = effort_set_by_command_output(text) {
         return Some(format!("Set effort level to {}", effort_label(&effort)));
     }
+    const HEAD: &str = "set model to ";
     let text = collapse_whitespace(text);
-    if !ascii_lower(&text).starts_with("set model to ") {
+    if !ascii_lower(&text).starts_with(HEAD) {
         return None;
     }
-    // "… with high effort" reads with the effort's display label, as every effort in chat does.
+    let rest = &text[HEAD.len()..];
+    // "… with high effort" reads with the effort's display label, as every effort in chat does,
+    // and the model as the chat box names it.
     Some(
-        match text
+        match rest
             .rsplit_once(" with ")
-            .and_then(|(head, tail)| Some((head, tail.strip_suffix(" effort")?)))
+            .and_then(|(model, tail)| Some((model, tail.strip_suffix(" effort")?)))
         {
-            Some((head, level)) => format!("{head} with {} effort", effort_label(level)),
-            None => text,
+            Some((model, level)) => format!(
+                "Set model to {} with {} effort",
+                shown_model_name(model),
+                effort_label(level)
+            ),
+            None => format!("Set model to {}", shown_model_name(rest)),
         },
     )
 }
@@ -955,32 +1012,43 @@ fn setting_status_label(message: &ChatMessage, text: &str) -> Option<String> {
 pub fn is_setting_status(message: &ChatMessage) -> bool {
     message.role == ChatRole::System
         && message.source == ChatSource::Transcript
-        && setting_status_label(message, js_trim(&joined_text(&message.blocks))).is_some()
+        && (crate::transcript::model_change::model_change_label(message).is_some()
+            || setting_status_label(message, js_trim(&joined_text(&message.blocks))).is_some())
 }
 
 /// A row after a turn's reply that belongs between turns rather than in the turn's work: a
-/// compaction, a model or effort change, a forked chat's "Forked from" line, a new worktree's
+/// compaction, a model or effort change, a finished secret request, a forked chat's "Forked from" line, a new worktree's
 /// "Worktree ready" line, what Autopilot did, or the line where an imported chat goes on in Ghostex.
 pub fn is_turn_seam(message: &ChatMessage) -> bool {
     is_compaction_record(message)
         || is_setting_status(message)
         || crate::transcript::forked_from::is_forked_from_row(message)
         || crate::transcript::autopilot_runs::is_autopilot_run_row(message)
+        || crate::transcript::secret_lines::is_secret_line(message)
         || crate::transcript::published_pages::is_published_page_row(message)
-        || is_imported_continuation_row(message)
+        || is_part_divider_row(message)
         || crate::transcript::worktree_ready::is_worktree_ready_row(message)
 }
 
-/// The id gxserver gives the line between an imported chat's history and what was said in
-/// Ghostex (server/src/session_chat_fork_stitch.rs `imported_lineage`).
-const IMPORTED_CONTINUATION_ID_PREFIX: &str = "fork-boundary:imported-";
+/// The ids gxserver gives the lines between two parts of one chat: an imported chat's history and
+/// what was said in Ghostex (server/src/session_chat_fork_stitch.rs `imported_lineage`), and the
+/// agents, projects and computers a chat went through (server/src/joined_chat/dividers.rs).
+const PART_DIVIDER_ID_PREFIXES: [&str; 3] = [
+    "fork-boundary:imported-",
+    "fork-boundary:switched:",
+    "fork-boundary:moved:",
+];
 
 /// CDXC:ChatImport 2026-12-05: the quiet line marking where an imported chat continues
 /// in Ghostex sits right after the imported chat's last reply, so as a plain system row it folded
 /// into that turn's "Worked for" and no one saw it. It stands between the turns instead, on the
-/// computer and the phone (whose chat core ships in its update).
-fn is_imported_continuation_row(message: &ChatMessage) -> bool {
-    message.role == ChatRole::System && message.id.starts_with(IMPORTED_CONTINUATION_ID_PREFIX)
+/// computer and the phone (whose chat core ships in its update). The line of a chat that changed
+/// its agent, project or computer (2026-12-23) stands between the turns for the same reason.
+fn is_part_divider_row(message: &ChatMessage) -> bool {
+    message.role == ChatRole::System
+        && PART_DIVIDER_ID_PREFIXES
+            .iter()
+            .any(|prefix| message.id.starts_with(prefix))
 }
 
 /// Whether a row of `role` can be a marker, a status or a hidden row at all
@@ -996,6 +1064,18 @@ pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn>
         return None;
     }
     let text = js_trim(&joined_text(&message.blocks)).to_string();
+    if let Some((_, tone)) = crate::transcript::secret_lines::secret_line_look(message) {
+        return Some(SuppressedTurn::Status {
+            label: text,
+            tone: Some(tone),
+        });
+    }
+    if let Some(label) = crate::transcript::model_change::model_change_label(message) {
+        return Some(SuppressedTurn::Status {
+            label,
+            tone: Some("neutral"),
+        });
+    }
     if message.role == ChatRole::System && message.source == ChatSource::Client {
         if let Some(fast_mode) = fast_mode_set_by_command_output(&text) {
             return Some(SuppressedTurn::Status {
@@ -1117,32 +1197,8 @@ pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn>
         if let Some(result) = hermes_compress_result(&text) {
             return Some(result);
         }
-        if let Some(model) = model_set_by_command_output(&text) {
-            let name = plain_note_label(&model.model).replace('`', "");
-            return Some(SuppressedTurn::Status {
-                label: match &model.effort {
-                    Some(effort) => format!("Set model to {name} with {effort} effort"),
-                    None => format!("Set model to {name}"),
-                },
-                tone: None,
-            });
-        }
-        if let Some(effort) = effort_set_by_command_output(&text) {
-            // CDXC:SessionChat 2026-10-01 DECISION: User: show a successful `/effort` or `/fast` as
-            // its own completed-action pill, with the effort in the same display capitalization
-            // used everywhere else in chat; an `/effort` right after a `/model` folds into the
-            // model's pill instead (`fold_model_effort_pairs`), superseding the 2026-09-09 pill
-            // beside the model change.
-            return Some(SuppressedTurn::Status {
-                label: format!("Set effort level to {}", effort_label(&effort)),
-                tone: None,
-            });
-        }
-        if let Some(fast_mode) = fast_mode_set_by_command_output(&text) {
-            return Some(SuppressedTurn::Status {
-                label: format!("Fast mode {fast_mode}"),
-                tone: None,
-            });
+        if let Some(label) = command_setting_label(&text) {
+            return Some(SuppressedTurn::Status { label, tone: None });
         }
     }
     if label == "Task notification" {
@@ -1154,6 +1210,72 @@ pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn>
         }
     }
     Some(SuppressedTurn::Collapsed { label })
+}
+
+/// The status row a `/model`, `/effort` or `/fast` output reads as, from the output's text.
+fn command_setting_label(text: &str) -> Option<String> {
+    if let Some(model) = model_set_by_command_output(text) {
+        let name = shown_model_name(&model.model);
+        return Some(match &model.effort {
+            Some(effort) => format!("Set model to {name} with {effort} effort"),
+            None => format!("Set model to {name}"),
+        });
+    }
+    if let Some(effort) = effort_set_by_command_output(text) {
+        // CDXC:SessionChat 2026-10-01 DECISION: User: show a successful `/effort` or `/fast` as
+        // its own completed-action pill, with the effort in the same display capitalization
+        // used everywhere else in chat; an `/effort` right after a `/model` folds into the
+        // model's pill instead (`fold_model_effort_pairs`), superseding the 2026-09-09 pill
+        // beside the model change.
+        return Some(format!("Set effort level to {}", effort_label(&effort)));
+    }
+    fast_mode_set_by_command_output(text).map(|fast_mode| format!("Fast mode {fast_mode}"))
+}
+
+/// The model a "Set model to …" line names, as the chat box's model pill names it
+/// (`chat_model_name`).
+///
+/// CDXC:SessionChat 2026-12-22 DECISION:
+/// The user, about "Set model to opus[1m] (claude-opus-5-6)" beside "Set model to Fable 5.2": "if we can show the name in the chat transcript exactly as it's shown here in the model picker or in the chat box that would be better please", pointing at the pill's "Opus 5.6". Claude Code 2.1.354 answers `/model <alias>` with `alias (full-id)`: the row names the full id, the model Claude confirmed, so an older Claude Code's `sonnet (claude-sonnet-5-5)` reads Sonnet 5.5. 1M context goes unnamed, as on the pill (1M is the normal window); "Default (Opus 5.6)" reads as the model; a name the chat cannot read keeps Claude's own text. Every agent's model row (Empryo's too) goes through here.
+pub fn shown_model_name(raw: &str) -> String {
+    use crate::menus::catalog::{chat_model_name, humanize_raw_model_slug};
+    let raw = collapse_whitespace(&raw.replace('`', ""));
+    let raw = js_trim(&raw);
+    let named = |id: &str| humanize_raw_model_slug(id).map(|_| chat_model_name(id));
+    if let Some((head, inner)) = trailing_parenthesis(raw) {
+        if let Some(name) = named(inner) {
+            return name;
+        }
+        if matches!(
+            ascii_lower(inner).as_str(),
+            "1m" | "1m context" | "1m context window"
+        ) {
+            return shown_model_name(head);
+        }
+        if crate::menus::catalog::is_placeholder_model_label(head) {
+            return shown_model_name(inner);
+        }
+    }
+    named(raw).unwrap_or_else(|| raw.to_string())
+}
+
+/// `head (inner)` split at the parenthesis that closes the text, so a nested
+/// "Default (Opus 5.6 (1M context))" splits into "Default" and "Opus 5.6 (1M context)".
+fn trailing_parenthesis(text: &str) -> Option<(&str, &str)> {
+    let body = text.strip_suffix(')')?;
+    let mut depth = 0usize;
+    for (at, character) in body.char_indices().rev() {
+        match character {
+            ')' => depth += 1,
+            '(' if depth > 0 => depth -= 1,
+            '(' => {
+                let (head, inner) = (js_trim(&body[..at]), js_trim(&body[at + 1..]));
+                return (!head.is_empty() && !inner.is_empty()).then_some((head, inner));
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// A local or slash command's printed output (`<local-command-stdout>`, Codex's `bash-stdout`), which
@@ -1244,6 +1366,18 @@ pub fn suppressed_turn_presentation(message: &ChatMessage) -> Value {
         _ => return Value::Null,
     };
 
+    if let Some((subject, tone)) = crate::transcript::secret_lines::secret_line_look(message) {
+        return json!({
+            "kind": "status",
+            "subject": subject,
+            "label": label,
+            "text": label,
+            "tone": tone,
+        });
+    }
+    if let Some(row) = crate::transcript::model_change::presentation(message) {
+        return row;
+    }
     if kind == "collapsed" && label == INTERRUPTED_LABEL {
         return interrupted_marker();
     }
@@ -1323,6 +1457,13 @@ pub fn suppressed_turn_presentation(message: &ChatMessage) -> Value {
 
     if kind == "collapsed" && label == "Local command output" {
         return command_output_note(&raw_text);
+    }
+
+    if kind == "status" && status_subject(&label) == "compaction" {
+        let tokens = compaction_tokens_detail(message.compaction.as_ref());
+        if let Some(row) = crate::transcript::compaction::presentation(message, tokens) {
+            return row;
+        }
     }
 
     if kind == "status" && raw_text.starts_with(IDLE_COMPACTION_PREFIX) {
@@ -1438,11 +1579,8 @@ fn command_output_note(raw_text: &str) -> Value {
 }
 
 /// A command note's label as plain words: the note draws no Markdown, so `` `code` `` loses its
-/// backticks, and a Claude model id reads as its name.
-///
-/// CDXC:SessionChat 2026-12-22 DECISION:
-/// The user, about Claude's "Set model to `claude-opus-5-6`" row after a typed `/model`: show it
-/// cleanly, with the model's name when there is one ("Set model to Opus 5.6"), on every client.
+/// backticks, and a Claude model id reads as its name (the model row itself is
+/// `shown_model_name`, which carries the user's decision).
 fn plain_note_label(line: &str) -> String {
     let named = |word: &str| {
         crate::menus::catalog::parse_claude_api_slug(word)

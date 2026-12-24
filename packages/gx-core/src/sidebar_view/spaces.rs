@@ -11,9 +11,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ghostex_gx_protocol::SidebarSpacesState as WireSpacesState;
+use ghostex_gx_protocol::{SidebarSpacesState as WireSpacesState, SpaceIconChoice};
 
+use super::home_space::HOME_SPACE_ID;
 use super::text::js_trim;
+use super::view::SpaceProject;
 
 /// The reserved id of the built-in Other view.
 pub const OTHER_SPACE_ID: &str = "other";
@@ -47,6 +49,8 @@ pub struct Space {
     pub hidden: bool,
     /// The uploaded logo drawn in place of `icon` (gx-protocol `is_space_logo`).
     pub logo: Option<String>,
+    /// The stored icon choice (gx-protocol `SpaceIconChoice`), read through [`Space::icon_choice`].
+    pub icon_source: Option<String>,
 }
 
 /// One machine's Spaces after client normalization.
@@ -58,11 +62,28 @@ impl Space {
     pub fn shown(&self, show_hidden: bool) -> bool {
         show_hidden || !self.hidden
     }
+
+    /// What the Space's tile draws.
+    pub fn icon_choice(&self) -> SpaceIconChoice {
+        SpaceIconChoice::read(
+            self.icon_source.as_deref(),
+            &self.icon,
+            self.logo.as_deref(),
+        )
+    }
+
+    /// The Space's own look as the `icon` and `logo` a tile draws, whatever its first project has.
+    pub fn own_look(&self) -> (&str, Option<&str>) {
+        self.icon_choice()
+            .own_look(&self.icon, self.logo.as_deref())
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SpacesState {
+    /// The Spaces there are, from left to right.
     pub order: Vec<String>,
+    /// Also has the ones without a place in `order`, which Home stands in for (`home_space.rs`).
     pub spaces: BTreeMap<String, Space>,
 }
 
@@ -77,9 +98,29 @@ pub(crate) struct RawSpace<'a> {
     pub(crate) workspace_id: Option<&'a str>,
     pub(crate) hidden: bool,
     pub(crate) logo: Option<&'a str>,
+    pub(crate) icon_source: Option<&'a str>,
 }
 
 impl SpacesState {
+    /// The Space here that `wanted` is: by its id, else by its name, since until two computers have
+    /// synced one Space has two. Other for none.
+    pub(crate) fn id_of(&self, wanted: &crate::flow_lanes::FlowSpaceRef) -> Option<String> {
+        if wanted.id.is_empty() {
+            return Some(OTHER_SPACE_ID.to_string());
+        }
+        let name = wanted.name.trim();
+        let same_name =
+            |space: &&Space| !name.is_empty() && space.name.trim().eq_ignore_ascii_case(name);
+        let by_name = || self.spaces.values().find(same_name);
+        let space = self.spaces.get(&wanted.id).or_else(by_name)?;
+        Some(space.space_id.clone())
+    }
+
+    /// Whether Home stands in for a Space (`home_space.rs`).
+    pub(crate) fn is_at_home(&self, space_id: &str) -> bool {
+        self.spaces.contains_key(space_id) && !self.order.iter().any(|known| known == space_id)
+    }
+
     /// `sanitizeSidebarSpacesState`: the order array is authoritative, a project belongs to at
     /// most one Space, and every kept Space has a name, an icon, and a `#rrggbb` colour.
     pub fn from_wire(state: &WireSpacesState) -> Self {
@@ -100,6 +141,7 @@ impl SpacesState {
                             workspace_id: space.workspace_id.as_deref(),
                             hidden: space.hidden,
                             logo: space.logo.as_deref(),
+                            icon_source: space.icon_source.as_deref(),
                         },
                     )
                 })
@@ -130,6 +172,7 @@ impl SpacesState {
                             workspace_id: space.workspace_id.as_deref(),
                             hidden: space.hidden,
                             logo: space.logo.as_deref(),
+                            icon_source: space.icon_source.as_deref(),
                         },
                     )
                 })
@@ -200,6 +243,10 @@ impl SpacesState {
                     .logo
                     .filter(|logo| ghostex_gx_protocol::is_space_logo(logo))
                     .map(str::to_string),
+                icon_source: candidate
+                    .icon_source
+                    .and_then(ghostex_gx_protocol::space_icon_source)
+                    .map(str::to_string),
             };
             sanitized.spaces.insert(space_id.clone(), space);
             sanitized.order.push(space_id);
@@ -259,6 +306,8 @@ pub(crate) enum SpaceSelection {
     Other,
     /// The Active projects tile (`active_projects.rs`).
     Active,
+    /// Ghostex AI and the chats without a project (`home_space.rs`).
+    Home,
 }
 
 impl SpaceSelection {
@@ -267,6 +316,7 @@ impl SpaceSelection {
             SpaceSelection::Space(space_id) => space_id,
             SpaceSelection::Other => OTHER_SPACE_ID,
             SpaceSelection::Active => super::active_projects::ACTIVE_SPACE_ID,
+            SpaceSelection::Home => HOME_SPACE_ID,
         }
     }
 
@@ -276,6 +326,10 @@ impl SpaceSelection {
 
     pub(crate) fn is_active_projects(&self) -> bool {
         matches!(self, SpaceSelection::Active)
+    }
+
+    pub(crate) fn is_home(&self) -> bool {
+        matches!(self, SpaceSelection::Home)
     }
 }
 
@@ -292,6 +346,9 @@ pub(crate) fn resolve_selected_space(
 ) -> SpaceSelection {
     if selected_space_id == Some(OTHER_SPACE_ID) {
         return SpaceSelection::Other;
+    }
+    if selected_space_id.is_some_and(|id| id == HOME_SPACE_ID || state.is_at_home(id)) {
+        return SpaceSelection::Home;
     }
     if active_projects && selected_space_id == Some(super::active_projects::ACTIVE_SPACE_ID) {
         return SpaceSelection::Active;
@@ -345,23 +402,38 @@ pub(crate) fn space_claims_project(
 pub(crate) fn selection_shows_project(
     selection: &SpaceSelection,
     state: &SpacesState,
-    project_id: Option<&str>,
-    collection_id: Option<&str>,
-    parent_project_id: Option<&str>,
+    project: Option<&SpaceProject>,
 ) -> bool {
-    let Some(project_id) = project_id else {
+    let Some(project) = project else {
         return selection.is_other();
     };
     match selection {
-        SpaceSelection::Space(space_id) => state.spaces.get(space_id).is_some_and(|space| {
-            space_claims_project(space, project_id, collection_id, parent_project_id)
-        }),
+        SpaceSelection::Active => true,
+        SpaceSelection::Home => project.at_home,
+        _ if project.at_home => false,
+        SpaceSelection::Space(space_id) => state
+            .spaces
+            .get(space_id)
+            .is_some_and(|space| space_has(space, project)),
         SpaceSelection::Other => !state
             .ordered()
             .into_iter()
-            .any(|space| space_claims_project(space, project_id, collection_id, parent_project_id)),
-        SpaceSelection::Active => true,
+            .any(|space| space_has(space, project)),
     }
+}
+
+/// [`space_claims_project`] for a project of the list, which is Home's or a Space's.
+pub(crate) fn space_has(space: &Space, project: &SpaceProject) -> bool {
+    if let Some(moved_to) = &project.moved_to {
+        return *moved_to == space.space_id;
+    }
+    !project.at_home
+        && space_claims_project(
+            space,
+            &project.project_id,
+            project.collection_id.as_deref(),
+            project.parent_project_id.as_deref(),
+        )
 }
 
 /// `resolveSidebarSpaceForRevealedGroup`: the Space that shows a group, preferring the current
@@ -369,48 +441,34 @@ pub(crate) fn selection_shows_project(
 pub(crate) fn space_for_group(
     state: &SpacesState,
     selection: &SpaceSelection,
-    project_id: Option<&str>,
-    collection_id: Option<&str>,
-    parent_project_id: Option<&str>,
+    project: Option<&SpaceProject>,
 ) -> String {
-    if selection_shows_project(
-        selection,
-        state,
-        project_id,
-        collection_id,
-        parent_project_id,
-    ) {
+    if selection_shows_project(selection, state, project) {
         return selection.space_id().to_string();
     }
-    let Some(project_id) = project_id else {
+    space_of_project(state, project)
+}
+
+/// The Space a project of the list is in: Home, the first that claims it, or Other.
+pub(crate) fn space_of_project(state: &SpacesState, project: Option<&SpaceProject>) -> String {
+    let Some(project) = project else {
         return OTHER_SPACE_ID.to_string();
     };
-    state
-        .order
-        .iter()
-        .find(|space_id| {
-            state.spaces.get(*space_id).is_some_and(|space| {
-                space_claims_project(space, project_id, collection_id, parent_project_id)
-            })
-        })
-        .cloned()
-        .unwrap_or_else(|| OTHER_SPACE_ID.to_string())
+    if project.at_home {
+        return HOME_SPACE_ID.to_string();
+    }
+    let mut spaces = state.ordered().into_iter();
+    spaces
+        .find(|space| space_has(space, project))
+        .map_or(OTHER_SPACE_ID, |space| &space.space_id)
+        .to_string()
 }
 
 /// Where a project sorts in Space order: its Space's place in the row, Other after every Space
 /// (Active projects lists its projects in this order, `active_projects.rs`).
-pub(crate) fn space_rank_of_project(
-    state: &SpacesState,
-    project_id: Option<&str>,
-    collection_id: Option<&str>,
-    parent_project_id: Option<&str>,
-) -> usize {
+pub(crate) fn space_rank_of_project(state: &SpacesState, project: Option<&SpaceProject>) -> usize {
     let ordered = state.ordered();
-    let Some(project_id) = project_id else {
-        return ordered.len();
-    };
-    ordered
-        .iter()
-        .position(|space| space_claims_project(space, project_id, collection_id, parent_project_id))
+    project
+        .and_then(|project| ordered.iter().position(|space| space_has(space, project)))
         .unwrap_or(ordered.len())
 }

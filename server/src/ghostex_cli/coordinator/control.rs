@@ -1,4 +1,5 @@
-//! Coordinator-side panel operations. Only the owner's interactive editor can apply a proposal.
+//! Coordinator-side panel operations. `set` and `undo` change the harmless switches at once
+//! (coordinators/control_direct.rs decides which); only the owner's editor applies a proposal.
 use super::command::{flag_text, target_coordinator};
 use crate::ghostex_cli::{
     agents,
@@ -10,20 +11,25 @@ use serde_json::{json, Value};
 const ENDPOINT: &str = "/api/coordinatorControlPanel";
 
 fn request(row: &Value, op: &str, parsed: &ParsedArgs) -> Value {
-    json!({"projectId":row["projectId"],"sessionId":row["sessionId"],"op":op,"item":flag_text(&parsed.flags,"item"),"newThread":parsed.flags.truthy("newThread"),"revision":flag_text(&parsed.flags,"revision"),"rule":flag_text(&parsed.flags,"rule"),"computer":flag_text(&parsed.flags,"computer")})
+    json!({"projectId":row["projectId"],"sessionId":row["sessionId"],"op":op,"item":flag_text(&parsed.flags,"item"),"newThread":parsed.flags.truthy("newThread"),"revision":flag_text(&parsed.flags,"revision"),"rule":flag_text(&parsed.flags,"rule"),"computer":flag_text(&parsed.flags,"computer"),"light":parsed.flags.truthy("light"),"releaseInstall":parsed.flags.truthy("installRelease")})
 }
 pub(super) fn panel(parsed: &ParsedArgs) -> CliResult<()> {
     let (row, flags) = target_coordinator(parsed)?;
     let op = parsed.rest.first().map(String::as_str).unwrap_or("show");
-    if !matches!(op, "show" | "resolve" | "propose") {
+    if !matches!(
+        op,
+        "show" | "set" | "undo" | "changes" | "resolve" | "propose"
+    ) {
         return Err(CliError::Other(
-            "Use panel show, resolve or propose. Changes require user review in Control panel."
-                .into(),
+            "Use panel show, set, undo, changes, resolve or propose.".into(),
         ));
     }
+    if matches!(op, "set" | "undo" | "changes") {
+        return direct(&row, op, parsed, &flags);
+    }
     if op == "resolve" {
-        let launch = Launch::resolve(&row, &flags, parsed)?;
         let view = super::command::read_view(&row, &flags)?;
+        let (launch, _) = super::threads::resolve_launch(&row, &view, &flags, parsed)?;
         let (target, remote) = super::threads::thread_computer_flags(&launch.parsed, &flags)?;
         let (pick, reason) = super::threads::thread_pick(&launch, &view, &flags)?;
         agents::require_launchable_agent(
@@ -56,11 +62,129 @@ pub(super) fn panel(parsed: &ParsedArgs) -> CliResult<()> {
             "hardGuards": reply["hardGuards"],
             "sharedWork": reply["shared"]["work"],
             "computers": reply["computers"],
+            "settings": settings_summary(&reply["settings"]),
             "pending": reply["pending"]["id"],
         });
     }
     print_json(&reply);
     Ok(())
+}
+
+/// `{"work-items": "on (default)", ...}`: this is read before every launch, so it stays
+/// short. `--json` has the defaults and who may change each one.
+fn settings_summary(settings: &Value) -> Value {
+    settings
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|row| {
+            let value = agents::text(row, "value");
+            let shown = if row["setHere"] == true || value == "default" {
+                value.to_string()
+            } else {
+                format!("{value} (default)")
+            };
+            (agents::text(row, "name").to_string(), json!(shown))
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+const SEE_IT: &str = "Control panel > Tools & checks > Recent changes";
+
+/// `panel set <switch> <on|off|default>`, `panel undo [<number>]` and `panel changes`.
+fn direct(row: &Value, op: &str, parsed: &ParsedArgs, flags: &Flags) -> CliResult<()> {
+    let arg = |index: usize| parsed.rest.get(index).map(String::as_str);
+    let mut body = json!({"projectId": row["projectId"], "sessionId": row["sessionId"], "op": op});
+    match op {
+        "set" => {
+            // The value comes last, so a name may be typed with spaces.
+            let words = parsed.rest.get(1..).unwrap_or_default();
+            let Some((value, name)) = words.split_last().filter(|(_, name)| !name.is_empty())
+            else {
+                return Err(CliError::Other(
+                    "Usage: ghostex coordinator panel set <switch> <on|off|default>. `panel show` lists the switches.".into(),
+                ));
+            };
+            body["setting"] = json!(name.join(" "));
+            body["value"] = json!(value);
+        }
+        "undo" => {
+            if let Some(number) = arg(1) {
+                body["number"] = json!(number.trim_start_matches('#').parse::<u64>().map_err(
+                    |_| CliError::Other(
+                        "Usage: ghostex coordinator panel undo [<number>]. `panel changes` lists the numbers.".into()
+                    )
+                )?);
+            }
+        }
+        _ => {}
+    }
+    let reply = call_gxserver_rpc(ENDPOINT, &body, flags)?;
+    if parsed.flags.truthy("json") {
+        print_json(&reply);
+        return Ok(());
+    }
+    if op == "changes" {
+        let changes = reply["changes"].as_array().cloned().unwrap_or_default();
+        if changes.is_empty() {
+            println!("No direct changes yet.");
+        }
+        for change in changes {
+            println!("{}", change_line(&change));
+        }
+        return Ok(());
+    }
+    let label = agents::text(&reply, "label");
+    let value = agents::text(&reply, "value");
+    if reply["changed"] != true {
+        println!("{label} is already {value}. Nothing changed.");
+    } else if op == "undo" {
+        println!("Undone: {label} is {value} again.");
+    } else {
+        let was = agents::text(&reply, "was");
+        println!("{label} is now {value} (was {was}).");
+        if reply["by"] == "coordinator" {
+            println!("Tell the user; they see it in {SEE_IT} and can undo it there.");
+        }
+        if reply["by"] == "you" || reply["undoIsTheUsers"] != true {
+            println!(
+                "To undo it: ghostex coordinator panel undo {}",
+                reply["number"]
+            );
+        }
+    }
+    if reply["clearedProposal"] == true {
+        println!("The proposal waiting for the same change was cleared.");
+    }
+    Ok(())
+}
+
+/// "3. Work items: on to off, by the coordinator, 2026-12-24T14:05:00.000Z (undone by the user)".
+fn change_line(change: &Value) -> String {
+    let who = |by: &str| {
+        if by == "you" {
+            "the user"
+        } else {
+            "the coordinator"
+        }
+    };
+    let state = |on: &Value| if *on == true { "on" } else { "off" };
+    let undone = agents::text(change, "undoneBy");
+    let undone = if undone.is_empty() {
+        String::new()
+    } else {
+        format!(" (undone by {})", who(undone))
+    };
+    format!(
+        "{}. {}: {} to {}, by {}, {}{undone}",
+        change["number"],
+        agents::text(change, "label"),
+        state(&change["wasOn"]),
+        state(&change["isOn"]),
+        who(agents::text(change, "by")),
+        agents::text(change, "at"),
+    )
 }
 
 /// Manages generic event-triggered standing rules for this coordinator (`ghostex coordinator rule`).
@@ -230,6 +354,10 @@ impl Launch {
             parsed: out,
             request: body,
         })
+    }
+    /// The case (or `--computer`) names any free computer, which is still to be picked.
+    pub fn auto(&self) -> bool {
+        self.pick["auto"] == true
     }
     pub fn check(
         &self,

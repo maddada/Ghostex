@@ -49,11 +49,15 @@ impl GhostexGpuiApp {
                         let icon = copy
                             .get("machineId")
                             .and_then(serde_json::Value::as_str)
-                            .and_then(|machine_id| self.sidebar_machine_icon_asset(machine_id))
-                            .and_then(|asset| asset.strip_prefix("titlebar/"))
-                            .and_then(|asset| asset.strip_suffix(".svg"));
-                        if let Some(icon) = icon {
-                            copy["icon"] = serde_json::json!(icon);
+                            .and_then(|machine_id| self.sidebar_machine_icon_asset(machine_id));
+                        if let Some(icon) = icon
+                            && let Some(name) = icon
+                                .asset
+                                .strip_prefix("titlebar/")
+                                .and_then(|asset| asset.strip_suffix(".svg"))
+                        {
+                            copy["icon"] = serde_json::json!(name);
+                            copy["letters"] = serde_json::json!(icon.letters);
                         }
                         copy
                     })

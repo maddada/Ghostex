@@ -95,6 +95,9 @@ fn ends_with_idle_compaction(tail: &str) -> bool {
         let Ok(row) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        if crate::acp::claude_in_place_compaction::is_compaction_row(&row) {
+            continue;
+        }
         let kind = row.get("type").and_then(Value::as_str).unwrap_or_default();
         let subtype = row
             .get("subtype")
@@ -127,7 +130,6 @@ fn ends_with_idle_compaction(tail: &str) -> bool {
             "assistant" => return false,
             "user" => {
                 let injected = row.get("isMeta") == Some(&Value::Bool(true))
-                    || row.get("isCompactSummary") == Some(&Value::Bool(true))
                     || row.get("isVisibleInTranscriptOnly") == Some(&Value::Bool(true));
                 if !injected {
                     // A prompt or a tool's result: a turn after the compaction, or the one it

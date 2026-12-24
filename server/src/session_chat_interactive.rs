@@ -735,6 +735,11 @@ const HOOK_RETIRED_GRACE: std::time::Duration = std::time::Duration::from_secs(5
 impl SessionChatTranscriptPromptState {
     pub fn advance(&mut self, messages: &[SessionChatMessage]) {
         for message in messages {
+            // A question an earlier agent of the chat left open left with it.
+            if crate::joined_chat::dividers::is_joined_divider(&message.id) {
+                (self.pending, self.last_question, self.answered) = (None, None, false);
+                continue;
+            }
             let question_call = message.blocks.iter().any(|block| {
                 matches!(
                     block,
@@ -1031,6 +1036,7 @@ fn retire_stored_session_chat_prompt(
         return;
     };
     if let Ok(updated) = repository.update_session(update) {
+        crate::coordinators::thread_card_changed();
         emit_session_chat_prompt_state_frame(state, &updated);
     }
 }

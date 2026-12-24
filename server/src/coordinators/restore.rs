@@ -70,8 +70,8 @@ pub fn carry_coordinator_to_restored_session(
         super::playbook::carry_guide_records(&transaction, from, to)?;
         super::v2_rollout::carry_rollout_records(&transaction, from, to)?;
         let _ = super::control::carry(&transaction, from, to);
-        super::active_pipeline::carry_item_outcomes(&transaction, from, to);
-        super::standing_rules::carry_standing_rules(&transaction, from, to);
+        super::active_pipeline::carry_item_outcomes(&transaction, from, to)?;
+        super::standing_rules::carry_standing_rules(&transaction, from, to)?;
     }
     // CDXC:LeadLinks 2026-11-20 FIX: Opus review of #678, finding 7: a restored lead lost every
     // link and a restored linked session left its link on the deleted id for good (agents/lead_links,
@@ -94,6 +94,12 @@ pub fn carry_coordinator_to_restored_session(
             "#,
             params![from.0, from.1, to.0, to.1, timestamp],
         )
+        .map_err(sql_error)?;
+    crate::agents::subworker_links::carry_subworker_links(&transaction, from, to)
+        .map_err(sql_error)?;
+    // CDXC:Secrets 2026-12-22 WHY: the chat's secret lines are keyed by session too, so a restored
+    // chat would lose them.
+    crate::secret_requests::carry_lines_to_restored_session(&transaction, from, to)
         .map_err(sql_error)?;
     transaction.commit().map_err(sql_error)?;
     crate::session_chat_resources::invalidate_session(&from.0, &from.1);

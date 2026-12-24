@@ -17,6 +17,10 @@ use serde_json::Value;
 /// The panel's width, which the foot's item pills fit half of.
 const PANEL_WIDTH: f32 = super::dock_ask_modal::PANEL_WIDTH;
 
+/// The title's size in Catch up, whose card has the room of a page.
+pub(super) const CATCH_UP_TITLE_SIZE: f32 = 20.0;
+pub(super) const CATCH_UP_TITLE_LINE: f32 = 27.0;
+
 /// Where the parts are drawn: the floating panel, or Catch up's card.
 #[derive(Clone, Copy)]
 pub(super) struct RowCardLook {
@@ -37,6 +41,9 @@ impl RowCardLook {
 }
 
 pub(super) struct RowCardParts {
+    /// The row's icon and status pill, for the floating panel's top band (`panel_band`); Catch up
+    /// has none (its list marks the row, and its pill is in `head`).
+    pub mark: Option<AnyElement>,
     pub head: gpui::Div,
     pub column: gpui::Div,
     pub has_body: bool,
@@ -95,45 +102,30 @@ impl NativeChatView {
         let busy = row["busy"] == true;
         let title = text(&row, "title");
         // The title under the band, whole.
-        let title_size = PROSE_SIZE + 2.0;
-        let title_line = PROSE_LINE_HEIGHT + 3.0;
+        let (title_size, title_line) = if look.in_catch_up {
+            (CATCH_UP_TITLE_SIZE, CATCH_UP_TITLE_LINE)
+        } else {
+            (PROSE_SIZE + 2.0, PROSE_LINE_HEIGHT + 3.0)
+        };
         // CDXC:Coordinators 2026-12-21 DECISION: Keep the status chip off the title
-        // line so a long status cannot force individual words to wrap.
+        // line so a long status cannot force individual words to wrap. (The floating panel's sits
+        // in its top band: CDXC:Coordinators 2026-12-24 on `panel_mark`.)
         let availability = text(&row, "availability");
-        let mark = div()
-            .flex()
-            .items_center()
-            .gap(px(10.0 * s))
-            .flex_shrink_0()
-            .child(
-                div()
-                    .h(px(title_line * s))
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .child(svg().path(icon).size(px(14.0 * s)).text_color(color)),
-            )
-            .when(!availability.is_empty(), |line| {
-                line.child(Self::status_availability_badge(&availability, p))
-            });
+        // Catch up's card has the mark and the chip on its own first line.
+        let mark = (!look.in_catch_up).then(|| Self::panel_mark(icon, color, &availability, p));
         let head = div()
             .flex()
+            .flex_col()
             .flex_shrink_0()
-            .items_start()
-            .gap(px(10.0 * s))
-            .when(!availability.is_empty(), |head| {
-                head.flex_col().gap(px(4.0 * s))
-            })
-            .px(px(PANEL_PAD_X * s))
+            .gap(px(4.0 * s))
+            .when(!look.in_catch_up, |head| head.px(px(PANEL_PAD_X * s)))
             .pb(px(10.0 * s))
-            .child(mark)
             .child(
                 div()
                     .id("dock-ask-title")
                     .role(gpui::Role::Heading)
-                    .when(!availability.is_empty(), |line| {
-                        line.w_full().flex_shrink_0()
-                    })
+                    .w_full()
+                    .flex_shrink_0()
                     .min_w_0()
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .child(self.text_view_look(
@@ -142,7 +134,7 @@ impl NativeChatView {
                         &Value::Null,
                         p,
                         super::rich_markdown::TextLook {
-                            color: body,
+                            color: if look.in_catch_up { p.foreground } else { body },
                             semibold: false,
                             size: title_size,
                             line_height: title_line,
@@ -250,6 +242,36 @@ impl NativeChatView {
                 p,
                 cx,
             )));
+        }
+        // What the agent asked to have checked, under a small label of its own.
+        let what = text(&row["review"], "what");
+        if !what.is_empty() {
+            column = column.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .mt(px(if first_body { body_lead } else { 10.0 } * s))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0 * s))
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(p.foreground)
+                            .child(text(&row["review"], "whatLabel")),
+                    )
+                    .child(self.ask_markdown(
+                        &format!("dock-ask-review:{key}"),
+                        &what,
+                        None,
+                        p.card_muted,
+                        PROSE_SIZE,
+                        PROSE_LINE_HEIGHT,
+                        p,
+                        cx,
+                    )),
+            );
+            first_body = false;
         }
         let details_body = text(&row, "detailsBody");
         let details_open = self.row_card_details_open(look, &key);
@@ -377,7 +399,13 @@ impl NativeChatView {
             // tooltip instead of the word Reply to save space". Its row's Reply icon (`dock_reply_icon`).
             buttons.push(self.dock_reply_icon(&format!("dock-ask:{key}"), answer, busy, p, cx));
         }
-        let pills: Vec<Value> = row["itemPills"].as_array().cloned().unwrap_or_default();
+        // CDXC:Coordinators 2026-12-23 DECISION: User, on the Catch up page, picked "Hide work
+        // number": no work item chip on Catch up's bar. The floating card keeps it.
+        let pills: Vec<Value> = row["itemPills"]
+            .as_array()
+            .filter(|_| !look.in_catch_up)
+            .cloned()
+            .unwrap_or_default();
         let mut lead: Vec<AnyElement> = self
             .item_pill_elements(
                 &format!("dock-ask:{key}"),
@@ -411,15 +439,21 @@ impl NativeChatView {
         }
         if !text(&row, "detailsBody").is_empty() {
             let open = details_open;
-            let details = self
-                .tone_square_icon_button_with_key(
-                    gpui::SharedString::from(format!("status-details-toggle:{key}")),
-                    if open { "Hide details" } else { "Details" },
+            let id = gpui::SharedString::from(format!("status-details-toggle:{key}"));
+            let label = if open { "Hide details" } else { "Details" };
+            let details = if look.in_catch_up {
+                super::inbox_catch_up::details_button(id, label, p)
+            } else {
+                self.tone_square_icon_button_with_key(
+                    id,
+                    label,
                     super::work_actions::DETAILS_ICON,
                     false,
-                    look.in_catch_up.then_some("catchUpDetails"),
+                    None,
                     p,
                 )
+            };
+            let details = details
                 .aria_expanded(open)
                 .on_click({
                     let key = key.clone();
@@ -433,6 +467,7 @@ impl NativeChatView {
             buttons.insert(0, details);
         }
         RowCardParts {
+            mark,
             head,
             column,
             has_body,

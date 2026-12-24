@@ -43,56 +43,22 @@ use crate::workspace_groups::{SessionGroupOp, SessionGroupRequest};
 pub const DEBUG_SHOW_MODALS: [&str; 3] =
     ["native-mode-intro", "coordinators-v2-intro", "ghostex-way"];
 
-/// The tabs `ghostex settings open --tab` may name: every `SettingsTabId` id
-/// (apps/desktop/src/app/window/settings_modal/model.rs) plus the old ids it still opens
-/// (`settings`, `interface`, `voice`). The `ghostex` CLI checks `--tab` against this same list
-/// (server/src/ghostex_cli/settings.rs) before the desktop app checks it again.
-pub const SETTINGS_MODAL_TABS: [&str; 45] = [
-    "settings",
-    "updates",
-    "experience",
-    "chat",
-    "sidebar",
-    "terminal",
-    "notifications",
-    "tools",
-    "browser",
-    "system",
-    "theme",
-    "interface",
-    "textFonts",
-    "sizeZoom",
-    "windowLayout",
-    "integrations",
-    "browserUse",
-    "computerUse",
-    "grokBot",
-    "voiceAgent",
-    "voice",
-    "dictation",
-    "connectors",
-    "collab",
-    "sharing",
-    "workspaces",
-    "cloudBoxes",
-    "extensions",
-    "osIntegration",
-    "remote",
-    "sync",
-    "projects",
-    "agents",
-    "accounts",
-    "coordinators",
-    "autopilot",
-    "boosts",
-    "secrets",
-    "security",
-    "actions",
-    "openTargets",
-    "beads",
-    "hotkeys",
-    "debugging",
-    "about",
+/// The pages of the app `ghostex open-page <page>` may open, by the word the command takes, with
+/// what the user calls each. Settings and the docs have their own commands.
+pub const APP_PAGES: [(&str, &str); 13] = [
+    ("usage", "Usage"),
+    ("notifications", "Notifications"),
+    ("inbox", "the Inbox"),
+    ("control-panel", "the Control panel"),
+    ("agents-hub", "Agents Hub"),
+    ("automations", "All Automations"),
+    ("storage", "Storage"),
+    ("media", "Media Gen"),
+    ("devices", "Devices"),
+    ("theme", "Theme"),
+    ("commands", "Commands"),
+    ("gbots", "GBots"),
+    ("ask-ghostex", "Ask Ghostex AI"),
 ];
 
 const RENAME_TITLE_MAX_UTF16: usize = 120;
@@ -116,6 +82,8 @@ pub enum AppUpdateOp {
     /// Download and install the update without asking, then restart.
     Install,
 }
+
+pub use ghostex_gx_protocol::freefall::FreefallCommandOp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenPathsMode {
@@ -163,6 +131,17 @@ pub enum RendererVerb {
     OpenDocs {
         route: Option<String>,
         section: Option<String>,
+    },
+    /// `openPage` (`ghostex open-page`, and its toast's Open): one of [`APP_PAGES`]. The Control
+    /// panel is one coordinator's, named by its project and session.
+    OpenPage {
+        page: &'static str,
+        coordinator: Option<(String, String)>,
+    },
+    /// `reconnectComputer`, sent only by gxserver's own `/api/agentControls`: connect again to the
+    /// saved computer with this name or server id.
+    ReconnectComputer {
+        computer: String,
     },
     /// `readFocusedSession`: the session the window shows focused, and every one on screen (the
     /// voice agent's "this session", server/src/voice_agent/screen.rs).
@@ -242,6 +221,9 @@ pub enum RendererVerb {
     /// `appUpdate`, sent only by gxserver's own `/api/appUpdate*` endpoints, never the CLI's
     /// renderer-command door.
     AppUpdate(AppUpdateOp),
+    /// `freefallCommand`, sent only by gxserver's own `/api/freefallCommand` endpoint, never the
+    /// CLI's renderer-command door.
+    FreefallCommand(FreefallCommandOp),
     /// `sessionGroups`: the `ghostex` session group verbs (`workspace_groups/verb_edits.rs`).
     SessionGroups(SessionGroupRequest),
     /// `showDebugModal` (`ghostex debug show-modal <name>`): one of [`DEBUG_SHOW_MODALS`] as a
@@ -376,6 +358,21 @@ pub fn plan_renderer_command(
             }
             Ok(RendererVerb::OpenDocs { route, section })
         }
+        "openPage" => {
+            let wanted = trimmed(payload, "page").ok_or(RendererCommandError::Failed)?;
+            let (page, _) = APP_PAGES
+                .iter()
+                .find(|(id, _)| *id == wanted)
+                .ok_or(RendererCommandError::Failed)?;
+            let coordinator = trimmed(payload, "projectId").zip(trimmed(payload, "sessionId"));
+            if *page == "control-panel" && coordinator.is_none() {
+                return Err(RendererCommandError::Failed);
+            }
+            Ok(RendererVerb::OpenPage { page, coordinator })
+        }
+        "reconnectComputer" => trimmed(payload, "computer")
+            .map(|computer| RendererVerb::ReconnectComputer { computer })
+            .ok_or(RendererCommandError::Failed),
         "readFocusedSession" => Ok(RendererVerb::ReadFocusedSession),
         "updateSettingsPatch" => settings_patch(payload),
         "addRemoteMachine" => {
@@ -402,7 +399,7 @@ pub fn plan_renderer_command(
         }
         "openSettings" => {
             let tab = trimmed(payload, "tab").unwrap_or_else(|| "settings".to_string());
-            if !SETTINGS_MODAL_TABS.contains(&tab.as_str()) {
+            if ghostex_settings_catalog::settings_page(&tab).is_none() {
                 return Err(RendererCommandError::InvalidSettingsTab);
             }
             let search_query = string(payload, "searchQuery")
@@ -479,6 +476,7 @@ pub fn plan_renderer_command(
             Some("install") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Install)),
             _ => Err(RendererCommandError::Unsupported),
         },
+        "freefallCommand" => freefall_command(payload),
         "sessionGroups" => session_groups(core, payload).map(RendererVerb::SessionGroups),
         "showDebugModal" => trimmed(payload, "name")
             .filter(|name| DEBUG_SHOW_MODALS.contains(&name.as_str()))
@@ -776,6 +774,15 @@ fn open_paths(payload: &Value) -> Result<RendererVerb, RendererCommandError> {
         return Err(RendererCommandError::NoPaths);
     }
     Ok(RendererVerb::OpenPaths { mode, targets })
+}
+
+fn freefall_command(payload: &Value) -> Result<RendererVerb, RendererCommandError> {
+    let obj = payload
+        .as_object()
+        .ok_or(RendererCommandError::Unsupported)?;
+    FreefallCommandOp::parse_params(obj, "op", None)
+        .map(RendererVerb::FreefallCommand)
+        .map_err(|_| RendererCommandError::Unsupported)
 }
 
 #[cfg(test)]

@@ -185,6 +185,29 @@ impl GhostexGpuiApp {
                     Ok(json!({ "accepted": false, "action": action, "ok": false, "error": error }))
                 }
             },
+            RendererVerb::OpenPage { page, coordinator } => {
+                match self.open_agent_page(
+                    page,
+                    ghostex_gx_core::MachineId::Local,
+                    coordinator,
+                    window,
+                    cx,
+                ) {
+                    Ok(()) => Ok(json!({ "accepted": true, "action": action, "ok": true })),
+                    Err(error) => Ok(
+                        json!({ "accepted": false, "action": action, "ok": false, "error": error }),
+                    ),
+                }
+            }
+            #[cfg(not(ghostex_web))]
+            RendererVerb::ReconnectComputer { computer } => {
+                match self.reconnect_saved_computer(&computer, cx) {
+                    Ok(name) => Ok(json!({ "ok": true, "computer": name })),
+                    Err(error) => Ok(json!({ "ok": false, "error": error })),
+                }
+            }
+            #[cfg(ghostex_web)]
+            RendererVerb::ReconnectComputer { .. } => Err(RendererCommandError::Unsupported),
             RendererVerb::OpenDocs { route, section } => {
                 self.open_docs_window(route, section, cx);
                 Ok(json!({ "accepted": true, "action": action, "ok": true }))
@@ -418,6 +441,9 @@ impl GhostexGpuiApp {
                             "ok": false,
                         }));
                     }
+                    if agent_session.is_none() && self.islands_show_agent_page(&message, cx) {
+                        return Ok(json!({ "accepted": true, "action": action, "ok": true }));
+                    }
                     self.open_browser_url_from_renderer_command(message, window, cx);
                     if let (Some(agent_session), Some(project_id)) = (agent_session, &project_id) {
                         self.note_agent_browser_page(agent_session, project_id);
@@ -539,6 +565,8 @@ impl GhostexGpuiApp {
             }
             // Another device updating this computer's Ghostex (os_integration/app_update_remote_control.rs).
             RendererVerb::AppUpdate(op) => Ok(self.answer_app_update_renderer_command(op, cx)),
+            // Another device watching or driving Freefall remotely (app/freefall/mod.rs).
+            RendererVerb::FreefallCommand(op) => Ok(self.answer_freefall_renderer_command(op, cx)),
             // The `ghostex` session group verbs, made on the document this app pushes, like a
             // sidebar gesture (gx-core `workspace_groups/verb_edits.rs`).
             RendererVerb::SessionGroups(request) => {

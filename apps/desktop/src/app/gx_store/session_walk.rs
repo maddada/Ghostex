@@ -208,14 +208,18 @@ impl GhostexGpuiApp {
         let Some(snapshot) = self.native_sidebar.snapshot.clone() else {
             return;
         };
+        let skip_sleeping =
+            snapshot.hud["settings"]["sidebarSessionCycleSkipsSleeping"].as_bool() == Some(true);
+        if self.islands_on() {
+            self.gx_store_walk_flow_chats(reverse, skip_sleeping, cx);
+            return;
+        }
         let unified = self.native_sidebar.unified.clone();
         let rows = match unified.as_deref() {
             Some(unified) => unified_rendered_rows(unified, &self.gx_store.unified_sidebar.saved),
             None => rendered_rows(&snapshot),
         };
         let current = self.gx_store_focused_sidebar_row_id(&snapshot);
-        let skip_sleeping =
-            snapshot.hud["settings"]["sidebarSessionCycleSkipsSleeping"].as_bool() == Some(true);
         let Some(target) = adjacent_row(&rows, current.as_deref(), reverse, skip_sleeping) else {
             return;
         };
@@ -299,6 +303,7 @@ impl GhostexGpuiApp {
             session_id: row_id.to_string(),
             // Only reveal requests of the sidebar snapshot are numbered.
             request_id: 0,
+            follows: false,
         });
         self.gx_store_note_walk_reveal(row_id);
     }

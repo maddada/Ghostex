@@ -7,9 +7,9 @@
 use serde_json::{json, Value};
 
 use crate::action::{ActionKind, UserAction};
-use crate::composer::layout::ComposerWheel;
 use crate::composer::links::{classify_link_href, file_position_from_href, LinkTarget};
 use crate::composer::queue::{is_queue_row_busy, move_queue_row};
+use crate::composer::queue_press::{self, QueueMutation, QueuePress};
 use crate::composer::reference_pills::{composer_references, ReferenceKind};
 use crate::composer::references::{insert_path_references, remove_reference};
 use crate::composer::submission::{restore_undelivered_text, SubmissionMode};
@@ -43,7 +43,6 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         return Vec::new();
     }
     match action.kind {
-        ActionKind::ComposerScroll | ActionKind::ComposerExpand => scroll(state, action, context),
         ActionKind::CompleteComposerCommand => complete_command(state),
         ActionKind::ComposerSelection => {
             let text = text_param(action);
@@ -195,6 +194,10 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::EditUnsent => {
             crate::composer::delivery::edit_unsent(state, string_param(action, "promptId"))
         }
+        ActionKind::ToggleDeliveryDetails => {
+            crate::composer::delivery_card::toggle_details(state, string_param(action, "promptId"));
+            Vec::new()
+        }
         ActionKind::RetryQueue
             if crate::composer::delivery::is_unsent(string_param(action, "promptId")) =>
         {
@@ -215,19 +218,45 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 None,
             )
         }
-        ActionKind::PauseQueue => queue_rpc(
-            state,
-            ChatRpcMethod::UpdateSessionChatQueuedPrompt,
-            json!({
-                "promptId": string_param(action, "promptId"),
-                "paused": action.param("paused").and_then(Value::as_bool) == Some(true),
-            }),
-            state.composer.transport.update_queued_prompt,
-            None,
-        ),
+        ActionKind::PauseQueue => {
+            let prompt_id = string_param(action, "promptId");
+            let paused = action.param("paused").and_then(Value::as_bool) == Some(true);
+            let effects = queue_rpc(
+                state,
+                ChatRpcMethod::UpdateSessionChatQueuedPrompt,
+                json!({ "promptId": prompt_id, "paused": paused }),
+                state.composer.transport.update_queued_prompt,
+                None,
+            );
+            show_press(state, effects, |_| queue_press::pause(prompt_id, paused))
+        }
         // Removing a failed message also closes the notice that stood for it, which its card
         // replaced, so the notice cannot come back once the message is gone (and gxserver drops
         // the sidebar's dot and the notification with it).
+        ActionKind::Unsend => crate::composer::unsend::unsend(
+            state,
+            context,
+            action.param("messageId").and_then(Value::as_str),
+        ),
+        ActionKind::SendWaitingNow if action.param("appLeft") == Some(&Value::Bool(true)) => {
+            crate::composer::unsend::send_uncopied(state, context)
+        }
+        ActionKind::SendWaitingNow => crate::composer::unsend::send_now(
+            state,
+            context,
+            action.param("messageId").and_then(Value::as_str),
+        ),
+        // A row of the queue strip that has not left yet: Edit is its Unsend.
+        ActionKind::RemoveQueue
+            if crate::composer::unsend::is_waiting_row(string_param(action, "promptId")) =>
+        {
+            let row = string_param(action, "promptId").to_string();
+            if action.param("edit") == Some(&Value::Bool(true)) {
+                crate::composer::unsend::unsend(state, context, Some(&row))
+            } else {
+                crate::composer::unsend::remove(state, &row)
+            }
+        }
         ActionKind::RemoveQueue => {
             let prompt_id = string_param(action, "promptId").to_string();
             let mut effects = remove_queue(state, action);
@@ -245,13 +274,28 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         | ActionKind::FirstMessageConfirmModel => {
             crate::composer::first_message::act(state, action)
         }
-        ActionKind::SendQueue => queue_rpc(
-            state,
-            ChatRpcMethod::SendSessionChatQueuedPrompt,
-            json!({ "promptId": string_param(action, "promptId") }),
-            state.composer.transport.send_queued_prompt,
-            None,
-        ),
+        ActionKind::SendQueue
+            if crate::composer::unsend::is_waiting_row(string_param(action, "promptId")) =>
+        {
+            crate::composer::unsend::send_now(
+                state,
+                context,
+                Some(string_param(action, "promptId")),
+            )
+        }
+        ActionKind::SendQueue => {
+            let prompt_id = string_param(action, "promptId");
+            let effects = queue_rpc(
+                state,
+                ChatRpcMethod::SendSessionChatQueuedPrompt,
+                json!({ "promptId": prompt_id }),
+                state.composer.transport.send_queued_prompt,
+                None,
+            );
+            show_press(state, effects, |state| {
+                queue_press::send_now(state, context, prompt_id)
+            })
+        }
         ActionKind::ReorderQueue => reorder_queue(
             state,
             action
@@ -338,6 +382,14 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             crate::composer::compact_prompt::hold(state);
             Vec::new()
         }
+        ActionKind::CompactPromptHover => {
+            crate::composer::compact_prompt::hover(
+                state,
+                context,
+                action.param("over").and_then(Value::as_bool) == Some(true),
+            );
+            Vec::new()
+        }
         ActionKind::ClearKeep => crate::composer::clear_arm::keep(state),
         ActionKind::Send | ActionKind::Queue | ActionKind::Compact => {
             // A Send or Compact while the card is open is the user's pick, kept app-wide for the
@@ -391,40 +443,6 @@ fn draft_version(action: &UserAction) -> Option<crate::composer::queue::DraftVer
     action
         .param("draftVersion")
         .and_then(|value| serde_json::from_value(value.clone()).ok())
-}
-
-/// The wheel and the editor's own expand, which are the only two actions handled before the error
-/// bar is cleared.
-///
-/// **To fold into family f.** The TypeScript refuses both while the subagent viewer is open,
-/// because a wheel over a modal transcript is not a composer gesture; `ExtrasState` does not carry
-/// that flag yet.
-fn scroll(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> Vec<Effect> {
-    // The subagent transcript is modal: a wheel over it is not a composer gesture
-    // (`native-host.ts`, the first thing `action` checked).
-    if crate::extras::subagent::is_open(&state.extras.subagent) {
-        return Vec::new();
-    }
-    let now = context.now_ms;
-    let collapse = &mut state.composer.collapse;
-    if action.kind == ActionKind::ComposerExpand {
-        collapse.expand(now, action.param("editor") == Some(&Value::Bool(true)));
-        return Vec::new();
-    }
-    collapse.wheel(&ComposerWheel {
-        now_ms: now,
-        delta_px: action
-            .param("delta")
-            .and_then(Value::as_f64)
-            .unwrap_or_default(),
-        distance_to_end_px: action
-            .param("distanceToEnd")
-            .and_then(Value::as_f64)
-            .unwrap_or_default(),
-        can_scroll: action.param("canScroll") == Some(&Value::Bool(true)),
-        eligible: action.param("eligible") == Some(&Value::Bool(true)),
-    });
-    Vec::new()
 }
 
 fn complete_command(state: &mut ChatState) -> Vec<Effect> {
@@ -679,6 +697,26 @@ fn submit(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> 
         return Vec::new();
     }
     state.composer.submissions_received += 1;
+    if crate::composer::page_box::is_page_box(state) {
+        let version = draft_version(action);
+        return crate::composer::page_box::submit(state, context, action, version, named);
+    }
+    // A message from a chat box that offers Unsend waits first (unsend.rs).
+    if let Some(effects) =
+        crate::composer::unsend::intercept(state, context, action, named.as_deref())
+    {
+        return effects;
+    }
+    submit_now(state, action, context, named)
+}
+
+/// [`submit`] once the message goes: at Enter, or when its Unsend has run out.
+pub(super) fn submit_now(
+    state: &mut ChatState,
+    action: &UserAction,
+    context: &ChatContext,
+    named: Option<String>,
+) -> Vec<Effect> {
     let image_paths: Vec<String> = action
         .param("imagePaths")
         .and_then(Value::as_array)
@@ -1201,7 +1239,11 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         let Some((row_state, row_text)) = row else {
             return Vec::new();
         };
-        if !document.capabilities.can_edit || is_queue_row_busy(&row_state) {
+        // One edit at a time: the one under way holds the only copy of its message.
+        if !document.capabilities.can_edit
+            || is_queue_row_busy(&row_state)
+            || state.composer.queue_edit.is_some()
+        {
             return Vec::new();
         }
         // The composer takes the text back, but the row's pictures are the queue's own copies,
@@ -1236,8 +1278,30 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         Effect::SendRpc { request_id, .. } => Some(*request_id),
         _ => None,
     });
-    if let (Some(original), Some(request_id)) = (edit, sent) {
-        crate::composer::queue_edit::begin(state, request_id, original);
+    match (edit, sent) {
+        // Edit's row leaves with the answer that brings its words.
+        (Some(original), Some(request_id)) => {
+            crate::composer::queue_edit::begin(state, request_id, original);
+            effects
+        }
+        _ => show_press(state, effects, |state| {
+            queue_press::delete(state, &prompt_id)
+        }),
+    }
+}
+
+/// Draws a press on a waiting message at once, when its call went out.
+fn show_press(
+    state: &mut ChatState,
+    effects: Vec<Effect>,
+    press: impl FnOnce(&mut ChatState) -> QueuePress,
+) -> Vec<Effect> {
+    if !effects.is_empty() {
+        let press = press(state);
+        if let Some(mutation) = state.composer.queue_mutations.last_mut() {
+            mutation.press = Some(press);
+        }
+        queue_press::show(state);
     }
     effects
 }
@@ -1248,14 +1312,23 @@ fn reorder_queue(state: &mut ChatState, visible: Vec<String>) -> Vec<Effect> {
         state.core.fail("This session cannot queue prompts.", None);
         return Vec::new();
     }
+    let known = (*state.session.queue_prompts).clone();
+    if state.session.server_queue_prompts.is_none() {
+        // What the answers of other presses are drawn onto meanwhile.
+        state.session.server_queue_prompts = known;
+    }
     let order = reorder_optimistically(state, &visible);
-    queue_rpc(
+    let effects = queue_rpc(
         state,
         ChatRpcMethod::ReorderSessionChatQueue,
         json!({ "promptIds": order }),
         state.composer.transport.reorder_queue,
         None,
-    )
+    );
+    if let Some(mutation) = state.composer.queue_mutations.last_mut() {
+        mutation.press = Some(queue_press::reorder(order));
+    }
+    effects
 }
 
 fn move_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
@@ -1295,7 +1368,11 @@ fn queue_rpc(
         return Vec::new();
     }
     let request_id = state.core.allocate_request_id();
-    state.composer.queue_mutation = Some((request_id, removed));
+    state.composer.queue_mutations.push(QueueMutation {
+        request_id,
+        removed,
+        press: None,
+    });
     vec![Effect::SendRpc {
         request_id,
         method,

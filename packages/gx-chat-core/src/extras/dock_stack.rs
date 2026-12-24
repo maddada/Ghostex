@@ -24,6 +24,10 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 fn literal(words: &str) -> String {
     let mut out = String::with_capacity(words.len());
     for ch in words.chars() {
+        // A picture or link mark is the core's own to write (`native_markdown`), never the words'.
+        if ch == crate::transcript::native_markdown::NATIVE_MARK {
+            continue;
+        }
         if "\\`*_[](){}#+-.!<>|~".contains(ch) {
             out.push('\\');
         }
@@ -153,6 +157,7 @@ fn collab_rows(collab: &Value) -> Vec<Value> {
             "status": "needs",
             "title": text(card, "title"),
             "body": held_body(card),
+            "bodyIsMarked": true,
             "detail": [],
             "age": "",
             "buttons": [button("Decline", "decline"), button("Edit", "edit"), button("Send", "send")],
@@ -170,6 +175,7 @@ fn collab_rows(collab: &Value) -> Vec<Value> {
             "status": "waiting",
             "title": text(collab, "waitingForOwner"),
             "body": held_body(entry),
+            "bodyIsMarked": true,
             "detail": [],
             "age": "",
             "buttons": [],

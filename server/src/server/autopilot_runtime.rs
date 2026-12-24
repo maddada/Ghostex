@@ -105,6 +105,9 @@ struct Pilot {
     capped: Option<Kind>,
     /// An action is running for this session.
     busy: bool,
+    /// It waits on a background job and is carried on once its idle round is over: no automatic
+    /// sleep takes it before that (`autopilot::nudge_due`).
+    nudge_due: bool,
     /// Its turn ended too recently to judge: look again after the settle.
     recheck: bool,
     /// Its questions and approval prompts.
@@ -350,10 +353,14 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
     let signalled = autopilot::take_signalled();
     if !config.enabled {
         memory.pilots.clear();
+        publish_nudges_due(&memory);
         *watching().lock().unwrap_or_else(|e| e.into_inner()) = Watching::default();
         return Vec::new();
     }
     let now = now_ms();
+    // Before the returns below: a chat the user took back, or out of Autopilot, may sleep again now,
+    // also while this computer is offline.
+    drop_ended_nudges(&mut memory);
     let gate = network_gate(&mut memory, crate::network_status::offline_since());
     log_network(state, &gate, now);
     if matches!(gate, NetworkGate::Hold { .. }) {
@@ -503,6 +510,7 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
     }) else {
         return Vec::new();
     };
+    publish_nudges_due(&memory);
     // A session whose turn ended too recently to judge is looked at again after its settle.
     for (key, pilot) in memory.pilots.iter_mut() {
         if std::mem::take(&mut pilot.recheck) {
@@ -515,6 +523,32 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
         covered: covered.len(),
     };
     plans
+}
+
+/// Lets go of the sessions Autopilot no longer looks after, whatever it last saw in them.
+fn drop_ended_nudges(memory: &mut Memory) {
+    let mut dropped = false;
+    for (key, pilot) in memory.pilots.iter_mut() {
+        if pilot.nudge_due && !autopilot::looks_after(&key.0, &key.1) {
+            pilot.nudge_due = false;
+            dropped = true;
+        }
+    }
+    if dropped {
+        publish_nudges_due(memory);
+    }
+}
+
+/// Tells the automatic sleeps which sessions Autopilot is about to carry on.
+fn publish_nudges_due(memory: &Memory) {
+    autopilot::set_nudges_due(
+        memory
+            .pilots
+            .iter()
+            .filter(|(_, pilot)| pilot.nudge_due)
+            .map(|(key, _)| key.clone())
+            .collect(),
+    );
 }
 
 /// BLOCKING. The supervisor check-up: hands the covered sessions that look stuck in ways the rules
@@ -667,6 +701,7 @@ const STALE_DID: &str = "Skipped: the card was already answered, closed or repla
 fn card_gone(error: &str) -> bool {
     let text = error_text(error);
     text == crate::session_chat_send::prompt_changed().message
+        || ghostex_gx_protocol::over_approval::is_over(&text)
         || [
             "changed before your answer",
             "changed before the answer could be sent",
@@ -757,6 +792,7 @@ fn decide(
     now: i64,
     now_iso: &str,
 ) -> Option<Plan> {
+    pilot.nudge_due = false;
     let plan = |rule: &'static str, saw: String, act: Act| {
         Some(Plan {
             key: key.clone(),
@@ -1029,10 +1065,20 @@ fn decide(
     if !running && reason != IdleWaitReason::TurnCutOff {
         return None;
     }
+    let about_a_job = matches!(
+        reason,
+        IdleWaitReason::SaidWaiting | IdleWaitReason::Queued(_)
+    );
+    if (reason == IdleWaitReason::SaidWaiting && answered_job_reminder(&tail.messages))
+        || (about_a_job && work_is_closed(state, key))
+    {
+        return None;
+    }
     // "I wait on a background job" with no running job in sight: the job may be one Ghostex can't
     // see (started detached), so it gets the coordinator's idle round before it counts as done.
     // Queued results prove it ended and go at once.
     if reason == IdleWaitReason::SaidWaiting && now - ended_at < coordinators::idle_round_ms() {
+        pilot.nudge_due = true;
         return None;
     }
     // A turn still open in the transcript is cut off only once nothing was written for a whole
@@ -1061,7 +1107,7 @@ fn decide(
         IdleWaitReason::SaidWaiting => (
             "parked-job-finished",
             "It stopped saying it waits on a background job that is no longer running.".to_string(),
-            "Ghostex: [Autopilot] your background job looks finished: read its result and carry on with your task.",
+            JOB_REMINDER,
         ),
         IdleWaitReason::SaidCarryingOn => (
             "stopped-mid-task",
@@ -1083,6 +1129,38 @@ fn decide(
             interrupt: false,
         },
     )
+}
+
+/// What Autopilot tells a session that says it waits on a background job which no longer runs.
+const JOB_REMINDER: &str = "Ghostex: [Autopilot] your background job looks finished: read its result and carry on with your task.";
+
+/// The newest turn is the answer to `JOB_REMINDER`, given in words alone: the session looked at
+/// its jobs and had nothing to do.
+///
+/// CDXC:Autopilot 2026-12-24 DECISION:
+/// User (Q2658), asked whether Autopilot may stay quiet while a job still runs, once the chat said its job finished, and once the chat's work is closed: "fix this please from the root cause" (G6w60 got the reminder three times for jobs that had ended long before, on a thread whose work item was closed; each answer was a new turn end, so the once-per-turn-end rule never held). An answer that ran something and still waits is reminded again after its round, so a job that is really stuck is still noticed.
+fn answered_job_reminder(messages: &[crate::session_chat::SessionChatMessage]) -> bool {
+    use crate::session_chat::{SessionChatBlock, SessionChatRole};
+    for message in messages.iter().rev().filter(|message| !message.queued) {
+        for block in message.blocks.iter().rev() {
+            match block {
+                SessionChatBlock::ToolCall { .. } | SessionChatBlock::ToolResult { .. } => {
+                    return false
+                }
+                SessionChatBlock::Text { text } if message.role == SessionChatRole::User => {
+                    return text.contains(JOB_REMINDER)
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// A coordinator's thread with no work left.
+fn work_is_closed(state: &AppState, key: &SessionKey) -> bool {
+    open_gxserver_database(&state.paths)
+        .is_ok_and(|db| coordinators::thread_work_is_closed(&db, &key.0, &key.1))
 }
 
 /// Runs one plan, logs it, and frees the session for the next look.
@@ -1500,6 +1578,11 @@ pub(super) async fn answer(
         Err(error_text(&String::from_utf8_lossy(&bytes)))
     };
     if result.is_ok() {
+        if let Some(answered) = params.as_object() {
+            crate::session_chat_send::over_approvals::note_autopilot_answered(
+                &key.0, &key.1, answered,
+            );
+        }
         let mut details = serde_json::Map::new();
         details.insert("projectId".to_string(), json!(key.0));
         details.insert("sessionId".to_string(), json!(key.1));
@@ -1758,5 +1841,189 @@ mod network_gate_tests {
         );
         assert_eq!(memory.last_sweep_ms, 0);
         assert_eq!(network_gate(&mut memory, None), NetworkGate::Go);
+    }
+}
+
+#[cfg(test)]
+mod nudge_due_tests {
+    use super::*;
+    use crate::server::tests::helpers::test_app_state;
+
+    /// The list of chats Autopilot is about to carry on belongs to the process, and each look
+    /// replaces it, so the tests that look take turns. Hold the guard for the whole test.
+    async fn list_turn() -> tokio::sync::MutexGuard<'static, ()> {
+        static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        TURN.lock().await
+    }
+
+    /// A running Terminal-based Claude chat whose last turn ended `minutes` ago with `words`.
+    fn idle_chat(state: &AppState, folder: &std::path::Path, words: &str, minutes: i64) -> Value {
+        idle_chat_after(state, folder, "Build it", words, minutes)
+    }
+
+    /// [`idle_chat`] whose last turn answered `prompt`.
+    fn idle_chat_after(
+        state: &AppState,
+        folder: &std::path::Path,
+        prompt: &str,
+        words: &str,
+        minutes: i64,
+    ) -> Value {
+        let ended = coordinators::iso_from_ms(now_ms() - minutes * 60_000).expect("time");
+        let transcript = folder.join(format!("{minutes}-{}-{}.jsonl", prompt.len(), words.len()));
+        let lines = [
+            json!({ "type": "user", "uuid": "u1", "timestamp": ended, "message": { "role": "user", "content": prompt } }),
+            json!({ "type": "assistant", "uuid": "a1", "parentUuid": "u1", "timestamp": ended, "message": { "id": "m1", "role": "assistant", "stop_reason": "end_turn", "content": [{ "type": "text", "text": words }] } }),
+        ];
+        std::fs::write(&transcript, format!("{}\n{}\n", lines[0], lines[1])).expect("transcript");
+        let db = open_gxserver_database(&state.paths).expect("db");
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let project = repository
+            .create_project(
+                json!({ "name": "Nudges", "path": folder })
+                    .as_object()
+                    .expect("params"),
+            )
+            .expect("project");
+        repository
+            .create_session(
+                json!({
+                    "projectId": project["projectId"], "kind": "agent", "agentId": "claude",
+                    "title": "Build", "lifecycleState": "running", "lastActiveAt": ended,
+                    "runtimeSettings": {
+                        "agentName": "claude",
+                        "agentSessionPath": transcript,
+                        "agentActivity": { "activity": "idle", "lastChangedAt": ended },
+                    },
+                })
+                .as_object()
+                .expect("params"),
+                false,
+            )
+            .expect("session")
+    }
+
+    /// One look at the chat, published as `tick` publishes it; whether Autopilot acts now.
+    fn look(state: &AppState, session: &Value) -> (bool, Memory) {
+        let key = (
+            text_field(session, "projectId"),
+            text_field(session, "sessionId"),
+        );
+        // Left over from an earlier turn: every look decides it anew.
+        let mut pilot = Pilot {
+            nudge_due: true,
+            ..Pilot::default()
+        };
+        let plan = decide(
+            state,
+            session,
+            &key,
+            &mut pilot,
+            None,
+            &AutopilotConfig::default(),
+            None,
+            now_ms(),
+            &crate::presentation::now_iso(),
+        );
+        let mut memory = Memory::default();
+        memory.pilots.insert(key, pilot);
+        publish_nudges_due(&memory);
+        (plan.is_some(), memory)
+    }
+
+    fn is_due(session: &Value) -> bool {
+        autopilot::nudge_due(
+            &text_field(session, "projectId"),
+            &text_field(session, "sessionId"),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_chat_waiting_on_a_background_job_is_not_slept_before_autopilot_carries_it_on() {
+        let _turn = list_turn().await;
+        const WAITS: &str = "The build is still running in the background.";
+        let temp = tempfile::tempdir().expect("temp dir");
+        let state = test_app_state(crate::paths::get_gxserver_paths(Some(
+            temp.path().to_path_buf(),
+        )));
+        let waiting = idle_chat(&state, temp.path(), WAITS, 6);
+        let (acts, mut memory) = look(&state, &waiting);
+        assert!(!acts);
+        assert!(is_due(&waiting));
+        for trigger in [
+            "automatic",
+            crate::session_keep_awake::NATIVE_IDLE_SLEEP_TRIGGER,
+        ] {
+            let params = json!({
+                "projectId": waiting["projectId"], "sessionId": waiting["sessionId"],
+                "sleepTrigger": trigger,
+            });
+            let answer = dispatch_zmx_lifecycle_http_blocking(
+                &state,
+                "/api/sleepSession".to_string(),
+                "test".to_string(),
+                params.as_object().expect("params").clone(),
+            );
+            let body = axum::body::to_bytes(answer.response.into_body(), usize::MAX)
+                .await
+                .expect("body");
+            let body = String::from_utf8_lossy(&body);
+            assert!(body.contains("\"autopilotNudgeDue\""), "{trigger}: {body}");
+        }
+        // Autopilot no longer covers the chat (it is off in tests): the hold ends without a new look.
+        drop_ended_nudges(&mut memory);
+        assert!(!is_due(&waiting));
+        // Its round is over: Autopilot acts, and nothing holds the chat any more.
+        let due = idle_chat(&state, temp.path(), WAITS, 11);
+        assert!(look(&state, &due).0);
+        assert!(!is_due(&due));
+        // It answered the reminder in words alone: not reminded again.
+        let answered = idle_chat_after(&state, temp.path(), JOB_REMINDER, WAITS, 11);
+        assert!(!look(&state, &answered).0);
+        // A chat that waits for nothing sleeps as before.
+        let finished = idle_chat(&state, temp.path(), "The build passed.", 6);
+        assert!(!look(&state, &finished).0);
+        assert!(!is_due(&finished));
+    }
+
+    #[tokio::test]
+    async fn a_thread_whose_work_is_closed_is_not_reminded_of_a_job() {
+        let _turn = list_turn().await;
+        const WAITS: &str = "The build is still running in the background.";
+        let temp = tempfile::tempdir().expect("temp dir");
+        let state = test_app_state(crate::paths::get_gxserver_paths(Some(
+            temp.path().to_path_buf(),
+        )));
+        let coordinator = idle_chat(&state, temp.path(), "Ready.", 60);
+        let thread = idle_chat(&state, temp.path(), WAITS, 11);
+        let db = open_gxserver_database(&state.paths).expect("db");
+        let id = |session: &Value, key: &str| text_field(session, key);
+        coordinators::insert_coordinator(
+            &db,
+            &id(&coordinator, "projectId"),
+            &id(&coordinator, "sessionId"),
+            "",
+            "",
+        )
+        .expect("coordinator");
+        coordinators::link_thread(
+            &db,
+            &id(&thread, "projectId"),
+            &id(&thread, "sessionId"),
+            &id(&coordinator, "projectId"),
+            &id(&coordinator, "sessionId"),
+            "Build it",
+        )
+        .expect("thread");
+        // A thread with work left is reminded.
+        assert!(look(&state, &thread).0);
+        coordinators::set_thread_resolved(
+            &db,
+            &id(&thread, "projectId"),
+            &id(&thread, "sessionId"),
+            true,
+        )
+        .expect("resolve");
+        assert!(!look(&state, &thread).0);
     }
 }

@@ -14,6 +14,7 @@ use std::{
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
 
+use super::lines;
 use super::store::{
     self, ForwardedSecretTarget, NewSecretRequest, SecretAnswer, SecretKeep, SecretRequestError,
     SecretRequestStatus, SecretReuse,
@@ -139,12 +140,16 @@ pub(crate) fn sweep_saved_files(paths: &crate::paths::GxserverPaths) -> usize {
     store::sweep_expired_files(&dir)
 }
 
-fn republish(
+/// Stores the lines of requests that ended, then sends both chats their frames, which read those
+/// lines back: the card goes and its line comes in the same frame.
+async fn republish(
     state: &Arc<AppState>,
     project_id: &str,
     session_id: &str,
     forwarded: Option<&(String, String)>,
 ) {
+    let paths = state.paths.clone();
+    let _ = tokio::task::spawn_blocking(move || lines::record_finished(&paths)).await;
     crate::server::republish_session_chat(state, project_id, session_id);
     if let Some((coord_project, coord_session)) = forwarded {
         if coord_project != project_id || coord_session != session_id {
@@ -230,7 +235,7 @@ fn watch(
                 .find(|view| view.id == id)
                 .map(|view| view.status);
             if now != last {
-                republish(&state, &project_id, &session_id, forwarded.as_ref());
+                republish(&state, &project_id, &session_id, forwarded.as_ref()).await;
             }
             if now.is_none() {
                 return;
@@ -297,10 +302,11 @@ async fn create(
         Some(reuse @ SecretReuse::Saved { saved_at_ms }) => {
             reply["reused"] = json!(reuse.as_str());
             reply["savedAtMs"] = json!(saved_at_ms);
+            republish(state, &project_id, &session_id, None).await;
         }
         None => {
             sweep_saved_files(&state.paths);
-            republish(state, &project_id, &session_id, forwarded_key.as_ref());
+            republish(state, &project_id, &session_id, forwarded_key.as_ref()).await;
             watch(
                 state.clone(),
                 id.clone(),
@@ -348,7 +354,7 @@ async fn wait(
         let forwarded = store::sessions_of(&id)
             .and_then(|(_, target)| target)
             .or(forwarded);
-        republish(state, &project_id, &session_id, forwarded.as_ref());
+        republish(state, &project_id, &session_id, forwarded.as_ref()).await;
     }
     let mut result = json!({ "requestId": id, "status": status_text(outcome.status) });
     if let Some(file) = outcome.file {
@@ -366,7 +372,7 @@ async fn wait(
 /// Cancelling is the asking session's own step too, like waiting: the security review of #669 found
 /// any caller holding a request's id could close another session's card. Only the CLI cancels, with
 /// the session's token; the app and phone decline through `answerSecretRequest`.
-fn cancel(
+async fn cancel(
     state: &Arc<AppState>,
     caller: &Principal,
     params: &Map<String, Value>,
@@ -378,7 +384,7 @@ fn cancel(
     require_own_session(caller, &project_id, &session_id)?;
     let cancelled = store::cancel(&id);
     if cancelled {
-        republish(state, &project_id, &session_id, forwarded.as_ref());
+        republish(state, &project_id, &session_id, forwarded.as_ref()).await;
     }
     Ok(json!({ "requestId": id, "cancelled": cancelled }))
 }
@@ -499,7 +505,8 @@ async fn answer(
         &republish_owner.0,
         &republish_owner.1,
         republish_forwarded.as_ref(),
-    );
+    )
+    .await;
     Ok(json!({ "requestId": id, "ok": true }))
 }
 
@@ -517,7 +524,7 @@ pub(crate) async fn handle_secret_request_http(
     let result = match endpoint_path.as_str() {
         "/api/createSecretRequest" => create(state, caller, &params).await,
         "/api/waitSecretRequest" => wait(state, caller, params).await,
-        "/api/cancelSecretRequest" => cancel(state, caller, &params),
+        "/api/cancelSecretRequest" => cancel(state, caller, &params).await,
         "/api/answerSecretRequest" => answer(state, caller, params).await,
         _ => Err(DomainStateError::not_found(
             "Unknown secret request endpoint.",

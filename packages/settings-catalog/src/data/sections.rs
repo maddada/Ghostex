@@ -59,7 +59,7 @@ use crate::json::J;
 /// their page's other rows. What is left here keeps its page's Advanced fold, which always shows
 /// (Autopilot's Supervisor section marks its own rows, pages/autopilot.rs).
 /// CDXC:Coordinators 2026-12-04 DECISION:
-/// User (Q402): the coordinator playbook, every effort level, board view and Quiet View for coordinators rows move from the Chat page to Settings > Coordinators (pages/coordinators.rs). Supersedes the 2026-11-27 "keep coordinator rows as is".
+/// User (Q402): the coordinator playbook, board view and Quiet View for coordinators rows move from the Chat page to Settings > Coordinators (pages/coordinators.rs). Supersedes the 2026-11-27 "keep coordinator rows as is".
 /// CDXC:Settings 2026-12-10 DECISION:
 /// User: "man i really hate seeing advanced then power user flags in 1 place ... please move the advanced stuff under power user flags". The last four rows here (Bold coordinator title on Sidebar, and Marked handovers' style, emoji and heading strength on Chat) are now Power User Flags of their pages (`crate::power_user_flags`), so no Settings page shows an Advanced fold beside its Power User Flags. Keys, defaults and behaviour are unchanged. Supersedes the 2026-11-27 "keeps its page's Advanced fold" above.
 pub const ADVANCED_MAIN_SETTING_KEYS: &[&str] = &[];
@@ -78,6 +78,8 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
             "ids",
             J::Arr(&[
                 J::Str("focusChatComposer"),
+                J::Str("unsendMessage"),
+                J::Str("sendWaitingNow"),
                 J::Str("replyAddToPrompt"),
                 J::Str("replySend"),
                 J::Str("focusSessionInbox"),
@@ -88,12 +90,17 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
                 J::Str("inboxReply"),
                 J::Str("inboxOpenLink"),
                 J::Str("inboxMarkRead"),
+                J::Str("openCatchUp"),
                 J::Str("catchUpLater"),
                 J::Str("catchUpRead"),
                 J::Str("catchUpOpenLink"),
                 J::Str("catchUpReply"),
                 J::Str("catchUpDetails"),
                 J::Str("catchUpUndo"),
+                J::Str("catchUpAnswer1"),
+                J::Str("catchUpAnswer2"),
+                J::Str("catchUpAnswer3"),
+                J::Str("catchUpAnswer4"),
                 J::Str("copyLastChatCodeBlock"),
                 J::Str("copyLastChatReply"),
                 J::Str("toggleChatSummaryMode"),
@@ -256,6 +263,12 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
                 J::Str("focusLeft"),
             ]),
         ),
+    ]),
+    // Its rows are settings, not hotkeys, so no ids (swipe_keys.rs).
+    J::Obj(&[
+        ("id", J::Str(crate::swipe_keys::SECTION_ID)),
+        ("title", J::Str(crate::swipe_keys::SECTION_TITLE)),
+        ("ids", J::Arr(&[])),
     ]),
     J::Obj(&[
         ("id", J::Str("projects")),
@@ -427,6 +440,8 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "newChatTipsReset",
             "chatSendOnPick",
             "chatAnswersWaitForIdle",
+            "chatUnsend",
+            "chatUnsendSeconds",
             "chatQueueWhileWorking",
             "chatPageOpenTarget",
             "chatInboxReplyArrow",
@@ -438,12 +453,10 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "chatBox",
         &[
-            "chatComposerModePicker",
             "chatComposerTerminalButton",
             "chatComposerContextRing",
             "chatComposerMaximize",
             "chatComposerMatchesTranscriptWidth",
-            "sessionChatKeepComposerExpanded",
             "chatEnterSends",
             "sessionChatConfirmEscapeInterrupt",
             "chatTabQueues",
@@ -491,6 +504,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "unifiedWorkingSection",
             "unifiedSessionOrder",
             "unifiedOneLineCards",
+            "sidebarWhenClosed",
             "sidebarSeparateByMachine",
             "sidebarMergeRepositoryCopies",
             "groupWorkingSessions",
@@ -1013,6 +1027,8 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "newChatTipsReset",
             "chatSendOnPick",
             "chatAnswersWaitForIdle",
+            "chatUnsend",
+            "chatUnsendSeconds",
             "chatQueueWhileWorking",
             "chatPageOpenTarget",
             "chatInboxReplyArrow",
@@ -1024,12 +1040,10 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "chatBox",
         &[
-            "chatComposerModePicker",
             "chatComposerTerminalButton",
             "chatComposerContextRing",
             "chatComposerMaximize",
             "chatComposerMatchesTranscriptWidth",
-            "sessionChatKeepComposerExpanded",
             "chatEnterSends",
             "sessionChatConfirmEscapeInterrupt",
             "chatTabQueues",
@@ -1077,6 +1091,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "unifiedWorkingSection",
             "unifiedSessionOrder",
             "unifiedOneLineCards",
+            "sidebarWhenClosed",
             "sidebarSeparateByMachine",
             "sidebarMergeRepositoryCopies",
             "groupWorkingSessions",

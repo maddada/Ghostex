@@ -14,6 +14,7 @@ use crate::domain::DomainStateError;
 use crate::gbots::folder::{bot_folder, write_atomic, MEMORY_FILE};
 use crate::gbots::record::Bot;
 use crate::paths::GxserverPaths;
+use crate::platform::kept_file::{read_text_if_there, read_text_to_change};
 
 static LOCKS: LazyLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -40,17 +41,29 @@ pub(crate) fn read_file(folder: &Path, relative: &str) -> Option<String> {
     std::fs::read_to_string(folder.join(relative)).ok()
 }
 
+/// `read_file` for a change that writes the file back: one that is there but can't be read stops
+/// the change, or the write would replace the bot's notes with only the new ones.
+pub(crate) fn read_to_change(
+    folder: &Path,
+    relative: &str,
+) -> Result<Option<String>, DomainStateError> {
+    read_text_to_change(&folder.join(relative)).map_err(|message| DomainStateError {
+        code: "internalError",
+        message,
+    })
+}
+
 /// Writes `changes` into the bot folder, appends first.
 fn apply(folder: &Path, changes: &[FileChange]) -> std::io::Result<()> {
     let mut ordered: Vec<&FileChange> = changes.iter().collect();
     ordered.sort_by_key(|change| change.appended.is_none());
     for change in ordered {
         let path = folder.join(&change.file);
-        let now = std::fs::read_to_string(&path).ok();
         if let Some(text) = &change.appended {
-            write_atomic(&path, &format!("{}{text}", now.unwrap_or_default()))?;
+            let now = read_text_if_there(&path)?.unwrap_or_default();
+            write_atomic(&path, &format!("{now}{text}"))?;
         } else if let Some(text) = &change.trimmed {
-            let now = now.unwrap_or_default();
+            let now = read_text_if_there(&path)?.unwrap_or_default();
             write_atomic(&path, now.strip_suffix(text.as_str()).unwrap_or(&now))?;
         } else if let Some(after) = &change.after {
             // A topic that did not exist before the change it undoes goes away again.

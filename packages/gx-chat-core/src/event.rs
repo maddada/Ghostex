@@ -232,6 +232,14 @@ pub struct StartConfig {
     /// the cut (`transcript::output_cut`). Absent from the desktop and older phones.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut_tool_outputs: bool,
+    /// The host still has the Handoff sheet for a computer that can't switch a chat's agent in
+    /// place (`menus/chat_switch.rs` `hands_off`): the phone. Absent from the desktop.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub handoff_sheet: bool,
+    /// This chat box asks for changes to the Live page with this id (`composer/page_box.rs`).
+    /// Absent for a chat's own box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_box: Option<String>,
 }
 
 /// Everything `composer('read')` answers with, in the order that host writes it.
@@ -334,8 +342,9 @@ pub struct ChatSettings {
     /// Masks account text everywhere the chat shows it.
     pub hide_account_emails: bool,
     /// Screenshot mode (`screenshotMode`): masks account text like `hide_account_emails` and also
-    /// drops the model pill's account mark, so no account is named. Absent from a host that has
-    /// no settings file (the phone).
+    /// names each account "Account <n>"; the short mark on the model pill's logo stays
+    /// (CDXC:ScreenshotMode 2026-12-23 in apps/desktop/src/app/screenshot_mode.rs). Absent from a
+    /// host that has no settings file (the phone).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screenshot_mode: Option<bool>,
     /// The session's display title, or `null` when it has none.
@@ -360,9 +369,6 @@ pub struct ChatSettings {
     /// Global Send preference, independent of form answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_while_working: Option<bool>,
-    /// The Show all effort levels setting (`orchestratorAllEfforts`), the same way.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub all_orchestrator_efforts: Option<bool>,
     /// The Varied thinking words setting (`chatVariedWorkingWords`), the same way: off, the
     /// working strip says Thinking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -417,10 +423,10 @@ pub struct ChatSettings {
     /// Whether pressing Enter on a long, cold chat offers to compact first (`offerCompactBeforeSending`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer_compact_before_sending: Option<bool>,
-    /// The "Compact chats above" threshold in tokens (`claudeIdleCompactAbove`).
+    /// The size at which that offer starts (`compactBeforeSendingAbove`): `"auto"` or tokens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compact_chats_above: Option<u64>,
-    /// The last pick on the compact-before-sending card (`compactBeforeSendingChoice`: `"compact"`
+    pub compact_before_sending_above: Option<String>,
+    /// The last pick on the compact-before-sending card (`compactBeforeSendingChoice`: `"compact-picked"`
     /// or `"send"`), which its countdown runs when nothing is picked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact_before_sending_choice: Option<String>,

@@ -34,6 +34,8 @@ mod go_back;
 mod release_notes;
 pub(super) mod switch;
 
+pub(super) use card::spinner;
+
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::fields::FieldStates;
@@ -232,8 +234,9 @@ impl UpdatesTab {
         let tab = match item["kind"].as_str() {
             // Another computer's item is finished on that computer, reached from Settings > Devices.
             _ if other_computer => SettingsTabId::Remote,
-            // The Easy Connect helper (server/src/updates/items.rs) lives on Settings > Devices.
-            _ if item["id"] == "easyConnect" => SettingsTabId::Remote,
+            // The Easy Connect helper (server/src/updates/items.rs) lives on Settings > Devices >
+            // Pairing & access.
+            _ if item["id"] == "easyConnect" => SettingsTabId::DevicesPairing,
             Some("extension") => SettingsTabId::Extensions,
             Some("agent") => SettingsTabId::Agents,
             Some("helper") => SettingsTabId::Accounts,

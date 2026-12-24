@@ -267,7 +267,8 @@ impl GhostexGpuiApp {
         opened: OpenedSession,
         cx: &mut gpui::Context<Self>,
     ) {
-        if opened.turns_claude_off() {
+        // A chat opened in Islands leaves today's window as it is, page and all.
+        if opened.turns_claude_off() && !self.islands_on() {
             self.turn_claude_off(cx);
         }
     }
@@ -290,7 +291,7 @@ impl GhostexGpuiApp {
     /// Claude's (or Grok's) page is on screen: it is on and no expanded side panel covers its
     /// column.
     pub(crate) fn claude_page_on_screen(&self) -> bool {
-        self.claude_on() && !self.view_panel_maximized()
+        self.claude_on() && !self.view_panel_maximized() && !self.islands_on()
     }
 
     /// The page on screen in the sessions column's place, if any.
@@ -302,9 +303,10 @@ impl GhostexGpuiApp {
     /// sessions column's place. Visibility, keyboard and focus ask this instead of comparing
     /// `active_mode`, which only ever names the side panel's view.
     pub(crate) fn view_page_on_screen(&self, mode: TitlebarMode) -> bool {
-        self.active_mode == mode
-            || WebPlace::from_mode(mode)
-                .is_some_and(|place| self.web_place_page_on_screen() == Some(place))
+        !self.islands_on()
+            && (self.active_mode == mode
+                || WebPlace::from_mode(mode)
+                    .is_some_and(|place| self.web_place_page_on_screen() == Some(place)))
     }
 
     fn claude_place_now(&self) -> ClaudePlace {
@@ -389,7 +391,7 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.web_place_on() == Some(place) {
+        if self.web_place_on() == Some(place) && !self.islands_on() {
             self.turn_claude_off(cx);
             self.sync_browser_address_input_if_shown(window, cx);
         } else if !self.show_web_place(place, cx) {
@@ -422,8 +424,9 @@ impl GhostexGpuiApp {
             | TakeoverPage::AllAutomations
             | TakeoverPage::Usage
             | TakeoverPage::Storage
-            | TakeoverPage::MediaGen => {
-                if self.takeover_page_on() == Some(page) {
+            | TakeoverPage::MediaGen
+            | TakeoverPage::Inbox => {
+                if self.takeover_page_on() == Some(page) && !self.islands_on() {
                     self.turn_claude_off(cx);
                 } else {
                     self.show_takeover_page(page, cx);
@@ -445,6 +448,7 @@ impl GhostexGpuiApp {
         {
             return false;
         }
+        self.leave_islands_for_todays_window(cx);
         if page != TakeoverPage::AgentsHub {
             self.agents_hub_takeover = None;
         }
@@ -456,6 +460,9 @@ impl GhostexGpuiApp {
         }
         if page != TakeoverPage::MediaGen {
             self.media_gen_takeover = None;
+        }
+        if page != TakeoverPage::Inbox {
+            self.inbox_takeover = None;
         }
         let mut switched_from = None;
         if let Some(takeover) = self
@@ -538,6 +545,7 @@ impl GhostexGpuiApp {
         // And Storage, which reads each computer's last scan again (native_storage/).
         self.storage_takeover = None;
         self.media_gen_takeover = None;
+        self.inbox_takeover = None;
         self.focus_default_surface_for_active_mode(cx);
         self.reconcile_agents_pane_surfaces(cx);
         self.update_active_mode_cef_child_visibility(cx);
@@ -551,11 +559,13 @@ impl GhostexGpuiApp {
     pub(crate) fn toggle_sidebar_from_user(&mut self, cx: &mut gpui::Context<Self>) {
         // A sidebar hidden only because the window is too narrow floats out instead, leaving the
         // setting alone (CDXC:Workarea 2026-12-10 in sidebar_dispatch/sidebar_divider.rs).
-        if !self.sidebar_collapsed && self.sidebar_hidden_for_narrow_window {
+        // In Flow that is the only way it opens there: the column stays (sidebar_rail/closed.rs).
+        if self.sidebar_hidden_for_narrow_window && (!self.sidebar_collapsed || self.islands_on()) {
             self.toggle_floating_sidebar_for_narrow_window(cx);
             return;
         }
         if self.claude_on()
+            && !self.islands_on()
             && self.sidebar_collapsed
             && !self
                 .takeover_page_on()

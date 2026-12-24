@@ -178,6 +178,22 @@ fn answer_settled(state: &mut ChatState, outcome: &RpcOutcome) -> Vec<Effect> {
                 effects.push(clear_card_drafts(state, content_key));
             }
         }
+        RpcOutcome::Err { message, .. }
+            if matches!(request.answer_kind.as_str(), "approval" | "terminalChoice")
+                && ghostex_gx_protocol::over_approval::is_over(message) =>
+        {
+            // The approval was answered elsewhere: its card has nothing left to ask, so it stays
+            // away, and the words say how it ended.
+            if request.restore_dismissed.is_none() {
+                state.questions.dismissed_prompt = request.prompt_key.clone();
+                state.questions.dismissed_tool_use_id = None;
+            }
+            state.core.claim_refusal();
+            effects.push(Effect::Toast {
+                level: "info".to_string(),
+                message: message.clone(),
+            });
+        }
         RpcOutcome::Err {
             message,
             code,
@@ -268,6 +284,8 @@ pub fn storage_loaded(state: &mut ChatState, key: &StorageKey, value: Option<&st
         }
         // The coordinator model warning's hide shares the store under its own key.
         NOTICES_STORE if crate::extras::coordinator_quality::is_hidden_key(key) => false,
+        // The compact card's "Don't ask again: This chat" too.
+        NOTICES_STORE if crate::composer::compact_prompt::is_dismissed_key(key) => false,
         NOTICES_STORE => {
             state.questions.dismissed_notice = value.and_then(decode_dismissed_notice);
             refresh_gates(state);

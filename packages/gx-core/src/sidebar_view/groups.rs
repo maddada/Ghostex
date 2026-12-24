@@ -12,13 +12,14 @@ use std::sync::Arc;
 use crate::keys::SessionKey;
 
 use super::inputs::{SectionId, SidebarSettings, SidebarUiState};
+use super::lanes::LanePlan;
 use super::ordering::{held_out_of_working, order_rows_for_display, row_deadline_ms};
 use super::sections::{project_session_sections, SectionLayout};
 use super::tags::matches_session_filters;
 use super::threads::{nest_threads, thread_drawn_apart};
 use super::view::{
-    FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary, NeedsYou, ProjectContextView,
-    RemoteMachineView, SessionRow, SessionView, ThreadTally, WorktreeView,
+    FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary, GroupView, NeedsYou,
+    ProjectContextView, RemoteMachineView, SessionRow, SessionView, ThreadTally, WorktreeView,
 };
 
 /// Where a group's rows come from.
@@ -27,6 +28,8 @@ pub(crate) enum GroupKind {
     Project,
     /// A user-made session group inside a project.
     Subgroup,
+    /// A lane of Ghostex Flow, or the chats without one (`lanes.rs`).
+    Lane,
 }
 
 /// The project facts a project group draws.
@@ -122,6 +125,8 @@ pub(crate) struct GroupPlan {
     pub(crate) action_target: Option<PlanActionTarget>,
     /// [`GroupCore::folded_worktrees`]: set by `worktree_fold.rs` (and carried by the merge).
     pub(crate) folded_worktrees: Vec<FoldedWorktreePlan>,
+    /// What makes it a lane (`lanes.rs`), and whether that is open.
+    pub(crate) lane: Option<(LanePlan, bool)>,
 }
 
 /// A worktree project whose rows a parent project's plan took (`worktree_fold.rs`).
@@ -155,6 +160,22 @@ pub(crate) struct GroupBuild {
 impl GroupBuild {
     pub(crate) fn contains_focused_session(&self) -> bool {
         self.store_rows.iter().any(|session| session.is_focused)
+    }
+}
+
+/// Gives a group that ended up as it was the record it had. `assemble` writes into copies of the
+/// built records (a quiet project is marked inactive in each new list), and a host keeps a group's
+/// menu for as long as the group's record is the same one.
+pub(crate) fn keep_same_groups(before: &[GroupView], groups: &mut [GroupView]) {
+    let before: HashMap<&str, &Arc<GroupCore>> = before
+        .iter()
+        .map(|group| (group.core.group_id.as_str(), &group.core))
+        .collect();
+    for group in groups {
+        let known = before.get(group.core.group_id.as_str());
+        if let Some(known) = known.filter(|known| **known == &group.core) {
+            group.core = Arc::clone(known);
+        }
     }
 }
 
@@ -219,8 +240,10 @@ pub(crate) fn build_group(
         .collect();
 
     let is_home = plan.project.as_ref().is_some_and(|project| project.is_home);
+    let lane = plan.lane.as_ref().map(|(lane, _)| lane);
     let GroupLayout {
         mut sessions,
+        mut lead,
         layout,
         tag_filtered_out,
         ..
@@ -229,11 +252,12 @@ pub(crate) fn build_group(
         &plan.storage_id,
         is_active,
         is_home,
+        lane,
         ui,
         settings,
         now_ms,
     );
-    for session in &mut sessions {
+    for session in sessions.iter_mut().chain(&mut lead) {
         if let Some(tally) = session
             .row
             .key
@@ -244,52 +268,67 @@ pub(crate) fn build_group(
             session.nesting.threads = *tally;
         }
         session.thread_of = thread_drawn_apart(&session.row, &session.nesting, coordinator_titles);
+        if lane.is_some_and(|lane| !lane.among_projects) {
+            session.nesting.leave_folders_to_the_agent();
+        }
     }
     let summary = group_summary(&sessions);
-    let core = GroupCore {
-        group_id: plan.group_id.clone(),
-        storage_id: plan.storage_id.clone(),
-        title: plan.title.clone(),
-        title_tooltip: plan.project.as_ref().map(|project| {
-            super::project_tooltip::project_title_tooltip(
-                plan,
-                project,
-                sessions.len(),
-                home_folder,
-            )
-        }),
-        is_active,
-        project_context: plan.project.as_deref().map(project_context_view),
-        summary,
-        collapsed: ui.collapse.collapsed_groups.contains(&plan.group_id),
-        hover_actions_expanded: ui
-            .collapse
-            .expanded_hover_actions
-            .contains(&plan.storage_id),
-        folders_expanded: ui
-            .collapse
-            .expanded_project_folders
-            .contains(&plan.storage_id),
-        sections: layout.sections,
-        sessions,
-        remote_machine: plan.remote_machine.clone(),
-        is_stale: plan.is_stale,
-        machine_names: plan.machine_names.clone(),
-        action_target: plan.action_target.as_ref().map(|target| GroupActionTarget {
-            group_id: target.group_id.clone(),
-            project_context: project_context_view(&target.project),
-            remote_machine: target.remote_machine.clone(),
-        }),
-        folded_worktrees: plan
-            .folded_worktrees
-            .iter()
-            .map(|folded| FoldedWorktree {
-                group_id: folded.group_id.clone(),
-                project_context: project_context_view(&folded.project),
-                remote_machine: folded.remote_machine.clone(),
-            })
-            .collect(),
+    let collapsed = match &plan.lane {
+        Some((_, open)) => !open,
+        None => ui.collapse.collapsed_groups.contains(&plan.group_id),
     };
+    let core =
+        GroupCore {
+            group_id: plan.group_id.clone(),
+            storage_id: plan.storage_id.clone(),
+            title: plan.title.clone(),
+            title_tooltip: plan.project.as_ref().map(|project| {
+                super::project_tooltip::project_title_tooltip(
+                    plan,
+                    project,
+                    sessions.len(),
+                    home_folder,
+                )
+            }),
+            is_active,
+            project_context: plan.project.as_deref().map(project_context_view),
+            summary,
+            collapsed,
+            lane: plan
+                .lane
+                .as_ref()
+                .map(|(lane, open)| lane.view(lead, *open, &store_rows, is_active, now_ms)),
+            all: super::lanes::status_of(store_rows.iter().filter(|row| {
+                !(row.row.is_parked || super::ordering::is_snoozed(&row.row, now_ms))
+            })),
+            hover_actions_expanded: ui
+                .collapse
+                .expanded_hover_actions
+                .contains(&plan.storage_id),
+            folders_expanded: ui
+                .collapse
+                .expanded_project_folders
+                .contains(&plan.storage_id),
+            sections: layout.sections,
+            sessions,
+            remote_machine: plan.remote_machine.clone(),
+            is_stale: plan.is_stale,
+            machine_names: plan.machine_names.clone(),
+            action_target: plan.action_target.as_ref().map(|target| GroupActionTarget {
+                group_id: target.group_id.clone(),
+                project_context: project_context_view(&target.project),
+                remote_machine: target.remote_machine.clone(),
+            }),
+            folded_worktrees: plan
+                .folded_worktrees
+                .iter()
+                .map(|folded| FoldedWorktree {
+                    group_id: folded.group_id.clone(),
+                    project_context: project_context_view(&folded.project),
+                    remote_machine: folded.remote_machine.clone(),
+                })
+                .collect(),
+        };
     GroupBuild {
         deadline_ms: rows
             .iter()
@@ -314,6 +353,7 @@ fn project_context_view(project: &ProjectContextInput) -> ProjectContextView {
         extra_folders: project.extra_folders.clone(),
         missing_extra_folders: project.missing_extra_folders.clone(),
         git_remote_origin_url: project.git_remote_origin_url.clone(),
+        git_repository_root_path: project.git_repository_root_path.clone(),
         git_provider: project.git_provider,
         git_work_tree: project.git_work_tree,
         bot_profile: project.bot_profile.clone(),
@@ -340,6 +380,8 @@ pub(crate) struct GroupLayout {
     /// The section each of those rows sits under.
     pub(crate) section_by_session: Vec<SectionId>,
     pub(crate) layout: SectionLayout,
+    /// The chat a lane's header stands for, which is not among the rows (`lanes.rs`).
+    pub(crate) lead: Option<SessionView>,
     /// The tag filter is on and left the group empty.
     pub(crate) tag_filtered_out: bool,
 }
@@ -357,6 +399,7 @@ pub(crate) fn lay_out_group_rows(
     storage_id: &str,
     is_active: bool,
     is_home: bool,
+    lane: Option<&LanePlan>,
     ui: &SidebarUiState,
     settings: &SidebarSettings,
     now_ms: u64,
@@ -393,11 +436,14 @@ pub(crate) fn lay_out_group_rows(
         })
         .collect();
     let tag_filtered_out = !ui.selected_tag_filters.is_empty() && sessions.is_empty();
-    // A coordinator (or a lead) is folded unless the user unfolded it during this run.
+    let lane_lead = lane.and_then(|lane| lane.lead.as_deref());
+    // A coordinator (or a lead) is folded unless the user unfolded it during this run. A lane's
+    // own has a heading over its threads for that.
     let folded_coordinators: BTreeSet<String> = sessions
         .iter()
         .filter(|session| session.row.folds_threads())
         .map(|session| session.row.sidebar_session_id.clone())
+        .filter(|id| lane_lead != Some(id.as_str()))
         .filter(|id| !ui.collapse.expanded_coordinators.contains(id))
         .collect();
     let (mut sessions, mut section_by_session) = nest_threads(
@@ -421,10 +467,37 @@ pub(crate) fn lay_out_group_rows(
     if is_home {
         section_collapse.autopilot = false;
     }
-    let layout =
-        project_session_sections(&sessions, &section_by_session, is_active, section_collapse);
+    let lead = lane.and_then(|lane| lane.place_rows(&mut sessions, &mut section_by_session));
+    if let Some(lead) = lane_lead {
+        // Alone in the lane they have no heading, and the lane's own fold is their coordinator's.
+        let alone = section_by_session
+            .iter()
+            .all(|section| *section == SectionId::Threads);
+        section_collapse.threads = !alone && !ui.collapse.expanded_coordinators.contains(lead);
+    }
+    let lead = lead.map(|mut lead| {
+        lead.nesting.collapsed = section_collapse.threads;
+        lead
+    });
+    let older_threads = lead
+        .as_ref()
+        .is_some_and(|lead| lead.nesting.older_threads > 0);
+    let mut layout = project_session_sections(
+        &sessions,
+        &section_by_session,
+        is_active,
+        section_collapse,
+        older_threads,
+    );
+    if let Some(pages) = lane
+        .map(|lane| &lane.pages)
+        .filter(|pages| !pages.is_empty())
+    {
+        layout.add_pages(pages, section_collapse);
+    }
     GroupLayout {
         sessions,
+        lead,
         section_by_session,
         layout,
         tag_filtered_out,

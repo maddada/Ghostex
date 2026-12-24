@@ -3,6 +3,8 @@ use super::{
     identity::{self, text},
 };
 use crate::ghostex_cli::{
+    args::Flags,
+    free_computers,
     rpc::{call_gxserver_rpc, CliError, CliResult},
     selector, sessions,
 };
@@ -80,15 +82,69 @@ fn remote_project_like(
     )))
 }
 
+/// Whether a computer has the project this create is for.
+fn has_the_project(args: &Arguments, row: &Value, local: &Flags) -> CliResult<()> {
+    let there = free_computers::flags_for(row, local);
+    if args.path.is_some() || args.flags.truthy("noProject") {
+        return Ok(());
+    }
+    if let Some(wanted) = &args.project_id {
+        let projects = call_gxserver_rpc("/api/listProjects", &json!({}), &there)?;
+        return projects["projects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|project| project["projectId"] == json!(wanted))
+            .then_some(())
+            .ok_or_else(|| CliError::Other(format!("no project {wanted} there")));
+    }
+    if row["local"] == true {
+        return Ok(());
+    }
+    let mut caller = identity::caller()?;
+    identity::resolve_names(std::slice::from_mut(&mut caller), local);
+    remote_project_like(&caller, &there).map(|_| ())
+}
+
+/// `agents create --computer auto`: the free computer with the most room that has the project and
+/// the agent (CDXC:FreeComputers 2026-12-23 at `resolve_launch`).
+fn create_on_a_free_one(args: &Arguments) -> CliResult<Value> {
+    let mut local = args.flags.clone();
+    local.0.remove("computer");
+    let states = free_computers::states(&local);
+    let (row, ()) = free_computers::pick(states.as_deref(), args.start_kind.light, |row| {
+        has_the_project(args, row, &local)?;
+        super::visibility::require_startable_agent(
+            &args.positional[0],
+            args.allow_hidden,
+            &free_computers::flags_for(row, &local),
+        )
+        .map(|_| ())
+    })?;
+    let mut named = args.clone();
+    named.flags = free_computers::flags_for(&row, &local);
+    let mut created = create(&named)?;
+    created["computer"] = row["name"].clone();
+    created["pickedBecause"] = json!(free_computers::why(&row));
+    Ok(created)
+}
+
 /// CDXC:Cli 2026-09-17 DECISION:
 /// User: agents help must explain how to choose and create agents and close other sessions. Reuse configured launcher types and the existing provider startup and close operations.
 pub(super) fn create(args: &Arguments) -> CliResult<Value> {
+    if args.flags.text("computer").as_deref() == Some(free_computers::AUTO) {
+        return create_on_a_free_one(args);
+    }
     let body = match &args.body_file {
         Some(path) => {
             Some(crate::ghostex_cli::args::read_body_file(path, "task").map_err(CliError::Other)?)
         }
         None => args.task.clone(),
-    };
+    }
+    .map(|body| match args.start_kind.light {
+        true => format!("{}\n\n{}", body.trim_end(), free_computers::LIGHT_LINE),
+        false => body,
+    });
     if body.as_ref().is_some_and(|body| body.trim().is_empty()) {
         return Err(CliError::Other("Task must not be empty.".into()));
     }
@@ -168,6 +224,8 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
         // given here is recorded as theirs, as a rename is.
         payload["runtimeSettings"] = json!({"titleSource": "user"});
     }
+    // The computer it runs on checks the user's rule for it (free_computers/start.rs).
+    payload[crate::free_computers::START_CHECK_PARAM] = args.start_kind.param();
     // gxserver checks them against the agent as it does for `create-agent --model/--effort`.
     if let Some(model) = &args.model {
         payload["agentModel"] = json!(model);
@@ -186,6 +244,10 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
     }
     if lead.is_some() && (args.worktree || remote_server_id.is_some()) {
         payload[crate::agents::codex_lean::LEAD_WORKER_KEY] = json!(true);
+    }
+    // An ordinary chat for the user, or a lead's linked session: never folded as a subworker.
+    if args.standalone || lead.is_some() {
+        payload[crate::agents::subworker_links::SUBWORKER_PARAM] = json!(false);
     }
     let send_request_id = uuid::Uuid::new_v4().to_string();
     // A coordinator starting a session on another computer through `agents create --computer`
@@ -249,7 +311,12 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
         "/api/createAgentSession"
     };
     let created = match crate::ghostex_cli::coordinator::created_or_late(
-        call_gxserver_rpc(create_endpoint, &payload, &flags),
+        call_gxserver_rpc(create_endpoint, &payload, &flags).map_err(|error| {
+            let states = free_computers::states(&local_flags);
+            free_computers::with_free_ones(error, states.as_deref(), |row| {
+                has_the_project(args, row, &local_flags)
+            })
+        }),
         late_start,
     )? {
         Ok(created) => created,

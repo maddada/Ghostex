@@ -12,10 +12,13 @@ fn row(startup_send: bool, age_hours: i64) -> SessionChatQueuedPrompt {
         error_message: None,
         wait_reason: None,
         wait_label: None,
+        send_now: false,
         created_at: created.clone(),
         updated_at: created,
         version: None,
         paused: false,
+        compact_reason: None,
+        after_restart: false,
     }
 }
 

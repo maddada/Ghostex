@@ -1,4 +1,5 @@
 use super::*;
+use crate::acp::claude_in_place_compaction::{is_repeated_row, is_summary_row};
 
 // ---------------------------------------------------------------------------
 // Delivery verification
@@ -370,6 +371,9 @@ pub(crate) fn transcript_line_records_prompt(
 }
 
 fn claude_watchdog_record(record: &Map<String, Value>) -> Option<WatchdogRecord> {
+    if is_summary_row(record) || is_repeated_row(record) {
+        return None;
+    }
     match record.get("type").and_then(Value::as_str)? {
         "assistant" => Some(WatchdogRecord::AgentOutput),
         "user" => {

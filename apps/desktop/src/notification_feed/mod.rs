@@ -21,6 +21,7 @@ apps/desktop/src/app/gx_store/notifications/.
 */
 
 pub(crate) mod computer_load_banners;
+pub(crate) mod coordinator_ask_banners;
 pub(crate) mod reset_banners;
 
 use std::cell::Cell;
@@ -261,7 +262,7 @@ pub(crate) struct GpuiNotificationFeedItem {
     /// The icon the sidebar draws for the row's computer, after the row's title; `None` with only
     /// this computer. The app fills it as it hands the feed to the panel
     /// (`notification_feed_for_panel`), since the marks live in its store.
-    pub(crate) computer_icon: Option<&'static str>,
+    pub(crate) computer_icon: Option<crate::app::window::native_modal_kit::ComputerGlyph>,
     pub(crate) id: String,
     pub(crate) project_id: String,
     pub(crate) session_id: String,
@@ -285,6 +286,8 @@ pub(crate) struct GpuiNotificationFeedItem {
     /// Whether the bell panel has already shown this row (badge cleared), even while still unread.
     pub(crate) seen: bool,
     pub(crate) awaiting_approval: bool,
+    /// Set on coordinator-owned `needsInput` rows fired directly from a worker question in Inbox.
+    pub(crate) coordinator_ask: bool,
     /// The session a click opens when it is not the row's own: a coordinator's thread's approval
     /// opens the coordinator, where the card is relayed (`openProjectId`, `openSessionId`;
     /// CDXC:Notifications 2026-11-14 in server/src/worker_alerts.rs).
@@ -343,6 +346,10 @@ impl GpuiNotificationFeedItem {
                 }),
             awaiting_approval: value
                 .get("awaitingApproval")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            coordinator_ask: value
+                .get("coordinatorAsk")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false),
             open_on: text("openProjectId").zip(text("openSessionId")).filter(
@@ -747,6 +754,9 @@ impl GhostexGpuiApp {
         for (machine, id, kind) in seen_rows {
             self.gx_store_mark_notification_item_seen(&machine, id, kind);
         }
+        // Before the equality return: a computer whose first feed is empty changes nothing here, but
+        // it has been read, so its next question is a new one.
+        self.deliver_coordinator_ask_banners(&state, cx);
         if self.notification_feed_state == state {
             if notifications_open && !unseen_machines.is_empty() {
                 self.gx_store_mark_machines_notifications_seen(unseen_machines, cx);
@@ -836,6 +846,17 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         self.toggle_gpui_titlebar_notifications_popup_at(None, window, cx);
+    }
+
+    /// Opens the Notifications dropdown, or leaves it open.
+    pub(crate) fn show_gpui_notifications_popup(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Notifications) {
+            self.toggle_gpui_titlebar_notifications_popup(window, cx);
+        }
     }
 
     /// Toggles the Notifications dropdown hanging from `anchor` (a clicked bell's own bounds, the

@@ -13,7 +13,6 @@
 //! optimistic echoes; a send adds one through family a's helper rather than by pushing here).
 
 use crate::composer::history::ComposerHistory;
-use crate::composer::layout::ComposerCollapse;
 use crate::composer::note::{ComposerChromeState, NoteState};
 use crate::composer::queue::{DraftVersion, TransportQueueMethods};
 use crate::composer::storage::StoredDraftRecord;
@@ -52,10 +51,6 @@ pub struct ComposerState {
     pub chrome: ComposerChromeState,
     /// Which toolbar controls the renderer could not fit.
     pub overflow: ComposerOverflow,
-    /// Whether the box is drawn one line high, and the in-flight wheel gesture over the
-    /// transcript. A renderer that runs the rule itself (the desktop, the web build) leaves this
-    /// copy at rest.
-    pub collapse: ComposerCollapse,
     /// Attachment reads the host has started but not finished.
     pub pending_attachments: u32,
     /// The `importNativeAttachments` reads in flight, so their answers reach this family and the
@@ -102,14 +97,13 @@ pub struct ComposerState {
     pub received_handoffs: Vec<String>,
     /// The acknowledgement call for a transfer, by request id.
     pub handoff_acknowledgement: Option<(u64, String)>,
-    /// A queue mutation in flight, and the row a remove took out.
-    ///
-    /// Every mutation answers with the whole authoritative queue, so the answer replaces the
-    /// strip rather than patching it (`queueMutation` in `controller.ts`).
-    pub queue_mutation: Option<(u64, Option<String>)>,
+    /// The queue calls gxserver has not answered yet, oldest first.
+    pub queue_mutations: Vec<crate::composer::queue_press::QueueMutation>,
+    /// The latest of them that went through.
+    pub queue_answered: u64,
     /// Edit on a queued row, between its removal and the text landing in the composer.
     pub queue_edit: Option<crate::composer::queue_edit::QueueEdit>,
-    /// Back to composer on a message the agent queued, until its text lands in the composer.
+    /// Unsend on a message the agent queued, until its text lands in the composer.
     pub queue_take_back: Option<crate::composer::queue_take_back::QueueTakeBack>,
     /// A new coordinator's first message card: Show all, and Start or Edit in flight.
     pub first_message: crate::composer::first_message::FirstMessageUi,
@@ -144,19 +138,25 @@ pub struct ComposerState {
     /// `delivery_card::RETRIED_LIMIT`: one that fails again says "Still not sent" and leads with
     /// Fix it (`composer/delivery_card.rs`).
     pub retried_prompt_ids: Vec<String>,
+    /// The "Not sent" card whose Details are open, by its `promptId` (`composer/delivery_card.rs`).
+    pub delivery_details_open: Option<String>,
     /// The suggested next message Esc hid (`composer/next_message.rs`), until the agent makes
     /// another.
     pub next_message_dismissed: Option<String>,
     /// The Ask-on-Enter compact-before-sending prompt is open above the chat box
     /// (`composer/compact_prompt.rs`).
     pub compact_prompt_open: bool,
-    /// The user chose "Don't ask again -> This chat" for compact-before-sending in this session
-    /// (`composer/compact_prompt.rs`).
+    /// The user chose "Don't ask again -> This chat" for compact-before-sending in this session,
+    /// now or before a restart (`composer/compact_prompt.rs`).
     pub compact_prompt_dismissed_session: bool,
+    /// The session key that stored answer was asked for.
+    pub compact_prompt_dismissed_read_for: Option<String>,
     /// When the open card runs the saved choice on its own (epoch ms), while its countdown runs;
     /// `None` once the user typed, pressed the card, or the chat was hidden
     /// (`composer/compact_prompt.rs`).
     pub compact_prompt_countdown_until: Option<f64>,
+    /// What is left of the countdown (ms) while the pointer is over the card, which pauses it.
+    pub compact_prompt_countdown_left: Option<f64>,
     /// How many times the card has opened in this chat, so each opening's auto pick runs once.
     pub compact_prompt_opens: u64,
     /// The opening whose countdown ran out: the renderer runs the saved choice once for it.
@@ -165,6 +165,8 @@ pub struct ComposerState {
     pub clear_armed: bool,
     /// The message that goes once the waiting `/clear` it set off is taken.
     pub clear_then: Option<ClearThen>,
+    /// The messages waiting out their Unsend (`composer/unsend.rs`).
+    pub unsend: crate::composer::unsend::UnsendState,
 }
 
 /// A message held until the `/clear` sent ahead of it is taken (`composer/clear_arm.rs`).
@@ -287,6 +289,9 @@ pub struct Submission {
     /// a message of typed answers goes as (`questions::inline_answers::typed_answers`). A send that
     /// did not leave gives these back to the chat box.
     pub typed: Option<String>,
+    /// The compact card's countdown pressed Compact, not the user, so the compaction goes as
+    /// Ghostex's own (`transcript/compaction.rs`).
+    pub auto_compact: bool,
     /// The pictures this send waits for, which were still on their way into the chat box when
     /// Enter was pressed (`crate::composer::attaching`).
     pub attaching: Option<crate::composer::attaching::AttachingHold>,
@@ -298,6 +303,9 @@ pub struct Submission {
     /// A Retry of a message that was not sent: it has no draft of its own, so finishing it tells
     /// the host nothing about the chat box.
     pub resend: bool,
+    /// It waited out its Unsend first, which already told the host the chat box is empty
+    /// (`composer/unsend.rs`).
+    pub unsend: Option<crate::composer::unsend::Ticket>,
 }
 
 /// A send waiting to go again after a failure time can fix.

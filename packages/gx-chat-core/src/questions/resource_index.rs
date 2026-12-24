@@ -114,12 +114,21 @@ pub struct ResourceEntry {
     /// [`linked_from`](Self::linked_from) entry, whose block the chat never reads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub awaits_seen: bool,
+    /// Set on a page whose questions carry no tags (`tags` is empty though it asks), so it is told
+    /// apart from a page that asks nothing ([`seen_only`](Self::seen_only)). Older gxservers and
+    /// clients leave it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub untagged_questions: bool,
     /// Set on a page that fulfilled an explicit coming-page request (`start-thread --page`),
     /// preserved across same-file and `--replaces` republishes so Inbox `Statuses` sorts it above
     /// unrequested proof pages (`CDXC:Coordinators 2026-12-09`, W151 Q1059). Older clients ignore
     /// this optional field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub requested: bool,
+    /// The page shows pictures or a video, so the Inbox's Review says "Pictures" on it
+    /// (`extras::inbox_review`). Older gxservers and clients leave it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_pictures: bool,
     /// When the reader answered, marked seen, dismissed, or opened this resource (epoch ms), so
     /// Inbox `Recent` orders and retains rows by when the user handled them instead of when the
     /// agent originally posted them (`CDXC:Coordinators 2026-12-09`, W172). Older clients ignore
@@ -142,6 +151,23 @@ pub struct ResourceEntry {
     /// Active "Ask for changes…" state while the agent revises this page. Optional.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updating: Option<PageUpdatingInfo>,
+    /// Why this page's question is over ("Merged", "13.9.0 is out"), when gxserver moved it to
+    /// Recent by itself (server/src/session_chat_finished_pages.rs). Older clients ignore it and
+    /// say Dismissed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over_because: Option<String>,
+}
+
+impl ResourceEntry {
+    /// Whether this is a page that asks nothing and only waits to be looked at
+    /// (`Asker::seen_only`): a status, which opening moves to the Inbox's Recent.
+    ///
+    /// CDXC:Coordinators 2026-12-23 WHY:
+    /// User, of a Live page with 8 questions and picks they never sent: "i see it in recent not in my inbox under pings so it's weird why it went to recent". Its questions had no Q tags, and no tags alone read as "asks nothing", so the page was filed as a status and moved to Recent the moment it was opened. A page that asks stays in Pings until it is sent, dismissed, snoozed or retired; gxserver says so for one without tags (`untagged_questions`).
+    pub fn seen_only(&self) -> bool {
+        self.kind == "page"
+            && (self.awaits_seen || (self.tags.is_empty() && !self.untagged_questions))
+    }
 }
 
 /// The forms (`kind` `form`) or question pages (`page`) the index (the chat's `resourceIndex`)
@@ -352,12 +378,15 @@ impl IndexView {
             let mut turn_end: Option<u64> = None;
             let mut linked_from: Option<&str> = None;
             let mut awaits_seen = false;
+            let mut untagged_questions = false;
             let mut requested = false;
+            let mut has_pictures = false;
             let mut settled_at_ms: Option<i64> = None;
             let mut replaced_by: Option<ReplacedPageRef> = None;
             let mut withdrawn_by_user = false;
             let mut withdraw_undo_until_ms: Option<i64> = None;
             let mut updating: Option<PageUpdatingInfo> = None;
+            let mut over_because: Option<String> = None;
             let mut parse_ok = true;
 
             for (k, v) in obj {
@@ -452,10 +481,12 @@ impl IndexView {
                         Some(b) => awaits_seen = b,
                         None => parse_ok = false,
                     },
+                    "untaggedQuestions" => untagged_questions = v.as_bool() == Some(true),
                     "requested" => match v.as_bool() {
                         Some(b) => requested = b,
                         None => parse_ok = false,
                     },
+                    "hasPictures" => has_pictures = v.as_bool() == Some(true),
                     "settledAtMs" => match v {
                         Value::Null => {}
                         _ => match v.as_i64() {
@@ -467,6 +498,7 @@ impl IndexView {
                         Value::Null => {}
                         _ => replaced_by = parse_replaced_page_ref(v),
                     },
+                    "overBecause" => over_because = v.as_str().map(str::to_string),
                     "withdrawnByUser" => {
                         if let Some(b) = v.as_bool() {
                             withdrawn_by_user = b;
@@ -550,12 +582,15 @@ impl IndexView {
                 turn_end,
                 linked_from: linked_from.map(str::to_string),
                 awaits_seen,
+                untagged_questions,
                 requested,
+                has_pictures,
                 settled_at_ms,
                 replaced_by,
                 withdrawn_by_user,
                 withdraw_undo_until_ms,
                 updating,
+                over_because,
             };
             let idx = records.len();
             if entry.kind == "page" {
@@ -642,7 +677,13 @@ impl IndexView {
             lo = fnv1a_step(lo, &[0]);
             lo = fnv1a_step(lo, entry.source.as_deref().unwrap_or_default().as_bytes());
             lo = fnv1a_step(lo, &entry.at_ms.unwrap_or(i64::MIN).to_le_bytes());
-            lo = fnv1a_step(lo, &[u8::from(entry.awaits_seen)]);
+            lo = fnv1a_step(
+                lo,
+                &[
+                    u8::from(entry.awaits_seen),
+                    u8::from(entry.untagged_questions),
+                ],
+            );
             hi = fnv1a_step(hi, entry.title.as_bytes());
             hi = fnv1a_step(hi, &(entry.tags.len() as u64).to_le_bytes());
             for tag in &entry.tags {
@@ -974,8 +1015,8 @@ pub fn add_linked_pages(askers: &mut Vec<Asker>, view: &IndexView) {
         // nothing reached the Inbox without the mark (a thread's page forwarded from a computer on
         // an older Ghostex, whose answer has no `awaitsSeen`, or a page published without it), so
         // it waited among the pings as "1 question" while gxserver left it out of the pink dot and
-        // notified nothing. A cover's section keeps the mark alone: its index entry lists no tags.
-        let seen_only = entry.awaits_seen || (cover == "published" && entry.tags.is_empty());
+        // notified nothing. A cover's section keeps the mark alone: one from an older gxserver lists no tags.
+        let seen_only = entry.awaits_seen || (cover == "published" && entry.seen_only());
         askers.push(Asker {
             id: entry.id.clone(),
             kind: AskerKind::Page,
@@ -1089,6 +1130,7 @@ pub fn scan_message(message: &ChatMessage) -> Vec<ResourceEntry> {
                     url: Some(page.url.clone()),
                     source: page.source.clone(),
                     awaits_seen: page.questions.is_none() && page.awaits_seen,
+                    untagged_questions: page.questions.as_ref().is_some_and(Vec::is_empty),
                     ..ResourceEntry::default()
                 }
             } else {
@@ -1128,7 +1170,7 @@ pub fn append_unique(entries: &mut Vec<ResourceEntry>, more: Vec<ResourceEntry>)
 /// `withdrawn`; a page that asks nothing and a chart are `other`. Returns `None` when the entry's
 /// asker was inherited from a parent session and should be dropped.
 pub fn settled_status(entry: &ResourceEntry, askers: &[Asker]) -> Option<&'static str> {
-    let asks = entry.kind == "form" || (entry.kind == "page" && !entry.tags.is_empty());
+    let asks = entry.kind == "form" || (entry.kind == "page" && !entry.seen_only());
     let asker = askers
         .iter()
         .find(|asker| asker.id == entry.id)

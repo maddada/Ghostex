@@ -1250,6 +1250,11 @@ fn hold_as_startup_send(
         code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
         message: held_message.to_string(),
     };
+    // A carry-on is tried again by its own recovery. Left in the queue it would go out even after
+    // Stop ended that recovery.
+    if matches!(source, SessionChatMessageSource::AccountSwitch(_)) {
+        return Err(restarting());
+    }
     if source == SessionChatMessageSource::Composer
         || crate::session_chat_queue::hold_sending_prompt_for_restart(
             &state.paths,
@@ -1271,6 +1276,10 @@ fn queue_restart_startup_send(
     text: &str,
     image_paths: &[String],
 ) -> std::result::Result<(), DomainStateError> {
+    // The message waits as the user wrote it and takes the lead-in again when it goes out.
+    crate::joined_chat::lead_in::not_delivered(state, &target.project_id, &target.session_id, 0);
+    let words = crate::joined_chat::lead_in::without_lead_in(text);
+    let text = words.as_deref().unwrap_or(text);
     let mut params = Map::new();
     params.insert("projectId".to_string(), json!(target.project_id));
     params.insert("sessionId".to_string(), json!(target.session_id));

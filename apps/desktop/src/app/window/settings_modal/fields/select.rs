@@ -290,7 +290,16 @@ fn settings_select_shared<V: SelectOwner>(
     let key_options: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
     let key_labels: Vec<String> = options
         .iter()
-        .map(|option| option.label.to_lowercase())
+        .map(|option| {
+            // A hotkey's icons come before its words (the Spaces swipe keys).
+            option
+                .label
+                .trim_start_matches(|character: char| {
+                    ghostex_settings_catalog::key_icons::is_key_icon(character)
+                        || character.is_whitespace()
+                })
+                .to_lowercase()
+        })
         .collect();
     let key_change = on_change.clone();
     let key_unavailable = unavailable.clone();
@@ -563,7 +572,7 @@ fn settings_select_shared<V: SelectOwner>(
 pub(crate) fn select_field<V: SettingsPage>(
     page: &mut V,
     p: &SettingsPalette,
-    id: &'static str,
+    id: impl Into<SharedString>,
     spec: RowSpec,
     on_reset: Option<PageAction<V>>,
     options: &[SettingOption],
@@ -573,11 +582,12 @@ pub(crate) fn select_field<V: SettingsPage>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    let id = id.into();
     let disabled = spec.disabled_reason.is_some();
     let control = settings_select(
         page,
         p,
-        id,
+        id.clone(),
         options,
         value,
         Some(width.unwrap_or(super::row::SELECT_WIDTH)),

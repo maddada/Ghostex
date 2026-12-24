@@ -2,7 +2,9 @@
 //! computer (`/api/listDictations`, server/src/voice_agent/recordings.rs), newest first and grouped
 //! by day, with what became of it: its text, "This transcription was dismissed" with Recover, or
 //! why it failed with Try again. Hovering a row offers Play, Download, Copy, Transcribe (the text
-//! goes to the clipboard too) and Delete; the search field filters by text.
+//! goes to the clipboard too) and Delete; the search field filters by text. What was said with Hey
+//! Ghostex shows its circled parts and the chat it went to, and Send to sends any row's words to a
+//! chat of the user's choice (Q2767, CDXC:HeyGhostex in app/hey_ghostex/back.rs).
 //!
 //! CDXC:VoiceMode 2026-10-20 DECISION:
 //! User: "i want to have a history area at the bototm of the settings voice page that lets you see all that you transcribed and be able to recover stuff you dismissed and be able to play old recordings or download them or transcribe them and get text into your clipboard. recover basically sends that voice recording to the api to get you the text basically (wasn't send because u dismissed)". The look follows Wispr Flow's history (rows grouped by day, the time on the left, actions on hover, a search field). Recordings stay for 60 days, or until the user deletes them (Q1712, 2026-12-16 in server/src/voice_agent/recordings.rs).
@@ -13,12 +15,15 @@ use super::super::fields::{
     ButtonSize, ButtonVariant, settings_button_sized, settings_note_row, settings_text_input,
 };
 use super::super::palette::SettingsPalette;
-use super::super::store::{SettingsStore, store_copy_to_clipboard, store_gxserver_rpc};
+use super::super::store::{
+    SettingsStore, post_store_message, store_copy_to_clipboard, store_gxserver_rpc,
+};
 use super::voice_agent_player::RecordingPlayer;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Task, Window, div, px,
+    ParentElement as _, Render, SharedString, Styled as _, StyledImage as _, Task, Window, div,
+    img, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
@@ -316,6 +321,9 @@ impl DictationHistory {
             .as_str()
             .map(str::trim)
             .filter(|text| !text.is_empty());
+        // A cancelled one was never written down, but its words were heard while they were spoken.
+        let request = &item["request"];
+        let said = text.or_else(|| request["text"].as_str());
         let busy = self.busy.contains(&id) || status == "transcribing";
         // Only gxserver's look at the disk says so; one that doesn't look leaves the buttons.
         let audio_gone = item["audioKept"].as_bool() == Some(false);
@@ -425,6 +433,22 @@ impl DictationHistory {
                     cx,
                 ));
             }
+            // The card with the chats belongs to the desktop app.
+            if let Some(text) = said.filter(|_| !cfg!(ghostex_web)) {
+                let store = self.store.clone();
+                let message = json!({
+                    "type": "sendDictationTo",
+                    "id": id,
+                    "text": text,
+                    "request": item["request"],
+                });
+                row = row.child(small(
+                    "Send to",
+                    "send-to",
+                    Box::new(move |_, _, cx| post_store_message(&store, message.clone(), cx)),
+                    cx,
+                ));
+            }
             if let Some(text) = text {
                 let text = text.to_string();
                 let store = self.store.clone();
@@ -487,6 +511,7 @@ impl DictationHistory {
                     .min_w_0()
                     .gap(px(6.0))
                     .child(body)
+                    .children(circled_parts(p, request))
                     .when_some(note, |this, (ok, note)| {
                         this.child(
                             div()
@@ -505,6 +530,41 @@ impl DictationHistory {
             )
             .into_any_element()
     }
+}
+
+/// What was circled while talking to Hey Ghostex, and the chat that got it.
+fn circled_parts(p: &SettingsPalette, request: &Value) -> Option<AnyElement> {
+    let pictures: Vec<_> = request["pictures"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|picture| picture["path"].as_str())
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_file())
+        .collect();
+    let sent_to = request["sentTo"].as_str();
+    if pictures.is_empty() && sent_to.is_none() {
+        return None;
+    }
+    let row = h_flex()
+        .gap(px(6.0))
+        .flex_wrap()
+        .items_center()
+        .children(pictures.into_iter().map(|path| {
+            img(path)
+                .w(px(84.0))
+                .h(px(56.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(hsla(p.hairline))
+                .object_fit(gpui::ObjectFit::Cover)
+        }))
+        .children(sent_to.map(|title| {
+            div().text_size(px(12.0)).text_color(hsla(p.muted)).child(
+                crate::app::screenshot_mode::masked_string(format!("Went to {title}")),
+            )
+        }));
+    Some(row.into_any_element())
 }
 
 fn cant_play(error: &str) -> String {

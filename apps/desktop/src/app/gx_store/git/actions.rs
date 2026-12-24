@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use super::calls;
 use super::hud::GitReadOptions;
 use super::prompt_agent::{HudAgent, PromptAgentLaunch};
+use super::review::CommitRun;
 use super::scope::{GitScope, ScopeMiss};
 use super::toasts::{ToastOptions, new_toast_id};
 use crate::GhostexGpuiApp;
@@ -37,7 +38,7 @@ pub(crate) enum GitActionTarget {
 }
 
 /// The pull request agent workflow's inputs.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct PullRequestWorkflow {
     pub(crate) agent_id: Option<String>,
     pub(crate) file_paths: Option<Vec<String>>,
@@ -46,6 +47,8 @@ pub(crate) struct PullRequestWorkflow {
     pub(crate) message: String,
     /// On the default branch: move the work onto a new branch first.
     pub(crate) create_branch: bool,
+    /// The commit bar's Commit this starts.
+    pub(crate) run: Option<CommitRun>,
 }
 
 impl GhostexGpuiApp {
@@ -126,7 +129,7 @@ impl GhostexGpuiApp {
             }
             Some("exportSessionTranscript") => {
                 if let Some(session_id) = text("sessionId") {
-                    self.git_export_session_transcript(&session_id, None, cx);
+                    self.git_export_session_transcript(&session_id, cx);
                 }
                 true
             }
@@ -270,7 +273,7 @@ impl GhostexGpuiApp {
                     GitMutation::Push => json!({ "projectId": scope.project_id(), "push": true }),
                     GitMutation::Sync => json!({ "projectId": scope.project_id(), "sync": true }),
                 };
-                self.git_run_mutation(&scope, started, finished, params, cx)
+                self.git_run_mutation(&scope, started, finished, params, None, cx)
                     .detach();
             }
         }
@@ -440,6 +443,9 @@ impl GhostexGpuiApp {
         );
         cx.spawn(async move |this, cx| {
             let result = started.await;
+            if let Some(run) = workflow.run {
+                run.end(result.is_ok());
+            }
             let _ = this.update(cx, |this, cx| {
                 let (level, title, description) = match (result.is_ok(), remote) {
                     (true, false) => (GitToastLevel::Success, terms.workflow_started_title, None),
@@ -467,16 +473,18 @@ impl GhostexGpuiApp {
     }
 
     /// `runGitMutation` / `runRemoteGitMutation`: one gxserver ship workflow inside the started and
-    /// finished toasts. The task answers the workflow's result on success.
+    /// finished toasts. `shown_toast_id` is the started toast when the press already showed it. The
+    /// task answers the workflow's result on success.
     pub(crate) fn git_run_mutation(
         &mut self,
         scope: &GitScope,
         started: &'static str,
         finished: &'static str,
         params: Value,
+        shown_toast_id: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Task<Option<Value>> {
-        let toast_id = new_toast_id("git");
+        let toast_id = shown_toast_id.unwrap_or_else(|| new_toast_id("git"));
         self.git_toast(
             GitToastLevel::Info,
             started,

@@ -164,10 +164,29 @@ pub fn handle_coordinator_setup_endpoint(
     endpoint_path: &str,
     db: &Connection,
     params: &Map<String, Value>,
+    own: bool,
 ) -> Result<Value, DomainStateError> {
     if endpoint_path == "/api/setCoordinatorSetup" {
-        let value = params.get("default").filter(|value| !value.is_null());
-        set_setup_default(db, value)?;
+        let mut value = params
+            .get("default")
+            .filter(|value| !value.is_null())
+            .cloned();
+        // An agent may save the setup (an older CLI does), never the rules that hold it
+        // (settings.rs `apply_change`): what the user chose stays in it.
+        if !own {
+            let saved = setup_default(db)?.unwrap_or_default();
+            for key in crate::free_computers::rules::SETUP_KEYS {
+                match (saved.get(key), &mut value) {
+                    (Some(kept), Some(new)) if new.is_object() => new[key] = kept.clone(),
+                    (Some(kept), None) => value = Some(serde_json::json!({ (key): kept })),
+                    (None, Some(new)) => {
+                        new.as_object_mut().map(|new| new.remove(key));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        set_setup_default(db, value.as_ref())?;
     }
     Ok(json!({
         "default": setup_default(db)?,

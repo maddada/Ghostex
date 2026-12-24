@@ -74,8 +74,6 @@ macro_rules! action_kinds {
 action_kinds! {
     // View state the sub-controllers answer before the main switch.
     RowDetails => "rowDetails",
-    ComposerScroll => "composerScroll",
-    ComposerExpand => "composerExpand",
     ToggleAgentFleet => "toggleAgentFleet",
     ToggleAgentTasks => "toggleAgentTasks",
     ToggleAgentTasksCompleted => "toggleAgentTasksCompleted",
@@ -90,6 +88,9 @@ action_kinds! {
     PageSubmitPending => "pageSubmitPending",
     PageSubmitSettled => "pageSubmitSettled",
     PageSubmitFailed => "pageSubmitFailed",
+    PageChangePending => "pageChangePending",
+    PageChangeSettled => "pageChangeSettled",
+    PageChangeFailed => "pageChangeFailed",
     WithdrawPage => "withdrawPage",
     UndoWithdrawPage => "undoWithdrawPage",
     RequestPageChanges => "requestPageChanges",
@@ -98,6 +99,7 @@ action_kinds! {
     UnsnoozeWorkAsk => "unsnoozeWorkAsk",
     BeingBuilt => "beingBuilt",
     InboxStatuses => "inboxStatuses",
+    InboxReview => "inboxReview",
     InboxPings => "inboxPings",
     InboxCatchUp => "inboxCatchUp",
     RunNeedsYouCommand => "runNeedsYouCommand",
@@ -119,6 +121,8 @@ action_kinds! {
     DismissBoostHint => "dismissBoostHint",
     DismissNativeSwitchOffer => "dismissNativeSwitchOffer",
     SetCoordinatorQualityCollapsed => "setCoordinatorQualityCollapsed",
+    // A new chat's Coordinator switch, `{on}` (menus/draft_coordinator.rs).
+    SetDraftCoordinator => "setDraftCoordinator",
     SetGbotDeskOpen => "setGbotDeskOpen",
     SetCollabGuest => "setCollabGuest",
     ResolveCollabMessage => "resolveCollabMessage",
@@ -174,6 +178,7 @@ action_kinds! {
     ApplyReturned => "applyReturned",
     RestoreSubmission => "restoreSubmission",
     EditUnsent => "editUnsent",
+    ToggleDeliveryDetails => "toggleDeliveryDetails",
 
     // Attachments.
     AttachmentsStarted => "attachmentsStarted",
@@ -195,6 +200,7 @@ action_kinds! {
     CompactPromptClose => "compactPromptClose",
     CompactPromptDismiss => "compactPromptDismiss",
     CompactPromptHold => "compactPromptHold",
+    CompactPromptHover => "compactPromptHover",
     ClearKeep => "clearKeep",
     SendKey => "sendKey",
     Interrupt => "interrupt",
@@ -209,6 +215,8 @@ action_kinds! {
     PauseQueue => "pauseQueue",
     RemoveQueue => "removeQueue",
     TakeBackQueued => "takeBackQueued",
+    Unsend => "unsend",
+    SendWaitingNow => "sendWaitingNow",
     // A new coordinator's first message card (composer/first_message.rs).
     FirstMessageStart => "firstMessageStart",
     FirstMessageEdit => "firstMessageEdit",
@@ -229,7 +237,6 @@ action_kinds! {
     FormText => "formText",
     FormNotes => "formNotes",
     FormSend => "formSend",
-    FormSkipAll => "formSkipAll",
     FormToggle => "formToggle",
     InsertDictation => "insertDictation",
     InlineAnswer => "inlineAnswer",
@@ -253,6 +260,7 @@ action_kinds! {
     PageOpened => "pageOpened",
     QuestionsReply => "questionsReply",
     QuestionListFilter => "questionListFilter",
+    QuestionListSearch => "questionListSearch",
     OpenResource => "openResource",
     CloseResource => "closeResource",
     GoToResource => "goToResource",
@@ -276,6 +284,8 @@ action_kinds! {
     RestartInMode => "restartInMode",
     // The Mode menu's "Claude in Chrome" switch (`menus/chrome_switch.rs`).
     SetClaudeChrome => "setClaudeChrome",
+    // An automatic compaction's row turns its setting off or on (`transcript/compaction.rs`).
+    SetAutomaticCompaction => "setAutomaticCompaction",
     // Restart now, under a restart-when-idle switch held by background tasks.
     RestartWaitingNow => "restartWaitingNow",
     ModelMenuView => "modelMenuView",

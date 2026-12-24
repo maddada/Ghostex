@@ -169,7 +169,6 @@ pub struct BoundariedKey {
     pub list_revision: u64,
     pub markers: Vec<crate::state::CommandMarker>,
     pub agent: Option<String>,
-    pub coordinator: bool,
 }
 
 impl BoundariedKey {
@@ -178,7 +177,6 @@ impl BoundariedKey {
             list_revision: state.messages.list_revision,
             markers: state.pending.markers.clone(),
             agent: state.session.agent.clone(),
-            coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
         }
     }
 }
@@ -191,6 +189,8 @@ pub struct ComposeKey {
     pub working: bool,
     pub async_questions_since: Option<i64>,
     pub agent_restarted_at: Vec<i64>,
+    pub secret_lines: Vec<ghostex_gx_protocol::SecretLine>,
+    pub compaction: crate::transcript::compaction::CompactionSwitches,
     pub autopilot: AutopilotRunsKey,
     pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
@@ -224,11 +224,10 @@ pub fn refresh_boundaried(state: &mut ChatState) {
         return;
     }
     let messages = &mut state.messages;
-    let previous = messages.boundaried_key.take().filter(|previous| {
-        previous.markers == key.markers
-            && previous.agent == key.agent
-            && previous.coordinator == key.coordinator
-    });
+    let previous = messages
+        .boundaried_key
+        .take()
+        .filter(|previous| previous.markers == key.markers && previous.agent == key.agent);
     let added = match (
         previous.as_ref(),
         messages.pushed_since,
@@ -254,7 +253,7 @@ pub fn refresh_boundaried(state: &mut ChatState) {
             let (assembled, mut tail) =
                 crate::session::assembler::assembled_with_tail(&messages.list, key.list_revision);
             // Ghostex's notes, and a turn one opened, are never drawn (`session/appended_notes.rs`).
-            let mut notes = crate::session::appended_notes::NoteTurns::in_chat(key.coordinator);
+            let mut notes = crate::session::appended_notes::NoteTurns::default();
             let assembled =
                 crate::session::appended_notes::without_note_turns_after(assembled, &mut notes);
             if let Some(tail) = tail.as_mut() {
@@ -281,6 +280,8 @@ pub fn compose_cached(state: &mut ChatState, preview_text: Option<&str>, working
         working,
         async_questions_since: state.session.async_questions_since,
         agent_restarted_at: state.session.agent_restarted_at.clone(),
+        secret_lines: state.session.secret_lines.clone().unwrap_or_default(),
+        compaction: crate::transcript::compaction::for_rows(state),
         autopilot: AutopilotRunsKey::of(state),
         published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
@@ -323,9 +324,7 @@ pub fn boundaried_transcript(state: &ChatState) -> Vec<ChatRow> {
     let surfaced = surface_skill_invocation_user_turns_in(
         crate::session::appended_notes::without_note_turns_after(
             assembled_messages(&state.messages.list),
-            &mut crate::session::appended_notes::NoteTurns::in_chat(
-                crate::transcript::quiet_view::is_coordinator_chat(state),
-            ),
+            &mut crate::session::appended_notes::NoteTurns::default(),
         ),
     );
     apply_marker_boundaries_in(surfaced, &state.pending.markers)
@@ -340,6 +339,8 @@ pub struct TranscriptPartKey {
     pub pending: Vec<ChatRow>,
     pub async_questions_since: Option<i64>,
     pub agent_restarted_at: Vec<i64>,
+    pub secret_lines: Vec<ghostex_gx_protocol::SecretLine>,
+    pub compaction: crate::transcript::compaction::CompactionSwitches,
     pub autopilot: AutopilotRunsKey,
     pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
@@ -451,6 +452,8 @@ fn compose_after(
         pending: pending_messages.clone(),
         async_questions_since: state.session.async_questions_since,
         agent_restarted_at: state.session.agent_restarted_at.clone(),
+        secret_lines: state.session.secret_lines.clone().unwrap_or_default(),
+        compaction: crate::transcript::compaction::for_rows(state),
         autopilot: AutopilotRunsKey::of(state),
         published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
@@ -476,6 +479,8 @@ fn compose_after(
             && part.key.pending == key.pending
             && part.key.async_questions_since == key.async_questions_since
             && part.key.agent_restarted_at == key.agent_restarted_at
+            && part.key.secret_lines == key.secret_lines
+            && part.key.compaction == key.compaction
             && part.key.autopilot == key.autopilot
             && part.key.published_pages == key.published_pages
             && part.key.forked_from == key.forked_from
@@ -498,6 +503,13 @@ fn compose_after(
                 boundaried[*from..]
                     .iter()
                     .all(|message| message.timestamp.is_none_or(|at| at > *last))
+            })
+            // So does a finished secret request's line, which an empty head could not place.
+            && key.secret_lines.last().is_none_or(|last| {
+                part.len > 0
+                    && boundaried[*from..]
+                        .iter()
+                        .all(|message| message.timestamp.is_none_or(|at| at > last.at_ms))
             })
             // So does a run of Autopilot's actions.
             && key.autopilot.actions.last().is_none_or(|last| {
@@ -534,6 +546,7 @@ fn compose_after(
                 &pending_messages,
             );
             retire_async_questions(state, &mut added);
+            crate::transcript::compaction::stamp_switches(&mut added, &key.compaction);
             composed.extend(added);
             let len = composed.len();
             // The rows before `part.len` are the ones the head held, so the revision stays: the
@@ -552,15 +565,18 @@ fn compose_after(
                 crate::transcript::forked_from::with_forked_from_row(
                     crate::transcript::published_pages::with_published_page_rows(
                         crate::transcript::autopilot_runs::with_autopilot_rows(
-                            crate::transcript::agent_restarts::with_agent_restart_rows(
-                                crate::transcript::local_command::without_shell_echo_queue_rows(
-                                    reconcile_local_command_output(
-                                        boundaried,
-                                        &state.session.app_commands,
+                            crate::transcript::secret_lines::with_secret_line_rows(
+                                crate::transcript::agent_restarts::with_agent_restart_rows(
+                                    crate::transcript::local_command::without_shell_echo_queue_rows(
+                                        reconcile_local_command_output(
+                                            boundaried,
+                                            &state.session.app_commands,
+                                        ),
+                                        &pending_messages,
                                     ),
-                                    &pending_messages,
+                                    &state.session.agent_restarted_at,
                                 ),
-                                &state.session.agent_restarted_at,
+                                &key.secret_lines,
                             ),
                             &key.autopilot.actions,
                             key.autopilot.turn_off,
@@ -572,6 +588,7 @@ fn compose_after(
                 key.worktree_ready.as_ref(),
             );
             retire_async_questions(state, &mut transcript);
+            crate::transcript::compaction::stamp_switches(&mut transcript, &key.compaction);
             let len = transcript.len();
             let revision = state
                 .messages

@@ -45,10 +45,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 effects.extend(answer_prompt(state, &answer));
             }
         }
-        ActionKind::FormChoice
-        | ActionKind::FormText
-        | ActionKind::FormSend
-        | ActionKind::FormSkipAll => {
+        ActionKind::FormChoice | ActionKind::FormText | ActionKind::FormSend => {
             let id = action
                 .param("form")
                 .and_then(Value::as_str)
@@ -75,7 +72,6 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                     crate::questions::forms::FormBox::Question(question),
                     action,
                 ),
-                ActionKind::FormSkipAll => crate::questions::forms::skip_all(state, context, &id),
                 _ => crate::questions::forms::send(state, context, &id),
             });
         }
@@ -128,6 +124,13 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             crate::questions::open_questions::pick_filter(state, filter);
+        }
+        ActionKind::QuestionListSearch => {
+            let text = action
+                .param("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            crate::questions::open_questions::search(state, text);
         }
         ActionKind::OpenResource => {
             let id = action
@@ -210,6 +213,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             let raw_reply = action.param("reply").and_then(Value::as_str);
             effects.extend(crate::questions::later::reply(
                 state,
+                context,
                 field("id"),
                 field("text"),
                 raw_reply,

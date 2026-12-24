@@ -381,9 +381,11 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let id = text(message, "id");
-        // Nothing to copy, save, or rewind to: an empty prompt has no action row at all.
+        let keys = self.unsend_keys(&id, p);
+        // Nothing to copy, save, or rewind to: an empty prompt has no action row at all, only the
+        // keys of a message that still waits (unsend.rs).
         if !Self::has_user_actions(message) {
-            return None;
+            return keys;
         }
         let _ = focused;
         let compact = p.compact();
@@ -416,16 +418,16 @@ impl NativeChatView {
                 .when(left, |row| row.w_full().justify_start())
         };
         let line = if left {
-            line.children(time).child(more)
+            line.children(time).children(keys).child(more)
         } else {
-            line.child(more).children(time)
+            line.child(more).children(keys).children(time)
         };
         Some(line.into_any_element())
     }
 
     /// What a prompt's ⋯ menu offers, the actions its row of buttons held: Copy, Save prompt (where
     /// the host can stash), Rewind to here (where the agent's rewind can run now), and for a
-    /// message still waiting for the agent Edit, Back to composer and Delete.
+    /// message still waiting for the agent Edit, Unsend and Delete.
     ///
     /// CDXC:SavedPrompts 2026-09-06 DECISION:
     /// User: add Save prompt between Copy and Rewind on user messages, using the input box's stack-push icon.
@@ -535,7 +537,7 @@ impl NativeChatView {
         }
         if takeable {
             rows.push(json!({
-                "label": if taking_back { "Taking the message back\u{2026}" } else { "Back to composer" },
+                "label": if taking_back { "Taking the message back\u{2026}".to_string() } else { ghostex_i18n::tr("Unsend").to_string() },
                 "iconPath": if taking_back { "titlebar/loader2.svg" } else { "titlebar/arrow-back-up.svg" },
                 "disabled": taking_back,
                 "command":{"type":"takeBackQueued","messageId":id},

@@ -161,6 +161,8 @@ fn project_group(machine: &MachineId, project: &Value, sessions: &[&Value]) -> G
             machine_names: Vec::new(),
             action_target: None,
             folded_worktrees: Vec::new(),
+            lane: None,
+            all: Default::default(),
         }),
         collection_color: None,
         collection_id: None,
@@ -168,6 +170,8 @@ fn project_group(machine: &MachineId, project: &Value, sessions: &[&Value]) -> G
             project_id: project_id.to_string(),
             parent_project_id: project["parentProjectId"].as_str().map(str::to_string),
             collection_id: project["collectionId"].as_str().map(str::to_string),
+            at_home: false,
+            moved_to: None,
         }),
         holds_active_session_group: false,
     }
@@ -745,7 +749,7 @@ fn cases() -> Vec<Value> {
         scale("a search and a filter pick narrow together", json!({
             "filter": {"query": "fix", "repos": ["github.com/o/acme"], "machines": ["studio"]},
         })),
-        scale("machine chips start on the last used machine, and New session aims at the filtered repository", json!({
+        scale("machine chips start on the last used machine, and New session stays in the open project, not the filtered repository", json!({
             "filter": {"repos": ["github.com/o/acme"]},
             "lastMachines": {"github.com/o/acme": "studio", "github.com/o/zebra": "gone"},
             "activeProjectId": "zeb",

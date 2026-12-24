@@ -218,7 +218,7 @@ impl TileCounts {
     }
 
     /// The dot's colour: the most urgent state with a session in it.
-    fn color(&self) -> Option<Hsla> {
+    pub(super) fn color(&self) -> Option<Hsla> {
         if self.approval + self.failed > 0 {
             Some(rgb(FAILED_COLOR).into())
         } else if self.question > 0 {
@@ -300,13 +300,12 @@ pub(crate) fn tile_status_dot(
 /// in `ring`, the colour behind it (`hover`: the colour while the pointer is over the owner's
 /// group). The owner must be `relative()`.
 ///
-/// CDXC:AgentProviders 2026-11-21 DECISION:
-/// User: "change how we indicate that an account has issues: instead of the text name of the
-/// account becoming yellow, add a small dot top right of the account's icon (like the one we have
-/// on top right of space icon now)". An account's icon or mark (the sidebar usage meters, the chat's
-/// model pill, Settings > Accounts' list, the phone's Usage pane) draws this very dot, in the
-/// amber its letters used to turn (`needs_sign_in_amber`), so the dot is the Space tile's in size,
-/// inset and ring.
+/// CDXC:AgentProviders 2026-12-23 DECISION:
+/// User: "add a small dot top right of the account's icon (like the one we have on top right of
+/// space icon now)" (2026-11-21), then "It's not an issue if I'm not signed on all of the accounts"
+/// (the calmer accounts list, Q2389 A). Of the account marks only the chat's model pill still draws
+/// this dot, where the chat's own account is signed out on the chat's computer and sending won't
+/// work. The sidebar's tiles, Settings > Accounts and the phone's Usage pane no longer do.
 pub(crate) fn corner_dot(
     color: Hsla,
     scale: f32,
@@ -338,7 +337,7 @@ pub(crate) fn corner_dot(
 /// most urgent dot in front, in the order the Space and computer tiles pick their one dot
 /// (`TileCounts::color`): red > pink > blue > amber > grey. Supersedes the 2026-10-23 order with
 /// the pink dot at the back.
-fn stack_colors(
+pub(crate) fn stack_colors(
     working: bool,
     attention: bool,
     background_work: bool,

@@ -69,11 +69,22 @@ fn line(
     CloudSpendLine {
         provider,
         usd,
+        today_usd: None,
         scope,
         read_at: Some(super::time::now_iso()),
         estimated,
         error,
     }
+}
+
+/// What `provider` had cost this month at its last good read. A failed read keeps it: $0 would lift
+/// the user's monthly cap until the next one works.
+fn last_read_usd(state: &AppState, provider: &CloudProviderId) -> f64 {
+    store::read_spend(&state.paths, &super::time::this_month())
+        .unwrap_or_default()
+        .into_iter()
+        .find(|line| line.provider == *provider)
+        .map_or(0.0, |line| line.usd)
 }
 
 /// Instabox: the org's month total (scope `account`), and each box's estimate from its running
@@ -126,21 +137,13 @@ fn refresh_instabox(state: &AppState, key: &str) -> CloudSpendLine {
             false,
             None,
         ),
-        Err(error) => {
-            let last = store::read_spend(&state.paths, &super::time::this_month())
-                .unwrap_or_default()
-                .into_iter()
-                .find(|line| line.provider == CloudProviderId::Instabox)
-                .map(|line| line.usd)
-                .unwrap_or(0.0);
-            line(
-                CloudProviderId::Instabox,
-                last,
-                CloudSpendScope::Account,
-                false,
-                Some(error.message),
-            )
-        }
+        Err(error) => line(
+            CloudProviderId::Instabox,
+            last_read_usd(state, &CloudProviderId::Instabox),
+            CloudSpendScope::Account,
+            false,
+            Some(error.message),
+        ),
     }
 }
 
@@ -214,10 +217,32 @@ pub(super) fn refresh(state: &AppState) {
                     Ok((machines, deleted)) => refresh_boat(state, &key, &machines, deleted),
                     Err(message) => line(
                         CloudProviderId::Boat,
-                        0.0,
+                        last_read_usd(state, &provider),
                         CloudSpendScope::GhostexBoxes,
                         false,
                         Some(message),
+                    ),
+                }
+            }
+            CloudProviderId::Agent37 => {
+                let Ok(key) = super::connect::provider_key(&state.paths, &provider) else {
+                    continue;
+                };
+                let today = super::time::now_iso()[..10].to_string();
+                use ghostex_gx_cloud::agent37;
+                match call(agent37::usage(&key, &today), |r| {
+                    agent37::parse_usage(r, &today)
+                }) {
+                    Ok((usd, daily)) => CloudSpendLine {
+                        today_usd: Some(daily),
+                        ..line(provider.clone(), usd, CloudSpendScope::Account, false, None)
+                    },
+                    Err(e) => line(
+                        provider.clone(),
+                        last_read_usd(state, &provider),
+                        CloudSpendScope::Account,
+                        false,
+                        Some(e.message),
                     ),
                 }
             }

@@ -30,6 +30,9 @@ pub(crate) enum SettingsTabId {
     SidebarLook,
     Sidebar,
     Terminal,
+    /// macOS Permissions (id `macPermissions`): what macOS lets Ghostex do on each Mac
+    /// (tabs/mac_permissions.rs), the System group's first page.
+    MacPermissions,
     Notifications,
     FilesLinks,
     /// Browser (id `browser`), right after Files & Links (CDXC:Settings 2026-11-26 at `RAIL_ORDER`).
@@ -43,6 +46,9 @@ pub(crate) enum SettingsTabId {
     TextFonts,
     SizeZoom,
     WindowLayout,
+    /// Broadcast Mode (id `broadcastMode`): what Ghostex hides while the screen is shared
+    /// (tabs/broadcast_mode.rs), the Interface group's last page.
+    BroadcastMode,
     Integrations,
     /// Browser Use (id `browserUse`) and Computer Use (id `computerUse`), right after Integrations
     /// (CDXC:Settings 2026-12-09 at `RAIL_ORDER`).
@@ -52,7 +58,22 @@ pub(crate) enum SettingsTabId {
     CloudBoxes,
     Extensions,
     OsIntegration,
+    /// Devices > Overview (id `remote`, the id Devices had as one page): the computers and how they
+    /// connect. The Devices pages are drawn by the app (`shell::DevicesPage`) and share the
+    /// catalog's `remote` page, each showing one section of it (`devices_section`).
     Remote,
+    /// Devices > Pairing & access (id `easyConnect`).
+    DevicesPairing,
+    /// Devices > Saved computers (id `remoteMachines`).
+    DevicesSaved,
+    /// Devices > This computer (id `currentMachine`).
+    DevicesThisComputer,
+    /// Devices > Tailscale (id `tailscale`).
+    DevicesTailscale,
+    /// Devices > Remote screen (id `remoteScreen`).
+    DevicesScreen,
+    /// Devices > Advanced (id `remoteAdvanced`).
+    DevicesAdvanced,
     Sync,
     Projects,
     Agents,
@@ -65,7 +86,7 @@ pub(crate) enum SettingsTabId {
     Accounts,
     /// Coordinators (id `coordinators`): the setup every coordinator shares (tabs/coordinators.rs).
     Coordinators,
-    /// Permissions (id `permissions`): how agents ask before acting (tabs/permissions.rs).
+    /// Agent Permissions (id `permissions`): how agents ask before acting (tabs/permissions.rs).
     Permissions,
     Autopilot,
     Boosts,
@@ -107,28 +128,34 @@ pub(crate) enum SettingsTabId {
 ///
 /// CDXC:Settings 2026-12-12 DECISION:
 /// User, on the Accounts design review: "i want to move accounts to be a main sidebar page in the settings not sub thing under agents basically", then "implement pls" on the final walkthrough. Accounts stands on the icon rail by itself directly below Agents (no page list beside it); the Agents group (its heading now just "Agents") keeps Agents, Coordinators, Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer Use and Grok Bot. The `accounts` page id is unchanged, so deep links and saved navigation keep working.
+///
+/// CDXC:Settings 2026-12-24 DECISION:
+/// User: "let's please move devices to be on the left on the rail in settings, and the tabs here at the top should be on the left instead of on the top like we have them now". Devices is a rail entry of its own right above Connect, and its tabs (Overview, Pairing & access, Saved computers, This computer, Tailscale, Remote screen, Advanced) are the pages listed beside it; the tab row on the page is gone. Connect keeps Sync, Shared Chats and Share Links. The `remote` id opens Overview and a section's id opens its page, so deep links and saved navigation keep working. Supersedes Devices as Connect's first page and its tab strip (CDXC:RemoteMachines 2026-12-13 in native_sidebar/device_checks/controls.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RailTier {
     /// Updates on its own, first on the rail.
     Updates,
     /// Experience on its own, right under Updates.
     Experience,
-    /// Themes, Text & Fonts, Size & Zoom, Window & Layout (CDXC:Settings 2026-11-18 at
-    /// `SettingsTabId::tier`).
+    /// Themes, Text & Fonts, Size & Zoom, Window & Layout, Sidebar, Sessions, Broadcast Mode
+    /// (CDXC:Settings 2026-11-18 at `SettingsTabId::tier`).
     Interface,
     /// Chat, Boosts, Sidebar & Sessions, Terminal, Files & Links, Browser, Browser Profiles,
     /// Projects.
     Working,
     /// Input: Hotkeys, Dictation, Voice Agent.
     Input,
-    /// Agents, Coordinators, Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer
-    /// Use, Grok Bot.
+    /// Agents, Coordinators, Agent Permissions, Autopilot, Secrets, Integrations, Browser Use,
+    /// Computer Use, Grok Bot.
     AgentsAccounts,
     /// Accounts on its own, right under Agents (CDXC:Settings 2026-12-12 at `RailTier`).
     Accounts,
-    /// Remote, Sync, Collab, Sharing.
+    /// Devices: Overview, Pairing & access, Saved computers, This computer, Tailscale, Remote
+    /// screen, Advanced (CDXC:Settings 2026-12-24 at `RailTier`).
+    Devices,
+    /// Sync, Collab, Sharing.
     Connections,
-    /// Notifications, Power & Sleep.
+    /// macOS Permissions, Notifications, Power & Sleep.
     System,
     /// Extensions catalog and each enabled built-in extension's page.
     Extensions,
@@ -138,7 +165,7 @@ pub(crate) enum RailTier {
 
 impl RailTier {
     /// The rail's entries in order.
-    pub(crate) const ALL: [RailTier; 11] = [
+    pub(crate) const ALL: [RailTier; 12] = [
         RailTier::Updates,
         RailTier::Experience,
         RailTier::Interface,
@@ -146,6 +173,7 @@ impl RailTier {
         RailTier::Input,
         RailTier::AgentsAccounts,
         RailTier::Accounts,
+        RailTier::Devices,
         RailTier::Connections,
         RailTier::System,
         RailTier::Extensions,
@@ -174,6 +202,7 @@ impl RailTier {
             RailTier::Input => "input",
             RailTier::AgentsAccounts => "agents",
             RailTier::Accounts => "accounts",
+            RailTier::Devices => "devices",
             RailTier::Connections => "connect",
             RailTier::System => "system",
             RailTier::Extensions => "extensions",
@@ -190,6 +219,7 @@ impl RailTier {
             RailTier::Working => "Working",
             RailTier::Input => "Input",
             RailTier::AgentsAccounts => "Agents",
+            RailTier::Devices => "Devices",
             RailTier::Connections => "Connect",
             RailTier::System => "System",
             RailTier::Extensions => "Extensions",
@@ -206,6 +236,7 @@ impl RailTier {
             RailTier::Working => "Working",
             RailTier::Input => "Input",
             RailTier::AgentsAccounts => "Agents",
+            RailTier::Devices => "Devices",
             RailTier::Connections => "Connections",
             RailTier::System => "System",
             RailTier::Extensions => "Extensions",
@@ -222,6 +253,7 @@ impl RailTier {
             RailTier::Working => "modals/settings/message-circle.svg",
             RailTier::Input => "modals/settings/keyboard.svg",
             RailTier::AgentsAccounts => "modals/settings/code-dots.svg",
+            RailTier::Devices => "titlebar/devices.svg",
             RailTier::Connections => "modals/settings/cloud.svg",
             RailTier::System => "modals/settings/bell.svg",
             RailTier::Extensions => "modals/settings/puzzle.svg",
@@ -233,7 +265,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 51] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 59] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -243,6 +275,8 @@ impl SettingsTabId {
         // CDXC:Settings 2026-12-07 DECISION (#1353, in the settings catalog's general/sidebar.rs `sidebar_look`): the Sidebar page sits right before Sidebar & Sessions.
         SettingsTabId::SidebarLook,
         SettingsTabId::Sidebar,
+        // CDXC:ScreenshotMode 2026-12-23 DECISION (in app/screenshot_mode.rs): Broadcast Mode is a page of the Interface group, last because it covers the whole app and not one part of its look.
+        SettingsTabId::BroadcastMode,
         SettingsTabId::Chat,
         // CDXC:Settings 2026-12-10 DECISION (Q1151, in the settings catalog's general/chat.rs `chat_box`): Chat Box and Chat Transcript sit right after Chat.
         SettingsTabId::ChatBox,
@@ -278,9 +312,17 @@ impl SettingsTabId {
         SettingsTabId::GrokBot,
         SettingsTabId::Accounts,
         SettingsTabId::Remote,
+        SettingsTabId::DevicesPairing,
+        SettingsTabId::DevicesSaved,
+        SettingsTabId::DevicesThisComputer,
+        SettingsTabId::DevicesTailscale,
+        SettingsTabId::DevicesScreen,
+        SettingsTabId::DevicesAdvanced,
         SettingsTabId::Sync,
         SettingsTabId::Collab,
         SettingsTabId::Sharing,
+        // CDXC:MacPermissions 2026-12-24 DECISION: User (Q2563-Q2565, on the design page): "macOS Permissions", one list of everything macOS has to allow, is the System group's first page, and the agents' page is renamed Agent Permissions (its `permissions` id stays, so saved navigation, `ghostex settings open --tab permissions` and older phones keep working). Listed on a Mac, and elsewhere once a connected computer is one (`mac_permissions_listed` in tabs/mac_permissions.rs).
+        SettingsTabId::MacPermissions,
         SettingsTabId::Notifications,
         SettingsTabId::PowerSleep,
         SettingsTabId::Extensions,
@@ -338,9 +380,10 @@ impl SettingsTabId {
             | SettingsTabId::SizeZoom
             | SettingsTabId::WindowLayout
             // CDXC:Settings 2026-12-07 DECISION:
-            // User: "please move sidebar related stuff to interface since it's interface not "working" IMO". Sidebar and Sidebar & Sessions are the Interface group's last two pages, after Window & Layout; Working keeps Chat, Boosts, Terminal, Files & Links, Browser, Browser Profiles and Projects.
+            // User: "please move sidebar related stuff to interface since it's interface not "working" IMO". Sidebar and Sidebar & Sessions are Interface pages, right after Window & Layout (only Broadcast Mode follows them since 2026-12-23); Working keeps Chat, Boosts, Terminal, Files & Links, Browser, Browser Profiles and Projects.
             | SettingsTabId::SidebarLook
-            | SettingsTabId::Sidebar => RailTier::Interface,
+            | SettingsTabId::Sidebar
+            | SettingsTabId::BroadcastMode => RailTier::Interface,
             SettingsTabId::Chat
             | SettingsTabId::ChatBox
             | SettingsTabId::ChatTranscript
@@ -366,10 +409,18 @@ impl SettingsTabId {
             | SettingsTabId::ComputerUse
             | SettingsTabId::GrokBot => RailTier::AgentsAccounts,
             SettingsTabId::Remote
-            | SettingsTabId::Sync
+            | SettingsTabId::DevicesPairing
+            | SettingsTabId::DevicesSaved
+            | SettingsTabId::DevicesThisComputer
+            | SettingsTabId::DevicesTailscale
+            | SettingsTabId::DevicesScreen
+            | SettingsTabId::DevicesAdvanced => RailTier::Devices,
+            SettingsTabId::Sync
             | SettingsTabId::Collab
             | SettingsTabId::Sharing => RailTier::Connections,
-            SettingsTabId::Notifications | SettingsTabId::PowerSleep => RailTier::System,
+            SettingsTabId::MacPermissions
+            | SettingsTabId::Notifications
+            | SettingsTabId::PowerSleep => RailTier::System,
             SettingsTabId::Extensions
             | SettingsTabId::Workspaces
             | SettingsTabId::CloudBoxes
@@ -416,8 +467,9 @@ impl SettingsTabId {
             .find(|tab| tab.general_group() == Some(group))
     }
 
-    /// The id the settings file and the open message use (`SettingsModalTab`).
-    pub(crate) fn id(self) -> &'static str {
+    /// The id the settings file and the open message use (`SettingsModalTab`). Every id is also in
+    /// the catalog's `SETTINGS_PAGES`, which the check below this `impl` enforces.
+    pub(crate) const fn id(self) -> &'static str {
         match self {
             SettingsTabId::Updates => "updates",
             SettingsTabId::Experience => "experience",
@@ -427,6 +479,7 @@ impl SettingsTabId {
             SettingsTabId::SidebarLook => "sidebarLook",
             SettingsTabId::Sidebar => "sidebar",
             SettingsTabId::Terminal => "terminal",
+            SettingsTabId::MacPermissions => "macPermissions",
             SettingsTabId::Notifications => "notifications",
             SettingsTabId::FilesLinks => "tools",
             SettingsTabId::Browser => "browser",
@@ -436,6 +489,7 @@ impl SettingsTabId {
             SettingsTabId::TextFonts => "textFonts",
             SettingsTabId::SizeZoom => "sizeZoom",
             SettingsTabId::WindowLayout => "windowLayout",
+            SettingsTabId::BroadcastMode => "broadcastMode",
             SettingsTabId::Integrations => "integrations",
             SettingsTabId::BrowserUse => "browserUse",
             SettingsTabId::ComputerUse => "computerUse",
@@ -444,6 +498,12 @@ impl SettingsTabId {
             SettingsTabId::Extensions => "extensions",
             SettingsTabId::OsIntegration => "osIntegration",
             SettingsTabId::Remote => "remote",
+            SettingsTabId::DevicesPairing => "easyConnect",
+            SettingsTabId::DevicesSaved => "remoteMachines",
+            SettingsTabId::DevicesThisComputer => "currentMachine",
+            SettingsTabId::DevicesTailscale => "tailscale",
+            SettingsTabId::DevicesScreen => "remoteScreen",
+            SettingsTabId::DevicesAdvanced => "remoteAdvanced",
             SettingsTabId::Sync => "sync",
             SettingsTabId::Projects => "projects",
             SettingsTabId::Agents => "agents",
@@ -473,22 +533,54 @@ impl SettingsTabId {
         }
     }
 
-    /// `settings`, the old General page's id, opens Chat (CDXC:Settings 2026-10-29 above).
+    /// The page `id` opens, old ids included (`settings`, the old General page's id, opens Chat;
+    /// `OLD_SETTINGS_PAGES` in the settings catalog).
+    ///
+    /// CDXC:Permissions 2026-12-08 DECISION: the user (Q795) merged Security into one Permissions page; its rows are a section group at the bottom of Permissions (tabs/security.rs). The old `security` id (saved navigation, `ghostex settings open --tab security`, the bell's security rows, older phones and links) opens Permissions.
     pub(crate) fn from_id(id: &str) -> Option<Self> {
-        if id == "settings" {
-            return Some(SettingsTabId::Chat);
-        }
-        if id == "interface" {
-            return Some(SettingsTabId::Theme);
-        }
-        if id == "voice" {
-            return Some(SettingsTabId::Dictation);
-        }
-        // CDXC:Permissions 2026-12-08 DECISION: the user (Q795) merged Security into one Permissions page; its rows are a section group at the bottom of Permissions (tabs/security.rs). The old `security` id (saved navigation, `ghostex settings open --tab security`, the bell's security rows, older phones and links) opens Permissions.
-        if id == "security" {
-            return Some(SettingsTabId::Permissions);
-        }
+        let id = ghostex_settings_catalog::settings_page(id)?;
         Self::RAIL_ORDER.into_iter().find(|tab| tab.id() == id)
+    }
+
+    /// Whether this is one of the Devices pages.
+    pub(crate) fn is_devices_page(self) -> bool {
+        self.tier() == RailTier::Devices
+    }
+
+    /// The catalog section a Devices page shows (`ghostex_settings_catalog::DEVICES_PAGES`).
+    pub(crate) fn devices_section(self) -> Option<&'static str> {
+        match self {
+            SettingsTabId::Remote => Some("yourComputers"),
+            tab if tab.is_devices_page() => Some(tab.id()),
+            _ => None,
+        }
+    }
+
+    /// The Devices page that shows `section`: a catalog section, or a name links use for one.
+    pub(crate) fn devices_page_of(section: &str) -> Option<Self> {
+        let section = match section {
+            "addComputer" | "addComputerSsh" => "remoteMachines",
+            "advancedRemote" => "remoteAdvanced",
+            "currentMachineSsh" => "currentMachine",
+            "overview" => "yourComputers",
+            other => other,
+        };
+        Self::RAIL_ORDER
+            .into_iter()
+            .find(|tab| tab.devices_section() == Some(section))
+    }
+
+    /// The page's name away from its list ("Matches on:"), where Overview and Advanced alone say
+    /// nothing about Devices.
+    pub(crate) fn result_title(self) -> String {
+        let title = ghostex_i18n::tr(self.title());
+        match self {
+            SettingsTabId::Remote => ghostex_i18n::tr(RailTier::Devices.title()).to_string(),
+            tab if tab.is_devices_page() => {
+                format!("{} › {title}", ghostex_i18n::tr(RailTier::Devices.title()))
+            }
+            _ => title.to_string(),
+        }
     }
 
     /// A product-state label drawn beside the page's title and its search result ("Beta").
@@ -515,6 +607,7 @@ impl SettingsTabId {
             SettingsTabId::SidebarLook => "Sidebar",
             SettingsTabId::Sidebar => "Sessions",
             SettingsTabId::Terminal => "Terminal",
+            SettingsTabId::MacPermissions => "macOS Permissions",
             SettingsTabId::Notifications => "Notifications",
             SettingsTabId::FilesLinks => "Files & Links",
             SettingsTabId::Browser => "Browser",
@@ -525,6 +618,7 @@ impl SettingsTabId {
             SettingsTabId::TextFonts => "Text & Fonts",
             SettingsTabId::SizeZoom => "Size & Zoom",
             SettingsTabId::WindowLayout => "Window & Layout",
+            SettingsTabId::BroadcastMode => "Broadcast Mode",
             SettingsTabId::Integrations => "Integrations",
             SettingsTabId::BrowserUse => "Browser Use",
             SettingsTabId::ComputerUse => "Computer Use",
@@ -532,7 +626,13 @@ impl SettingsTabId {
             SettingsTabId::CloudBoxes => "Cloud Boxes",
             SettingsTabId::Extensions => "Extensions",
             SettingsTabId::OsIntegration => "Default Apps",
-            SettingsTabId::Remote => "Devices",
+            SettingsTabId::Remote => "Overview",
+            SettingsTabId::DevicesPairing => "Pairing & access",
+            SettingsTabId::DevicesSaved => "Saved computers",
+            SettingsTabId::DevicesThisComputer => "This computer",
+            SettingsTabId::DevicesTailscale => "Tailscale",
+            SettingsTabId::DevicesScreen => "Remote screen",
+            SettingsTabId::DevicesAdvanced => "Advanced",
             SettingsTabId::Sync => "Sync",
             SettingsTabId::Projects => "Projects",
             SettingsTabId::Agents => "Agents",
@@ -540,7 +640,7 @@ impl SettingsTabId {
             SettingsTabId::MediaGen => "Media Gen",
             SettingsTabId::Accounts => "Accounts",
             SettingsTabId::Coordinators => "Coordinators",
-            SettingsTabId::Permissions => "Permissions",
+            SettingsTabId::Permissions => "Agent Permissions",
             SettingsTabId::Autopilot => "Autopilot",
             SettingsTabId::Boosts => "Boosts",
             SettingsTabId::Collab => "Shared Chats",
@@ -573,6 +673,7 @@ impl SettingsTabId {
             SettingsTabId::SidebarLook => "titlebar/layout-sidebar-left-expand.svg",
             SettingsTabId::Sidebar => "modals/settings/layout-sidebar.svg",
             SettingsTabId::Terminal => "modals/settings/terminal-2.svg",
+            SettingsTabId::MacPermissions => "modals/settings/brand-apple.svg",
             SettingsTabId::Notifications => "modals/settings/bell.svg",
             SettingsTabId::FilesLinks => "modals/settings/file-text.svg",
             // browser.svg is Window & Layout's.
@@ -583,6 +684,7 @@ impl SettingsTabId {
             SettingsTabId::TextFonts => "modals/settings/typography.svg",
             SettingsTabId::SizeZoom => "modals/settings/arrows-maximize.svg",
             SettingsTabId::WindowLayout => "modals/settings/browser.svg",
+            SettingsTabId::BroadcastMode => "titlebar/broadcast.svg",
             SettingsTabId::Integrations => "modals/settings/tools.svg",
             SettingsTabId::BrowserUse => "modals/settings/browser.svg",
             SettingsTabId::ComputerUse => "modals/settings/device-laptop.svg",
@@ -590,7 +692,13 @@ impl SettingsTabId {
             SettingsTabId::CloudBoxes => "modals/settings/box.svg",
             SettingsTabId::Extensions => "modals/settings/puzzle.svg",
             SettingsTabId::OsIntegration => "modals/settings/device-desktop.svg",
-            SettingsTabId::Remote => "modals/settings/cloud.svg",
+            SettingsTabId::Remote => "titlebar/devices.svg",
+            SettingsTabId::DevicesPairing => "modals/settings/qrcode.svg",
+            SettingsTabId::DevicesSaved => "modals/settings/server.svg",
+            SettingsTabId::DevicesThisComputer => "modals/settings/device-laptop.svg",
+            SettingsTabId::DevicesTailscale => "modals/settings/tailscale.svg",
+            SettingsTabId::DevicesScreen => "modals/settings/device-desktop.svg",
+            SettingsTabId::DevicesAdvanced => "modals/settings/adjustments-horizontal.svg",
             SettingsTabId::Sync => "modals/settings/refresh.svg",
             SettingsTabId::Projects => "modals/settings/folder-open.svg",
             SettingsTabId::Agents => "modals/settings/code-dots.svg",
@@ -620,6 +728,24 @@ impl SettingsTabId {
         }
     }
 }
+
+/// Every page is in the catalog's `SETTINGS_PAGES`, which `ghostex settings open` reads
+/// (CDXC:Settings 2026-12-24 in packages/settings-catalog/src/pages_list.rs).
+const _: () = {
+    let pages = SettingsTabId::RAIL_ORDER;
+    assert!(
+        pages.len() == ghostex_settings_catalog::SETTINGS_PAGES.len(),
+        "add or remove the page's id in SETTINGS_PAGES (packages/settings-catalog/src/pages_list.rs)"
+    );
+    let mut index = 0;
+    while index < pages.len() {
+        assert!(
+            ghostex_settings_catalog::is_settings_page(pages[index].id()),
+            "a Settings page's id is missing in SETTINGS_PAGES (packages/settings-catalog/src/pages_list.rs)"
+        );
+        index += 1;
+    }
+};
 
 /// The deep-link fields of a Settings `open` message (`modal-host.tsx` (deleted 2026-10-01)), kept for the pages that
 /// honour them. Only an open of the `settings` kind carries them; the other kinds pick the start
@@ -660,8 +786,6 @@ pub(crate) struct SettingsOpenRequest {
     /// The voice agent key field (`xai`, `openai`) Voice agent focuses on arrival: Dictate's Add
     /// key / Check key (`native_chat/dictation.rs` `open_voice_agent_key`).
     pub(crate) initial_voice_agent_key: Option<String>,
-    /// Dictation opens with Install Hex's dialog up: the Dictate card's Install Hex button.
-    pub(crate) initial_hex_install: bool,
     pub(crate) initial_custom_view_id: Option<String>,
     /// The Extensions page tab to open on (`initialExtensionsTab`, a `PageTab` id such as
     /// `panelsMenus`): the header ⋯ menu's Customize header buttons row.
@@ -685,6 +809,9 @@ pub(crate) struct SettingsOpenRequest {
     /// listed by the host when Settings opens (`app/read_aloud/voices.rs`). Empty in the preview
     /// binary, which offers System voice alone.
     pub(crate) read_aloud_voices: Vec<(String, String)>,
+    /// The store behind the page the app draws for Devices, not the Settings window's own: it
+    /// never saves which page Settings reopens on.
+    pub(crate) drawn_by_app: bool,
     /// The preview binary's state name, for page states no open message reaches (an open
     /// dialog, an expanded row, a scripted interaction). Always `None` in the app.
     pub(crate) preview_state: Option<String>,
@@ -711,12 +838,20 @@ impl SettingsOpenRequest {
                 ..Self::default()
             };
         }
+        // Accounts > Privacy > Broadcast privacy is the Broadcast Mode page since 2026-12-23
+        // (CDXC:ScreenshotMode in app/screenshot_mode.rs); a link to the old section opens it.
+        let initial_section = optional_text(message, "initialSection");
+        let old_broadcast_section = initial_section.as_deref() == Some("accounts-screen-sharing");
         Self {
-            initial_tab: message
-                .get("initialTab")
-                .and_then(Value::as_str)
-                .and_then(SettingsTabId::from_id),
-            initial_section: optional_text(message, "initialSection"),
+            initial_tab: if old_broadcast_section {
+                Some(SettingsTabId::BroadcastMode)
+            } else {
+                message
+                    .get("initialTab")
+                    .and_then(Value::as_str)
+                    .and_then(SettingsTabId::from_id)
+            },
+            initial_section: initial_section.filter(|_| !old_broadcast_section),
             initial_boost_text: optional_text(message, "initialBoostText"),
             initial_sidebar_tags_action: optional_text(message, "initialSidebarTagsAction")
                 .filter(|action| action == "createTag"),
@@ -739,8 +874,11 @@ impl SettingsOpenRequest {
                             | "advancedRemote"
                             | "remoteMachines"
                             | "currentMachine"
+                            | "currentMachineSsh"
                             | "remoteAdvanced"
                             | "manage"
+                            | "overview"
+                            | "yourComputers"
                     )
                 },
             ),
@@ -758,7 +896,6 @@ impl SettingsOpenRequest {
                 .filter(|id| !id.trim().is_empty()),
             initial_voice_agent_key: optional_text(message, "initialVoiceAgentKey")
                 .filter(|provider| provider == "xai" || provider == "openai"),
-            initial_hex_install: message["initialHexInstall"] == true,
             initial_custom_view_id: optional_text(message, "initialCustomViewId"),
             initial_extensions_tab: optional_text(message, "initialExtensionsTab")
                 .filter(|tab| super::tabs::extensions::page_tabs::PageTab::from_id(tab).is_some()),
@@ -770,8 +907,34 @@ impl SettingsOpenRequest {
             open_select: None,
             gxserver_rpc_available: false,
             read_aloud_voices: Vec::new(),
+            drawn_by_app: false,
             preview_state: None,
         }
+    }
+
+    /// The Devices page this open lands on; `None` for an open of any other page. A saved computer
+    /// or a section wins over the page's own id, so an old `remote` address with a section opens
+    /// that section's page.
+    pub(crate) fn devices_page(&self) -> Option<SettingsTabId> {
+        if let Some(tab) = self.initial_tab
+            && !tab.is_devices_page()
+            && self.initial_remote_section.is_none()
+            && self.initial_remote_machine_id.is_none()
+        {
+            return None;
+        }
+        if self.initial_remote_machine_id.is_some() {
+            return Some(SettingsTabId::DevicesSaved);
+        }
+        self.initial_remote_section
+            .as_deref()
+            .or(self.initial_section.as_deref())
+            .and_then(SettingsTabId::devices_page_of)
+            .or(self.initial_tab.filter(|tab| tab.is_devices_page()))
+            .or(self
+                .initial_remote_section
+                .as_ref()
+                .map(|_| SettingsTabId::Remote))
     }
 
     /// `initialTab` as the React modal saw it (Chat, the old `settings` page, when nothing named one).
@@ -928,7 +1091,7 @@ mod tests {
 
     /// CDXC:Settings 2026-12-05 and 2026-12-12: the icon rail's entries in order, each one unbroken run in
     /// `RAIL_ORDER`: Updates and Experience alone on top, Accounts alone below Agents, About alone at the bottom, and Extensions
-    /// holding the catalog page first followed by the eight extension-owned pages.
+    /// holding the catalog page first followed by the extension-owned pages.
     #[test]
     fn rail_lists_the_top_pages_then_five_groups_then_extensions() {
         let grouped: Vec<(&str, &str, Vec<&str>)> = {
@@ -960,7 +1123,8 @@ mod tests {
                         "Size & Zoom",
                         "Window & Layout",
                         "Sidebar",
-                        "Sessions"
+                        "Sessions",
+                        "Broadcast Mode"
                     ]
                 ),
                 (
@@ -991,7 +1155,7 @@ mod tests {
                         "Background model",
                         "Media Gen",
                         "Coordinators",
-                        "Permissions",
+                        "Agent Permissions",
                         "Autopilot",
                         "Secrets",
                         "Integrations",
@@ -1002,11 +1166,28 @@ mod tests {
                 ),
                 ("Accounts", "Accounts", vec!["Accounts"]),
                 (
+                    "Devices",
+                    "Devices",
+                    vec![
+                        "Overview",
+                        "Pairing & access",
+                        "Saved computers",
+                        "This computer",
+                        "Tailscale",
+                        "Remote screen",
+                        "Advanced"
+                    ]
+                ),
+                (
                     "Connect",
                     "Connections",
-                    vec!["Devices", "Sync", "Shared Chats", "Share Links"]
+                    vec!["Sync", "Shared Chats", "Share Links"]
                 ),
-                ("System", "System", vec!["Notifications", "Power & Sleep"]),
+                (
+                    "System",
+                    "System",
+                    vec!["macOS Permissions", "Notifications", "Power & Sleep"]
+                ),
                 (
                     "Extensions",
                     "Extensions",
@@ -1020,6 +1201,7 @@ mod tests {
                         "Beads",
                         "Storage",
                         "Grok Bot Embed",
+                        "Freefall",
                         "Default Apps",
                         "Debugging"
                     ]

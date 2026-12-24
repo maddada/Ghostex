@@ -109,6 +109,7 @@ fn state_in(temp: &tempfile::TempDir, live: bool) -> Arc<AppState> {
         repository_clone_jobs: crate::repository_clone::RepositoryCloneJobManager::default(),
         session_chat_followers: Arc::new(Mutex::new(HashMap::new())),
         session_chat_option_cache: Arc::new(Mutex::new(HashMap::new())),
+        settings_patch_queue: Default::default(),
         share_manager: Arc::new(crate::sharing::ShareManager::new(
             std::env::temp_dir(),
             58744,
@@ -770,7 +771,7 @@ fn a_missing_key_on_another_computer_is_said_in_general_words() {
     );
     assert_eq!(
         no_key_message(Provider::Xai, false),
-        "Add your xAI API key in Settings > Voice Agent (Settings > Voice on the phone)."
+        "Add your xAI API key in Settings > Voice Agent."
     );
 }
 

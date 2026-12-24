@@ -22,6 +22,9 @@ pub(crate) const STACK_MAX_FRAMES: usize = 40;
 /// Crashes `sent.json` remembers.
 const SENT_MAX_ENTRIES: usize = 50;
 
+/// [`CrashRecord::version`] of a native crash whose file does not say which Ghostex crashed.
+pub(crate) const UNKNOWN_VERSION: &str = "unknown";
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum CrashKind {
@@ -40,7 +43,7 @@ pub(crate) enum CrashKind {
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct CrashRecord {
     pub(crate) kind: CrashKind,
-    /// The Ghostex version that crashed.
+    /// The Ghostex version that crashed, or [`UNKNOWN_VERSION`].
     pub(crate) version: String,
     pub(crate) commit: Option<String>,
     /// When it crashed, in milliseconds since 1970 (UTC).

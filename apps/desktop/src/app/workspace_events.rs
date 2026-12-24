@@ -15,6 +15,22 @@ use gpui::Window;
 use crate::app::helpers::*;
 use crate::app::model::*;
 use crate::*;
+/// Whether a link has no Ghostex Browser to open in (CDXC:CefRuntime 2026-09-28 in
+/// `open_browser_url_door`).
+pub(crate) fn link_needs_system_browser(
+    message: &GpuiSidebarOpenBrowserUrlMessage,
+    remote_machine_id: Option<&str>,
+) -> bool {
+    let new_tab_wants_browser = cfg!(not(ghostex_web)) && message.is_new_browser_tab();
+    // After the user uninstalled the runtime, links go to the system browser even while
+    // Chromium still runs until the next launch (CDXC:CefRuntime 2026-12-08 in
+    // app/helpers/web_runtime_removed.rs).
+    remote_machine_id.is_none()
+        && !new_tab_wants_browser
+        && (!crate::app::helpers::web_runtime::web_runtime_available()
+            || crate::app::helpers::web_runtime_removed::web_runtime_removed())
+}
+
 impl GhostexGpuiApp {
     /// `page` is the address of the page this handler is made for, so an answer can find the page
     /// that asked (`dispatch_manage_files_answer`).
@@ -410,7 +426,9 @@ impl GhostexGpuiApp {
         &self,
         message: &GpuiSidebarOpenBrowserUrlMessage,
     ) -> Option<String> {
-        match message.project_id.as_deref() {
+        let project_id = message.project_id.clone();
+        let project_id = project_id.or_else(|| self.islands_link_project(message));
+        match project_id.as_deref() {
             Some(project_id) => gpui_remote_project_reference_from_project_id(project_id)
                 .map(|reference| reference.remote_machine_id),
             None if !message.from_quick_header => self.browser_project_remote_machine_id(),
@@ -481,19 +499,13 @@ impl GhostexGpuiApp {
         CDXC:CefRuntime 2026-11-28 WHY:
         12.5.0 smoke: the ☰ menu's Browser row (and a project header's New Browser Tab) showed nothing on a fresh home while Cmd+T showed the Browser's Install prompt, because the row's launch page took the link fallback above and went to the system browser. A New Browser Tab is the user asking for the Browser, not a link, so it opens the Browser here like Cmd+T, which says the browser component is loading until it is in. The web page keeps its own browser's tab. `ghostex browser open` never falls back either (`open_browser_url_behind_install_prompt`).
         */
-        let new_tab_wants_browser = cfg!(not(ghostex_web)) && message.is_new_browser_tab();
-        // After the user uninstalled the runtime, links go to the system browser even while
-        // Chromium still runs until the next launch (CDXC:CefRuntime 2026-12-08 in
-        // app/helpers/web_runtime_removed.rs).
-        if link_fallback
-            && remote_machine_id.is_none()
-            && !new_tab_wants_browser
-            && (!crate::app::helpers::web_runtime::web_runtime_available()
-                || crate::app::helpers::web_runtime_removed::web_runtime_removed())
-        {
+        if link_fallback && link_needs_system_browser(&message, remote_machine_id.as_deref()) {
             if let Some(url) = normalize_address(&message.url) {
                 let _ = gpui_open_external_http_url(&url);
             }
+            return;
+        }
+        if self.islands_open_link(&message, cx) {
             return;
         }
         if let Some(project_id) = message.project_id.as_deref() {
@@ -610,6 +622,11 @@ impl GhostexGpuiApp {
             return Err(crate::app::helpers::web_runtime::web_runtime_not_ready_agent_message());
         }
         let url = normalize_address(url).ok_or("Not a page address")?;
+        if self.islands_on() {
+            return self
+                .islands_open_unseen_page(project_id, url, reuse, agent_tab, cx)
+                .ok_or("The page could not be opened");
+        }
         if !self.project_switch_pending_requests.is_empty() {
             self.flush_coalesced_project_switch_requests(window, cx);
         }
@@ -689,6 +706,26 @@ impl GhostexGpuiApp {
                 tab_id
             }
         };
+        self.run_browser_page_in_background(project_id, tab_id, cx);
+        self.persist_shell_layout_state();
+        cx.notify();
+        Ok(tab_id)
+    }
+
+    /// Makes a tab's page, hidden, for the agent that opened it.
+    pub(crate) fn run_browser_page_in_background(
+        &mut self,
+        project_id: &str,
+        tab_id: BrowserTabId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.browser_tabs_project_id.as_deref() != Some(project_id) {
+            if !self.start_parked_browser_page(project_id, tab_id, cx) {
+                self.waiting_parked_browser_pages
+                    .insert((project_id.to_string(), tab_id));
+            }
+            return;
+        }
         if !self.browser_surfaces.contains_key(&tab_id)
             && let Some((cef_url, profile_id)) = self
                 .browser_tabs
@@ -699,9 +736,6 @@ impl GhostexGpuiApp {
         {
             self.size_background_browser_page(surface, cx);
         }
-        self.persist_shell_layout_state();
-        cx.notify();
-        Ok(tab_id)
     }
 
     /*
@@ -717,6 +751,9 @@ impl GhostexGpuiApp {
         message: &GpuiSidebarWorkspaceTerminalFocusMessage,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.islands_take_workspace_focus(message, cx) {
+            return;
+        }
         let key = GpuiLocalWorkspaceSessionKey::from(message);
         /*
         CDXC:Navigation 2026-09-04 DECISION:
@@ -969,7 +1006,10 @@ impl GhostexGpuiApp {
                         if !opened {
                             this.pending_agents_chat_launch_intents
                                 .remove(&workspace_key);
-                            this.compensate_unmaterialized_created_workspace_terminal(&cleanup_key);
+                            this.compensate_unmaterialized_created_workspace_terminal(
+                                &cleanup_key,
+                                cx,
+                            );
                         }
                         if let Some(request_id) = request_id.as_deref() {
                             this.dispatch_gpui_first_launch_create_project_session_result(
@@ -1046,7 +1086,10 @@ impl GhostexGpuiApp {
                             cx,
                         );
                         if !opened {
-                            this.compensate_unmaterialized_created_workspace_terminal(&cleanup_key);
+                            this.compensate_unmaterialized_created_workspace_terminal(
+                                &cleanup_key,
+                                cx,
+                            );
                         }
                         if let Some(request_id) = request_id.as_deref() {
                             this.dispatch_gpui_first_launch_create_project_session_result(

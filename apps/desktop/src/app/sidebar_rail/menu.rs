@@ -7,12 +7,13 @@ use serde_json::{Value, json};
 
 use ghostex_gx_core::custom_links::CUSTOM_LINK_COMMAND_TYPE;
 use ghostex_gx_core::sidebar_rail::{
-    RAIL_COMMAND_TYPE, RAIL_ITEMS, RAIL_MENU_GROUPS, RAIL_MENU_PANELS, RailLayout, RailSection,
-    is_rail_foot_item, is_rail_separator_key, rail_extension_pin_id, rail_extension_pin_key,
-    rail_item, rail_layout, rail_link_pin_id,
+    RAIL_ACCOUNT_USAGE_ITEM, RAIL_COMMAND_TYPE, RAIL_ITEMS, RAIL_KEPT_SETTINGS_KEY,
+    RAIL_MENU_GROUPS, RAIL_MENU_PANELS, RailKept, RailLayout, RailSection, is_rail_foot_item,
+    is_rail_separator_key, rail_extension_pin_id, rail_extension_pin_key, rail_item, rail_layout,
+    rail_link_pin_id,
 };
 
-use super::model::RailDropTarget;
+use super::model::{RailDropTarget, sidebar_rail_kept};
 use crate::GhostexGpuiApp;
 
 /// The host command type every rail menu row carries.
@@ -81,6 +82,18 @@ fn add_separator_row(label: &str, section: RailSection) -> Value {
             "op": "addSeparator",
             "section": section_name(section),
         },
+        "checked": false,
+        "disabled": false,
+    })
+}
+
+/// The row that tucks an icon away behind the rail's arrow, or keeps it in view (CDXC:Sidebar
+/// 2026-12-22 on gx-core `RAIL_KEPT_SETTINGS_KEY`).
+fn keep_row(key: &str, kept: bool) -> Value {
+    json!({
+        "label": if kept { "Tuck away" } else { "Keep in rail" },
+        "icon": if kept { "chevron-down" } else { "chevron-up" },
+        "command": command(if kept { "tuck" } else { "keep" }, key),
         "checked": false,
         "disabled": false,
     })
@@ -283,15 +296,21 @@ impl GhostexGpuiApp {
     }
 
     /// The right-click menu of a rail entry:
+    /// - Every pinned one: Keep in rail or Tuck away.
     /// - A separator: Remove, plus Move to top for a bottom separator.
     /// - A pinned link: Edit…, Change icon…, Add separator, Unpin from rail.
     /// - A pinned built-in rail item or extension view: Add separator, Unpin from rail.
+    /// - The Account usage switch, which is no pin: nothing more.
     /// - A temporary (unpinned) rail item: Pin to rail, Pin to bottom.
     pub(crate) fn sidebar_rail_item_menu(&self, key: &str) -> Value {
         let layout = sidebar_rail_layout_now();
         let pos = layout.position(key);
+        let keep = keep_row(key, sidebar_rail_kept(&layout).contains(key));
+        if key == RAIL_ACCOUNT_USAGE_ITEM {
+            return json!([keep]);
+        }
         if is_rail_separator_key(key) {
-            let mut rows = Vec::new();
+            let mut rows = vec![keep];
             // CDXC:Sidebar 2026-12-13 DECISION:
             // The user marked Move up, Move down, Move to bottom and Add separator. Keep the unmarked Move to top on bottom separators and leave drag reordering available throughout the rail.
             if matches!(pos, Some((RailSection::Bottom, _))) {
@@ -302,8 +321,8 @@ impl GhostexGpuiApp {
                     "checked": false,
                     "disabled": false,
                 }));
-                rows.push(json!({ "separator": true }));
             }
+            rows.push(json!({ "separator": true }));
             // Asks "Are you sure?" in its own row (gx-core confirm_in_place.rs).
             rows.push(json!({
                 "label": "Remove",
@@ -322,10 +341,10 @@ impl GhostexGpuiApp {
             return Value::Array(rows);
         }
         // The Settings gear stays at the rail's very bottom and Usage over the Account usage
-        // switch: their menus only unpin them (CDXC:Sidebar 2026-11-25 on gx-core `RAIL_FOOT_ITEM`,
+        // switch: their menus only tuck them away and unpin them (CDXC:Sidebar 2026-11-25 on gx-core `RAIL_FOOT_ITEM`,
         // 2026-12-03 on `RAIL_USAGE_ITEM`); ⋯ pins them again.
         if is_rail_foot_item(key) {
-            return json!([{
+            return json!([keep, {
                 "label": "Unpin from rail",
                 "icon": "pin-outline",
                 "command": {
@@ -357,6 +376,7 @@ impl GhostexGpuiApp {
             rows.push(json!({ "separator": true }));
         }
         if pos.is_some() {
+            rows.push(keep);
             // CDXC:Sidebar 2026-11-26 DECISION:
             // User (screenshot of a pinned icon's right-click menu): remove Move up, Move down
             // and Move to bottom, keep Add separator; then "Remove from links too". A pinned
@@ -449,13 +469,22 @@ impl GhostexGpuiApp {
         if op == Some("addSeparator") {
             let layout = sidebar_rail_layout_now();
             let sep_key = layout.next_separator_key();
-            let next = match command.get("key").and_then(Value::as_str) {
-                Some(after_key) if layout.contains(after_key) => {
-                    layout.insert_after(after_key, &sep_key)
+            let kept = sidebar_rail_kept(&layout);
+            // It joins the icon it is added below, or the ones on screen: the opened ones from ⋯
+            // behind the arrow, else the ones that stay in view.
+            let (next, in_view) = match command.get("key").and_then(Value::as_str) {
+                Some(after_key) if layout.contains(after_key) => (
+                    layout.insert_after(after_key, &sep_key),
+                    kept.contains(after_key),
+                ),
+                _ => {
+                    let section = section_from_command(command);
+                    let in_view = !self.sidebar_rail.fold.open;
+                    let index = layout.end_index(section, &kept, in_view);
+                    (layout.moved_in_section(&sep_key, section, index), in_view)
                 }
-                _ => layout.push_in(section_from_command(command), &sep_key),
             };
-            self.save_sidebar_rail_layout(&next, cx);
+            self.save_sidebar_rail(&next, &kept.with(&sep_key, in_view), cx);
             self.dismiss_native_sidebar_menu(cx);
             return true;
         }
@@ -472,19 +501,29 @@ impl GhostexGpuiApp {
             self.dismiss_native_sidebar_menu(cx);
             return true;
         }
+        // The menu of Toggle sidebar (closed.rs).
+        #[cfg(not(ghostex_web))]
+        if op == Some("whenClosed") {
+            if let Some(choice) = command.get("choice").and_then(Value::as_str) {
+                self.set_sidebar_when_closed(choice, cx);
+            }
+            self.dismiss_native_sidebar_menu(cx);
+            return true;
+        }
         // One of the app's panels, beside ⋯ (`push_sidebar_rail_panel_rows`).
         if op == Some("panel") {
             if let Some(panel) = command.get("key").and_then(Value::as_str) {
                 let panel = panel.to_string();
                 self.dismiss_native_sidebar_menu(cx);
+                self.sidebar_rail_picked(cx);
                 self.defer_in_main_window(cx, move |app, window, cx| {
                     app.open_rail_menu_panel(&panel, window, cx);
                 });
             }
             return true;
         }
-        // A rail item, a pinned link (`link:<id>`), an extension's view (`ext:<id>`), or a
-        // separator (`sep:<id>`).
+        // A rail item, a pinned link (`link:<id>`), an extension's view (`ext:<id>`), a separator
+        // (`sep:<id>`), or the Account usage switch.
         let Some(key) = command
             .get("key")
             .and_then(Value::as_str)
@@ -493,6 +532,7 @@ impl GhostexGpuiApp {
                     || rail_link_pin_id(key).is_some()
                     || rail_extension_pin_id(key).is_some()
                     || is_rail_separator_key(key)
+                    || *key == RAIL_ACCOUNT_USAGE_ITEM
             })
             .map(str::to_string)
         else {
@@ -501,6 +541,7 @@ impl GhostexGpuiApp {
         match op {
             Some("run") => {
                 self.dismiss_native_sidebar_menu(cx);
+                self.sidebar_rail_picked(cx);
                 self.defer_in_main_window(cx, move |app, window, cx| {
                     if let Some(item) = rail_item(&key) {
                         app.run_sidebar_rail_item(item.key, None, window, cx);
@@ -514,8 +555,15 @@ impl GhostexGpuiApp {
             Some("pin") => {
                 let pinned = command.get("pinned").and_then(Value::as_bool) == Some(true);
                 let section = section_from_command(command);
-                let next = sidebar_rail_layout_now().with_pin(&key, section, pinned);
-                self.save_sidebar_rail_layout(&next, cx);
+                let layout = sidebar_rail_layout_now();
+                let next = layout.with_pin(&key, section, pinned);
+                let mut kept = sidebar_rail_kept(&layout);
+                // A new pin starts behind the arrow, whatever an earlier pin of it was. A removed
+                // separator's key is used again for a new one.
+                if is_rail_separator_key(&key) || !layout.contains(&key) {
+                    kept = kept.with(&key, false);
+                }
+                self.save_sidebar_rail(&next, &kept, cx);
                 // From the ⋯ menu's own hover pin button, refresh its pins in place. From a
                 // right-click context menu or a link row's own submenu, close the menu.
                 let is_more_menu = self.native_sidebar.menu.as_ref().is_some_and(|menu| {
@@ -539,6 +587,17 @@ impl GhostexGpuiApp {
                 {
                     panel.replace_items(rows);
                 }
+            }
+            Some(op @ ("keep" | "tuck")) => {
+                let in_view = op == "keep";
+                let layout = sidebar_rail_layout_now();
+                let kept = sidebar_rail_kept(&layout);
+                self.save_sidebar_rail(
+                    &layout.moved_beside_arrow(&key, &kept, in_view),
+                    &kept.with(&key, in_view),
+                    cx,
+                );
+                self.dismiss_native_sidebar_menu(cx);
             }
             Some(op @ ("moveUp" | "moveDown")) => {
                 let layout = sidebar_rail_layout_now();
@@ -578,22 +637,43 @@ impl GhostexGpuiApp {
         target: RailDropTarget,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.end_sidebar_rail_drag_wait();
         let layout = sidebar_rail_layout_now();
         let moved = layout.dropped(key, target.section, target.index);
-        if moved != layout {
-            self.save_sidebar_rail_layout(&moved, cx);
+        let kept = sidebar_rail_kept(&layout);
+        if moved != layout || kept.contains(key) != target.in_view {
+            self.save_sidebar_rail(&moved, &kept.with(key, target.in_view), cx);
         }
+    }
+
+    /// Saves `layout`, with the icons that stay in view as they are.
+    pub(crate) fn save_sidebar_rail_layout(
+        &mut self,
+        layout: &RailLayout,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let kept = sidebar_rail_kept(&sidebar_rail_layout_now());
+        self.save_sidebar_rail(layout, &kept, cx);
     }
 
     /// The web build reads this computer's settings but keeps no settings file of its own, so the
     /// page shows the pins without changing them (its ⋯ rows carry no pin).
     #[cfg(ghostex_web)]
-    fn save_sidebar_rail_layout(&mut self, _layout: &RailLayout, _cx: &mut gpui::Context<Self>) {}
+    fn save_sidebar_rail(
+        &mut self,
+        _layout: &RailLayout,
+        _kept: &RailKept,
+        _cx: &mut gpui::Context<Self>,
+    ) {
+    }
 
+    /// Both are saved together: until the user chooses, what stays in view follows the pins
+    /// (gx-core `rail_kept`), so a change of the pins alone could bring another icon into view.
     #[cfg(not(ghostex_web))]
-    pub(crate) fn save_sidebar_rail_layout(
+    fn save_sidebar_rail(
         &mut self,
         layout: &RailLayout,
+        kept: &RailKept,
         cx: &mut gpui::Context<Self>,
     ) {
         let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
@@ -603,6 +683,7 @@ impl GhostexGpuiApp {
             ghostex_gx_core::sidebar_rail::RAIL_PINS_SETTINGS_KEY.to_string(),
             layout.to_value(),
         );
+        settings.insert(RAIL_KEPT_SETTINGS_KEY.to_string(), kept.to_value());
         if let Err(error) = crate::shared_settings::write_shared_sidebar_settings_object(settings) {
             log::error!("Rail: could not save the pinned icons: {error:?}");
         }

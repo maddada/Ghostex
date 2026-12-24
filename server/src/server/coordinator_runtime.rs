@@ -16,6 +16,9 @@ use crate::coordinators::{
 use crate::presentation::effective_lifecycle_state;
 use crate::session_chat_queue_runtime::SessionChatTranscriptGate;
 
+use super::coordinator_active_sends::{
+    deliver_active_send, enqueue_active_send, take_due_active_sends, PendingActiveSend,
+};
 use super::coordinator_compaction::{
     enqueue_note_if_holding, run_coordinator_compaction, CompactionStart,
     CoordinatorCompactionTracker, NoteHold, QueuedCoordinatorNote, QueuedNoteThread,
@@ -26,6 +29,8 @@ use super::coordinator_report_retry::{
 };
 
 const TICK: Duration = Duration::from_secs(2);
+/// How long a changed card waits for others changing with it before the pass it wakes.
+const CARD_WAKE_GATHER: Duration = Duration::from_millis(200);
 /// A thread must stay out of work this long before its turn counts as finished: hooks and title
 /// observation can dip between tool calls.
 const FINISH_STABILITY_MS: i64 = 4_000;
@@ -555,36 +560,9 @@ struct Delivery {
     back_line: Option<String>,
     /// Threads that resumed automatically after a usage-limit reset: said once per burst.
     limit_resume_threads: Vec<ResumedThreadNotice>,
-}
-
-/// One pending async wake or worker scope-update message enqueued synchronously from an HTTP
-/// handler (`item delivered`, `item drop`, non-worker `item done`, `item scope`) and dispatched
-/// on the supervisor loop's next tick.
-#[derive(Clone, Debug)]
-struct PendingActiveSend {
-    target: SessionKey,
-    remote_server_id: Option<String>,
-    message: String,
-    request_id: String,
-    /// Optional `(coord, item_number, thread_key, scope_version)` recorded once delivered.
-    scope_sync: Option<(SessionKey, i64, String, u32)>,
-}
-
-fn pending_active_sends() -> &'static Mutex<Vec<PendingActiveSend>> {
-    static QUEUE: std::sync::OnceLock<Mutex<Vec<PendingActiveSend>>> = std::sync::OnceLock::new();
-    QUEUE.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-fn enqueue_active_send(item: PendingActiveSend) {
-    if let Ok(mut q) = pending_active_sends().lock() {
-        if q.len() < 128
-            && !q
-                .iter()
-                .any(|existing| existing.request_id == item.request_id)
-        {
-            q.push(item);
-        }
-    }
+    /// Q1115: true when this round drains queued updates released after compaction on a
+    /// Coordinator v2, so 2+ wake-worthy `Note` / `Finished` updates go out as one combined turn.
+    batch_post_compaction: bool,
 }
 
 /// Fires any confirmed `AfterApproval` standing rules for the v2 coordinator owning
@@ -633,21 +611,17 @@ pub(crate) fn notify_after_approval_for_session(
     } else {
         clean_ref.to_string()
     };
-    enqueue_active_send(PendingActiveSend {
-        target: live_target,
-        remote_server_id: None,
-        message: block,
-        request_id: format!("rule-after-approval:{req_suffix}"),
-        scope_sync: None,
-    });
+    enqueue_active_send(
+        db,
+        PendingActiveSend {
+            target: live_target,
+            remote_server_id: None,
+            message: block,
+            request_id: format!("rule-after-approval:{req_suffix}"),
+            scope_sync: None,
+        },
+    );
     true
-}
-
-fn take_pending_active_sends() -> Vec<PendingActiveSend> {
-    pending_active_sends()
-        .lock()
-        .map(|mut q| std::mem::take(&mut *q))
-        .unwrap_or_default()
 }
 
 fn active_pipeline_sweep_due(now: i64) -> bool {
@@ -661,6 +635,226 @@ fn active_pipeline_sweep_due(now: i64) -> bool {
     LAST_SWEEP_MS
         .compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed)
         .is_ok()
+}
+
+/// Runs coordinator state hygiene once per hour (5m after startup on first pass): archives
+/// finished items > 7d, prunes `coordinatorItemOutcome` and stale `sessionReadGrants` > 7d, and
+/// persists expired `--until`/`--for-release` memory pruning (Q1130, Q1131).
+fn coordinator_hygiene_sweep_due(now: i64) -> bool {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static LAST_HYGIENE_MS: AtomicI64 = AtomicI64::new(0);
+    const HYGIENE_INTERVAL_MS: i64 = 60 * 60 * 1_000;
+    let prev = LAST_HYGIENE_MS.load(Ordering::Relaxed);
+    if prev != 0 && now.saturating_sub(prev) < HYGIENE_INTERVAL_MS {
+        return false;
+    }
+    LAST_HYGIENE_MS
+        .compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed)
+        .is_ok()
+}
+
+fn run_coordinator_hygiene_sweep(db: &rusqlite::Connection) {
+    if let Ok(records) = coordinators::list_coordinators(db) {
+        for coord in records {
+            let key = coord.key();
+            let _ = coordinators::prune(db, &key);
+            // `read_coordinator` / `list_coordinators` already drops expired `--until` /
+            // `--for-release` entries in memory; persist the pruned list if stored JSON still
+            // holds expired entries.
+            if let Ok(raw_json) = db.query_row(
+                "SELECT memoryJson FROM coordinators WHERE projectId = ?1 AND sessionId = ?2",
+                rusqlite::params![key.0, key.1],
+                |row| row.get::<_, String>(0),
+            ) {
+                let stored_count = serde_json::from_str::<Value>(&raw_json)
+                    .ok()
+                    .and_then(|v| v.as_array().map(Vec::len))
+                    .unwrap_or(0);
+                if stored_count > coord.memory.len() {
+                    let _ = coordinators::write_coordinator(db, &coord);
+                }
+            }
+        }
+    }
+    coordinators::prune_orphaned_item_outcome_rows(db);
+    coordinators::prune_stale_read_grants(db, 7);
+}
+
+/// Heuristic + explicit opt-in guard so long-lived reusable threads (installers, rebuilds, CI
+/// watchers, or threads reused across multiple finished items) stay open when an item finishes
+/// (Q1131).
+fn is_reusable_thread(
+    title: &str,
+    task: &str,
+    finished_item_count: usize,
+    runtime_settings: Option<&Value>,
+) -> bool {
+    if runtime_settings
+        .and_then(|rt| rt.get("reusableThread"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return true;
+    }
+    if finished_item_count >= 2 {
+        return true;
+    }
+    let lower_title = title.to_ascii_lowercase();
+    let lower_task = task.to_ascii_lowercase();
+    [
+        "rebuild",
+        "installer",
+        "reusable",
+        "keep open",
+        "keep-open",
+        "put test build",
+        "brief-mac-rebuild",
+    ]
+    .iter()
+    .any(|kw| lower_title.contains(kw) || lower_task.contains(kw))
+}
+
+/// Auto-resolves attached local and remote threads when their last active work item finishes,
+/// skipping reusable/pinned threads, active threads, coordinators, and threads with unanswered
+/// asks or unshown coming pages (CDXC:Coordinators 2026-12-23 Q1131 `auto-resolve-plus-prune`).
+fn auto_resolve_finished_item_threads(
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    coord_key: &SessionKey,
+    finished_item_ref: &str,
+    changed_sessions: &mut Vec<SessionKey>,
+) {
+    let Ok(all_items) = coordinators::list_work_items(db, coord_key) else {
+        return;
+    };
+    let Some(finished_item) = all_items
+        .iter()
+        .find(|item| item.reference().eq_ignore_ascii_case(finished_item_ref))
+    else {
+        return;
+    };
+    if finished_item.threads.is_empty() {
+        return;
+    }
+    let now = crate::presentation::now_iso();
+    for wt in &finished_item.threads {
+        let matches_wt = |other: &coordinators::WorkThread| {
+            other.server_id == wt.server_id
+                && other.project_id == wt.project_id
+                && other.session_id == wt.session_id
+        };
+        let has_other_open_item = all_items.iter().any(|item| {
+            !item.reference().eq_ignore_ascii_case(finished_item_ref)
+                && item.dropped_at.is_none()
+                && item.finished_at.is_none()
+                && item.status != "finished"
+                && item.threads.iter().any(&matches_wt)
+        });
+        if has_other_open_item {
+            continue;
+        }
+        let finished_count = all_items
+            .iter()
+            .filter(|item| {
+                item.dropped_at.is_none()
+                    && (item.finished_at.is_some() || item.status == "finished")
+                    && item.threads.iter().any(&matches_wt)
+            })
+            .count();
+
+        if wt.server_id.is_empty() {
+            let tkey = (wt.project_id.clone(), wt.session_id.clone());
+            if tkey == *coord_key {
+                continue;
+            }
+            if coordinators::read_coordinator(db, &tkey.0, &tkey.1)
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                continue;
+            }
+            let Ok(Some(thread)) = coordinators::read_thread(db, &tkey.0, &tkey.1) else {
+                continue;
+            };
+            if thread.is_resolved() || thread.coordinator_key() != *coord_key {
+                continue;
+            }
+            let has_open_thread_ask = all_items.iter().any(|item| {
+                item.dropped_at.is_none()
+                    && item.asks.iter().any(|ask| {
+                        ask.is_open()
+                            && !ask.withdrawn
+                            && ask.from_thread.as_ref().is_some_and(&matches_wt)
+                    })
+            });
+            if has_open_thread_ask
+                || coordinators::unshown_page_title_for_thread(db, coord_key, &tkey).is_some()
+            {
+                continue;
+            }
+            let session = repository.get_session(&tkey.0, &tkey.1).ok().flatten();
+            let title = session
+                .as_ref()
+                .map(coordinators::session_title_of)
+                .unwrap_or_default();
+            let runtime = session.as_ref().and_then(|s| s.get("runtimeSettings"));
+            if is_reusable_thread(&title, &thread.task, finished_count, runtime) {
+                continue;
+            }
+            let live_state = coordinators::classify_thread_live(
+                session.as_ref(),
+                ThreadProgress::of(&thread),
+                &now,
+            );
+            let agent_exited = session
+                .as_ref()
+                .and_then(|s| s.pointer("/runtimeSettings/agentActivity/reason"))
+                .and_then(Value::as_str)
+                == Some("agentExited");
+            if live_state == ThreadState::Working
+                || (live_state == ThreadState::Waiting && !agent_exited)
+            {
+                continue;
+            }
+            if set_thread_resolved(db, &tkey.0, &tkey.1, true).unwrap_or(false) {
+                coordinators::clear_read_grants(db, &tkey.0, &tkey.1);
+                if !changed_sessions.contains(&tkey) {
+                    changed_sessions.push(tkey);
+                }
+            }
+        } else {
+            let rkey = (
+                wt.server_id.clone(),
+                wt.project_id.clone(),
+                wt.session_id.clone(),
+            );
+            let Ok(Some(remote)) = coordinators::read_remote_thread(db, &rkey) else {
+                continue;
+            };
+            if remote.resolved_at.is_some() || remote.coordinator_key() != *coord_key {
+                continue;
+            }
+            let has_open_thread_ask = all_items.iter().any(|item| {
+                item.dropped_at.is_none()
+                    && item.asks.iter().any(|ask| {
+                        ask.is_open()
+                            && !ask.withdrawn
+                            && ask.from_thread.as_ref().is_some_and(&matches_wt)
+                    })
+            });
+            if has_open_thread_ask {
+                continue;
+            }
+            if is_reusable_thread(&remote.title, &remote.task, finished_count, None) {
+                continue;
+            }
+            if matches!(remote.last_state.as_deref(), Some("working" | "waiting")) {
+                continue;
+            }
+            let _ = coordinators::set_remote_thread_resolved(db, &rkey, true);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -693,6 +887,8 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
             tokio::select! {
                 _ = shutdown.recv() => break,
                 _ = clock.tick() => {}
+                // Several cards of one moment take one pass.
+                () = coordinators::thread_card_change() => tokio::time::sleep(CARD_WAKE_GATHER).await,
             }
             let ticking = state.clone();
             let ticking_memory = memory.clone();
@@ -732,51 +928,6 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
             }
         }
     });
-}
-
-async fn deliver_active_send(state: &Arc<AppState>, active: PendingActiveSend) {
-    let ok = if let Some(ref server_id) = active.remote_server_id {
-        let server_id = server_id.clone();
-        let pid = active.target.0.clone();
-        let sid = active.target.1.clone();
-        let text = active.message.clone();
-        let req_id = active.request_id.clone();
-        tokio::task::spawn_blocking(move || {
-            let Some(computer) = crate::connected_computers::find(&server_id)
-                .filter(|c| c.agent_access && c.waiting.is_none())
-            else {
-                return false;
-            };
-            crate::gbots::call_computer(
-                &computer,
-                "/api/sendSessionChatMessage",
-                json!({
-                    "projectId": pid,
-                    "sessionId": sid,
-                    "text": text,
-                    "sendRequestId": req_id,
-                }),
-            )
-            .is_ok()
-        })
-        .await
-        .unwrap_or(false)
-    } else {
-        send_to_coordinator(state, &active.target, &active.message, &active.request_id)
-            .await
-            .is_ok()
-    };
-    if ok {
-        if let Some((coord, item_num, thread_key, ver)) = active.scope_sync {
-            let sync_state = state.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                if let Ok(db) = open_gxserver_database(&sync_state.paths) {
-                    coordinators::mark_thread_scope_synced(&db, &coord, item_num, &thread_key, ver);
-                }
-            })
-            .await;
-        }
-    }
 }
 
 pub(super) fn now_ms() -> i64 {
@@ -1030,6 +1181,12 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
             }
         }
     }
+    for link in crate::agents::subworker_links::list_subworker_links(&db) {
+        let key = link.key();
+        if !link.is_remote() && link.closed_at.is_none() && !screen_keys.contains(&key) {
+            screen_keys.push(key);
+        }
+    }
     refresh_thread_screen_waits(state, &mut sessions, &screen_keys);
     crate::coordinators::load_audit(&state.paths);
     // The relayed account cards list the saved logins from the registry as last read
@@ -1093,16 +1250,17 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
     );
     // Active coordinator pipeline sweep (W181, Q1119 `unowned-pipeline-wake`): wake idle v2
     // coordinators when an open Outcome Item sits unowned for >=2m or a `--until` date is due.
-    output.active_sends.extend(take_pending_active_sends());
     let sweep_now = now_ms();
     if coordinator_keys_valid && active_pipeline_sweep_due(sweep_now) {
-        output.active_sends.extend(collect_active_pipeline_wakes(
-            state,
-            &db,
-            &coordinator_keys,
-            &mut sessions,
-            sweep_now,
-        ));
+        for wake in
+            collect_active_pipeline_wakes(state, &db, &coordinator_keys, &mut sessions, sweep_now)
+        {
+            enqueue_active_send(&db, wake);
+        }
+    }
+    output.active_sends = take_due_active_sends(&db);
+    if coordinator_hygiene_sweep_due(sweep_now) {
+        run_coordinator_hygiene_sweep(&db);
     }
     // CDXC:Coordinators 2026-11-06 WHY: the Workers rows and the board are built after the
     // supervisor's verdicts for this tick are published (coordinators/live.rs), so a thread's
@@ -1321,6 +1479,14 @@ fn supervise(
         }
         if !matches!(lifecycle.as_str(), "running" | "sleeping") {
             // `missing` / `unknown`: the provider has not been probed or died; nothing to report yet.
+            continue;
+        }
+        // It is getting another agent: that it sleeps and starts for it is no turn that ended
+        // (joined_chat/role.rs `settle_thread`).
+        if crate::agents::draft_agent_switch_in_progress(&key.0, &key.1) {
+            memory.not_working_since.remove(&key);
+            memory.stalls.remove(&key);
+            memory.idle_waits.remove(&key);
             continue;
         }
         // CDXC:Coordinators 2026-11-14 DECISION in coordinators/stopped_by_restart.rs (GitHub #608,
@@ -1874,6 +2040,9 @@ fn collect_deliveries(
         for target in rerouted_coords {
             crate::server::request_report_retry(&target);
         }
+        let batch_post_compaction = !holding
+            && (!thread_seqs.is_empty() || !filtered_notes.is_empty())
+            && coordinators::is_coordinator_v2(db, &coordinator);
         let mut items: Vec<DeliveryItem> = filtered_notes
             .into_iter()
             .map(DeliveryItem::Note)
@@ -1905,6 +2074,7 @@ fn collect_deliveries(
             items,
             back_line,
             limit_resume_threads,
+            batch_post_compaction,
         });
     }
     deliveries
@@ -2141,6 +2311,263 @@ fn push_unattempted(
     }
 }
 
+enum BatchedPostCompactionItem {
+    Note(QueuedCoordinatorNote),
+    FinishedReport {
+        seq: u64,
+        report: PendingReport,
+        message: String,
+        report_key: (SessionKey, String),
+        send_request_id: String,
+        finished_text: Option<String>,
+        saved_queued_count: usize,
+        held_count: usize,
+        auto_resolve_thread: bool,
+        gbots_finished: Option<bool>,
+    },
+}
+
+impl BatchedPostCompactionItem {
+    fn message(&self) -> &str {
+        match self {
+            Self::Note(note) => &note.message,
+            Self::FinishedReport { message, .. } => message,
+        }
+    }
+}
+
+/// Delivers accumulated post-compaction wake-worthy `Note` and `Finished` reports in arrival
+/// order, combining 2+ entries into a single `send_to_coordinator` call (`Q1115`).
+async fn flush_post_compaction_batch(
+    state: &Arc<AppState>,
+    memory: &Arc<Mutex<SupervisorMemory>>,
+    coordinator: &SessionKey,
+    batch: &mut Vec<BatchedPostCompactionItem>,
+    unattempted_notes: &mut Vec<QueuedCoordinatorNote>,
+    unattempted_seqs: &mut HashMap<SessionKey, u64>,
+) -> (bool, bool) {
+    if batch.is_empty() {
+        return (false, false);
+    }
+    let items = std::mem::take(batch);
+    let count = items.len();
+    let (wire_message, send_request_id, batch_ledger_key) = if count == 1 {
+        match &items[0] {
+            BatchedPostCompactionItem::Note(note) => {
+                (note.message.clone(), note.send_request_id.clone(), None)
+            }
+            BatchedPostCompactionItem::FinishedReport {
+                message,
+                send_request_id,
+                ..
+            } => (message.clone(), send_request_id.clone(), None),
+        }
+    } else {
+        let sections: Vec<String> = items
+            .iter()
+            .enumerate()
+            .map(|(idx, entry)| {
+                format!(
+                    "--- Update {} of {} ---\n{}",
+                    idx + 1,
+                    count,
+                    entry.message()
+                )
+            })
+            .collect();
+        let combined = format!(
+            "Ghostex batched {count} thread updates that arrived while you were compacting:\n\n{}",
+            sections.join("\n\n")
+        );
+        let ledger_key = (coordinator.clone(), combined.clone());
+        let id = memory
+            .lock()
+            .map(|mut memory| {
+                memory
+                    .report_send_ids
+                    .entry(ledger_key.clone())
+                    .or_insert_with(|| Uuid::new_v4().to_string())
+                    .clone()
+            })
+            .unwrap_or_else(|_| Uuid::new_v4().to_string());
+        (combined, id, Some(ledger_key))
+    };
+
+    match send_to_coordinator(state, coordinator, &wire_message, &send_request_id).await {
+        Ok(()) => {
+            let mut held_snapshot_to_save = None;
+            let mut to_settle = Vec::new();
+            if let Ok(mut memory) = memory.lock() {
+                if let Some(ledger_key) = batch_ledger_key {
+                    memory.report_send_ids.remove(&ledger_key);
+                }
+                for entry in items {
+                    if let BatchedPostCompactionItem::FinishedReport {
+                        report,
+                        report_key,
+                        finished_text,
+                        saved_queued_count,
+                        held_count,
+                        auto_resolve_thread,
+                        gbots_finished,
+                        ..
+                    } = entry
+                    {
+                        memory.report_send_ids.remove(&report_key);
+                        if saved_queued_count > 0 {
+                            let thread_key = report.thread.key();
+                            if let Some(saved) =
+                                memory.compaction_queued_replies.get_mut(&thread_key)
+                            {
+                                let drain = saved_queued_count.min(saved.len());
+                                saved.drain(..drain);
+                                if saved.is_empty() {
+                                    memory.compaction_queued_replies.remove(&thread_key);
+                                }
+                            }
+                        }
+                        if held_count > 0 {
+                            let thread_key = report.thread.key();
+                            if let Some(list) = memory.held_reports.get_mut(&thread_key) {
+                                let drain = held_count.min(list.len());
+                                list.drain(..drain);
+                                if list.is_empty() {
+                                    memory.held_reports.remove(&thread_key);
+                                }
+                                memory.held_reports_version =
+                                    memory.held_reports_version.saturating_add(1);
+                                held_snapshot_to_save = Some((
+                                    memory.held_reports.clone(),
+                                    memory.held_reports_version,
+                                ));
+                            }
+                        }
+                        to_settle.push((
+                            report.thread,
+                            finished_text,
+                            auto_resolve_thread,
+                            gbots_finished,
+                        ));
+                    }
+                }
+            }
+            if let Some((snapshot, version)) = held_snapshot_to_save {
+                let save_state = state.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    coordinators::save_held_reports_versioned(
+                        &save_state.paths,
+                        &snapshot,
+                        version,
+                    );
+                })
+                .await;
+            }
+            if !to_settle.is_empty() {
+                let settle_state = state.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let mut any_auto_resolved = false;
+                    for (thread, finished_text, auto_resolve_thread, gbots_finished) in to_settle {
+                        settle_report(
+                            &settle_state,
+                            &thread,
+                            finished_text.as_deref(),
+                            None,
+                            false,
+                        );
+                        if auto_resolve_thread {
+                            if let Ok(db) = open_gxserver_database(&settle_state.paths) {
+                                let _ = set_thread_resolved(
+                                    &db,
+                                    &thread.project_id,
+                                    &thread.session_id,
+                                    true,
+                                );
+                                any_auto_resolved = true;
+                            }
+                        }
+                        if let Some(finished) = gbots_finished {
+                            crate::gbots::settle_assignment_report(
+                                &settle_state,
+                                &thread.project_id,
+                                &thread.session_id,
+                                finished,
+                            );
+                        }
+                    }
+                    if any_auto_resolved {
+                        if let Ok(db) = open_gxserver_database(&settle_state.paths) {
+                            let repo = DomainRepository::new(
+                                &db,
+                                settle_state.metadata.server_id.as_str(),
+                            );
+                            for (pid, sid) in coordinators::refresh_coordinator_panels(&db, &repo) {
+                                republish_session_chat(&settle_state, &pid, &sid);
+                            }
+                        }
+                    }
+                })
+                .await;
+            }
+            if count >= 2 {
+                let _ = state.logger.log_routine(
+                    crate::logging::DiagnosticLogScenario::ServerLifecycle,
+                    GxserverLogInput {
+                        level: LogLevel::Info,
+                        event: "coordinatorPostCompactionBatchDelivered".to_string(),
+                        server_id: Some(state.metadata.server_id.clone()),
+                        request_id: None,
+                        client: None,
+                        duration_ms: None,
+                        error: None,
+                        details: Some(json!({
+                            "coordinatorProjectId": coordinator.0,
+                            "coordinatorSessionId": coordinator.1,
+                            "count": count,
+                            "sendRequestId": send_request_id,
+                        })),
+                    },
+                );
+            }
+            (true, false)
+        }
+        Err(error) => {
+            let _ = state.logger.log_routine(
+                crate::logging::DiagnosticLogScenario::ServerLifecycle,
+                GxserverLogInput {
+                    level: LogLevel::Warn,
+                    event: "coordinatorReportDeferred".to_string(),
+                    server_id: Some(state.metadata.server_id.clone()),
+                    request_id: None,
+                    client: None,
+                    duration_ms: None,
+                    error: Some(error.chars().take(300).collect()),
+                    details: Some(json!({
+                        "coordinatorProjectId": coordinator.0,
+                        "coordinatorSessionId": coordinator.1,
+                        "batchedCount": count,
+                        "sendRequestId": send_request_id,
+                    })),
+                },
+            );
+            for entry in items {
+                match entry {
+                    BatchedPostCompactionItem::Note(note) => unattempted_notes.push(note),
+                    BatchedPostCompactionItem::FinishedReport { seq, report, .. }
+                        if seq != u64::MAX =>
+                    {
+                        unattempted_seqs
+                            .entry(report.thread.key())
+                            .and_modify(|existing| *existing = (*existing).min(seq))
+                            .or_insert(seq);
+                    }
+                    BatchedPostCompactionItem::FinishedReport { .. } => {}
+                }
+            }
+            (false, true)
+        }
+    }
+}
+
 async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, delivery: Delivery) {
     let round_started = now_ms();
     let coordinator = delivery.coordinator.clone();
@@ -2298,6 +2725,8 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
     // CDXC:Coordinators 2026-11-11 FIX:
     // GitHub #554 ("One failed report blocks every later report"): the round stopped at the first report that failed to send, so a report that keeps failing on its own held back every other thread's report to that coordinator for good. A failure now skips only that report; the round tries the next one, and stops at a second failure in a row, which says the coordinator itself is not taking messages (no point paying for every report's send then). The failed one is tried again on the next round, as before.
     let mut failed_in_a_row = 0usize;
+    let mut pending_batch: Vec<BatchedPostCompactionItem> = Vec::new();
+    let batch_enabled = delivery.batch_post_compaction && items.len() >= 2;
     let mut item_iter = items.into_iter();
     while let Some(item) = item_iter.next() {
         let (report_seq, report) = match item {
@@ -2352,6 +2781,10 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     unattempted_notes.push(note);
                     break;
                 };
+                if batch_enabled {
+                    pending_batch.push(BatchedPostCompactionItem::Note(note));
+                    continue;
+                }
                 match send_to_coordinator(
                     &state,
                     &send_target,
@@ -2377,6 +2810,41 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
             }
             DeliveryItem::Report { seq, report } => (seq, report),
         };
+        // Preserve arrival order whenever a non-Finished report follows buffered post-compaction
+        // updates by flushing the batch before preparing or sending the non-batchable report.
+        if batch_enabled
+            && !pending_batch.is_empty()
+            && !matches!(report.kind, ReportKind::Finished { .. })
+        {
+            let (batch_delivered, batch_failed) = flush_post_compaction_batch(
+                &state,
+                &memory,
+                &coordinator,
+                &mut pending_batch,
+                &mut unattempted_notes,
+                &mut unattempted_seqs,
+            )
+            .await;
+            if batch_delivered {
+                delivered_any = true;
+                failed_in_a_row = 0;
+            }
+            if batch_failed {
+                failed = true;
+                failed_in_a_row += 1;
+                if failed_in_a_row >= 2 {
+                    push_unattempted(
+                        DeliveryItem::Report {
+                            seq: report_seq,
+                            report,
+                        },
+                        &mut unattempted_notes,
+                        &mut unattempted_seqs,
+                    );
+                    break;
+                }
+            }
+        }
         if let ReportKind::Waiting { key, .. } = &report.kind {
             let (check_state, thread, key) = (state.clone(), report.thread.clone(), key.clone());
             let waits =
@@ -2911,13 +3379,12 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     || coordinators::is_smoke_or_test_text(&report.thread.task)
                 {
                     let leftover_state = state.clone();
-                    let exclude = vec![coordinator.clone(), report.thread.key()];
-                    let since = report.thread.created_at.clone();
+                    let opener = report.thread.key();
                     tokio::task::spawn_blocking(move || {
                         let db = open_gxserver_database(&leftover_state.paths).ok()?;
                         let repo =
                             DomainRepository::new(&db, leftover_state.metadata.server_id.as_str());
-                        coordinators::leftover_sessions_note(&repo, &exclude, Some(&since))
+                        coordinators::leftover_sessions_note(&repo, &opener)
                     })
                     .await
                     .ok()
@@ -3466,6 +3933,25 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
         } else {
             message
         };
+        if batch_enabled && !suppress_wake && matches!(report.kind, ReportKind::Finished { .. }) {
+            let gbots_finished = match &report.kind {
+                ReportKind::Finished { cut_off: false } => Some(true),
+                _ => None,
+            };
+            pending_batch.push(BatchedPostCompactionItem::FinishedReport {
+                seq: report_seq,
+                report,
+                message: final_message,
+                report_key,
+                send_request_id,
+                finished_text,
+                saved_queued_count,
+                held_count,
+                auto_resolve_thread,
+                gbots_finished,
+            });
+            continue;
+        }
         let send_outcome = if suppress_wake {
             let mut digest_lines: Vec<String> = Vec::new();
             if let Some(line) = suppress_digest {
@@ -3633,16 +4119,51 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     }
                     if auto_resolve_thread {
                         if let Ok(db) = open_gxserver_database(&settle_state.paths) {
-                            let _ = set_thread_resolved(
-                                &db,
-                                &thread.project_id,
-                                &thread.session_id,
-                                true,
-                            );
                             let repo = DomainRepository::new(
                                 &db,
                                 settle_state.metadata.server_id.as_str(),
                             );
+                            let session = repo
+                                .get_session(&thread.project_id, &thread.session_id)
+                                .ok()
+                                .flatten();
+                            let title = session
+                                .as_ref()
+                                .map(coordinators::session_title_of)
+                                .unwrap_or_default();
+                            let runtime = session.as_ref().and_then(|s| s.get("runtimeSettings"));
+                            let finished_count =
+                                coordinators::list_work_items(&db, &thread.coordinator_key())
+                                    .ok()
+                                    .map(|items| {
+                                        items
+                                            .iter()
+                                            .filter(|item| {
+                                                item.dropped_at.is_none()
+                                                    && (item.finished_at.is_some()
+                                                        || item.status == "finished")
+                                                    && item.threads.iter().any(|wt| {
+                                                        wt.server_id.is_empty()
+                                                            && wt.project_id == thread.project_id
+                                                            && wt.session_id == thread.session_id
+                                                    })
+                                            })
+                                            .count()
+                                    })
+                                    .unwrap_or(0);
+                            if !is_reusable_thread(&title, &thread.task, finished_count, runtime) {
+                                let _ = set_thread_resolved(
+                                    &db,
+                                    &thread.project_id,
+                                    &thread.session_id,
+                                    true,
+                                );
+                                coordinators::clear_read_grants(
+                                    &db,
+                                    &thread.project_id,
+                                    &thread.session_id,
+                                );
+                            }
                             for (pid, sid) in coordinators::refresh_coordinator_panels(&db, &repo) {
                                 republish_session_chat(&settle_state, &pid, &sid);
                             }
@@ -3691,6 +4212,23 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 }
                 continue;
             }
+        }
+    }
+    if !pending_batch.is_empty() {
+        let (batch_delivered, batch_failed) = flush_post_compaction_batch(
+            &state,
+            &memory,
+            &coordinator,
+            &mut pending_batch,
+            &mut unattempted_notes,
+            &mut unattempted_seqs,
+        )
+        .await;
+        if batch_delivered {
+            delivered_any = true;
+        }
+        if batch_failed {
+            failed = true;
         }
     }
     for remaining in item_iter {
@@ -4611,6 +5149,101 @@ pub(crate) fn handle_coordinator_http_with_caller(
     }
     let mut output =
         coordinators::handle_coordinator_endpoint(endpoint_path, db, repository, params)?;
+    // CDXC:Notifications 2026-12-23 (GitHub #2069, Q1126/Q1127): a worker filing an ask directly
+    // via `coordinator item ask` alerts once from its coordinator, matching `needs-you add` and
+    // 60s built-in question Pings.
+    if endpoint_path == "/api/coordinatorWork"
+        && params.get("op").and_then(Value::as_str) == Some("ask")
+        && output.result.get("workerScoped") == Some(&Value::Bool(true))
+        && output.result.get("alreadyOpen").is_none()
+    {
+        let text = |v: &Value, key: &str| {
+            v.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let coord = (
+            text(&output.result, "coordinatorProjectId"),
+            text(&output.result, "coordinatorSessionId"),
+        );
+        let worker = (
+            params
+                .get("projectId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        );
+        let ask_title = params
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let holds = params.get("holds").and_then(Value::as_bool) == Some(true);
+        let tag = output.result["asks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|ask| ask["open"] == true)
+            .filter_map(|ask| ask["tag"].as_str())
+            .max_by_key(|tag| tag.trim_start_matches('Q').parse::<u64>().unwrap_or(0))
+            .unwrap_or_default()
+            .to_string();
+        if !coord.0.is_empty() && !coord.1.is_empty() && !ask_title.is_empty() {
+            crate::notification_feed::notify_coordinator_worker_ask(
+                state,
+                db,
+                repository,
+                &coord,
+                &worker,
+                &tag,
+                &[ask_title],
+                holds,
+            );
+        }
+    }
+    if matches!(
+        endpoint_path,
+        "/api/coordinatorBoard" | "/api/coordinatorWork"
+    ) && matches!(
+        params.get("op").and_then(Value::as_str),
+        Some("answer" | "reply" | "cancel" | "settle" | "snooze")
+    ) {
+        let coord = if output.result.get("workerScoped") == Some(&Value::Bool(true)) {
+            (
+                output.result["coordinatorProjectId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                output.result["coordinatorSessionId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        } else {
+            (
+                params
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        };
+        if !coord.0.is_empty() && !coord.1.is_empty() {
+            crate::notification_feed::clear_coordinator_worker_ask_if_none_open(state, db, &coord);
+        }
+    }
     if let Some(ask) = thread_ask {
         // The answer goes to the worker's own card, not as a message (worker_question_ping.rs).
         if let Some(forwarded) = coordinators::take_worker_question_answer(state, db, &ask, params)
@@ -4763,7 +5396,11 @@ pub(crate) fn handle_coordinator_http_with_caller(
                 crate::visual_pages::note_page_purpose(&state.paths.root_dir, &page_id, *purpose);
             }
         }
-        if is_v2 {
+        // A v1 coordinator posts no cards of its own, but what an agent asks the user to check still
+        // has to reach them.
+        let asks_review = crate::session_needs_you::review_what_to_check(params.get("review"))
+            .is_ok_and(|what| what.is_some());
+        if is_v2 || asks_review {
             // CDXC:Coordinators 2026-12-12 DECISION (Q1112-Q1114 "One result per task in Inbox"):
             // User, after W22 posted both Q24 ("Choose a look for How Ghostex works") in Pings
             // and unread S11 ("Six onboarding designs ready") in Finished because `--landed main`
@@ -4783,6 +5420,17 @@ pub(crate) fn handle_coordinator_http_with_caller(
             // - Q1114 `demote-old-page-cta` + `honest-digest-no-wake`: demote already-answered,
             //   opened/seen, retired, or open-ping Live pages out of the footer action button into
             //   collapsed Details, and record exact Inbox placement on `ThreadTurnSelfAction`.
+            if !matches!(
+                gate_outcome,
+                crate::coordinators::CompletionGateOutcome::HoldMidstep { .. }
+            ) {
+                crate::coordinators::settle_held_done_cards(
+                    db,
+                    &coord_key,
+                    done_item_num,
+                    &gate_outcome,
+                );
+            }
             match page_coverage {
                 DonePageCoverage::StatusPage => {
                     if let Some(obj) = output.result.as_object_mut() {
@@ -4829,6 +5477,23 @@ pub(crate) fn handle_coordinator_http_with_caller(
                                     ),
                                 );
                             }
+                            let text_of = |key: &str| {
+                                output.result[key]
+                                    .as_str()
+                                    .map(str::trim)
+                                    .unwrap_or_default()
+                                    .to_string()
+                            };
+                            crate::coordinators::hold_done_card(
+                                db,
+                                &coord_key,
+                                crate::coordinators::HeldDoneCard {
+                                    item: done_item_num,
+                                    headline: text_of("doneHeadline"),
+                                    note: text_of("doneNote"),
+                                    thread: text_of("threadTitle"),
+                                },
+                            );
                             if let Some(obj) = output.result.as_object_mut() {
                                 obj.insert("statusDelivery".to_string(), json!("held-midstep"));
                                 obj.insert("heldFor".to_string(), json!(held_for));
@@ -4869,52 +5534,16 @@ pub(crate) fn handle_coordinator_http_with_caller(
                                     best_release,
                                     extra_links,
                                 } => {
-                                    for url in extra_links {
-                                        if !links.iter().any(|existing| existing == &url) {
-                                            links.push(url);
-                                        }
-                                    }
-                                    let eff_landed = if landed.is_empty()
-                                        || landed.eq_ignore_ascii_case("none")
-                                    {
-                                        best_landed
-                                    } else {
-                                        landed.to_string()
-                                    };
-                                    let eff_rel = if release.is_empty() {
-                                        best_release
-                                    } else {
-                                        release.to_string()
-                                    };
-                                    let rollup_lines: Vec<String> = pieces
-                                        .iter()
-                                        .map(|p| {
-                                            if p.summary.trim().is_empty() {
-                                                format!("- {} {}", p.reference, p.title)
-                                            } else {
-                                                format!(
-                                                    "- {} {}: {}",
-                                                    p.reference,
-                                                    p.title,
-                                                    p.summary.trim()
-                                                )
-                                            }
-                                        })
-                                        .collect();
-                                    let merged_note = if note.is_empty() {
-                                        format!(
-                                            "All {} parts completed:\n{}",
-                                            pieces.len(),
-                                            rollup_lines.join("\n")
-                                        )
-                                    } else {
-                                        format!(
-                                            "{note}\n\nAll {} parts completed:\n{}",
-                                            pieces.len(),
-                                            rollup_lines.join("\n")
-                                        )
-                                    };
-                                    (eff_landed, eff_rel, merged_note)
+                                    rolled_up_done_card(
+                                        landed,
+                                        release,
+                                        note,
+                                        &pieces,
+                                        best_landed,
+                                        best_release,
+                                        extra_links,
+                                        &mut links,
+                                    )
                                 }
                                 _ => (landed.to_string(), release.to_string(), note.to_string()),
                             };
@@ -4938,12 +5567,19 @@ pub(crate) fn handle_coordinator_http_with_caller(
                             );
                             let thread_label =
                                 output.result["threadTitle"].as_str().unwrap_or_default();
+                            let review = crate::session_needs_you::review_what_to_check(
+                                params.get("review"),
+                            )
+                            .ok()
+                            .flatten()
+                            .unwrap_or_default();
                             // CDXC:Coordinators 2026-12-13 DECISION: after a thread posted four videos to Slack for the user and closed with `--landed none`, the finish was filed quietly in Recent and the user had to ask whether it was posted. The user approved: an outward action done for the user (a Slack or Teams post, an email sent, a file uploaded or shared, a ticket comment) finishes with `--landed posted`, which counts as a real result and posts an unread Finished card labelled "Posted" with the post's link as its button, even right after the user answered the item's ask. Triage, handoffs and answered-page wrap-ups stay `--landed none` and quiet in Recent.
                             let is_landed_none = effective_landed.is_empty()
                                 || effective_landed.eq_ignore_ascii_case("none");
                             let explicit_status = params.get("postStatus").and_then(Value::as_bool)
                                 == Some(true)
-                                || params.get("status").and_then(Value::as_bool) == Some(true);
+                                || params.get("status").and_then(Value::as_bool) == Some(true)
+                                || !review.is_empty();
                             let has_external_link = links.iter().any(|u| {
                                 let t = u.trim();
                                 (t.starts_with("http://") || t.starts_with("https://"))
@@ -4992,6 +5628,8 @@ pub(crate) fn handle_coordinator_http_with_caller(
                                         action: card.action,
                                         pre_seen,
                                         allow_same_title: false,
+                                        review,
+                                        links,
                                     },
                                 )
                             {
@@ -5075,10 +5713,38 @@ pub(crate) fn handle_coordinator_http_with_caller(
                         action: None,
                         pre_seen: true,
                         allow_same_title: false,
+                        ..Default::default()
                     },
                 );
             }
         }
+    }
+    // A change that ended the last hold on a finished piece posts its card now
+    // (coordinator_held_cards.rs).
+    if matches!(
+        endpoint_path,
+        "/api/coordinatorWork" | "/api/coordinatorBoard"
+    ) && params
+        .get("op")
+        .and_then(Value::as_str)
+        .is_some_and(|op| !matches!(op, "read" | "list"))
+    {
+        let scoped = output.result.get("workerScoped") == Some(&Value::Bool(true));
+        let text = |value: Option<&Value>| {
+            value
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let coord_key = if scoped {
+            (
+                text(output.result.get("coordinatorProjectId")),
+                text(output.result.get("coordinatorSessionId")),
+            )
+        } else {
+            (text(params.get("projectId")), text(params.get("sessionId")))
+        };
+        super::coordinator_held_cards::post_released_done_cards(state, db, repository, &coord_key);
     }
     // Active coordinator hooks after `/api/coordinatorWork` (`W181`, Q1119):
     // 1. Scope-version update push + stale review Live page retirement (`scope-version-guard`).
@@ -5192,18 +5858,21 @@ pub(crate) fn handle_coordinator_http_with_caller(
                     None => format!("{pid}:{sid}"),
                 };
                 pushed_refs.push(tkey.clone());
-                enqueue_active_send(PendingActiveSend {
-                    target: (pid, sid),
-                    remote_server_id: srv,
-                    message: pushed_msg.clone(),
-                    request_id: format!("scope-update:{item_ref}:v{scope_ver}:{tkey}"),
-                    scope_sync: (item_num > 0).then_some((
-                        coord_key.clone(),
-                        item_num,
-                        tkey,
-                        scope_ver,
-                    )),
-                });
+                enqueue_active_send(
+                    db,
+                    PendingActiveSend {
+                        target: (pid, sid),
+                        remote_server_id: srv,
+                        message: pushed_msg.clone(),
+                        request_id: format!("scope-update:{item_ref}:v{scope_ver}:{tkey}"),
+                        scope_sync: (item_num > 0).then_some((
+                            coord_key.clone(),
+                            item_num,
+                            tkey,
+                            scope_ver,
+                        )),
+                    },
+                );
             }
             if !pushed_refs.is_empty() {
                 if let Some(obj) = output.result.as_object_mut() {
@@ -5227,7 +5896,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
                 } else {
                     format!("{kind} ({event_name})")
                 };
-                enqueue_active_send(PendingActiveSend {
+                enqueue_active_send(db, PendingActiveSend {
                     target: coord_key.clone(),
                     remote_server_id: None,
                     message: format!(
@@ -5251,13 +5920,16 @@ pub(crate) fn handle_coordinator_http_with_caller(
                 (!title.is_empty()).then_some(title),
                 None,
             ) {
-                enqueue_active_send(PendingActiveSend {
-                    target: live_target,
-                    remote_server_id: None,
-                    message: block,
-                    request_id: format!("rule-after-approval:{item_ref}:{}", now_ms()),
-                    scope_sync: None,
-                });
+                enqueue_active_send(
+                    db,
+                    PendingActiveSend {
+                        target: live_target,
+                        remote_server_id: None,
+                        message: block,
+                        request_id: format!("rule-after-approval:{item_ref}:{}", now_ms()),
+                        scope_sync: None,
+                    },
+                );
                 if let Some(obj) = output.result.as_object_mut() {
                     obj.insert("afterApprovalTriggered".to_string(), json!(true));
                 }
@@ -5300,7 +5972,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
                                 .unwrap_or_else(|| wref.clone())
                         })
                         .collect();
-                    enqueue_active_send(PendingActiveSend {
+                    enqueue_active_send(db, PendingActiveSend {
                         target: coord_key.clone(),
                         remote_server_id: None,
                         message: format!(
@@ -5341,6 +6013,24 @@ pub(crate) fn handle_coordinator_http_with_caller(
                         }
                     }
                 }
+            }
+        }
+        if coord_is_v2
+            && op == "done"
+            && output.result.get("alreadyDone") != Some(&Value::Bool(true))
+        {
+            let finished_ref = output.result["ref"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            if !finished_ref.is_empty() {
+                auto_resolve_finished_item_threads(
+                    db,
+                    repository,
+                    &coord_key,
+                    &finished_ref,
+                    &mut output.changed_sessions,
+                );
             }
         }
         if coord_is_v2 && op == "done" {
@@ -5399,6 +6089,62 @@ pub(crate) fn handle_coordinator_http_with_caller(
         }
     }
     Ok(output.result)
+}
+
+/// Where a consolidated Finished card landed, its release and its note, from the pieces it speaks
+/// for; their links join `links`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn rolled_up_done_card(
+    landed: &str,
+    release: &str,
+    note: &str,
+    pieces: &[crate::coordinators::ConsolidatedPiece],
+    best_landed: String,
+    best_release: String,
+    extra_links: Vec<String>,
+    links: &mut Vec<String>,
+) -> (String, String, String) {
+    for url in extra_links {
+        if !links.iter().any(|existing| existing == &url) {
+            links.push(url);
+        }
+    }
+    let landed = if landed.is_empty() || landed.eq_ignore_ascii_case("none") {
+        best_landed
+    } else {
+        landed.to_string()
+    };
+    let release = if release.is_empty() {
+        best_release
+    } else {
+        release.to_string()
+    };
+    let lines: Vec<String> = pieces
+        .iter()
+        .map(|piece| {
+            if piece.summary.trim().is_empty() {
+                format!("- {} {}", piece.reference, piece.title)
+            } else {
+                format!(
+                    "- {} {}: {}",
+                    piece.reference,
+                    piece.title,
+                    piece.summary.trim()
+                )
+            }
+        })
+        .collect();
+    let rolled = format!(
+        "All {} parts completed:\n{}",
+        pieces.len(),
+        lines.join("\n")
+    );
+    let note = if note.is_empty() {
+        rolled
+    } else {
+        format!("{note}\n\n{rolled}")
+    };
+    (landed, release, note)
 }
 
 /// How a work item finishing via `item done` is already represented by a Live page in the
@@ -5541,7 +6287,7 @@ fn classify_done_page_coverage(
 /// Lowercase `/visual/<id>` page ids among `links` that must NOT become a Done card's primary
 /// footer action button (`Q1114` `demote-old-page-cta`): any Live page that is already answered,
 /// retired, opened, dismissed/removed, or currently open as a Ping in the coordinator's Inbox.
-fn demoted_done_page_ids(
+pub(super) fn demoted_done_page_ids(
     state: &AppState,
     db: &rusqlite::Connection,
     coord_pid: &str,
@@ -5598,7 +6344,7 @@ fn demoted_done_page_ids(
 /// User (W243 Q1201 "Only the page"): when a finished piece of work has a report page, Statuses
 /// shows only the page, with no Done card; work with no page still gets its Done card. Extends the
 /// W186 rule that skipped it only for a page published in the same turn or a question page.
-fn item_has_status_page(
+pub(super) fn item_has_status_page(
     state: &AppState,
     db: &rusqlite::Connection,
     worker_scoped: bool,
@@ -5715,7 +6461,7 @@ fn declared_link_purposes(
 /// What each Live page among a Finished card's `links` is for: the purpose this `item done`
 /// declared, else the one its publishing agent stored on the page's record. Pages with neither
 /// are left out, so their button stays "Open Live page" (coordinators/link_purpose.rs).
-fn finished_link_purposes(
+pub(super) fn finished_link_purposes(
     state: &AppState,
     links: &[String],
     declared: &[(String, crate::coordinators::LinkPurpose)],

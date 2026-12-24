@@ -13,12 +13,19 @@
 //! SEE-ALSO: packages/settings-catalog/src/pages/freefall.rs (the settings), apps/desktop/src/app/freefall/ (rail button, panel, driver), server/src/freefall/driver/ (the Swift driver's source).
 
 mod brain;
+mod cua_driver;
 mod feature;
 mod http;
 mod install;
 mod keys;
+mod remote;
 
 pub(crate) use http::handle_freefall_http;
+pub(crate) use remote::{
+    current_state_frame, on_renderer_connected, on_renderer_disconnected,
+    CAPABILITY_FREEFALL_REMOTE, COMMAND_ENDPOINT, EVENTS_STREAM_FREEFALL, REPORT_STATE_ENDPOINT,
+    STATE_CHANGED_EVENT_TYPE,
+};
 
 /// The routes of this module, for route access (protocol.rs) and the owner gate
 /// (server/security_gates.rs).
@@ -28,11 +35,29 @@ pub(crate) const START_ENDPOINT: &str = "/api/startFreefall";
 pub(crate) const STOP_ENDPOINT: &str = "/api/stopFreefall";
 pub(crate) const SET_KEY_ENDPOINT: &str = "/api/setFreefallKey";
 
+/// Whether `endpoint_path` belongs to the Freefall HTTP module.
+pub(crate) fn is_endpoint(endpoint_path: &str) -> bool {
+    matches!(
+        endpoint_path,
+        READ_ENDPOINT
+            | INSTALL_ENDPOINT
+            | START_ENDPOINT
+            | STOP_ENDPOINT
+            | SET_KEY_ENDPOINT
+            | COMMAND_ENDPOINT
+            | REPORT_STATE_ENDPOINT
+    )
+}
+
 /// The routes only the user may call (an agent may not install Freefall, start the process that
-/// clicks on the screen, or change its keys).
+/// clicks on the screen, drive it remotely, or change its keys).
 pub(crate) fn owner_only(endpoint_path: &str) -> bool {
     matches!(
         endpoint_path,
-        INSTALL_ENDPOINT | START_ENDPOINT | SET_KEY_ENDPOINT
+        INSTALL_ENDPOINT
+            | START_ENDPOINT
+            | SET_KEY_ENDPOINT
+            | COMMAND_ENDPOINT
+            | REPORT_STATE_ENDPOINT
     )
 }

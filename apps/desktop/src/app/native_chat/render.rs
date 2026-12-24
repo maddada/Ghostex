@@ -9,15 +9,12 @@ use gpui::{
 };
 use serde_json::json;
 
-/// CDXC:SessionChat 2026-12-21 WHY: The list reserves the expanded composer's extra
-/// height as end padding. While reading earlier lines, that padding scrolls away
-/// (#1919). Mask the same strip for hit testing and paint, including cached rows.
-/// During motion the mask stays fixed and the glass clip follows the moving edge.
+/// Under window glass the box's stack is see-through, so the rows are cut at its top edge for the
+/// frame it takes them to follow a box that just grew.
 struct TranscriptGlassClip {
     child: gpui::AnyElement,
     composer_outer_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     active: bool,
-    settled_inset: gpui::Pixels,
 }
 
 impl gpui::IntoElement for TranscriptGlassClip {
@@ -29,7 +26,7 @@ impl gpui::IntoElement for TranscriptGlassClip {
 
 impl gpui::Element for TranscriptGlassClip {
     type RequestLayoutState = ();
-    type PrepaintState = Option<gpui::ContentMask<gpui::Pixels>>;
+    type PrepaintState = ();
 
     fn id(&self) -> Option<gpui::ElementId> {
         None
@@ -53,18 +50,12 @@ impl gpui::Element for TranscriptGlassClip {
         &mut self,
         _id: Option<&gpui::GlobalElementId>,
         _inspector_id: Option<&gpui::InspectorElementId>,
-        bounds: gpui::Bounds<gpui::Pixels>,
+        _bounds: gpui::Bounds<gpui::Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut gpui::App,
     ) -> Self::PrepaintState {
-        let mask = (self.settled_inset > px(0.)).then(|| {
-            let mut visible = bounds;
-            visible.size.height = (bounds.size.height - self.settled_inset).max(px(0.));
-            gpui::ContentMask { bounds: visible }
-        });
-        window.with_content_mask(mask, |window| self.child.prepaint(window, cx));
-        mask
+        self.child.prepaint(window, cx);
     }
 
     fn paint(
@@ -73,11 +64,11 @@ impl gpui::Element for TranscriptGlassClip {
         _inspector_id: Option<&gpui::InspectorElementId>,
         bounds: gpui::Bounds<gpui::Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
-        mask: &mut Self::PrepaintState,
+        _prepaint: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
-        window.with_content_mask(*mask, |window| self.paint_transcript(bounds, window, cx));
+        self.paint_transcript(bounds, window, cx);
     }
 }
 
@@ -125,40 +116,6 @@ impl TranscriptGlassClip {
             self.child.paint(window, cx);
         });
     }
-}
-
-#[cfg(all(test, feature = "modal-demo-snapshot"))]
-#[gpui::test]
-fn transcript_mask_stops_at_the_expanded_composer(cx: &mut gpui::TestAppContext) {
-    use gpui::{Bounds, canvas, point, size};
-
-    let cx = cx.add_empty_window();
-    // The collapsed composer reserves 66px. The expanded stack starts 93px higher.
-    let viewport = size(px(874.), px(782.));
-    let composer = Bounds::new(point(px(0.), px(689.)), size(px(874.), px(159.)));
-    cx.draw(point(px(0.), px(0.)), viewport, |_, _| {
-        TranscriptGlassClip {
-            child: gpui::div()
-                .size_full()
-                .overflow_hidden()
-                .child(
-                    canvas(
-                        |_, window, _| window.content_mask().bounds.bottom(),
-                        |bounds, prepaint_bottom, window, _| {
-                            assert_eq!(bounds.bottom(), px(837.), "keep the entire row");
-                            assert_eq!(prepaint_bottom, px(689.), "hit testing");
-                            assert_eq!(window.content_mask().bounds.bottom(), px(689.), "painting");
-                        },
-                    )
-                    .w_full()
-                    .h(px(837.)),
-                )
-                .into_any_element(),
-            composer_outer_bounds: std::rc::Rc::new(std::cell::Cell::new(composer)),
-            active: false,
-            settled_inset: px(93.),
-        }
-    });
 }
 
 impl NativeChatView {
@@ -224,24 +181,33 @@ impl NativeChatView {
         )
     }
 
-    /// Decides this frame's `held_text_width`: while a window panel or the docked Session details
-    /// column slides (`terminal_element::grid_resize_held`, `session_details.motion`) and the pane's width would change the transcript's
-    /// text width, the rows keep the width they had before the slide, centred; the settling frame
-    /// gives them the new one.
+    /// Decides this frame's `held_text_width`: while a window panel slides
+    /// (`terminal_element::grid_resize_held`) and the pane's width would change the transcript's text
+    /// width, the rows have the width they come to rest at from the start, centred. While the docked
+    /// Session details column or the board slides, and where nobody says what is to come, they keep
+    /// the width they had, and the settling frame gives them the new one.
     ///
-    /// CDXC:SessionChat 2026-10-10 WHY: a slide that squeezed or freed the chat (the side panel
+    /// CDXC:SessionChat 2026-12-24 WHY: a slide that squeezed or freed the chat (the side panel
     /// opening beside it) re-wrapped and re-measured every visible message on every frame; a long
-    /// thread on a 4K 240 Hz screen drew it at ~30 ms a frame. A pane that only re-centres a
-    /// capped transcript keeps sliding live, so nothing holds then. Terminals hold their grid the
-    /// same way.
+    /// thread on a 4K 240 Hz screen drew it at ~30 ms a frame. Keeping the old width to the end (until
+    /// 2026-12-24) made the text jump in the frame the panel came to rest. A pane that only re-centres
+    /// a capped transcript keeps sliding live. Terminals hold their old grid, which their program
+    /// has to redraw.
     fn hold_text_width_while_sliding(&mut self, p: &ChatAppearance) {
+        /// A split pane's share of what is to come is off by a part of the dividers' width.
+        const SLACK: f32 = 4.0;
         let pane = self.bounds.get().size.width.as_f32();
-        let natural = self.transcript_text_width(p);
+        let natural = self.transcript_text_width(pane, p);
         self.frame_text_width = natural;
-        if crate::terminal_element::grid_resize_held()
-            || self.session_details.motion.frame().animating
-            || self.board.motion.frame().animating
-        {
+        let inside =
+            self.session_details.motion.frame().animating || self.board.motion.frame().animating;
+        let beside = crate::terminal_element::grid_resize_held();
+        if let Some(to_come) = self.width_to_come.filter(|_| beside && !inside) {
+            let rest = self.transcript_text_width((pane + to_come).max(0.0), p);
+            let held = self.held_text_width;
+            let held = held.filter(|held| (held - rest).abs() <= SLACK);
+            self.held_text_width = Some(held.unwrap_or(rest));
+        } else if beside || inside {
             self.held_text_width = self
                 .settled_text_width
                 .filter(|settled| (settled - natural).abs() > 0.5);
@@ -249,6 +215,18 @@ impl NativeChatView {
             self.settled_text_width = (pane > 0.0).then_some(natural);
             self.held_text_width = None;
         }
+    }
+
+    /// Set by the app each frame: what the panes are yet to get in width together after this frame
+    /// (below 0: to give), and the width they share in it. The pane's own width is known from the
+    /// frame before, so what was said then goes with it.
+    pub(crate) fn set_shared_width_to_come(&mut self, next: (f32, f32)) {
+        let (to_come, shared) = std::mem::replace(&mut self.shared_width_to_come, next);
+        let pane = self.bounds.get().size.width.as_f32();
+        let share = if shared > 0.0 { pane / shared } else { 1.0 };
+        // A pane alone gets all of it.
+        let share = if share > 0.9 { 1.0 } else { share };
+        self.width_to_come = Some(to_come * share);
     }
 
     /*
@@ -321,13 +299,6 @@ impl NativeChatView {
         if self.scroll_bottom_drawn.replace(left_bottom) != left_bottom {
             self.notify_scroll_bottom_changed(cx);
         }
-        if self.composer_scroll_collapsed() {
-            let past_rows = -self.list.scroll_px_offset_for_scrollbar().y.as_f32()
-                - (self.list.max_offset_for_scrollbar().y.as_f32() - self.transcript_inset);
-            if past_rows > 1.0 {
-                self.expand_composer(false, cx);
-            }
-        }
     }
 
     /// How wide the columns docked at the chat's right edge (the coordinator board and Session
@@ -340,6 +311,9 @@ impl NativeChatView {
 
 impl Render for NativeChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.is_page_box() {
+            return self.render_page_box(window, cx);
+        }
         super::scroll_bottom::register(cx);
         super::tray_hotkeys::register(cx);
         super::search::register(cx);
@@ -359,6 +333,7 @@ impl Render for NativeChatView {
         self.release_held_send(window, cx);
         self.sync_form_inputs(window, cx);
         self.sync_catch_up_find(window, cx);
+        super::card_deck::CardDeck::sync_catch_up_look(self, window, cx);
         self.sync_chat_zoom();
         let p = ChatAppearance::current_with_glass(
             &self.snapshot,
@@ -397,6 +372,7 @@ impl Render for NativeChatView {
         // is not painted (subagent_view.rs, `render_subagent_viewer`).
         let covered = maximized || (glass && self.snapshot["subagent"].is_object());
         self.sync_search_folds(&p, cx);
+        self.sync_draft_coordinator(cx);
         let search_bar = if covered {
             None
         } else {
@@ -410,45 +386,17 @@ impl Render for NativeChatView {
         });
         let rows = self.list.item_count();
         // Overlay `ComposerHost` over full-height `TranscriptHost` in all window modes (opaque,
-        // art-themed, and translucent window glass without artwork via paint-time clipping in
+        // and window glass, with or without artwork, via paint-time clipping in
         // `TranscriptGlassClip`). That keeps `TranscriptHost`'s bounds, content mask and list
-        // padding stable during motion. The mask changes only at the expanded endpoint,
-        // so intermediate frames can replay cached rows.
-        let can_overlay = !covered
-            && !maximized
-            && rows > 0
-            && !super::composer_scroll::keep_composer_expanded()
-            && self.composer_expanded_outer_height.get() > 0.0;
+        // position stable while only the box changes.
+        let can_overlay =
+            !covered && !maximized && rows > 0 && self.composer_outer_height.get() > 0.0;
         self.composer_overlay_active = can_overlay;
         crate::app::helpers::indicator_animation::render_indicator_frames_animation_only(
             cx.entity_id(),
         );
         let animation_only =
             crate::app::helpers::indicator_animation::take_animation_only_render(cx.entity_id());
-        if maximized {
-            self.pending_composer_frame = None;
-            self.transcript_inset = 0.0;
-            self.current_transcript_inset.set(0.0);
-        } else if !can_overlay
-            || self.composer_host_needs_render(animation_only, &p, glass, window, cx)
-        {
-            let frame = self.composer_frame(cx);
-            let effective_inset = if can_overlay && frame.collapsed && !frame.running {
-                self.transcript_bottom_pad()
-            } else {
-                frame.transcript_inset
-            };
-            self.transcript_inset = effective_inset;
-            self.current_transcript_inset.set(effective_inset);
-            self.pending_composer_frame = Some(frame);
-        } else if can_overlay
-            && self.composer_animation.shown_collapsed()
-            && !self.composer_animation.is_animating()
-        {
-            let pad = self.transcript_bottom_pad();
-            self.transcript_inset = pad;
-            self.current_transcript_inset.set(pad);
-        }
         // A view shown another session holds no rows for the last one's sent messages
         // (send_watch.rs); a no-op otherwise, since the watch keeps the list in step itself.
         if self.sync_sent_rows()
@@ -499,7 +447,6 @@ impl Render for NativeChatView {
             };
             let row_motion = in_place(indicator_overlay::ROW_MOTION, self.row_motion_layer());
             if can_overlay {
-                let clip_glass_transcript = glass && !crate::app::helpers::window_art_active();
                 let transcript_box = div()
                     .relative()
                     .flex()
@@ -515,14 +462,7 @@ impl Render for NativeChatView {
                 let clipped_transcript = TranscriptGlassClip {
                     child: transcript_box.into_any_element(),
                     composer_outer_bounds: self.composer_outer_bounds.clone(),
-                    active: clip_glass_transcript,
-                    settled_inset: if self.composer_animation.is_animating()
-                        || self.composer_animation.shown_collapsed()
-                    {
-                        px(0.)
-                    } else {
-                        px(self.transcript_bottom_pad())
-                    },
+                    active: glass,
                 };
                 let stage = div()
                     .id("chat-transcript")
@@ -636,12 +576,7 @@ impl Render for NativeChatView {
                 p.background
             })
             .text_color(p.primary)
-            .capture_any_mouse_down(cx.listener(
-                |chat, event: &gpui::MouseDownEvent, window, cx| {
-                    super::focus::reclaim_keyboard_focus(window);
-                    chat.note_short_pane_composer_press(event.position, cx);
-                },
-            ))
+            .capture_any_mouse_down(|_, window, _| super::focus::reclaim_keyboard_focus(window))
             .capture_action(cx.listener(Self::scroll_bottom_action))
             .capture_action(cx.listener(Self::tray_hotkey_action))
             .capture_action(cx.listener(Self::open_search_action))
@@ -654,6 +589,7 @@ impl Render for NativeChatView {
             .capture_key_down(cx.listener(Self::composer_key_down))
             .composer_input_actions(cx)
             .capture_key_up(cx.listener(|chat, _, _, _| chat.composer_held_key = None))
+            .on_modifiers_changed(cx.listener(|chat, _, _, _| chat.composer_chord_let_go = true))
             .capture_action(cx.listener(Self::composer_copy))
             .capture_action(cx.listener(Self::composer_cut))
             .capture_action(cx.listener(Self::composer_undo))
@@ -763,5 +699,6 @@ impl Render for NativeChatView {
                     .absolute()
                     .size_full(),
             )
+            .into_any_element()
     }
 }

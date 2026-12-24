@@ -223,6 +223,9 @@ pub(super) struct World {
     /// CDXC:AppWindows 2026-10-01 WHY:
     /// One chat can be on screen in several workspace windows at once (File > New Window), each its own view. A second view used to REPLACE the first, which then froze: it was sent nothing, and its resume was ignored because the host held the other sink. Every shown view is now sent the document, each against its own `SentFrame`, so none splices against rows it never had. Exactly one view, the last one attached, shown or used, performs what the chat asks of a view (its RPCs, saves, composer edits and opens), because those must happen once.
     views: std::collections::BTreeMap<String, Vec<View>>,
+    /// What each of those views holds in its chat box.
+    view_drafts:
+        std::collections::BTreeMap<String, ghostex_gx_chat_core::composer::view_drafts::ViewDrafts>,
     wakes: std::collections::BTreeMap<String, Instant>,
     pub(super) counters: HostCounters,
     diagnostics: HostDiagnostics,
@@ -395,6 +398,7 @@ fn purge(world: &mut World, key: &str) {
     world.directory_sent.remove(key);
     world.computer_sent.remove(key);
     world.chat_extensions_sent.remove(key);
+    world.view_drafts.remove(key);
     read_aloud::forget(world, key);
     // The chat is gone from the store, so its identity is read back from its key.
     if let Some(identity) = ChatIdentity::from_retention_key(key) {
@@ -500,6 +504,9 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             if remaining == 0 {
                 flush_pending_writes_for(world, Some(&key), now_millis());
                 world.views.remove(&key);
+                world.view_drafts.remove(&key);
+            } else if let Some(drafts) = world.view_drafts.get_mut(&key) {
+                drafts.forget(sink);
             }
             if let Some(retained) = world.store.get_mut(&key) {
                 retained.listeners = remaining;
@@ -522,6 +529,15 @@ fn step(world: &mut World, command: Option<HostCommand>) {
         }) => {
             // The view the user is using performs what this call makes the chat ask for.
             activate_view(world, &key, sink);
+            if method == "action"
+                && let Some(action) = arguments.first()
+            {
+                world
+                    .view_drafts
+                    .entry(key.clone())
+                    .or_default()
+                    .called(sink, action);
+            }
             // A `resolve` is the answer to a request the core made, and the view echoes the
             // core's own id back, so there is no order matching to do. A retry write is the
             // one exception: it is the HOST's own request, numbered above every id the core
@@ -735,9 +751,6 @@ fn settings_moved(
             .branch_changed_card
             .is_some_and(|enabled| enabled != state.core.branch_changed_card_enabled)
         || settings
-            .all_orchestrator_efforts
-            .is_some_and(|enabled| enabled != state.core.all_orchestrator_efforts_enabled)
-        || settings
             .inbox_reply_in_chat
             .is_some_and(|enabled| enabled != state.core.inbox_reply_in_chat)
         || settings
@@ -772,8 +785,9 @@ fn settings_moved(
             .offer_compact_before_sending
             .is_some_and(|offer| Some(offer) != state.core.offer_compact_before_sending)
         || settings
-            .compact_chats_above
-            .is_some_and(|above| Some(above) != state.core.compact_chats_above)
+            .compact_before_sending_above
+            .as_ref()
+            .is_some_and(|above| state.core.compact_before_sending_above.as_ref() != Some(above))
         || settings
             .compact_before_sending_choice
             .as_ref()
@@ -1239,14 +1253,19 @@ pub(super) fn publish(world: &mut World, key: &str, requests: Vec<HostRequest>) 
         return;
     };
     let active = views.len() - 1;
+    let drafts = world.view_drafts.entry(key.to_string()).or_default();
+    for request in &requests {
+        drafts.asked(views[active].sink.id, request);
+    }
     let mut requests = Some(requests);
     for (index, view) in views.iter_mut().enumerate() {
         // Only the active view performs the chat's requests (see `World::views`).
-        let view_requests = if index == active {
+        let mut view_requests = if index == active {
             requests.take().unwrap_or_default()
         } else {
             Vec::new()
         };
+        view_requests.extend(drafts.owed(view.sink.id));
         // A paused view still performs what the chat asks of it (its reads, its saves), so its
         // lanes settle; the document waits, undrained, for the view to be shown.
         if view.sink.paused {

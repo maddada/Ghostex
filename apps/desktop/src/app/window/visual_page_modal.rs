@@ -15,7 +15,7 @@
 //! CDXC:SessionChat 2026-10-09 WHY:
 //! The page is loaded with `#gx-theme=light|dark`, which the bootstrap every published page starts with (server/src/visual_pages/theme.rs) reads before first paint, so the page wears the app's appearance rather than the system's. Links the page opens go to the reader's browser, so the window only ever shows the page itself.
 //! CDXC:SessionChat 2026-11-04 DECISION:
-//! User picked "A. No header" on Q1215 (issues-1027/page-window-glass/header-options.html): the page runs to the top edge, round glass buttons (Refresh, Open in browser, Close) float in its top-right corner, the page's own title is the only title, and the window is dragged from its top. The window has no header any more: a 36px band (`TOP_BAND_HEIGHT`) paints the page's own backdrop (`glass.rs`), so it reads as the page's top edge, holds the round controls at its right and the loading spinner or the "Click outside again to close" note at its left, and moves the window everywhere else (double-click zooms). A floating page drops the template's top padding by as much (server/src/visual_pages/theme.rs), so its content starts where it would at the top of a browser tab and never sits under the controls. Supersedes the title and file line of the 2026-10-09 header.
+//! User picked "A. No header" on Q1215 (issues-1027/page-window-glass/header-options.html): the page runs to the top edge, round glass buttons (Refresh, Open in browser, Close) float in its top-right corner, the page's own title is the only title, and the window is dragged from its top. The window has no header any more: a 42px band (`PAGE_BAND_HEIGHT`; 36px until the page's send bar moved into it on 2026-12-23) paints the page's own backdrop (`glass.rs`), so it reads as the page's top edge, holds the round controls at its right and the loading spinner or the "Click outside again to close" note at its left, and moves the window everywhere else (double-click zooms). A floating page drops the template's top padding by as much (server/src/visual_pages/theme.rs), so its content starts where it would at the top of a browser tab and never sits under the controls. Supersedes the title and file line of the 2026-10-09 header.
 //! CDXC:SessionChat 2026-11-04 WHY:
 //! The controls can't float over the page itself: the page is a windowed CEF browser, a native view nothing drawn in the window can sit above, and a press the page passed back through the page bridge would arrive after its mouse-down, too late to start a window move (`start_window_move` drags with the event being handled). So the band is the window's own, and the page starts under it.
 //! SEE-ALSO: apps/desktop/src/app/visual_page_modal_lifecycle.rs (open and close), apps/desktop/src/app/native_chat/visual.rs (the card), packages/gx-visual (the `open` mark).
@@ -30,16 +30,21 @@ pub(crate) mod open_timing;
 mod page;
 mod page_submit;
 mod question_steps;
+mod send_bar;
 mod snooze_popover;
 mod source;
 
-pub(crate) use glass::{PAGE_TOP_DARK, PAGE_TOP_LIGHT, warm_page_glass_picture};
+pub(crate) use glass::{
+    InWindowGlass, PAGE_TOP_DARK, PAGE_TOP_LIGHT, in_window_glass, in_window_look_script,
+    in_window_picture_script, page_zoom_factor, warm_page_glass_picture,
+};
 pub(crate) use page::{
     READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme, with_theme_menu_query,
 };
 pub(crate) use page_submit::PAGE_SUBMIT_SCRIPT;
 
 use super::native_modal_kit::*;
+use crate::app::helpers::menu_letters::menu_letter_reader;
 use crate::app::helpers::web_runtime::{
     WebRuntimeState, web_runtime_download_failure, web_runtime_download_failure_line,
     web_runtime_download_failure_title, web_runtime_loading, web_runtime_loading_message,
@@ -59,7 +64,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) use super::page_band_geometry::TOP_BAND_HEIGHT;
+pub(crate) use super::page_band_geometry::PAGE_BAND_HEIGHT;
 
 /// How far the page stops short of the window's left, right and bottom edges, which resize the
 /// window there (Windows only).
@@ -73,6 +78,8 @@ const RESIZE_EDGE: f32 = if cfg!(all(target_os = "windows", not(ghostex_web))) {
 };
 use super::page_band_geometry::{CONTROL_INSET, CONTROL_SIZE};
 use super::page_controls::{ControlGlass, control_button};
+/// The Refresh pill at its widest ("Refreshing…") with its gap.
+const REFRESH_ROOM: f32 = 104.0;
 const ICON_CLOSE: &str = "titlebar/x.svg";
 const ICON_MORE: &str = "titlebar/dots.svg";
 const ICON_REFRESH: &str = "titlebar/refresh.svg";
@@ -237,6 +244,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     refreshing: bool,
     /// The open ⋯ menu (`more_menu.rs`), and where its button was last drawn.
     more_menu: Option<more_menu::OpenMoreMenu>,
+    /// The page's send bar, drawn in the window's row (`send_bar.rs`).
+    send_bar: send_bar::SendBar,
     /// The Snooze lengths' Custom… picker (`snooze_popover.rs`).
     snooze_popover: Option<gpui::AnyWindowHandle>,
     more_button: Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
@@ -275,6 +284,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     _open: crate::app::visual_page_quit::OpenPageWindow,
     /// Find in the page, Cmd+F (app/page_find_bar.rs).
     find: crate::app::page_find_bar::PageFind,
+    /// The page's "Ask for changes" box, under it (app/page_change_box.rs).
+    change_box: crate::app::page_change_box::ChangeBoxSlot,
 }
 
 /// Fades the page window out and closes it: the page's own close request, and its Send or Archive
@@ -393,6 +404,7 @@ impl GpuiVisualPageModalWindow {
             owner_chat,
             questions_left: false,
             can_ask_for_changes: false,
+            change_box: Default::default(),
             can_withdraw: false,
             page_answered: None,
             question_counts: None,
@@ -418,6 +430,7 @@ impl GpuiVisualPageModalWindow {
             remote,
             source_changed: false,
             more_menu: None,
+            send_bar: send_bar::SendBar::default(),
             snooze_popover: None,
             page_session: None,
             page_starred: None,
@@ -715,10 +728,10 @@ impl GpuiVisualPageModalWindow {
         let viewport = window.viewport_size();
         let initial_frame = (
             gpui::Bounds::new(
-                point(px(RESIZE_EDGE), px(TOP_BAND_HEIGHT)),
+                point(px(RESIZE_EDGE), px(PAGE_BAND_HEIGHT)),
                 size(
                     (viewport.width - px(2.0 * RESIZE_EDGE)).max(px(1.0)),
-                    (viewport.height - px(TOP_BAND_HEIGHT + RESIZE_EDGE)).max(px(1.0)),
+                    (viewport.height - px(PAGE_BAND_HEIGHT + RESIZE_EDGE)).max(px(1.0)),
                 ),
             ),
             window.scale_factor(),
@@ -1003,7 +1016,7 @@ impl GpuiVisualPageModalWindow {
             cx.stop_propagation();
             // Escape closes the ⋯ menu or the page's right-click menu first, then the window.
             if self.more_menu.is_some() {
-                self.close_more_menu(cx);
+                self.dismiss_more_menu(cx);
                 return;
             }
             if self.dismiss_page_context_menu(cx) {
@@ -1118,10 +1131,26 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// The band over the page's top edge: nothing but the page's own backdrop, the round glass
-    /// controls in its corners, and on its left the loading spinner. The rest of the band moves
-    /// the window.
-    fn top_band(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// controls in one corner, the page's send bar across from them (`send_bar.rs`), and the
+    /// loading spinner. The rest of the band moves the window.
+    fn top_band(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let glass = ControlGlass::for_theme(self.glass.light);
+        let light = self.glass.light;
+        let on_left = super::round_close_button::close_buttons_on_left();
+        let refresh = self.source_changed || self.refreshing;
+        // The four round buttons with their gaps and inset, and the Refresh pill at its widest.
+        let taken = CONTROL_INSET
+            + 4.0 * CONTROL_SIZE
+            + 3.0 * 6.0
+            + if refresh { REFRESH_ROOM } else { 0.0 };
+        let send_bar = self.send_bar(taken, glass, window, cx);
+        let focused = self.send_bar.focused_button.clone();
+        let ringed = |name: &str, button: gpui::Stateful<gpui::Div>| {
+            let ring = gpui::rgba(if light { 0x71717bff } else { 0x8b919aff });
+            button.when(focused == name, |button| {
+                button.child(send_bar::focus_ring(ring))
+            })
+        };
         let status = div().flex().items_center().h_full().pl(px(12.0)).when(
             !self.loaded && self.error.is_none() && web_runtime_download_failure().is_none(),
             |this| this.child(modal_spinner(glass.icon)),
@@ -1176,10 +1205,16 @@ impl GpuiVisualPageModalWindow {
                 .absolute()
                 .size_full(),
             );
+        let (close, hide, pin, more) = (
+            ringed("close", close),
+            ringed("hide", hide),
+            ringed("pin", pin),
+            ringed("more", more),
+        );
+        let refresh = refresh.then(|| self.refresh_button(glass, cx));
         // The X sits in the band's left corner on macOS, before the status, and ends the right
         // corner's controls elsewhere (CDXC:AppModal 2026-11-10 in window/round_close_button.rs).
-        let (leading_close, trailing_close) = if super::round_close_button::close_buttons_on_left()
-        {
+        let (leading_close, trailing_close) = if on_left {
             (
                 Some(
                     h_flex()
@@ -1187,7 +1222,8 @@ impl GpuiVisualPageModalWindow {
                         .child(close)
                         .child(hide)
                         .child(pin)
-                        .child(more),
+                        .child(more)
+                        .children(refresh),
                 ),
                 None,
             )
@@ -1197,6 +1233,7 @@ impl GpuiVisualPageModalWindow {
                 Some(
                     h_flex()
                         .gap(px(6.0))
+                        .children(refresh)
                         .child(more)
                         .child(pin)
                         .child(hide)
@@ -1204,9 +1241,14 @@ impl GpuiVisualPageModalWindow {
                 ),
             )
         };
+        let (leading_bar, trailing_bar) = if on_left {
+            (None, send_bar)
+        } else {
+            (send_bar, None)
+        };
         h_flex()
             .flex_shrink_0()
-            .h(px(TOP_BAND_HEIGHT))
+            .h(px(PAGE_BAND_HEIGHT))
             .w_full()
             .items_center()
             .when_some(leading_close, |band, close| {
@@ -1218,6 +1260,9 @@ impl GpuiVisualPageModalWindow {
                         .pl(px(CONTROL_INSET))
                         .child(close),
                 )
+            })
+            .when_some(leading_bar, |band, bar| {
+                band.child(div().flex_shrink_0().pl(px(CONTROL_INSET)).child(bar))
             })
             .child(
                 crate::app::render::window_drag_region::child_window_drag_region(
@@ -1235,13 +1280,10 @@ impl GpuiVisualPageModalWindow {
                 h_flex()
                     .flex_shrink_0()
                     .self_start()
-                    .gap(px(6.0))
                     .pt(px(CONTROL_INSET))
                     .pr(px(CONTROL_INSET))
                     .items_center()
-                    .when(self.source_changed || self.refreshing, |this| {
-                        this.child(self.refresh_button(glass, cx))
-                    })
+                    .children(trailing_bar)
                     .children(trailing_close),
             )
     }
@@ -1258,7 +1300,7 @@ impl Render for GpuiVisualPageModalWindow {
             self.reload_page(cx);
         }
         let p = self.palette;
-        let band = self.top_band(cx);
+        let band = self.top_band(window, cx);
         self.find.sync(
             |this: &mut Self| &mut this.find,
             |this: &Self| this.surface.clone(),
@@ -1368,6 +1410,16 @@ impl Render for GpuiVisualPageModalWindow {
             .overflow_hidden()
             .bg(gpui::rgb(page_top))
             .on_key_down(cx.listener(Self::on_key_down))
+            // The ⋯ menu's own windows never take the keyboard: its letters are read here.
+            .when(self.more_menu.is_some(), |root| {
+                let page = cx.weak_entity();
+                root.child(menu_letter_reader(
+                    "visual-page-menu-letters",
+                    move |letter, _, cx| {
+                        let _ = page.update(cx, |this, cx| this.pick_more_letter(letter, cx));
+                    },
+                ))
+            })
             // The Settings hotkey and the question keys while the window's own band has the
             // keyboard (the page's keys arrive as `SettingsRequested` and
             // `QuestionStepRequested` instead).
@@ -1461,6 +1513,7 @@ impl Render for GpuiVisualPageModalWindow {
             // Find in the page, a row of the window's own between its band and the page.
             .children(find_bar)
             .child(body)
+            .children(self.change_box.shown())
     }
 }
 
@@ -1689,7 +1742,7 @@ mod tests {
 
     #[test]
     fn the_floating_controls_fit_inside_the_band_over_the_page() {
-        assert!(CONTROL_INSET + CONTROL_SIZE <= TOP_BAND_HEIGHT);
+        assert!(CONTROL_INSET + CONTROL_SIZE <= PAGE_BAND_HEIGHT);
     }
 
     /// A floating page starts under the band, so its template drops the band's height from its
@@ -1697,9 +1750,9 @@ mod tests {
     #[test]
     fn a_floating_page_drops_the_band_from_its_top_padding() {
         let theme = include_str!("../../../../../server/src/visual_pages/theme.rs");
-        let padding = 56.0 - TOP_BAND_HEIGHT;
+        let padding = 56.0 - PAGE_BAND_HEIGHT;
         assert!(theme.contains(&format!(
-            "html[data-gx-floating] gx-page,html[data-gx-floating] gx-questions{{padding-top:{padding}px}}"
+            "html[data-gx-band] gx-page,html[data-gx-band] gx-questions:not([data-gx-seen]){{padding-top:{padding}px}}"
         )));
     }
 }

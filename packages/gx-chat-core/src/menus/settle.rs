@@ -41,7 +41,9 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
             outcome,
         } => {
             settle_accounts(state, *request_id, outcome.as_ref());
+            crate::menus::switch_press::settled(state, *request_id, outcome.as_ref());
             crate::menus::chrome_switch::settled(state, *request_id, outcome.as_ref());
+            crate::transcript::compaction::settled(state, *request_id, outcome.as_ref());
             crate::menus::mode_restart::settled(state, *request_id, outcome.as_ref());
             effects.extend(crate::menus::actions::switch_settled(
                 state,
@@ -61,6 +63,7 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
     effects.extend(crate::menus::run_location::settle(state, event, context));
     effects.extend(crate::menus::draft_worktree::settle(state, event, context));
     effects.extend(crate::menus::lifecycle::observe(state, context));
+    effects.extend(crate::menus::draft_coordinator::settle(state, context));
     let mut allocated = state.core.next_request_id;
     let picker = crate::menus::picker::settle(state, event, context, || {
         allocated += 1;

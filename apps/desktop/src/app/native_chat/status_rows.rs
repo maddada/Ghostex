@@ -5,7 +5,7 @@ use super::{
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, AppContext as _, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px, rgb,
 };
 use serde::Deserialize;
@@ -150,10 +150,27 @@ impl NativeChatView {
                     &text(status, "tone"),
                     delivery_preview.as_deref(),
                     retry,
+                    (index == 0)
+                        .then(|| self.compaction_menu_button(id, &suppressed["compaction"], p, cx))
+                        .flatten(),
                     p,
                     cx,
                 )
             }));
+        // The note belongs to the row above it, so it sits right under it, not a card's gap away.
+        // A model Claude changed by itself (gx-chat-core `transcript/model_change.rs`) has one too.
+        let noted = if suppressed["compaction"].is_object() {
+            &suppressed["compaction"]
+        } else {
+            suppressed
+        };
+        let rows = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .child(rows)
+            .children(self.compaction_note(id, noted, p, cx));
         if suppressed["expandable"] != true {
             return rows.into_any_element();
         }
@@ -302,7 +319,7 @@ impl NativeChatView {
 
     /// A status as a one-line card (`SINGLE_LINE_CARD`, cards.rs): a tile for what it is about
     /// with its tone as the badge (a green check, a red cross, none when neutral), the sentence on
-    /// one line with the whole of it on hover, and a trailing fact such as "exit code 1" as a pill
+    /// one line with the whole of it on hover when it is cut short, and a trailing fact such as "exit code 1" as a pill
     /// (or a Retry button for a delivery-failure notice whose failed queue rows can be retried).
     #[allow(clippy::too_many_arguments)]
     fn status_row(
@@ -315,6 +332,7 @@ impl NativeChatView {
         tone_name: &str,
         preview: Option<&str>,
         retry_target: Option<(String, String, Vec<String>)>,
+        more: Option<AnyElement>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -329,6 +347,9 @@ impl NativeChatView {
             "delivery" => "titlebar/alert-circle.svg",
             // A message a watched PR sent the agent (gx-chat-core `transcript/pr_watch.rs`).
             "prWatch" => "titlebar/eye.svg",
+            // A finished secret request (gx-chat-core `transcript/secret_lines.rs`).
+            "secret" => "titlebar/lock.svg",
+            "secretClosed" => "titlebar/lock-off.svg",
             _ => "titlebar/adjustments-horizontal.svg",
         };
         let tile = match tone_name {
@@ -345,6 +366,25 @@ impl NativeChatView {
             }
             _ => label.clone(),
         });
+        // A tooltip never repeats a sentence that is already in full view.
+        let has_preview = preview.is_some_and(|first_line| !first_line.is_empty());
+        let found = if matches!(subject, "compaction" | "setting") {
+            self.label_highlights(&format!("compaction:{message_id}"), &label)
+        } else {
+            Vec::new()
+        };
+        let sentence = gpui::StyledText::new(label.clone()).with_highlights(found.into_iter().map(
+            |(range, background)| {
+                (
+                    range,
+                    gpui::HighlightStyle {
+                        background_color: Some(background),
+                        ..Default::default()
+                    },
+                )
+            },
+        ));
+        let sentence_layout = sentence.layout().clone();
         let retried = self.retried_delivery_notices.contains(message_id);
         let trailing: Option<AnyElement> =
             if let Some((target_project, target_session, prompt_ids)) = retry_target {
@@ -413,10 +453,14 @@ impl NativeChatView {
             .child(
                 card.title(div().flex_1().min_w_0().truncate(), p)
                     .text_color(p.foreground)
-                    .child(label),
+                    .child(sentence),
             )
             .children(trailing)
+            .children(more)
             .tooltip(move |window, cx| {
+                if !has_preview && sentence_layout.text() == label {
+                    return cx.new(|_| gpui::EmptyView).into();
+                }
                 crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
             })
             .into_any_element()

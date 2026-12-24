@@ -9,6 +9,16 @@
 //! SEE-ALSO: apps/desktop/src/app/native_chat/saved_copy_line.rs,
 //! apps/mobile/app/src/chat/components/SavedCopyLine.tsx.
 
+//!
+//! CDXC:SessionChat 2026-12-24 DECISION:
+//! User: "I really don't like seeing wrong pills appear in the loading state. This is on the pills
+//! bar above the chat box", "Please don't show me the pills at the bottom except the ones that are
+//! true". While a chat is drawn from its saved copy, the strip leaves out every pill that says what
+//! is going on now (counts, running work, waiting questions, switches): it was true when the copy
+//! was saved, and may not be any more. They come with Ghostex's first answer. What can't have
+//! changed since stays ([`true_from_a_copy`]), and so do the model, effort and account (2026-09-14
+//! in session/presentation.rs). Supersedes the "and chips it had" part of the decision above.
+
 use crate::document::SavedCopyNotice;
 use crate::state::{ChatContext, ChatState};
 
@@ -52,6 +62,21 @@ pub fn next_change_ms(state: &ChatState, now_ms: f64) -> Option<f64> {
 /// The chat now shows a copy it kept, not what Ghostex says.
 pub fn painted(state: &mut ChatState, now_ms: f64) {
     state.messages.saved_copy_since_ms = Some(now_ms);
+}
+
+/// Whether what the chat shows is still its saved copy: true once, possibly not any more.
+pub fn unconfirmed(state: &ChatState) -> bool {
+    state.messages.saved_copy_since_ms.is_some()
+}
+
+/// Whether the strip shows this pill of the core's while the chat is [`unconfirmed`]: only pills
+/// read from this device's own state rather than from the saved copy, so a new pill stays out until
+/// someone decides it belongs here.
+pub fn true_from_a_copy(pill_id: &str) -> bool {
+    matches!(
+        pill_id,
+        crate::extras::chat_pills::STASHED_PILL | crate::extras::chat_extensions::EXTENSIONS_PILL
+    )
 }
 
 /// Ghostex answered with the chat as it is now.

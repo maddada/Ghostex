@@ -5,15 +5,18 @@
 //! Defaults card below the agents (Lean Codex workers, Compact chats above). Agent approvals, Never stop for approvals
 //! and Trust project folders automatically moved to Settings > Permissions on 2026-12-06
 //! (CDXC:Permissions in packages/settings-catalog/src/permission_level.rs).
+use super::super::super::super::native_modal_kit::tr_text;
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::fields::{
-    PageAction, RowSpec, SELECT_WIDTH, home_secret_folders_field, reset_key, select_field,
-    setting_row, settings_section, settings_select, static_note, toggle_field, toggle_field_with,
+    ButtonVariant, PageAction, RowSpec, SELECT_WIDTH, home_secret_folders_field, reset_key,
+    select_field, setting_row, settings_icon_button, settings_section, settings_select,
+    static_note, toggle_field, toggle_field_with,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{TabSearch, should_show_setting};
 use super::AgentsTab;
 use super::default_agent::PROMPT_AGENT_LABEL;
+use super::icons;
 use super::model::agents_from_hud;
 use super::select::DropdownOption;
 
@@ -37,7 +40,10 @@ const HOOKS_SETTLE_READS: [std::time::Duration; 2] = [
     std::time::Duration::from_secs(6),
     std::time::Duration::from_secs(9),
 ];
-use gpui::{AnyElement, Context, Div, Window};
+use gpui::{
+    AnyElement, Context, Div, IntoElement as _, ParentElement as _, Styled as _, Window, px,
+};
+use gpui_component::h_flex;
 use serde_json::{Value, json};
 use std::rc::Rc;
 
@@ -58,6 +64,11 @@ const FOLLOW_NEW_MODEL_VERSIONS: &str = "agentModelsFollowNewest";
 /// The size at and above which a chat counts as long, for every agent
 /// (server/src/agents/idle_compaction.rs).
 const COMPACT_CHATS_ABOVE: &str = super::idle_compaction::SHARED_COMPACT_ABOVE;
+/// When the card before sending asks (CDXC:SessionChat 2026-12-22 DECISION in
+/// packages/settings-catalog/src/pages/agents.rs), and the switch behind its Never.
+const COMPACT_BEFORE_SENDING_ABOVE: &str = "compactBeforeSendingAbove";
+const OFFER_COMPACT_BEFORE_SENDING: &str = "offerCompactBeforeSending";
+const NEVER: &str = "never";
 /// A shadcn `Select` with this many items becomes the searchable dropdown.
 const SEARCHABLE_SELECT_ITEMS: usize = 8;
 
@@ -307,7 +318,7 @@ impl AgentsTab {
                 COMPACT_CHATS_ABOVE,
                 RowSpec::new("Compact chats above")
                     .description(
-                        "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex offers to compact before sending or compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.",
+                        "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.",
                     )
                     .keyed(&values, COMPACT_CHATS_ABOVE),
                 Some(reset_key::<Self>(COMPACT_CHATS_ABOVE)),
@@ -321,10 +332,82 @@ impl AgentsTab {
                 cx,
             ));
         }
+        if should_show_setting(&section, COMPACT_BEFORE_SENDING_ABOVE, self.row_tier) {
+            let mut options = settings_catalog()
+                .options(module::SETTINGS, "COMPACT_BEFORE_SENDING_ABOVE_OPTIONS");
+            options.push(SettingOption {
+                label: "Never".to_string(),
+                value: NEVER.to_string(),
+            });
+            let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
+            let current = if values.bool(OFFER_COMPACT_BEFORE_SENDING) {
+                values.choice(COMPACT_BEFORE_SENDING_ABOVE, &allowed)
+            } else {
+                NEVER.to_string()
+            };
+            // CDXC:SessionChat 2026-12-22 DECISION in compact_sizes.rs: the i beside the dropdown.
+            let info = settings_icon_button(
+                p,
+                "compact-before-sending-info",
+                icons::INFO_CIRCLE,
+                16.0,
+                28.0,
+                ButtonVariant::Ghost,
+                Some(tr_text("What the choices mean")),
+                false,
+                |page: &mut Self, window, cx| page.open_compact_sizes(window, cx),
+                cx,
+            );
+            let select = settings_select(
+                self,
+                p,
+                COMPACT_BEFORE_SENDING_ABOVE,
+                &options,
+                &current,
+                Some(SELECT_WIDTH),
+                false,
+                None,
+                |page: &mut Self, value, _window, cx| page.save_compact_before_sending(&value, cx),
+                window,
+                cx,
+            );
+            rows.push(setting_row(
+                p,
+                COMPACT_BEFORE_SENDING_ABOVE,
+                RowSpec::new("Offer to compact before sending")
+                    .description(
+                        "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic goes by the size each agent compacts at by itself. For Claude that is 367K in a 1M chat. For the other agents it is 80% of theirs. Or pick a size, or Never.",
+                    )
+                    .modified(current != default_text(COMPACT_BEFORE_SENDING_ABOVE)),
+                Some(Rc::new(|page: &mut Self, _window, cx| {
+                    let default = default_text(COMPACT_BEFORE_SENDING_ABOVE);
+                    page.save_compact_before_sending(&default, cx)
+                })),
+                h_flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(info)
+                    .child(select)
+                    .into_any_element(),
+                cx,
+            ));
+        }
         if rows.is_empty() {
             return None;
         }
         settings_section(p, "Defaults", None, None, rows)
+    }
+
+    /// Saves the row's pick: Never turns the offer off and keeps the size; the rest turn it on.
+    fn save_compact_before_sending(&self, pick: &str, cx: &mut Context<Self>) {
+        let mut patch = serde_json::Map::new();
+        patch.insert(OFFER_COMPACT_BEFORE_SENDING.into(), json!(pick != NEVER));
+        if pick != NEVER {
+            patch.insert(COMPACT_BEFORE_SENDING_ABOVE.into(), json!(pick));
+        }
+        self.store.update(cx, |store, cx| {
+            store.apply_patch(patch, "settings:control", cx)
+        });
     }
 
     /// The Home folder card: where Main Hub's home shows, whether New Chat asks, and the
@@ -417,7 +500,10 @@ impl AgentsTab {
             (store.values(), store.general_search().hidden_keys.clone())
         };
         let mut rows: Vec<AnyElement> = Vec::new();
-        if should_show_setting(&section, READ_AGENT_LIVE_STATUS, None) {
+        // Hidden while nothing runs Claude Terminal-based (store.rs `hidden_claude_rows`).
+        if !hidden_keys.contains(&READ_AGENT_LIVE_STATUS)
+            && should_show_setting(&section, READ_AGENT_LIVE_STATUS, None)
+        {
             rows.push(toggle_field(
                 self,
                 p,
@@ -429,7 +515,9 @@ impl AgentsTab {
                 cx,
             ));
         }
-        if should_show_setting(&section, USE_AGENT_HOOKS, None) {
+        if !hidden_keys.contains(&USE_AGENT_HOOKS)
+            && should_show_setting(&section, USE_AGENT_HOOKS, None)
+        {
             rows.push(toggle_field_with(
                 p,
                 USE_AGENT_HOOKS,
@@ -458,7 +546,7 @@ impl AgentsTab {
                 GHOSTEX_NOTE,
                 RowSpec::new("Tell agents about Ghostex")
                     .description(
-                        "Agent sessions Ghostex starts get a short note that they run in Ghostex: it can show Live pages, Ghostex forms and visuals in the chat, run other agents and coordinators, explain or change its own settings, and `ghostex agent-guide` explains the rest. Agents use it only when you ask for one of those things. Applies to sessions started or resumed after you change it.",
+                        "Agent sessions Ghostex starts get a short note that they run in Ghostex: it can show Live pages, Ghostex forms and visuals in the chat, run other agents and coordinators, explain or change its own settings, and `ghostex agent-guide` explains the rest. Agents use it only when you ask for one of those things. Except for coordinators, they answer in the chat, long reports included, and make a Live page only when you ask for one. Applies to sessions started or resumed after you change it.",
                     )
                     .keyed(&values, GHOSTEX_NOTE),
                 values.bool(GHOSTEX_NOTE),

@@ -76,6 +76,64 @@ pub fn begin_send(
     id
 }
 
+/// The bubble of a reply given on an Inbox card, drawn at the press. `None` for a guest of a shared
+/// chat, whose words reach the agent labelled with their name and so never match a bubble.
+///
+/// CDXC:SessionChat 2026-12-24 DECISION:
+/// User: "when i click reply on a question card in the inbox of a chat then i see the card itself
+/// goes away but the actual answer message that i send doesn't appear in the chat transcript for
+/// like 5 secs pls fix this one". The message shows in the chat on the press, as one from the chat
+/// box does. A refused one leaves the chat again, and its words come back in the Reply box.
+pub fn begin_card_reply(
+    state: &mut ChatState,
+    context: &ChatContext,
+    text: &str,
+) -> Option<String> {
+    if crate::extras::collab::is_guest(state) {
+        return None;
+    }
+    let id = begin_send(state, context, text, &[]);
+    state.messages.new_composition_identity();
+    state.core.request_publish();
+    Some(id)
+}
+
+/// Whether a message of the user's with exactly these words is in the chat or on its way into it.
+pub fn chat_shows(state: &ChatState, text: &str) -> bool {
+    use crate::session::text::normalize_pending_text;
+    let words = normalize_pending_text(text);
+    let composed = state
+        .messages
+        .composed
+        .iter()
+        .filter(|message| matches!(message.role, ghostex_gx_protocol::ChatRole::User));
+    let said = composed.flat_map(|message| message.blocks.iter()).any(|block| {
+        matches!(block, ghostex_gx_protocol::ChatBlock::Text { text } if normalize_pending_text(text) == words)
+    });
+    let sends = &state.pending.sends;
+    said || sends
+        .iter()
+        .any(|entry| normalize_pending_text(&entry.text) == words)
+}
+
+/// gxserver answered the message `begin_card_reply` drew: a delivered one stays until the
+/// transcript carries it, a refused one goes.
+pub fn settle_card_reply(
+    state: &mut ChatState,
+    pending_id: &str,
+    answer: Result<&serde_json::Value, ()>,
+) {
+    match answer {
+        Ok(result) => {
+            if let Some(queued) = result["queuedPromptId"].as_str() {
+                adopt_queued_prompt_id(state, pending_id, queued);
+            }
+        }
+        Err(()) => drop_send(state, pending_id),
+    }
+    state.core.request_publish();
+}
+
 /// CDXC:SessionChat 2026-10-22 WHY:
 /// Codex takes a message sent while it works into the running turn instead of queueing it: live on 2026-10-22, Codex 0.163 recorded the chat's mid-turn send as a `UserMessage` of that turn about a second after the send, and its queued-message preview never appeared. So the echo is not marked queued and carries no play button ("Queued, click to interrupt and send"): its Escape could only interrupt the turn now answering the message (the 2026-10-22 DECISION in server/src/session_chat_send/queued_prompt_escape.rs).
 pub(crate) fn steers_into_running_turn(state: &ChatState) -> bool {
@@ -88,7 +146,7 @@ pub(crate) fn steers_into_running_turn(state: &ChatState) -> bool {
 /// in a terminal queue that Play can release with Escape.
 pub(super) fn native_antigravity_follow_up(state: &ChatState, send: &PendingSend) -> bool {
     send.sent_while_working
-        && state.session.non_cli_mode
+        && state.session.is_native()
         && send.queued_prompt_id.is_none()
         && send.startup_delivery.is_none()
         && !send.awaiting_attachments
@@ -139,7 +197,6 @@ pub fn drop_send(state: &mut ChatState, pending_id: &str) {
 /// stands, and once `done` (its last picture is in and it is about to leave), an echo like any
 /// other, whose occurrence is counted now, as if Enter had been pressed with the pictures in.
 pub fn update_attaching_send(state: &mut ChatState, pending_id: &str, text: &str, done: bool) {
-    let working = is_working(state) && !steers_into_running_turn(state);
     let Some(at) = state
         .pending
         .sends
@@ -149,6 +206,8 @@ pub fn update_attaching_send(state: &mut ChatState, pending_id: &str, text: &str
         return;
     };
     let mut entry = state.pending.sends.remove(at);
+    // Asked without this bubble, which would make an idle agent look busy.
+    let working = is_working(state) && !steers_into_running_turn(state);
     entry.text = text.to_string();
     entry.awaiting_attachments = !done;
     entry.matching_occurrence = None;
@@ -158,6 +217,23 @@ pub fn update_attaching_send(state: &mut ChatState, pending_id: &str, text: &str
         entry = assign_occurrence(&state.pending.sends, entry);
     }
     state.pending.sends.insert(at, entry);
+    state.messages.new_composition_identity();
+}
+
+/// The bubble of a message waiting out its Unsend (`crate::composer::unsend`): it has not left, so
+/// it is no transcript row's echo and no message of the agent's queue.
+pub fn hold_send(state: &mut ChatState, pending_id: &str) {
+    if let Some(entry) = state
+        .pending
+        .sends
+        .iter_mut()
+        .find(|entry| entry.id == pending_id)
+    {
+        entry.awaiting_attachments = true;
+        entry.sent_while_working = false;
+        entry.matching_occurrence = None;
+        entry.matching_after_timestamp = None;
+    }
     state.messages.new_composition_identity();
 }
 

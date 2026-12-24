@@ -385,14 +385,14 @@ pub(crate) fn run_coordinator_import(
     let mut moved_pages: Vec<Value> = Vec::new();
     let mut moved_page_ids: Vec<String> = Vec::new();
     for page in &active_pages {
-        let raw_tags = crate::visual_pages::published_page_summary(
+        let summary = crate::visual_pages::published_page_summary(
             root_dir,
             &page.id,
             &source_key.0,
             &source_key.1,
-        )
-        .map(|s| s.tags)
-        .unwrap_or_else(|| {
+        );
+        let untagged_questions = summary.as_ref().is_some_and(|s| s.untagged_questions);
+        let raw_tags = summary.map(|s| s.tags).unwrap_or_else(|| {
             crate::visual_pages::stored_page(root_dir, &page.id)
                 .and_then(|fp| crate::visual_pages::page_question_tags(&fp.html))
                 .unwrap_or_default()
@@ -419,7 +419,7 @@ pub(crate) fn run_coordinator_import(
                 final_tags.push(trimmed.to_string());
             }
         }
-        let kind = if page.awaits_seen || final_tags.is_empty() {
+        let kind = if page.awaits_seen || (final_tags.is_empty() && !untagged_questions) {
             "status"
         } else {
             "questions"
@@ -458,6 +458,24 @@ pub(crate) fn run_coordinator_import(
                         .as_deref()
                         .is_some_and(|parent| parent.eq_ignore_ascii_case(&page.id))
                     {
+                        // Its questions carry tags too, moved like the page's own above.
+                        let mut remap: HashMap<String, String> = HashMap::new();
+                        for tag in crate::visual_pages::stored_page_tags(root_dir, linked_id) {
+                            if let Some(number) = TransferTagState::parse_q_number(tag.trim()) {
+                                let upper = format!("Q{number}");
+                                let assigned = tag_state.assign(&upper);
+                                if assigned != upper {
+                                    remap.insert(upper, assigned);
+                                }
+                            }
+                        }
+                        if let Err(err) = crate::visual_pages::rewrite_stored_page_tags(
+                            root_dir, linked_id, &remap,
+                        ) {
+                            warnings.push(format!(
+                                "Could not rewrite colliding tags on page {linked_id}: {err}"
+                            ));
+                        }
                         let _ = crate::visual_pages::repoint_page_session(
                             root_dir,
                             linked_id,
@@ -560,10 +578,13 @@ pub(crate) fn run_coordinator_import(
             answers: Vec::new(),
             recommended: String::new(),
             answer_details: Default::default(),
+            opens_chat: Vec::new(),
             asked_at: now.clone(),
             notified: false,
             snoozed_until: None,
             kind: "reminder".to_string(),
+            holds: false,
+            screen_target: None,
         });
         form_ids_to_clear.push(entry.id.clone());
         moved_forms.push(json!({
@@ -596,10 +617,13 @@ pub(crate) fn run_coordinator_import(
             answers: Vec::new(),
             recommended: String::new(),
             answer_details: Default::default(),
+            opens_chat: Vec::new(),
             asked_at: now.clone(),
             notified: false,
             snoozed_until: None,
             kind: "reminder".to_string(),
+            holds: false,
+            screen_target: None,
         });
         moved_forms.push(json!({
             "id": oid,

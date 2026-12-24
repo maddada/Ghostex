@@ -2,8 +2,8 @@
 //! into still holds text they have not sent.
 //!
 //! CDXC:CefRuntime 2026-09-30 WHY:
-//! CEF's AudioHandler cannot answer "is this page playing": attaching one captures the page's
-//! audio streams instead of sending them to the speakers. The page is asked instead, over the
+//! CEF's AudioHandler cannot answer "is this page playing": it says when a page starts to be
+//! heard, never when that ends (shell/page_sound.rs), and an unsent text is not its business. The page is asked instead, over the
 //! DevTools protocol the appearance code already drives. Comparing form fields with their
 //! defaults does not work either, because React keeps an input's default in step with its value,
 //! so every page gets a listener that remembers the last field typed into, and the question asks
@@ -181,6 +181,15 @@ impl CefBrowser {
                 return PageKeepAwake::Release;
             }
             PageKeepAwake::Unknown
+        })
+    }
+
+    /// What the page itself said in the last `time`. Unlike `page_keep_awake`, a page that does not
+    /// answer is `None`: for a caller that would lose what the user typed there.
+    pub fn page_kept_awake_within(&self, time: Duration) -> Option<bool> {
+        PAGE_KEEP_AWAKE_PROBES.with(|probes| {
+            let (keep, at) = probes.borrow().get(&self.identifier())?.answer?;
+            (at.elapsed() < time).then_some(keep)
         })
     }
 

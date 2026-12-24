@@ -47,9 +47,11 @@ impl GhostexGpuiApp {
             .native_chat_views
             .values()
             .chain(self.side_panel_chat_views())
+            .chain(self.island_chat_views())
         {
             view.update(cx, |_, cx| cx.notify());
         }
+        self.notify_island_terminals(cx);
         // The Kanban board, the Automate page and the Bot automations feed are cached views drawn from the same settings.
         self.native_kanban_notify_appearance(cx);
         self.native_automate_notify_appearance(cx);
@@ -143,7 +145,14 @@ impl GhostexGpuiApp {
             };
             let (title, message) = (progress.title.as_str(), progress.email.as_str());
             let hide_emails = crate::app::screenshot_mode::account_emails_hidden();
-            let message = if hide_emails {
+            let message = if crate::app::screenshot_mode::screenshot_mode_on() {
+                // Broadcast mode names no account here either: only its mark on the logo stays
+                // (CDXC:ScreenshotMode 2026-12-23 in app/screenshot_mode.rs).
+                match message {
+                    "" => String::new(),
+                    _ => ghostex_i18n::tr("Account").to_string(),
+                }
+            } else if hide_emails {
                 match message.split_once('@') {
                     Some((address, _)) => {
                         let chars: Vec<_> = address.chars().collect();
@@ -195,20 +204,23 @@ impl GhostexGpuiApp {
                                     .flex().items_center().gap(px(8.0))
                                     .map(|this| {
                                         let labelled = !progress.indicator.is_empty() && progress.indicator != "-";
-                                        let size = if labelled { 19.2 } else { 18.0 };
-                                        this.child(
-                                            div().relative().size(px(size)).flex().items_center().justify_center().flex_shrink_0()
-                                                .child(gpui::svg().path(workspace_tab_agent_icon_path(progress.provider).unwrap())
-                                                    .absolute().top_0().left_0().size(px(size))
-                                                    .text_color(gpui::rgb(if progress.provider == "claude" { 0xd97757 } else { 0xffffff }))
-                                                    .when(labelled, |this| this.opacity(0.3)))
-                                                .when(labelled, |this| {
-                                                    this.child(div().relative()
-                                                        .text_color(if progress.provider == "codex" { gpui::rgb(0x7db8fb).into() } else { workspace_terminal_placeholder_message_color() })
-                                                        .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_MARK)).line_height(px(9.9)).font_family(ACCOUNT_INDICATOR_FONT_FAMILY)
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD).child(progress.indicator.clone()))
-                                                }),
-                                        )
+                                        let logo = |size: f32| gpui::svg()
+                                            .path(workspace_tab_agent_icon_path(progress.provider).unwrap())
+                                            .size(px(size))
+                                            .flex_shrink_0()
+                                            .text_color(gpui::rgb(if progress.provider == "claude" { 0xd97757 } else { 0xffffff }));
+                                        this.child(if labelled {
+                                            crate::app::window::native_modal_kit::lettered_mark(
+                                                logo(crate::app::window::native_modal_kit::LETTERED_MARK_SIZE),
+                                                progress.indicator.clone(),
+                                                if progress.provider == "codex" { gpui::rgb(0x7db8fb).into() } else { workspace_terminal_placeholder_message_color() },
+                                                ACCOUNT_INDICATOR_FONT_FAMILY,
+                                                1.0,
+                                            )
+                                            .into_any_element()
+                                        } else {
+                                            logo(18.0).into_any_element()
+                                        })
                                     })
                                     .child(message.clone()),
                             )

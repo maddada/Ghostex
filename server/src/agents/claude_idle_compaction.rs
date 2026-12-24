@@ -15,8 +15,7 @@ use ghostex_settings_catalog::J;
 /// Whether Claude compacts an idle chat before its prompt cache expires (Claude's `idleCompaction`).
 pub(crate) const IDLE_COMPACTION_SETTING: &str = "claudeIdleCompaction";
 /// Compact chats above, the size every agent shares: the smallest conversation an idle compaction
-/// takes unless the agent has its own, and the size Ghostex offers to compact or compacts before
-/// carrying on at.
+/// takes unless the agent has its own, and the size Ghostex compacts before carrying on at.
 pub(crate) const IDLE_COMPACT_MIN_TOKENS_SETTING: &str = "claudeIdleCompactAbove";
 /// Claude Code's own Compact chats above for its idle compaction
 /// (`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`); Inherit or missing follows the shared size
@@ -26,6 +25,8 @@ pub(crate) const OWN_IDLE_COMPACT_MIN_TOKENS_SETTING: &str = "claudeCodeIdleComp
 pub(crate) const ONE_HOUR_CACHE_SETTING: &str = "claudeOneHourPromptCache";
 /// Whether pressing Enter on a long, cold chat offers to compact first (Q4396, on by default).
 pub(crate) const OFFER_COMPACT_BEFORE_SENDING_SETTING: &str = "offerCompactBeforeSending";
+/// The size that offer starts at.
+const COMPACT_BEFORE_SENDING_ABOVE_SETTING: &str = "compactBeforeSendingAbove";
 
 /// Claude Code's own size floor when nothing sets one.
 const CLAUDE_DEFAULT_MIN_TOKENS: u64 = 200_000;
@@ -132,7 +133,7 @@ impl ClaudeCompaction {
     }
 }
 
-/// Whether "Offer to compact long chats before sending" is on (on by default).
+/// Whether "Offer to compact before sending" is on (on by default).
 pub(crate) fn offer_compact_before_sending_enabled() -> bool {
     crate::session_lifecycle::read_sidebar_settings(&crate::paths::get_gxserver_paths(None))
         .and_then(|settings| {
@@ -143,12 +144,25 @@ pub(crate) fn offer_compact_before_sending_enabled() -> bool {
         .unwrap_or(true)
 }
 
+/// The size at which that offer starts (`compactBeforeSendingAbove`): `"auto"`, the default, or
+/// tokens (CDXC:SessionChat 2026-12-22 DECISION in packages/gx-chat-core/src/composer/compact_prompt.rs).
+pub(crate) fn compact_before_sending_above(settings: Option<&Value>) -> String {
+    settings
+        .and_then(|settings| settings.get(COMPACT_BEFORE_SENDING_ABOVE_SETTING))
+        .and_then(Value::as_str)
+        .filter(|above| above.parse::<u64>().is_ok())
+        .unwrap_or("auto")
+        .to_string()
+}
+
 /// `/api/readClaudeCompaction`: the values as Settings shows them, for the phone's Settings >
 /// Chat, which changes them on a computer through `updateSettingsPatch` like any settings write
-/// (apps/mobile/app/src/screens/settings/ClaudeCompactionRows.tsx). It also carries
+/// (apps/mobile/app/src/screens/settings/AgentCompactionRows.tsx). It also carries
 /// `antigravityIdleCompaction`, `opencodeIdleCompaction` and `grokIdleCompaction`, each
 /// agent's own Compact chats above, and Claude Code's Suggested prompts (`promptSuggestions`).
-pub(crate) fn read_endpoint_value() -> Value {
+/// `paysByToken`, `terminalChatOpen` and `hookFreeTerminalChatOpen` say which rows Settings shows
+/// (claude_rows_shown.rs); a client that predates them shows them all.
+pub(crate) fn read_endpoint_value(paths: &crate::paths::GxserverPaths, server_id: &str) -> Value {
     let compaction = ClaudeCompaction::read();
     let mut value = json!({
         "idleCompaction": compaction.idle_compaction,
@@ -159,6 +173,9 @@ pub(crate) fn read_endpoint_value() -> Value {
         // Suggested prompts (claude_prompt_suggestions.rs): the phone's switch and its pill's
         // Disable suggested prompts. A phone that predates it ignores the field.
         "promptSuggestions": super::claude_prompt_suggestions::enabled(),
+        "paysByToken": super::claude_rows_shown::pays_by_token(paths),
+        "terminalChatOpen": super::claude_rows_shown::terminal_chat_open(paths, server_id, &["claude"]),
+        "hookFreeTerminalChatOpen": super::claude_rows_shown::terminal_chat_open(paths, server_id, crate::agent_hooks::hook_free::HOOK_FREE_AGENTS),
     });
     // The Compact idle chats switches of the agents Ghostex compacts itself, under their settings
     // keys (idle_compaction.rs). A phone that predates them ignores the extra fields.
@@ -173,6 +190,10 @@ pub(crate) fn read_endpoint_value() -> Value {
     // Ghostex predates them returns none, and the phone shows no per-agent size for it.
     let settings =
         crate::session_lifecycle::read_sidebar_settings(&crate::paths::get_gxserver_paths(None));
+    // When the card before sending asks; a computer that returns none has no Automatic yet, and the
+    // phone shows its on/off switch.
+    value[COMPACT_BEFORE_SENDING_ABOVE_SETTING] =
+        json!(compact_before_sending_above(settings.as_ref()));
     for key in super::idle_compaction::OWN_SIZE_SETTINGS {
         value[key] = json!(
             super::idle_compaction::own_min_tokens(settings.as_ref(), key)

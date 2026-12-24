@@ -31,6 +31,7 @@ describe('notification feed contract', () => {
       'Reset expiring',
       'Reset used',
       'Security',
+      'Low on space',
     ]);
   });
 

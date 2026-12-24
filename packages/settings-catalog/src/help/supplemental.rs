@@ -31,7 +31,7 @@ const AGENTS: Tab = ("agents", "Agents");
 const BACKGROUND_MODEL: Tab = ("backgroundModel", "Background model");
 const PROJECTS: Tab = ("projects", "Projects");
 const OPEN_TARGETS: Tab = ("openTargets", "Open In");
-const HOTKEYS: Tab = ("hotkeys", "Hotkeys");
+pub(super) const HOTKEYS: Tab = ("hotkeys", "Hotkeys");
 const INTEGRATIONS: Tab = ("integrations", "Integrations");
 pub(crate) const ABOUT: Tab = ("about", "About");
 const REMOTE: Tab = ("remote", "Devices");
@@ -51,13 +51,24 @@ pub(crate) struct Supplemental {
 
 pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
     Supplemental {
+        key: "offerCompactBeforeSending",
+        tab: AGENTS,
+        group: None,
+        section: "config",
+        section_title: "Defaults",
+        title: "Offer to compact before sending: on or off",
+        subtitle: "Whether sending to a big chat after a long break offers to compact it first. Off is Never in the Offer to compact before sending row, and what the card's Don't ask again: Always sets; compactBeforeSendingAbove is the size it asks at.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
         key: "agentAcceptAllEnabled",
         tab: AGENTS,
         group: None,
         section: "config",
         section_title: "Config",
         title: "Agent approvals: Full permissions",
-        subtitle: "The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.",
+        subtitle: "The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Agent Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.",
         options: &[],
         user_only: false,
     },
@@ -685,8 +696,8 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         group: None,
         section: "official",
         section_title: "Beta",
-        title: "Background compaction",
-        subtitle: "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Beta, off by default.",
+        title: "Quick Compact",
+        subtitle: "Turn Quick Compact on or off. Compacting takes seconds instead of a minute, because Claude and Codex prepare for it while you work. This uses some of your plan's usage. On by default.",
         options: &[],
         user_only: false,
     },
@@ -709,6 +720,17 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section_title: "Beta",
         title: "Terminal shaders",
         subtitle: "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Beta, off by default.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
+        key: "islandsEnabled",
+        tab: EXTENSIONS,
+        group: None,
+        section: "official",
+        section_title: "Beta",
+        title: "Ghostex Flow",
+        subtitle: "A new way to work: chats, terminals and web pages sit side by side in lanes, and you swipe through them. Every project starts as a lane of its own, and you drag lanes together to work on several as one. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version: Files, the Board and the other views still open in Classic. Beta, off by default.",
         options: &[],
         user_only: false,
     },
@@ -834,7 +856,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "sizeZoom",
         section_title: "Size & Zoom",
         title: "Display scale",
-        subtitle: "Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). UI Scale applies on top. Default: Automatic.",
+        subtitle: "Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). Scale applies on top. Default: Automatic.",
         options: crate::interface_scale::LINUX_DISPLAY_SCALE_OPTIONS,
         user_only: false,
     },
@@ -878,7 +900,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "theming",
         section_title: "Themes",
         title: "Sidebar foreground color (derived)",
-        subtitle: "Derived from Background Contrast and Background Tint; change those instead.",
+        subtitle: "Worked out from your theme; change its colours in Settings > Themes instead.",
         options: &[],
         user_only: true,
     },
@@ -889,7 +911,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "theming",
         section_title: "Themes",
         title: "Sidebar background color (derived)",
-        subtitle: "Derived from Background Contrast and Background Tint; change those instead.",
+        subtitle: "Worked out from your theme; change its colours in Settings > Themes instead.",
         options: &[],
         user_only: true,
     },

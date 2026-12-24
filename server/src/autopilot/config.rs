@@ -14,8 +14,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::paths::GxserverPaths;
+use crate::saved_choices::{self, Read};
 
 const CONFIG_FILE: &str = "autopilot.json";
+/// Its row in the bell when the file can't be read.
+const NOTICE_ID: &str = "autopilotSettings";
 
 /// The sweep's default and bounds, in seconds.
 pub const SWEEP_DEFAULT_SECS: u64 = 120;
@@ -48,7 +51,7 @@ pub enum Scope {
 /// asks permission") is on.
 ///
 /// CDXC:Autopilot 2026-11-14 DECISION:
-/// User, on the Autopilot design page: layout C (Off / Careful / Full presets over one row per situation, Q3030) and "merge" for the level and the two Answer switches that set the same thing (Q3031). The level is no longer a choice of its own: questions are "Wait for me" or a wait (`answer_questions`), approval cards are "Wait for me", "Safe steps" ([`Tier::Decide`]) or "All but limits" ([`Tier::Everything`]). Heal is kept only so an older phone or a saved file that sends it still reads: it becomes Decide with both answer choices on "Wait for me", which is what Heal did. Since 2026-12-06 (CDXC:Permissions in packages/settings-catalog/src/permission_level.rs) the desktop's Autopilot page is a plain On/Off switch and the permission level answers permission prompts; gxserver still keeps and honours these choices so phones' Autopilot pages work as before.
+/// User, on the Autopilot design page: layout C (Off / Careful / Full presets over one row per situation, Q3030) and "merge" for the level and the two Answer switches that set the same thing (Q3031). The level is no longer a choice of its own: questions are "Wait for me" or a wait (`answer_questions`), approval cards are "Wait for me", "Safe steps" ([`Tier::Decide`]) or "All but limits" ([`Tier::Everything`]). Heal is kept only so an older phone or a saved file that sends it still reads: it becomes Decide with both answer choices on "Wait for me", which is what Heal did. Since 2026-12-06 (CDXC:Permissions in packages/settings-catalog/src/permission_level.rs) the desktop's Autopilot page has no presets and no level, only the switch for answering approval cards at all (since 2026-12-24); gxserver still keeps and honours these choices so phones' Autopilot pages work as before.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Tier {
@@ -229,7 +232,7 @@ pub struct AutopilotConfig {
     /// The user set "Answer approval cards" themselves; until then it is on.
     ///
     /// CDXC:Autopilot 2026-11-13 DECISION:
-    /// User: "Make this enabled by default when Autopilot is enabled" for "Answer approval cards", which the 2026-11-07 decision had off by default; anyone who set the switch keeps their choice. A file written before this marker existed always held `answerApprovals: false`, whether or not the user touched it, so its `false` reads as never set (only `true` there was surely a choice). The hard limits keep their own switches, all off, and a read-only thread's cards follow [`AutopilotConfig::read_only_leave_plan`]. Since 2026-12-06 (CDXC:Permissions) only phones show this switch; the desktop leaves permission prompts to the permission level.
+    /// User: "Make this enabled by default when Autopilot is enabled" for "Answer approval cards", which the 2026-11-07 decision had off by default; anyone who set the switch keeps their choice. A file written before this marker existed always held `answerApprovals: false`, whether or not the user touched it, so its `false` reads as never set (only `true` there was surely a choice). The hard limits keep their own switches, all off, and a read-only thread's cards follow [`AutopilotConfig::read_only_leave_plan`]. The desktop shows this switch on Settings > Autopilot (CDXC:Autopilot 2026-12-24 in tabs/autopilot.rs); a phone shows it for a computer without permission levels.
     pub answer_approvals_set: bool,
     /// "Let read-only threads leave plan mode": a read-only thread's plan exit, edits and commands
     /// are judged like any other thread's instead of keeping it in plan mode. Off by default.
@@ -323,6 +326,21 @@ pub fn session_key(project_id: &str, session_id: &str) -> String {
 }
 
 impl AutopilotConfig {
+    /// Autopilot off, and as little as it can be set to do: what stands in for saved choices that
+    /// can't be read (saved_choices.rs).
+    fn strictest() -> Self {
+        Self {
+            scope: Scope::Sessions,
+            tier: Tier::Decide,
+            answer_approvals: false,
+            answer_approvals_set: true,
+            flagged_removals: Some(FlaggedRemovals::LeaveForMe),
+            gh_commands: GhCommands::HoldRisky,
+            checkup_minutes: 0,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn normalized(mut self) -> Self {
         self.sweep_seconds = self.sweep_seconds.clamp(SWEEP_MIN_SECS, SWEEP_MAX_SECS);
         if !ANSWER_WAITS.contains(&self.answer_after_minutes) {
@@ -501,19 +519,57 @@ fn cached() -> &'static Mutex<Option<AutopilotConfig>> {
     &CONFIG
 }
 
-/// The saved choices, read from disk once per process.
+/// The saved choices, read from disk once per process (again at each call while the file can't be
+/// opened).
 pub fn read_config(paths: &GxserverPaths) -> AutopilotConfig {
     let mut cache = cached().lock().unwrap_or_else(PoisonError::into_inner);
+    read_into(paths, &mut cache).0
+}
+
+/// The saved choices, and whether they may be saved: not while their file can't be opened.
+fn read_into(
+    paths: &GxserverPaths,
+    cache: &mut Option<AutopilotConfig>,
+) -> (AutopilotConfig, bool) {
     if let Some(config) = cache.as_ref() {
-        return config.clone();
+        return (config.clone(), true);
     }
-    let config = std::fs::read_to_string(paths.app_state_dir.join(CONFIG_FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str::<AutopilotConfig>(&text).ok())
-        .unwrap_or_default()
-        .normalized();
+    let path = paths.app_state_dir.join(CONFIG_FILE);
+    let config = match saved_choices::read(&path, || AutopilotConfig::strictest().normalized()) {
+        Read::Missing => AutopilotConfig::default(),
+        Read::Saved(config) => config,
+        Read::Repaired {
+            value,
+            last_save,
+            kept,
+        } => {
+            let kept = saved_choices::file_name(&kept);
+            let body = if last_save {
+                format!("Your last saved settings are back, and the damaged file is kept as {kept}. Check them in Settings > Autopilot.")
+            } else {
+                format!("Autopilot is off, on its strictest settings, and the damaged file is kept as {kept}. Set it up again in Settings > Autopilot.")
+            };
+            saved_choices::tell(paths, NOTICE_ID, "Autopilot's settings file was damaged", body);
+            value
+        }
+        Read::Unreadable { value, last_save } => {
+            let until = if last_save {
+                "Ghostex uses your last saved settings until it can."
+            } else {
+                "Autopilot stays off until it can."
+            };
+            saved_choices::tell_once(
+                paths,
+                NOTICE_ID,
+                "Couldn't read Autopilot's settings",
+                format!("{until} Check that you can open {}.", path.display()),
+            );
+            return (value.normalized(), false);
+        }
+    }
+    .normalized();
     *cache = Some(config.clone());
-    config
+    (config, true)
 }
 
 /// The Allowed folders of the choices as last read or written, without reading the disk: empty
@@ -527,26 +583,32 @@ pub fn allowed_folders_now() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Changes the saved choices under one lock and writes them; returns the new choices.
+/// Changes the saved choices under one lock and writes them; returns the new choices, or what the
+/// person who changed them reads.
 pub fn update_config(
     paths: &GxserverPaths,
     change: impl FnOnce(&mut AutopilotConfig),
-) -> std::io::Result<AutopilotConfig> {
-    let current = read_config(paths);
+) -> Result<AutopilotConfig, String> {
     let mut cache = cached().lock().unwrap_or_else(PoisonError::into_inner);
-    let mut next = cache.clone().unwrap_or(current);
+    let path = paths.app_state_dir.join(CONFIG_FILE);
+    let (mut next, may_save) = read_into(paths, &mut cache);
+    if !may_save {
+        return Err(format!(
+            "Couldn't save Autopilot's settings. {}",
+            saved_choices::cannot_open(&path)
+        ));
+    }
     let was_enabled = next.enabled;
     change(&mut next);
     let mut next = next.normalized();
     if next.enabled && !was_enabled {
         next.enabled_at = Some(chrono::Utc::now().to_rfc3339());
     }
-    std::fs::create_dir_all(&paths.app_state_dir)?;
-    let text = serde_json::to_string_pretty(&next).unwrap_or_default();
-    let target = paths.app_state_dir.join(CONFIG_FILE);
-    let temporary = paths.app_state_dir.join(format!("{CONFIG_FILE}.tmp"));
-    std::fs::write(&temporary, text)?;
-    std::fs::rename(&temporary, &target)?;
+    saved_choices::save(&path, &next).map_err(|error| {
+        eprintln!("Could not save {}: {error}", path.display());
+        "Couldn't save Autopilot's settings. Check that your disk isn't full, then try again."
+            .to_string()
+    })?;
     *cache = Some(next.clone());
     Ok(next)
 }

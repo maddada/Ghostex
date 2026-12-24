@@ -5,10 +5,15 @@ USAGE
                                        stuck sessions, reading a thread, renaming
   ghostex agents whoami [--json]
   ghostex agents types [--json]
+  ghostex agents default <agent> [--model <m>] [--effort <e>] | --reset
+                                       The model and effort its new chats start on
+  ghostex agents show <agent>          Show it in the new chat menu
+  ghostex agents hide <agent>          Hide it from the new chat menu
   ghostex agents create <agent-id> [--title <name>] [--project-id <id> | --path <folder>]
                        [--task <text> | --body-file <path|->] [--model <m>] [--effort <e>]
                        [--chrome] [--role <line>] [--lead <session-ref|self>] [--allow-hidden]
-                       [--standalone] [--computer <name>]
+                       [--standalone] [--computer <name|auto> [--light]]
+                       [--worktree [--base-branch <branch>]]
   ghostex agents list [--all] [--json]  Running agents in this project; --all lists every project
   ghostex agents send <session-ref> <text> [--interrupt | --queue | --with-next]
                      [--request-id <id>] [--as-user]
@@ -54,6 +59,10 @@ CHOOSE AND CREATE
   --path <folder> adds that folder as a project (creating it if needed) and
   starts the session there. From a GBot chat, pass one of them: a GBot's own
   project holds only its chats.
+  --computer auto starts it on the free computer with the most room that has this
+  project and the agent (`ghostex computers` shows which are free); say in your
+  reply where it ran. --light says the work only reads and writes (no builds or
+  tests), which a computer the user is using still takes.
   The agent uses configured model and approval settings; --model and --effort
   pick this session's model and effort instead, with the values create-agent
   takes (ghostex --help lists which agents take them). --task submits an
@@ -81,6 +90,13 @@ CHOOSE AND CREATE
   chats to directly; it is not linked and reports to nobody. Needs Ghostex
   10.24.0 or later. `ghostex coordinator unlink <thread-ref>` turns an
   existing thread into such a session.
+
+  Run by any other session, create makes a subworker: it folds under your session
+  in the sidebar, its questions come to you, and it closes by itself once your
+  own work is done (never while it works, waits or holds changes that are not
+  merged). When the user asked you for a chat they will use themselves, pass
+  --standalone. `ghostex agents unlink <ref>` turns a subworker into an ordinary
+  session.
 
 ANOTHER PROJECT: ITS MAIN COORDINATOR
   To get something from another project (or a project on another computer),
@@ -114,14 +130,14 @@ IDENTITY AND RECIPIENTS
   Use exact global references to avoid ambiguous IDs or titles.
 
   types, list --all, create, send, and close accept --server <profile>.
-  Remote create also requires --project-id or --path. Global references route
+  create --server also requires --project-id. Global references route
   to their server through configured connections; sender identity remains
   your own.
   create, send, and close return JSON; --json is also accepted for errors.
 
 OTHER COMPUTERS
-  When the user has connected another computer (Settings > Devices > Remote
-  machines on either side), any agent here can use its sessions, and its
+  When the user has connected another computer (Settings > Devices >
+  Computers this machine connects to, on either side), any agent here can use its sessions, and its
   agents can use this computer's. `ghostex computers` lists them.
     ghostex sessions --computer <name>       its projects (ids) and sessions
     ghostex agents types --computer <name>
@@ -153,11 +169,6 @@ SENDER BLOCK
   the caller"). An agent never adds --as-user: it reruns the command from its
   session's own shell.
 
-THREADS AND THEIR ORCHESTRATOR
-  A thread reports by ending its turn: Ghostex forwards its final message to
-  its coordinator. Ghostex refuses a thread's send, send-session-chat-message,
-  send-text, send-key or send-enter into its own coordinator's session.
-
   <message body>
 
   Message from another agent
@@ -167,6 +178,11 @@ THREADS AND THEIR ORCHESTRATOR
   Agent ID: <configured agent ID>
   Agent Session ID: <conversation ID, or unavailable>
   Reply to: <global session reference>
+
+THREADS AND THEIR ORCHESTRATOR
+  A thread reports by ending its turn: Ghostex forwards its final message to
+  its coordinator. Ghostex refuses a thread's send, send-session-chat-message,
+  send-text, send-key or send-enter into its own coordinator's session.
 
 DELIVERY
   Default       Submit normally. Use it for every message, whether the agent

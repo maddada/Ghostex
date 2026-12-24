@@ -11,8 +11,20 @@ pub(crate) use count_badge::*;
 #[allow(unused_imports)]
 pub(crate) use work_area_frame::*;
 
-/// The desktop's page cover marker (element/page_cover.rs); the browser has no native pages to step
-/// aside, so it marks nothing.
+/// The desktop's page cover marker (element/page_cover.rs). The browser's one page over the canvas is
+/// Catch up's frame, which opens a hole for every mark it overlaps (native_chat/catch_up_page.rs).
 pub(crate) fn page_cover() -> impl gpui::IntoElement {
-    gpui::Empty
+    use gpui::Styled as _;
+    gpui::canvas(
+        |bounds, window, _| {
+            let bounds = bounds.intersect(&window.content_mask().bounds);
+            window.cover_native_views(bounds);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    // Without a corner it would be laid out below the parent's other children.
+    .top_0()
+    .left_0()
+    .size_full()
 }

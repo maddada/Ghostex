@@ -557,6 +557,8 @@ export interface GxserverPresentationSession {
   coordinatorThreadState?: 'waiting' | 'working' | 'finished' | 'sleeping' | 'closed' | 'done';
   /** The main session this session is a side chat of; side chats are left out of the session lists. */
   sideChatParentSessionId?: string;
+  /** A chat with Flow, the agent that keeps Ghostex Flow's lanes organized; only Ghostex Flow shows it. */
+  isFlowChat?: boolean;
   /** Stable Action identity used to reuse an existing command-surface session. */
   commandId?: string;
   attention?: GxserverPresentationAttentionState;
@@ -793,6 +795,8 @@ export interface GxserverSidebarSpace {
   hidden?: boolean;
   /** The uploaded logo, a small square `data:image/png;base64,` URL (gx-protocol `is_space_logo`); absent = the icon. */
   logo?: string;
+  /** What the tile draws when `icon` and `logo` do not say it, e.g. `firstProject` (gx-protocol `SpaceIconChoice`). */
+  iconSource?: string;
 }
 
 export interface GxserverSidebarSpacesState {

@@ -158,6 +158,16 @@ pub(crate) struct NativeChatConfig {
     pub(crate) parent_native_view: *mut std::ffi::c_void,
     pub(crate) initial_snapshot: Option<Value>,
     pub(crate) initial_presentation: Option<Value>,
+    /// The chat is an island of Ghostex Flow (app/islands/chats.rs). It says lane and chat where
+    /// Classic says session, and leaves the project, folder, branch and worktree out of what it
+    /// shows; it works in the same folder as ever.
+    ///
+    /// CDXC:Islands 2026-12-23 DECISION:
+    /// User: "the concept or folders/git branches doesn't matter. we don't need to display it in the ui honestly. agent should manage it for the user automatically."
+    pub(crate) in_flow: bool,
+    /// The Live page this view is the "Ask for changes" box of (page_box.rs): it draws only its chat
+    /// box, whose draft is that page's own.
+    pub(crate) page_box: Option<String>,
 }
 
 #[derive(Clone)]
@@ -178,6 +188,8 @@ pub(crate) enum NativeChatEvent {
     /// The where pill started or stopped showing the project (`where_pill_shows_project`). The app
     /// draws the header, which leaves the project out of its breadcrumb meanwhile.
     WherePillProject,
+    /// Sent by a Live page's "Ask for changes" box only (page_box.rs).
+    PageBox(super::page_box::PageBoxEvent),
 }
 
 pub(crate) struct NativeChatView {
@@ -196,6 +208,10 @@ pub(crate) struct NativeChatView {
     pub(crate) error: Option<String>,
     pub(crate) input: Option<Entity<TextareaState>>,
     input_enter_sends: bool,
+    /// Send was pressed in a page box (page_box.rs), which happens once in its life.
+    pub(super) page_box_sent: bool,
+    /// Words for a page box that came before it was ready to take them.
+    pub(super) page_box_words: Option<String>,
     input_subscription: Option<Subscription>,
     input_observer: Option<Subscription>,
     pub(super) suggestions: super::suggestions::SuggestionWindowState,
@@ -376,6 +392,9 @@ pub(crate) struct NativeChatView {
     pub(super) context_status_scroll: gpui::ScrollHandle,
     pub(crate) composer_measurements: Option<Value>,
     pub(super) composer_held_key: Option<String>,
+    /// A modifier went up or down since `composer_held_key` was pressed. A Mac reports no key up
+    /// for a key pressed with Cmd, so this is what tells a second Cmd+Enter from a held one.
+    pub(super) composer_chord_let_go: bool,
     /// When the last `Paste` reached a chat field, for the slow clipboard read log (clipboard.rs).
     pub(super) paste_started: Option<web_time::Instant>,
     /// The composer pastes this view has started and the chat host may not have counted yet
@@ -407,12 +426,8 @@ pub(crate) struct NativeChatView {
     /// Attachment references whose file is on another computer than the session's, copied over
     /// (carry_attachments.rs).
     pub(super) carry: super::carry_attachments::CarryState,
-    /// The chat box's height tween and the arrival fade of the controls an expansion brings back.
-    pub(super) composer_animation: super::composer_animation::ComposerAnimation,
-    /// This frame's computed composer tween, shared between `NativeChatView::render` (which reads
-    /// `transcript_inset`) and `ComposerHost::render` (which paints the box) so both halves of a
-    /// frame use the exact same timestamp and collapse state.
-    pub(super) pending_composer_frame: Option<super::composer_animation::ComposerFrame>,
+    /// The chat box's shape this frame (composer_rows.rs).
+    pub(super) composer_rows: super::composer_rows::ComposerRows,
     /// Whether this session's status line holds its row of space, remembered across view
     /// re-creations so a chat that is going to show one never paints a frame without it.
     pub(super) status_line_reserved: bool,
@@ -421,6 +436,11 @@ pub(crate) struct NativeChatView {
     /// keep this frame while one slides (`render.rs` `hold_text_width_while_sliding`).
     pub(super) settled_text_width: Option<f32>,
     pub(super) held_text_width: Option<f32>,
+    /// What the pane was yet to get in width after the last frame drawn, or `None` where nobody
+    /// says (`set_shared_width_to_come`).
+    pub(super) width_to_come: Option<f32>,
+    /// The same for the frame being drawn, with the width the panes share in it.
+    pub(super) shared_width_to_come: (f32, f32),
     /// The transcript rows' natural text width (`transcript_text_width`) measured by this frame's
     /// render, before the transcript list lays out. A row reads this instead of measuring: a row is
     /// drawn from inside the list's own layout, which holds the list's state, so a row that asks the
@@ -504,8 +524,6 @@ pub(crate) struct NativeChatView {
     pub(super) composer_above_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     /// The note and text boxes of the open question forms, by `<form id>:<question>`.
     pub(super) form_inputs: std::collections::HashMap<String, super::question_form::FormInput>,
-    /// Open question form currently asking the reader to confirm Skip all (`question_form.rs`).
-    pub(super) confirm_skip_all_form: Option<String>,
     /// Transcript search (Cmd+F): the field, and the navigation it last scrolled to.
     pub(super) search_input: Option<Entity<InputState>>,
     pub(super) search_subscription: Option<Subscription>,
@@ -532,7 +550,7 @@ pub(crate) struct NativeChatView {
     /// not yet been told.
     pub(super) resource_modal_pending: bool,
     pub(super) resource_modal_closing: bool,
-    /// The modal's form the reader sent (Send or Skip all) and whether its call was seen in
+    /// The modal's form the reader sent (Send) and whether its call was seen in
     /// flight: the modal fades out and closes once the send settles OK (`resource_modal.rs`).
     pub(super) resource_modal_sent: Option<(String, bool)>,
     /// The Session details panel: wanted, docked or floating (session_details/).
@@ -609,6 +627,9 @@ pub(crate) struct NativeChatView {
     pub(crate) draft_setup_changed: bool,
     /// True while the draft's setup bar "Coordinator" toggle is turned on.
     pub(crate) draft_coordinator_mode: bool,
+    /// `draft_coordinator_mode` as this session's chat core last heard it, `None` when this view has
+    /// not told it yet: the core can outlive a view (worktree_tray.rs, `sync_draft_coordinator`).
+    pub(super) draft_coordinator_sent: Option<bool>,
     pub(crate) coordinator_control: Option<Value>,
     /// Destination picked via "No project" or the setup bar's project/computer picker before Send.
     /// `None` means the draft stays in `self.config.machine_id` / `self.config.project_id`.
@@ -711,23 +732,11 @@ pub(crate) struct NativeChatView {
     pub(super) session_details_dock_host: Entity<super::session_details::SessionDetailsDockHost>,
     /// The loading hold and the fade that ends it (transcript_reveal.rs).
     pub(super) transcript_reveal: super::transcript_reveal::TranscriptReveal,
-    /// The composer tween's bottom inset for the row list, computed once per chat render.
-    pub(super) transcript_inset: f32,
-    /// Latest composer tween inset shared with cached transcript closures (e.g. `composer_band_sync`)
-    /// so `TranscriptHost` does not need to re-render during collapse/expand animations.
-    pub(super) current_transcript_inset: std::rc::Rc<std::cell::Cell<f32>>,
     /// Painted bounds of the composer overlay band (`ComposerHost`) so pointer/wheel handlers in
     /// the overlaid full-height transcript ignore events over the composer.
     pub(super) composer_outer_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
-    /// Expanded outer height of `ComposerHost` (constant across collapse/expand animations), used
-    /// together with `composer_collapsed_outer_height` so `TranscriptHost` keeps constant bounds and `pb`.
-    pub(super) composer_expanded_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
-    /// Collapsed outer height of `ComposerHost`, measured when collapsed at rest so `TranscriptHost`
-    /// ends right at the collapsed composer's top edge (zero clip work during steady scroll) and
-    /// never jitters `composer_expanded_outer_height` on collapse landing.
-    pub(super) composer_collapsed_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
-    /// Fallback collapse travel estimate used only before the first collapse height is measured.
-    pub(super) composer_overlay_travel: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Outer height of `ComposerHost`, where the overlaid `TranscriptHost` ends.
+    pub(super) composer_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
     /// Whether this frame overlays `ComposerHost` on top of a fixed-height `TranscriptHost`.
     pub(super) composer_overlay_active: bool,
     /// The transcript minimap's dashes, hover and measured column (minimap.rs).
@@ -753,12 +762,6 @@ pub(crate) struct NativeChatView {
     /// `PlatformInputHandler` is installed on the window). Cleared on input creation, blur, or
     /// programmatic focus changes until the composer actually paints focused.
     pub(super) composer_painted_focused: std::rc::Rc<std::cell::Cell<bool>>,
-    /// Whether the user opened the chat box of a short pane (composer_scroll.rs).
-    pub(crate) short_pane_composer_open: bool,
-    /// Whether a scroll collapsed the chat box, and the wheel gesture deciding it: the chat
-    /// core's rule, run in this view so the box moves with the wheel (composer_scroll.rs).
-    pub(super) composer_collapse:
-        std::cell::RefCell<ghostex_gx_chat_core::composer::layout::ComposerCollapse>,
     pub(crate) focus_requested: bool,
     pub(crate) subscriptions: Vec<Subscription>,
     /// When this view last rendered; a parked chat keeps applying frames without redrawing the window.
@@ -807,27 +810,20 @@ impl NativeChatView {
             json!({"baseUrl": format!("http://127.0.0.1:{}", target.local_port), "authToken": target.token})
         });
         let runtime = ChatRuntimeWorker::start(
-            json!({"clientId":config.client_id,"machineId":config.machine_id,"projectId":config.project_id,"sessionId":config.session_id,"initialSnapshot":config.initial_snapshot,"initialPresentation":config.initial_presentation,"endpoint":endpoint}),
+            json!({"clientId":config.client_id,"machineId":config.machine_id,"projectId":config.project_id,"sessionId":config.session_id,"initialSnapshot":config.initial_snapshot,"initialPresentation":config.initial_presentation,"endpoint":endpoint,"pageBox":config.page_box}),
             move || {
                 if !wake_pending_send.swap(true, std::sync::atomic::Ordering::AcqRel) {
                     let _ = wake.unbounded_send(());
                 }
             },
         );
+        // A page box shows none of the chat's pages.
         #[cfg(not(ghostex_web))]
-        {
-            for (page_id, seen_only, at_ms) in
-                crate::app::pending_actions::in_flight_page_submits(&config.machine_id, cx)
+        if config.page_box.is_none() {
+            for action in
+                crate::app::pending_actions::in_flight_page_actions(&config.machine_id, cx)
             {
-                runtime.call(
-                    "action",
-                    vec![json!({
-                        "type": "pageSubmitPending",
-                        "pageId": page_id,
-                        "seenOnly": seen_only,
-                        "atMs": at_ms,
-                    })],
-                );
+                runtime.call("action", vec![action]);
             }
             crate::app::pending_actions::register_chat_view(cx.weak_entity(), cx);
         }
@@ -849,6 +845,7 @@ impl NativeChatView {
         error: Option<String>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let in_flow = config.in_flow;
         Self::release_chat_images_with_view(cx);
         let list = gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(400.0));
         list.set_follow_mode(gpui::FollowMode::Tail);
@@ -906,9 +903,6 @@ impl NativeChatView {
             let chat = chat.clone();
             cx.defer(move |cx| {
                 let _ = chat.update(cx, |chat, cx| {
-                    if chat.list.is_following_tail() && chat.composer_collapse.borrow().collapsed {
-                        chat.expand_composer(false, cx);
-                    }
                     chat.load_earlier_if_near_top(cx);
                     chat.sync_scroll_edge_flags(cx);
                 });
@@ -956,6 +950,8 @@ impl NativeChatView {
             subagent_items: Arc::default(),
             input: None,
             input_enter_sends: true,
+            page_box_sent: false,
+            page_box_words: None,
             input_subscription: None,
             input_observer: None,
             suggestions: Default::default(),
@@ -971,6 +967,7 @@ impl NativeChatView {
             option_menu: None,
             draft_setup_changed: false,
             draft_coordinator_mode: false,
+            draft_coordinator_sent: None,
             coordinator_control: None,
             pending_draft_target: None,
             no_project_return: None,
@@ -1061,6 +1058,7 @@ impl NativeChatView {
             stop_cooldown_task: None,
             composer_measurements: None,
             composer_held_key: None,
+            composer_chord_let_go: false,
             paste_started: None,
             paste_tiles: Default::default(),
             failed_uploads: Vec::new(),
@@ -1074,12 +1072,14 @@ impl NativeChatView {
             held_send: None,
             held_send_recheck: None,
             carry: Default::default(),
-            composer_animation: Default::default(),
-            pending_composer_frame: None,
+            composer_rows: Default::default(),
             context_status_scroll: Default::default(),
             bounds: Default::default(),
             settled_text_width: None,
             held_text_width: None,
+            // Flow lays its islands out for the size they come to rest at.
+            width_to_come: in_flow.then_some(0.0),
+            shared_width_to_come: (0.0, 0.0),
             frame_text_width: 0.0,
             window_width: 0.0,
             scrollbar_track: Default::default(),
@@ -1127,7 +1127,6 @@ impl NativeChatView {
             boost_pill_bounds: Default::default(),
             composer_above_top: Default::default(),
             form_inputs: Default::default(),
-            confirm_skip_all_form: None,
             search_input: None,
             search_subscription: None,
             search_scrolled_revision: -1,
@@ -1209,12 +1208,8 @@ impl NativeChatView {
             board_dock_host,
             session_details_dock_host,
             transcript_reveal: Default::default(),
-            transcript_inset: 0.0,
-            current_transcript_inset: Default::default(),
             composer_outer_bounds: Default::default(),
-            composer_expanded_outer_height: Default::default(),
-            composer_collapsed_outer_height: Default::default(),
-            composer_overlay_travel: Default::default(),
+            composer_outer_height: Default::default(),
             composer_overlay_active: false,
             minimap: Default::default(),
             subagent_list,
@@ -1226,8 +1221,6 @@ impl NativeChatView {
             active_announcement: None,
             composer_focused: false,
             composer_painted_focused: Default::default(),
-            short_pane_composer_open: false,
-            composer_collapse: Default::default(),
             focus_requested: false,
             subscriptions: Vec::new(),
             last_render: None,
@@ -1244,6 +1237,12 @@ impl NativeChatView {
 
     pub(crate) fn composer_painted_focused(&self) -> bool {
         self.composer_painted_focused.get()
+    }
+
+    /// For who had the chat painted into a picture, which takes no input.
+    #[cfg_attr(any(ghostex_web, not(target_os = "macos")), allow(dead_code))]
+    pub(crate) fn set_composer_painted_focused(&self, focused: bool) {
+        self.composer_painted_focused.set(focused);
     }
 
     #[cfg_attr(ghostex_web, allow(dead_code))]
@@ -1279,15 +1278,17 @@ impl NativeChatView {
     }
 
     fn ensure_input_inner(&mut self, in_render: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let enter_sends = super::keyboard::enter_sends();
+        let enter_sends = super::keyboard::enter_sends() && !self.is_page_box();
         let input_created = self.input.is_none();
         if input_created {
             self.composer_painted_focused.set(false);
             let draft = self.draft.clone();
+            // Kept at the box's cap from here on by `sync_composer_rows` (composer_rows.rs).
+            let max_lines = self.composer_rows.max_lines;
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .submit_on_enter(enter_sends)
-                    .auto_grow(3, 7)
+                    .auto_grow(1, max_lines)
                     .auto_text_direction(true)
                     .default_value(draft)
             });
@@ -1353,10 +1354,6 @@ impl NativeChatView {
                         this.send_after_suggestion_pick = None;
                         let caret =
                             super::byte_offset_to_utf16_clamped(&draft, input.read(cx).cursor());
-                        this.expand_composer(true, cx);
-                        if this.composer_focused {
-                            this.short_pane_composer_open = true;
-                        }
                         let before = std::mem::replace(&mut this.draft, draft);
                         this.failed_upload_undo
                             .note_input_change(&before, &this.draft);
@@ -1545,8 +1542,6 @@ impl NativeChatView {
         let Some(input) = self.input.clone() else {
             return;
         };
-        self.short_pane_composer_open = true;
-        self.expand_composer(true, cx);
         input.update(cx, |input, cx| {
             for key in keys {
                 match key {
@@ -1610,7 +1605,6 @@ impl NativeChatView {
         }
         self.composer_focused = true;
         self.sync_suggestion_window(cx);
-        self.expand_composer(true, cx);
         cx.emit(NativeChatEvent::ComposerFocused);
         cx.notify();
     }
@@ -1623,10 +1617,8 @@ impl NativeChatView {
         }
         self.composer_focused = false;
         self.composer_focus_released();
-        self.short_pane_composer_open = false;
         self.sync_suggestion_window(cx);
         self.save_draft(cx);
-        // A short pane's box collapses again once it loses focus (composer_scroll.rs).
         cx.notify();
     }
 
@@ -1686,6 +1678,7 @@ impl NativeChatView {
         self.runtime = Some(runtime);
         self.reset_announcements();
         self.search_folds_sent = None;
+        self.draft_coordinator_sent = None;
         cx.notify();
     }
 
@@ -1745,13 +1738,6 @@ impl NativeChatView {
             && self.handle_pending_target_tray_action(&action, cx)
         {
             return;
-        }
-        if action
-            .get("type")
-            .and_then(Value::as_str)
-            .is_some_and(|kind| kind.starts_with("form"))
-        {
-            self.confirm_skip_all_form = None;
         }
         self.hold_for_answer(&action, cx);
         self.note_resource_modal_send(&action);
@@ -1833,6 +1819,33 @@ impl NativeChatView {
             self.save_draft(cx);
         }
         cx.notify();
+    }
+
+    /// What another view of this chat now holds in its box, unless this one was typed in since.
+    /// Never takes the keyboard: the user is typing in the other one.
+    fn take_draft_of_another_view(&mut self, params: &Value, cx: &mut Context<Self>) {
+        if params["previous"].as_str() != Some(self.draft.as_str()) {
+            return;
+        }
+        let version = &params["version"];
+        // A box the other view's send emptied starts a draft of its own here too.
+        self.draft_id = match version["draftId"].as_str() {
+            Some(id) => id.to_owned(),
+            None => crate::app::helpers::gpui_random_uuid_string()
+                .unwrap_or_else(|_| self.draft_id.clone()),
+        };
+        self.draft_revision = version["revision"].as_u64().unwrap_or(1);
+        let content = params["content"].as_str().unwrap_or_default();
+        if content == self.draft {
+            return;
+        }
+        let was_empty = self.draft.is_empty();
+        self.draft = content.to_owned();
+        self.input_needs_sync = true;
+        if was_empty != self.draft.is_empty() {
+            cx.emit(NativeChatEvent::DraftState(self.draft.is_empty()));
+        }
+        self.notify_if_shown_immediate(cx);
     }
 
     pub(crate) fn persist_draft(&mut self, cx: &mut Context<Self>) {
@@ -2230,6 +2243,9 @@ impl NativeChatView {
                     for action in std::mem::take(&mut self.staged_pending_actions) {
                         self.invoke(action, cx);
                     }
+                    if let Some(words) = self.page_box_words.take() {
+                        self.page_box_restore(&words, cx);
+                    }
                     cx.emit(NativeChatEvent::DraftState(self.draft.is_empty()));
                     cx.notify();
                 }
@@ -2248,6 +2264,15 @@ impl NativeChatView {
                 Some("submissionFailed") => {
                     self.pending_send = false;
                     self.invoke(json!({"type":"restoreSubmission","text":request["params"]["text"],"current":self.draft}),cx);
+                    if self.page_box_sent {
+                        cx.emit(NativeChatEvent::PageBox(super::page_box::PageBoxEvent::Failed));
+                    }
+                }
+                Some("draftReceived")
+                    if request["method"]
+                        == ghostex_gx_chat_core::composer::view_drafts::FROM_ANOTHER_VIEW =>
+                {
+                    self.take_draft_of_another_view(&request["params"], cx);
                 }
                 Some("draftReceived") => {
                     if request["params"]["previous"].as_str() == Some(self.draft.as_str()) {
@@ -2280,6 +2305,7 @@ impl NativeChatView {
                         });
                     }
                 }
+                Some("host") if self.take_page_box_request(request, cx) => {}
                 // The page card's picture (`page_card.rs`), which the view keeps for itself.
                 Some("host") if request["method"] == "pageThumbnail" => self.receive_page_thumbnail(&request["params"], cx),
                 // A work item Reply that did not go opens again with its words (reply_popover.rs).
@@ -2308,6 +2334,7 @@ impl NativeChatView {
                             _ => "info",
                         };
                         let (title, description) = ghostex_gx_chat_core::session::error_card::toast_title_and_detail(&message);
+                        let (title, description) = super::chat_extensions::translated_notice(title, description);
                         cx.emit(NativeChatEvent::Host(json!({"type": "toast", "level": level, "title": title, "description": description})));
                     }
                 }
@@ -2319,8 +2346,10 @@ impl NativeChatView {
                     let caret_utf16 = request["params"]["caret"]
                         .as_u64()
                         .map(|caret| caret as usize);
+                    let (content, caret_utf16) =
+                        self.page_box_line_after_pick(content, caret_utf16);
                     self.replace_draft(
-                        content,
+                        &content,
                         request["method"] == "history",
                         request["params"]["preserveError"] == true,
                         cx,

@@ -61,6 +61,7 @@ impl GhostexGpuiApp {
             title: collection.title.clone(),
             scale: appearance.scale,
             refused: Default::default(),
+            hint: Default::default(),
             panes_only: false,
         };
         let rail_width = 2.0;
@@ -129,6 +130,7 @@ impl GhostexGpuiApp {
                     .children(collection.group_ids.iter().filter_map(|id| snapshot.groups.iter().find(|group| &group.group_id == id)).filter(|group| !session_groups.nests(group)).map(|group| div().mb(px(if group.collapsed { 5.0 } else { 7.0 } * scale)).child(self.render_native_sidebar_group(group, session_groups.children(&group.group_id), &snapshot.hud, appearance, cx))));
                 column.child(self.render_native_disclosure(format!("collection:{}", collection.collection_id), content.into_any_element(), cx))
             })
+            .child(super::drag::block_gap(super::drag::COLLECTION_GAP, &collection.collection_id, 10.0, scale, cx))
             .into_any_element()
     }
 }

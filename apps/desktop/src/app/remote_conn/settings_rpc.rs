@@ -13,8 +13,8 @@ use crate::app::helpers::*;
 use crate::app::window::settings_modal::model::GxserverRpcReply;
 use crate::{GhostexGpuiApp, shared_settings};
 
-/// The keys each remote Settings path may carry, all text but the `fresh` and
-/// `includeDesktopControl` switches.
+/// The keys each remote Settings path may carry, all text but the switches (`fresh`,
+/// `includeDesktopControl`, `addParts`, `includeRemovable`).
 fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
     Some(match path {
         "/api/executorSetup" => &["action", "serverId"],
@@ -25,6 +25,8 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
             "operation",
             "fresh",
             "includeDesktopControl",
+            "addParts",
+            "includeRemovable",
         ],
         "/api/machineIntegrations" => &["action", "skillName"],
         // Settings › Extensions with a remote machine picked: that computer's own switches (Main
@@ -176,9 +178,7 @@ fn coordinator_remote_params(path: &str, params: &Map<String, Value>) -> Option<
         // Copy from <main> (server/src/coordinators/copy_from.rs): the other computer's copyable
         // setup rides in `source`, bounded by the overall size check.
         "/api/copyCoordinatorSettings" => &["op", "source"],
-        "/api/setCoordinatorSettings" => {
-            &["work", "lowUsage", "otherAgent", "weeklyCap", "computer"]
-        }
+        "/api/setCoordinatorSettings" => &["work", "lowUsage", "otherAgent", "computer"],
         "/api/coordinatorWorkMenu" => &[
             "op",
             "kind",
@@ -210,7 +210,6 @@ fn coordinator_remote_params(path: &str, params: &Map<String, Value>) -> Option<
         let allowed = match key.as_str() {
             "work" | "computer" | "trait" => small_object(value),
             "source" => value.is_object(),
-            "weeklyCap" => value.is_null() || value.is_number(),
             "legacyOpen" => value.is_boolean(),
             "tab" => value.is_null() || short(value),
             "favorites" => value
@@ -391,7 +390,7 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
 }
 
 /// The saved name of a machine, for the sentences below.
-fn machine_name(machine_id: &str) -> String {
+pub(crate) fn machine_name(machine_id: &str) -> String {
     shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get("remoteMachines")

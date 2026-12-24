@@ -25,6 +25,7 @@ use super::{
     state::NativeChatView,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
@@ -43,7 +44,6 @@ const FAILED_COLOR: u32 = 0xef4444;
 const STAR_COLOR: u32 = 0xf5b301;
 const MENU_WIDTH: f32 = 280.0;
 /// The message box's corner radius (`composer.rs`), which the tray is inset by.
-const COMPOSER_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_CHAT;
 /// The gap the composer's footer leaves between the tray and the box (`composer.rs`).
 const FOOTER_GAP: f32 = 8.0;
 /// The tray's own padding at its sides.
@@ -85,6 +85,8 @@ enum PartAction {
 struct Part {
     id: &'static str,
     glyph: Option<String>,
+    /// The computer the chat starts on, whose own icon the part draws.
+    computer: Option<ComputerGlyph>,
     agent_icon: Option<String>,
     star: bool,
     prefix: Option<String>,
@@ -207,6 +209,20 @@ impl NativeChatView {
         cx.notify();
     }
 
+    /// Tells the chat core when the draft's Coordinator switch moved, so the Reasoning list dims
+    /// the levels a coordinator can't run on at once (gx-chat-core menus/draft_coordinator.rs).
+    /// Checked on every frame because the switch also turns on with the chat (New coordinator) and
+    /// a new session's core has heard nothing yet. Send turns the switch off here while the chat
+    /// becomes a coordinator, which the core is not told, so nothing lights up in between.
+    pub(super) fn sync_draft_coordinator(&mut self, cx: &mut Context<Self>) {
+        let on = self.draft_coordinator_mode;
+        if self.draft_coordinator_sent == Some(on) || (!on && !self.draft_toggle_pills_shown()) {
+            return;
+        }
+        self.draft_coordinator_sent = Some(on);
+        self.invoke(json!({ "type": "setDraftCoordinator", "on": on }), cx);
+    }
+
     /// The setup bar's parts in two groups:
     /// - Row 0: place and where (`project`, `computer`, `where`, `branch/detail`)
     /// - Row 1: empty since the agent chip left the bar (below)
@@ -217,13 +233,14 @@ impl NativeChatView {
     /// the chat box's own model pill (`option_pills.rs`).
     fn tray_parts(&self, tray: &Value, cx: &Context<Self>) -> [Vec<Part>; 2] {
         let mut place = Vec::new();
-        let no_project = self.draft_is_no_project(cx);
-        if no_project {
-            // In "No project" mode, hide Project, Where and Branch/Worktree; keep only the machine picker.
-            if let Some((label, local, pickable)) = self.draft_machine_part(cx) {
+        if self.config.in_flow || self.draft_is_no_project(cx) {
+            // Without a project, or with the folder out of sight, hide Project, Where and
+            // Branch/Worktree; keep only the machine picker.
+            if let Some((label, icon, pickable)) = self.draft_machine_part(cx) {
                 place.push(Part {
                     id: "chat-draft-machine",
-                    glyph: Some(if local { "device-desktop" } else { "server" }.into()),
+                    glyph: None,
+                    computer: Some(icon),
                     agent_icon: None,
                     star: false,
                     prefix: None,
@@ -250,6 +267,7 @@ impl NativeChatView {
                 place.push(Part {
                     id: "chat-draft-project",
                     glyph: Some("folder".into()),
+                    computer: None,
                     agent_icon: None,
                     star: false,
                     prefix: None,
@@ -260,10 +278,11 @@ impl NativeChatView {
                     action: PartAction::Place { machines: false },
                     bounds: self.draft_project_chip_bounds.clone(),
                 });
-                if let Some((label, local, pickable)) = self.draft_machine_part(cx) {
+                if let Some((label, icon, pickable)) = self.draft_machine_part(cx) {
                     place.push(Part {
                         id: "chat-draft-machine",
-                        glyph: Some(if local { "device-desktop" } else { "server" }.into()),
+                        glyph: None,
+                        computer: Some(icon),
                         agent_icon: None,
                         star: false,
                         prefix: None,
@@ -285,6 +304,7 @@ impl NativeChatView {
                 place.push(Part {
                     id: WHERE_TRIGGER,
                     glyph: Some(place_of["glyph"].as_str().unwrap_or("folder-open").into()),
+                    computer: None,
                     agent_icon: None,
                     star: false,
                     prefix: None,
@@ -317,6 +337,7 @@ impl NativeChatView {
                 place.push(Part {
                     id: if cloud { CLOUD_TRIGGER } else { DETAIL_TRIGGER },
                     glyph: Some(detail["glyph"].as_str().unwrap_or("git-branch").into()),
+                    computer: None,
                     agent_icon: None,
                     star: detail["star"] == true,
                     prefix: detail["prefix"].as_str().map(str::to_owned),
@@ -355,6 +376,7 @@ impl NativeChatView {
                 place.push(Part {
                     id: REPOS_TRIGGER,
                     glyph: Some(repos["glyph"].as_str().unwrap_or("folders").into()),
+                    computer: None,
                     agent_icon: None,
                     star: false,
                     prefix: None,
@@ -433,7 +455,10 @@ impl NativeChatView {
             .cloned()
         {
             self.open_tray_part(&part.action, part.bounds.get(), window, cx);
-        } else if action_id == "newChatPickProject" && self.draft_is_no_project(cx) {
+        } else if action_id == "newChatPickProject"
+            && !self.config.in_flow
+            && self.draft_is_no_project(cx)
+        {
             self.toggle_draft_place_picker(false, window, cx);
         }
     }
@@ -455,7 +480,7 @@ impl NativeChatView {
                 .width
                 .as_f32()
         };
-        let has_icon = part.glyph.is_some() || part.agent_icon.is_some();
+        let has_icon = part.glyph.is_some() || part.computer.is_some() || part.agent_icon.is_some();
         let mut chrome = (PART_PADDING * 2.0) * s;
         if has_icon {
             chrome += (ICON + GAP) * s;
@@ -502,8 +527,11 @@ impl NativeChatView {
                     .path(format!("agent-icons/{agent_icon}.svg"))
                     .size(px(ICON * s))
                     .flex_shrink_0()
-                    .text_color(rgb(agent_accent(agent_icon, p))),
+                    .text_color(rgb(agent_accent(agent_icon, p)))
+                    .into_any_element(),
             )
+        } else if let Some(computer) = part.computer {
+            Some(computer.element_in(ICON * s, s, p.muted, super::fonts::CHAT_MONO))
         } else {
             part.glyph.as_deref().map(|glyph| {
                 svg()
@@ -515,6 +543,7 @@ impl NativeChatView {
                     } else {
                         p.muted
                     })
+                    .into_any_element()
             })
         };
         div()
@@ -621,7 +650,7 @@ impl NativeChatView {
         // The room inside the tray: the box's width less the tray's inset, padding and border.
         let composer = self.composer_bounds.get().size.width.as_f32();
         let available = if composer > 0.0 {
-            composer - (COMPOSER_RADIUS + TRAY_PADDING) * 2.0 * s - 2.0
+            composer - (super::composer_rows::COMPOSER_RADIUS + TRAY_PADDING) * 2.0 * s - 2.0
         } else {
             0.0
         };
@@ -862,7 +891,7 @@ impl NativeChatView {
             div()
                 .w_full()
                 .relative()
-                .px(px(COMPOSER_RADIUS * s))
+                .px(px(super::composer_rows::COMPOSER_RADIUS * s))
                 .mb(px(-FOOTER_GAP * s))
                 .child(
                     div()

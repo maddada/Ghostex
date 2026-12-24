@@ -326,6 +326,8 @@ pub(crate) fn to_chat_message(message: &SessionChatMessage) -> ghostex_gx_protoc
     let compaction = message.compaction.as_ref().map(|info| CompactionInfo {
         tokens_before: info.tokens_before,
         tokens_after: info.tokens_after,
+        trigger: info.trigger.clone(),
+        ..CompactionInfo::default()
     });
     ChatMessage {
         id: message.id.clone(),
@@ -345,6 +347,7 @@ pub(crate) fn to_chat_message(message: &SessionChatMessage) -> ghostex_gx_protoc
         message_number: None,
         message_ref: None,
         held_notes: None,
+        user_wrote: false,
         compaction,
     }
 }
@@ -357,6 +360,9 @@ pub struct SessionChatCompaction {
     pub tokens_before: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub tokens_after: Option<u64>,
+    /// How the transcript says it started (Claude's `manual` or `auto`).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub trigger: Option<String>,
 }
 
 impl SessionChatCompaction {
@@ -369,6 +375,7 @@ impl SessionChatCompaction {
         (tokens_before.is_some() || tokens_after.is_some()).then_some(Self {
             tokens_before,
             tokens_after,
+            trigger: None,
         })
     }
 }
@@ -704,6 +711,9 @@ pub struct TranscriptLineage {
     /// Set only on an explicit `last-prompt` row, which carries no `uuid` and
     /// is never part of the tree itself.
     pub leaf_marker: Option<TranscriptLeafMarker>,
+    /// A `SessionStart` hook's row, which a resumed Claude writes between the row it resumed at and
+    /// the next prompt.
+    pub start_hook: bool,
 }
 
 /// `(line, fallback_id)` — queue rows carry no `uuid`, so they are identified

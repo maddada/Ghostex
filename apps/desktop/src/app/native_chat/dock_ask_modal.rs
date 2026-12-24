@@ -4,7 +4,7 @@
 //! round glass controls in its corners, and edges that resize it. Its surface is the frosted glass
 //! of the form dialogs under window glass (the Rename dialog's), the page's top colour without. The chat stays drawn behind it, whole.
 //!
-//! In it: the row's mark and title whole, its age, the work it belongs to, its whole Markdown
+//! In it: the row's mark, status pill and age in the band, its title whole, the work it belongs to, its whole Markdown
 //! description and where it stands, then its item pills and threads at the left of its answers
 //! (the recommended one starred) and Reply after a divider, or its Open / Reply when it has no
 //! answers. The ⋯ in the band holds the row's other actions (Show in chat, Dismiss, Snooze, Copy
@@ -35,7 +35,7 @@ use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
 use super::work_cards::OPENED_ROW_GAP;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
-use crate::app::window::page_band_geometry::{CONTROL_INSET, TOP_BAND_HEIGHT};
+use crate::app::window::page_band_geometry::{CONTROL_INSET, CONTROL_SIZE, TOP_BAND_HEIGHT};
 use crate::app::window::page_controls::{ControlGlass, control_button};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -56,11 +56,9 @@ pub(super) const THEN_CLOSE: &str = "dockAskModalThen";
 pub(super) const PANEL_WIDTH: f32 = 680.0;
 const PANEL_OPEN_HEIGHT: f32 = 420.0;
 /// The shortest it fits itself to, and the most of the main window's height it takes.
-const PANEL_MIN_HEIGHT: f32 = 200.0;
+const PANEL_MIN_HEIGHT: f32 = 120.0;
 const PANEL_MAX_SHARE: f32 = 0.85;
 pub(super) const PANEL_PAD_X: f32 = 20.0;
-/// The text's indent under the title, past the mark.
-pub(super) const TEXT_LEAD: f32 = 24.0;
 
 /// The panel's colours with window glass off (window/visual_page_modal/glass.rs).
 #[cfg(not(ghostex_web))]
@@ -92,6 +90,12 @@ fn fitted_height(natural: f32, main_height: f32) -> f32 {
     natural.clamp(PANEL_MIN_HEIGHT, most)
 }
 
+/// The band's height: the page window's, grown only when a large chat zoom makes the status pill
+/// (21pt tall, on the round controls' centre line) reach below it.
+fn band_height(scale: f32) -> f32 {
+    TOP_BAND_HEIGHT.max(CONTROL_INSET + CONTROL_SIZE / 2.0 + 10.5 * scale + 2.0)
+}
+
 /// Rough upfront height for `row` at `width` (scaled px), so the window opens already close to (or
 /// at) its fitted height and vertically centred before the first prepaint measures it exactly.
 fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32) -> f32 {
@@ -111,16 +115,11 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
     };
     let unscaled_width = (width / scale).max(320.0);
     let title_line = PROSE_LINE_HEIGHT + 3.0;
-    let title_col = unscaled_width - 2.0 * PANEL_PAD_X - 24.0;
-    let title_lines = wrapped_lines(&text(row, "title"), 7.8, title_col).max(1.0);
-    let meta_height = if text(row, "availability").is_empty() {
-        0.0
-    } else {
-        title_line + 4.0
-    };
-    let head = TOP_BAND_HEIGHT + (meta_height + title_lines * title_line + 10.0) * scale;
+    // The title and the text share the panel's full width.
+    let body_col = unscaled_width - 2.0 * PANEL_PAD_X;
+    let title_lines = wrapped_lines(&text(row, "title"), 7.8, body_col).max(1.0);
+    let head = band_height(scale) + (title_lines * title_line + 10.0) * scale;
 
-    let body_col = unscaled_width - 2.0 * PANEL_PAD_X - TEXT_LEAD;
     let mut body_unscaled = 0.0;
     let has_chips = row["waitedBy"].is_array()
         || row["chips"]
@@ -152,6 +151,10 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
             body_unscaled += OPENED_ROW_GAP;
         }
         body_unscaled += wrapped_lines(&detail_body, 6.8, body_col) * PROSE_LINE_HEIGHT;
+    }
+    let what = text(&row["review"], "what");
+    if !what.is_empty() {
+        body_unscaled += 12.0 + (1.0 + wrapped_lines(&what, 6.8, body_col)) * PROSE_LINE_HEIGHT;
     }
     for line in row["detail"]
         .as_array()
@@ -450,9 +453,9 @@ impl NativeChatView {
             .cloned()
     }
 
-    /// First open ask row in `workDock.rows` that carries details to show when a notification
-    /// opens this session (`request_open_first_ask_details`).
-    fn first_ask_details_key(&self) -> Option<String> {
+    /// The open ask row in `workDock.rows` whose details show when a notification or the Inbox
+    /// opens this session (`request_open_ask_details`): `item`, or without one the first with any.
+    fn ask_details_key(&self, item: Option<&str>) -> Option<String> {
         self.snapshot["workDock"]["rows"]
             .as_array()
             .into_iter()
@@ -461,22 +464,28 @@ impl NativeChatView {
                 matches!(row["kind"].as_str(), Some("ask" | "question"))
                     && (row["details"] == true || !text(row, "body").trim().is_empty())
                     && row["settled"] != true
+                    && item.is_none_or(|item| row["key"] == item)
             })
             .and_then(|row| row["key"].as_str().map(str::to_string))
     }
 
     /// Opens the first open ask's details panel right away when its dock row is already loaded,
     /// or arms a short-lived pending request so it opens as soon as the session's snapshot arrives
-    /// (called when clicking a desktop notification for a session that needs input).
-    pub(crate) fn request_open_first_ask_details(&mut self, cx: &mut Context<Self>) {
+    /// (called when clicking a desktop notification for a session that needs input). The Inbox of
+    /// every project names the `item` that was clicked: only that one opens, if it has details.
+    pub(crate) fn request_open_ask_details(
+        &mut self,
+        item: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if self.board.dock_modal.is_some() {
             return;
         }
-        if let Some(key) = self.first_ask_details_key() {
+        if let Some(key) = self.ask_details_key(item.as_deref()) {
             self.board.pending_open_ask_details = None;
             self.open_dock_ask_modal_cx(&key, cx);
         } else {
-            self.board.pending_open_ask_details = Some(web_time::Instant::now());
+            self.board.pending_open_ask_details = Some((web_time::Instant::now(), item));
         }
     }
 
@@ -487,10 +496,10 @@ impl NativeChatView {
     /// "Withdrawn". A row that left for another reason (snoozed elsewhere, a refresh) closes it
     /// quietly.
     pub(super) fn sync_dock_ask_modal(&mut self, cx: &mut Context<Self>) {
-        if let Some(at) = self.board.pending_open_ask_details {
+        if let Some((at, item)) = self.board.pending_open_ask_details.clone() {
             if at.elapsed().as_secs() > 8 || self.board.dock_modal.is_some() {
                 self.board.pending_open_ask_details = None;
-            } else if let Some(key) = self.first_ask_details_key()
+            } else if let Some(key) = self.ask_details_key(item.as_deref())
                 && crate::app::window_activation::may_take_keyboard(cx)
             {
                 self.board.pending_open_ask_details = None;
@@ -770,6 +779,13 @@ impl NativeChatView {
             }
             return;
         };
+        // The panel's ⋯ menu goes first: left open, it took the keyboard back over a closed panel.
+        if let Some(menu) = self
+            .option_menu
+            .take_if(|menu| menu.read(cx).opened_from(handle))
+        {
+            menu.update(cx, |menu, cx| menu.close_with_focus(None, false, cx));
+        }
         let main_window = self.main_window.filter(|_| !self.pane_hidden);
         let chat = cx.weak_entity();
         cx.defer(move |cx| {
@@ -866,11 +882,42 @@ impl NativeChatView {
         self.show_chat_menu_in_window_at(rows, event.position, 180.0, window, cx);
     }
 
+    /// A panel's icon and, when it has one, its status pill, for the left of its band.
+    ///
+    /// CDXC:Coordinators 2026-12-24 DECISION:
+    /// User, of a Finished card whose icon and pill had a row of their own under the band: "please let's put the icon and "Live in your app now" pil both to be on the same row as the close and 3 dots button". Every floating card does it, with or without a pill, and its text starts at the title's left edge. A long pill is cut with an ellipsis and never moves the age or the buttons.
+    pub(super) fn panel_mark(
+        icon: impl Into<gpui::SharedString>,
+        color: gpui::Hsla,
+        availability: &str,
+        p: &ChatAppearance,
+    ) -> AnyElement {
+        let s = p.scale;
+        div()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .gap(px(10.0 * s))
+            .child(
+                svg()
+                    .path(icon)
+                    .flex_shrink_0()
+                    .size(px(14.0 * s))
+                    .text_color(color),
+            )
+            .when(!availability.is_empty(), |mark| {
+                mark.child(Self::status_availability_badge(availability, p))
+            })
+            .into_any_element()
+    }
+
     /// The panel's top band: the page window's, its middle moving the window, the round controls
-    /// in its corners (the X leading on macOS, window/round_close_button.rs), `age` and `more`
-    /// before the X. A queued message's popup (queued_prompt_panel.rs) has the same band.
+    /// in its corners (the X leading on macOS, window/round_close_button.rs), `mark`
+    /// (`panel_mark`) at its left, `age` and `more` before the X. A queued message's popup
+    /// (queued_prompt_panel.rs) has the same band.
     pub(super) fn panel_band(
         &self,
+        mark: Option<AnyElement>,
         age: String,
         more: Option<AnyElement>,
         p: &ChatAppearance,
@@ -887,11 +934,17 @@ impl NativeChatView {
         let close_on_left = crate::app::window::round_close_button::close_buttons_on_left();
         let mut close = Some(close);
         let leading = close_on_left.then(|| close.take()).flatten();
+        // On the title's left edge, or beside the X when that leads.
+        let mark_lead = if leading.is_some() {
+            10.0
+        } else {
+            PANEL_PAD_X * s
+        };
         div()
             .flex()
             .flex_shrink_0()
             .w_full()
-            .h(px(TOP_BAND_HEIGHT))
+            .h(px(band_height(s)))
             .items_start()
             .when_some(leading, |band, close| {
                 band.child(
@@ -908,7 +961,19 @@ impl NativeChatView {
                 )
                 .flex_1()
                 .min_w_0()
-                .h_full(),
+                .h_full()
+                .children(mark.map(|mark| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .w_full()
+                        .min_w_0()
+                        .h(px(CONTROL_SIZE))
+                        .mt(px(CONTROL_INSET))
+                        .pl(px(mark_lead))
+                        .pr(px(12.0))
+                        .child(mark)
+                })),
             )
             .child(
                 div()
@@ -983,18 +1048,19 @@ impl NativeChatView {
         .on_click(
             cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
-                let rows = wrap_menu_rows(this.row_menu(&menu_row, cx));
+                let rows = wrap_menu_rows(Self::row_menu(&menu_row));
                 this.show_dock_row_menu(rows, event.position(), window, cx);
             }),
         );
-        let band = self.panel_band(age.to_string(), Some(more.into_any_element()), p, cx);
         let super::dock_row_card::RowCardParts {
+            mark,
             head,
             column,
             has_body,
             lead,
             buttons,
         } = self.dock_row_card_parts(&row, super::dock_row_card::RowCardLook::PANEL, p, cx);
+        let band = self.panel_band(mark, age.to_string(), Some(more.into_any_element()), p, cx);
         let has_foot = !buttons.is_empty() || !lead.is_empty();
         // Seen, a divider and Reply, or a couple of answers: never wrapped.
         let few_buttons = buttons.len() <= 4;
@@ -1097,8 +1163,7 @@ impl NativeChatView {
                             .child(
                                 div()
                                     .relative()
-                                    .pl(px((PANEL_PAD_X + TEXT_LEAD) * s))
-                                    .pr(px(PANEL_PAD_X * s))
+                                    .px(px(PANEL_PAD_X * s))
                                     .pb(px(text_pad))
                                     .child(column)
                                     .child(measure(1, measured.clone())),
@@ -1114,16 +1179,19 @@ impl NativeChatView {
         )
     }
 
-    /// Quiet neutral availability pill on a Done status card (Q1088 `plain-pill`).
+    /// Quiet neutral availability pill on a Done status card (Q1088 `plain-pill`), cut with an
+    /// ellipsis when it is longer than its room.
     pub(super) fn status_availability_badge(availability: &str, p: &ChatAppearance) -> AnyElement {
         let s = p.scale;
         div()
             .flex()
             .items_center()
+            .min_w_0()
             .child(
                 div()
                     .flex()
                     .items_center()
+                    .min_w_0()
                     .gap(px(6.0 * s))
                     .px(px(8.0 * s))
                     .py(px(2.5 * s))
@@ -1139,7 +1207,7 @@ impl NativeChatView {
                             .bg(p.muted.opacity(0.85))
                             .flex_shrink_0(),
                     )
-                    .child(availability.to_string()),
+                    .child(div().min_w_0().truncate().child(availability.to_string())),
             )
             .into_any_element()
     }
@@ -1475,7 +1543,7 @@ mod tests {
 
     #[test]
     fn the_panel_fits_its_ask_between_its_shortest_and_most_of_the_main_window() {
-        assert_eq!(fitted_height(120.0, 900.0), PANEL_MIN_HEIGHT);
+        assert_eq!(fitted_height(80.0, 900.0), PANEL_MIN_HEIGHT);
         assert_eq!(fitted_height(480.0, 900.0), 480.0);
         assert_eq!(fitted_height(2000.0, 900.0), 900.0 * PANEL_MAX_SHARE);
     }

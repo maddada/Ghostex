@@ -47,7 +47,12 @@ impl Render for FloatingRevealWindow {
             // AppKit slides the window the view's size is held (`ghostexSetContentSizeHeld:`), so
             // the viewport, unlike the window's live bounds, keeps the full width and nothing
             // reflows.
-            let offset = window.viewport_size().width.as_f32() - width;
+            // Opening from the narrow column they are pinned left instead, where the column was.
+            let offset = if app.floating_reveal_closed_width() > 0.0 {
+                0.0
+            } else {
+                window.viewport_size().width.as_f32() - width
+            };
             let card = app.floating_reveal_card_inset(content) > 0.0;
             let joins_rail = app.floating_panel_joins_rail(content);
             // Joined to the rail, the panel's last point is the work area card's edge, which the
@@ -511,6 +516,7 @@ impl GhostexGpuiApp {
                 ) {
                     return;
                 }
+                app.sidebar_rail_tooltip_panel_opened(cx);
                 if content.agents_column {
                     // The sessions column just came back on screen in a second window, so every
                     // gate that reads `agents_workspace_visible()` is reconciled at this boundary,
@@ -625,6 +631,7 @@ impl GhostexGpuiApp {
             self.reconcile_agents_pane_surfaces(cx);
             self.update_active_mode_cef_child_visibility(cx);
         }
+        self.place_sidebar_rail_tooltip(cx);
         cx.notify();
     }
 }

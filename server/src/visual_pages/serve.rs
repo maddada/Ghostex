@@ -142,30 +142,26 @@ pub(crate) async fn serve(
             None
         };
         let page = read_page(&gxserver_state_dir, &id)?;
-        let page = if assets {
-            assets::split_page_at(page, &id, &prefix)
-        } else {
-            page
-        };
-        let page = match String::from_utf8(page) {
-            Ok(html) if broadcast => super::broadcast_mask::masked_page(html).into_bytes(),
-            Ok(html) => html.into_bytes(),
-            Err(error) => error.into_bytes(),
-        };
-        // A page shown through the computer it is linked from asks that way for its recordings too.
-        let page = if prefix.is_empty() {
-            page
-        } else {
-            super::shared::with_video_prefix(page, &prefix)
-        };
-        let body = Bytes::from(render(page, record.as_ref(), page_script, &policy, note));
+        let body = Bytes::from(page_body(
+            page,
+            &id,
+            &prefix,
+            record.as_ref(),
+            &policy,
+            note,
+            PageAsked {
+                page_script,
+                assets,
+                broadcast,
+            },
+        ));
         serve_lane::keep(key, body.clone());
         Some(body)
     })
     .await
     .flatten();
     let Some(page) = page else {
-        return status(StatusCode::NOT_FOUND);
+        return gone();
     };
     // No token reaches this route, so no client; counted once an hour (capture.rs).
     crate::telemetry::feature_used("live_page", "opened", None);
@@ -188,6 +184,48 @@ pub(crate) async fn serve(
         }
     }
     response
+}
+
+/// How a page was asked for, and whether Broadcast mode is on.
+#[derive(Clone, Copy)]
+struct PageAsked {
+    page_script: bool,
+    assets: bool,
+    broadcast: bool,
+}
+
+/// The stored `page` as this response sends it: its large pictures split out, its text masked, and
+/// today's built-in block with `policy` and `record` in it.
+fn page_body(
+    page: Vec<u8>,
+    id: &str,
+    prefix: &str,
+    record: Option<&serde_json::Value>,
+    policy: &str,
+    note: Option<&str>,
+    asked: PageAsked,
+) -> Vec<u8> {
+    let page = if asked.assets {
+        assets::split_page_at(page, id, prefix)
+    } else {
+        page
+    };
+    let page = match std::str::from_utf8(&page) {
+        Ok(html) if asked.broadcast => super::broadcast_mask::masked_page(html).into_bytes(),
+        _ => page,
+    };
+    // A page shown through the computer it is linked from asks that way for its recordings too.
+    let page = if prefix.is_empty() {
+        page
+    } else {
+        super::shared::with_video_prefix(page, prefix)
+    };
+    let body = render(page, record, asked.page_script, policy, note);
+    if asked.broadcast {
+        super::broadcast_mask::with_marker(body)
+    } else {
+        body
+    }
 }
 
 /// The read-only note of a page a v1 coordinator's Resources list opened (`?gx-readonly=1`).
@@ -235,6 +273,35 @@ pub(super) fn in_head(html: String, script: &str) -> String {
     let mut out = html;
     out.insert_str(at, script);
     out
+}
+
+/// What a page's address answers once the page is gone, in words the reader's page window, browser
+/// or phone shows, instead of an empty 404.
+fn gone() -> RoutedResponse {
+    const GONE_PAGE: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+        <title>This page is gone</title><style>:root{color-scheme:light dark}\
+        body{display:grid;place-content:center;min-height:90vh;margin:0;padding:0 24px;\
+        font:16px/1.5 system-ui,sans-serif;text-align:center}h1{font-size:20px;margin:0 0 8px}\
+        p{margin:0;opacity:.7}</style></head><body><h1>This page is gone</h1>\
+        <p>It was deleted, so there is nothing left to answer here.</p></body></html>";
+    let mut response = (StatusCode::NOT_FOUND, GONE_PAGE).into_response();
+    for (name, value) in [
+        (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+        (
+            header::CONTENT_SECURITY_POLICY,
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+        ),
+        (header::CACHE_CONTROL, "no-store"),
+    ] {
+        response
+            .headers_mut()
+            .insert(name, HeaderValue::from_static(value));
+    }
+    RoutedResponse {
+        endpoint_path: None,
+        response,
+    }
 }
 
 fn status(code: StatusCode) -> RoutedResponse {
@@ -497,6 +564,11 @@ fn push_state_script(
         if let Some(jobs) = record["answerDeliveries"].as_object() {
             let failures: serde_json::Map<String, serde_json::Value> = jobs
                 .iter()
+                // A card sent on its own shows its own state (`sentCards`).
+                // A change request that failed is back in the page's change box (`changeUnsent`).
+                .filter(|(key, _)| {
+                    !super::cards::is_card_job(key) && !super::change_send::is_change_job(key)
+                })
                 .filter_map(|(key, job)| {
                     job["failure"]
                         .as_str()
@@ -513,8 +585,14 @@ fn push_state_script(
                 state["deliveryPending"] = serde_json::Value::Bool(true);
             }
         }
+        if let Some(cards) = super::cards::served_cards(record) {
+            state["sentCards"] = cards;
+        }
         if let Some(cr) = record.get("changeRequest") {
             state["changeRequest"] = cr.clone();
+        }
+        if let Some(words) = super::change_send::unsent_words(record) {
+            state["changeUnsent"] = words;
         }
         if let Some(w) = record
             .get("withdrawn")
@@ -584,6 +662,83 @@ mod tests {
         let start = html.find("ghostex.__state(").unwrap() + "ghostex.__state(".len();
         let end = start + html[start..].find(");</script>").unwrap();
         serde_json::from_str(&html[start..end]).unwrap()
+    }
+
+    const ID: &str = "0123456789abcdef0123456789abcdef";
+
+    /// The page as the app asks for it (`?gx-assets=1`), published with an old block, and the
+    /// policy its response header carries.
+    fn served_with_a_picture(broadcast: bool, picture_bytes: usize) -> (String, String) {
+        use base64::Engine as _;
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.resize(picture_bytes, 7);
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let page = format!(
+            "<!doctype html><html><head>{}<title>t</title></head><body><p>me@example.com</p>\
+             <figure><img src=\"data:image/png;base64,{data}\" alt=\"\"></figure></body></html>",
+            current_block().replace("window.", "window.old=1;window.")
+        );
+        let policy = served_policy(ID, Some("127.0.0.1:58744"), true);
+        let body = page_body(
+            page.into_bytes(),
+            ID,
+            "",
+            None,
+            &policy,
+            None,
+            PageAsked {
+                page_script: false,
+                assets: true,
+                broadcast,
+            },
+        );
+        (String::from_utf8(body).unwrap(), policy)
+    }
+
+    #[test]
+    fn a_page_in_broadcast_mode_may_load_its_own_pictures() {
+        for picture_bytes in [20_000, 6_000_000] {
+            for broadcast in [false, true] {
+                let (html, policy) = served_with_a_picture(broadcast, picture_bytes);
+                assert!(html.contains(&format!("src=\"/visual/{ID}/asset/")));
+                // The page's own policy tag is the response's, so it allows the picture's address.
+                assert_eq!(
+                    html.matches("http-equiv=\"Content-Security-Policy\"")
+                        .count(),
+                    1
+                );
+                assert!(
+                    html.contains(&format!("content=\"{policy}\"")),
+                    "{broadcast}"
+                );
+                // Today's block, not the one the page was published with.
+                assert!(!html.contains("window.old=1"), "{broadcast}");
+                assert_eq!(html.contains("window.__gxBroadcast=true"), broadcast);
+                assert_eq!(html.contains("me@example.com"), !broadcast);
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_left_in_a_masked_page_keeps_every_byte() {
+        // Base64 that holds what the detector looks for: a key's prefix and long random runs.
+        let data = format!(
+            "iVBORw0KGgo{}sk-ant-api03{}==",
+            "Ab9/".repeat(400_000),
+            "xoxb".repeat(9)
+        );
+        for tag in [
+            format!("<img src=\"data:image/png;base64,{data}\" alt=\"\">"),
+            format!("<img alt=x src='data:image/png;base64,{data}'>"),
+            format!("<img src=data:image/png;base64,{data}>"),
+            format!("<style>.a{{background:url(data:image/png;base64,{data})}}</style>"),
+            format!("<div style=\"background:url(data:image/png;base64,{data})\"></div>"),
+        ] {
+            let page = format!("<html><head></head><body>{tag}<p>me@example.com</p></body></html>");
+            let masked = super::super::broadcast_mask::masked_page(&page);
+            assert!(masked.contains(&tag), "{}", &tag[..40]);
+            assert!(!masked.contains("me@example.com"));
+        }
     }
 
     #[test]

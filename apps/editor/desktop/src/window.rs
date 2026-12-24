@@ -265,7 +265,7 @@ fn build_webview(builder: WebViewBuilder<'_>, window: &Window) -> wry::Result<We
     use wry::WebViewBuilderExtUnix;
     let vbox = window
         .default_vbox()
-        .ok_or_else(|| wry::Error::Message("missing GTK vbox".into()))?;
+        .ok_or_else(|| wry::Error::Io(std::io::Error::other("missing GTK vbox")))?;
     builder.build_gtk(vbox)
 }
 

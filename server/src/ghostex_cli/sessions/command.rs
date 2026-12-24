@@ -51,7 +51,13 @@ pub fn sessions_command(args: &[String]) -> CliResult<()> {
         print!("{printed}");
         return Ok(());
     }
-    let result = fetch_session_list_result(flags, true)?;
+    // Only the full JSON shows more than the rows.
+    let parts = if flags.truthy("json") && flags.truthy("full") {
+        ListParts::Everything
+    } else {
+        ListParts::Sessions
+    };
+    let result = fetch_session_list_result(flags, parts, true)?;
     if flags.truthy("json") {
         if flags.truthy("full") {
             print_json(&result);
@@ -75,7 +81,7 @@ pub fn sessions_command(args: &[String]) -> CliResult<()> {
 /// (server/src/server/sessions_list_stream.rs), so both carry the same fields. `write_cache` keeps
 /// the CLI's local fallback copy; gxserver itself, which is the source, passes false.
 pub(crate) fn mobile_summary_value(flags: &Flags, write_cache: bool) -> CliResult<Value> {
-    let result = fetch_session_list_result(flags, write_cache)?;
+    let result = fetch_session_list_result(flags, ListParts::Everything, write_cache)?;
     let settings = crate::ghostex_cli::settings::read_settings_file().unwrap_or_default();
     // The phone lists no Actions while the Actions extension is off on this computer.
     let actions_on = ghostex_settings_catalog::built_in_extensions::enabled(
@@ -354,7 +360,7 @@ fn normalize_required_project_id(value: Option<String>, command_name: &str) -> C
     let project_id = value.unwrap_or_default().trim().to_string();
     if project_id.is_empty() {
         return Err(CliError::Other(format!(
-            "{command_name} requires --project-id until gxserver active-project routing lands."
+            "{command_name} needs a project: add --project-id <id>. Run `ghostex projects` to see the ids."
         )));
     }
     Ok(project_id)

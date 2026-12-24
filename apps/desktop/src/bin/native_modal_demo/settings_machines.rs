@@ -10,7 +10,8 @@
 //! `machines-windows` and `machines-windows-integrations` (Agents and Integrations, Kubuntu VM
 //! picked and answering as Windows: the Developer Mode notice; `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS=
 //! '{"settingsModalNavigation":{"windowsLinkNoticeHiddenMachines":["remote-1"]}}'` shows it hidden).
-//! `machines-accounts` (Accounts, Kubuntu VM picked, as a remote session's Reconnect opens it) and
+//! `machines-accounts` (Accounts, Kubuntu VM picked, as a remote session's Reconnect opens it),
+//! `machines-accounts-open` (Accounts on this computer, to switch to Kubuntu VM from there) and
 //! `machines-accounts-unreachable` (Accounts opened on M5, whose SSH failed: the can't-reach line)
 //! answer Accounts from two real test gxservers instead of a script: `/api/agentAccounts` on this
 //! computer goes to the one `GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV` names, and Kubuntu VM's to the one
@@ -61,6 +62,7 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
             json!({ "initialTab": "dictation", "initialMachineId": "remote-1" })
         }
         "machines-accounts" => json!({ "initialTab": "accounts", "initialMachineId": "remote-1" }),
+        "machines-accounts-open" => json!({ "initialTab": "accounts" }),
         "machines-extensions" => {
             json!({ "initialTab": "extensions", "initialMachineId": "remote-1" })
         }
@@ -153,7 +155,7 @@ fn linux_rpc(state: &str, path: &str, params: &Value) -> Result<Value, String> {
             { "id": "gh", "supported": true, "label": "GitHub CLI", "installed": true, "version": "2.60.0", "managed": true, "actions": ["update", "reinstall", "uninstall"], "updateAvailable": true, "latestVersion": "2.62.0" },
             { "id": "glab", "supported": true, "label": "GitLab CLI", "installed": true, "source": "system", "actions": [], "notAnswering": "`glab --version` didn't answer within 5 seconds, so Ghostex stopped it." },
             { "id": "geminiApi", "supported": true, "label": "Gemini API CLI", "description": "Gemini from the shell for any agent, on your own API key.", "installed": false, "actions": ["install"], "installPlan": "Downloads Gemini API CLI from Google's GitHub releases, checks it against the published checksum and puts it in Ghostex's tools folder.", "configure": { "command": "gemini-api configure", "runInTerminal": "geminiApiConfigure" } },
-            { "id": "trycua", "label": "Fast Computer Use", "supported": true, "installed": true, "version": "0.6.2", "source": "system", "actions": ["update", "reinstall", "uninstall"], "updateAvailable": false, "permissionNote": "Installed, but it can't control that Mac yet. Only someone at that Mac can allow Accessibility and Screen Recording: in Ghostex's Settings > Integrations there, or System Settings > Privacy & Security." },
+            { "id": "trycua", "label": "Fast Computer Use", "supported": true, "installed": true, "version": "0.6.2", "source": "system", "actions": ["update", "reinstall", "uninstall"], "updateAvailable": false, "permissionNote": "Installed, but it can't control that Mac yet. Only someone at that Mac can allow Accessibility and Screen Recording: in Ghostex's Settings > macOS Permissions there." },
             { "id": "spaceo", "label": "SpaceO", "supported": true, "installed": false, "actions": ["install"], "installPlan": "Runs SpaceO's official installer from GitHub in the background.", "job": { "id": "spaceo-install", "operation": "install", "status": "failed", "output": "curl: (6) Could not resolve host: raw.githubusercontent.com", "error": "The installer exited with status 6.", "runInTerminal": "toolInstall:spaceo" } }
         ] })),
         ("/api/machineIntegrations", _) => Ok(json!({

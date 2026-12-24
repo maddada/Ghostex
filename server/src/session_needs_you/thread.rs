@@ -137,6 +137,11 @@ pub(crate) fn add_for_thread_with(
     // `needs-you add` rules, whereas a worker thread calling `coordinator item ask` directly sets
     // `fromThread` without `fromNeedsYou` and must still run every `item ask` guard (work.rs).
     params.insert("fromNeedsYou".into(), json!(true));
+    if let Some(target) = &new.screen_target {
+        if let Ok(value) = serde_json::to_value(target) {
+            params.insert("screenTarget".into(), value);
+        }
+    }
     let (item, _) =
         handle_work_request(db, &coordinator, &threads, &params, ask_floor, &chat_tags)?;
     let tag = item["asks"]
@@ -188,6 +193,75 @@ pub(crate) fn add_for_thread_with(
         "coordinatorSessionId": coordinator.1,
         "item": item["ref"],
     }))
+}
+
+/// Files what a finished worker still needs from the user, before the worker closes by itself
+/// (server/finished_worker_runtime.rs). It goes on the worker's latest line of work, even a finished
+/// one, which is finished again once it is answered; else on a line of its own, named after the
+/// worker. An answer goes to the worker and opens it again; for one on another computer it goes to
+/// the coordinator. Returns the ask's tag.
+pub(crate) fn add_left_over_ask(
+    db: &Connection,
+    coordinator: &SessionKey,
+    worker: &WorkThread,
+    worker_title: &str,
+    title: &str,
+    detail: &str,
+) -> Result<String, DomainStateError> {
+    let threads = crate::coordinators::cached_thread_rows(coordinator);
+    let latest = list_work_items(db, coordinator)?
+        .iter()
+        .filter(|item| item.dropped_at.is_none() && item.threads.contains(worker))
+        .max_by(|left, right| left.updated_at.cmp(&right.updated_at))
+        .map(|item| item.number);
+    let number = match latest {
+        Some(number) => number,
+        None => {
+            let mut params = Map::new();
+            params.insert("op".into(), json!("add"));
+            let name = if worker_title.trim().is_empty() {
+                title
+            } else {
+                worker_title.trim()
+            };
+            // An item's title may be 180 long, a session's longer.
+            params.insert(
+                "title".into(),
+                json!(name.chars().take(120).collect::<String>()),
+            );
+            // Its next point finds the same line of work.
+            params.insert("threadServerId".into(), json!(worker.server_id));
+            params.insert("threadProjectId".into(), json!(worker.project_id));
+            params.insert("threadSessionId".into(), json!(worker.session_id));
+            let (added, _) =
+                handle_work_request(db, coordinator, &threads, &params, 0, &Default::default())?;
+            added["number"].as_i64().unwrap_or_default()
+        }
+    };
+    let ask_floor =
+        crate::session_chat_open_questions::highest_question_tag(&coordinator.0, &coordinator.1)
+            .max(super::api::highest_tag(db, coordinator));
+    let mut params = Map::new();
+    params.insert("op".into(), json!("ask"));
+    params.insert("item".into(), json!(format!("W{number}")));
+    params.insert("text".into(), json!(title));
+    params.insert("detail".into(), json!(detail));
+    params.insert("fromNeedsYou".into(), json!(true));
+    if worker.server_id.is_empty() {
+        params.insert("fromThread".into(), json!(worker));
+    }
+    let chat_tags =
+        crate::session_chat_open_questions::asked_question_tags(&coordinator.0, &coordinator.1);
+    let (item, _) = handle_work_request(db, coordinator, &threads, &params, ask_floor, &chat_tags)?;
+    Ok(item["asks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|ask| ask["open"] == true)
+        .filter_map(|ask| ask["tag"].as_str())
+        .max_by_key(|tag| tag.trim_start_matches('Q').parse::<u64>().unwrap_or(0))
+        .unwrap_or_default()
+        .to_string())
 }
 
 /// The thread's to-dos still open on its coordinator, as `needs-you list` prints them.
@@ -370,12 +444,16 @@ pub(crate) fn forward_answer(
         None
     };
     let message = format!("{}: {answer}", ask.tag);
+    // CDXC:Coordinators 2026-12-24 WHY: a closed session's queued rows wait until someone opens it
+    // (scheduler.rs `not_running_head`), so the answer to a worker that closed would never arrive.
+    // Held as a startup send, it wakes the session.
+    let wakes = crate::presentation::effective_lifecycle_state(&session) != "running";
     crate::session_chat_queue::enqueue_session_chat_prompt(
         db,
         &ask.thread.0,
         &ask.thread.1,
         &message,
-        false,
+        wakes,
     )
     .ok()?;
     let reopened = reopen_plan.is_some_and(|plan| {
@@ -398,4 +476,89 @@ pub(crate) fn forward_answer(
         ),
     );
     Some((ask.thread.clone(), reopened))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answering_what_a_closed_worker_left_opens_and_wakes_it() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::storage::run_gxserver_migrations(&mut db).unwrap();
+        let repository = DomainRepository::new(&db, "S1t");
+        let project = repository
+            .create_project(
+                json!({ "name": "Shop", "path": std::env::temp_dir() })
+                    .as_object()
+                    .unwrap(),
+            )
+            .unwrap()["projectId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let session = || {
+            repository
+                .create_session(
+                    json!({ "agentId": "claude", "kind": "agent", "projectId": project, "title": "Coat photos" })
+                        .as_object()
+                        .unwrap(),
+                    false,
+                )
+                .unwrap()["sessionId"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let (coordinator, worker) = (session(), session());
+        db.execute(
+            "INSERT INTO coordinators (projectId, sessionId, createdAt, updatedAt) VALUES (?1, ?2, 'x', 'x')",
+            [&project, &coordinator],
+        )
+        .unwrap();
+        crate::coordinators::link_thread(&db, &project, &worker, &project, &coordinator, "task")
+            .unwrap();
+        crate::coordinators::set_thread_resolved(&db, &project, &worker, true).unwrap();
+        let coordinator = (project.clone(), coordinator);
+        let thread = WorkThread {
+            server_id: String::new(),
+            project_id: project.clone(),
+            session_id: worker.clone(),
+        };
+        let tag = add_left_over_ask(
+            &db,
+            &coordinator,
+            &thread,
+            "Coat photos",
+            "Are the three coat photos sharp enough?",
+            "The blue one was taken in low light.",
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE sessions SET lifecycleState = 'stopped' WHERE sessionId = ?1",
+            [&worker],
+        )
+        .unwrap();
+
+        let item = list_work_items(&db, &coordinator)
+            .unwrap()
+            .into_iter()
+            .find(|item| item.asks.iter().any(|ask| ask.tag == tag && ask.is_open()))
+            .expect("the question is open on a line of work");
+        let params = json!({
+            "op": "answer", "projectId": coordinator.0, "sessionId": coordinator.1,
+            "item": item.reference(), "ask": tag, "answer": "Yes, keep them",
+        });
+        let params = params.as_object().unwrap();
+        let ask = thread_ask_of(&db, "/api/coordinatorWork", params).expect("the worker's own");
+        let forwarded = forward_answer(&db, &repository, &ask, params);
+
+        assert_eq!(forwarded, Some(((project.clone(), worker.clone()), true)));
+        let queue = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
+            &db, &project, &worker,
+        );
+        let head = queue.deliverable_head().expect("the answer waits for it");
+        assert_eq!(head.text, format!("{tag}: Yes, keep them"));
+        assert!(head.startup_send, "it wakes a closed session");
+    }
 }

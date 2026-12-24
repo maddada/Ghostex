@@ -655,7 +655,7 @@ impl GhostexGpuiApp {
     /// that computer, the rest in gxserver.
     pub(crate) fn install_updates(&mut self, ids: Vec<String>, cx: &mut gpui::Context<Self>) {
         let mut gx_ids = Vec::new();
-        // An update that needs the password on its computer opens a terminal there (password.rs).
+        // An update that needs the password on its computer asks for it in a popup (password.rs).
         let ids = self.take_password_updates(ids, cx);
         with_snapshot(|snapshot| {
             for id in &ids {

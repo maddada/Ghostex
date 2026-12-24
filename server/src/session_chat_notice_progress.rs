@@ -46,7 +46,7 @@ fn instance(notice: &SessionChatTerminalNotice) -> String {
     format!("{}\n{}", notice.identity(), notice.detected_at)
 }
 
-/// Whether an agent's error message is it reporting a usage limit: Claude's "You've hit your session limit", "You've reached your weekly limit" and "You're out of usage credits", Codex's "hit your usage limit", and a Codex turn that ended on a 429 (the usage-limit screen rule in session_chat_notice/rules.rs says why).
+/// Whether an agent's error message is it reporting a usage limit: Claude's "You've hit your session limit", "You've reached your weekly limit", "You're out of usage credits" and "You're out of extra usage", Codex's "hit your usage limit" and the other three its screen rule knows (spend cap, workspace credits, quota), and a Codex turn that ended on a 429 (the usage-limit screen rule in session_chat_notice/rules.rs says why).
 /// Shared by the transcript scan below and the Native chat's failed-turn notice (session_chat_options/detection.rs), so both paths call the same words a limit.
 pub(crate) fn usage_limit_error_message(message: &str) -> bool {
     let text = message.to_lowercase();
@@ -54,6 +54,10 @@ pub(crate) fn usage_limit_error_message(message: &str) -> bool {
         || text.contains("last status: 429")
         || text.contains("unexpected status 429")
         || text.contains("out of usage credits")
+        || text.contains("out of extra usage")
+        || text.contains("your workspace is out of credits")
+        || text.contains("hit your spend cap")
+        || text.contains("quota exceeded. check your plan")
         || ((text.contains("hit your") || text.contains("reached your")) && text.contains("limit"))
 }
 
@@ -237,6 +241,47 @@ fn lift_switch_suppression_after(
     runtime.remove("accountSuppressedUsageNotice");
     runtime.remove("accountSuppressedUsageNoticeAt");
     let _ = crate::accounts::endpoint::update_session(repository, row, runtime);
+}
+
+/// BLOCKING (a bounded transcript tail read, kept while the file is unchanged). When the agent last
+/// answered and when it last recorded a usage limit, in milliseconds.
+fn answer_and_limit(session: &Value) -> Option<(Option<i64>, Option<i64>)> {
+    static MEMO: std::sync::LazyLock<
+        crate::file_memo::FileMemo<Option<(Option<i64>, Option<i64>)>>,
+    > = std::sync::LazyLock::new(crate::file_memo::FileMemo::new);
+    let agent = crate::session_chat_follower::session_chat_agent_for_session(session);
+    let path = crate::session_chat::resolve_session_chat_transcript_path(
+        crate::session_chat::resolve_session_chat_transcript_agent(agent.as_deref())?,
+        session
+            .pointer("/runtimeSettings/agentSessionId")
+            .and_then(Value::as_str),
+        session
+            .pointer("/runtimeSettings/agentSessionPath")
+            .and_then(Value::as_str),
+    )?;
+    MEMO.get_or_read(&path, || {
+        let text = crate::session_chat_options::transcript_tail_text(&path).ok()?;
+        let scan = scan_transcript(&text, None);
+        Some((scan.response_at, scan.usage_limit_error_at))
+    })
+}
+
+/// BLOCKING, as `answer_and_limit`. When the agent last wrote something of its own, an error record
+/// of its CLI's not counted; `None` when its conversation cannot be read or holds nothing of the
+/// agent's.
+pub(crate) fn last_answer_at(session: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    answer_and_limit(session)?
+        .0
+        .and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
+}
+
+/// BLOCKING, as `answer_and_limit`. When the agent recorded the usage limit its conversation ends
+/// on; `None` once it answered after it.
+pub(crate) fn open_usage_limit_at(session: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    let (answered, limit) = answer_and_limit(session)?;
+    limit
+        .filter(|at| answered.is_none_or(|answered| *at >= answered))
+        .and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
 }
 
 /// What one transcript tail says about a notice: when the agent last answered, and when it last recorded this error, a usage limit, a disabled account or a sign-in error.

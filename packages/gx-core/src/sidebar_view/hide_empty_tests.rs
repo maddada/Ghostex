@@ -10,7 +10,7 @@ use super::inputs::{SidebarHostInputs, SidebarSettings, SidebarUiState};
 use super::projects::ProjectMeta;
 use super::view::{GroupCore, GroupSummary, SessionRow, SessionView, SidebarView};
 
-fn plan(project: &str) -> GroupPlan {
+pub(super) fn plan(project: &str) -> GroupPlan {
     GroupPlan {
         group_id: format!("project:{project}"),
         storage_id: project.to_string(),
@@ -23,10 +23,16 @@ fn plan(project: &str) -> GroupPlan {
         machine_names: Vec::new(),
         action_target: None,
         folded_worktrees: Vec::new(),
+        lane: None,
     }
 }
 
-fn build(project: &str, sessions: usize, is_active: bool, tag_filtered_out: bool) -> GroupBuild {
+pub(super) fn build(
+    project: &str,
+    sessions: usize,
+    is_active: bool,
+    tag_filtered_out: bool,
+) -> GroupBuild {
     let rows: Vec<SessionView> = (0..sessions)
         .map(|index| SessionView {
             row: Arc::new(SessionRow {
@@ -64,6 +70,8 @@ fn build(project: &str, sessions: usize, is_active: bool, tag_filtered_out: bool
             machine_names: Vec::new(),
             action_target: None,
             folded_worktrees: Vec::new(),
+            lane: None,
+            all: Default::default(),
         }),
         store_rows: rows,
         tag_filtered_out,
@@ -96,6 +104,7 @@ fn view_of(
     let summaries = BTreeMap::new();
     let any = || true;
     assemble(AssembleInput {
+        placed: &Default::default(),
         plans: &plans,
         builds: &builds,
         meta: &meta,
@@ -105,6 +114,7 @@ fn view_of(
         joined_spaces: Default::default(),
         spaces: None,
         spaces_enabled: false,
+        previous_spaces: &[],
         autopilot: Default::default(),
         collections: CollectionsState::default(),
         local_machine_loaded: true,

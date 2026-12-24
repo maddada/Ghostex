@@ -19,6 +19,15 @@ pub(crate) struct CaptureTargetSession {
     pub(crate) last_interaction_at: Option<String>,
     /// The session focused in the main window, the one the sidebar marks active.
     pub(crate) focused: bool,
+    pub(crate) coordinator: bool,
+    /// The one of its project's coordinators that work goes to first.
+    pub(crate) main_coordinator: bool,
+    /// `None` for a plain terminal, which nothing said can go to.
+    pub(crate) agent_icon: Option<String>,
+    /// Nothing was sent in it yet.
+    pub(crate) draft: bool,
+    /// The sidebar session id of the coordinator it is a thread of.
+    pub(crate) parent: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -105,6 +114,14 @@ impl GhostexGpuiApp {
                             sleeping: row.lifecycle_state == "sleeping",
                             last_interaction_at: row.last_interaction_at.clone(),
                             focused,
+                            coordinator: row.is_coordinator,
+                            main_coordinator: row.is_main_coordinator,
+                            agent_icon: row.agent_icon.clone(),
+                            draft: row.is_draft,
+                            parent: row
+                                .coordinator_parent
+                                .as_ref()
+                                .map(|parent| parent.to_sidebar_session_id()),
                         })
                         .collect(),
                 });

@@ -10,6 +10,14 @@
 use crate::GhostexGpuiApp;
 
 impl GhostexGpuiApp {
+    /// The window goes to its other layout, Ghostex Classic or Flow, which has `session` open. The
+    /// picked Space stays: only a session the user opens brings its Space along.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn gx_store_space_stays_for(&mut self, session: &ghostex_gx_core::SessionKey) {
+        let row = session.to_sidebar_session_id();
+        let _ = self.gx_store.sidebar_ui.take_followed_session(Some(&row));
+    }
+
     /// Remembers the focused row under its Space, and moves the section into that Space while
     /// `sidebarSpaceFollowActiveSession` is on. Both halves of `rememberNativeSidebarFocus`, which
     /// ran on every focus change.
@@ -27,6 +35,16 @@ impl GhostexGpuiApp {
         // comparison said the focused row had not changed, so the memory a Space switch restores
         // was never written for the session the launch focused and the section never followed it.
         if !self.gx_store_sidebar_list_ready() {
+            return;
+        }
+        // Nor while Ghostex Flow's lanes are not read yet.
+        #[cfg(not(ghostex_web))]
+        if self.islands_on() && self.gx_store_flow_list().is_none() {
+            return;
+        }
+        // Nor before Ghostex Classic knows where chats were put: a start would open the Space of the
+        // restored chat's own project instead of the one it stands in.
+        if !self.gx_store_chat_places_known() {
             return;
         }
         let focused = self
@@ -49,6 +67,12 @@ impl GhostexGpuiApp {
         let Some(focused) = focused else {
             return;
         };
+        #[cfg(not(ghostex_web))]
+        if let Some(session) = self.gx_store.core.focus().focused_session.clone()
+            && self.gx_store_flow_follow_space(&session, cx)
+        {
+            return;
+        }
         let resolved = {
             let store = &self.gx_store;
             ghostex_gx_core::space_for_focused_row(

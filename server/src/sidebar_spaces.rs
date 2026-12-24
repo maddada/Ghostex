@@ -28,7 +28,7 @@ zero members still exists so the user can fill it later.
 */
 
 const SIDEBAR_SPACES_METADATA_KEY: &str = "sidebarSpaces";
-const MAX_SPACES: usize = 256;
+pub(crate) const MAX_SPACES: usize = 256;
 const MAX_MEMBER_IDS_PER_LIST: usize = 512;
 const MAX_ID_CHARS: usize = 256;
 const MAX_NAME_CHARS: usize = 256;
@@ -114,7 +114,8 @@ fn carry_space_workspace_ids(state: &Value, previous: &Value) -> Value {
             .and_then(|spaces| spaces.get(space_id.trim()));
         // `logo` likewise (CDXC:Spaces 2026-12-07 in gx-protocol side_state.rs `is_space_logo`): a
         // client older than it must not erase a logo; newer clients always write it (`null` clears).
-        for field in ["workspaceId", "hidden", "logo"] {
+        // `iconSource` likewise (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs).
+        for field in ["workspaceId", "hidden", "logo", "iconSource"] {
             if space.contains_key(field) {
                 continue;
             }
@@ -463,6 +464,13 @@ pub fn normalize_sidebar_spaces_state(state: &Value, collections_state: &Value) 
         {
             space["logo"] = Value::String(logo.to_string());
         }
+        if let Some(source) = space_state
+            .get("iconSource")
+            .and_then(Value::as_str)
+            .and_then(ghostex_gx_protocol::space_icon_source)
+        {
+            space["iconSource"] = Value::String(source.to_string());
+        }
         spaces.insert(space_id.clone(), space);
         order.push(space_id);
     }
@@ -559,4 +567,39 @@ fn trimmed_bounded_text(value: Option<&Value>, max_chars: usize) -> Option<Strin
 
 fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+#[cfg(test)]
+mod icon_source_tests {
+    use super::*;
+
+    fn document(fields: Value) -> Value {
+        let mut space = json!({ "spaceId": "work", "name": "Work", "icon": "rocket",
+            "color": "#3f8fc7", "memberCollectionIds": [], "memberProjectIds": [] });
+        for (key, value) in fields.as_object().expect("fields") {
+            space[key] = value.clone();
+        }
+        json!({ "order": ["work"], "spaces": { "work": space } })
+    }
+
+    fn stored(write: &Value, previous: &Value) -> Value {
+        let carried = carry_space_workspace_ids(write, previous);
+        let state = normalize_sidebar_spaces_state(&carried, &json!({}));
+        state["spaces"]["work"]["iconSource"].clone()
+    }
+
+    #[test]
+    fn an_older_clients_write_keeps_the_icon_choice_and_null_clears_it() {
+        let following = document(json!({ "iconSource": "firstProject:color" }));
+        assert_eq!(stored(&following, &json!({})), json!("firstProject:color"));
+        let older = document(json!({ "name": "Renamed" }));
+        assert_eq!(stored(&older, &following), json!("firstProject:color"));
+        let cleared = document(json!({ "iconSource": null }));
+        assert_eq!(stored(&cleared, &following), Value::Null);
+        // A newer version's word this one does not know is kept; nonsense is not.
+        let newer = document(json!({ "iconSource": "emoji" }));
+        assert_eq!(stored(&newer, &json!({})), json!("emoji"));
+        let nonsense = document(json!({ "iconSource": "<script>" }));
+        assert_eq!(stored(&nonsense, &json!({})), Value::Null);
+    }
 }

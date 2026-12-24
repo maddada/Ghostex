@@ -13,6 +13,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::menus::effort_guide::EffortGuide;
 use crate::menus::picker::agents::picker_agent;
 use crate::menus::picker::model_picker::ModelPickerProvider;
 
@@ -260,6 +261,9 @@ pub struct ModelMenuRow {
     /// level is missing or unoffered (no level is marked as current). Other rows use the session
     /// level, else the model's default, else the middle of its list.
     pub effort: String,
+    /// The line above this row's levels (`effort_guide.rs`). Filled with `efforts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort_intro: Option<String>,
     /// In a coordinator's chat, `effort` is Low or below, which may give a degraded experience
     /// (gx-protocol `coordinator_effort_may_degrade`); a renderer stepping to another level reads
     /// that level's own flag in `efforts`. Filled by the projection.
@@ -276,6 +280,9 @@ pub struct ModelMenuRow {
 pub struct ModelMenuEffort {
     pub value: String,
     pub label: String,
+    /// What the Reasoning list says beside the level.
+    #[serde(flatten)]
+    pub guide: EffortGuide,
     /// In a coordinator's chat, the row's model at this level may give a degraded experience.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub degraded: bool,
@@ -291,9 +298,9 @@ pub struct ModelMenuTab {
     pub icon: Option<String>,
     pub name: String,
     pub active: bool,
-    /// Another agent's tab in a started session: its models hand the conversation off to that
-    /// agent's CLI. Set by [`crate::menus::picker::projection::model_menu_projection`].
-    #[serde(default)]
+    /// Another agent's tab in a chat whose computer can't switch it in place: its models open the
+    /// Handoff sheet. Set by [`crate::menus::picker::projection::model_menu_projection`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub handoff: bool,
 }
 
@@ -674,6 +681,7 @@ pub fn model_menu_rows_with_side_list(
         show_agent: favorites_tab,
         efforts: Vec::new(),
         effort: String::new(),
+        effort_intro: None,
         degraded: false,
         side_list: None,
         entry: ModelMenuEntry {
@@ -702,6 +710,7 @@ pub fn model_menu_rows_with_side_list(
             show_agent: false,
             efforts: Vec::new(),
             effort: String::new(),
+            effort_intro: None,
             degraded: false,
             side_list: Some(ModelMenuSideListRow {
                 id: format!("{MODEL_MENU_SIDE_LIST_PREFIX}{}", side_list.id),

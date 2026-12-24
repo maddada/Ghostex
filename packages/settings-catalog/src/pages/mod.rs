@@ -6,6 +6,7 @@ mod agents;
 mod autopilot;
 mod background_model;
 mod beads;
+mod broadcast_mode;
 mod browser_profiles;
 mod browser_use;
 mod cloud_boxes;
@@ -19,6 +20,7 @@ mod extensions;
 mod freefall;
 mod grok_bot;
 mod integrations;
+mod mac_permissions;
 mod media_gen;
 mod open_targets;
 mod os_integration;
@@ -34,6 +36,8 @@ mod updates;
 mod voice_agent;
 mod workspaces;
 
+pub use remote::{devices_page_title, DEVICES_PAGES};
+
 use crate::rows::Page;
 use crate::Platform;
 
@@ -43,6 +47,7 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         debugging::page(),
         about::page(),
         actions::page(),
+        broadcast_mode::page(),
         accounts::page(),
         coordinators::page(),
         permissions::page(),
@@ -72,5 +77,6 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         voice_agent::page(),
         freefall::page(),
         storage::page(),
+        mac_permissions::page(),
     ]
 }

@@ -210,6 +210,16 @@ pub(super) fn repo_tile(
     }
 }
 
+/// [`repo_tile`] beside the project's name: none at all while the open Space shows its first
+/// project's icon. A slim shelf row has no name, so it keeps its tile.
+pub(super) fn named_repo_tile(
+    card: &UnifiedCard,
+    appearance: &SidebarAppearance,
+    hud: &Value,
+) -> Option<AnyElement> {
+    (!card.hide_project_icon).then(|| repo_tile(card, appearance, show_project_icons(hud), false))
+}
+
 /// Whether a card drags onto the Agents panes, as a Project sidebar row does: a session on this
 /// computer or on a connected one (CDXC:RemoteMachines 2026-11-09 in native_sidebar/sessions.rs),
 /// never a browser tab.
@@ -261,6 +271,7 @@ impl GhostexGpuiApp {
             title: card.session.title().to_owned(),
             scale: appearance.scale,
             refused: Default::default(),
+            hint: Default::default(),
             // A local card kept the pinned drop it always had (`unified_pinned_drop_command` says
             // whether it takes it); a card of another computer that only drags to panes takes none.
             panes_only: !reorders
@@ -333,6 +344,7 @@ impl GhostexGpuiApp {
                 return;
             };
             view.update(app, |this, cx| {
+                this.native_sidebar.hint_rows.note(&bounds_id, bounds);
                 if this.native_sidebar.session_card_bounds.get(&bounds_id) != Some(&bounds) {
                     this.native_sidebar
                         .session_card_bounds
@@ -364,6 +376,9 @@ impl GhostexGpuiApp {
                     return;
                 }
                 app.close_sidebar_extension_view(window, cx);
+                if modifiers.alt && app.open_session_popup_beside_lanes(&session_id, cx) {
+                    return;
+                }
                 app.dispatch_native_sidebar_ui(
                     json!({"type": "selectSession", "sessionId": session_id, "mode": "focus"}),
                     cx,
@@ -449,11 +464,17 @@ impl GhostexGpuiApp {
         let project = crate::app::screenshot_mode::masked_string(card.repo_label.clone());
         let one_line = one_line_cards(hud);
         let title_line_only = card.in_group || one_line;
+        // What is being done to the chat now takes the slot, also under the pointer that asked.
+        let work = card.row.work_in_progress;
         // The strip of the Unified sidebar, or the status when the user turned every button off.
-        let strip = hovered
+        let strip = (hovered && work.is_none())
             .then(|| self.render_unified_card_strip(card, appearance, cx))
             .flatten();
-        let right: AnyElement = if let Some(strip) = strip {
+        let right: AnyElement = if let Some(work) = work {
+            crate::app::native_sidebar::sessions::session_time_label(work.label(), false, scale)
+                .flex_shrink_0()
+                .into_any_element()
+        } else if let Some(strip) = strip {
             strip
         } else {
             super::threads::folded_slot(card, appearance)
@@ -615,7 +636,7 @@ impl GhostexGpuiApp {
                         .h(px(CARD_PROJECT_LINE * scale))
                         .gap(px(6.0 * scale))
                         .when(!card.in_group, |line| {
-                            line.child(repo_tile(card, appearance, show_project_icons(hud), false))
+                            line.children(named_repo_tile(card, appearance, hud))
                         })
                         // CDXC:Sidebar 2026-10-30 DECISION:
                         // User: "make the pin icon not look like this, it should be the other pin icon we're using in the app already". A pinned card shows the filled pin the sidebar's Links list and account usage button use for something pinned (`pin-filled.svg`), at their 13px, not the `pin.svg` outline the user turned down before.

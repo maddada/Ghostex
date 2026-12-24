@@ -176,6 +176,8 @@ pub(crate) fn handle_publish_visual_page_http(
     }
     if !outcome.assigned_tags.is_empty() {
         payload["assignedTags"] = json!(outcome.assigned_tags);
+        // Every tag the page asks now, the author's own included, for the block `show` prints.
+        payload["questionTags"] = json!(outcome.question_tags);
     }
     if !outcome.retired.is_empty() {
         payload["retired"] = Value::Array(outcome.retired);
@@ -210,6 +212,7 @@ pub(crate) struct PublishOutcome {
     pub(crate) coordinator_ref: Option<String>,
     pub(crate) lead_ref: Option<String>,
     pub(crate) assigned_tags: Vec<String>,
+    pub(crate) question_tags: Vec<String>,
     pub(crate) retired: Vec<Value>,
     pub(crate) retire_not_found: Vec<Value>,
     pub(crate) retire_forbidden: Vec<Value>,
@@ -273,6 +276,10 @@ fn publish_page_detailed(
     route_worker_to_coordinator: bool,
     replaces: &[String],
 ) -> Result<PublishOutcome, PublishError> {
+    // Here too, so an older `ghostex` or another computer's page cannot get past it.
+    if let Some(refusal) = super::doubled_page_refusal(html) {
+        return Err(PublishError::Refused(refusal));
+    }
     let raw_publisher = session_ref
         .map(crate::agent_hooks::probing::parse_global_session_ref)
         .and_then(|parts| match parts {
@@ -395,6 +402,9 @@ fn publish_page_detailed(
     .map_err(PublishError::Io)?;
     if awaits_seen {
         let _ = note_awaits_seen(&state.paths.root_dir, &id);
+        if shows_pictures(html) {
+            let _ = super::store::note_has_pictures(&state.paths.root_dir, &id);
+        }
     }
     if let Some(origin) = &worker_origin {
         let from_thread = json!({
@@ -579,21 +589,26 @@ fn publish_page_detailed(
                     );
                 }
                 let source_key = source.map(|path| super::source_key_of(&path.to_string_lossy()));
-                crate::coordinators::record_unlinked_coordinator_page(
-                    &db,
-                    &origin.target_key,
-                    crate::coordinators::PendingPageLink {
-                        id: id.clone(),
-                        title: title.to_string(),
-                        thread_title: origin.thread_title.clone(),
-                        bucket,
-                        url,
-                        source: source_key,
-                        requested,
-                        recorded_at: chrono::Utc::now()
-                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                    },
-                );
+                // CDXC:Coordinators 2026-12-23 DECISION (Q1129 `one-place-no-auto-mirror`):
+                // v2 coordinators already get worker Live pages straight in Inbox and chat cards;
+                // never record legacy `coordinatorUnlinkedPages` entries that nag v2 to echo links.
+                if !crate::coordinators::is_coordinator_v2(&db, &origin.target_key) {
+                    crate::coordinators::record_unlinked_coordinator_page(
+                        &db,
+                        &origin.target_key,
+                        crate::coordinators::PendingPageLink {
+                            id: id.clone(),
+                            title: title.to_string(),
+                            thread_title: origin.thread_title.clone(),
+                            bucket,
+                            url,
+                            source: source_key,
+                            requested,
+                            recorded_at: chrono::Utc::now()
+                                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                        },
+                    );
+                }
             }
         }
     }
@@ -640,6 +655,7 @@ fn publish_page_detailed(
         coordinator_ref,
         lead_ref,
         assigned_tags,
+        question_tags: tags,
         retired,
         retire_not_found,
         retire_forbidden,
@@ -648,8 +664,10 @@ fn publish_page_detailed(
 
 /// Replaces placeholder tags (`tag="auto"`, `tag="Q?"`, `tag=""`) on `<gx-question>` elements and,
 /// when `retag_collisions` is true (parallel worker threads), any tag already taken in `owner`,
-/// with atomically reserved `Q<n>` tags from `session_needs_you::reserve_tag`.
-fn rewrite_question_tags_if_needed(
+/// with atomically reserved `Q<n>` tags from `session_needs_you::reserve_tag`. A question written
+/// without a tag gets one too on a worker's page and on a v2 coordinator's own, so both wait, are
+/// named and are answered alike.
+pub(super) fn rewrite_question_tags_if_needed(
     state: &AppState,
     owner: &(String, String),
     html: &str,
@@ -672,8 +690,15 @@ fn rewrite_question_tags_if_needed(
         || html.contains("tag=\"AUTO\"")
         || html.contains("tag=\"Q?\"")
         || html.contains("tag='Q?'")
-        || html.contains("tag=\"\"");
-    let has_missing_tag = retag_collisions && has_question_without_tag(html);
+        || html.contains("tag=\"\"")
+        || super::questions::parse_questions(html)
+            .iter()
+            .any(|question| {
+                !question.tag.trim().is_empty()
+                    && super::question_numbers::is_placeholder(&question.tag)
+            });
+    let has_missing_tag = has_question_without_tag(html)
+        && (retag_collisions || crate::coordinators::is_coordinator_v2(&db, owner));
     if !has_placeholder && !has_collision && !has_missing_tag {
         return (html.to_string(), Vec::new());
     }
@@ -686,7 +711,18 @@ fn rewrite_question_tags_if_needed(
         .unwrap_or(0);
     let mut floor = crate::session_chat_open_questions::highest_question_tag(&owner.0, &owner.1)
         .max(ask_max)
-        .max(crate::session_needs_you::highest_tag(&db, owner));
+        .max(crate::session_needs_you::highest_tag(&db, owner))
+        // The tags the author wrote on this page, so a question without one never gets the same.
+        .max(
+            existing
+                .iter()
+                .filter_map(|tag| tag.trim().strip_prefix(['Q', 'q'])?.parse::<u64>().ok())
+                .max()
+                .unwrap_or(0),
+        );
+    // Only a real tag gets a new attribute: the same words in the page's own script are inside a
+    // string there, which the added quotes would end.
+    let real: std::collections::HashMap<usize, usize> = question_tags(html).collect();
     let mut out = String::with_capacity(html.len() + 32);
     let mut cursor = 0;
     let mut remapped: Vec<(String, String)> = Vec::new();
@@ -699,18 +735,19 @@ fn rewrite_question_tags_if_needed(
             cursor = start + "<gx-question".len();
             continue;
         }
-        let Some(gt_rel) = html[start..].find('>') else {
+        let Some(end) = real
+            .get(&start)
+            .copied()
+            .or_else(|| html[start..].find('>').map(|gt| start + gt + 1))
+        else {
             break;
         };
-        let end = start + gt_rel + 1;
         out.push_str(&html[cursor..start]);
         let tag_str = &html[start..end];
         let mut replaced = tag_str.to_string();
         if let Some((old_val, val_start, val_end)) = find_tag_attr_value(tag_str) {
             let trimmed = old_val.trim();
-            let is_placeholder = trimmed.is_empty()
-                || trimmed.eq_ignore_ascii_case("auto")
-                || trimmed.eq_ignore_ascii_case("q?");
+            let is_placeholder = super::question_numbers::is_placeholder(trimmed);
             let collides = retag_collisions
                 && !trimmed.is_empty()
                 && taken_tag_refusal(state, owner, &[trimmed.to_string()], source, replaces)
@@ -731,7 +768,7 @@ fn rewrite_question_tags_if_needed(
                     assigned.push(new_tag);
                 }
             }
-        } else if retag_collisions {
+        } else if has_missing_tag && real.contains_key(&start) {
             if let Ok(num) = crate::session_needs_you::reserve_tag(&db, owner, floor) {
                 floor = floor.max(num);
                 let new_tag = format!("Q{num}");
@@ -748,17 +785,7 @@ fn rewrite_question_tags_if_needed(
         cursor = end;
     }
     out.push_str(&html[cursor..]);
-    for (old_tag, new_tag) in remapped {
-        out = out
-            .replace(
-                &format!("data-question=\"{old_tag}\""),
-                &format!("data-question=\"{new_tag}\""),
-            )
-            .replace(
-                &format!("data-question='{old_tag}'"),
-                &format!("data-question='{new_tag}'"),
-            );
-    }
+    out = super::question_numbers::rename_references(&out, &remapped.into_iter().collect());
     (out, assigned)
 }
 
@@ -817,17 +844,7 @@ pub(crate) fn rewrite_stored_page_tags(
         return Ok(false);
     }
     out.push_str(&html[cursor..]);
-    for (old_tag, new_tag) in applied {
-        out = out
-            .replace(
-                &format!("data-question=\"{old_tag}\""),
-                &format!("data-question=\"{new_tag}\""),
-            )
-            .replace(
-                &format!("data-question='{old_tag}'"),
-                &format!("data-question='{new_tag}'"),
-            );
-    }
+    out = super::question_numbers::rename_references(&out, &applied.into_iter().collect());
     let mtime = super::store::read_record(gxserver_state_dir, id)
         .and_then(|rec| rec.get("sourceModifiedMs").and_then(Value::as_u64));
     super::store::replace_page_html(gxserver_state_dir, id, &out, mtime).map_err(
@@ -842,28 +859,23 @@ pub(crate) fn rewrite_stored_page_tags(
     Ok(true)
 }
 
-fn has_question_without_tag(html: &str) -> bool {
-    let mut cursor = 0;
-    while let Some(rel) = html[cursor..].find("<gx-question") {
-        let start = cursor + rel;
-        let after = html.as_bytes().get(start + "<gx-question".len()).copied();
-        if matches!(after, Some(b' ' | b'\t' | b'\n' | b'\r' | b'>')) {
-            if let Some(gt_rel) = html[start..].find('>') {
-                let tag_str = &html[start..start + gt_rel + 1];
-                if find_tag_attr_value(tag_str).is_none() {
-                    return true;
-                }
-                cursor = start + gt_rel + 1;
-                continue;
-            }
-            break;
-        }
-        cursor = start + "<gx-question".len();
-    }
-    false
+/// Where each `<gx-question` start tag of the page begins and ends, none in scripts, styles or
+/// comments.
+fn question_tags(html: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+    super::markup::tokens(html).filter_map(|token| match token {
+        super::markup::Token::Start(tag) if tag.name == "gx-question" => Some((tag.start, tag.end)),
+        _ => None,
+    })
 }
 
-fn find_tag_attr_value(open_tag: &str) -> Option<(&str, usize, usize)> {
+fn has_question_without_tag(html: &str) -> bool {
+    question_tags(html).any(|(start, end)| {
+        html[start..].starts_with("<gx-question")
+            && find_tag_attr_value(&html[start..end]).is_none()
+    })
+}
+
+pub(super) fn find_tag_attr_value(open_tag: &str) -> Option<(&str, usize, usize)> {
     let bytes = open_tag.as_bytes();
     let mut i = 0;
     while i + 4 < bytes.len() {
@@ -913,13 +925,77 @@ pub(crate) fn visual_block_for_published_page(port: u16, summary: &PublishedPage
     format!("```visual\n{}\n```", json!({ "page": page }))
 }
 
+/// Fills in, for the pages from before the Inbox's Review section that still wait to be read,
+/// whether they show pictures. Blocking.
+pub(crate) fn note_pictures_of_unread_pages(gxserver_state_dir: &std::path::Path) {
+    let Ok(files) = std::fs::read_dir(super::store::visual_pages_dir(gxserver_state_dir)) else {
+        return;
+    };
+    for file in files.flatten() {
+        let name = file.file_name();
+        let Some(id) = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(".json"))
+            .filter(|id| super::store::is_page_id(id))
+        else {
+            continue;
+        };
+        let waits = super::store::read_record(gxserver_state_dir, id).is_some_and(|record| {
+            record["awaitsSeen"] == true
+                && record["hasPictures"] != true
+                && record["retiredAt"].is_null()
+                && record["answeredAt"].is_null()
+        });
+        if waits
+            && super::store::read_page(gxserver_state_dir, id)
+                .is_some_and(|html| shows_pictures(&String::from_utf8_lossy(&html)))
+        {
+            let _ = super::store::note_has_pictures(gxserver_state_dir, id);
+        }
+    }
+}
+
+/// Whether the agent's page holds a picture or a video of its own (an inline drawing or an icon is
+/// neither). Styles, scripts and comments are skipped: the ones Ghostex adds name `<img>` themselves.
+fn shows_pictures(html: &str) -> bool {
+    let mut html = html.to_ascii_lowercase();
+    for (open, close) in [
+        ("<style", "</style"),
+        ("<script", "</script"),
+        ("<!--", "-->"),
+    ] {
+        let mut kept = String::with_capacity(html.len());
+        let mut rest = html.as_str();
+        while let Some(at) = rest.find(open) {
+            kept.push_str(&rest[..at]);
+            rest = rest[at..]
+                .find(close)
+                .map_or("", |end| &rest[at + end + close.len()..]);
+        }
+        kept.push_str(rest);
+        html = kept;
+    }
+    ["<img", "<picture", "<video"].iter().any(|tag| {
+        html.match_indices(tag).any(|(at, _)| {
+            html[at + tag.len()..]
+                .chars()
+                .next()
+                .is_some_and(|next| next.is_whitespace() || matches!(next, '>' | '/'))
+        })
+    })
+}
+
 /// Metadata read back from `<id>.json` and `<id>.html` for a page published via `ghostex show`.
 pub(crate) struct PublishedPageSummary {
     pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) tags: Vec<String>,
+    /// The page asks, but none of its questions carries a tag (`tags` is empty). Never set by
+    /// [`published_page_metadata`], which does not read the page.
+    pub(crate) untagged_questions: bool,
     pub(crate) awaits_seen: bool,
     pub(crate) requested: bool,
+    pub(crate) has_pictures: bool,
     pub(crate) created_ms: Option<i64>,
     pub(crate) imported_ms: Option<i64>,
     pub(crate) answered: bool,
@@ -990,6 +1066,20 @@ fn read_published_page_summary_with_mode(
         }
         TagsReadMode::Skip => Vec::new(),
     };
+    let awaits_seen = record.get("awaitsSeen") == Some(&Value::Bool(true));
+    // Only a page with no tags that is not marked as asking nothing needs its questions read.
+    let untagged_questions =
+        if tags.is_empty() && !awaits_seen && !matches!(tags_mode, TagsReadMode::Skip) {
+            match super::questions::stored_page_asks(gxserver_state_dir, id) {
+                Some(asks) => asks,
+                None if matches!(tags_mode, TagsReadMode::Checked) => {
+                    return PublishedPageSummaryRead::ReadFailed
+                }
+                None => false,
+            }
+        } else {
+            false
+        };
     let title = record
         .get("title")
         .and_then(Value::as_str)
@@ -1020,8 +1110,10 @@ fn read_published_page_summary_with_mode(
         id: id.to_string(),
         title,
         tags,
-        awaits_seen: record.get("awaitsSeen") == Some(&Value::Bool(true)),
+        untagged_questions,
+        awaits_seen,
         requested: record.get("requested") == Some(&Value::Bool(true)),
+        has_pictures: record.get("hasPictures") == Some(&Value::Bool(true)),
         created_ms,
         imported_ms,
         answered: record.get("answeredAt").is_some_and(|at| !at.is_null()),
@@ -1124,7 +1216,7 @@ fn highest_tag(tags: &[String]) -> Option<u64> {
 /// Three consecutive pages reused colliding tags Q1-Q6 after compaction, knocking open questions
 /// out of the dock. Now also checks open and settled chat tags and previously published pages
 /// from other files (including same-turn `ghostex show` calls not yet pasted into chat).
-fn taken_tag_refusal(
+pub(super) fn taken_tag_refusal(
     state: &AppState,
     key: &(String, String),
     tags: &[String],
@@ -1140,6 +1232,26 @@ fn taken_tag_refusal(
         .iter()
         .filter_map(|id| published_page_summary(&state.paths.root_dir, id, &key.0, &key.1))
         .collect();
+    // The sections opened through links on this chat's pages, each with whether its tags are this
+    // page's to take: an unanswered page of this file.
+    let linked: Vec<(super::file_page::LinkedPageSummary, bool)> =
+        crate::session_chat_open_questions::read_linked_page_ids(&db, &key.0, &key.1)
+            .iter()
+            .filter_map(|id| {
+                let root = &state.paths.root_dir;
+                let page = super::file_page::linked_page_summary(root, id, &key.0, &key.1)?;
+                let own = !page.answered
+                    && same_source_file(source, page_source_path(root, id).as_deref());
+                // One `--replaces` names passes its tags on, as a published page does.
+                let own = own
+                    || (!page.answered
+                        && replaces
+                            .iter()
+                            .filter_map(|text| super::retire::page_id_of(text))
+                            .any(|old| old.eq_ignore_ascii_case(id)));
+                Some((page, own))
+            })
+            .collect();
     // Tags on an earlier unanswered copy of this exact file are replaced on republish, not taken.
     let same_file_open_tags: std::collections::HashSet<String> = published
         .iter()
@@ -1151,6 +1263,12 @@ fn taken_tag_refusal(
     // Also allow republishing an earlier unanswered page in the transcript from the exact same
     // file when it was published before `sessionChatPublishedPages` existed.
     let mut same_file_open_tags = same_file_open_tags;
+    same_file_open_tags.extend(
+        linked
+            .iter()
+            .filter(|(_, own)| *own)
+            .flat_map(|(page, _)| page.tags.iter().cloned()),
+    );
     // A page named by `--replaces` is retired right after this one is stored, so its open tags
     // pass to the new page instead of making it take new numbers (the reader's answers follow
     // them, draft_carry.rs).
@@ -1209,6 +1327,12 @@ fn taken_tag_refusal(
                 } else {
                     format!("{upper} is already on published page “{}”", other.title)
                 });
+            }
+            if let Some((page, _)) = linked
+                .iter()
+                .find(|(page, own)| !*own && page.tags.contains(&upper))
+            {
+                return Some(format!("{upper} is already on page “{}”", page.title));
             }
             match chat_tags.get(&upper) {
                 Some(true) => Some(format!(

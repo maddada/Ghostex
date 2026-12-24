@@ -102,7 +102,7 @@ impl ConnectedComputer {
     // Apply the same veto to callers outside the HTTP relay (held sends,
     // coordinator lookups and diagnostics). Do not hand out a usable token.
     fn effective(mut self) -> Self {
-        if super::pairs::off(&self.server_id) {
+        if super::pairs::off(&self.server_id) || super::mesh::off(&self.server_id) {
             self.agent_access = false;
             self.off_by = Some(OffBy::ThisComputer);
             self.base_url.clear();
@@ -556,10 +556,24 @@ pub(crate) fn unregister(server_id: &str) -> bool {
     registry.computers.remove(server_id).is_some() || had_grant
 }
 
+/// Forgets how `server_id` is reached if that is still `base_url`, whose tunnel is gone. The token
+/// it was given stays. Returns whether it was listed there.
+pub(crate) fn forget_address(server_id: &str, base_url: &str) -> bool {
+    let mut registry = registry();
+    let gone = registry
+        .computers
+        .get(server_id)
+        .is_some_and(|computer| computer.base_url == base_url);
+    if gone {
+        registry.computers.remove(server_id);
+    }
+    gone
+}
+
 /// Every connected computer, without tokens.
 pub(crate) fn list() -> Vec<ConnectedComputer> {
     let mut all = snapshot().1;
-    for paired in super::pairs::list() {
+    for paired in approved_links() {
         if let Some(old) = all.iter_mut().find(|old| old.server_id == paired.server_id) {
             if !paired.agent_access {
                 old.agent_access = false;
@@ -570,6 +584,25 @@ pub(crate) fn list() -> Vec<ConnectedComputer> {
         }
     }
     all
+}
+
+/// The computers reached over an approved link: a mesh link where the mesh lets agents through,
+/// else an older approved pair. An older pair that is off keeps its say.
+pub(super) fn approved_links() -> Vec<ConnectedComputer> {
+    let mut links = super::pairs::list();
+    for meshed in super::mesh::list() {
+        match links.iter_mut().find(|l| l.server_id == meshed.server_id) {
+            Some(pair) if pair.agent_access => *pair = meshed,
+            Some(_) => {}
+            None => links.push(meshed),
+        }
+    }
+    for link in &mut links {
+        if link.agent_access && super::mesh::off(&link.server_id) {
+            *link = ConnectedComputer::pair(&link.server_id, &link.name, false);
+        }
+    }
+    links
 }
 
 /// Capture the observation time while holding the same lock as registration
@@ -656,11 +689,13 @@ pub(crate) fn authorize_peer_token(provided: &str) -> Option<PeerAuthorization> 
         .then(|| (server_id.clone(), grant.name.clone(), grant.agent_access))
     })?;
     drop(registry);
-    Some(if enabled && !super::pairs::off(&server_id) {
-        PeerAuthorization::Allowed { server_id, name }
-    } else {
-        PeerAuthorization::AccessOff { name }
-    })
+    Some(
+        if enabled && !super::pairs::off(&server_id) && !super::mesh::shut_out(&server_id) {
+            PeerAuthorization::Allowed { server_id, name }
+        } else {
+            PeerAuthorization::AccessOff { name }
+        },
+    )
 }
 
 fn prune(registry: &mut Registry, now: Instant) {

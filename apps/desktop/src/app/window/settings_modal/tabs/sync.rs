@@ -432,7 +432,7 @@ impl SyncTab {
             None,
             rows,
         );
-        // CDXC:SettingsSync 2026-11-08 WHY: #488's reporter found 14 projects moved into one Space with no trace but the backup file. A sync step that moves three or more projects at once is listed here, with what went where and when.
+        // CDXC:SettingsSync 2026-11-08 WHY: #488's reporter found 14 projects moved into one Space with no trace but the backup file. A sync step that moves three or more projects at once is listed here, with what went where and when; since 2026-12-22 so is a single project another computer took out of its Space or group.
         let moves: Vec<AnyElement> = list(&status, "moves")
             .into_iter()
             .take(10)
@@ -451,7 +451,7 @@ impl SyncTab {
         let moves = settings_section(
             p,
             "Projects moved by sync",
-            Some("When one sync moves three or more projects between Spaces at once. Ghostex keeps a copy of your Spaces from before sync first changed them in the backups folder of its state folder.".into()),
+            Some("When one sync moves three or more projects between Spaces at once, or takes a project out of its Space or group. Ghostex keeps a copy of your Spaces from before sync first changed them in the backups folder of its state folder.".into()),
             None,
             moves,
         );
@@ -528,7 +528,11 @@ impl Render for SyncTab {
                 cx,
             )));
         } else if let Some(error) = self.error.clone() {
-            blocks.push(PageBlock::plain(static_note(&p, error, true)));
+            blocks.push(PageBlock::plain(static_note(
+                &p,
+                ghostex_i18n::tr_sent(&error),
+                true,
+            )));
         }
         // What follows needs the service to save: dimmed while it does not answer.
         let first_control_block = blocks.len();
@@ -617,7 +621,7 @@ fn describe(prefix: &str) -> &'static str {
             "Completion and copy sounds, attention notifications and the finished-work border."
         }
         "keybindings" => {
-            "Keyboard shortcuts, between computers on the same system (a Mac with a Mac, Windows with Windows)."
+            "Keyboard shortcuts and the keys you hold to swipe, between computers on the same system (a Mac with a Mac, Windows with Windows)."
         }
         "coordinator" => "Coordinator settings and your playbook overrides.",
         "autopilot" => {

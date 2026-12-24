@@ -12,24 +12,29 @@ use super::active_projects::{
 use super::collections::{project_sidebar_collections, CollectionItem, CollectionsState};
 use super::daemon_wait::{DaemonWait, TRY_NOW_LABEL};
 use super::groups::{group_summary, GroupBuild, GroupKind, GroupPlan};
+use super::home_space::{HOME_SPACE_ICON, HOME_SPACE_ID, HOME_SPACE_LABEL};
 use super::inputs::{
     effective_sidebar_mode, SidebarHostInputs, SidebarMode, SidebarSettings, SidebarUiState,
     UnavailableState, LOCAL_MACHINE_ID,
 };
+use super::placed_chats::{OwnLine, PlacedChats};
 use super::projects::ProjectMeta;
+use super::space_project_icon::{drawn_icon, first_project, FirstProjectInput};
 use super::spaces::{
     resolve_selected_space, selection_shows_project, space_for_group, space_rank_of_project,
     SpaceSelection, SpacesState, OTHER_SPACE_ICON, OTHER_SPACE_ID, OTHER_SPACE_LABEL,
 };
 use super::view::{
     CollectionView, EmptyState, GroupSummary, GroupView, MachineSummary, MachineTabView, OrderItem,
-    OrderKind, ShowAllProjectsRow, SidebarView, SpaceProject, SpaceView,
+    OrderKind, ShowAllProjectsRow, SidebarView, SpaceProject, SpaceSavedIcon, SpaceView,
 };
 use crate::keys::{parse_workspace_subgroup_id, MachineId};
 
 /// Everything the top level reads.
 pub(crate) struct AssembleInput<'a> {
     pub(crate) plans: &'a [GroupPlan],
+    /// The chats that stand somewhere else than with their project.
+    pub(crate) placed: &'a PlacedChats,
     pub(crate) builds: &'a BTreeMap<String, GroupBuild>,
     pub(crate) meta: &'a ProjectMeta,
     pub(crate) ui: &'a SidebarUiState,
@@ -41,6 +46,8 @@ pub(crate) struct AssembleInput<'a> {
     pub(crate) joined_spaces: BTreeMap<String, (String, String)>,
     /// The section's machine shows Spaces (`machine_spaces::spaces_enabled_on`).
     pub(crate) spaces_enabled: bool,
+    /// The Space row as it was drawn last (`space_project_icon.rs`).
+    pub(crate) previous_spaces: &'a [SpaceView],
     /// Autopilot's rows and mode (`chief.rs` `split_autopilot_rows`).
     pub(crate) autopilot: super::chief::AutopilotSplit,
     pub(crate) collections: CollectionsState,
@@ -80,10 +87,17 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
     let mut gbot_groups: Vec<&str> = Vec::new();
     let mut gbot_looks: BTreeMap<&str, &ghostex_gx_protocol::presentation::PresentationGbotsBot> =
         BTreeMap::new();
+    // What Home has (`home_space.rs`): those, and the chats without a project under them.
+    let mut at_home: Vec<&str> = Vec::new();
     for plan in input.plans {
         if let Some(project) = &plan.project {
             if project.is_home && plan.kind == GroupKind::Project {
                 home_groups.insert(plan.group_id.as_str());
+            }
+            if (project.is_home || project.is_help_home || project.is_no_project)
+                && plan.kind == GroupKind::Project
+            {
+                at_home.push(plan.group_id.as_str());
             }
             if project.is_autopilot && plan.kind == GroupKind::Project {
                 autopilot_groups.insert(plan.group_id.as_str());
@@ -133,7 +147,12 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
     // only in Other, so New Group and Move to New Group looked like they did nothing in any Space.
     // It is filed under the project it was made in: it shows, counts and reveals in that project's
     // Space.
-    let space_project_of_group = |group_id: &str| -> Option<SpaceProject> {
+    let in_home = |group_id: &str| {
+        at_home.contains(&group_id)
+            || owner_project_group_id(group_id)
+                .is_some_and(|owner| at_home.contains(&owner.as_str()))
+    };
+    let space_project_of_project = |group_id: &str| -> Option<SpaceProject> {
         let (project_id, parent_project_id) =
             projects_by_group.get(group_id).copied().or_else(|| {
                 let (project, _) = parse_workspace_subgroup_id(group_id)?;
@@ -145,6 +164,20 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
             project_id: project_id.to_string(),
             parent_project_id: parent_project_id.map(str::to_string),
             collection_id: collection_id_by_project.get(project_id).cloned(),
+            at_home: in_home(group_id),
+            moved_to: None,
+        })
+    };
+    // A chat's own line is in its project's Space until it is taken to another.
+    let space_project_of_group = |group_id: &str| -> Option<SpaceProject> {
+        let Some(own) = input.placed.own_line(group_id) else {
+            return space_project_of_project(group_id);
+        };
+        let moved_to = own.is.space.as_ref().zip(input.spaces.as_ref());
+        Some(SpaceProject {
+            at_home: false,
+            moved_to: moved_to.and_then(|(space, spaces)| spaces.id_of(space)),
+            ..space_project_of_project(&own.home)?
         })
     };
     // Whether a group's sessions count toward the Space and computer tab dots (hidden projects
@@ -251,23 +284,12 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         if selection.is_active_projects() {
             return group_is_active(group_id);
         }
-        // CDXC:Chief 2026-11-08 DECISION:
-        // User: the home row "should remain top of the space that it's a part of you know? so i should be able to move it to a space if i want and it'll remain in that space, not show on top of all spaces like we have now (make this a setting, default off, 'Show on all spaces')". The home project is a Space member like any project (Move to Space moves it, and the adopted project keeps the Space it was in); `chiefShowOnAllSpaces` shows it in every Space. Either way it is drawn first (below).
+        // The setting "Show on all spaces": Ghostex AI is first in every Space, not only at Home.
         if input.settings.chief_show_on_all_spaces && home_groups.contains(group_id) {
             return true;
         }
         let project = space_project_of_group(group_id);
-        selection_shows_project(
-            selection,
-            &spaces_state,
-            project.as_ref().map(|project| project.project_id.as_str()),
-            project
-                .as_ref()
-                .and_then(|project| project.collection_id.as_deref()),
-            project
-                .as_ref()
-                .and_then(|project| project.parent_project_id.as_deref()),
-        )
+        selection_shows_project(selection, &spaces_state, project.as_ref())
     };
 
     // The group that owns the focused row, in section order.
@@ -284,17 +306,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
                 && !is_autopilot_group(group_id) =>
         {
             let project = space_project_of_group(group_id);
-            Some(space_for_group(
-                &spaces_state,
-                selection,
-                project.as_ref().map(|project| project.project_id.as_str()),
-                project
-                    .as_ref()
-                    .and_then(|project| project.collection_id.as_deref()),
-                project
-                    .as_ref()
-                    .and_then(|project| project.parent_project_id.as_deref()),
-            ))
+            Some(space_for_group(&spaces_state, selection, project.as_ref()))
         }
         _ => None,
     };
@@ -303,19 +315,49 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
     if let Some(selection) = &selection {
         // A hidden Space is off the row until Show hidden is on, then drawn dimmed
         // (CDXC:Spaces 2026-11-21 in spaces.rs `Space::shown`).
+        let first_projects = FirstProjectInput {
+            plans: input.plans,
+            collections: &input.collections,
+            section_key: &section_key,
+            ui: input.ui,
+            settings: input.settings,
+            host: input.host,
+            previous: input.previous_spaces,
+            project_of_group: &project_of_group,
+            parent_project_of_group: &parent_project_of_group,
+        };
         let mut rows: Vec<SpaceView> = spaces_state
             .ordered()
             .into_iter()
             .filter(|space| space.shown(input.ui.show_hidden))
-            .map(|space| SpaceView {
-                id: space.space_id.clone(),
-                name: space.name.clone(),
-                icon: space.icon.clone(),
-                color: space.color.clone(),
-                hidden: space.hidden,
-                joined_workspace: input.joined_spaces.get(&space.space_id).cloned(),
-                logo: space.logo.clone(),
-                ..SpaceView::default()
+            .map(|space| {
+                let first_project = space
+                    .icon_choice()
+                    .first_project
+                    .then(|| {
+                        let view = SpaceSelection::Space(space.space_id.clone());
+                        first_project(&first_projects, &space.space_id, &|group_id| {
+                            shows_group(&view, group_id)
+                        })
+                    })
+                    .flatten();
+                let (icon, logo) = drawn_icon(space, first_project.as_ref());
+                SpaceView {
+                    id: space.space_id.clone(),
+                    name: space.name.clone(),
+                    icon,
+                    color: space.color.clone(),
+                    hidden: space.hidden,
+                    joined_workspace: input.joined_spaces.get(&space.space_id).cloned(),
+                    logo,
+                    first_project,
+                    saved_icon: SpaceSavedIcon {
+                        icon: space.icon.clone(),
+                        logo: space.logo.clone(),
+                        icon_source: space.icon_source.clone(),
+                    },
+                    ..SpaceView::default()
+                }
             })
             .collect();
         // Other closes the row, after every Space a joined workspace's included, in the order the
@@ -328,7 +370,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
             color: String::new(),
             ..SpaceView::default()
         });
-        // The Active projects star leads the row, left of every Space.
+        // The Active projects star is left of every Space, and Home leads the row.
         if active_projects_on {
             rows.insert(
                 0,
@@ -341,9 +383,21 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
                 },
             );
         }
+        rows.insert(
+            0,
+            SpaceView {
+                id: HOME_SPACE_ID.to_string(),
+                name: HOME_SPACE_LABEL.to_string(),
+                icon: HOME_SPACE_ICON.to_string(),
+                color: String::new(),
+                ..SpaceView::default()
+            },
+        );
         for row in &mut rows {
             let view = if row.id == OTHER_SPACE_ID {
                 SpaceSelection::Other
+            } else if row.id == HOME_SPACE_ID {
+                SpaceSelection::Home
             } else if row.id == ACTIVE_SPACE_ID {
                 SpaceSelection::Active
             } else {
@@ -450,6 +504,10 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         if !input.ui.show_hidden && input.ui.hidden_items.group_ids.contains(&plan.group_id) {
             continue;
         }
+        let is_hidden_line = plan.lane.as_ref().is_some_and(|(lane, _)| lane.hidden);
+        if is_hidden_line && !input.ui.show_hidden {
+            continue;
+        }
         // Ask Ghostex AI's project is drawn only while it holds a chat: as Main Hub while Main Hub
         // is off, and never once its chats are listed in Main Hub (CDXC:Chief 2026-11-19 in
         // server/src/chief/home.rs, `chief.rs` `lift_into_home`).
@@ -506,24 +564,20 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
     let mut collections: Vec<CollectionView> = Vec::new();
     let mut order: Vec<OrderItem> = Vec::new();
     // Collections group projects; the bots are one flat list.
-    // The home groups (with their session groups) lead the list and belong to no collection.
-    let in_home = |group_id: &str| {
-        home_groups.contains(group_id)
-            || owner_project_group_id(group_id)
-                .is_some_and(|owner| home_groups.contains(owner.as_str()))
-    };
-    let home_ids: Vec<String> = rendered_ids
+    // What Home has leads every list and belongs to no collection: Ghostex AI (with its session
+    // groups), then the chats without a project.
+    let mut leading = at_home.clone();
+    leading.sort_by_key(|group_id| !home_groups.contains(group_id));
+    let home_ids: Vec<String> = leading
         .iter()
-        .filter(|group_id| home_groups.contains(group_id.as_str()))
         .flat_map(|home| {
-            std::iter::once(home.clone()).chain(
-                rendered_ids
-                    .iter()
-                    .filter(|group_id| {
-                        owner_project_group_id(group_id).as_deref() == Some(home.as_str())
-                    })
-                    .cloned(),
-            )
+            let of_home = |group_id: &&String| {
+                group_id.as_str() == *home
+                    || owner_project_group_id(group_id).as_deref() == Some(*home)
+            };
+            let mut ids: Vec<String> = rendered_ids.iter().filter(of_home).cloned().collect();
+            ids.sort_by_key(|group_id| group_id != home);
+            ids
         })
         .collect();
     for group_id in &home_ids {
@@ -559,6 +613,18 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         .into_iter()
         .filter(|group_id| !in_home(group_id) && !is_gbot_group(group_id))
         .collect();
+    let own_lines: Vec<(OrderItem, &OwnLine)> = rendered_ids
+        .iter()
+        .filter_map(|group_id| {
+            let item = OrderItem {
+                kind: OrderKind::Project,
+                id: group_id.clone(),
+            };
+            Some((item, input.placed.own_line(group_id)?))
+        })
+        .collect();
+    rendered_ids.retain(|group_id| input.placed.own_line(group_id).is_none());
+    let above_projects = order.len();
     // Active projects is one flat list in Space order: the Spaces row's order, Other last, and each
     // Space's own project order inside it (a stable sort keeps the list's order, and a session
     // group stays right after its project). No collection folds it.
@@ -571,16 +637,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         let rank = |group_id: &String| {
             let owner = owner_project_group_id(group_id).unwrap_or_else(|| group_id.clone());
             let project = space_project_of_group(&owner);
-            space_rank_of_project(
-                &spaces_state,
-                project.as_ref().map(|project| project.project_id.as_str()),
-                project
-                    .as_ref()
-                    .and_then(|project| project.collection_id.as_deref()),
-                project
-                    .as_ref()
-                    .and_then(|project| project.parent_project_id.as_deref()),
-            )
+            space_rank_of_project(&spaces_state, project.as_ref())
         };
         rendered_ids.sort_by_cached_key(rank);
     }
@@ -685,6 +742,25 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         }
     }
 
+    if !own_lines.is_empty() {
+        let group_of = groups
+            .iter()
+            .filter(|_| !active_view)
+            .filter_map(|group| Some((group.core.group_id.clone(), group.collection_id.clone()?)))
+            .collect();
+        let projects = order.split_off(above_projects);
+        order.extend(input.placed.put_among(projects, own_lines, &group_of));
+    }
+
+    let hide_project_icons = !bots_mode
+        && !autopilot_mode
+        && !gbots_mode
+        && matches!(&selection, Some(SpaceSelection::Space(space_id))
+            if spaces_state
+                .spaces
+                .get(space_id)
+                .is_some_and(|space| space.icon_choice().first_project));
+
     let mut machine_summary = MachineSummary::default();
     for build in group_ids
         .iter()
@@ -758,6 +834,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         machine: machine_summary,
         spaces_enabled: selection.is_some(),
         spaces,
+        hide_project_icons,
         active_projects_until_ms: active_until_ms,
         bots_enabled: input.settings.bots_enabled,
         bots_mode,
@@ -903,6 +980,8 @@ fn empty_state(
             detail: "A project shows here while an agent works or waits in it, and for 8 hours after you last used it.".to_string(),
             ..EmptyState::default()
         };
+    } else if selection.is_some_and(SpaceSelection::is_home) {
+        "No chats without a project."
     } else if selection.is_some_and(|selection| !selection.is_other()) {
         "No projects in this Space."
     } else {

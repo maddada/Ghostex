@@ -6,19 +6,22 @@
 //
 // The desktop starts it with the brain's address and the session's settings, writes one JSON
 // command per line on stdin, and reads one JSON event per line on stdout. It exits when stdin
-// closes, so a closed or crashed Ghostex never leaves it running.
+// closes, so a closed or crashed Ghostex never leaves it running. FREEFALL_OWNER_TOKEN in its
+// environment proves to the brain that this is the app that started it.
 //
 //   ghostex-freefall --brain URL --mode dry-run|background|drive [--drive-consent]
 //                    [--target-app NAME] [--live-provider SPEC] [--start live|ask]
 //
 // Commands: {"cmd":"live","on":true}  {"cmd":"talk","down":true}  {"cmd":"text","text":"..."}
 //           {"cmd":"mode","mode":"background"}  {"cmd":"mute","on":true}  {"cmd":"stop"}
-//           {"cmd":"quit"}
+//           {"cmd":"confirm","id":"...","approved":true}  {"cmd":"quit"}
 // Events:   {"ev":"status",...} {"ev":"live",...} {"ev":"transcript",...} {"ev":"label",...}
 //           {"ev":"say",...} {"ev":"task",...} {"ev":"cmd",...} {"ev":"error",...}
 //           {"ev":"level",...} {"ev":"permissions",...} {"ev":"mode",...} {"ev":"listening",...}
+//           {"ev":"confirm",...} {"ev":"confirm_done",...}
 import AppKit
 import AVFoundation
+import Combine
 import FreefallClient
 import FreefallCore
 
@@ -36,8 +39,12 @@ struct Options {
     var targetApp: String?
     var liveProvider: String?
     var startLive = true
+    /// Read once and taken out of the environment, so nothing started from here inherits it.
+    let ownerToken: String?
 
     init(_ argv: [String]) {
+        ownerToken = ProcessInfo.processInfo.environment["FREEFALL_OWNER_TOKEN"].flatMap { $0.isEmpty ? nil : $0 }
+        unsetenv("FREEFALL_OWNER_TOKEN")
         var i = 0
         while i < argv.count {
             let key = argv[i]
@@ -71,6 +78,9 @@ final class Driver {
     var audioSeq: UInt32 = 0
     var lastLevel = Date.distantPast
     var pendingText: [String] = []
+    /// Tracks the currently displayed overlay confirmation so desktop and phone stay in sync.
+    var activeConfirmID: String?
+    var confirmCancellable: AnyCancellable?
 
     init(_ options: Options) {
         self.options = options
@@ -84,6 +94,24 @@ final class Driver {
             "accessibility": AXPermission.trusted,
             "microphone": MicStreamer.permission == .authorized,
         ])
+        confirmCancellable = overlay.model.$confirm.sink { [weak self] confirm in
+            guard let self else { return }
+            if let c = confirm {
+                if self.activeConfirmID != c.id {
+                    self.activeConfirmID = c.id
+                    emit(["ev": "confirm", "id": c.id, "summary": c.summary])
+                }
+            } else if let prev = self.activeConfirmID {
+                // BuddyModel.answerConfirm clears `confirm` right before invoking `onConfirm`.
+                // Wait one main-queue turn so `onConfirm` can emit the true approval result first;
+                // if `activeConfirmID` is still set, the confirmation was cleared without an answer.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.activeConfirmID == prev else { return }
+                    self.activeConfirmID = nil
+                    emit(["ev": "confirm_done", "id": prev, "approved": false])
+                }
+            }
+        }
         overlay.show()
         connect()
         if live { openMic() }
@@ -93,13 +121,22 @@ final class Driver {
     func connect() {
         session?.close()
         connected = false
+        overlay.model.confirm = nil
         var cfg = SessionConfig()
         cfg.brainURL = options.brain
         cfg.mode = options.mode
         cfg.driveConsent = options.driveConsent
+        cfg.ownerToken = options.ownerToken
         cfg.targetApp = options.targetApp
+        // Keep to one app: only that app is captured. Without this Freefall 0.3 streams the whole
+        // screen even with a target app set.
+        cfg.captureMode = options.targetApp == nil ? .screen : .app
         cfg.speakLive = true
         let s = ClientSession(config: cfg, overlay: overlay)
+        s.microphoneOpen = { [weak self] in
+            guard let self else { return false }
+            return self.listening || (self.live && !self.muted)
+        }
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
             self.connected = true
@@ -139,6 +176,15 @@ final class Driver {
         emit(["ev": "status", "state": "connecting"])
         session = s
         s.start()
+        let sendConfirm = overlay.model.onConfirm
+        overlay.model.onConfirm = { [weak self] id, approved in
+            sendConfirm?(id, approved)
+            guard let self else { return }
+            if self.activeConfirmID == id {
+                self.activeConfirmID = nil
+            }
+            emit(["ev": "confirm_done", "id": id, "approved": approved])
+        }
     }
 
     func micHandlers() {
@@ -233,6 +279,17 @@ final class Driver {
         if connected { session?.sendText(t) } else { pendingText.append(t) }
     }
 
+    func answerConfirm(id: String, approved: Bool) {
+        guard let current = overlay.model.confirm else { return }
+        guard id.isEmpty || current.id == id else { return }
+        overlay.model.answerConfirm(approved)
+        // Freefall ignores a yes in the pill's first half second: the question still waits, so the
+        // panel and the phone, which closed their card, show it again.
+        if approved, let waiting = overlay.model.confirm, waiting.id == current.id {
+            emit(["ev": "confirm", "id": waiting.id, "summary": waiting.summary])
+        }
+    }
+
     func handle(_ line: String) {
         guard let data = line.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -243,6 +300,11 @@ final class Driver {
         case "text": send(obj["text"] as? String ?? "")
         case "mode": setMode(obj["mode"] as? String ?? "")
         case "mute": setMuted(obj["on"] as? Bool ?? false)
+        case "confirm":
+            answerConfirm(
+                id: obj["id"] as? String ?? "",
+                approved: obj["approved"] as? Bool ?? false
+            )
         case "stop": session?.userStop()
         case "quit": quit()
         default: break

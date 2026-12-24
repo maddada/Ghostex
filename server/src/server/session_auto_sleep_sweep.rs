@@ -10,13 +10,15 @@
 //! The sleeps go out one at a time 350 ms apart (CDXC:SessionSleep 2026-06-27: gxserver and
 //! terminal teardown are not hit concurrently), each marked `sleepTrigger: automatic` so the
 //! daemon's own declines (a lease taken meanwhile, queued chat prompts, never active, background
-//! work) still apply.
+//! work, an open question or approval) still apply.
 //!
 //! SEE-ALSO: server/src/session_auto_sleep.rs, server/src/session_keep_awake.rs.
 
 use super::*;
 
-use crate::session_auto_sleep::{sessions_to_sleep, sweep_allowed, AutoSleepSettings};
+use crate::session_auto_sleep::{
+    sessions_held_by_approval, sessions_to_sleep, sweep_allowed, AutoSleepSettings,
+};
 
 /// How often the sweep runs (the runtime's `GPUI_AUTO_SLEEP_MONITOR_INTERVAL_MS`).
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
@@ -37,6 +39,7 @@ pub(crate) fn start_session_auto_sleep_sweep(state: Arc<AppState>) {
         let mut last_sweep: Option<Instant> = None;
         let mut last_settings: Option<AutoSleepSettings> = None;
         let mut first_pass = true;
+        let mut unread = HashSet::new();
         loop {
             if !first_pass {
                 let wait = last_sweep
@@ -61,15 +64,10 @@ pub(crate) fn start_session_auto_sleep_sweep(state: Arc<AppState>) {
                 continue;
             }
             last_sweep = Some(Instant::now());
-            if settings.idle_minutes == 0
-                || !sweep_allowed(
-                    state.event_hub.subscriber_count(),
-                    chrono::Utc::now().timestamp_millis(),
-                )
-            {
+            if settings.idle_minutes == 0 || !nobody_unreported_watches(&state) {
                 continue;
             }
-            run_sweep(&state, settings).await;
+            run_sweep(&state, settings, &mut unread).await;
         }
     });
 }
@@ -79,7 +77,21 @@ fn read_auto_sleep_settings(paths: &GxserverPaths) -> AutoSleepSettings {
     AutoSleepSettings::from_settings(settings.as_ref())
 }
 
-async fn run_sweep(state: &Arc<AppState>, settings: AutoSleepSettings) {
+fn nobody_unreported_watches(state: &AppState) -> bool {
+    sweep_allowed(
+        state.event_hub.viewer_count(),
+        chrono::Utc::now().timestamp_millis(),
+    )
+}
+
+/// `unread` holds the sessions whose screen the last sweep could not read: such a session waits one
+/// more sweep, and one still unreadable then sleeps, so a broken screen can't keep it awake for good.
+async fn run_sweep(
+    state: &Arc<AppState>,
+    settings: AutoSleepSettings,
+    unread: &mut HashSet<(String, String)>,
+) {
+    let unread_before = std::mem::take(unread);
     let reader = state.clone();
     let targets = tokio::task::spawn_blocking(move || select_targets(&reader, settings))
         .await
@@ -90,6 +102,25 @@ async fn run_sweep(state: &Arc<AppState>, settings: AutoSleepSettings) {
         }
         if crate::coordinators::task_wait::detail(&project_id, &session_id).is_some() {
             continue;
+        }
+        let reader = state.clone();
+        let key = (project_id.clone(), session_id.clone());
+        let read_key = key.clone();
+        let waits = tokio::task::spawn_blocking(move || {
+            screen_waits_for_approval(&reader, &read_key.0, &read_key.1)
+        })
+        .await
+        .unwrap_or_default();
+        if waits == Some(true) {
+            continue;
+        }
+        if waits.is_none() && !unread_before.contains(&key) {
+            unread.insert(key);
+            continue;
+        }
+        // The app may have been opened since this sweep began.
+        if !nobody_unreported_watches(state) {
+            return;
         }
         let sleeper = state.clone();
         let _ = tokio::task::spawn_blocking(move || {
@@ -121,33 +152,102 @@ fn select_targets(state: &AppState, settings: AutoSleepSettings) -> Vec<(String,
     else {
         return Vec::new();
     };
-    // A coordinator's thread that still owes work stays awake, a Claude session waiting for its
+    // A coordinator's thread that still owes work stays awake, as does a chat Autopilot is about to
+    // carry on, a Claude session waiting for its
     // built-in idle compaction stays awake until compaction finishes or its 1-hour cache ends,
     // and so does a chat Ghostex is about to compact itself (agents/idle_compaction.rs);
-    // zmx/endpoint.rs declines all three too.
+    // zmx/endpoint.rs declines them all too.
     let now_ms = chrono::Utc::now().timestamp_millis();
-    sessions_to_sleep(
-        &snapshot,
-        &|project_id, session_id| session_keep_awake::is_held_awake(project_id, session_id),
-        settings,
-        now_ms,
-    )
-    .into_iter()
-    .filter(|(project_id, session_id)| {
-        !crate::coordinators::thread_owes_work(project_id, session_id)
-            && !repository
-                .get_session(project_id, session_id)
-                .ok()
-                .flatten()
-                .is_some_and(|session| {
-                    crate::agents::claude_idle_compaction::session_waiting_for_idle_compaction(
-                        &state.paths,
-                        &session,
-                        now_ms,
-                    ) || crate::agents::idle_compaction::session_waiting_for_idle_compaction(
-                        &session, now_ms,
-                    )
-                })
-    })
-    .collect()
+    let held = |project_id: &str, session_id: &str| {
+        session_keep_awake::is_held_awake(project_id, session_id)
+    };
+    for (project_id, session_id) in sessions_held_by_approval(&snapshot, &held, settings, now_ms) {
+        retire_answered_approval_card(state, &db, &repository, &project_id, &session_id);
+    }
+    sessions_to_sleep(&snapshot, &held, settings, now_ms)
+        .into_iter()
+        .filter(|(project_id, session_id)| {
+            !crate::coordinators::thread_owes_work(project_id, session_id)
+                && !crate::autopilot::nudge_due(project_id, session_id)
+                && !repository
+                    .get_session(project_id, session_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|session| {
+                        crate::agents::claude_idle_compaction::session_waiting_for_idle_compaction(
+                            &state.paths,
+                            &session,
+                            now_ms,
+                        ) || crate::agents::idle_compaction::session_waiting_for_idle_compaction(
+                            &session, now_ms,
+                        ) || crate::session_approval::session_agent_waits_on_user(&session)
+                    })
+        })
+        .collect()
+}
+
+/// BLOCKING (one screen capture). Whether the screen of a session about to sleep shows an approval;
+/// `None` when the screen could not be read.
+///
+/// CDXC:SessionSleep 2026-12-23 WHY:
+/// An approval no hook reported (one Codex's own reviewer hands to the user) is known only once something reads the screen, and with no chat open that may be nobody (the account-limit pass reads some Claude and Codex screens, other agents' none), so the sweep reads it before it stops the agent. The reading also sets the session's approval marker, which keeps it out of the next sweeps until a capture shows the prompt gone.
+pub(super) fn screen_waits_for_approval(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Option<bool> {
+    let db = open_gxserver_database(&state.paths).ok()?;
+    let session = DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .get_session(project_id, session_id)
+        .ok()??;
+    let agent = crate::session_chat_composer::session_chat_composer_agent_id(&session);
+    let screen = crate::session_chat_options::SessionChatOptionDetector::new(state)
+        .detect_blocking(project_id, session_id, agent.as_deref(), true);
+    screen
+        .captured
+        .then(|| screen.notice.is_some_and(|notice| notice.shows_approval()))
+}
+
+/// BLOCKING (one screen capture). Drops the stored approval card of a session whose screen shows
+/// the agent's input box again; the next sweep then sees an ordinary idle session.
+///
+/// CDXC:SessionSleep 2026-12-22 WHY:
+/// A waiting approval keeps a session awake (GitHub #2078), and Claude Code reports a permission prompt answered No in the terminal through no hook (CDXC:SessionChat 2026-09-25 in session_chat_interactive.rs), so its card would keep an idle session awake until the next message. The screen decides, as for a question card (`question_card_left_standing` in session_chat_queue_runtime/scheduler.rs). Only a whole capture with the input box ready retires the card: an unreadable screen keeps the session awake. An approval known only from the screen is not touched here; the stall tick rereads it every few seconds.
+pub(super) fn retire_answered_approval_card(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+) {
+    let Ok(Some(session)) = repository.get_session(project_id, session_id) else {
+        return;
+    };
+    if !crate::session_approval::session_holds_approval_card(
+        &session,
+        &crate::presentation::now_iso(),
+    ) {
+        return;
+    }
+    let Some(card) = crate::agents::session_chat_prompt_setting(&session)
+        .and_then(|stored| crate::session_chat::parse_stored_session_chat_prompt(&stored))
+    else {
+        return;
+    };
+    let agent = crate::session_chat_composer::session_chat_composer_agent_id(&session);
+    let screen = crate::session_chat_options::SessionChatOptionDetector::new(state)
+        .detect_blocking(project_id, session_id, agent.as_deref(), true);
+    if !screen.captured
+        || screen.composer.state != crate::session_chat_composer::SessionChatComposerState::Ready
+        || screen
+            .notice
+            .as_ref()
+            .is_some_and(|notice| notice.blocks_input() || notice.is_screen_approval())
+    {
+        return;
+    }
+    crate::session_chat_interactive::retire_denied_session_chat_approval(
+        state, project_id, session_id, &card,
+    );
+    let _ = schedule_presentation_session_delta(state, db, repository, project_id, session_id);
 }

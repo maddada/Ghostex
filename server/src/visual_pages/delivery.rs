@@ -10,7 +10,10 @@ use serde_json::{json, Value};
 
 use crate::server::AppState;
 
-use super::store::{is_page_id, read_record, update_answer_delivery, visual_pages_dir};
+use super::{
+    change_send,
+    store::{is_page_id, read_record, update_answer_delivery, visual_pages_dir},
+};
 
 const REQUEST_PREFIX: &str = "visual-page-delivery-";
 const RETRY_DELAYS: [i64; 5] = [5, 10, 20, 40, 60];
@@ -32,6 +35,17 @@ pub(super) struct Delivery {
     pub notice_raised: bool,
     #[serde(default)]
     ping: Option<DeliveryPing>,
+    /// Waits for `next_at` so the reader can still press Unsend (cards.rs); an older gxserver
+    /// ignores this and sends the message at the same moment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
+    /// The user's words of a change request (change_send.rs), put back on the page if it can't be
+    /// sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_note: Option<String>,
+    /// The id its sender gave the request, free again once it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_id: Option<String>,
     #[serde(skip)]
     pub delivered: bool,
 }
@@ -54,6 +68,9 @@ impl Delivery {
             failure: None,
             notice_raised: false,
             ping: None,
+            held: false,
+            change_note: None,
+            change_id: None,
             delivered: false,
         }
     }
@@ -88,13 +105,16 @@ impl Drop for Active {
     }
 }
 
-/// These answers already have a durable retry job. A failed chat card would settle the
-/// send ledger as accepted and let the user retry the same answers from two places.
+/// These answers and change requests already have a durable retry job. A failed chat card would
+/// settle the send ledger as accepted and let the user retry the same words from two places.
 pub(crate) fn is_retried_answer_send(params: &serde_json::Map<String, Value>) -> bool {
     params
         .get("sendRequestId")
         .and_then(Value::as_str)
-        .is_some_and(|id| id.starts_with(REQUEST_PREFIX))
+        .is_some_and(|id| {
+            id.starts_with(REQUEST_PREFIX)
+                || id.starts_with(super::user_actions::CHANGE_DELIVERY_PREFIX)
+        })
 }
 
 /// Finds submissions saved before gxserver shut down. New submissions wake their own job directly.
@@ -161,19 +181,48 @@ async fn run(state: Arc<AppState>, guard: Active) {
         .ok()
         .flatten();
         let Some((record, job)) = job else { return };
-        if let Some(reason) = job.failure {
+        if let Some(reason) = &job.failure {
             if !job.notice_raised {
-                let state = state.clone();
+                let (state, reason) = (state.clone(), reason.clone());
                 let _ = tokio::task::spawn_blocking(move || {
+                    // gxserver stopped between the failure and what follows it.
+                    if change_send::is_change_job(&key) {
+                        change_send::put_back(&state, &id, &key, &job, &reason);
+                    }
                     ensure_notice(&state, &record, &id, &key, &reason)
                 })
                 .await;
             }
             return;
         }
+        if change_send::is_change_job(&key) && !change_send::still_wanted(&record) {
+            let Some(reason) = change_send::overtaken(&record) else {
+                let _ =
+                    tokio::task::spawn_blocking(move || change_send::drop_job(&state, &id, &key))
+                        .await;
+                return;
+            };
+            let root = state.paths.root_dir.clone();
+            let (page_id, delivery_id) = (id.clone(), key.clone());
+            let failed = tokio::task::spawn_blocking(move || {
+                update_answer_delivery(&root, &page_id, &delivery_id, |job| {
+                    job.failure = Some(reason.to_string());
+                    true
+                })
+            })
+            .await;
+            if matches!(failed, Ok(Ok(Some(_)))) {
+                continue;
+            }
+            return;
+        }
         let wait = job.next_at - chrono::Utc::now().timestamp_millis();
         if wait > 0 {
             tokio::time::sleep(Duration::from_millis(wait as u64)).await;
+            continue;
+        }
+        if job.held {
+            end_unsend_window(&state, &id, &key).await;
             continue;
         }
         let started = Instant::now();
@@ -195,8 +244,14 @@ async fn run(state: Arc<AppState>, guard: Active) {
                     true
                 });
             if let Ok(Some(job)) = &saved {
+                let change = change_send::is_change_job(&delivery_id);
                 if let Some(reason) = &job.failure {
+                    if change {
+                        change_send::put_back(&saving, &page_id, &delivery_id, job, reason);
+                    }
                     ensure_notice(&saving, &record, &page_id, &delivery_id, reason);
+                } else if job.delivered && change {
+                    change_send::note_sent(&saving, &page_id, &delivery_id);
                 } else if job.delivered {
                     refresh(&saving, &record);
                 }
@@ -225,6 +280,26 @@ async fn run(state: Arc<AppState>, guard: Active) {
     }
 }
 
+/// The Unsend window of cards sent on their own is over: they go out on the next pass, and the page
+/// counts as answered when they were its last ones.
+async fn end_unsend_window(state: &Arc<AppState>, id: &str, key: &str) {
+    let (worker, page_id, batch) = (state.clone(), id.to_string(), key.to_string());
+    let claimed =
+        tokio::task::spawn_blocking(move || super::cards::claim(&worker, &page_id, &batch)).await;
+    match claimed {
+        Ok(super::cards::Claim::Ready) => {}
+        Ok(super::cards::Claim::Settled(record, answers)) => {
+            super::answers::note_answered(&record, id, false);
+            super::answers::start_after_approval(state, &record, id).await;
+            super::answers::refresh_after_answers(state.clone(), record, answers, id.to_string());
+        }
+        // The record could not be written (a full disk); the cards wait on it.
+        Ok(super::cards::Claim::Failed) | Err(_) => {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+}
+
 async fn attempt(
     state: &Arc<AppState>,
     id: &str,
@@ -232,6 +307,9 @@ async fn attempt(
     record: &Value,
     job: Delivery,
 ) -> Result<(), String> {
+    if change_send::is_change_job(key) {
+        return change_send::attempt(state, id, key, record, job).await;
+    }
     let owner_ref = record["sessionRef"].as_str().unwrap_or_default().trim();
     if let Some(target) = thread_target(state, record, owner_ref).await {
         return send_to_thread(state, id, key, record, job, target).await;
@@ -418,7 +496,14 @@ async fn send_to_thread(
         );
         return Ok(());
     }
-    let (pick_summary, autopilot) = summarize_answer_picks(&job.message);
+    let one_card = super::cards::is_card_job(key);
+    let (pick_summary, autopilot) = if one_card {
+        (super::cards::digest_words(record, key), false)
+    } else {
+        summarize_answer_picks(&job.message)
+    };
+    // A page with cards left still waits on the reader.
+    let page_open = one_card && !super::questions::answered_in(record);
     let reopened = match plan {
         Some(plan) => {
             crate::session_chat_send::apply_page_answer_reopen(state, plan, job.message, request_id)
@@ -439,11 +524,18 @@ async fn send_to_thread(
     );
     let _ = tokio::task::spawn_blocking(move || {
         if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-            crate::coordinators::forget_unlinked_coordinator_pages(
-                &db,
-                &target.coordinator,
-                std::slice::from_ref(&page_id),
-            );
+            if !page_open {
+                crate::coordinators::forget_unlinked_coordinator_pages(
+                    &db,
+                    &target.coordinator,
+                    std::slice::from_ref(&page_id),
+                );
+            }
+            let answered = if one_card {
+                "sent one part of Live page"
+            } else {
+                "answered Live page"
+            };
             let source_note = if autopilot { ", autopilot" } else { "" };
             let reopened_note = if reopened { ", which it reopened" } else { "" };
             let summary_suffix = match pick_summary {
@@ -454,7 +546,7 @@ async fn send_to_thread(
                 &db,
                 &target.coordinator,
                 &format!(
-                    "User answered Live page \"{page_title}\" (sent straight to thread \"{}\"{reopened_note}{source_note}){summary_suffix}",
+                    "User {answered} \"{page_title}\" (sent straight to thread \"{}\"{reopened_note}{source_note}){summary_suffix}",
                     target.title,
                 ),
             );
@@ -569,6 +661,11 @@ fn summarize_answer_picks(message: &str) -> (Option<String>, bool) {
 }
 
 pub(crate) fn plain_reason(error: &str) -> String {
+    plain_reason_for(error, "your answers")
+}
+
+/// `what` is what the chat did not get: "your answers", "your change request".
+pub(super) fn plain_reason_for(error: &str, what: &str) -> String {
     let error = serde_json::from_str::<Value>(error).ok();
     let code = error
         .as_ref()
@@ -576,15 +673,15 @@ pub(crate) fn plain_reason(error: &str) -> String {
         .unwrap_or_default();
     match code {
         "notFound" | "sessionNotFound" => "The original chat could not be found.",
-        "composerNotReady" | "sessionStarting" => "The chat wasn't ready to receive your answers.",
+        "composerNotReady" | "sessionStarting" => "The chat wasn't ready to receive {what}.",
         "sessionInputFailed" | "dependencyUnavailable" => {
-            "Ghostex couldn't enter your answers in the chat."
+            "Ghostex couldn't enter {what} in the chat."
         }
-        "forbidden" => "The chat refused the answers.",
-        "sendOutcomeUnknown" => "Ghostex could not confirm that the chat received your answers.",
-        _ => "The chat could not accept your answers.",
+        "forbidden" => "The chat refused {what}.",
+        "sendOutcomeUnknown" => "Ghostex could not confirm that the chat received {what}.",
+        _ => "The chat could not accept {what}.",
     }
-    .to_string()
+    .replace("{what}", what)
 }
 
 pub(super) fn refresh(state: &AppState, record: &Value) {
@@ -599,7 +696,21 @@ pub(super) fn refresh(state: &AppState, record: &Value) {
     }
 }
 
-const NOTICE_TITLE: &str = "Page answers not sent";
+/// What the notice of a send that failed says.
+/// `unkept` holds the words of a change request that no page could take back.
+fn notice_words(key: &str, reason: &str, unkept: Option<&str>) -> (&'static str, String) {
+    if change_send::is_change_job(key) {
+        let next = match unkept {
+            Some(note) => format!("You wrote: \u{201c}{note}\u{201d}"),
+            None => "What you wrote is kept on the page: open it and send it again.".to_string(),
+        };
+        return ("Change request not sent", format!("{reason} {next}"));
+    }
+    (
+        "Page answers not sent",
+        format!("{reason} Your answers are saved and you can choose Send again on the page."),
+    )
+}
 
 fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: &str) {
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
@@ -608,6 +719,7 @@ fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: 
     let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
     let session_ref = record["sessionRef"].as_str().unwrap_or_default();
     let (project, session) = crate::agent_hooks::probing::parse_global_session_ref(session_ref);
+    let own_chat = project.clone().zip(session.clone());
     let target = project
         .clone()
         .zip(session.clone())
@@ -616,18 +728,32 @@ fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: 
                 && repo.get_session(project, session).ok().flatten().is_some()
         })
         .or_else(|| crate::chief::chief_key(&state.paths));
-    let body =
-        format!("{reason} Your answers are saved and you can choose Send again on the page.");
+    let note = record["answerDeliveries"][key]["changeNote"].as_str();
+    // The page to open: the newest version, when the words went there.
+    let kept = note.and_then(|note| change_send::page_with_unsent(&state.paths.root_dir, id, note));
+    let unkept = note.filter(|_| kept.is_none());
+    let page = kept.as_ref().map_or(id, |(page, _)| page.as_str());
+    let (title, body) = notice_words(key, reason, unkept);
     let ping = target.and_then(|(project_id, session_id)| {
-        let port = state.config.listeners.local.port;
-        let detail = format!("{body} [Open page](http://127.0.0.1:{port}/visual/{id})");
+        // A page whose change was not sent waits in its chat's Inbox again, which hides a to-do that
+        // links to a page it lists (gx-chat-core work_cards/dock.rs): this one names the page.
+        let listed = change_send::is_change_job(key)
+            && own_chat.as_ref() == Some(&(project_id.clone(), session_id.clone()))
+            && super::questions::stored_page_asks(&state.paths.root_dir, page) == Some(true);
+        let detail = if listed {
+            let title = record["title"].as_str().unwrap_or("Live page");
+            format!("\u{201c}{title}\u{201d}: {body}")
+        } else {
+            let port = state.config.listeners.local.port;
+            format!("{body} [Open page](http://127.0.0.1:{port}/visual/{page})")
+        };
         let tag = crate::session_needs_you::add_ghostex_item(
             state,
             &db,
             &repo,
             &project_id,
             &session_id,
-            NOTICE_TITLE,
+            title,
             &detail,
         )
         .ok()?;
@@ -637,7 +763,9 @@ fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: 
             tag,
         })
     });
-    if ping.is_none() && !publish_failure(state, &db, record, id, key, body, project, session) {
+    if ping.is_none()
+        && !publish_failure(state, &db, record, id, key, title, body, project, session)
+    {
         return;
     }
     let saved = update_answer_delivery(&state.paths.root_dir, id, key, |job| {
@@ -671,13 +799,41 @@ fn clear_ping(
     );
 }
 
+/// Takes back the notice of a failed send that no longer stands: its item in Pings, or the
+/// ordinary notification a removed chat got.
+pub(super) fn clear_notice(state: &AppState, id: &str, key: &str, job: Option<Delivery>) {
+    clear_raised(state, &notice_id(id, key), job.and_then(|job| job.ping));
+}
+
+fn clear_raised(state: &AppState, event_id: &str, ping: Option<DeliveryPing>) {
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return;
+    };
+    if let Some(ping) = ping {
+        let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+        clear_ping(state, &db, &repo, &ping);
+    }
+    if db
+        .execute(
+            "DELETE FROM notification_feed WHERE attentionEventId = ?1",
+            [event_id],
+        )
+        .unwrap_or_default()
+        > 0
+    {
+        crate::notification_feed::api::broadcast_notification_feed_changed(state);
+    }
+}
+
 /// A removed chat on a computer with no Chief still has an ordinary failed-send notification.
+#[allow(clippy::too_many_arguments)]
 fn publish_failure(
     state: &AppState,
     db: &rusqlite::Connection,
     record: &Value,
     id: &str,
     key: &str,
+    title: &str,
     body: String,
     project_id: Option<String>,
     session_id: Option<String>,
@@ -702,7 +858,7 @@ fn publish_failure(
             project_id: project_id.unwrap_or_else(|| "live-pages".to_string()),
             session_id: session_id.unwrap_or_else(|| id.to_string()),
             kind: NOTIFICATION_FEED_KIND_SEND_FAILED,
-            title: NOTICE_TITLE.to_string(),
+            title: title.to_string(),
             subtitle: record["title"].as_str().unwrap_or("Live page").to_string(),
             body,
             agent_name: None,
@@ -771,31 +927,8 @@ pub(crate) async fn retry(state: Arc<AppState>, id: String, key: String) -> (Sta
                     tokio::time::sleep(Duration::from_millis(25)).await;
                 };
                 let data = (state.clone(), notice_id(&id, &key));
-                let _ = tokio::task::spawn_blocking(move || {
-                    let (state, event_id) = data;
-                    if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-                        if let Some(ping) = ping {
-                            let repo = crate::domain::DomainRepository::new(
-                                &db,
-                                state.metadata.server_id.as_str(),
-                            );
-                            clear_ping(&state, &db, &repo, &ping);
-                        }
-                        if db
-                            .execute(
-                                "DELETE FROM notification_feed WHERE attentionEventId = ?1",
-                                [&event_id],
-                            )
-                            .unwrap_or_default()
-                            > 0
-                        {
-                            crate::notification_feed::api::broadcast_notification_feed_changed(
-                                &state,
-                            );
-                        }
-                    }
-                })
-                .await;
+                let _ =
+                    tokio::task::spawn_blocking(move || clear_raised(&data.0, &data.1, ping)).await;
                 run(state, guard).await;
             });
             (StatusCode::OK, json!({"ok": true, "deliveryPending": true}))

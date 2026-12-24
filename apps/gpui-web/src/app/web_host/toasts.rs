@@ -9,9 +9,10 @@ use crate::app::window::notice_modal::{
 use crate::app::window::toast::{
     GPUI_APP_TOAST_DEFAULT_DURATION_MS, GPUI_APP_TOAST_MAX_VISIBLE,
     GPUI_SWITCH_REQUEST_TOAST_DURATION_MS, GPUI_SWITCH_REQUEST_TOAST_ID, GpuiAppToast,
-    GpuiAppToastAction, GpuiAppToastLevel, GpuiAppToastWindow, GpuiSwitchRequestToast,
-    ToastPlacement, gpui_app_toast_from_bridge_message, gpui_app_toast_without_repeats,
-    gpui_normalized_app_toast_description, gpui_switch_request_now_ms, switch_request_hotkey_chord,
+    GpuiAppToastAction, GpuiAppToastLevel, GpuiAppToastWindow, GpuiChatUndoToast,
+    GpuiSwitchRequestToast, ToastPlacement, gpui_app_toast_from_bridge_message,
+    gpui_app_toast_without_repeats, gpui_normalized_app_toast_description,
+    gpui_switch_request_now_ms, switch_request_hotkey_chord,
 };
 
 #[derive(Default)]
@@ -91,6 +92,46 @@ impl GhostexGpuiApp {
         ) {
             self.upsert_gpui_app_toast(toast, cx);
         }
+    }
+
+    /// The notice for a chat that got another place (native_sidebar/undo.rs on the desktop).
+    pub(crate) fn lanes_undo_record(
+        &mut self,
+        change: String,
+        text: String,
+        _row: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        const TOAST_ID: &str = "sidebar-undo";
+        let app = cx.weak_entity();
+        let command = serde_json::json!({ "sidebarUndo": change });
+        let run: std::rc::Rc<dyn Fn(&mut gpui::App)> = std::rc::Rc::new(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                app.gx_store_undo_chat_place(&change, cx);
+                app.remove_gpui_app_toast(TOAST_ID, cx);
+            });
+        });
+        let undo = GpuiChatUndoToast {
+            chat: gpui::WeakEntity::new_invalid(),
+            command,
+            label: None,
+            run: Some(run),
+        };
+        self.upsert_gpui_app_toast(
+            GpuiAppToast {
+                id: TOAST_ID.to_string(),
+                copy_text: None,
+                level: GpuiAppToastLevel::Success,
+                title: text,
+                description: None,
+                loading: false,
+                persistent: false,
+                duration_ms: 5_000,
+                action: Some(GpuiAppToastAction::ChatUndo(Box::new(undo))),
+                epoch: 0,
+            },
+            cx,
+        );
     }
 
     /// The desktop's `upsert_gpui_app_toast`: same id replaces in place, at most four shown, auto-dismiss guarded by the epoch.
@@ -262,9 +303,9 @@ impl GhostexGpuiApp {
 
     /// The page's toasts above the controls of the chat they came from or the open chat, or at
     /// the bottom centre with no chat drawn (window/toast/placement.rs, as the desktop places them).
-    pub(crate) fn render_web_toasts(&self, cx: &gpui::App) -> Option<AnyElement> {
+    pub(crate) fn render_web_toasts(&self) -> Option<AnyElement> {
         let view = self.web_host.toasts.view.clone()?;
-        let mut chats: Vec<_> = view.read(cx).source_chats().collect();
+        let mut chats = Vec::new();
         if let Some(open) = self.web_visible_session()
             && let Some((_, chat)) = self.native_chats.get(open)
         {
@@ -275,7 +316,6 @@ impl GhostexGpuiApp {
             main: Some(view),
             beside: None,
             chats,
-            drawn_only: true,
         }
         .into_overlay()
     }
@@ -509,6 +549,7 @@ impl GhostexGpuiApp {
                     crate::app::helpers::gpui_open_external_url(url, cx);
                 }
             }
+            "openPage" => self.open_agent_page(&sr.request.payload, machine, cx),
             "focusGroup" | "switchProject" => {
                 if let Some(project_id) = sr.request.project_id.as_deref() {
                     if let Some(session) = self

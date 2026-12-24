@@ -19,10 +19,11 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, store_gxserver_rpc};
+use ghostex_gx_protocol::freefall::FreefallCuaDriver;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, Global, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::InputState;
 use gpui_component::{h_flex, v_flex};
@@ -45,6 +46,9 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const SAVE_TIMEOUT: Duration = Duration::from_secs(90);
 /// How often an install in progress is read again.
 const INSTALL_POLL: Duration = Duration::from_millis(1500);
+/// gxserver asks the Cua driver for its version and the newest one, which can wait on the network.
+const CUA_DRIVER_CHECK_TIMEOUT: Duration = Duration::from_secs(45);
+const CUA_DRIVER_ICON: &str = "titlebar/download.svg";
 
 const SECTION: &str = "freefall";
 const KEYS_SECTION: &str = "freefallKeys";
@@ -129,6 +133,26 @@ struct KeyField {
     note: Option<(bool, String)>,
 }
 
+/// The Cua driver notice the Freefall panel and this page show: this computer's Cua driver is
+/// behind, or its update runs or just ended. Whichever of the two asked gxserver last writes it,
+/// so an update pressed in one shows in the other.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct CuaDriverNotice(pub(crate) Option<FreefallCuaDriver>);
+
+impl Global for CuaDriverNotice {}
+
+impl CuaDriverNotice {
+    pub(crate) fn get(cx: &App) -> Option<&FreefallCuaDriver> {
+        cx.try_global::<Self>()?.0.as_ref()
+    }
+
+    pub(crate) fn set(notice: Option<FreefallCuaDriver>, cx: &mut App) {
+        if Self::get(cx) != notice.as_ref() {
+            cx.set_global(Self(notice));
+        }
+    }
+}
+
 pub(crate) struct FreefallTab {
     store: Entity<SettingsStore>,
     fields: FieldStates,
@@ -139,6 +163,7 @@ pub(crate) struct FreefallTab {
     read_error: Option<String>,
     install_busy: bool,
     install_error: Option<String>,
+    _cua_driver: Subscription,
 }
 
 impl SettingsPage for FreefallTab {
@@ -184,8 +209,10 @@ impl FreefallTab {
             read_error: None,
             install_busy: false,
             install_error: None,
+            _cua_driver: cx.observe_global::<CuaDriverNotice>(|_, cx| cx.notify()),
         };
         tab.read_status(cx);
+        tab.send_cua_driver_command("checkCuaDriver", CUA_DRIVER_CHECK_TIMEOUT, cx);
         tab
     }
 
@@ -274,6 +301,106 @@ impl FreefallTab {
             },
             cx,
         );
+    }
+
+    /// The Cua driver notice's look, Update, Try again, Not now and Done
+    /// (server/src/freefall/cua_driver.rs). An update is followed until it ends.
+    fn send_cua_driver_command(
+        &mut self,
+        action: &'static str,
+        timeout: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        let mut params = client_params();
+        if let Some(params) = params.as_object_mut() {
+            params.insert("action".into(), json!(action));
+        }
+        self.read_cua_driver("/api/freefallCommand", params, timeout, cx);
+    }
+
+    fn read_cua_driver(
+        &mut self,
+        endpoint: &'static str,
+        params: Value,
+        timeout: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        let page = cx.entity().downgrade();
+        store_gxserver_rpc(
+            &self.store,
+            endpoint,
+            params,
+            timeout,
+            move |result, cx| {
+                let _ = page.update(cx, |page, cx| {
+                    if let Ok(state) = result {
+                        CuaDriverNotice::set(FreefallCuaDriver::from_state(&state), cx);
+                    }
+                    if !CuaDriverNotice::get(cx).is_some_and(FreefallCuaDriver::updating) {
+                        return;
+                    }
+                    cx.spawn(async move |page, cx| {
+                        cx.background_executor().timer(INSTALL_POLL).await;
+                        let _ = page.update(cx, |page, cx| {
+                            page.read_cua_driver(
+                                "/api/readFreefall",
+                                client_params(),
+                                READ_TIMEOUT,
+                                cx,
+                            )
+                        });
+                    })
+                    .detach();
+                });
+            },
+            cx,
+        );
+    }
+
+    /// The Cua driver notice, under the Freefall row; `None` when there is nothing to say.
+    fn cua_driver_card(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let notice = CuaDriverNotice::get(cx)?.clone();
+        let mut card = NoticeCard::new("freefall-cua-driver", CUA_DRIVER_ICON, notice.title())
+            .body(notice.body());
+        if let Some(label) = notice.update_label() {
+            card = card.action(NoticeAction::primary(
+                label,
+                bind_press(cx, |page: &mut Self, _window, cx| {
+                    page.send_cua_driver_command("updateCuaDriver", READ_TIMEOUT, cx)
+                }),
+            ));
+        }
+        if let Some(label) = notice.dismiss_label() {
+            card = card.action(NoticeAction::secondary(
+                label,
+                bind_press(cx, |page: &mut Self, _window, cx| {
+                    CuaDriverNotice::set(None, cx);
+                    page.send_cua_driver_command("dismissCuaDriver", READ_TIMEOUT, cx)
+                }),
+            ));
+        }
+        if !notice.lines.is_empty() {
+            const DETAILS: &str = "freefall-cua-driver-details";
+            let open = self.store.read(cx).row_card_details_open(DETAILS);
+            if open {
+                card = card.detail(Some(notice.lines.join("\n")));
+            }
+            card = card.action(NoticeAction::secondary(
+                if open { "Hide details" } else { "Details" },
+                bind_press(cx, |page: &mut Self, _window, cx| {
+                    page.store.update(cx, |store, cx| {
+                        store.toggle_row_card_details(DETAILS, cx);
+                    });
+                }),
+            ));
+        }
+        Some(card.render(&NoticeColors::new(
+            p.light,
+            p.row_card_fill(),
+            p.hairline,
+            p.foreground,
+            p.muted,
+        )))
     }
 
     fn install(&mut self, cx: &mut Context<Self>) {
@@ -666,7 +793,8 @@ impl FreefallTab {
         if search.row_visible(SECTION, INSTALL)
             && let Some(row) = self.install_row(p, cx)
         {
-            rows.push(row);
+            let notice = self.cua_driver_card(p, cx);
+            rows.push(with_row_card(row, notice));
         }
         for key in [START_IN, LIVE_MODEL, MODEL] {
             if search.row_visible(SECTION, key)

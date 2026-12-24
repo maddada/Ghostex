@@ -122,6 +122,9 @@ pub(crate) fn prune_old_pages(
                     remove_file(&path, &metadata, &mut tally);
                     if extension == "json" {
                         invalidate_record_cache(&path);
+                        // The chats that list the page read their lists again.
+                        PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
+                        crate::session_chat_resources::invalidate_page(&id);
                     }
                 }
             }
@@ -260,6 +263,10 @@ pub(super) fn replace_page_html(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
     let path = visual_pages_dir(gxserver_state_dir).join(format!("{id}.html"));
+    let html = &super::question_numbers::keep_question_numbers(
+        &fs::read_to_string(&path).unwrap_or_default(),
+        html,
+    );
     let temporary = path.with_extension("html.tmp");
     fs::write(&temporary, html)
         .and_then(|()| fs::rename(&temporary, &path))
@@ -335,8 +342,20 @@ fn record_path(gxserver_state_dir: &Path, id: &str) -> PathBuf {
     visual_pages_dir(gxserver_state_dir).join(format!("{id}.json"))
 }
 
-/// The page's `<id>.json` record: its title, the session that published it, and its answers once
-/// the reader sends them.
+/// Whether two stored pages hold the very same HTML.
+pub(crate) fn same_page_content(gxserver_state_dir: &Path, a: &str, b: &str) -> bool {
+    let len = |id: &str| {
+        is_page_id(id)
+            .then(|| fs::metadata(visual_pages_dir(gxserver_state_dir).join(format!("{id}.html"))))
+            .and_then(Result::ok)
+            .map(|meta| meta.len())
+    };
+    // The sizes first: only a likely copy is read.
+    len(a).is_some_and(|size| len(b) == Some(size))
+        && read_page(gxserver_state_dir, a)
+            .is_some_and(|page| read_page(gxserver_state_dir, b) == Some(page))
+}
+
 /// Whether a page with this id is stored here, checked before a route that takes a body reads it.
 pub(crate) fn page_exists(gxserver_state_dir: &Path, id: &str) -> bool {
     is_page_id(id) && record_path(gxserver_state_dir, id).is_file()
@@ -397,6 +416,20 @@ fn store_record_cache(path: &Path, record: Arc<serde_json::Value>) {
             },
         );
     }
+}
+
+/// Whether the page `id` has no file or no record any more (deleted with its age or its
+/// retirement, `prune_old_pages`), so its address only says it is gone. One that cannot be read
+/// right now is not gone, nor is one whose whole folder is missing.
+pub(crate) fn is_page_gone(gxserver_state_dir: &Path, id: &str) -> bool {
+    let dir = visual_pages_dir(gxserver_state_dir);
+    let missing = |extension: &str| {
+        matches!(
+            dir.join(format!("{id}.{extension}")).try_exists(),
+            Ok(false)
+        )
+    };
+    is_page_id(id) && (missing("html") || missing("json")) && dir.is_dir()
 }
 
 pub(super) enum RecordRead {
@@ -591,15 +624,21 @@ pub(super) fn store_answers(
     id: &str,
     answers: &serde_json::Value,
 ) -> Result<serde_json::Value, StoreAnswersError> {
-    store_answers_with_delivery(gxserver_state_dir, id, answers, None)
+    store_composed_answers(gxserver_state_dir, id, |_| Some((answers.clone(), None)))?
+        .ok_or(StoreAnswersError::NotFound)
 }
 
-pub(super) fn store_answers_with_delivery(
+/// [`store_answers`] whose answers, and the job that hands them to the agent, `compose` makes from the record as it is
+/// at that moment, so a card another device sent on its own a moment before is never sent twice
+/// (cards.rs `take_rest`). `compose` may change the record too; nothing is stored, and the result is
+/// `None`, when it gives none.
+pub(super) fn store_composed_answers(
     gxserver_state_dir: &Path,
     id: &str,
-    answers: &serde_json::Value,
-    delivery: Option<&super::delivery::Delivery>,
-) -> Result<serde_json::Value, StoreAnswersError> {
+    compose: impl FnOnce(
+        &mut serde_json::Value,
+    ) -> Option<(serde_json::Value, Option<super::delivery::Delivery>)>,
+) -> Result<Option<serde_json::Value>, StoreAnswersError> {
     let _guard = RECORD_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -607,7 +646,10 @@ pub(super) fn store_answers_with_delivery(
     if let Some(answered_at) = record.get("answeredAt").and_then(serde_json::Value::as_str) {
         return Err(StoreAnswersError::AlreadyAnswered(answered_at.to_string()));
     }
-    record["answers"] = answers.clone();
+    let Some((answers, delivery)) = compose(&mut record) else {
+        return Ok(None);
+    };
+    record["answers"] = answers;
     record["answeredAt"] =
         json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
     // The answers replace the draft they were written from.
@@ -619,7 +661,7 @@ pub(super) fn store_answers_with_delivery(
         record["answerDeliveries"]["owner"] = json!(delivery);
     }
     write_answers_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)?;
-    Ok(record)
+    Ok(Some(record))
 }
 
 /// Maximum number of outside visitor answer records stored per Live page.
@@ -820,6 +862,19 @@ pub(super) fn note_awaits_seen(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
     record["awaitsSeen"] = json!(true);
+    write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
+}
+
+/// Marks a page that shows pictures or a video, which the Inbox's Review says on its row.
+pub(super) fn note_has_pictures(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Result<(), StoreAnswersError> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
+    record["hasPictures"] = json!(true);
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
 }
 
@@ -1027,8 +1082,40 @@ pub(super) fn update_record<R>(
     Some(result)
 }
 
+/// [`update_record`] whose change reached the disk before it returns, as answers do: for cards sent
+/// on their own (cards.rs).
+pub(super) fn update_answers_record<R>(
+    gxserver_state_dir: &Path,
+    id: &str,
+    change: impl FnOnce(&mut serde_json::Value) -> Option<R>,
+) -> Option<R> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut record = read_record(gxserver_state_dir, id)?;
+    let result = change(&mut record)?;
+    write_answers_record(gxserver_state_dir, id, &record).ok()?;
+    Some(result)
+}
+
 /// Notes on the record that its agent retired the page (`retire.rs`). Retiring it again keeps the
 /// first time.
+/// Rewrites page `id`'s record with `change`, which answers whether there is anything to write.
+/// `true` when it was written.
+pub(super) fn edit_record(
+    gxserver_state_dir: &Path,
+    id: &str,
+    change: impl FnOnce(&mut serde_json::Value) -> bool,
+) -> bool {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(mut record) = read_record(gxserver_state_dir, id) else {
+        return false;
+    };
+    change(&mut record) && write_record(gxserver_state_dir, id, &record).is_ok()
+}
+
 pub(super) fn note_retired(gxserver_state_dir: &Path, id: &str) {
     let _guard = RECORD_WRITE_LOCK
         .lock()

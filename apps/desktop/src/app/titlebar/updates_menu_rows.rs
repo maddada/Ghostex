@@ -54,7 +54,7 @@ fn item_trailing(item: &Value) -> String {
     match item["state"].as_str() {
         Some("failed") if item["canUpdate"] == true => "Retry".to_string(),
         Some("failed") => "Failed".to_string(),
-        Some("needsYou") => ghostex_gx_chat_core::extras::work_panel::ASKS_GROUP_NAME.to_string(),
+        Some("needsYou") => "Needs you".to_string(),
         Some("updating") => text(item, "progress").unwrap_or("Updating…").to_string(),
         _ => text(item, "latest")
             .or(text(item, "summary"))
@@ -197,7 +197,7 @@ pub(crate) fn updates_menu_item_row(item: &Value, menu_width: f32) -> AnyElement
     // An update that needs the password on its computer, waiting for its click.
     let needs_password = item["passwordUpdate"] == true && state == "available";
     let lock_tooltip: gpui::SharedString = format!(
-        "Needs your password on {}. Update opens a terminal there.",
+        "Needs your password on {}.",
         text(item, "computerName")
             .filter(|_| text(item, "computer").is_some_and(|computer| computer != "local"))
             .unwrap_or("this computer")

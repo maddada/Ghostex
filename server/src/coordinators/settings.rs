@@ -1,12 +1,12 @@
 //! Settings > Coordinators: the one setup every coordinator shares (which agent, model and effort
-//! take large, focused and simple work, what happens when usage runs low, the weekly cap and the
+//! take large, focused and simple work, what happens when usage runs low and the
 //! computers threads may run on), the lineup the page offers, and the list of coordinators with
 //! whether each follows the newest rules. gxserver keeps the setup where the setup interview kept
 //! the user's default (setup.rs, synced as `coordinator/setup/defaults`), so every client, `start-thread`
 //! and `setup show` read one copy.
 //!
 //! CDXC:Coordinators 2026-12-04 DECISION:
-//! The user answered the coordinator playbook page: Q401 "A Coordinators page in Settings, under Agents and accounts"; Q402 its rows are Thread models (agent, model and effort for large, focused and simple work), When usage runs low (switch agent, ask me or wait, plus the weekly cap), which computers threads may run on, the playbook, effort level, board and Quiet View rows moved from the Chat page, and the list of coordinators showing whether each follows the newest rules; Q403 "One setup for every coordinator; one differs only when you tell it to ('Use Codex for this project' stays a note on that coordinator)"; Q404 a new coordinator does no setup steps: one line naming the models it uses and where to change them, then the user's request; Q405 How coordinators work stays a link on the page, never pushed into Needs you, and the feature ideas step is gone. Supersedes the 2026-11-26 decision in setup.rs that kept the answers in each coordinator's memory and changed them only by redoing the interview ("No Settings page").
+//! The user answered the coordinator playbook page: Q401 "A Coordinators page in Settings, under Agents and accounts"; Q402 its rows are Thread models (agent, model and effort for large, focused and simple work), When usage runs low (switch agent, ask me or wait), which computers threads may run on, the playbook, effort level, board and Quiet View rows moved from the Chat page, and the list of coordinators showing whether each follows the newest rules; Q403 "One setup for every coordinator; one differs only when you tell it to ('Use Codex for this project' stays a note on that coordinator)"; Q404 a new coordinator does no setup steps: one line naming the models it uses and where to change them, then the user's request; Q405 How coordinators work stays a link on the page, never pushed into Needs you, and the feature ideas step is gone. Supersedes the 2026-11-26 decision in setup.rs that kept the answers in each coordinator's memory and changed them only by redoing the interview ("No Settings page"). (The weekly cap was removed on 2026-12-24 at the user's request: server/src/ghostex_cli/coordinator/thread_account.rs.)
 //! SEE-ALSO: server/src/coordinators/setup_lineup.rs (the lineup and picks), server/src/ghostex_cli/coordinator/threads.rs (`start-thread --work`), apps/desktop/src/app/window/settings_modal/tabs/coordinators.rs (the page), packages/settings-catalog/src/pages/coordinators.rs (its search rows).
 
 use rusqlite::{Connection, OptionalExtension};
@@ -22,6 +22,7 @@ use super::setup_lineup::{
 };
 use super::{set_setup_default, setup_default, SETUP_NOTE_PREFIX};
 use crate::domain::{DomainRepository, DomainStateError};
+use crate::free_computers::rules::{ComputerRules, Rule};
 
 pub const COORDINATOR_SETTINGS_ENDPOINTS: &[&str] = &[
     "/api/readCoordinatorSettings",
@@ -122,28 +123,71 @@ pub(crate) fn shared_setup_as_saved(
     })
 }
 
-/// This computer's name and the connected ones agents may use, each with whether threads may run
-/// there.
-fn computers_view(setup: &Setup) -> Vec<Value> {
-    let mut names = vec![(crate::connected_computers::this_computer_name(), true)];
+/// This computer and the connected ones agents may use: `(server id, name)`, this one first.
+fn known_computers() -> Vec<(String, String)> {
+    let own = crate::ghostex_cli::rpc::local_gxserver_server_id().unwrap_or_default();
+    let mut known = vec![(own, crate::connected_computers::this_computer_name())];
     for computer in crate::connected_computers::list() {
         if computer.agent_access
             && computer.waiting_message().is_none()
             && !computer.name.is_empty()
         {
-            names.push((computer.name.clone(), false));
+            known.push((computer.server_id.clone(), computer.name.clone()));
         }
     }
-    names
-        .into_iter()
-        .map(|(name, local)| {
-            let allowed = setup
-                .computers
-                .as_ref()
-                .is_none_or(|list| list.iter().any(|picked| picked == &name));
-            json!({ "name": name, "local": local, "allowed": allowed })
+    known
+}
+
+/// Each computer with when agents may start work there. `allowed` is what an older page's
+/// switches show. A computer with a rule that isn't connected now is listed too (`offline`), so
+/// its rule can be seen and changed.
+fn computers_view(setup: &Setup, own_id: &str) -> Vec<Value> {
+    let rules = &setup.rules;
+    let known = known_computers();
+    let mut rows: Vec<Value> = known
+        .iter()
+        .enumerate()
+        .map(|(index, (id, name))| {
+            let id = if index == 0 { own_id } else { id };
+            let rule = rules.rule(id, name, index == 0);
+            json!({
+                "name": name,
+                "local": index == 0,
+                "serverId": id,
+                "allowed": rule != Rule::Never,
+                "rule": rule.word(),
+            })
         })
-        .collect()
+        .collect();
+    for (id, (name, rule)) in &rules.by_id {
+        if rows.iter().any(|row| row["serverId"] == json!(id)) {
+            continue;
+        }
+        rows.push(json!({
+            "name": name,
+            "local": false,
+            "serverId": id,
+            "allowed": *rule != Rule::Never,
+            "rule": rule.word(),
+            "offline": true,
+        }));
+    }
+    rows
+}
+
+/// The rules saved in the shared setup, for the start checks and the background watch, which
+/// need nothing of the agents' lineup.
+pub(crate) fn saved_computer_rules(db: &Connection) -> Result<ComputerRules, DomainStateError> {
+    let Some(stored) = setup_default(db)? else {
+        return Ok(ComputerRules::default());
+    };
+    let older = stored["computers"].as_array().map(|list| {
+        list.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect()
+    });
+    Ok(ComputerRules::from_setup(&stored, older.as_ref()))
 }
 
 pub(super) fn lineup_view(agents: &[Agent], thread_rules: bool) -> Vec<Value> {
@@ -178,11 +222,9 @@ pub(super) fn lineup_view(agents: &[Agent], thread_rules: bool) -> Vec<Value> {
 /// The setup as the page and `start-thread` read it.
 pub(crate) fn setup_view(setup: &Setup, stored: Option<&Value>) -> Value {
     let mut view = setup.to_json();
-    view["weeklyCap"] = stored
-        .and_then(|stored| stored.get("weeklyCap"))
-        .filter(|cap| cap.is_number())
-        .cloned()
-        .unwrap_or(Value::Null);
+    // Phone apps before 14.2 still show the weekly cap's row, which was removed on 2026-12-24
+    // (ghostex_cli/coordinator/thread_account.rs): they read "No cap" and a pick changes nothing.
+    view["weeklyCap"] = Value::Null;
     view["saved"] = json!(stored.is_some());
     view["firstReplyLine"] = json!(first_reply_line(setup));
     view
@@ -302,7 +344,21 @@ fn read_view(
         "setup": setup_view(&setup, stored.as_ref()),
         "agents": lineup_view(&agents, false),
         "lowUsageChoices": LOW_USAGE_CHOICES,
-        "computers": computers_view(&setup),
+        "computers": computers_view(&setup, &repository.server_id),
+        "awayAfterMinutes": setup
+            .rules
+            .away_after_minutes
+            .unwrap_or(crate::free_computers::rules::DEFAULT_AWAY_AFTER_MINUTES),
+        "keepFree": {
+            "memoryGb": setup
+                .rules
+                .keep_memory_gb
+                .unwrap_or(crate::free_computers::rules::DEFAULT_KEEP_MEMORY_GB),
+            "storageGb": setup
+                .rules
+                .keep_storage_gb
+                .unwrap_or(crate::free_computers::rules::DEFAULT_KEEP_STORAGE_GB),
+        },
         "coordinators": coordinators_view(db, repository)?,
         "flowPageSeen": super::flow_page_seen(db)?.is_some(),
         // "Use Coordinator v2" (a settings-file key the phone shows and saves with
@@ -312,17 +368,16 @@ fn read_view(
         "continueWorkersAfterRestart": super::continue_workers_after_restart(
             &crate::paths::get_gxserver_paths(None)
         ),
+        // "Close finished workers", the same way.
+        "closeFinishedWorkers": super::closes_finished_workers(
+            &crate::paths::get_gxserver_paths(None)
+        ),
     }))
 }
 
-/// Saves `setup` as the shared setup, keeping what the page does not change (the weekly cap, the
+/// Saves `setup` as the shared setup, keeping what the page does not change (the
 /// accounts the old interview named).
-fn save(
-    db: &Connection,
-    setup: &mut Setup,
-    stored: Option<&Value>,
-    weekly_cap: Option<Value>,
-) -> Result<(), DomainStateError> {
+fn save(db: &Connection, setup: &mut Setup) -> Result<(), DomainStateError> {
     if setup.low != "own" {
         setup.rule = rule_for(
             &setup.low,
@@ -331,30 +386,20 @@ fn save(
             &setup.other_work,
         );
     }
-    let mut value = setup.to_json();
-    let cap = weekly_cap.unwrap_or_else(|| {
-        stored
-            .and_then(|stored| stored.get("weeklyCap"))
-            .cloned()
-            .unwrap_or(Value::Null)
-    });
-    if cap.is_number() {
-        value["weeklyCap"] = cap;
-    }
-    set_setup_default(db, Some(&value))
+    set_setup_default(db, Some(&setup.to_json()))
 }
 
 /// One change from the page: `{ work: { kind, agent?, model?, effort? } }`, `{ lowUsage }`,
-/// `{ otherAgent }`, `{ weeklyCap }` (a number, or null for none) or
-/// `{ computer: { name, allowed } }`.
+/// `{ otherAgent }`,
+/// `{ computer: { serverId or name, rule } }` (an older page sends `{ name, allowed }`),
+/// `{ awayAfterMinutes }` or `{ keepFree: { memoryGb, storageGb } }`.
 pub(super) fn apply_change(
     db: &Connection,
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
 ) -> Result<(), DomainStateError> {
     let agents = agents_here(repository)?;
-    let (mut setup, stored) = shared_setup_as_saved(db, &agents)?;
-    let mut weekly_cap = None;
+    let (mut setup, _) = shared_setup_as_saved(db, &agents)?;
     if let Some(work) = params.get("work") {
         let kind = work["kind"].as_str().unwrap_or_default();
         let kind = if kind == "focused" { "hard" } else { kind };
@@ -399,41 +444,74 @@ pub(super) fn apply_change(
         })?;
         setup.other = Some(agent.clone());
         setup.other_work = matched_work(agent);
-    }
-    if let Some(cap) = params.get("weeklyCap") {
-        match cap {
-            Value::Null => weekly_cap = Some(Value::Null),
-            Value::Number(number)
-                if number.as_f64().is_some_and(|cap| cap > 0.0 && cap <= 100.0) =>
-            {
-                weekly_cap = Some(cap.clone())
-            }
-            _ => {
-                return Err(DomainStateError::bad_request(
-                    "weeklyCap is a percentage from 1 to 100, or null.",
-                ))
-            }
-        }
+    } else if params.get("otherAgent").is_some_and(Value::is_null) {
+        // An undo back to when no other agent was picked.
+        setup.other = None;
+        setup.other_work = Vec::new();
     }
     if let Some(computer) = params.get("computer") {
-        let name = computer["name"].as_str().unwrap_or_default().trim();
-        let allowed = computer["allowed"].as_bool().unwrap_or(true);
-        let all: Vec<String> = computers_view(&setup)
+        // `rule` from this version's page and CLI; `allowed` from an older page's switch.
+        let known: Vec<(String, String)> = computers_view(&setup, &repository.server_id)
             .iter()
-            .filter_map(|row| row["name"].as_str().map(str::to_string))
+            .filter_map(|row| {
+                Some((
+                    row["serverId"].as_str()?.to_string(),
+                    row["name"].as_str()?.to_string(),
+                ))
+            })
             .collect();
-        let mut picked = setup.computers.clone().unwrap_or_else(|| all.clone());
-        picked.retain(|entry| entry != name);
-        if allowed {
-            picked.push(name.to_string());
-        }
-        setup.computers = all
+        let wanted = |key: &str| computer[key].as_str().unwrap_or_default().trim();
+        let (id, name) = known
             .iter()
-            .all(|entry| picked.contains(entry))
-            .then_some(())
-            .map_or(Some(picked), |_| None);
+            .find(|(id, name)| {
+                if wanted("serverId").is_empty() {
+                    name == wanted("name")
+                } else {
+                    id == wanted("serverId")
+                }
+            })
+            .cloned()
+            .ok_or_else(|| {
+                DomainStateError::bad_request("That computer isn't connected to this one.")
+            })?;
+        let host = id == repository.server_id;
+        let rule = match (computer["rule"].as_str(), computer["allowed"].as_bool()) {
+            (Some(rule), _) => Rule::from_word(rule).ok_or_else(|| {
+                DomainStateError::bad_request("computer.rule is always, away or never.")
+            })?,
+            (None, Some(false)) => Rule::Never,
+            // Switched back on from an older page: the rule it would have by itself.
+            (None, _) if host => Rule::Always,
+            (None, _) => Rule::WhenAway,
+        };
+        setup
+            .rules
+            .set(&id, &name, rule, &known, &repository.server_id);
+        setup.computers = setup.rules.older_list(&known);
     }
-    save(db, &mut setup, stored.as_ref(), weekly_cap)
+    if let Some(minutes) = params.get("awayAfterMinutes") {
+        setup.rules.away_after_minutes = Some(
+            minutes
+                .as_u64()
+                .filter(|minutes| (1..=24 * 60).contains(minutes))
+                .ok_or_else(|| {
+                    DomainStateError::bad_request("awayAfterMinutes is 1 to 1440 minutes.")
+                })?,
+        );
+    }
+    if let Some(keep) = params.get("keepFree") {
+        for (key, most) in [("memoryGb", 1024), ("storageGb", 10_000)] {
+            let Some(value) = keep.get(key) else { continue };
+            let value = value.as_u64().filter(|gb| *gb <= most).ok_or_else(|| {
+                DomainStateError::bad_request(format!("keepFree.{key} is 0 to {most} GB."))
+            })?;
+            match key {
+                "memoryGb" => setup.rules.keep_memory_gb = Some(value),
+                _ => setup.rules.keep_storage_gb = Some(value),
+            }
+        }
+    }
+    save(db, &mut setup)
 }
 
 /// `/api/readCoordinatorSettings` `{}` answers `{ setup, agents, lowUsageChoices, computers,
@@ -446,8 +524,20 @@ pub fn handle_coordinator_settings_endpoint(
     db: &Connection,
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
+    own: bool,
 ) -> Result<Value, DomainStateError> {
     if endpoint_path == "/api/setCoordinatorSettings" {
+        // CDXC:FreeComputers 2026-12-23 WHY: the rules say where agents may start work, so an agent that could change them would not be held by them.
+        if !own
+            && ["computer", "awayAfterMinutes", "keepFree"]
+                .iter()
+                .any(|key| params.contains_key(*key))
+        {
+            return Err(DomainStateError {
+                code: "forbidden",
+                message: "Only the user can change when agents may start work on a computer, in Settings > Coordinators > Where threads run (`ghostex settings open --tab coordinators`).".into(),
+            });
+        }
         apply_change(db, repository, params)?;
     }
     let mut view = read_view(db, repository)?;
@@ -544,7 +634,7 @@ pub fn take_first_reply_line(
 
 /// Moves every coordinator's old setup into the shared one, once. gxserver runs it at start,
 /// before it answers any request (server/foreground.rs), so every reader of the setup (Settings,
-/// `start-thread --work`, the weekly cap, older clients, settings sync) sees it migrated.
+/// `start-thread --work`, older clients, settings sync) sees it migrated.
 ///
 /// CDXC:Coordinators 2026-12-04 WHY:
 /// The setup interview saved each coordinator's answers twice: as the user's default and as that coordinator's "Setup:" memory notes. The shared setup is that default. So: when no default was saved, the newest coordinator's notes become it, a standard low-usage choice (switch, wait, ask) staying that choice; a coordinator whose picks match it loses its notes (it follows Settings now); one whose picks differ keeps the difference as one ordinary memory note, so no choice the user made for it is lost and it keeps working as before (the user removes that note to follow the shared setup). Picks are compared by agent, model and effort ids, never by their labels, which change with the agent's list. Accounts the interview said threads never use are kept in that note too, since only the user's "Only when I pick it" in Settings > Accounts enforces them. "Setup offered:" notes go. A free-text or "split" low-usage rule the page has no choice for moves word for word into the playbook overrides, which reach every coordinator the same way. Coordinators that already worked (old setup notes, threads, or a playbook read) never get the first reply line. It runs at gxserver start, before the startup gate opens, so no reader ever sees the old notes without the shared setup; the write transaction keeps a second gxserver starting at the same moment from running it twice.
@@ -576,10 +666,10 @@ fn migrate_in_transaction(db: &Connection, agents: &[Agent]) -> Result<(), Domai
     if setup_default(db)?.is_none() {
         if let Some((_, notes, _)) = with_notes.iter().max_by(|a, b| a.2.cmp(&b.2)) {
             let mut setup = setup_from_notes(notes, agents, &base_setup(agents));
-            save(db, &mut setup, None, None)?;
+            save(db, &mut setup)?;
         }
     }
-    let (mut shared, stored) = shared_setup_as_saved(db, agents)?;
+    let (mut shared, _) = shared_setup_as_saved(db, agents)?;
     // A low-usage rule the page has no choice for becomes an override, word for word.
     let mut moved_rule = None;
     if matches!(shared.low.as_str(), "own" | "share") && !shared.rule.trim().is_empty() {
@@ -604,7 +694,7 @@ fn migrate_in_transaction(db: &Connection, agents: &[Agent]) -> Result<(), Domai
             "ask"
         }
         .to_string();
-        save(db, &mut shared, stored.as_ref(), None)?;
+        save(db, &mut shared)?;
     }
     let mut hello = read_json(db, HELLO_KEY)?.unwrap_or_else(|| json!({}));
     for coordinator in coordinators {
@@ -642,6 +732,8 @@ fn migrate_in_transaction(db: &Connection, agents: &[Agent]) -> Result<(), Domai
                     own.join("; ")
                 ),
                 created_at: now_iso(),
+                until: None,
+                for_release: None,
             });
         }
         if record.memory.len() != before || !own.is_empty() {

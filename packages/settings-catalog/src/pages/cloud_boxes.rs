@@ -53,6 +53,7 @@ pub(crate) fn cloud_providers() -> Section {
         "Providers",
         vec![
             row("cloudBoxesInstabox", "Instabox", "Connect your Instabox.sh account in the browser, or paste an API key. Boxes run on your account and bill to it."),
+            row("cloudBoxesAgent37", "Agent 37", "Paste an API key from your Agent 37 dashboard. Agent 37 bills for running time and disk space."),
             row("cloudBoxesBoat", "Boat", "Connect your Boat.dev account: Ghostex asks for your email, opens Boat's page and shows a 6-digit code to type there. Or paste an API key."),
         ],
     )
@@ -63,7 +64,7 @@ pub(crate) fn cloud_spending() -> Section {
         "cloudSpending",
         "Spending",
         vec![
-            row("cloudBoxesSpend", "This month", "What your Cloud Boxes cost this month, per provider and in total. Instabox counts everything on that account; Boat counts the boxes Ghostex made."),
+            row("cloudBoxesSpend", "This month", "What your Cloud Boxes cost this month, per provider and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes."),
             row("cloudBoxesMonthlyCapUsd", "Monthly cap", "Ghostex warns at 80% of this many dollars a month and starts no new box at 100%. Running boxes keep running. 0 turns the cap off."),
         ],
     )
@@ -74,7 +75,7 @@ pub(crate) fn cloud_lifetime() -> Section {
         "cloudLifetime",
         "Stopping and deleting",
         vec![
-            row("cloudBoxesIdleStopMinutes", "Stop idle boxes after", "A box with no agent working and no terminal open pauses (Instabox) or stops (Boat) after this long. Sending a message wakes it.").num_options(CLOUD_BOXES_IDLE_STOP_MINUTE_OPTIONS),
+            row("cloudBoxesIdleStopMinutes", "Stop idle boxes after", "A box with no agent working and no terminal open pauses (Instabox or Agent 37) or stops (Boat) after this long. Sending a message wakes it.").num_options(CLOUD_BOXES_IDLE_STOP_MINUTE_OPTIONS),
             row("cloudBoxesDeleteStoppedAfterDays", "Delete archived boxes after", "When every session on a box is archived, the box stops and is deleted after this many days. A box with unpushed work is kept until you push or delete it.").num_options(CLOUD_BOXES_DELETE_AFTER_DAY_OPTIONS),
             row("cloudBoxesPhoneStartEnabled", "Start boxes from your phone", "Keep your provider key, agent logins, Default snapshots and picked secrets on your paired phones, so they can start a box while this computer is off."),
         ],
