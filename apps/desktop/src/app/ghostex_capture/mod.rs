@@ -9,8 +9,10 @@
 mod capture;
 mod drafts;
 pub(crate) mod editor;
-mod glass;
-mod grab;
+pub(crate) mod glass;
+pub(crate) mod grab;
+#[cfg(target_os = "linux")]
+pub(crate) mod grab_wayland;
 mod hotkeys;
 mod icon_window;
 mod lifecycle;
@@ -20,16 +22,17 @@ mod note;
 mod overlay;
 mod panel_window;
 mod persistence;
-mod placement;
+pub(crate) mod placement;
 pub(crate) mod platform;
 mod project_list;
 mod prompt;
-mod save;
+pub(crate) mod save;
 mod screen_access;
-mod send;
+pub(crate) mod send;
 mod targets;
 mod tooltip;
 pub(crate) mod window_picture;
 
 pub(crate) use editor::ChatMarkup;
+pub(crate) use icon_window::app_icon_image;
 pub(crate) use model::GhostexCaptureState;

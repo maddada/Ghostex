@@ -696,4 +696,35 @@ mod tests {
         assert!(!brief.contains("git worktree"));
         assert!(brief.contains("Rules (v2 self-service):"));
     }
+
+    #[test]
+    fn a_chat_shows_the_task_and_not_ghostexs_rules() {
+        use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+        let context = BriefContext {
+            goal: "Ship the accounts page",
+            instructions: "Branch from main.",
+            worktree: true,
+        };
+        let kept = "Fix the sidebar drag.\n\nThe overall goal: Ship the accounts page\n\nStanding instructions:\nBranch from main.";
+        shows(&thread_brief(&context, "Fix the sidebar drag."), kept);
+        let custom = |custom_mode, worker_rules| WorkerBriefCustom {
+            custom_mode,
+            worker_rules,
+            work_items: true,
+            inbox_and_pages: true,
+        };
+        let task = "Fix the sidebar drag.";
+        shows(
+            &thread_brief_with_custom(&context, &custom(false, "Ask before merging."), task),
+            &format!("{kept}\n\nCustom worker rules:\nAsk before merging."),
+        );
+        shows(
+            &thread_brief_with_custom(&context, &custom(true, "Ask before merging."), task),
+            &format!("{kept}\n\nWorker instructions:\nAsk before merging."),
+        );
+        shows(
+            &thread_brief_with_custom(&context, &custom(true, ""), task),
+            kept,
+        );
+    }
 }

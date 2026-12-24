@@ -645,3 +645,20 @@ pub fn codex_developer_instructions_arg(text: &str) -> String {
         crate::agents::quote_shell_arg(&format!("developer_instructions={value}"))
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_only_the_users_first_request() {
+        for family in COORDINATOR_AGENT_FAMILIES {
+            shows(&orchestrator_first_message(family, ""), "");
+            shows(
+                &orchestrator_first_message(family, "Clean up the notes.\n\nStart with 12.13."),
+                "Clean up the notes.\n\nStart with 12.13.",
+            );
+        }
+    }
+}

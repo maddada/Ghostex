@@ -2498,6 +2498,16 @@ keeps it at the bottom of the queue, dimmed with a Paused chip, and it never
 sends on its own until you press Resume, while Send now still sends it at once), transcript with thinking, tool, and edit cards, subagent
 transcripts, question and approval cards, rewind, and a note per session (with
 the Session notes extension on).
+**Messages Ghostex sends by itself**: the chat leaves out what is only Ghostex's
+instruction to the agent: what a coordinator, Ghostex AI or a GBot is told when it
+starts, "carry on" after a restart, a usage limit or an account switch, and
+similar notes. When a message also holds your words, or a coordinator's task, only
+those show (a worker's brief shows its task, goal and standing instructions
+without Ghostex's rules). The agent still gets every message in full, and old
+chats read the same way. Messages from other agents, questions, approvals and
+errors always show, and so does anything you write, even when you quote such a
+message. To read what the agent got, open the chat's Terminal view (a
+Terminal-based session). There is no setting for it.
 **Chat settings** are on three Settings pages: Chat (the default view, tips on new
 chats, question cards, Live pages, the Inbox, Read aloud and Marked handovers),
 **Chat Box** (`ghostex settings open --tab chatBox`: its buttons, how it sends, queues
@@ -2859,6 +2869,34 @@ your recording is safe with Try again (or Open settings); the microphone is
 greyed while that computer's engine can't transcribe, and a long press on it
 offers Transcribe previous.
 Settings: `dictateHotkeyMode`, `dictateMicrophone`, `dictateInsertSpacing` (this computer's own); Dictate's engine and language are saved by each computer's gxserver and changed in Settings > Dictation (`ghostex settings open --tab dictation`). Hotkey: Dictate (`toggleDictation`).
+Hey Ghostex lets you talk to a coordinator from any app, without opening Ghostex. It
+is off until you turn it on in Settings > Dictation > Hey Ghostex (Listen for “Hey
+Ghostex”), on macOS, Windows and Linux. It needs Hex, which writes down what you say
+on this computer. Turning it on asks you to say the name three times, so it learns
+your voice, and on a Mac it asks for Screen Recording, so you can circle things. Then
+say "Hey Ghostex" and keep talking. A card at the bottom of the screen shows your
+words, and you can draw on the screen right away: circle something and it becomes a
+numbered picture, placed in the sentence where you were. Press the arrow on the card
+to use the mouse in your apps again, and the pen to draw again. End with "over": it
+goes out after three quiet seconds, and "over" in the middle of a sentence changes
+nothing. Say "cancel" or press ✕ to stop. If the name was heard by mistake, the card
+goes away by itself after a few seconds and nothing is sent. Your words and the
+pictures go to a coordinator: the one you name, the main coordinator of the project
+you name, or the one Ghostex's Background model picks from your words and the app on
+your screen. When it could be several, the card asks "Which project is this for?";
+click one or say its name. After "Sent to …" you have ten seconds to press Undo; Open
+shows that coordinator. If there is no coordinator yet, start one first. A small tab
+at the edge of the screen shows that it listens: click it to pause or listen again,
+and drag it to another height, the other edge or another screen. While it is on, the
+microphone stays open, and only this computer listens: the sound is kept in memory
+for a few seconds and thrown away until you say the name. It stays quiet while you
+dictate, talk with the voice agent or have the computer locked. It uses Dictation's
+Microphone; with none picked it prefers the computer's own over a Bluetooth headset,
+whose sound gets worse while its microphone is open. If it often misses you, press
+Say it again under Your voice. What you said is kept in Past recordings, except when
+the name was heard by mistake. It is set for each computer, and there is no phone
+version.
+Setting: `heyGhostexEnabled` (only the user turns it on, in the Settings window).
 Read aloud speaks the agent's replies, so you can follow a session while you
 drive or walk. It is in beta and off by default: switch on Read aloud in
 Settings > Extensions > Staff picks (or the Beta tab). On the computer, point at an
@@ -2950,7 +2988,8 @@ to an agent's question, side chats, Send now, and messages from agents or the
 dots, or use Settings > Chat > Unsend (`chatUnsend`, on by default); type how long
 messages wait in Unsend for (`chatUnsendSeconds`, 3 by default, 1 to 60). Both sync
 across your computers and phone. The keys are Unsend (`unsendMessage`) and Send now, skip
-the wait (`sendWaitingNow`) in Settings > Hotkeys; Esc always unsends.
+the wait (`sendWaitingNow`) in Settings > Hotkeys; Esc always unsends. With an approval
+card up, the first Esc takes the waiting message back and the next one denies the approval.
 Under your own messages and an agent's final reply, a quiet line shows the time
 (hover it for the full date; under your own messages it sits at the bubble's edge).
 Point at the message, its time or that line and a ⋯ button appears beside the
@@ -3228,8 +3267,12 @@ approval Antigravity shows on its own screen (a chat that is not Native): it
 leaves every one for you.
 Mode in the model list switches Antigravity between Default, Accept edits, Auto (edits and safe
 commands run without asking) and Plan, and the row always shows the mode
-Antigravity is really in. The context meter shows how many tokens Antigravity's
-latest step filled; Antigravity does not report its window size, so the meter
+Antigravity is really in. A Native Antigravity chat also follows the `allow`,
+`deny` and `ask` permission rules saved in Antigravity's own settings
+(`~/.gemini/antigravity-cli/settings.json`), and picks up a changed rule the
+next time it starts; a read-only chat leaves the `allow` rules out. The context
+meter shows how many tokens Antigravity's latest step filled; Antigravity does
+not report its window size, so the meter
 shows no percentage. When Antigravity hits a usage quota or rate limit, its chat
 shows a quota card with the reset countdown and **Wait for reset**, **Switch model**,
 **Terminal view**, and **Dismiss** buttons, while its sidebar row shows a red dot
@@ -5219,7 +5262,8 @@ your phone records or mirrors its screen, and then off again when that stops,
 unless you changed it in between; "Turn off for now" lets it turn on again the
 next time. To stop that, turn off "Turn on Broadcast mode automatically" in
 Settings > Interface > Broadcast Mode (`broadcastAutoOn`, on by default); then a click
-on the pill turns Broadcast mode off right away. While it is on, each agent turn
+on the pill turns Broadcast mode off right away. Newer phone apps have the same switch in the
+phone's Settings > Privacy & Analytics. While Broadcast mode is on, each agent turn
 carries a one-line note asking the agent not to print keys, emails or IPs in
 full. An agent can turn it on or off with `ghostex broadcast on|off` or
 `ghostex settings set screenshotMode true` (or `false`), and check it with
@@ -5476,6 +5520,8 @@ waits until the hub lists the new model. Chats already running or resumed keep t
 model typed with `/model` or `--model` runs as typed, and the saved choice itself is not
 rewritten. Turn it off with **Follow new model versions** under Defaults
 (`agentModelsFollowNewest`).
+New Codex chats start on the model set in Codex's own `config.toml`, else on the newest GPT Sol.
+A Default model, or a model you picked in chat since you last changed that file, comes first.
 An agent set to Native needs no session resume hook, so its row and expanded panel
 show nothing about hooks, starting it never asks for one, and `ghostex agent-hooks
 status` lists its hook as not needed; switching it back to Terminal-based brings them back.
@@ -5810,6 +5856,17 @@ folders left inside skills folders are moved to the same backup folder. The same
 `ghostex agent-sync apply --yes [--agent <id>] [--group <group>...]
 [--prune-lock] [--seed-main-from <agent|path>] [--pointer-policy <replace|prepend|leave-alone>]`; `ghostex agent-sync agents` lists the ids.
 
+A session that another agent opens is a subworker: it is listed under the chat that opened it
+(coordinator, then worker, then subworker), folded until you open that chat's row, on the
+desktop, the web and the phone, and in that chat's Workers list. Finished subworkers wait behind
+an "N finished subworkers" row and close by themselves once the chat that opened them is done,
+never while one works, waits for you or holds changes that are not merged. Closed ones stay
+out of History and search, and open again from the Workers list. One that needs you turns
+its coordinator's dot red and puts its card in the coordinator's chat. A subworker on another
+computer is listed under its worker too, not in that computer's own list. To keep one, right-click it (long-press on the phone) and pick
+Keep as a Normal Session. When you ask an agent to open a chat for you to use, it adds
+`--standalone` (`ghostex agents create`, `ghostex create-agent`), and that chat stays an ordinary one.
+
 Use `ghostex agents --help` to create, message, and close other agent sessions.
 `ghostex agents whoami --json` identifies the caller; `agents types` lists
 configured agent IDs; `agents create <agent-id> --task "<task>"` starts one in
@@ -5990,7 +6047,8 @@ version of the Projects features in Cursor and Claude Code.
   Its first message is always "Read and adhere to this skill: run `ghostex
   coordinator guide` and follow what it prints for the whole session.", the
   same for every agent: that guide is the
-  coordinator's playbook, built into the `ghostex` command. A Claude or Codex coordinator keeps its role after `/clear` or a
+  coordinator's playbook, built into the `ghostex` command. Once sent, that line
+  is not shown in the chat; only your request is. A Claude or Codex coordinator keeps its role after `/clear` or a
   compaction: Ghostex hands it that line again before its next message. A
   coordinator started without a name is named "<Topic> Coordinator" (for example
   "Inbox Redesign Coordinator") as soon as its first request is sent, by the
@@ -6039,9 +6097,9 @@ version of the Projects features in Cursor and Claude Code.
   sidebar, open **More** and choose **Make
   Coordinator** (optionally with a goal); on the phone it is in the session's
   menu too. The session keeps its conversation and is never restarted or
-  interrupted: it gets the coordinator crown right away, and a message telling
-  it to run `ghostex coordinator guide` (its playbook) waits in its chat
-  queue until its current turn is over. Sessions it started before are not its
+  interrupted: it gets the coordinator crown right away, and Ghostex tells
+  it to run `ghostex coordinator guide` (its playbook) once its current turn is
+  over; the chat shows only the goal you gave, if any. Sessions it started before are not its
   threads yet; ask it to adopt them. A thread of
   another coordinator, a session in a box, or a draft cannot be made an
   coordinator.
@@ -6266,7 +6324,11 @@ version of the Projects features in Cursor and Claude Code.
   in email: nothing is answered or dismissed, the pings stay in the list, a
   ping that arrives later counts again, and the computer and the phone agree on
   what is read. Approvals and other waits that can't be snoozed
-  stay put. Right under
+  stay put. A Live page leaves Pings by itself once its question is over: the
+  pull request it asks you to merge was merged, or the release it is about came
+  out. It goes to Recent with the reason, still opens and takes answers, and
+  **Mark as unread** puts it back for good. A page with answers you picked and
+  did not submit always stays. Right under
   the questions, **Statuses** lists the reports that ask nothing (what was
   done, answers to something you asked) apart from your asks, newest first, each
   with an icon (green for finished work), the thread that sent it and when ("2:14 PM", "Yesterday"). A
@@ -8625,8 +8687,8 @@ agents, a connection from either side is enough.
   Phone line at the bottom of the sidebar, shown while no phone is paired (its
   × hides it; the menu row stays). If an agent waited for you while you were
   in another app and no phone is paired, a "Follow this on your phone" card
-  offers the same window (twice at most). When a connected phone runs a
-  Ghostex app too old to get updates (before 12.5.0), an "Update Ghostex on
+  offers the same window (twice at most). When any phone that connected runs a
+  Ghostex app too old to get updates (before 14.1.0), an "Update Ghostex on
   your phone" card there opens the App Store or the Android download. One window,
   Connect a device, opens with three ways listed at its left (Phone, Computer,
   Tailscale) and turns Easy Connect on by itself (if SSH access is off, it asks

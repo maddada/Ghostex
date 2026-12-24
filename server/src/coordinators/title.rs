@@ -117,7 +117,7 @@ pub fn coordinator_title_source<'a>(prompts: impl IntoIterator<Item = &'a str>) 
         if super::brief::split_agent_message(prompt).is_some() {
             return None;
         }
-        let request = prompt
+        let request = ghostex_gx_chat_core::transcript::internal_wake::shown_words(prompt)
             .lines()
             .filter(|line| !is_coordinator_skill_line(line))
             .collect::<Vec<_>>()

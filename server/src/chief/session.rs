@@ -845,4 +845,14 @@ mod tests {
         let new_record = read_coordinator(&db, &new.0, &new.1).expect("read new");
         assert_eq!(new_record.expect("new row").goal, "");
     }
+
+    #[test]
+    fn no_chat_shows_the_first_request() {
+        use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+        for family in ["claude", "codex"] {
+            let first =
+                crate::coordinators::orchestrator_first_message(family, CHIEF_FIRST_REQUEST);
+            shows(&first, "");
+        }
+    }
 }
