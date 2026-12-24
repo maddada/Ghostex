@@ -16,6 +16,7 @@ pub(crate) use blank_page::PageStaysBlank;
 mod live_video;
 #[path = "cef_surface_picture.rs"]
 mod picture;
+pub(crate) use picture::decode as decode_page_picture;
 
 use super::page_frame::{
     PageFrame, PageFrameHooks, PageTarget, SharedPageFrame, page_file_drops, page_key_up,

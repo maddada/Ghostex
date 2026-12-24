@@ -49,6 +49,7 @@
 - **The chat keeps following the answer when two fingers only rest on the trackpad.** It stopped as soon as you touched it.
 - **Show this tab in Broadcast mode uncovers only that tab.** It also uncovered tabs of other projects.
 - **One Inbox for every project.** The sidebar has an **Inbox** row under New session, and the phone has it on a card above the bottom bar: swipe through what waits, answer right there, or tap See all. It lists what waits for you and what finished in every project, on every connected computer. Answer, allow or deny right there, with 5 seconds to undo. Mute a project, or pick which ones show; the pink number counts only what needs you.
+- **Catch up is a deck of cards on your theme's blurred picture.** A Live page opens out of its card, beside the list, with the same background. Click Fill the window at the page's top right to give it all the room, and Show the list to get the list back. On the phone too.
 - **Long titles in the Inbox stay on one line.** A long title under Finished or Review could drop onto a second line, away from its icon and time. It is now cut with an ellipsis, and the thread's name beside it makes room first.
 - **The full screen Inbox has the same text size as the Inbox above the chat box,** and both grow together when you change the size.
 - **An opened Inbox card is shorter.** Its icon and status sit on the top row, beside the time, the three dots and the close button.
