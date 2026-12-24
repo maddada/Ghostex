@@ -79,7 +79,19 @@ pub(super) fn numbered(
 /// links numbered them, or one read again from Files, where nobody knows the chat's numbers. A
 /// page that was answered or taken back stays as it was sent.
 pub(crate) fn number_stored_page(state: &AppState, id: &str) {
+    // Two opens at once would each give the same question a number of its own.
+    static NUMBERING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let root = &state.paths.root_dir;
+    let unnumbered = || {
+        super::questions::stored_page_questions(root, id)
+            .is_some_and(|all| all.iter().any(|question| is_placeholder(&question.tag)))
+    };
+    if !unnumbered() {
+        return;
+    }
+    let _guard = NUMBERING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(record) = read_record_shared(root, id) else {
         return;
     };
@@ -90,11 +102,7 @@ pub(crate) fn number_stored_page(state: &AppState, id: &str) {
     ) else {
         return;
     };
-    if settled("answeredAt")
-        || settled("retiredAt")
-        || !super::questions::stored_page_questions(root, id)
-            .is_some_and(|all| all.iter().any(|question| is_placeholder(&question.tag)))
-    {
+    if settled("answeredAt") || settled("retiredAt") || !unnumbered() {
         return;
     }
     let Some(html) = read_page(root, id).and_then(|bytes| String::from_utf8(bytes).ok()) else {

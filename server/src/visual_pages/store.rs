@@ -406,16 +406,18 @@ fn store_record_cache(path: &Path, record: Arc<serde_json::Value>) {
     }
 }
 
-/// Whether the page `id` has no record any more (deleted with its age or its retirement,
-/// `prune_old_pages`). A record that cannot be read right now is not gone, nor is one whose whole
-/// folder is missing.
+/// Whether the page `id` has no file or no record any more (deleted with its age or its
+/// retirement, `prune_old_pages`), so its address only says it is gone. One that cannot be read
+/// right now is not gone, nor is one whose whole folder is missing.
 pub(crate) fn is_page_gone(gxserver_state_dir: &Path, id: &str) -> bool {
-    is_page_id(id)
-        && matches!(
-            read_record_shared_checked(gxserver_state_dir, id),
-            RecordRead::Missing
+    let dir = visual_pages_dir(gxserver_state_dir);
+    let missing = |extension: &str| {
+        matches!(
+            dir.join(format!("{id}.{extension}")).try_exists(),
+            Ok(false)
         )
-        && visual_pages_dir(gxserver_state_dir).is_dir()
+    };
+    is_page_id(id) && (missing("html") || missing("json")) && dir.is_dir()
 }
 
 pub(super) enum RecordRead {
