@@ -165,6 +165,11 @@ impl CatchUpLook {
         }
     }
 
+    /// The card on screen. A picture that took a moment asks again: it may be another one by then.
+    fn card(&self) -> &str {
+        &self.card
+    }
+
     /// Whether the page now in the card is to be pictured: once for each card.
     pub(crate) fn wants_picture(&mut self) -> bool {
         std::mem::take(&mut self.wants_picture)
@@ -954,9 +959,13 @@ pub(crate) trait CardDeck: Sized + 'static {
         let Some(picture) = picture else {
             return go(self, cx);
         };
+        let card = self.look().card.clone();
         cx.spawn(async move |this, cx| {
             let picture = picture.await;
             let _ = this.update(cx, |this, cx| {
+                if this.look().card() != card {
+                    return;
+                }
                 if picture.is_some() {
                     this.look_mut().page_is_ready(picture);
                 }
@@ -1055,6 +1064,7 @@ pub(crate) trait CardDeck: Sized + 'static {
             .unwrap_or_default()
             .to_string();
         let script = PAGE_LAID_OUT_SCRIPT.replace("__URL__", &json!(wanted).to_string());
+        let card = self.look().card().to_string();
         let picturing = Some(cx.spawn(async move |this, cx| {
             for _ in 0..60 {
                 let asked =
@@ -1077,6 +1087,9 @@ pub(crate) trait CardDeck: Sized + 'static {
                 None => None,
             };
             let _ = this.update(cx, |this, cx| {
+                if this.look().card() != card {
+                    return;
+                }
                 this.look_mut().page_is_ready(picture);
                 this.redraw_deck(cx);
             });

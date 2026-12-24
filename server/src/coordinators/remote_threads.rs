@@ -605,7 +605,13 @@ pub fn handle_remote_thread_endpoint(
                 });
             }
             let changed = match text(params, "action").as_deref() {
-                Some("resolve") => set_remote_thread_resolved(db, &key, true)?,
+                Some("resolve") => {
+                    let changed = set_remote_thread_resolved(db, &key, true)?;
+                    if params.get("keepOpen").and_then(Value::as_bool) == Some(true) {
+                        super::keep_finished_worker_open(db, &key)?;
+                    }
+                    changed
+                }
                 Some("reopen") => set_remote_thread_resolved(db, &key, false)?,
                 Some("unlink") => unlink_remote_thread(db, &key)?,
                 _ => {

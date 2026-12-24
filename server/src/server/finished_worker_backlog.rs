@@ -1,62 +1,54 @@
-//! Once per gxserver: the threads that were already done before finished threads closed by
-//! themselves get the same mark as new ones, so the same checks close them, a few per pass
-//! (CDXC:Coordinators 2026-12-24 DECISION in coordinators/finished_by_itself.rs).
+//! Once per gxserver: the finished workers that had piled up before they closed by themselves are let
+//! into the same pass (CDXC:Coordinators 2026-12-24 DECISION in coordinators/finished_workers.rs).
 //!
-//! A thread its coordinator kept open on purpose gets none, where something says so: it was started
-//! as a reusable thread, its title says to keep it, or the coordinator's own chat holds the
-//! `--keep-open` that left it open. Marking a thread done never saved that anywhere else.
+//! One its coordinator kept open on purpose is left out, where something says so: it was started as a
+//! reusable thread, its title says to keep it, or the coordinator's own chat holds the `--keep-open`
+//! that left it open. Marking a worker done never saved that anywhere before.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use serde_json::Value;
 
 use super::AppState;
-use crate::coordinators::{self, OpenDoneThread, SessionKey};
+use crate::coordinators::{self, FinishedWorker, SessionKey};
 use crate::domain::DomainRepository;
-use crate::storage::open_gxserver_database;
 
-/// Whether the old threads have their marks now. `false` when something could not be saved or
-/// read, and the next pass tries again.
-pub(super) async fn mark_old_threads(state: &Arc<AppState>, started_at: &str) -> bool {
-    let (state, started_at) = (state.clone(), started_at.to_string());
-    tokio::task::spawn_blocking(move || mark(&state, &started_at).is_some())
-        .await
-        .unwrap_or(false)
-}
-
-/// BLOCKING.
-fn mark(state: &AppState, started_at: &str) -> Option<()> {
-    let db = open_gxserver_database(&state.paths).ok()?;
-    if coordinators::old_finished_threads_marked(&db).ok()? {
+/// BLOCKING. `None` when something could not be read or saved, and the next pass tries again.
+/// `since`: when the pass first ran.
+pub(super) fn mark_old_workers(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    since: &str,
+) -> Option<()> {
+    if coordinators::old_finished_workers_marked(db).ok()? {
         return Some(());
     }
-    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let mut by_coordinator: HashMap<SessionKey, Vec<OpenDoneThread>> = HashMap::new();
-    for thread in coordinators::list_open_done_threads(&db, started_at).ok()? {
-        let session = repository.get_session(&thread.key.0, &thread.key.1);
+    let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+    let mut by_coordinator: HashMap<SessionKey, Vec<FinishedWorker>> = HashMap::new();
+    for worker in coordinators::list_old_finished_workers(db, since).ok()? {
+        let session = repository.get_session(&worker.key.1, &worker.key.2);
         if matches!(&session, Ok(Some(session)) if !says_keep(session)) {
             by_coordinator
-                .entry(thread.coordinator.clone())
+                .entry(worker.coordinator.clone())
                 .or_default()
-                .push(thread);
+                .push(worker);
         }
     }
     let mut old = Vec::new();
-    for (coordinator, threads) in by_coordinator {
+    for (coordinator, workers) in by_coordinator {
         // A chat that cannot be read may say any of them was kept.
-        if let Some(kept) = kept_open_in_chat(state, &repository, &coordinator, &threads) {
+        if let Some(kept) = kept_open_in_chat(state, &repository, &coordinator, &workers) {
             old.extend(
-                threads
+                workers
                     .into_iter()
-                    .filter(|thread| !kept.contains(&thread.key)),
+                    .filter(|worker| !kept.contains(&worker.session_key())),
             );
         }
     }
-    coordinators::mark_old_finished_threads(&db, &old).ok()
+    coordinators::mark_old_finished_workers(db, &old).ok()
 }
 
 /// Whether the thread itself says it is meant to stay (`is_reusable_thread` in
@@ -78,7 +70,7 @@ fn kept_open_in_chat(
     state: &AppState,
     repository: &DomainRepository<'_>,
     coordinator: &SessionKey,
-    threads: &[OpenDoneThread],
+    workers: &[FinishedWorker],
 ) -> Option<HashSet<SessionKey>> {
     let mut kept = HashSet::new();
     for chat in coordinator_chats(state, repository, coordinator)? {
@@ -90,10 +82,10 @@ fn kept_open_in_chat(
             // own id, since commands may leave out the rest of its reference.
             if text.contains("--keep-open") || text.contains("its session stays open") {
                 kept.extend(
-                    threads
+                    workers
                         .iter()
-                        .filter(|thread| text.contains(&thread.key.1))
-                        .map(|thread| thread.key.clone()),
+                        .filter(|worker| text.contains(&worker.key.2))
+                        .map(FinishedWorker::session_key),
                 );
             }
             line.clear();

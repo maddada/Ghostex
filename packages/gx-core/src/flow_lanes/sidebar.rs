@@ -251,9 +251,15 @@ pub(super) fn lane_status(lane: &FlowLane) -> FoldedStatus {
     status_of(lane.coordinator.iter().chain(&lane.chats))
 }
 
+/// Whether what a chat does shows on its lane and Space: not while it is put away, nor what a
+/// computer that is out of reach said last.
+fn counts(chat: &FlowChat) -> bool {
+    !chat.resting && !chat.is_out_of_reach()
+}
+
 pub(super) fn status_of<'a>(chats: impl Iterator<Item = &'a FlowChat>) -> FoldedStatus {
     fn add(all: &mut FoldedStatus, chat: &FlowChat) {
-        if let Some(row) = chat.row.as_deref().filter(|_| !chat.resting) {
+        if let Some(row) = chat.row.as_deref().filter(|_| counts(chat)) {
             let mut own = FoldedStatus::default();
             if row.is_worker() {
                 own.approval = row.needs_user_only;
