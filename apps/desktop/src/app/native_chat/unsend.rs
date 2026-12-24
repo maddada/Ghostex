@@ -338,7 +338,8 @@ impl NativeChatView {
                 .flex()
                 .items_center()
                 .gap(px(12.0 * s))
-                .mr(px(8.0 * s))
+                // 12px from the time on either side, with the row's own gap counted.
+                .mx(px(if p.compact() { 4.0 } else { 8.0 } * s))
                 .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME * s))
                 .text_color(p.muted)
                 .child(key(
