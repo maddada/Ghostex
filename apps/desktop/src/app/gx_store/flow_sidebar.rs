@@ -17,6 +17,7 @@ use ghostex_gx_core::{
 
 use super::host::now_ms;
 use super::sidebar_ui_storage::{read_preference_value, write_client_document_value};
+use super::unified_sidebar::unified_machines;
 use crate::GhostexGpuiApp;
 use crate::app::native_sidebar::flow::{AgentRow, FlowView};
 
@@ -34,6 +35,11 @@ pub(crate) struct FlowSidebarHost {
     classic_mode: SidebarMode,
     /// Counts the changes that are not saved yet, so only the last of several is written.
     unsaved: u64,
+}
+
+/// What the picked computers are kept by.
+fn computer_id(machine: &MachineId) -> String {
+    machine.remote_id().unwrap_or(LOCAL_MACHINE_ID).to_string()
 }
 
 impl GhostexGpuiApp {
@@ -128,13 +134,15 @@ impl GhostexGpuiApp {
         );
         let another_scope = host.scope != scope;
         host.scope = scope;
+        let computers = unified_machines(&store.core, &store.sidebar_list.last_inputs);
+        let computers: Vec<_> = computers.iter().map(|(id, _)| computer_id(id)).collect();
         let mut lanes = flow_groups(
             &list,
             pages,
             mark.as_ref(),
             &host.scope,
             &host.state,
-            &store.remote.marks.keys().cloned().collect::<Vec<_>>(),
+            &computers,
             now_ms(),
         );
         let spaces = host.scope.has_space_row().then(|| {
@@ -238,19 +246,22 @@ impl GhostexGpuiApp {
         Some(space.space.clone())
     }
 
-    /// The computers in the sidebar and whether their chats are picked; none while there is one.
+    /// The connected computers and whether their chats are picked; none while there is one. The
+    /// lanes hold no chats of a computer that is not connected (gx-core `unified_shows_machine`), so
+    /// picking it would empty the list.
     pub(crate) fn gx_store_flow_computers(&self) -> Vec<(String, String, bool)> {
-        let picked = &self.gx_store.flow_lanes.sidebar.state.computers;
-        let marks = self.gx_store.remote.marks.iter();
-        let mut computers: Vec<_> = marks
-            .map(|(id, mark)| (id.clone(), mark.name.to_string(), picked.contains(id)))
-            .collect();
+        let store = &self.gx_store;
+        let picked = &store.flow_lanes.sidebar.state.computers;
+        let computers = unified_machines(&store.core, &store.sidebar_list.last_inputs);
         if computers.len() < 2 {
             return Vec::new();
         }
-        // This one first, as in Classic's tabs.
-        computers.sort_by_key(|(id, name, _)| (id != LOCAL_MACHINE_ID, name.to_lowercase()));
-        computers
+        let row = |(machine, name): (MachineId, String)| {
+            let id = computer_id(&machine);
+            let is_picked = picked.contains(&id);
+            (id, name, is_picked)
+        };
+        computers.into_iter().map(row).collect()
     }
 
     pub(crate) fn gx_store_toggle_flow_computer(
