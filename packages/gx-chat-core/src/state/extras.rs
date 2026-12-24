@@ -42,6 +42,8 @@ pub struct ExtrasState {
     pub session_details: crate::extras::session_details::SessionDetailsState,
     /// The where pill at the left of the pill strip (`extras/where_pill.rs`).
     pub where_pill: crate::extras::where_pill::WherePillState,
+    /// The chat on its way to another project or computer.
+    pub chat_move: crate::extras::chat_move::ChatMoveState,
     /// The Boosts: edited prompts, the one-time hint and the prompt editor (`extras/boosts.rs`).
     pub boosts: crate::extras::boosts::BoostsState,
     /// Script extensions' chat actions and slots, the click in flight and its Undo

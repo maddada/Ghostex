@@ -973,10 +973,6 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         // GHOSTEX_ADD_PROJECT_DEMO_BACKGROUND=1: Clone & Add hands the clone off and closes, as in the app.
         background_clone: std::env::var("GHOSTEX_ADD_PROJECT_DEMO_BACKGROUND").as_deref()
             == Ok("1"),
-        // GHOSTEX_ADD_PROJECT_DEMO_CLONE_URL opens on the clone destination step, as a handoff's destination does.
-        initial_clone_url: std::env::var("GHOSTEX_ADD_PROJECT_DEMO_CLONE_URL")
-            .ok()
-            .filter(|url| !url.trim().is_empty()),
         new_project: demo_new_project(),
         slow_operation_notice: if matches!(state, "slow" | "cloning") {
             Duration::from_millis(400)

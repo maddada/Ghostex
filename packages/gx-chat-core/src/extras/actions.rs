@@ -822,6 +822,22 @@ pub fn handle_with_ids(
         {
             crate::extras::chat_extensions::card_action(state, action, context)
         }
+        ActionKind::ComposerCard
+            if action
+                .param("card")
+                .and_then(Value::as_str)
+                .is_some_and(crate::extras::chat_move::is_card) =>
+        {
+            crate::extras::chat_move::card_action(state, text(action, "card"), text(action, "do"))
+        }
+        ActionKind::ComposerCard
+            if action
+                .param("card")
+                .and_then(Value::as_str)
+                .is_some_and(crate::menus::chat_switch::is_card) =>
+        {
+            crate::menus::chat_switch::card_action(state, text(action, "card"), text(action, "do"))
+        }
         ActionKind::ComposerCard => {
             crate::extras::composer_cards::act(state, action, next_request_id())
                 .into_iter()
