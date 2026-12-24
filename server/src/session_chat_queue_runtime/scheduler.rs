@@ -1009,7 +1009,11 @@ impl SessionChatQueueRuntime {
         (Tab, `--queue`, answers with the setting on) still waits for the turn to end: the
         2026-09-04 "one attention" rule above is narrowed to rows queued on purpose.
         */
-        let working = !prompt_waits && presentation_activity(&session, generated_at) == "working";
+        // CDXC:SessionChat 2026-12-24 WHY: a chat counts as working everywhere while its subagents run (the 2026-09-28 DECISION in presentation/session_attributes.rs), and this gate read that status, so a row for the next stop also waited through every stop the lead made meanwhile. A coordinator that always has background agents held eight of the user's answers for up to four hours under "Delivers when the current reply ends.", though its replies had ended many times. Only the queue looks at the lead's own turn; the status stays as decided.
+        let background_only = !prompt_waits && only_background_work_runs(&session, generated_at);
+        let working = !prompt_waits
+            && !background_only
+            && presentation_activity(&session, generated_at) == "working";
         if !gateway_idle
             && !agent_gone
             // A row a restart cut off reads the transcript before it goes (`deliver_once`), which
@@ -1018,6 +1022,7 @@ impl SessionChatQueueRuntime {
                 && startup_composer_ready
                 && !head.after_restart
                 && (!acp_session || acp_mid_turn_ready))
+            && !background_only
             && (prompt_waits || !session_chat_queue_activity_is_deliverable(&session, generated_at))
         {
             self.reset_gate(key);
@@ -1177,8 +1182,10 @@ impl SessionChatQueueRuntime {
             if self.composer_holds.screen_read_due(key, &head.id, now) {
                 (self.compacting_refresher)(project_id, session_id, composer_agent.as_deref());
             }
-            // Every gate above has passed, so the agent is idle by every other signal.
+            // Every gate above has passed, so the agent is idle by every other signal, except
+            // that its subagents may still run, which a reload would end.
             if waited >= INPUT_BOX_RELOAD_AFTER_MS
+                && !background_only
                 && self.claim_input_box_reload(key, &head.id, now)
             {
                 return reload(head);
@@ -1515,6 +1522,22 @@ pub(crate) fn session_chat_queue_activity_is_deliverable(
         }
         _ => false,
     }
+}
+
+/// Whether the agent's own turn is over and only work it left running makes the session `working`:
+/// its subagents, or background tasks its Stop listed. A message sent now starts its next turn.
+fn only_background_work_runs(session: &Value, generated_at: &str) -> bool {
+    presentation_activity(session, generated_at) == "working"
+        && !crate::session_chat_model_selection::agent_turn_running(session, generated_at)
+        && {
+            let activity = session.pointer("/runtimeSettings/agentActivity");
+            let stored = activity
+                .and_then(|activity| activity.get("activity"))
+                .and_then(Value::as_str);
+            stored != Some("attention")
+                || (is_turn_complete_attention(activity)
+                    && crate::agents::session_chat_prompt_setting(session).is_none())
+        }
 }
 
 /// CDXC:SessionChat 2026-11-07 WHY: GitHub #479: the queue read the session's activity, and
