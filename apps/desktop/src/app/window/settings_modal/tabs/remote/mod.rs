@@ -132,6 +132,8 @@ pub(super) enum RemoteFold {
 
 /// The search section of the Overview's "Your computers" card, the mesh, which the app draws.
 pub(crate) const YOUR_COMPUTERS: &str = "yourComputers";
+/// The section name that opens This computer with its SSH access row highlighted.
+const CURRENT_MACHINE_SSH: &str = "currentMachineSsh";
 /// The browser has no mesh card, also when the page's own name is searched.
 const DRAWS_YOUR_COMPUTERS: bool = !cfg!(ghostex_web);
 
@@ -1010,7 +1012,7 @@ impl RemoteTab {
             self.post(
                 json!({
                     "type": "openRemoteGraph", "initialTab": "remote",
-                    "initialRemoteSection": SettingsTabId::DevicesThisComputer.id(),
+                    "initialRemoteSection": CURRENT_MACHINE_SSH,
                 }),
                 cx,
             );
@@ -1183,6 +1185,10 @@ impl RemoteTab {
             // A page of its own shows the section from its top already.
             self.pending_scroll =
                 (self.page == SettingsTabId::Remote).then_some(ScrollTarget::Folds);
+        }
+        if section.as_deref() == Some(CURRENT_MACHINE_SSH) && self.targeted_section != section {
+            self.targeted_section = section.clone();
+            self.show_current_machine_ssh(cx);
         }
         // `easyConnect` is the top of the page.
         if let Some(section) = section

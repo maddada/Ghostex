@@ -340,8 +340,10 @@ impl GhostexGpuiApp {
         // While something fails the button beside this menu does it.
         if !trouble && !c.busy && c.running.is_none() {
             rows.push(item("Check now", |app, _, cx| {
+                // First: opening the Overview reads the computers quietly, and a check asked for
+                // while that read runs is dropped.
+                app.request_device_checks(true, cx);
                 app.bring_overview(cx);
-                app.request_device_checks(true, cx)
             }));
         }
         if several {

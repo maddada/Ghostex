@@ -572,6 +572,7 @@ impl SettingsTabId {
         let section = match section {
             "addComputer" | "addComputerSsh" => "remoteMachines",
             "advancedRemote" => "remoteAdvanced",
+            "currentMachineSsh" => "currentMachine",
             "overview" => "yourComputers",
             other => other,
         };
@@ -866,6 +867,7 @@ impl SettingsOpenRequest {
                             | "advancedRemote"
                             | "remoteMachines"
                             | "currentMachine"
+                            | "currentMachineSsh"
                             | "remoteAdvanced"
                             | "manage"
                             | "overview"
