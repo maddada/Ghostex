@@ -70,6 +70,20 @@ pub(crate) fn list_subworker_links(db: &Connection) -> Vec<SubworkerLink> {
     .unwrap_or_default()
 }
 
+/// The subworkers a session here opened, or the error that hid them.
+pub(crate) fn read_subworkers_of(
+    db: &Connection,
+    opener: &SessionKey,
+) -> rusqlite::Result<Vec<SubworkerLink>> {
+    db.prepare_cached(&format!("SELECT {COLUMNS} FROM subworker_links"))?
+        .query_map([], from_row)?
+        .filter(|link| {
+            link.as_ref()
+                .map_or(true, |link| link.opener_key() == *opener)
+        })
+        .collect()
+}
+
 pub(crate) fn read_subworker_link(
     db: &Connection,
     server_id: &str,
@@ -96,12 +110,34 @@ pub(crate) fn add_subworker_link(
     opener: &SessionKey,
     title: &str,
 ) -> Result<bool, DomainStateError> {
+    insert_subworker_link(db, server_id, subworker, opener, title, None)
+}
+
+/// Records a subworker here that only folds: with `closedAt` set from the start, it never closes by
+/// itself, like one opened again.
+pub(super) fn add_folded_subworker_link(
+    db: &Connection,
+    subworker: &SessionKey,
+    opener: &SessionKey,
+    title: &str,
+) -> Result<bool, DomainStateError> {
+    insert_subworker_link(db, "", subworker, opener, title, Some(now_iso()))
+}
+
+fn insert_subworker_link(
+    db: &Connection,
+    server_id: &str,
+    subworker: &SessionKey,
+    opener: &SessionKey,
+    title: &str,
+    closed_at: Option<String>,
+) -> Result<bool, DomainStateError> {
     if server_id.is_empty() && subworker == opener {
         return Ok(false);
     }
     db.execute(
-        "INSERT OR IGNORE INTO subworker_links (serverId, projectId, sessionId, openerProjectId, openerSessionId, title, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-        params![server_id, subworker.0, subworker.1, opener.0, opener.1, title, now_iso()],
+        "INSERT OR IGNORE INTO subworker_links (serverId, projectId, sessionId, openerProjectId, openerSessionId, title, closedAt, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+        params![server_id, subworker.0, subworker.1, opener.0, opener.1, title, closed_at, now_iso()],
     )
     .map(|added| added > 0)
     .map_err(sql_error)

@@ -1601,6 +1601,14 @@ pub(crate) fn gpui_remote_windows_wsl_gxserver_owner_command() -> &'static str {
     )
 }
 
+/// Prints the release the package in `GHOSTEX_REMOTE_PACKAGE_DIR` is from
+/// ([`gpui_remote_package_is_newer`]); its build-identity.json reads 0.1.0 for every release.
+macro_rules! gpui_remote_package_version_line {
+    () => {
+        "printf '__GHOSTEX_REMOTE_PACKAGE_VERSION__%s\\n' \"$(\"$GHOSTEX_REMOTE_PACKAGE_DIR/bin/gxserver\" --version 2>/dev/null | head -n 1)\"; "
+    };
+}
+
 /// Collapses the POSIX identity, platform, managed build-identity, and token-read probes into one
 /// non-interactive `/bin/sh -lc` command so a normal remote connect runs 1 SSH exec instead of 4-5.
 ///
@@ -1645,6 +1653,7 @@ pub(crate) fn gpui_remote_posix_connect_probe_command(
         "cat \"$GHOSTEX_REMOTE_BUILD_ID_FILE\"; ",
         "printf '\\n__GHOSTEX_REMOTE_BUILD_IDENTITY_END__\\n'; ",
         "GHOSTEX_REMOTE_PACKAGE_DIR=\"$(dirname \"$GHOSTEX_REMOTE_BUILD_ID_FILE\")\"; ",
+        gpui_remote_package_version_line!(),
         "for ghostex_tool in zmx ghostex; do ",
         "if [ ! -x \"$GHOSTEX_REMOTE_PACKAGE_DIR/bin/$ghostex_tool\" ]; then printf '__GHOSTEX_REMOTE_RUNTIME_BROKEN__\\n'; fi; ",
         "done; ",
@@ -1671,6 +1680,7 @@ pub(crate) fn gpui_remote_managed_gxserver_build_identity_command() -> &'static 
         "printf '\\n__GHOSTEX_REMOTE_BUILD_IDENTITY_END__\\n'; ",
         // `-x` follows links, so a dangling link reads as broken. Printed outside the markers.
         "GHOSTEX_REMOTE_PACKAGE_DIR=\"$(dirname \"$GHOSTEX_REMOTE_IDENTITY_FILE\")\"; ",
+        gpui_remote_package_version_line!(),
         "for ghostex_tool in zmx ghostex; do ",
         "if [ ! -x \"$GHOSTEX_REMOTE_PACKAGE_DIR/bin/$ghostex_tool\" ]; then printf '__GHOSTEX_REMOTE_RUNTIME_BROKEN__\\n'; fi; ",
         "done"
@@ -1680,7 +1690,7 @@ pub(crate) fn gpui_remote_managed_gxserver_build_identity_command() -> &'static 
 /// Why an installed Ghostex-managed package has to be installed again on connect.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GpuiRemoteManagedPackageUpdate {
-    /// Another build than the one this app carries.
+    /// Another build than the one this app carries, and not of a newer release.
     BuildIdentity,
     /// Its zmx or ghostex is missing, dangling or not executable, whatever its build.
     BrokenRuntime,
@@ -1697,10 +1707,29 @@ pub(crate) fn gpui_remote_managed_package_update_from_probe(
     if stdout.contains("__GHOSTEX_REMOTE_RUNTIME_BROKEN__") {
         return Some(GpuiRemoteManagedPackageUpdate::BrokenRuntime);
     }
+    if gpui_remote_package_is_newer(stdout, env!("GHOSTEX_BUILD_MARKETING_VERSION")) {
+        return None;
+    }
     let expected = expected_identity?;
     gpui_extract_remote_managed_gxserver_build_identity(stdout)
         .is_some_and(|identity| identity != expected)
         .then_some(GpuiRemoteManagedPackageUpdate::BuildIdentity)
+}
+
+/// Whether the package installed there is from a newer release than `this_app`.
+///
+/// CDXC:RemoteMachines 2026-12-24 WHY: any other build used to be replaced on connect, so a computer
+/// still on an older Ghostex put its older gxserver over a newer one, and two computers on different
+/// versions took turns replacing it on every connect. An older app talks to a newer gxserver, so it
+/// leaves that one alone; the user's own Reinstall still replaces it.
+fn gpui_remote_package_is_newer(stdout: &str, this_app: &str) -> bool {
+    stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("__GHOSTEX_REMOTE_PACKAGE_VERSION__"))
+        .and_then(gpui_sanitized_remote_gxserver_version)
+        .is_some_and(|installed| {
+            gpui_compare_release_versions(&installed, this_app) == std::cmp::Ordering::Greater
+        })
 }
 
 pub(crate) fn gpui_extract_remote_managed_gxserver_build_identity(stdout: &str) -> Option<String> {

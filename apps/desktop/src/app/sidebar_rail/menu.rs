@@ -501,6 +501,15 @@ impl GhostexGpuiApp {
             self.dismiss_native_sidebar_menu(cx);
             return true;
         }
+        // The menu of Toggle sidebar (closed.rs).
+        #[cfg(not(ghostex_web))]
+        if op == Some("whenClosed") {
+            if let Some(choice) = command.get("choice").and_then(Value::as_str) {
+                self.set_sidebar_when_closed(choice, cx);
+            }
+            self.dismiss_native_sidebar_menu(cx);
+            return true;
+        }
         // One of the app's panels, beside ⋯ (`push_sidebar_rail_panel_rows`).
         if op == Some("panel") {
             if let Some(panel) = command.get("key").and_then(Value::as_str) {

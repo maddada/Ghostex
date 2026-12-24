@@ -110,10 +110,9 @@ struct Computer {
     key_lines: Mutex<Vec<String>>,
 }
 
-/// A pairing that lets a key in with Easy Connect on starts a real `tailcat serve` helper (when the
-/// computer running the tests has one). The helper runs in a process group of its own, so it
-/// outlived the test binary: every suite run left two of them running, each serving a temp folder
-/// that no longer existed. Each test's helpers stop with its computer, before the folder goes.
+/// A pairing that lets a key in with Easy Connect on starts `serve` helpers (the tests' pretend one,
+/// `test_home.rs`). A helper runs in a process group of its own, so it can outlive the test binary:
+/// each test's helpers stop with its computer, before the folder they serve goes.
 impl Drop for Computer {
     fn drop(&mut self) {
         self.state.tailcat_runtime.stop();

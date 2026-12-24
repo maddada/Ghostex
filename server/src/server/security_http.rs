@@ -68,9 +68,16 @@ pub(crate) fn presence_outcome(
         .get("params")
         .and_then(|params| params.get(APPROVAL_ID_PARAM))
         .and_then(Value::as_str);
-    // Phase 2 replaces the session id with its title and a device id with its name.
     let label = match caller {
-        Principal::Session { session_id, .. } => session_id.clone(),
+        // The chat's name, as the user knows it; its id says nothing on the card.
+        Principal::Session {
+            project_id,
+            session_id,
+            ..
+        } => crate::switch_requests::lookup_session(state, project_id, session_id)
+            .and_then(|session| session["title"].as_str().map(str::trim).map(str::to_string))
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| "An agent".to_string()),
         Principal::Owner { device_id } | Principal::Device { device_id } => device_id.clone(),
         Principal::Peer { name, .. } => name.clone(),
         // Named by its computer: the card may show on another computer (the approval cards page).

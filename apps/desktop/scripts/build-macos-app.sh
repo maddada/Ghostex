@@ -1422,6 +1422,8 @@ CEF_DISTRIBUTION_DIR="$(ghostex_cef_distribution_dir "$CEF_CACHE_DIR" "$RUST_TAR
 BUILD_CACHE_DIR="${GHOSTEX_BUILD_CACHE_DIR:-$REPO_ROOT/build/$GHOSTEX_MACOS_ARCH/build-cache}"
 # shellcheck source=build-cache.sh
 source "$SCRIPT_DIR/build-cache.sh"
+# shellcheck source=session-host-app.sh
+source "$SCRIPT_DIR/session-host-app.sh"
 # Stamp fingerprints run on the Node runtime that prepare-macos-runtime.sh
 # staged, the same one it used for its own stamps; on-demand release bundles
 # ship no Node runtime and use the packager host's node like the release tooling.
@@ -1715,7 +1717,8 @@ EOF_PLIST
 
 if [[ "${GHOSTEX_GPUI_ISOLATED_START:-0}" == "1" ]]; then
 	# Persist the profile for Finder/Dock launches, without changing launchctl's global environment.
-	python3 - "$APP_PATH/Contents/Info.plist" <<'PY_ISOLATED_PLIST'
+	# The temporary plist, like every other edit here: the staged one is replaced by it below, and a first build has none yet.
+	python3 - "$APP_INFO_PLIST_TMP" <<'PY_ISOLATED_PLIST'
 import os
 import plistlib
 import sys
@@ -1725,7 +1728,7 @@ with open(plist_path, "rb") as file:
     info = plistlib.load(file)
 info["LSEnvironment"] = {key: os.environ[key] for key in (
     "GHOSTEX_HOME", "GHOSTEX_GXSERVER_DEV_PORT", "GHOSTEX_GPUI_CEF_REMOTE_DEBUGGING_PORT", "GHOSTEX_CODE_SERVER_PORT", "CODE_SERVER_CONFIG",
-    "GHOSTEX_GXSERVER_CLI", "GHOSTEX_GXSERVER_BIN", "GHOSTEX_TELEMETRY_DISABLED",
+    "GHOSTEX_GXSERVER_CLI", "GHOSTEX_GXSERVER_BIN", "GHOSTEX_TELEMETRY_DISABLED", "GHOSTEX_OWNER_KEYS_STORE",
 ) if key in os.environ}
 with open(plist_path, "wb") as file:
     plistlib.dump(info, file)
@@ -1807,6 +1810,7 @@ EOF_HELPER
 	fi
 done
 
+stage_session_host_app
 stage_gpui_lid_sleep_helper
 stage_gpui_ghostex_editor_app
 stage_gpui_ghostex_microphone_driver

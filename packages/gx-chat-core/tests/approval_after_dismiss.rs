@@ -120,6 +120,10 @@ impl Chat {
 
     /// Picks Deny on the card and has gxserver refuse it, which is when a card can be closed.
     fn deny_refused(&mut self) {
+        self.deny_refused_with(REFUSAL);
+    }
+
+    fn deny_refused_with(&mut self, refusal: &str) -> Vec<Effect> {
         let effects = self.act(json!({
             "type": "answer",
             "answer": { "kind": "terminalChoice", "choiceIndex": 1 },
@@ -137,10 +141,10 @@ impl Chat {
             request_id,
             outcome: Box::new(RpcOutcome::Err {
                 code: Some("invalidState".into()),
-                message: REFUSAL.into(),
+                message: refusal.into(),
                 endpoint: Some("/api/answerSessionChatPrompt".into()),
             }),
-        });
+        })
     }
 
     fn close(&mut self) {
@@ -208,4 +212,30 @@ fn a_state_notice_keeps_its_cooldown() {
         chat.card_shown(),
         "after 30 minutes they are worth showing again"
     );
+}
+
+/// Autopilot allowed it before the user's press arrived: the chat's own card stays away and one
+/// notice says how it ended, with no error left in the chat.
+#[test]
+fn an_approval_that_is_already_over_leaves_with_its_words() {
+    let mut chat = Chat::open();
+    let answered = approval("commit", "2026-11-21T11:28:00.000Z");
+    chat.screen(Some(answered.clone()));
+    let effects = chat.deny_refused_with("Already allowed by Autopilot.");
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Toast { level, message }
+            if level == "info" && message == "Already allowed by Autopilot."
+    )));
+    assert!(!chat.card_shown());
+    let document = serde_json::to_value(chat.core.document()).unwrap();
+    assert!(document["noticeError"].is_null());
+    assert!(document["error"].is_null());
+    chat.screen(Some(answered));
+    assert!(
+        !chat.card_shown(),
+        "a reading from before does not bring it back"
+    );
+    chat.screen(Some(approval("bash", "2026-11-21T11:31:00.000Z")));
+    assert!(chat.card_shown(), "the next one shows");
 }
