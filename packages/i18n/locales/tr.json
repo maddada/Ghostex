@@ -351,7 +351,7 @@
  "Asks once a chat reaches that size, for every agent. An agent that compacts by itself earlier seldom gets there.": "Her ajan için, sohbet bu boyuta ulaştığında sorar. Daha erken kendiliğinden sıkıştıran bir ajan oraya nadiren ulaşır.",
  "Never asks. Your message is just sent.": "Asla sormaz. Mesajınız doğrudan gönderilir.",
  "How Automatic works": "Otomatik nasıl çalışır",
- "Every agent compacts a chat by itself when it gets too full. Automatic asks close to that size.": "Her ajan, sohbet fazla dolduğunda onu kendiliğinden sıkıştırır. Otomatik bu boyuta yakın sorar.",
+ "Every agent compacts a chat by itself at its recommended compaction target. Automatic asks close to that size.": "Her ajan, önerilen sıkıştırma hedefinde sohbeti kendiliğinden sıkıştırır. Otomatik bu boyuta yakın sorar.",
  "Asks at {size} in a 1M chat, the same size Claude compacts at by itself.": "1M'lik bir sohbette {size} boyutunda sorar; Claude da kendiliğinden bu boyutta sıkıştırır.",
  "Asks at {size} in a 272K chat, before Codex compacts by itself at {own}.": "272K'lık bir sohbette {size} boyutunda, Codex {own} boyutunda kendiliğinden sıkıştırmadan önce sorar.",
  "Asks at 80% of the size each one compacts at by itself, never under 100K or over 500K.": "Her birinin kendiliğinden sıkıştırdığı boyutun %80'inde sorar; 100K'nın altında veya 500K'nın üstünde asla sormaz.",

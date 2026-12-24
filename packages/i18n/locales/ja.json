@@ -351,7 +351,7 @@
  "Asks once a chat reaches that size, for every agent. An agent that compacts by itself earlier seldom gets there.": "どのエージェントでも、チャットがそのサイズに達するとたずねます。それより早く自分で圧縮するエージェントは、めったにそこまで届きません。",
  "Never asks. Your message is just sent.": "たずねません。メッセージはそのまま送信されます。",
  "How Automatic works": "「自動」のしくみ",
- "Every agent compacts a chat by itself when it gets too full. Automatic asks close to that size.": "どのエージェントも、チャットがいっぱいになりすぎると自分で圧縮します。「自動」はそのサイズの近くでたずねます。",
+ "Every agent compacts a chat by itself at its recommended compaction target. Automatic asks close to that size.": "どのエージェントも、推奨の圧縮目安に達するとチャットを自分で圧縮します。「自動」はそのサイズの近くでたずねます。",
  "Asks at {size} in a 1M chat, the same size Claude compacts at by itself.": "1M のチャットでは {size} でたずねます。Claude が自分で圧縮するサイズと同じです。",
  "Asks at {size} in a 272K chat, before Codex compacts by itself at {own}.": "272K のチャットでは {size} でたずねます。Codex が {own} で自分で圧縮する前です。",
  "Asks at 80% of the size each one compacts at by itself, never under 100K or over 500K.": "それぞれが自分で圧縮するサイズの 80% でたずねます。100K 未満や 500K 超ではたずねません。",

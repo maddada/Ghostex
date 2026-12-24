@@ -351,7 +351,7 @@
  "Asks once a chat reaches that size, for every agent. An agent that compacts by itself earlier seldom gets there.": "Спрашивает, когда чат достигает этого размера, для любого агента. Агент, который сжимает чат сам раньше, редко до него доходит.",
  "Never asks. Your message is just sent.": "Никогда не спрашивает. Сообщение просто отправляется.",
  "How Automatic works": "Как работает «Автоматически»",
- "Every agent compacts a chat by itself when it gets too full. Automatic asks close to that size.": "Каждый агент сам сжимает чат, когда тот слишком заполняется. «Автоматически» спрашивает близко к этому размеру.",
+ "Every agent compacts a chat by itself at its recommended compaction target. Automatic asks close to that size.": "Каждый агент сам сжимает чат при рекомендованном для него размере сжатия. «Автоматически» спрашивает близко к этому размеру.",
  "Asks at {size} in a 1M chat, the same size Claude compacts at by itself.": "Спрашивает при {size} в чате на 1M: при том же размере Claude сжимает чат сам.",
  "Asks at {size} in a 272K chat, before Codex compacts by itself at {own}.": "Спрашивает при {size} в чате на 272K, до того как Codex сам сожмёт чат при {own}.",
  "Asks at 80% of the size each one compacts at by itself, never under 100K or over 500K.": "Спрашивает при 80% от размера, при котором каждый из них сжимает чат сам, но никогда ниже 100K или выше 500K.",

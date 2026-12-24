@@ -336,7 +336,7 @@
  "Asks once a chat reaches that size, for every agent. An agent that compacts by itself earlier seldom gets there.": "Demande dès qu'un chat atteint cette taille, pour tous les agents. Un agent qui compacte plus tôt de lui-même y arrive rarement.",
  "Never asks. Your message is just sent.": "Ne demande jamais. Votre message est simplement envoyé.",
  "How Automatic works": "Comment fonctionne Automatique",
- "Every agent compacts a chat by itself when it gets too full. Automatic asks close to that size.": "Chaque agent compacte un chat de lui-même quand il devient trop plein. Automatique demande près de cette taille.",
+ "Every agent compacts a chat by itself at its recommended compaction target. Automatic asks close to that size.": "Chaque agent compacte un chat de lui-même à son seuil de compactage recommandé. Automatique demande près de cette taille.",
  "Asks at {size} in a 1M chat, the same size Claude compacts at by itself.": "Demande à {size} dans un chat de 1M, la taille à laquelle Claude compacte de lui-même.",
  "Asks at {size} in a 272K chat, before Codex compacts by itself at {own}.": "Demande à {size} dans un chat de 272K, avant que Codex ne compacte de lui-même à {own}.",
  "Asks at 80% of the size each one compacts at by itself, never under 100K or over 500K.": "Demande à 80 % de la taille à laquelle chacun compacte de lui-même, jamais sous 100K ni au-dessus de 500K.",
