@@ -353,6 +353,9 @@ struct ClaudeState {
     completed_turns: u64,
     last_turn_interrupted: bool,
     turn_interrupt_requested: bool,
+    /// The user took back what a safety check stopped, so the error Claude ends that turn with is
+    /// no news (model_switch_question.rs).
+    safety_stop_taken_back: bool,
     last_turn_stop_error: Option<String>,
     /// The turn in flight was started by a message that begins with `/`.
     turn_is_command: bool,
@@ -442,6 +445,7 @@ impl ClaudeState {
             completed_turns: 0,
             last_turn_interrupted: false,
             turn_interrupt_requested: false,
+            safety_stop_taken_back: false,
             last_turn_stop_error: None,
             turn_is_command: false,
             turn_ran_no_model: false,
@@ -1239,6 +1243,10 @@ fn refresh_claude_ask_rules(transport: &ClaudeTransport, state: &Mutex<ClaudeSta
 fn cancel_all_pending_claude(transport: &ClaudeTransport, state: &Mutex<ClaudeState>) {
     let drained: Vec<PendingClaudeRequest> = {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        s.safety_stop_taken_back = s.working
+            && s.pending_requests.iter().any(|request| {
+                model_switch_question::is_model_switch_id(request.tool_use_id.as_deref())
+            });
         s.pending_requests.drain(..).collect()
     };
     for req in drained {
@@ -2284,14 +2292,16 @@ fn spawn_and_init_claude(
                                     .map(str::trim)
                                     .filter(|c| !c.is_empty())
                                     .map(str::to_string);
-                                let result_interrupted = claude_result_is_interrupted(
-                                    terminal_reason,
-                                    result_subtype,
-                                    api_error_status,
-                                    result_error_code.as_deref(),
-                                    result_is_error,
-                                    turn_interrupt_requested,
-                                );
+                                let result_interrupted =
+                                    std::mem::take(&mut s.safety_stop_taken_back)
+                                        || claude_result_is_interrupted(
+                                            terminal_reason,
+                                            result_subtype,
+                                            api_error_status,
+                                            result_error_code.as_deref(),
+                                            result_is_error,
+                                            turn_interrupt_requested,
+                                        );
                                 let saw_auth_error = s.turn_saw_auth_error.take();
                                 let saw_api_error = s.turn_saw_api_error.take();
                                 // Claude Code labels a 403 `authentication_failed` too, but signing
@@ -2805,6 +2815,7 @@ fn stop_claude_turn_or_kill(
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         s.working = false;
         s.turn_interrupt_requested = false;
+        s.safety_stop_taken_back = false;
         s.compacting = false;
         s.compacting_started_at = None;
         s.active_turn_user_msg = None;
@@ -3488,10 +3499,13 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     };
                     let res =
                         if model_switch_question::is_model_switch_id(req.tool_use_id.as_deref()) {
-                            proc.transport.control_respond_dialog(
-                                &req.request_id,
-                                model_switch_question::picked(&req.raw_input, &selections),
-                            )
+                            let picked = model_switch_question::picked(&req.raw_input, &selections);
+                            if picked == model_switch_question::cancelled() {
+                                let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                                s.safety_stop_taken_back = s.working;
+                            }
+                            proc.transport
+                                .control_respond_dialog(&req.request_id, picked)
                         } else if let Some(updated_input) =
                             build_ask_user_answers(&req.raw_input, &selections)
                         {
