@@ -79,7 +79,7 @@ jobs:
       - run: tooling/release-gpui/retry.sh 3 5 -- bun install --frozen-lockfile
       - name: Install the pinned Rust toolchain
         working-directory: tooling/xtask
-        run: '"$GITHUB_WORKSPACE/tooling/release-gpui/retry.sh" 3 5 -- rustup toolchain install --profile minimal --component rustfmt'
+        run: '"$GITHUB_WORKSPACE/tooling/release-gpui/retry.sh" 3 5 -- rustup component add rustfmt'
       - name: Types and formatting
         run: cargo xtask typecheck
       - name: Desktop page types
@@ -131,12 +131,26 @@ jobs:
       - name: Install the pinned Rust toolchain
         working-directory: server
         run: '"$GITHUB_WORKSPACE/tooling/release-gpui/retry.sh" 3 5 -- rustup toolchain install --profile minimal'
-      - name: Build the tests
+      # The server crate alone needs most of the runner's 16 GB to compile, and it is compiled twice
+      # (as the library and as its tests), so everything around it builds first and it builds alone.
+      - name: Build what the server uses
         working-directory: server
-        run: cargo test --locked --no-run -p gxserver -p ghostex-gx-core -p ghostex-gx-chat-core -p ghostex-gx-protocol -p ghostex-gx-visual -p ghostex-gx-cloud -p ghostex-paths -p ghostex-settings-catalog -p ghostex-owner-keys -p ghostex-pair-route -p ghostex-agent-sync -p ghostex-docs
-      - name: Run the tests
+        run: |
+          free -h
+          /usr/bin/time -v cargo test --locked --no-run -p ghostex-gx-core -p ghostex-gx-chat-core -p ghostex-gx-protocol -p ghostex-gx-visual -p ghostex-gx-cloud -p ghostex-paths -p ghostex-settings-catalog -p ghostex-owner-keys -p ghostex-pair-route -p ghostex-agent-sync -p ghostex-docs 2>&1 | grep -vE '^\s+(Page size|Socket|Signals|Average|Exit|Swaps|File system|Major|Minor|Vol|Invol)'
+      - name: Build the server library
         working-directory: server
-        run: cargo test --locked --no-fail-fast -p gxserver -p ghostex-gx-core -p ghostex-gx-chat-core -p ghostex-gx-protocol -p ghostex-gx-visual -p ghostex-gx-cloud -p ghostex-paths -p ghostex-settings-catalog -p ghostex-owner-keys -p ghostex-pair-route -p ghostex-agent-sync -p ghostex-docs
+        run: /usr/bin/time -v cargo build --locked --lib
+      - name: Build the server tests
+        working-directory: server
+        run: /usr/bin/time -v cargo test --locked --no-run --jobs 1
+      - name: Run the shared package tests
+        working-directory: server
+        run: cargo test --locked --no-fail-fast -p ghostex-gx-core -p ghostex-gx-chat-core -p ghostex-gx-protocol -p ghostex-gx-visual -p ghostex-gx-cloud -p ghostex-paths -p ghostex-settings-catalog -p ghostex-owner-keys -p ghostex-pair-route -p ghostex-agent-sync -p ghostex-docs
+      - name: Run the server tests
+        if: ${{ !cancelled() }}
+        working-directory: server
+        run: cargo test --locked --no-fail-fast --jobs 1
       - name: Report kache statistics
         if: ${{ always() && steps.kache.conclusion == 'success' }}
         run: |
@@ -150,8 +164,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      # These crates do not compile through kache.
       CARGO_TARGET_DIR: ${{ github.workspace }}/build/tests-target
+      # The crates inside server/ inherit its kache wrapper (server/.cargo/config.toml); these builds are
+      # small, so they compile without it.
+      RUSTC_WRAPPER: ''
+      CARGO_BUILD_RUSTC_WRAPPER: ''
     steps:
       - uses: actions/checkout@v6
         with:
