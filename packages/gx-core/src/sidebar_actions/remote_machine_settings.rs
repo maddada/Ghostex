@@ -93,6 +93,15 @@ pub fn normalize_remote_machine_settings(candidate: Option<&Value>) -> Vec<Value
                 machine.insert("lettersKeptHere".to_string(), Value::Bool(true));
             }
         }
+        // Its gxserver's id, so a worker that ran there keeps the icon while it is away.
+        let server_id = loose(item.get("computerServerId"));
+        let server_id = server_id.trim();
+        if !server_id.is_empty() {
+            machine.insert(
+                "computerServerId".to_string(),
+                Value::String(server_id.to_string()),
+            );
+        }
         // The short name last read there (`computer_short_names.rs`), for the same reason.
         let computer_short_name = crate::computer_short_names::clean_computer_short_name(&loose(
             item.get("computerShortName"),

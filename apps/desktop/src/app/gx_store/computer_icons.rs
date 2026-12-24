@@ -44,6 +44,8 @@ pub(crate) struct ComputerIconFacts {
     pub(crate) letters: Option<String>,
     /// Its gxserver can keep letters: its answer names them, `null` when none are set.
     pub(crate) keeps_letters: bool,
+    /// The id its sessions' refs start with; `None` from a gxserver that doesn't say it here.
+    pub(crate) server_id: Option<String>,
 }
 
 impl ComputerIconFacts {
@@ -64,6 +66,7 @@ impl ComputerIconFacts {
             short_name: text("shortName"),
             letters: text("letters"),
             keeps_letters: answer.get("letters").is_some(),
+            server_id: text("serverId"),
         }
     }
 
@@ -113,6 +116,9 @@ struct SavedComputerIcon {
     /// `letters` were set here while that computer's Ghostex couldn't keep them
     /// (`lettersKeptHere`).
     letters_kept_here: bool,
+    /// Its gxserver's id (`computerServerId`), so a worker that ran there keeps this icon while
+    /// the computer is away.
+    server_id: Option<String>,
 }
 
 impl SavedComputerIcon {
@@ -152,6 +158,7 @@ impl SavedComputerIcon {
             "lettersKeptHere",
             self.letters_kept_here.then_some(Value::Bool(true)),
         );
+        set("computerServerId", text(&self.server_id));
     }
 }
 
@@ -164,6 +171,20 @@ fn saved_machine<'a>(
         .and_then(Value::as_array)?
         .iter()
         .find(|machine| machine.get("id").and_then(Value::as_str) == Some(machine_id))
+}
+
+/// The saved machine whose gxserver last said it is `server_id`.
+pub(crate) fn saved_machine_of_server(server_id: &str) -> Option<String> {
+    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+    settings
+        .object()
+        .get("remoteMachines")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|machine| machine.get("computerServerId").and_then(Value::as_str) == Some(server_id))?
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 fn saved_computer_icon(
@@ -184,6 +205,7 @@ fn saved_icon_of(machine: &Value) -> SavedComputerIcon {
         short_name: text("computerShortName"),
         letters: text("computerLetters"),
         letters_kept_here: machine.get("lettersKeptHere") == Some(&Value::Bool(true)),
+        server_id: text("computerServerId"),
     }
 }
 
@@ -579,6 +601,9 @@ impl GhostexGpuiApp {
         // is kept.
         if let Some(facts) = computer_icon_facts(machine_id) {
             next.short_name = facts.short_name.clone();
+            if facts.server_id.is_some() {
+                next.server_id = facts.server_id.clone();
+            }
             next.take_letters(&facts);
         }
         self.write_saved_computer_icon(machine_id, next, cx);
@@ -1084,11 +1109,15 @@ mod tests {
             "id": "remote-1", "name": "Mac16", "sshHost": "mac16", "sshPort": 2222,
         });
         let mut written = machine.clone();
-        kept("16").write_to(written.as_object_mut().expect("an object"));
+        let saved = SavedComputerIcon {
+            server_id: Some("S2q".to_string()),
+            ..kept("16")
+        };
+        saved.write_to(written.as_object_mut().expect("an object"));
         let normalized =
             ghostex_gx_core::normalize_remote_machine_settings(Some(&json!([written])));
         let read = normalized[0].clone();
-        assert_eq!(saved_icon_of(&read), kept("16"));
+        assert_eq!(saved_icon_of(&read), saved);
         assert_eq!(read["sshHost"], "mac16");
         SavedComputerIcon::default().write_to(written.as_object_mut().expect("an object"));
         assert_eq!(written, machine);

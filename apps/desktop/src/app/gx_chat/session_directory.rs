@@ -93,13 +93,20 @@ pub(crate) fn computer_icon(server_id: &str) -> ComputerGlyph {
         .map_or(ComputerGlyph::PLAIN, |(icon, _)| icon)
 }
 
-/// Which machine that gxserver runs on.
+/// Which machine that gxserver runs on: the one connected now, else the saved one that last said
+/// so, so a worker on a computer that is away keeps its icon.
 fn server_machine(server_id: &str) -> Option<String> {
-    PUBLISHED
+    if server_id.is_empty() {
+        return None;
+    }
+    let connected = PUBLISHED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_ref()
-        .and_then(|published| published.machines_by_server.get(server_id).cloned())
+        .and_then(|published| published.machines_by_server.get(server_id).cloned());
+    #[cfg(not(ghostex_web))]
+    let connected = connected.or_else(|| crate::app::gx_store::saved_machine_of_server(server_id));
+    connected
 }
 
 /// The icon and full name of a computer in the sidebar, while it lists more than one.

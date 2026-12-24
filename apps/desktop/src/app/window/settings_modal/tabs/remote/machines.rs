@@ -1206,6 +1206,7 @@ fn keep_independent_settings(machine: &mut Value, saved: &Value) {
             "logo",
             "computerShortName",
             "computerLetters",
+            "computerServerId",
             "lettersKeptHere",
             "agentAccess",
         ] {
