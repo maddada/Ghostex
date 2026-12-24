@@ -27,6 +27,7 @@ impl GpuiAppModalHostWindow {
 
 pub(crate) struct GhostexGpuiApp {
     pub(crate) native_sidebar: NativeSidebarState,
+    pub(crate) swipe_keys: crate::app::swipe_keys::SwipeKeys,
     pub(crate) gx_store: crate::app::gx_store::GxStoreHost,
     pub(crate) sidebar_width: f32,
     pub(crate) sidebar_collapsed: bool,
@@ -153,6 +154,7 @@ impl GhostexGpuiApp {
             root_action_focus_handle: cx.focus_handle().tab_stop(false),
             workspace_places: HashMap::new(),
             native_sidebar: NativeSidebarState::default(),
+            swipe_keys: Default::default(),
             gx_store: Default::default(),
             sidebar_width: 300.0,
             sidebar_collapsed: false,
