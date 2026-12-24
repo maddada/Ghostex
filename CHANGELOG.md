@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A new session no longer gets the same short ID as a session in another project on that computer.** When two shared one, closing a session on your phone could end the wrong one.
+
 ## 14.2.0 - 2026-12-25
 
 **Ghostex 14.2.0 is out.** Keep one chat when you change its agent, project or computer, take a message back before the agent gets it, and clear what waits for you in every project from one Inbox.
