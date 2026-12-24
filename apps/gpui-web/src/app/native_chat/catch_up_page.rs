@@ -17,6 +17,7 @@ use wasm_bindgen::closure::Closure;
 
 use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
+use crate::app::gx_store::PageAsk;
 
 /// The page Catch up shows now.
 #[derive(Default)]
@@ -206,8 +207,24 @@ impl NativeChatView {
             self.board.catch_up_page._submit_closure = Some(closure);
             self.board.catch_up_page._submit_task = Some(cx.spawn(async move |this, cx| {
                 while let Some(action) = rx.next().await {
-                    if this.update(cx, |chat, cx| chat.invoke(action, cx)).is_err() {
+                    let ask = match action["type"].as_str() {
+                        Some("pageChangePending") => Some(PageAsk::OnItsWay),
+                        Some("pageChangeSettled") => Some(PageAsk::Taken),
+                        Some("pageChangeFailed") => Some(PageAsk::NotSent),
+                        _ => None,
+                    };
+                    let page_id = action["pageId"].as_str().unwrap_or_default().to_string();
+                    let Ok(app) = this.update(cx, |chat, cx| {
+                        chat.invoke(action, cx);
+                        chat.config.app.clone()
+                    }) else {
                         break;
+                    };
+                    // The Inbox lists every project's pages, whichever chat this one is in.
+                    if let Some((ask, app)) = ask.zip(app) {
+                        let _ = app.update(cx, |app, cx| {
+                            app.gx_store_inbox_page_asked(&page_id, ask, cx);
+                        });
                     }
                 }
             }));

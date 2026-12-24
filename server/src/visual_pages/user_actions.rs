@@ -44,6 +44,9 @@ pub(crate) const REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT: &str = "/api/requestVisua
 
 const REQUEST_CHANGES_SUFFIX: &str = "/request-changes";
 const CHANGE_NOTE_MAX_CHARS: usize = 16_000;
+/// How the page kit names what is written under a question or choice, and in its closing box.
+const NOTE_ENDING: &str = " (note)";
+const CLOSING_NOTES: &str = "Additional notes";
 const WITHDRAW_UNDO_WINDOW_MS: i64 = 10_000;
 const WITHDRAW_UNDO_GRACE_MS: i64 = 1_500;
 pub(super) const CHANGE_DELIVERY_PREFIX: &str = "visual-page-change-";
@@ -1202,7 +1205,8 @@ fn prepare_change_request_sync(
     }
     let picked_map = extract_picked_so_far(dir, id, &existing, incoming_picked);
     let picked_count = picked_map.len();
-    let message = format_change_request_message(id, &title, note, &picked_map);
+    let written = written_so_far(dir, id, &existing);
+    let message = format_change_request_message(id, &title, note, &picked_map, &written);
     if existing.get("changeUnsent").is_some() {
         super::change_send::forget_unsent(state, id);
     }
@@ -1296,7 +1300,13 @@ fn extract_picked_so_far(
     let questions = super::questions::stored_page_questions(state_dir, id);
     let mut clean = Map::new();
     for (k, v) in kit {
-        if k == "seen" || is_empty_pick(v) {
+        if k == "seen"
+            || is_empty_pick(v)
+            || is_written_key(
+                k,
+                questions.as_deref().map(Vec::as_slice).unwrap_or_default(),
+            )
+        {
             continue;
         }
         // Prefer the question's tag when available, matching the options page wire example.
@@ -1308,6 +1318,39 @@ fn extract_picked_so_far(
         clean.insert(key, v.clone());
     }
     clean
+}
+
+/// What the reader wrote on the page besides its picks: the notes under questions and choices (with
+/// the pictures in them) and the closing notes, by the tag of their question where they have one.
+/// `picked so far` holds none of it, so the agent would never read it.
+fn written_so_far(state_dir: &Path, id: &str, record: &Value) -> Map<String, Value> {
+    let Some(kit) = record["draft"]["kit"].as_object() else {
+        return Map::new();
+    };
+    let questions = super::questions::stored_page_questions(state_dir, id).unwrap_or_default();
+    kit.iter()
+        .filter(|(key, value)| {
+            value.as_str().is_some_and(|text| !text.trim().is_empty())
+                && is_written_key(key, &questions)
+        })
+        .map(|(key, value)| {
+            let named = questions
+                .iter()
+                .filter(|question| !question.tag.is_empty())
+                .find_map(|question| {
+                    let rest = key.strip_prefix(question.key.as_str())?;
+                    (rest == NOTE_ENDING || rest.starts_with(" \u{b7} "))
+                        .then(|| format!("{}{rest}", question.tag))
+                });
+            (named.unwrap_or_else(|| key.clone()), value.clone())
+        })
+        .collect()
+}
+
+/// Whether a key of the page's draft holds a note and not a question's answer.
+fn is_written_key(key: &str, questions: &[super::questions::PageQuestion]) -> bool {
+    (key.ends_with(NOTE_ENDING) || key.starts_with(CLOSING_NOTES))
+        && !questions.iter().any(|question| question.key == key)
 }
 
 fn is_empty_pick(v: &Value) -> bool {
@@ -1335,11 +1378,15 @@ fn format_change_request_message(
     title: &str,
     note: &str,
     picked: &Map<String, Value>,
+    written: &Map<String, Value>,
 ) -> String {
     let mut body = Map::new();
     body.insert("change".to_string(), json!(note));
     if !picked.is_empty() {
         body.insert("picked so far".to_string(), Value::Object(picked.clone()));
+    }
+    if !written.is_empty() {
+        body.insert("notes so far".to_string(), Value::Object(written.clone()));
     }
     let payload = serde_json::to_string_pretty(&Value::Object(body)).unwrap_or_default();
     let keep_line = if picked.is_empty() {
@@ -1568,6 +1615,7 @@ mod tests {
             "Pricing & Plans",
             "Make option B clearer and add annual pricing",
             &picked,
+            &Map::new(),
         );
         // Agent still receives the full tag, JSON picks, and exact --replaces command.
         assert!(wire.starts_with("<ghostex-page-change page=\"0123456789abcdef0123456789abcdef\" title=\"Pricing &amp; Plans\">"));
