@@ -610,6 +610,9 @@ fn session_usage_limit_info(
 }
 
 fn short_prompt_summary(prompt: &SessionChatInteractivePrompt) -> String {
+    if let Some(title) = crate::model_switch_question::card_title(prompt) {
+        return title.to_string();
+    }
     match prompt {
         SessionChatInteractivePrompt::Approval { tool, summary, .. } => match summary {
             Some(summary) if !summary.trim().is_empty() => {
@@ -665,7 +668,11 @@ pub fn thread_prompt(session: &Value) -> Option<ThreadPrompt> {
 
 /// One line per question (with its options), or the approval and what it is for.
 pub(crate) fn prompt_summary(prompt: &SessionChatInteractivePrompt) -> String {
-    match prompt {
+    // A safety check's card says what happened in its title and what to do in its question.
+    let title = crate::model_switch_question::card_title(prompt)
+        .map(|title| format!("{title}.\n"))
+        .unwrap_or_default();
+    let summary = match prompt {
         SessionChatInteractivePrompt::Question { questions, .. } => questions
             .iter()
             .map(|question| {
@@ -700,7 +707,8 @@ pub(crate) fn prompt_summary(prompt: &SessionChatInteractivePrompt) -> String {
             }
             _ => format!("Approval for {}", visible(tool)),
         },
-    }
+    };
+    format!("{title}{summary}")
 }
 
 /// `text` with its hidden, direction-changing and control characters written out as markers.

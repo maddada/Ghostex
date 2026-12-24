@@ -346,6 +346,20 @@ pub(crate) fn apply_program_status(
     if let Some(event_id) = reused_event_id.as_ref() {
         params.insert("reuseAttentionEventId".to_string(), json!(event_id));
     }
+    if effective == "blocked"
+        && reused_event_id.is_none()
+        && crate::model_switch_question::reported_dialog_is_menu(
+            state,
+            project_id,
+            session_id,
+            derived.record.as_ref(),
+        )
+    {
+        params.insert(
+            crate::model_switch_question::TERMINAL_MENU_PARAM.to_string(),
+            json!(true),
+        );
+    }
     let endpoint = "/api/updateAgentActivity";
     let Ok(output) = dispatch_agent_endpoint_with_presence(
         &repository,

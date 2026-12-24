@@ -308,6 +308,34 @@ pub(crate) fn terminal_menu_shown(state: &crate::server::AppState, params: &Map<
     });
 }
 
+/// Whether the dialog Claude just reported over its program status is that menu. Blocking: it reads
+/// the screen.
+///
+/// CDXC:Notifications 2026-12-24 WHY:
+/// A terminal chat without Ghostex's hooks (a Native chat switched to its terminal) sends no Notification, only this report, which says "dialog open" for every dialog, so its notification repeated Claude's last reply. The report can come before the menu is drawn, so the screen is read twice.
+pub(crate) fn reported_dialog_is_menu(
+    state: &crate::server::AppState,
+    project_id: &str,
+    session_id: &str,
+    record: Option<&crate::program_status::ProgramStatusRecord>,
+) -> bool {
+    if !record.is_some_and(|record| {
+        record.state == "blocked"
+            && record.app.as_deref() == Some("claude-code")
+            && record.msg.as_deref() == Some("dialog open")
+    }) {
+        return false;
+    }
+    let detector = crate::session_chat_options::SessionChatOptionDetector::new(state);
+    (0..2).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        detector
+            .detect_blocking(project_id, session_id, Some("claude"), true)
+            .notice
+            .is_some_and(|notice| notice.title == TERMINAL_MENU_TITLE)
+    })
+}
+
 /// Refuses an answer that did not come from the user, as [`refuse_unless_user`] does, to the menu
 /// Claude draws in a terminal, when `screen` shows it.
 pub(crate) fn refuse_menu_unless_user(
