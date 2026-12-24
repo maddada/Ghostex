@@ -147,7 +147,6 @@ impl GhostexGpuiApp {
             | "updates"
             | "requestRemoteMachineConnectStates"
             | "requestDictateDevices"
-            | "hexInstallRun"
             | "hexOpen"
             | "addProjectDialogRequest"
             | "pickReplacementProjectFolder"

@@ -76,7 +76,8 @@ pub(crate) enum DictateEvent {
 /// ...), worded as gxserver words it (`server/src/voice_agent/transcribe.rs`);
 /// `unavailable:<code>` the card a press shows while the engine can't transcribe (the microphone
 /// greyed meanwhile, `dictation_unready`); `notice:<code>` a card no button retries
-/// (`notice:micUnavailable`, `notice:micNotAllowed`, `notice:nothingHeard`).
+/// (`notice:micUnavailable`, `notice:micRefused`, `notice:nothingHeard`); `setup:<percent>` the ring around the
+/// microphone while Hex is being set up.
 pub(crate) fn dictation_preview() -> bool {
     preview_phase().is_some()
 }
@@ -99,6 +100,7 @@ fn preview_phase() -> Option<DictatePhase> {
         "cancelled" => Some(DictatePhase::Cancelled { restore: () }),
         "failed" => preview_failure("paymentRequired"),
         "unavailable" => preview_unavailable("hexNotInstalled"),
+        _ if value.starts_with("setup:") => preview_unavailable("hexNotInstalled"),
         _ => value
             .strip_prefix("notice:")
             .and_then(preview_notice)
@@ -116,7 +118,7 @@ fn preview_notice(code: &str) -> Option<DictatePhase> {
         "micUnavailable" => {
             "No microphone was found. Connect one, or choose an input device in your sound settings."
         }
-        "micNotAllowed" => "macOS blocks the microphone until you allow it.",
+        MICROPHONE_REFUSED => "macOS blocks the microphone until you allow it.",
         "nothingHeard" => {
             "No words were heard in the recording. It is kept in Settings > Dictation > Past recordings."
         }
@@ -202,7 +204,7 @@ fn preview_failure(code: &str) -> Option<DictatePhase> {
         ),
         "hexNoModels" => (
             Some("hex"),
-            "Hex has no model ready. Open Hex and download a model there. Then transcribe again.",
+            "Hex has no speech model yet. It needs one to dictate.",
             None,
         ),
         "hexTimeout" => (
@@ -336,6 +338,15 @@ pub(crate) fn dictate_engine() -> Option<serde_json::Value> {
 }
 
 pub(crate) fn refresh_engine() {}
+
+/// The desktop's `voice_agent::MICROPHONE_REFUSED`.
+pub(crate) const MICROPHONE_REFUSED: &str = "micRefused";
+
+/// `?dictatePreview=setup:<percent>` draws the ring a running Hex setup shows around the
+/// microphone; the page follows no setup of its own.
+pub(crate) fn hex_setup_percent() -> Option<u8> {
+    preview_value()?.strip_prefix("setup:")?.parse().ok()
+}
 
 pub(crate) fn previous_recording() -> Option<(String, u64, i64)> {
     None

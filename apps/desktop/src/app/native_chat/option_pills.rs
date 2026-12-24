@@ -157,12 +157,13 @@ fn pill(
         let logo = svg()
             .path(format!("agent-icons/{icon}.svg"))
             .text_color(gpui::rgb(color));
-        // CDXC:AgentProviders 2026-12-23 DECISION:
-        // User (Q2389 A, the calmer accounts list): once the session is bound to an account, the
-        // account's letters sit beside the pill's logo, not on top of it, so the logo keeps its
-        // size and full colour. The letters stay in the account monospace, semibold, muted except
-        // on Codex. Supersedes the 2026-09-09 letters centred on a larger logo dimmed to 0.3. The
-        // phone's OptionPills.tsx draws the same.
+        // CDXC:AgentProviders 2026-12-24 DECISION:
+        // User: "we moved the number/letters outside of the icon and it's not nice. same in the bottom of sidebar".
+        // Once the session is bound to an account, its letters sit on the pill's logo: the logo
+        // grows to 19.2px and dims to 0.3, the letters are centred on it in the account monospace,
+        // semibold, muted except on Codex. A session without a bound account keeps the plain 14px
+        // logo. Supersedes the letters beside the logo of 2026-12-23 (Q2389 A). The phone's
+        // OptionPills.tsx draws the same.
         // CDXC:AgentProviders 2026-11-21 DECISION:
         // User: an account with an issue gets "a small dot top right of the account's icon" instead of
         // its name turning yellow. It stays here after the calmer accounts list took it off the
@@ -187,36 +188,43 @@ fn pill(
                 )
             })
         };
-        item = item.child(
-            div()
+        item = item.child(match indicator {
+            Some(indicator) => div()
                 .relative()
                 .flex_shrink_0()
-                .when(indicator.is_none(), |mark| mark.mr(px(2.0 * scale)))
+                .mr(px(2.0 * scale))
+                .size(px(19.2 * scale))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(logo.absolute().size_full().opacity(0.3))
+                .child(
+                    div()
+                        .font_family(crate::app::native_chat::fonts::CHAT_MONO)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_size(px(
+                            crate::app::window::native_modal_kit::UI_TEXT_MARK * scale
+                        ))
+                        .line_height(px(9.9 * scale))
+                        .text_color(if icon == "codex" {
+                            gpui::Hsla::from(gpui::rgb(if appearance.light {
+                                0x285b8c
+                            } else {
+                                0x7db8fb
+                            }))
+                        } else {
+                            appearance.muted
+                        })
+                        .child(indicator.to_owned()),
+                )
+                .children(issue_dot()),
+            None => div()
+                .relative()
+                .flex_shrink_0()
+                .mr(px(2.0 * scale))
                 .child(logo.size(px(14.0 * scale)))
                 .children(issue_dot()),
-        );
-        if let Some(indicator) = indicator {
-            item = item.child(
-                div()
-                    .flex_shrink_0()
-                    .mr(px(2.0 * scale))
-                    .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_size(px(
-                        crate::app::window::native_modal_kit::UI_TEXT_MARK * scale
-                    ))
-                    .text_color(if icon == "codex" {
-                        gpui::Hsla::from(gpui::rgb(if appearance.light {
-                            0x285b8c
-                        } else {
-                            0x7db8fb
-                        }))
-                    } else {
-                        appearance.muted
-                    })
-                    .child(indicator.to_owned()),
-            );
-        }
+        });
     }
     item = item
         .when(!loading, |item| {
@@ -347,14 +355,11 @@ impl NativeChatView {
                 text_width(label) + suffix
             };
             let agent = if kind == "model" && values["agentIcon"].is_string() {
-                // The logo, then the letters at 0.65 of their size each, with their gap.
-                let letters = values["accountIndicator"]
+                if values["accountIndicator"]
                     .as_str()
-                    .map_or(0, |v| v.chars().count());
-                if letters > 0 {
-                    24.0 + letters as f32
-                        * 0.65
-                        * crate::app::window::native_modal_kit::UI_TEXT_MARK
+                    .is_some_and(|v| !v.is_empty())
+                {
+                    26.0
                 } else {
                     20.0
                 }

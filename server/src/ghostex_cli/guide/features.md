@@ -2729,18 +2729,24 @@ xAI's speech-to-text
 free local dictation app from anomalyco/hex (macOS on Apple silicon, Windows and
 Linux): it transcribes with its own models while it runs on that computer, with
 no key and no internet, and the recording never leaves it. Ghostex no longer has
-a speech model of its own; Hex replaced it. To set Hex up, pick Hex as the
-engine and follow its row: Install Hex asks you to confirm, then your
-computer's own prompt (Touch ID, Windows Hello or your password), and Ghostex
-downloads Hex 3 from anoma.ly, checks that it is the official version and installs
-it for you. A Mac needs no Homebrew for it. A link beside it opens Hex's website
-(anoma.ly/hex) to download it yourself. If the install fails, the row says why and
-Install Hex tries again. An older Hex without Hex 3's local API counts
-as not installed. Then open Hex (Open Hex starts it and checks again by itself),
-allow the microphone and download a model in Hex's
-settings (Parakeet v3 for English and 24 European languages, Whisper for the
-rest); Ghostex finds it by itself and the row becomes a picker of the models
-Hex has ready. You don't need to keep Hex open: when you dictate and Hex isn't
+a speech model of its own; Hex replaced it. To set Hex up, press the microphone in
+a chat and then Install Hex (or Install Hex in Settings > Dictation, or in the
+phone's Settings > Voice for the computer picked there). A small dialog says what
+Hex is, and Install does the rest: it downloads Hex 3 from anoma.ly, checks that it
+is the official version, installs it, downloads a speech model (Parakeet), asks for
+the microphone and lets you try it. There is no website to visit and nothing to do
+in Hex, and a Mac needs no Homebrew. You can hide the dialog and keep working: a
+ring around the microphone shows how far it is, and a press on it brings the dialog
+back. Offline, it waits and carries on by itself; Cancel keeps what was downloaded,
+so Continue starts where it stopped. If something goes wrong the dialog says what,
+with Try again; on Linux it names a missing system part and adds it after your
+computer asks for your password, or shows the command to run. An older Hex without
+Hex 3's local API counts as not installed, and a Hex you installed yourself is left
+as it is. A link in the dialog opens Hex's website (anoma.ly/hex). Once it is ready,
+the Hex row in Settings > Dictation is a picker of the models Hex has; download
+others in Hex's settings (Whisper for languages outside Europe). Remove Hex, at the
+end of those rows, deletes a Hex that Ghostex installed and its speech models and
+says how much space that frees. You don't need to keep Hex open: when you dictate and Hex isn't
 running, Ghostex opens it in the background, with no window, and waits for it, so the
 recording is transcribed anyway (from the phone too). If Hex isn't installed or
 has no model yet, the recording is kept and transcribed by itself once Hex is
@@ -2759,7 +2765,7 @@ command). Ghostex starts Superwhisper's service when needed.
 A computer that used Ghostex's old built-in model moves to Hex (never to a paid
 engine), and Ghostex deletes the speech models that model downloaded by itself.
 Moving to Hex never installs or opens Hex: it stays off the computer until you
-install it here or from Settings > Updates.
+press Install.
 A new install
 picks the xAI or OpenAI key when one is saved, Superwhisper when there is no key
 and it is installed (Linux), and Hex otherwise, then keeps that choice until you
@@ -2811,7 +2817,8 @@ says what went wrong in plain words and that your recording is safe in Settings 
 Dictation > Past recordings (no key, a refused key, Hex not installed, no
 internet, too many requests, credit or plan usage, audio the provider couldn't
 read), with Add key or Check key, which opens that key's field in Settings >
-Dictation, Install Hex when Hex isn't installed, Open settings, which opens
+Dictation, Install Hex when Hex isn't installed (Finish setup when only its speech
+model is missing), Open settings, which opens
 Settings > Dictation at the engine, and Try again; hover its sentence for the provider's own words when it gave any. A
 microphone Ghostex can't use and a recording with no words show the same kind of
 card; hover a card for its ✕ on the corner. Every recording and its text stay in
@@ -3954,9 +3961,9 @@ Quick Compact (Settings > Extensions, on Staff picks and the Beta tab, on by def
 compacting take seconds in Native Claude and Codex chats, also in the middle of a long job. For
 Claude, once the chat is about two thirds of the way to the point where Claude compacts by itself,
 Ghostex has Claude write the summary on a copy of the chat while the work goes on. When the chat
-fills up (or you send `/compact`), Claude moves onto that summary between two steps, with
+reaches that point (or you send `/compact`), Claude moves onto that summary between two steps, with
 everything since the copy kept word for word, and goes on with the job; background commands,
-subagents and queued messages are not touched. If the chat fills up before the summary is ready, or
+subagents and queued messages are not touched. If the chat gets there before the summary is ready, or
 anything changed in between (another model or effort, a rewind, the session slept) it compacts the
 usual way. This needs Claude Code 2.1.357 or newer; with an older one the chat moves between
 replies only, with a short restart of Claude, and a long job compacts the usual way. Each background summary counts
@@ -4361,12 +4368,12 @@ Copilot chat. Settings: `claudeIdleCompaction`, `claudeIdleCompactAbove`,
 
 Why was my chat compacted: when a chat is compacted without you asking, it shows one quiet line that
 says what happened, how much smaller the chat got and why: while idle, before a coordinator's
-message, before your message (the compact card's countdown ran out), by Quick Compact, when the chat
-was full, after a restart or a usage limit. It never shows as a `/compact` you typed; one you typed
+message, before your message (the compact card's countdown ran out), by Quick Compact, by the agent itself at
+the model's recommended compaction target (about 370K for Claude in a 1M chat, so the chat was not full), after a restart or a usage limit. It never shows as a `/compact` you typed; one you typed
 or pressed stays yours. The line's three dots turn that kind of compaction off for every chat it
 covers, with Undo, and open its setting. Turning it off counts for the open chat at once, except for
-a Terminal-based Claude chat, which keeps it until you reopen it; the line says so. An agent that
-compacts by itself because it ran out of room can't be stopped from Ghostex. Compactions from before
+a Terminal-based Claude chat, which keeps it until you reopen it; the line says so. Ghostex has no switch for
+an agent that compacts by itself. Compactions from before
 this version, whose reason was never recorded, say only Chat compacted. On the phone the line and
 its menu are the same.
 
@@ -4701,7 +4708,7 @@ usage in the sidebar**. To hide the strip, right-click a meter and choose
 **Hide all usage meters**. Point at the chart icon near the bottom of the
 sidebar to peek, or click it to pin the strip again. Adding a new account
 pins the strip. Resuming a paused account keeps your choice.
-Each meter shows the agent's logo, the account's session badge and how much of
+Each meter shows the agent's logo with the account's session badge on it, and how much of
 its limits is used. A limit that is used up is red. A small round arrow means a
 saved limit reset is worth using now: a limit is used up, or the reset expires
 within 2 days. The pop-up lists every saved reset. A meter without numbers says
@@ -9699,8 +9706,16 @@ Sleep > Power); then anyone at the computer can use it too. A Mac cannot share
 a display that is asleep or behind a closed lid; leave recording permission
 alone if it is already on. With the lid closed, it shares in Keep Awake's
 closed-lid mode (below), or in clamshell mode with power, an external screen,
-keyboard and mouse connected. If the screen helper itself fails, retry and use
-Copy fix steps if it fails again.
+keyboard and mouse connected.
+
+When a screen does not open, or stops by itself, the window and the phone say
+why, with a Copy report button. The report says what failed, both computers'
+systems and Ghostex versions, the desktop, graphics card and driver of the
+computer being viewed, and what to try. It has no names or addresses in it, so
+it can go into Send Bug / Feedback or to an agent on that computer. "Picture
+format not supported" means that desktop hands over its screen in a format
+Ghostex can't read, seen with Sway on NVIDIA cards: start Sway with
+`WLR_RENDERER=vulkan`, or use Hyprland, GNOME or KDE there.
 
 When the link to a phone drops, the computer lets go of any keys or mouse button
 that phone was holding, and the phone says so while it reconnects. When sharing
@@ -9710,9 +9725,7 @@ display you last looked at.
 On Linux, the computer needs a signed-in
 desktop. GNOME, KDE and similar desktops also need PipeWire and their desktop
 portal, and someone there allows the screen sharing dialog the first time;
-Hyprland, Sway and X11 ask nothing. Copy fix steps copies the steps
-with the details, ready to paste to an agent on that computer or into Send Bug /
-Feedback. Each failed start is logged on the computer being viewed (`ghostex
+Hyprland, Sway and X11 ask nothing. Each failed start is logged on the computer being viewed (`ghostex
 logs --file remote-screen-connect.jsonl`).
 
 Related settings and commands: `remoteScreenEnabled`, `remoteScreenQuality`,
@@ -11516,9 +11529,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   when something you set up needs them: Node.js and npm, uv, Homebrew (Mac),
   System tools (curl, certificates, unzip and git on Linux), Beads, the
   GitHub and GitLab CLIs, and Hex (the dictation app Dictate's Hex engine uses:
-  on a Mac Ghostex downloads Hex.app from Hex's release service, checks its
-  checksum and Hex's code signature and puts it in Applications, replacing an
-  older Hex there; on Linux and Windows it runs Hex's own installer). Each Install button installs with one click and its
+  Ghostex downloads it from Hex's release service, checks its checksum and its maker's
+  signature, then installs it, replacing an older Hex). Each Install button installs with one click and its
   tooltip says exactly how. When you already have a tool (for example Node.js
   from nvm or Homebrew), Ghostex uses yours and shows it as installed by you;
   otherwise it downloads the official release, checks its checksum and keeps
@@ -12347,7 +12359,7 @@ icon back to their defaults, except the remote machines you added, the usage ana
 switch and What Ghostex reads (Settings > Accounts). It asks first, in a "Reset all settings?" dialog
 that needs a second click (from 11.6.0; before, one click reset everything with no
 way back). While a Settings confirmation such as this one, Turn on Skip permissions? or
-Install Hex? is open, the keys you type stay in it instead of going into the
+Remove Hex? is open, the keys you type stay in it instead of going into the
 Settings search behind it.
 
 Settings shows only the rows that apply: a setting that only matters while its

@@ -82,15 +82,18 @@ const WAVE_REST: f32 = 0.2;
 pub(super) struct FailureActions {
     /// `(label, provider)`: Add key or Check key, opening that provider's key field.
     pub(super) key: Option<(&'static str, &'static str)>,
-    /// A button opening Settings › Dictation at the engine: [`INSTALL_HEX`] with its install
-    /// dialog open, or Open settings when Hex isn't ready, or Hex 3 has no build here and another
-    /// engine must be picked.
+    /// [`INSTALL_HEX`], [`FINISH_SETUP`] and [`SETUP_PROGRESS`] open the dialog that sets Hex up;
+    /// Open settings opens Settings › Dictation at the engine when Hex isn't ready, or Hex 3 has no
+    /// build here and another engine must be picked.
     pub(super) models: Option<&'static str>,
     /// Transcribe again: whatever went wrong may be gone by now.
     pub(super) retry: bool,
 }
 
 const INSTALL_HEX: &str = "Install Hex";
+/// Hex is there without a speech model.
+const FINISH_SETUP: &str = "Finish setup";
+const SETUP_PROGRESS: &str = "Show progress";
 
 /// What became of a failed dictation's recording, for the end of its sentence; `None` when there
 /// is no recording to speak of (the phone's `keptSentence` in src/voice/dictation.ts).
@@ -108,13 +111,13 @@ pub(crate) fn kept_sentence(failure: &DictateFailure) -> Option<&'static str> {
 /// The buttons for gxserver's failure code (`server/src/voice_agent/transcribe.rs`). A key that
 /// is missing or can't be read anymore (`noKey`) offers Add key, a refused one Check key, both on
 /// the provider gxserver named (xAI when it named none). Hex that isn't installed offers Install
-/// Hex; Hex that didn't open or has no model ready, and a computer Hex 3 has no build for, offer
-/// Open settings (Settings › Dictation at the engine, as on the phone). A recording whose audio is
+/// Hex and Hex without a speech model Finish setup; Hex that didn't open, a picked model that is
+/// gone, and a computer Hex 3 has no build for, offer Open settings (Settings › Dictation at the engine, as on the phone). A recording whose audio is
 /// gone has nothing left to try.
 ///
 /// CDXC:VoiceMode 2026-11-08 DECISION: Dictate's engine is the user's explicit choice (Q1259,
 /// Q1272) and never falls back by itself, so Hex that isn't ready is a failure the card explains,
-/// with the way to fix it one press away (Settings › Dictation, where Install Hex runs), and
+/// with the way to fix it one press away (the setup dialog, app/hex_setup.rs), and
 /// Transcribe again for once it is there. Supersedes the 2026-11-05 Download a model for the
 /// retired local engine (CDXC:Dictate 2026-11-08 in server/src/voice_agent/speech/retired.rs).
 pub(super) fn failure_actions(failure: &DictateFailure) -> FailureActions {
@@ -126,9 +129,9 @@ pub(super) fn failure_actions(failure: &DictateFailure) -> FailureActions {
         "noKey" => (Some(("Add key", provider)), None, true),
         "badKey" => (Some(("Check key", provider)), None, true),
         "hexNotInstalled" => (None, Some(INSTALL_HEX), true),
+        "hexNoModels" => (None, Some(FINISH_SETUP), true),
         "hexUnsupported"
         | "hexNotRunning"
-        | "hexNoModels"
         | "hexModelNotReady"
         | "hexVersion"
         | "superwhisperNotInstalled"
@@ -151,11 +154,40 @@ pub(crate) fn open_voice_models() -> serde_json::Value {
     })
 }
 
-/// Settings › Dictation with Install Hex's dialog open.
-fn open_hex_install() -> serde_json::Value {
-    let mut open = open_voice_models();
-    open["initialHexInstall"] = json!(true);
-    open
+/// The dialog that sets up dictation with Hex on this computer (app/hex_setup.rs).
+pub(crate) fn open_hex_setup() -> serde_json::Value {
+    json!({ "type": "open", "modal": "hexSetup" })
+}
+
+/// Whether the engine can't transcribe because Hex or its speech model isn't there yet, which the
+/// setup dialog fixes.
+pub(crate) fn hex_setup_fixes(code: &str) -> bool {
+    matches!(code, "hexNotInstalled" | "hexNoModels")
+}
+
+/// Dictation is being set up on this computer, and that is what it waits for.
+pub(super) fn setting_up(cx: &App) -> Option<u8> {
+    crate::app::voice_agent::hex_setup_percent().filter(|_| dictation_unready(cx))
+}
+
+/// The ring around the microphone while dictation is being set up, over the button's own bounds.
+pub(super) fn paint_setup_ring(
+    bounds: Bounds<Pixels>,
+    percent: u8,
+    p: &ChatAppearance,
+    window: &mut Window,
+) {
+    let stroke = 2.0 * p.scale;
+    let radius = (f32::from(bounds.size.width) - stroke) / 2.0;
+    crate::app::helpers::paint_progress_ring(
+        bounds,
+        radius,
+        stroke,
+        f32::from(percent) / 100.0,
+        p.foreground.opacity(0.18),
+        p.foreground,
+        window,
+    );
 }
 
 fn provider_label(provider: &str) -> &'static str {
@@ -189,8 +221,9 @@ pub(super) enum CardKind {
 /// A notice card's title (the phone's `noticeTitle` in `DictationBar.tsx`).
 pub(super) fn notice_title(code: &str) -> &'static str {
     match code {
-        "micUnavailable" => "Can't use the microphone",
-        "micNotAllowed" => "Allow the microphone first",
+        "micUnavailable" | crate::app::voice_agent::MICROPHONE_REFUSED => {
+            "Can't use the microphone"
+        }
         "nothingHeard" => "No words heard",
         _ => "Nothing to transcribe",
     }
@@ -222,7 +255,8 @@ pub(super) fn unavailable_title(code: &str) -> &'static str {
     match code {
         "hexNotInstalled" => "Hex isn't installed",
         "hexNotRunning" => "Hex isn't running",
-        "hexNoModels" | "hexModelNotReady" => "Hex has no model ready",
+        "hexNoModels" => "Hex has no speech model yet",
+        "hexModelNotReady" => "Hex has no model ready",
         "hexUnsupported" => "Hex can't run here",
         "superwhisperNotInstalled" => "Superwhisper isn't installed",
         "superwhisperUnsupported" => "Superwhisper can't run here",
@@ -483,9 +517,20 @@ impl NativeChatView {
         true
     }
 
+    /// While dictation is being set up, the microphone shows how far it is instead of recording.
+    fn show_dictation_setup(&mut self, cx: &mut Context<Self>) -> bool {
+        if setting_up(cx).is_none() {
+            return false;
+        }
+        cx.emit(NativeChatEvent::Host(open_hex_setup()));
+        true
+    }
+
     /// Start recording, or stop and transcribe.
     pub(super) fn toggle_dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.dictating(cx) && self.refuse_dictation_in_secret_card(window, cx) {
+        if !self.dictating(cx)
+            && (self.refuse_dictation_in_secret_card(window, cx) || self.show_dictation_setup(cx))
+        {
             return;
         }
         let dictate = self.dictate(window, cx);
@@ -508,7 +553,9 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if start && self.refuse_dictation_in_secret_card(window, cx) {
+        if start
+            && (self.refuse_dictation_in_secret_card(window, cx) || self.show_dictation_setup(cx))
+        {
             return;
         }
         let dictate = self.dictate(window, cx);
@@ -965,7 +1012,15 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
+        // The setup started elsewhere (Settings, the phone) after this press.
+        let setting_up = hex_setup_fixes(&failure.code)
+            && crate::app::voice_agent::hex_setup_percent().is_some();
         let actions = match kind {
+            _ if setting_up && kind != CardKind::Notice => FailureActions {
+                key: None,
+                models: Some(SETUP_PROGRESS),
+                retry: false,
+            },
             CardKind::Notice => FailureActions {
                 key: None,
                 models: (failure.code == "nothingHeard").then_some("Past recordings"),
@@ -980,7 +1035,8 @@ impl NativeChatView {
             }
         });
         let (icon, tone) = match (kind, failure.code.as_str()) {
-            (CardKind::Unavailable, _) | (CardKind::Notice, "micUnavailable" | "micNotAllowed") => {
+            (CardKind::Unavailable, _)
+            | (CardKind::Notice, "micUnavailable" | crate::app::voice_agent::MICROPHONE_REFUSED) => {
                 ("titlebar/microphone-off.svg", "warning")
             }
             (CardKind::Notice, _) => ("titlebar/microphone.svg", "terminal"),
@@ -991,6 +1047,7 @@ impl NativeChatView {
             ..tone_look(tone, p)
         };
         let title = match kind {
+            CardKind::Unavailable if setting_up => "Setting up dictation".to_string(),
             CardKind::Unavailable => unavailable_title(&failure.code).to_string(),
             CardKind::Notice => notice_title(&failure.code).to_string(),
             CardKind::Failed => "Couldn't transcribe".to_string(),
@@ -1029,13 +1086,26 @@ impl NativeChatView {
                 self.tone_button("dictation-models", label, None, kind, None, false, p)
                     .on_click(cx.listener(move |this, _, _, cx| match label {
                         "Past recordings" => this.open_dictation_history(cx),
-                        INSTALL_HEX => cx.emit(NativeChatEvent::Host(open_hex_install())),
+                        INSTALL_HEX | FINISH_SETUP | SETUP_PROGRESS => {
+                            // The card has done its job; the dialog takes over.
+                            if let Some(control) = this.dictation.as_ref()
+                                && matches!(
+                                    control.dictate.read(cx).phase(),
+                                    DictatePhase::Unavailable { .. }
+                                )
+                            {
+                                let dictate = control.dictate.clone();
+                                dictate.update(cx, |dictate, cx| dictate.cancel(cx));
+                            }
+                            cx.emit(NativeChatEvent::Host(open_hex_setup()));
+                        }
                         _ => cx.emit(NativeChatEvent::Host(open_voice_models())),
                     }))
                     .into_any_element(),
             );
         }
-        if failure.code == "micNotAllowed" {
+        if cfg!(target_os = "macos") && failure.code == crate::app::voice_agent::MICROPHONE_REFUSED
+        {
             footer.push(
                 self.tone_button(
                     "dictation-allow",
@@ -1563,12 +1633,17 @@ mod tests {
 
     #[test]
     fn hex_that_isnt_ready_offers_open_settings() {
-        for code in ["hexNotInstalled", "hexNotRunning", "hexModelNotReady"] {
+        for code in [
+            "hexNotInstalled",
+            "hexNoModels",
+            "hexNotRunning",
+            "hexModelNotReady",
+        ] {
             let actions = failure_actions(&failure(code, Some("hex")));
-            let button = if code == "hexNotInstalled" {
-                "Install Hex"
-            } else {
-                "Open settings"
+            let button = match code {
+                "hexNotInstalled" => "Install Hex",
+                "hexNoModels" => "Finish setup",
+                _ => "Open settings",
             };
             assert_eq!(actions.models, Some(button), "{code}");
             assert_eq!(actions.key, None);

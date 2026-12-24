@@ -27,8 +27,7 @@ How to use this file:
   an area is a repo-wide mechanical pass; do it only in a quiet worktree and
   record the mapping under `docs/`.
 
-History: 1,331 tags were folded into these areas on 2026-09-03. The full
-old-to-new mapping is `docs/2026-09-03/cdxc-area-mapping.tsv`; the "Formerly"
+History: 1,331 tags were folded into these areas on 2026-09-03. The "Formerly"
 column lists a few of the old names so agents working from older notes can
 find the new home.
 
