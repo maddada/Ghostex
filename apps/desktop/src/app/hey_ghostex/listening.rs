@@ -27,6 +27,8 @@ const HOLD_AT_MOST: usize = RATE * 20;
 const RETRY: Duration = Duration::from_secs(10);
 /// Earbuds that change their profile stop the microphone; it opens again after this.
 const REOPEN: Duration = Duration::from_millis(400);
+/// Setup: the name was said once when nothing like it was heard for this long.
+const TRY_OVER: Duration = Duration::from_millis(600);
 /// A voice after this much quiet may be about to say the name.
 const QUIET_FIRST: Duration = Duration::from_millis(1500);
 /// Hex is awake this long after its last words.
@@ -159,6 +161,7 @@ fn run(
     let mut mode = Mode::Waiting;
     let mut measure = false;
     let mut attempt = 0.0f32;
+    let mut attempted = Instant::now();
     let mut audio = None;
     let mut voice = Instant::now();
     let mut woken: Option<Instant> = None;
@@ -239,11 +242,12 @@ fn run(
                     to_16k.push(&samples, &mut at_16k);
                     let heard = listener.hear(&at_16k);
                     if measure {
-                        // A try is over once the score falls back; its best is what counts.
+                        // The best score of a try is what counts.
                         let best = listener.take_best();
                         if best > 0.05 {
                             attempt = attempt.max(best);
-                        } else if attempt > 0.0 {
+                            attempted = Instant::now();
+                        } else if attempt > 0.0 && attempted.elapsed() >= TRY_OVER {
                             let _ = events.unbounded_send(Event::Try(Heard {
                                 score: attempt,
                                 sound: listener.sound(),

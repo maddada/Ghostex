@@ -37,7 +37,10 @@ const CANCEL_PAUSE: Duration = Duration::from_millis(1200);
 const NOTHING_SAID: Duration = Duration::from_secs(6);
 /// A noise, but no words, for this long.
 const NO_WORDS: Duration = Duration::from_secs(25);
-/// Longer than anything said in one go; it ends as if "over" was said.
+/// Neither a word nor a circle for this long: the user went away without saying "over". Nothing is
+/// sent without it, or the Send button.
+const FORGOTTEN: Duration = Duration::from_secs(120);
+/// Longer than anything said in one go.
 const LONGEST: Duration = Duration::from_secs(10 * 60);
 /// Below this the microphone hears silence (Dictate's `QUIET_LEVEL`).
 const QUIET_LEVEL: f32 = 0.25;
@@ -246,6 +249,7 @@ impl GhostexGpuiApp {
             began: now,
             changed: now,
             loud: now,
+            paused_after: None,
             circles: Vec::new(),
             front,
             targets: self.hey_ghostex_targets(),
@@ -293,11 +297,14 @@ impl GhostexGpuiApp {
             return;
         };
         let now = Instant::now();
-        if let Some(recording) = &talk.recording {
-            if recording.level() >= QUIET_LEVEL {
-                talk.loud = now;
+        let sound = talk
+            .recording
+            .as_ref()
+            .map(|recording| (recording.level(), recording.heard()));
+        if let Some((level, heard)) = sound {
+            if level >= QUIET_LEVEL {
+                talk.voice(now);
             }
-            let heard = recording.heard();
             let said = match talk.stage {
                 Stage::Talking => words::without_name(&heard, &self.hey_ghostex.saved.like),
                 _ => heard.as_str(),
@@ -307,12 +314,15 @@ impl GhostexGpuiApp {
                 talk.changed = now;
             }
         }
+        if matches!(talk.stage, Stage::Talking) {
+            talk.place_circles(now);
+        }
         let quiet = talk.quiet(now);
         match &talk.stage {
             Stage::Talking => {
                 let nothing =
                     talk.words.is_empty() && talk.circles.is_empty() && talk.stroke.is_none();
-                match words::ending(&talk.words) {
+                match talk.ending() {
                     // Drawing the last circle takes longer than saying it.
                     Ending::Over(_) if talk.stroke.is_some() => talk.changed = now,
                     // A voice that goes on is heard before its words are written.
@@ -338,7 +348,22 @@ impl GhostexGpuiApp {
                             self.end_hey_ghostex_talk(cx);
                         }
                     }
-                    _ if now - talk.began >= LONGEST => self.finish_hey_ghostex_talk(cx),
+                    _ if now - talk.began >= LONGEST
+                        || (quiet >= FORGOTTEN
+                            && talk.stroke.is_none()
+                            && talk
+                                .circles
+                                .last()
+                                .is_none_or(|last| now - last.drawn >= FORGOTTEN)) =>
+                    {
+                        let detail = if talk.words.is_empty() {
+                            "Nothing was sent."
+                        } else {
+                            "Nothing was sent. What you said is in Past recordings."
+                        };
+                        self.end_hey_ghostex_talk(cx);
+                        self.hey_ghostex_note("I stopped listening", detail, cx);
+                    }
                     _ => {}
                 }
             }
@@ -468,12 +493,14 @@ impl GhostexGpuiApp {
     }
 
     pub(super) fn hey_ghostex_note(&mut self, title: &str, detail: &str, cx: &mut Context<Self>) {
-        if let Some(talk) = self.hey_ghostex.talk.as_mut() {
-            talk.stage = Stage::Note {
-                title: title.to_string(),
-                detail: detail.to_string(),
-                until: Instant::now() + NOTE_FOR,
-            };
+        let note = Stage::Note {
+            title: title.to_string(),
+            detail: detail.to_string(),
+            until: Instant::now() + NOTE_FOR,
+        };
+        match self.hey_ghostex.talk.as_mut() {
+            Some(talk) => talk.stage = note,
+            None => self.start_hey_ghostex_stage(note, String::new(), cx),
         }
         self.show_hey_ghostex_tab(cx);
         self.show_hey_ghostex_card(cx);

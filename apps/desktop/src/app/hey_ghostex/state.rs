@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ghostex_hey_ghostex::words::Target;
+use ghostex_hey_ghostex::words::{self, Ending, Target};
 use gpui::{Entity, Pixels, Point, RenderImage, Task};
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,8 @@ use crate::app::voice_agent::recorder::ActiveRecording;
 
 /// How long after a word was spoken it may take until it is written.
 const WRITING: Duration = Duration::from_millis(1500);
+/// Most words are written this long after they were spoken.
+const SETTLES: Duration = Duration::from_millis(900);
 
 #[derive(Default)]
 pub(crate) struct HeyGhostex {
@@ -49,8 +51,9 @@ pub(super) struct Circle {
     pub(super) screen: usize,
     /// In points from the screen's corner. Several when a second stroke went over the first.
     pub(super) strokes: Vec<Vec<Point<Pixels>>>,
-    /// How many words had been said.
+    /// How many words had been said when it was drawn, known once those are written.
     pub(super) after: usize,
+    pub(super) drawn: Instant,
     pub(super) picture: Arc<RgbaImage>,
     pub(super) preview: Arc<RenderImage>,
 }
@@ -66,6 +69,8 @@ pub(super) struct Talk {
     pub(super) changed: Instant,
     /// When the microphone last heard something that isn't silence.
     pub(super) loud: Instant,
+    /// How many words there were when the voice went on after a pause.
+    pub(super) paused_after: Option<usize>,
     pub(super) circles: Vec<Circle>,
     /// The app and window that were in front, for picking the project.
     pub(super) front: String,
@@ -89,6 +94,31 @@ pub(super) struct Talk {
 }
 
 impl Talk {
+    /// Hex writes no full stop before a "cancel" said after a pause, so the pause tells.
+    pub(super) fn ending(&self) -> Ending<'_> {
+        let alone = self.paused_after == Some(words::count(&self.words).saturating_sub(1));
+        words::ending_with(&self.words, alone)
+    }
+
+    /// A voice was heard: remembers the words before it when there was a pause.
+    pub(super) fn voice(&mut self, now: Instant) {
+        if now - self.loud >= WRITING {
+            self.paused_after = Some(words::count(&self.words));
+        }
+        self.loud = now;
+    }
+
+    /// The words said while a circle was drawn are written a moment later: until then it moves on
+    /// with them.
+    pub(super) fn place_circles(&mut self, now: Instant) {
+        let said = words::count(&self.words);
+        for circle in &mut self.circles {
+            if now - circle.drawn < SETTLES {
+                circle.after = said;
+            }
+        }
+    }
+
     /// How long nothing was said. The last words are written about a second after they were spoken;
     /// a room that is quiet by then counts from the end of the voice.
     pub(super) fn quiet(&self, now: Instant) -> Duration {

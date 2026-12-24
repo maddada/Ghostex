@@ -173,6 +173,11 @@ pub enum Ending<'a> {
 /// "Over" counts as the last word only, so "move it over there" is safe. "Cancel" has to be a
 /// sentence of its own, so "the button says cancel" is.
 pub fn ending(text: &str) -> Ending<'_> {
+    ending_with(text, false)
+}
+
+/// [`ending`], where `alone` tells that the last word was said on its own, after a pause.
+pub fn ending_with(text: &str, alone: bool) -> Ending<'_> {
     let words = words(text);
     let Some(last) = words.last() else {
         return Ending::Open;
@@ -184,7 +189,9 @@ pub fn ending(text: &str) -> Ending<'_> {
                 .trim_end_matches([',', ';', ':', '-', '–', '—'])
                 .trim_end(),
         ),
-        "cancel" if before.is_empty() || before.ends_with(['.', '!', '?', '…']) => Ending::Cancel,
+        "cancel" if alone || before.is_empty() || before.ends_with(['.', '!', '?', '…']) => {
+            Ending::Cancel
+        }
         _ => Ending::Open,
     }
 }
@@ -210,7 +217,14 @@ pub fn sentence(text: &str) -> String {
 /// `text` with each circle's `[Image #n]` after the word it was drawn at. `circles` are
 /// `(number, words said before it)`.
 pub fn with_circles(text: &str, circles: &[(u32, usize)]) -> String {
-    let ends: Vec<usize> = words(text).iter().map(|word| word.end).collect();
+    // After the full stop or comma behind the word.
+    let ends: Vec<usize> = words(text)
+        .iter()
+        .map(|word| {
+            let rest = &text[word.end..];
+            word.end + rest.find(char::is_whitespace).unwrap_or(rest.len())
+        })
+        .collect();
     let mut out = String::with_capacity(text.len() + circles.len() * 12);
     let mut from = 0;
     let mut circles = circles.to_vec();

@@ -7,7 +7,7 @@
 //! circle is exactly what is sent, menus that would close stay open, and no app under it can react.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
@@ -31,8 +31,10 @@ use crate::app::ghostex_capture::{grab, platform};
 const SETTLE: Duration = Duration::from_millis(140);
 /// A press that hardly moved is a click, not a circle.
 const LEAST_STROKE: f32 = 24.0;
-/// A second stroke this near the last circle belongs to it.
+/// A second stroke this near the last circle belongs to it,
 const NEAR: f32 = 14.0;
+/// when it is drawn this soon after.
+const JOINS: Duration = Duration::from_millis(2500);
 const MOST_CIRCLES: usize = 12;
 
 pub(super) struct PenScreen {
@@ -216,10 +218,11 @@ impl GhostexGpuiApp {
         if f32::from(drawn.size.width + drawn.size.height) <= LEAST_STROKE {
             return;
         }
-        // A circle drawn in two strokes, or an arrow added to one, while saying the same word.
+        // A circle drawn in two strokes, or an arrow added to one.
         let round = talk.pen_round;
         let joins = talk.circles.last().is_some_and(|last| {
-            (last.round, last.screen, last.after) == (round, index, after)
+            (last.round, last.screen) == (round, index)
+                && last.drawn.elapsed() < JOINS
                 && picture::around(&last.strokes)
                     .is_some_and(|last| last.dilate(px(NEAR)).intersects(&drawn))
         });
@@ -246,6 +249,7 @@ impl GhostexGpuiApp {
             screen: index,
             strokes,
             after,
+            drawn: Instant::now(),
             picture: Arc::new(cut),
             preview: render_image(&preview),
         });
