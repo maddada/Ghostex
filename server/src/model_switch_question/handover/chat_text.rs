@@ -89,10 +89,15 @@ fn said(line: &str) -> Option<Said> {
         blocks.retain(|block| block.get("type") == Some(&json!("text")));
     }
     let words = message_text(&message, TOOL_CHARS);
+    // Without what Ghostex added under the user's words for Claude.
+    let own = |text: &str| match user {
+        true => ghostex_gx_chat_core::session::appended_notes::without_added_notes(text),
+        false => text.to_string(),
+    };
     (!full.trim().is_empty()).then(|| Said {
         user,
-        words: shorten(words.trim()),
-        full: shorten(full.trim()),
+        words: shorten(own(&words).trim()),
+        full: shorten(own(&full).trim()),
     })
 }
 
