@@ -15,6 +15,7 @@ use gpui_component::{ElementExt as _, h_flex, v_flex};
 use super::parts::tick_box;
 use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
 use crate::app::element::count_badge;
+use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::motion::{
     Rows, Side, SplitFrame, finished_name, head_name, row_name,
 };

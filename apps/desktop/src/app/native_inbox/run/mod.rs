@@ -25,8 +25,9 @@ use ghostex_gx_core::{InboxMark, InboxPart, InboxRun, InboxRunPhase, InboxStepId
 use ghostex_islands_core::spring::Spring;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, Entity, IntoElement as _, KeyDownEvent, ParentElement as _, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, relative,
+    AnyElement, Context, Entity, InteractiveElement as _, IntoElement as _, KeyDownEvent,
+    ParentElement as _, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, px, relative,
 };
 use gpui_component::input::TextareaState;
 use gpui_component::{h_flex, v_flex};
