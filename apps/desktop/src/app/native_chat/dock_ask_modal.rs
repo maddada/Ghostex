@@ -1,4 +1,4 @@
-//! A dock row's ask in a floating panel over the chat (work_cards.rs `dock_row`), opened the way a
+//! A dock row's ask in a floating panel over the chat (work_cards/ `dock_row`), opened the way a
 //! Ghostex page opens from the chat: a window of its own over the main window, with the page
 //! window's look (window/visual_page_modal.rs): its 36pt top band that moves the window with the
 //! round glass controls in its corners, and edges that resize it. Its surface is the frosted glass
@@ -440,7 +440,7 @@ impl NativeChatView {
             .into_iter()
             .flatten()
             .find(|row| row["key"].as_str() == Some(key));
-        // A finished row under Recent is drawn gray (work_cards.rs `recent_row_look`), and its
+        // A finished row under Recent is drawn gray (work_cards/recent.rs `recent_row_look`), and its
         // card takes the same mark (`dock_row_mark`).
         if let Some(row) = recent.filter(|row| text(row, "kind") == "finished") {
             return Some(super::work_cards::recent_row_look(row));

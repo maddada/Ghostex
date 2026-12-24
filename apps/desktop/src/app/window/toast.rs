@@ -146,7 +146,7 @@ pub(crate) struct GpuiSwitchRequestToast {
 }
 
 /// Undo on a chat's toast (Seen, Dismiss or Clear Inbox in the Inbox): the core command that
-/// takes the press back, run in the chat that raised it (native_chat/work_cards.rs
+/// takes the press back, run in the chat that raised it (native_chat/work_cards/
 /// `sync_inbox_undo_toast`). Drawn inline in the toast stack with its Undo button, never in the
 /// notice modal (`GpuiAppToast::has_buttons`).
 #[derive(Clone)]

@@ -28,7 +28,7 @@ const DONE_GREEN: u32 = 0x2fa865;
 /// to-do, an approval) in green, a denied approval's red shield as before (Q414 B, the decision
 /// in gx-chat-core extras/recent_answers.rs).
 /// A Recent row's mark, shared by its row and the card it opens so the two always match
-/// (CDXC:Coordinators 2026-12-15 in work_cards.rs `dock_row_mark`).
+/// (CDXC:Coordinators 2026-12-15 in work_cards/look.rs `dock_row_mark`).
 pub(super) fn recent_row_mark(row: &Value, p: &ChatAppearance) -> (&'static str, gpui::Hsla) {
     if text(row, "kind") == "finished" {
         super::work_cards::status_look("finished", p)

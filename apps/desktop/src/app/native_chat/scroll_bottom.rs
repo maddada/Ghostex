@@ -610,7 +610,7 @@ impl NativeChatView {
 const JUMP_DOWN_SIZE: f32 = 28.0;
 
 /// The ↓ button's look, in the pane and in its glass window: the open Inbox header's face (the
-/// chat box's fill under the pills bar's tint, work_cards.rs `work_dock_header`), the pills' 1px
+/// chat box's fill under the pills bar's tint, work_cards/header.rs `work_dock_header`), the pills' 1px
 /// outline and hover (chat_pills.rs), and the down arrow. The tint is its own layer so it shows
 /// over the glass's see-through wash too.
 pub(super) fn jump_down_face(

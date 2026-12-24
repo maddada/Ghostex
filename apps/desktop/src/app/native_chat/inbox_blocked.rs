@@ -1,4 +1,4 @@
-//! The Inbox header's "N blocked" chip (work_cards.rs `work_dock_header`): it opens the Inbox
+//! The Inbox header's "N blocked" chip (work_cards/header.rs `work_dock_header`): it opens the Inbox
 //! itself, not the Work panel. With one blocked row it also opens that row, as a click on the row
 //! does; with more it shows the Inbox at the first of them. The GPUI web build compiles this file
 //! too.
@@ -8,7 +8,7 @@ use gpui::{Context, Window};
 use serde_json::Value;
 
 /// Whether a click on this Inbox row opens its target at once (a page, a form, a thread) instead
-/// of the ask panel. Shared by the row's own click (work_cards.rs `dock_row_look`) and the blocked
+/// of the ask panel. Shared by the row's own click (work_cards/row.rs `dock_row_look`) and the blocked
 /// chip, so both open the same thing.
 pub(super) fn dock_row_opens_directly(row: &Value) -> bool {
     row["open"].is_object()

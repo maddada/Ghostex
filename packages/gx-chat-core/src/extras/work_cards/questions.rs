@@ -122,7 +122,7 @@ pub(super) fn work_row(
 /// a quick question keeps its answers on the row; a form's or page's row says Answer with how
 /// many questions and opens them directly; a thread approval shows its command on its card. The
 /// phone does the same, over the air.
-/// SEE-ALSO: apps/desktop/src/app/native_chat/work_cards.rs (`dock_row_look`),
+/// SEE-ALSO: apps/desktop/src/app/native_chat/work_cards/row.rs (`dock_row_look`),
 /// apps/mobile/app/src/chat/native/cards/WorkCards.tsx (`DockRow`).
 ///
 /// CDXC:Coordinators 2026-11-20 DECISION:

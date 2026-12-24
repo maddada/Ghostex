@@ -23,7 +23,7 @@ pub(super) struct InboxHold {
 
 impl NativeChatView {
     /// The Work panel is docked beside the chat and no approval keeps the whole Inbox up: the Inbox
-    /// leaves the rows the panel lists to it (work_cards.rs `render_work_dock`).
+    /// leaves the rows the panel lists to it (work_cards/dock.rs `render_work_dock`).
     pub(super) fn inbox_beside_work_panel(&self) -> bool {
         self.board.open
             && self.board.docked
