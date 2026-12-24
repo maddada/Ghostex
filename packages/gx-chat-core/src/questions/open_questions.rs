@@ -93,7 +93,7 @@ pub struct QuestionListFilter {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuestionListSection {
-    /// `unanswered`, `later`, `answered`, `withdrawn`, `canceled`, `pages` or `charts`.
+    /// `unanswered` or `earlier` (`GROUPS`).
     pub id: String,
     pub title: String,
     pub count: u32,
@@ -116,7 +116,8 @@ pub struct QuestionListRow {
     pub title: String,
     /// Where it stands: `waiting` (unanswered), `later` (put off For later, still unanswered),
     /// `answered`, `seen` (a page that only waited to be seen, done with: `SEEN_STATUS`),
-    /// `withdrawn`, `canceled` (removed by the reader), or `other` for a page or chart that asks nothing. The renderers
+    /// `withdrawn`, `canceled` (removed by the reader), `unread` or `opened` (a page that asks nothing:
+    /// `UNREAD_STATUS`, `OPENED_STATUS`), or `other` for a page or chart that asks nothing. The renderers
     /// tell rows apart by it (the icon's colour, the For later marker and button).
     #[serde(default)]
     pub status: String,
@@ -134,7 +135,7 @@ pub struct QuestionListRow {
     pub at_ms: Option<i64>,
     /// The full date, for a tooltip.
     pub time_title: String,
-    /// The thread that posted this page, on a row of a coordinator's Worker pages group.
+    /// The thread that posted this page, on a row of a coordinator's list.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub thread: String,
     /// A page the reader starred (`questions::later::starred_page_ids`): the row shows a star
@@ -219,8 +220,6 @@ pub fn page_sections(
     sections: Vec<QuestionListSection>,
     pages: u32,
 ) -> (Vec<QuestionListSection>, u32) {
-    // Each paged group has its own budget, so a coordinator's Worker pages are on the first page
-    // beside its Earlier list and not behind all of it.
     let budget = (pages as usize + 1).saturating_mul(LIST_PAGE);
     let mut left_out = 0usize;
     let paged = sections
@@ -388,19 +387,41 @@ pub fn page_open_question_counts(state: &ChatState) -> std::collections::BTreeMa
         .collect()
 }
 
+/// A page that asks nothing and has not been opened yet: it wants a look, not an answer, so it sits
+/// with everything else in the list and is not counted.
+///
+/// CDXC:SessionChat 2026-12-24 WHY:
+/// User, of a coordinator's Chat Resources reading "82 unanswered": "why do i see so many unasnwered". Only 17 of them asked anything; 64 were status pages, 59 of those already opened, which wait to be marked Seen and so counted as waiting. The Inbox and gxserver's count already left them out (`Asker::seen_only`, `later::seen_on_open`); the list and its header now do too. Neither status is `SEEN_STATUS`, which means marked Seen: a page's card reads that as settled.
+pub const UNREAD_STATUS: &str = "unread";
+
+/// The same page once the reader opened it, still not marked Seen.
+pub const OPENED_STATUS: &str = "opened";
+
+/// How a page that asks nothing and still waits to be looked at reads in the list.
+fn look_status(id: &str, opened: &std::collections::BTreeSet<String>) -> &'static str {
+    if opened.contains(&id.to_ascii_lowercase()) {
+        OPENED_STATUS
+    } else {
+        UNREAD_STATUS
+    }
+}
+
 /// Where an asker stands (`QuestionListRow::status`), or `None` for one this chat does not list (an
 /// unanswered question inherited from the session this one was forked from).
 fn status_of(
     asker: &Asker,
-    waiting: &[&Asker],
+    waiting: &std::collections::HashSet<&str>,
     later: &std::collections::BTreeSet<String>,
     removed: &std::collections::BTreeSet<String>,
+    opened: &std::collections::BTreeSet<String>,
     on_the_way: &[String],
     withdrawn_by_index: bool,
 ) -> Option<&'static str> {
-    if waiting.iter().any(|known| known.id == asker.id) {
+    if waiting.contains(asker.id.as_str()) {
         return Some(if later.contains(&asker.id) {
             "later"
+        } else if asker.seen_only {
+            look_status(&asker.id, opened)
         } else {
             "waiting"
         });
@@ -672,11 +693,10 @@ fn indexed_row(
 ///
 /// CDXC:SessionChat 2026-10-29 DECISION:
 /// User, of the Chat Resources list: "show 12 here when first opened please. and don't split pages from answered from withdrawn, just different icon or icon color is enough. Just split unanswered from the others". The list has two groups only: Unanswered (the waiting questions, then the For later ones, which still need an answer and carry their own marker and button) and "Earlier", every answered form, page, chart and withdrawn question in one list, newest first, told apart by the row's icon and `status` (a withdrawn row's icon is dimmed). "Earlier" has no header while nothing is unanswered. The first page is 12 rows (`LIST_PAGE`). Supersedes the 2026-10-27 sections (Unanswered, For later, Answered, Withdrawn, Pages, Charts).
-const GROUPS: [(&str, &str); 3] = [
-    ("unanswered", "Unanswered"),
-    ("earlier", "Earlier"),
-    ("threads", "Worker pages"),
-];
+///
+/// CDXC:SessionChat 2026-12-24 DECISION:
+/// User, of a coordinator's list: "why do i see split between worker pages and the main pages?" A page a thread posted is listed with all the others, by its time, with the thread's name on its row. Supersedes the coordinator's Worker pages group (2026-10-30).
+const GROUPS: [(&str, &str); 2] = [("unanswered", "Unanswered"), ("earlier", "Earlier")];
 
 /// The list status of a page that only waited to be seen and is done with: marked Seen in the
 /// Inbox (or Archived before 2026-11-25), or seen on the page. The renderers draw it in the
@@ -688,20 +708,23 @@ const GROUPS: [(&str, &str); 3] = [
 /// (its asker row and a plain page row from the content scan); it now reads Seen in green, once.
 pub const SEEN_STATUS: &str = "seen";
 
-/// The pill's list: every form, page and chart in its group, all kinds. Earlier is newest first;
-/// Unanswered is oldest first, so the waiting questions read in the order they were asked.
+/// The pill's list: every form, page and chart in its group, all kinds, newest first.
 ///
-/// CDXC:SessionChat 2026-10-30 DECISION:
-/// User, of the Chat Resources panel's Unanswered group (Q194, Q192, Q191, Q190 from the top): it lists oldest first (Q190, Q191, Q192, Q194), "so the questions read in the order they were asked". Only Unanswered flips (waiting ones, then the For later ones, each oldest first); Earlier stays newest first. The ? pill's click order (`previous`) and its `newest` ping id do not read this list.
+/// CDXC:SessionChat 2026-12-24 DECISION:
+/// User, of the Chat Resources list: "why do i see these sorted the wrong way". Both groups read newest first, by the time each row shows (`at_ms`): the waiting questions, then the For later ones, then everything else. Supersedes Unanswered's oldest first (2026-10-30, Q190).
 pub fn list(state: &ChatState, context: &ChatContext) -> Vec<QuestionListSection> {
     list_rows(state, context, true)
 }
 
 /// `list`, with each row's time fields only when `labels` asks for them.
 fn list_rows(state: &ChatState, context: &ChatContext, labels: bool) -> Vec<QuestionListSection> {
-    let waiting = waiting(state);
+    let waiting: std::collections::HashSet<&str> = waiting(state)
+        .into_iter()
+        .map(|asker| asker.id.as_str())
+        .collect();
     let later = crate::questions::later::later_ids_at(state, context.now_millis());
     let removed = crate::questions::later::removed_ids(state);
+    let opened = crate::questions::later::opened_page_ids(state);
     let on_the_way: Vec<String> = answers_on_the_way(state)
         .into_iter()
         .map(|answers| answers.page_id)
@@ -718,9 +741,18 @@ fn list_rows(state: &ChatState, context: &ChatContext, labels: bool) -> Vec<Ques
                 AskerKind::Page => &settled_pages,
             };
             let withdrawn = settled.get(asker.id.as_str()) == Some(&"withdrawn");
-            let status = status_of(asker, &waiting, &later, &removed, &on_the_way, withdrawn)?;
+            let status = status_of(
+                asker,
+                &waiting,
+                &later,
+                &removed,
+                &opened,
+                &on_the_way,
+                withdrawn,
+            )?;
             let mut row = list_row(asker, context, labels);
             row.status = status.to_string();
+            row.thread = thread_of(state, asker.kind == AskerKind::Page, &asker.id);
             Some((asker.at, index, row))
         })
         .collect();
@@ -741,11 +773,11 @@ fn list_rows(state: &ChatState, context: &ChatContext, labels: bool) -> Vec<Ques
         }
         let mut row = content_row(item, context, labels);
         row.status = "other".to_string();
+        row.thread = thread_of(state, row.kind == "page", &item.id);
         placed.push((item.at, askers + index, row));
     }
     // What the whole conversation held beyond the loaded rows (the session's resource index), and
     // the pages the coordinator's threads posted.
-    let mut thread_pages: Vec<QuestionListRow> = Vec::new();
     let entries = indexed_entries(state);
     let cards = crate::extras::work_cards::card_tags(state);
     let answered_pages = &state.extras.panels.answered_page_ids;
@@ -755,19 +787,21 @@ fn list_rows(state: &ChatState, context: &ChatContext, labels: bool) -> Vec<Ques
         if status == "waiting" && on_the_way.contains(&entry.id) {
             status = "answered".to_string();
         }
-        let row = indexed_row(entry, status, context, labels);
-        if entry.thread.is_some() {
-            thread_pages.push(row);
-        } else {
-            placed.push((entry.at_ms, 0, row));
+        if status == "waiting" && entry.seen_only() {
+            status = look_status(&entry.id, &opened).to_string();
         }
+        // A page still open in its thread's own chat waits there, not on this chat's reader: the
+        // Inbox does not list it here either (`indexed_waiting_at`).
+        if entry.thread.is_some() && matches!(status.as_str(), "waiting" | "later") {
+            status = "other".to_string();
+        }
+        placed.push((entry.at_ms, 0, indexed_row(entry, status, context, labels)));
     }
     // Newest first; a row the transcript gave no time sorts by its place.
     placed.sort_by(|(a_at, a_index, _), (b_at, b_index, _)| {
         b_at.cmp(a_at).then(b_index.cmp(a_index))
     });
-    thread_pages.sort_by(|a, b| b.at_ms.cmp(&a.at_ms));
-    // Waiting first, then the put-off ones, each oldest first (`placed` is newest first).
+    // Waiting first, then the put-off ones, each newest first as `placed` is.
     let (mut waiting_rows, mut later_rows, mut earlier) = (Vec::new(), Vec::new(), Vec::new());
     for (_, _, row) in placed {
         match row.status.as_str() {
@@ -776,13 +810,11 @@ fn list_rows(state: &ChatState, context: &ChatContext, labels: bool) -> Vec<Ques
             _ => earlier.push(row),
         }
     }
-    waiting_rows.reverse();
-    later_rows.reverse();
     let mut unanswered = waiting_rows;
     unanswered.append(&mut later_rows);
     GROUPS
         .iter()
-        .zip([unanswered, earlier, thread_pages])
+        .zip([unanswered, earlier])
         .filter_map(|((id, title), rows)| {
             (!rows.is_empty()).then(|| QuestionListSection {
                 id: id.to_string(),
@@ -793,6 +825,22 @@ fn list_rows(state: &ChatState, context: &ChatContext, labels: bool) -> Vec<Ques
             })
         })
         .collect()
+}
+
+/// The thread that posted a loaded page, by the session's index: the reply that shows it does not
+/// say. Empty for a form, a chart or the chat's own page.
+fn thread_of(state: &ChatState, page: bool, id: &str) -> String {
+    page.then(|| {
+        state
+            .session
+            .resource_index
+            .view()
+            .page_by_id_ignore_ascii_case(id)
+    })
+    .flatten()
+    .and_then(|entry| entry.from_thread.as_ref().or(entry.thread.as_ref()))
+    .map(|thread| thread.title.clone())
+    .unwrap_or_default()
 }
 
 fn age_of(at: Option<i64>, context: &ChatContext) -> String {
@@ -946,6 +994,9 @@ pub struct ListInputs {
     later_question_until: std::collections::BTreeMap<String, i64>,
     expired_snoozes: usize,
     removed_question_ids: Stamped<Vec<String>>,
+    /// The status pages the reader opened (`look_status`); the ones opened here and not confirmed
+    /// yet are in `questions`.
+    opened_page_ids: Vec<String>,
     /// The tags work items ask, which take a question off the list (`waiting`); read from the
     /// coordinator threads, so a work item that starts or stops asking a tag lists the rows again.
     card_tags: crate::questions::forms::CardTags,
@@ -980,6 +1031,7 @@ impl ListInputs {
             later_question_until: state.session.later_question_until.clone(),
             expired_snoozes: expired_snoozes_at(state, now_ms),
             removed_question_ids: state.session.removed_question_ids.clone(),
+            opened_page_ids: state.session.opened_page_ids.to_vec(),
             card_tags: crate::questions::forms::CardTags::of(state),
             answered_page_ids: state.extras.panels.answered_page_ids.clone(),
             pending_page_withdrawals: state.extras.panels.pending_page_withdrawals.clone(),
@@ -1002,6 +1054,7 @@ impl ListInputs {
             later_question_until,
             expired_snoozes,
             removed_question_ids,
+            opened_page_ids,
             card_tags,
             answered_page_ids,
             pending_page_withdrawals,
@@ -1020,6 +1073,7 @@ impl ListInputs {
             && *later_question_until == state.session.later_question_until
             && *expired_snoozes == expired_snoozes_at(state, now_ms)
             && removed_question_ids.same_as(&state.session.removed_question_ids)
+            && opened_page_ids[..] == state.session.opened_page_ids[..]
     }
 }
 
@@ -1049,22 +1103,36 @@ pub type KeptList = (
     KeptOpenSummary,
 );
 
+/// How many work item questions the Inbox lists (`dock` is `extras::work_cards::dock`'s value): one
+/// that points at a Live page still open there is only the page's row.
+pub fn inbox_asks(dock: &serde_json::Value) -> usize {
+    dock["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["kind"] == "ask" && row["needs"] == true && row["settled"] != true)
+        .count()
+}
+
 /// The document's `openQuestions`.
 pub fn project(state: &ChatState, context: &ChatContext) -> OpenQuestions {
     let asks = crate::extras::work_cards::open_asks(state, context);
-    project_with(state, context, &mut None, &asks)
+    let inbox_asks = asks.len();
+    project_with(state, context, &mut None, &asks, inbox_asks)
 }
 
 /// [`project`], listing the rows again only when what they are built from changed.
 ///
 /// A coordinator's open work item asks (`extras::work_cards`) count as unanswered questions too:
 /// the pill shows while one waits, and its newest one is `newest` when it is newer than every form
-/// and page (the user's 2026-11-10 decision there).
+/// and page (the user's 2026-11-10 decision there). `inbox_asks` is how many of them the Inbox
+/// lists ([`inbox_asks`]), which is what the header's count adds, so the two always agree.
 pub fn project_with(
     state: &ChatState,
     context: &ChatContext,
     kept: &mut Option<KeptList>,
     asks: &[crate::extras::work_cards::OpenAsk],
+    inbox_asks: usize,
 ) -> OpenQuestions {
     let now_ms = context.now_millis();
     let filter = state.questions.open_questions.filter.as_str();
@@ -1080,11 +1148,18 @@ pub fn project_with(
     let (all, summary_data) = match reused {
         Some(pair) => pair,
         None => {
-            let open = unanswered_at(state, now_ms);
+            // A page that asks nothing waits for a look, not an answer (`UNREAD_STATUS`).
+            let open: Vec<&Asker> = unanswered_at(state, now_ms)
+                .into_iter()
+                .filter(|asker| !asker.seen_only)
+                .collect();
             // The loaded rows' unanswered questions, plus the ones older than what the chat has
             // loaded, plus the coordinator's open asks.
             let entries = indexed_entries(state);
-            let older_entries = indexed_waiting_at(state, &entries, now_ms);
+            let older_entries: Vec<&ResourceEntry> = indexed_waiting_at(state, &entries, now_ms)
+                .into_iter()
+                .filter(|entry| !entry.seen_only())
+                .collect();
             let form_page_count = open.len() + older_entries.len();
             // Every unanswered form and page (loaded or older than the loaded rows) and every
             // coordinator open ask waits in the dock above the chat box (`extras::work_cards::dock`),
@@ -1139,7 +1214,7 @@ pub fn project_with(
             (all, summary_data)
         }
     };
-    let count = (summary_data.form_page_count + asks.len()) as u32;
+    let count = (summary_data.form_page_count + inbox_asks) as u32;
     // A question of the saved copy may be answered by now (`extras/saved_copy.rs`).
     let pill_count = if crate::extras::saved_copy::unconfirmed(state) {
         0
@@ -1299,7 +1374,10 @@ pub fn project_with(
 /// CDXC:SessionChat 2026-10-14 WHY:
 /// Starting again from the newest whenever the reader sat at the bottom was tried and dropped: the newest question usually sits at the bottom, so the second click landed on it again instead of stepping back.
 pub fn previous(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
-    let open = all_unanswered_at(state, context.now_millis());
+    let open: Vec<Asker> = all_unanswered_at(state, context.now_millis())
+        .into_iter()
+        .filter(|asker| !asker.seen_only)
+        .collect();
     // A coordinator's open work item asks are stops too, in time order among the forms and pages:
     // each is shown in the Work panel, the chat staying where it is.
     let asks = crate::extras::work_cards::open_asks(state, context);
@@ -1895,10 +1973,10 @@ mod tests {
         );
     }
 
-    /// The Unanswered group reads in the order the questions were asked: waiting ones oldest
-    /// first, then the For later ones oldest first; the ? pill's own stepping is unchanged.
+    /// Waiting questions newest first, then the For later ones newest first; the ? pill's own
+    /// stepping is unchanged.
     #[test]
-    fn unanswered_group_lists_oldest_first() {
+    fn unanswered_group_lists_newest_first() {
         let mut state = chat_asking(
             [
                 ("q190", 1_000),
@@ -1914,7 +1992,7 @@ mod tests {
         let pill = project(&state, &ChatContext::default());
         assert_eq!(
             section(&pill, "unanswered"),
-            vec!["q190", "q192", "q194", "q191", "q193"]
+            vec!["q194", "q192", "q190", "q193", "q191"]
         );
         assert_eq!(pill.newest.as_deref(), Some("q194"));
         // The click still starts at the newest waiting question and steps back.
@@ -1934,7 +2012,7 @@ mod tests {
         *state.session.later_question_ids = vec!["a".to_string(), "b".to_string()];
         let pill = project(&state, &ChatContext::default());
         assert_eq!(pill.summary, "1 unanswered \u{b7} 2 for later");
-        assert_eq!(section(&pill, "unanswered"), vec!["c", "a", "b"]);
+        assert_eq!(section(&pill, "unanswered"), vec!["c", "b", "a"]);
 
         let effects = crate::questions::later::remove(&mut state, "a");
         assert_eq!(effects.len(), 1, "one call to gxserver");
@@ -2024,8 +2102,8 @@ mod tests {
         assert_eq!(order, vec!["unanswered", "earlier"], "two groups only");
         assert_eq!(
             section(&pill, "unanswered"),
-            vec!["open-old", "open-new"],
-            "Unanswered reads oldest first"
+            vec!["open-new", "open-old"],
+            "Unanswered reads newest first"
         );
         assert_eq!(
             section(&pill, "earlier"),
@@ -2315,24 +2393,129 @@ mod tests {
         assert_eq!(pill.remaining as usize, 300 - LIST_PAGE);
     }
 
-    /// A coordinator lists the pages its threads posted in their own group, counted in the total.
+    /// The pages a coordinator's threads posted are listed among all the others by their time, each
+    /// with its thread's name, also when the page is the coordinator's own copy or a loaded row.
     #[test]
-    fn thread_pages_get_their_own_group_with_the_threads_name() {
-        let mut state = ChatState::default();
-        let mut done = asker("mine", AskerKind::Form, Some(5_000));
-        done.answered = true;
-        state.transcript_view.askers.push(done);
-        let mut page = indexed("tp", "page", "other", 7_000);
-        page["thread"] =
+    fn thread_pages_sit_in_the_one_list_with_the_threads_name() {
+        let thread =
             serde_json::json!({"title": "Fix the sidebar", "projectId": "p", "sessionId": "s"});
-        *state.session.resource_index = vec![page].into();
+        let mut state = ChatState::default();
+        state
+            .transcript_view
+            .askers
+            .push(answered("newest", AskerKind::Page, 9_000));
+        state
+            .transcript_view
+            .askers
+            .push(answered("oldest", AskerKind::Form, 5_000));
+        let mut loaded = indexed("newest", "page", "answered", 9_000);
+        loaded["fromThread"] = thread.clone();
+        let mut posted = indexed("posted", "page", "waiting", 7_000);
+        posted["thread"] = thread.clone();
+        let mut forwarded = indexed("forwarded", "page", "answered", 6_000);
+        forwarded["fromThread"] = thread;
+        *state.session.resource_index = vec![loaded, posted, forwarded].into();
         let pill = project(&state, &ChatContext::default());
-        assert_eq!(pill.total, 2);
-        let ids: Vec<&str> = pill.sections.iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(ids, ["earlier", "threads"]);
-        assert_eq!(pill.sections[1].title, "Worker pages");
-        assert_eq!(pill.sections[1].rows[0].thread, "Fix the sidebar");
+        assert_eq!(pill.sections.len(), 1, "no group of their own");
+        let rows: Vec<(&str, &str)> = pill.sections[0]
+            .rows
+            .iter()
+            .map(|row| (row.id.as_str(), row.thread.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("newest", "Fix the sidebar"),
+                ("posted", "Fix the sidebar"),
+                ("forwarded", "Fix the sidebar"),
+                ("oldest", ""),
+            ]
+        );
         assert_eq!(pill.count, 0, "a thread's page never counts as waiting");
+    }
+
+    /// The coordinator list that read "82 unanswered" (2026-12-24): 767 pages, most settled, 64
+    /// that ask nothing (59 of them opened), one For later and 17 that ask. Only the 17 count, and
+    /// they come first, newest first, whatever was opened.
+    #[test]
+    fn a_long_coordinator_list_counts_only_the_pages_that_ask() {
+        let ask = |id: String, at: i64| {
+            let mut entry = indexed(&id, "page", "waiting", at);
+            // Half carry Q tags, half ask without any (the pages from before #2140).
+            if at % 2 == 0 {
+                entry["tags"] = serde_json::json!(["Q1"]);
+            } else {
+                entry["untaggedQuestions"] = serde_json::json!(true);
+            }
+            entry
+        };
+        let mut entries: Vec<serde_json::Value> = (0..685)
+            .map(|n| indexed(&format!("done{n}"), "page", "answered", 10_000 + n))
+            .collect();
+        entries.extend((0..64).map(|n| {
+            let mut entry = indexed(&format!("status{n}"), "page", "waiting", 20_000 + n);
+            entry["awaitsSeen"] = serde_json::json!(n % 2 == 0);
+            entry
+        }));
+        entries.extend((0..17).map(|n| ask(format!("ask{n}"), 5_000 + n)));
+        entries.push(ask("put-off".to_string(), 30_000));
+        assert_eq!(entries.len(), 767);
+        let mut state = ChatState::default();
+        *state.session.resource_index = entries.into();
+        *state.session.later_question_ids = vec!["put-off".to_string()];
+        state.session.opened_page_ids = (0..59).map(|n| format!("STATUS{n}")).collect();
+
+        let started = std::time::Instant::now();
+        let mut kept = None;
+        let pill = project_with(&state, &ChatContext::default(), &mut kept, &[], 0);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "767 pages took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(pill.summary, "17 unanswered \u{b7} 1 for later");
+        assert_eq!(pill.total, 767);
+        let open = section(&pill, "unanswered");
+        assert_eq!(open.len(), 18);
+        assert_eq!((open[0], open[16], open[17]), ("ask16", "ask0", "put-off"));
+        let earlier = &pill.sections[1];
+        assert_eq!(earlier.count, 749);
+        assert_eq!(earlier.rows[0].id, "status63", "newest first");
+        assert_eq!(earlier.rows[0].status, UNREAD_STATUS);
+        assert_eq!(earlier.rows[5].id, "status58");
+        assert_eq!(earlier.rows[5].status, OPENED_STATUS);
+        // Opening one is seen by the kept list.
+        state.session.opened_page_ids.push("status63".to_string());
+        let pill = project_with(&state, &ChatContext::default(), &mut kept, &[], 0);
+        assert_eq!(pill.sections[1].rows[0].status, OPENED_STATUS);
+    }
+
+    /// A page that asks nothing never counts from a loaded reply either.
+    #[test]
+    fn a_loaded_page_that_asks_nothing_is_not_unanswered() {
+        let mut status = asker("status", AskerKind::Page, Some(2_000));
+        status.seen_only = true;
+        let state = chat_asking(vec![asker("asks", AskerKind::Page, Some(1_000)), status]);
+        let pill = project(&state, &ChatContext::default());
+        assert_eq!((pill.count, pill.newest.as_deref()), (1, Some("asks")));
+        assert_eq!(section(&pill, "unanswered"), vec!["asks"]);
+        assert_eq!(with_status(&pill, UNREAD_STATUS), vec!["status"]);
+    }
+
+    /// The header adds the item questions the Inbox lists: not one it draws as its page's row.
+    #[test]
+    fn the_count_adds_the_item_questions_the_inbox_lists() {
+        let dock = serde_json::json!({"rows": [
+            {"kind": "ask", "needs": true},
+            {"kind": "ask", "needs": true, "settled": true},
+            {"kind": "ask", "needs": false},
+            {"kind": "approval", "needs": true},
+        ]});
+        assert_eq!(inbox_asks(&dock), 1);
+        assert_eq!(inbox_asks(&serde_json::Value::Null), 0);
+        let state = chat_asking(vec![asker("a", AskerKind::Form, Some(1_000))]);
+        let pill = project_with(&state, &ChatContext::default(), &mut None, &[], 1);
+        assert_eq!(pill.count, 2);
     }
 
     /// Opening an indexed row: a page opens (a thread's read-only), a form older than the loaded
@@ -2407,47 +2590,16 @@ mod tests {
         assert!(state.questions.resource_go.is_none());
     }
 
-    #[test]
-    fn thread_pages_are_on_the_first_page_beside_a_long_earlier_list() {
-        let (paged, left) = page_sections(
-            vec![
-                sized("unanswered", 2),
-                sized("earlier", 200),
-                sized("threads", 30),
-            ],
-            0,
-        );
-        let shown: Vec<usize> = paged.iter().map(|s| s.rows.len()).collect();
-        assert_eq!(
-            shown,
-            [2, LIST_PAGE, LIST_PAGE],
-            "each paged group has its own page"
-        );
-        assert_eq!(left as usize, (200 - LIST_PAGE) + (30 - LIST_PAGE));
-    }
-
-    /// Each group's Show more belongs to its own cut rows: a long Earlier next to a short Worker
-    /// pages group says 401 on Earlier and nothing on the other (the screenshot where Earlier was
-    /// folded showed Earlier's 401 under Worker pages).
+    /// Each group's Show more belongs to its own cut rows: Unanswered is always whole, so only
+    /// Earlier is cut.
     #[test]
     fn each_group_counts_its_own_cut_rows() {
-        let (paged, left) = page_sections(
-            vec![
-                sized("unanswered", 2),
-                sized("earlier", 413),
-                sized("threads", 4),
-            ],
-            0,
-        );
+        let (paged, left) = page_sections(vec![sized("unanswered", 2), sized("earlier", 413)], 0);
         let remaining: Vec<(&str, u32)> =
             paged.iter().map(|s| (s.id.as_str(), s.remaining)).collect();
         assert_eq!(
             remaining,
-            [
-                ("unanswered", 0),
-                ("earlier", 413 - LIST_PAGE as u32),
-                ("threads", 0)
-            ]
+            [("unanswered", 0), ("earlier", 413 - LIST_PAGE as u32)]
         );
         assert_eq!(
             left,

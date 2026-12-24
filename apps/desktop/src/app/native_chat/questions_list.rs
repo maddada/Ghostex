@@ -1,8 +1,7 @@
 //! The Resources pill's list (chat_pills.rs draws the pill; a click opens it, a second click or
 //! Escape closes it, and the ? pill never opens it): every question form, page and chart in the
 //! chat, under the All / Html / Q&A / Charts filter (a small dropdown on the header's line), in
-//! folding sections (Unanswered, For later, Answered and Withdrawn for questions, then Pages and
-//! Charts), each row jumping to its card. The sections, their rows and their order are the core's
+//! two folding sections (Unanswered, then Earlier for everything else), each row jumping to its card. The sections, their rows and their order are the core's
 //! (`openQuestions.sections`,
 //! packages/gx-chat-core/src/questions/open_questions.rs, where the user's decision lives); this
 //! folds its sections and draws it in the pills' menu window
@@ -75,7 +74,7 @@ fn later_action(status: &str, kind: &str, id: &str) -> Option<(&'static str, Val
         return None;
     }
     match status {
-        "waiting" => Some((
+        "waiting" | "unread" | "opened" => Some((
             "For later",
             json!({"type": "questionForLater", "id": id, "later": true}),
         )),
@@ -249,7 +248,14 @@ impl NativeChatView {
         self.question_list.tick = None;
         self.question_list.auto_more.set(false);
         self.question_list.auto_asked_at.set(None);
-        // Reopening starts again from one page (the core's `questionListReset`).
+        // Reopening starts again from the top and from one page (the core's `questionListReset`).
+        //
+        // CDXC:SessionChat 2026-12-24 WHY: the list kept the place it was left at, so it opened in
+        // the middle of the older rows: "why do i see these sorted the wrong way" was rows 25 to 30
+        // with the newer ones above, out of sight.
+        self.question_list
+            .scroll
+            .set_offset(gpui::point(px(0.0), px(0.0)));
         self.invoke(json!({"type": "questionListReset"}), cx);
     }
 
@@ -275,7 +281,8 @@ impl NativeChatView {
             })
             .find(|(_, row)| row["id"] == id)
             .map(|(section, row)| match text(row, "status").as_str() {
-                "waiting" => "unanswered".to_string(),
+                // A page that asks nothing is put off For later from its card too.
+                "waiting" | "unread" | "opened" => "unanswered".to_string(),
                 "later" => "later".to_string(),
                 "canceled" => "canceled".to_string(),
                 "seen" => "seen".to_string(),
@@ -924,7 +931,7 @@ impl NativeChatView {
                     .text_color(title_color)
                     .child(title),
             )
-            // A page a thread posted names the thread (a coordinator's Thread pages group).
+            // A page a thread posted names the thread.
             .when(!thread.is_empty(), |this| {
                 this.child(
                     div()
@@ -971,7 +978,7 @@ mod tests {
     }
 
     #[test]
-    fn a_worker_pages_tooltip_names_its_worker() {
+    fn a_threads_page_tooltip_names_its_thread() {
         let row =
             json!({"title": "Layout notes", "thread": "Fix the sidebar", "timeTitle": "1:57 AM"});
         assert_eq!(
@@ -1047,7 +1054,7 @@ mod tests {
     fn a_groups_show_more_row_counts_in_its_height_only_while_it_is_open() {
         let whole = json!({"id": "pages", "title": "Pages", "rows": [{"id": "a"}], "count": 30, "remaining": 0});
         let cut = json!({"id": "pages", "title": "Pages", "rows": [{"id": "a"}], "count": 30, "remaining": 29});
-        let other = json!({"id": "threads", "title": "Worker pages", "rows": [{"id": "w"}], "count": 1, "remaining": 0});
+        let other = json!({"id": "unanswered", "title": "Unanswered", "rows": [{"id": "w"}], "count": 1, "remaining": 0});
         let mut list = QuestionList::default();
         let plain = json!({"total": 31, "sections": [whole, other.clone()]});
         let with_more = json!({"total": 31, "sections": [cut.clone(), other]});

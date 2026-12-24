@@ -63,6 +63,7 @@ pub(crate) use delivery::{
     is_retried_answer_send, plain_reason as plain_send_reason, resume as resume_answer_deliveries,
     retry as retry_answer_delivery, shared_status as shared_answer_status,
 };
+pub(crate) use draft_carry::has_unsent_edits;
 pub(crate) use drafts::{is_draft_route, read as read_draft, save as save_draft};
 pub(crate) use exported::{
     download as download_exported_page, handle_export_http as handle_export_visual_page_http,
@@ -120,8 +121,8 @@ pub(crate) use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::{
     note_page_purpose, page_answered_at_ms, page_exists as page_is_stored, page_from_thread,
     page_purpose, page_records_generation, page_session_ref, page_source_path, prune_old_pages,
-    read_import_page_record, repoint_page_session, source_key_of, ImportPageRecord,
-    VISUAL_PAGE_MAX_BYTES,
+    read_import_page_record, repoint_page_session, same_page_content, source_key_of,
+    ImportPageRecord, VISUAL_PAGE_MAX_BYTES,
 };
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,
