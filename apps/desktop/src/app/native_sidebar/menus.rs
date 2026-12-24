@@ -8,7 +8,13 @@ use super::{
     },
     workspace_tile,
 };
-use crate::{GhostexGpuiApp, app::helpers::*};
+use crate::{
+    GhostexGpuiApp,
+    app::helpers::{
+        menu_letters::{lettered_label, picked_menu_letter, types_a_character},
+        *,
+    },
+};
 use ghostex_gx_core::confirm_in_place::{CONFIRMED_IN_PLACE, ConfirmPress};
 use gpui::{
     AnyElement, Bounds, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
@@ -1318,6 +1324,41 @@ impl GhostexGpuiApp {
                 return;
             }
         }
+        // An action's underlined letter does what a click on it does. Other keys that type
+        // something are the menu's too, so they never reach what is behind it. Space picks the
+        // selected row, below.
+        let key = if key != "space" && types_a_character(&event.keystroke) {
+            let panel_index = menu.panels.len() - 1;
+            let panel = &mut menu.panels[panel_index];
+            let pick = picked_menu_letter(event)
+                .and_then(|letter| panel.letters().picks(letter))
+                .filter(|(index, _)| !panel.row_confirm_is_armed(&panel.items[*index]));
+            match pick {
+                Some((index, None)) => {
+                    panel.selected = Some(index);
+                    "enter"
+                }
+                pick => {
+                    if let Some((index, Some(tile))) = pick {
+                        app.activate_native_sidebar_menu_quick(
+                            panel_index,
+                            index,
+                            tile,
+                            window,
+                            cx,
+                        );
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+        } else {
+            key
+        };
+        let Some(menu) = app.native_sidebar.menu.as_mut() else {
+            return;
+        };
         // The agent account page returns on Escape or Left, like the React launcher.
         let back = menu
             .panels
@@ -1514,6 +1555,6 @@ fn hide_sidebar_menu_hosts(from: usize, over: gpui::AnyWindowHandle, cx: &mut gp
 /// CDXC:ScreenshotMode 2026-12-19 WHY: the rows come from gx-core as data (account names, branch
 /// and worktree names, `@owner` suffixes, daemon errors) and were drawn as they came (eleventh
 /// review); masking at the one row builder covers every menu, including ones added later.
-fn menu_text(text: &str) -> String {
+pub(super) fn menu_text(text: &str) -> String {
     crate::app::screenshot_mode::masked_string(ghostex_i18n::tr(text))
 }

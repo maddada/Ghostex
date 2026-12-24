@@ -20,6 +20,13 @@ close it; it stays open as you move the pointer across other rows. Long menus
 scroll vertically to keep every action reachable, without a horizontal
 scrollbar.
 
+In a right-click or ⋯ menu the common actions have one letter underlined. Press
+it while the menu is open to do that action, or to open its submenu, where the
+letters work too: S for Snooze, D for Dismiss, R for Rename, C for Copy. A letter
+never skips a confirmation: when the row asks "Are you sure?", press Enter or
+click it. The arrow keys, Enter and Escape work as before, and menus with a
+search box still take what you type as a search. The letters are fixed and need no setup.
+
 ## Views (tabs in the view panel)
 
 Views open beside your sessions, in a panel with its own tab strip, and a

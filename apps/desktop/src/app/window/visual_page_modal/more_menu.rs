@@ -16,7 +16,7 @@
 
 use super::more_menu_panel::{
     MENU_WIDTH, MenuInk, MenuLine, SUBMENU_WIDTH, first_row_top, height, menu_lines, panel,
-    snooze_lines,
+    row_letters, snooze_lines,
 };
 use super::{GpuiVisualPageModalWindow, VisualPageModalCommand};
 use crate::app::gx_store::gx_rpc;
@@ -244,14 +244,7 @@ impl GpuiVisualPageModalWindow {
             return;
         };
         let snooze = self.can_snooze();
-        let star = self.star_state();
-        let reference = self.reference_rows();
-        let ask_for_changes = self.offers_ask_for_changes();
-        let skip_all = self.send_bar.skip_all_folded();
-        let withdraw = self.can_withdraw;
-        let theme = self.page_theme;
         let lines = self.more_menu_lines();
-        let snooze_top = first_row_top(&lines);
         let light = self.glass.light;
         let view = cx.entity();
         show_frosted_host(
@@ -267,20 +260,7 @@ impl GpuiVisualPageModalWindow {
                     lines.clone(),
                     (menu.snooze && snooze).then_some(0),
                     Rc::new(move |index, cx| {
-                        let Some(action) = actions(
-                            snooze,
-                            star,
-                            reference,
-                            ask_for_changes,
-                            skip_all,
-                            withdraw,
-                            theme,
-                        )
-                        .get(index)
-                        .copied() else {
-                            return;
-                        };
-                        view.update(cx, |this, cx| this.run_more_action(action, cx));
+                        view.update(cx, |this, cx| this.pick_more_row(index, cx));
                     }),
                 )
             }),
@@ -291,18 +271,8 @@ impl GpuiVisualPageModalWindow {
             hide_frosted_host(FrostedHostKind::PageWindowSubmenu, cx);
             return;
         }
-        // Beside the menu's Snooze row, on the side toward the page: the menu sits at the window's
-        // right, so its lengths open to its left.
-        // Snooze is the menu's first row: the lengths' first row lines up with it.
         let sub_lines = snooze_lines();
-        let row_top = menu.frame.top() + px(snooze_top - first_row_top(&sub_lines));
-        let sub = Bounds::new(
-            point(
-                (menu.frame.left() - px(SUBMENU_WIDTH + SUBMENU_GAP)).max(px(8.0)),
-                row_top,
-            ),
-            size(px(SUBMENU_WIDTH), px(height(&sub_lines))),
-        );
+        let sub = self.snooze_lengths_frame(&menu);
         let view = cx.entity();
         show_frosted_host(
             FrostedHostKind::PageWindowSubmenu,
@@ -317,16 +287,82 @@ impl GpuiVisualPageModalWindow {
                     sub_lines.clone(),
                     None,
                     Rc::new(move |index, cx| {
-                        view.update(cx, |this, cx| match SNOOZE_CHOICES.get(index) {
-                            Some(choice) => this.snooze_page(choice.length, cx),
-                            None => this.open_snooze_popover(sub, cx),
-                        });
+                        view.update(cx, |this, cx| this.pick_snooze_length(index, cx));
                     }),
                 )
             }),
             None,
             cx,
         );
+    }
+
+    /// Where the Snooze lengths show: beside the menu's Snooze row, on the side toward the page.
+    /// The menu sits at the window's right, so its lengths open to its left. Snooze is the menu's
+    /// first row: the lengths' first row lines up with it.
+    fn snooze_lengths_frame(&self, menu: &OpenMoreMenu) -> Bounds<Pixels> {
+        let lines = snooze_lines();
+        let row_top =
+            menu.frame.top() + px(first_row_top(&self.more_menu_lines()) - first_row_top(&lines));
+        Bounds::new(
+            point(
+                (menu.frame.left() - px(SUBMENU_WIDTH + SUBMENU_GAP)).max(px(8.0)),
+                row_top,
+            ),
+            size(px(SUBMENU_WIDTH), px(height(&lines))),
+        )
+    }
+
+    /// A press on the menu's row `index`.
+    fn pick_more_row(&mut self, index: usize, cx: &mut Context<Self>) {
+        let action = actions(
+            self.can_snooze(),
+            self.star_state(),
+            self.reference_rows(),
+            self.offers_ask_for_changes(),
+            self.send_bar.skip_all_folded(),
+            self.can_withdraw,
+            self.page_theme,
+        )
+        .get(index)
+        .copied();
+        if let Some(action) = action {
+            self.run_more_action(action, cx);
+        }
+    }
+
+    /// A press on the Snooze lengths' row `index`.
+    fn pick_snooze_length(&mut self, index: usize, cx: &mut Context<Self>) {
+        match SNOOZE_CHOICES.get(index) {
+            Some(choice) => self.snooze_page(choice.length, cx),
+            None => {
+                if let Some(menu) = self.more_menu {
+                    let lengths = self.snooze_lengths_frame(&menu);
+                    self.open_snooze_popover(lengths, cx);
+                }
+            }
+        }
+    }
+
+    /// An underlined letter pressed while the menu is up: the row it is in, in the Snooze lengths
+    /// when they show.
+    pub(super) fn pick_more_letter(&mut self, letter: char, cx: &mut Context<Self>) {
+        let Some(menu) = self.more_menu else {
+            return;
+        };
+        let lengths = menu.snooze && self.can_snooze();
+        let lines = if lengths {
+            snooze_lines()
+        } else {
+            self.more_menu_lines()
+        };
+        let row = row_letters(&lines)
+            .iter()
+            .position(|row| row.is_some_and(|row| row.letter == letter));
+        match row {
+            Some(row) if lengths => self.pick_snooze_length(row, cx),
+            Some(row) => self.pick_more_row(row, cx),
+            None => {}
+        }
     }
 
     /// Takes the menu and its submenu down, if they are up.

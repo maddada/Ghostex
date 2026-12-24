@@ -17,11 +17,13 @@ use gpui::{
 };
 
 use crate::GhostexGpuiApp;
+use crate::app::helpers::menu_letters::{lettered_label, menu_letter_reader};
 use crate::app::helpers::titlebar_svg_icon;
 use crate::app::model::{GpuiRemoteGxserverRequestTarget, TitlebarMode};
 use crate::app::native_kanban::actions::NativeKanbanAction;
 use crate::app::native_kanban::palette::KanbanPalette;
 use crate::app::native_kanban::state::{KanbanProject, KanbanProjectKey};
+use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters};
 
 /// The desktop's `ProjectBoardBridgeRuntimeContext` (`helpers/board_gxserver/project_board_bridge.rs`):
 /// the project a Beads call is for. The page reaches only this computer's gxserver, so
@@ -83,6 +85,29 @@ struct WebMenuState {
     trigger: Option<Bounds<Pixels>>,
     /// The row that took the first press of its in-place confirmation, and when.
     armed: Option<(usize, web_time::Instant)>,
+}
+
+impl WebMenuState {
+    /// The letter each row is picked with, as the desktop's `GpuiContextMenu` gives them.
+    fn row_letters(&self) -> Vec<Option<MenuLetter>> {
+        let labels: Vec<_> = self
+            .rows
+            .iter()
+            .map(|row| match row {
+                WebMenuRow::Item { label, .. } => Some(MenuLabel::english(label)),
+                WebMenuRow::Separator => None,
+            })
+            .collect();
+        menu_letters(&labels)
+    }
+
+    /// Whether row `index` reads "Are you sure?" now.
+    fn row_is_armed(&self, index: usize) -> bool {
+        self.armed.is_some_and(|(armed, at)| {
+            armed == index
+                && at.elapsed() < ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_TIMEOUT
+        })
+    }
 }
 
 thread_local! {
@@ -429,6 +454,49 @@ impl GhostexGpuiApp {
         request_id_valid && self.gx_store_run_board_conversation_request(request, cx)
     }
 
+    /// A press on row `index` of the board's menu.
+    fn press_kanban_menu_row(
+        &mut self,
+        index: usize,
+        confirm: bool,
+        action: &NativeKanbanAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if confirm && !press_confirm_row(index, window, cx) {
+            return;
+        }
+        close_menu();
+        self.handle_native_kanban_action(action, window, cx);
+    }
+
+    /// An underlined letter pressed while the board's menu is open: what a click on its row does.
+    fn pick_kanban_menu_letter(
+        &mut self,
+        letter: char,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(menu) = OPEN_MENU.with(|open| open.borrow().clone()) else {
+            return;
+        };
+        let picked = menu
+            .row_letters()
+            .iter()
+            .position(|row| row.is_some_and(|row| row.letter == letter))
+            .filter(|index| !menu.row_is_armed(*index));
+        if let Some(index) = picked
+            && let WebMenuRow::Item {
+                disabled: false,
+                confirm,
+                action: Some(action),
+                ..
+            } = &menu.rows[index]
+        {
+            self.press_kanban_menu_row(index, *confirm, action, window, cx);
+        }
+    }
+
     /// The menu open over the board (Filters, card details, a card's right-click menu).
     pub(crate) fn native_kanban_menu_overlay(
         &self,
@@ -438,7 +506,8 @@ impl GhostexGpuiApp {
         let menu = OPEN_MENU.with(|open| open.borrow().clone())?;
         let hover = p.control_hover;
         let trigger = menu.trigger;
-        let armed = menu.armed;
+        let letters = menu.row_letters();
+        let armed_row = (0..menu.rows.len()).find(|index| menu.row_is_armed(*index));
         let rows = menu
             .rows
             .into_iter()
@@ -456,12 +525,8 @@ impl GhostexGpuiApp {
                     confirm,
                     action,
                 } => {
-                    let is_armed = confirm
-                        && armed.is_some_and(|(armed, at)| {
-                            armed == index
-                                && at.elapsed()
-                                    < ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_TIMEOUT
-                        });
+                    let is_armed = confirm && armed_row == Some(index);
+                    let letter = letters[index].filter(|_| !is_armed && !disabled);
                     let label: SharedString = if is_armed {
                         ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL.into()
                     } else {
@@ -489,13 +554,16 @@ impl GhostexGpuiApp {
                             this.child(titlebar_svg_icon(icon, 14.0, p.muted))
                         })
                         .child(match subtitle {
-                            None => div().flex_1().truncate().child(label),
+                            None => div()
+                                .flex_1()
+                                .truncate()
+                                .child(lettered_label(label, letter)),
                             Some(subtitle) => div()
                                 .flex_1()
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .child(div().truncate().child(label))
+                                .child(div().truncate().child(lettered_label(label, letter)))
                                 .child(
                                     div()
                                         .truncate()
@@ -509,11 +577,7 @@ impl GhostexGpuiApp {
                         })
                         .when_some(action.filter(|_| !disabled), |this, action| {
                             this.on_click(cx.listener(move |this, _, window, cx| {
-                                if confirm && !press_confirm_row(index, window, cx) {
-                                    return;
-                                }
-                                close_menu();
-                                this.handle_native_kanban_action(&action, window, cx);
+                                this.press_kanban_menu_row(index, confirm, &action, window, cx);
                             }))
                         })
                         .into_any_element()
@@ -548,6 +612,14 @@ impl GhostexGpuiApp {
                                 window.refresh();
                             },
                         ))
+                        .child(menu_letter_reader("kanban-web-menu-letters", {
+                            let app = cx.weak_entity();
+                            move |letter, window, cx| {
+                                let _ = app.update(cx, |app, cx| {
+                                    app.pick_kanban_menu_letter(letter, window, cx);
+                                });
+                            }
+                        }))
                         .children(rows),
                 ),
             )
