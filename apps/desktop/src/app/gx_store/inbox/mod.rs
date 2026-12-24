@@ -66,6 +66,8 @@ pub(crate) struct InboxHost {
     /// dropped.
     applied: BTreeMap<MachineId, u64>,
     calls: u64,
+    /// The number of the last call made to each computer (`change_inbox`).
+    started: BTreeMap<MachineId, u64>,
     /// The number of the last read of each list: a read that failed is tried again only while no
     /// later one was made.
     reads: BTreeMap<MachineId, u64>,
@@ -89,8 +91,9 @@ impl InboxHost {
         self.held.last().filter(|held| held.until > Instant::now())
     }
 
-    fn next_call(&mut self) -> u64 {
+    fn next_call(&mut self, machine: &MachineId) -> u64 {
         self.calls += 1;
+        self.started.insert(machine.clone(), self.calls);
         self.calls
     }
 
@@ -164,7 +167,7 @@ impl GhostexGpuiApp {
         let Some(route) = self.gx_store_inbox_route(&machine) else {
             return;
         };
-        let call = self.gx_store.inbox.next_call();
+        let call = self.gx_store.inbox.next_call(&machine);
         self.gx_store.inbox.reads.insert(machine.clone(), call);
         cx.spawn(async move |this, cx| {
             let answer = gx_rpc(route, INBOX_READ_ENDPOINT, json!({ "fresh": fresh })).await;
@@ -200,6 +203,7 @@ impl GhostexGpuiApp {
         store.inbox.lists.retain(|machine, _| listed(machine));
         store.inbox.applied.retain(|machine, _| listed(machine));
         store.inbox.reads.retain(|machine, _| listed(machine));
+        store.inbox.started.retain(|machine, _| listed(machine));
         store.inbox.machines = machines
             .iter()
             .map(|(machine, _, online)| (machine.clone(), *online))
@@ -361,14 +365,9 @@ impl GhostexGpuiApp {
                 if !wanted.unwrap_or(false) {
                     continue;
                 }
-                let Ok(answer) = this.update(cx, |this, _| {
-                    let call = this.gx_store.inbox.next_call();
-                    let route = this.gx_store_inbox_route(&machine);
-                    async move { (call, update_inbox(route, params).await) }
-                }) else {
+                let Some((call, answer)) = change_inbox(&this, &machine, params, cx).await else {
                     return;
                 };
-                let (call, answer) = answer.await;
                 let failed = answer.is_err();
                 let left: Vec<InboxItemRef> = if failed {
                     // Nothing more goes to a computer that did not take one.
@@ -445,14 +444,10 @@ impl GhostexGpuiApp {
                 let count = undos.len();
                 let mut refused = None;
                 for (at, params) in undos.into_iter().enumerate() {
-                    let Ok(answer) = this.update(cx, |this, _| {
-                        let call = this.gx_store.inbox.next_call();
-                        let route = this.gx_store_inbox_route(&machine);
-                        async move { (call, update_inbox(route, params).await) }
-                    }) else {
+                    let Some((call, answer)) = change_inbox(&this, &machine, params, cx).await
+                    else {
                         return;
                     };
-                    let (call, answer) = answer.await;
                     if let Err(words) = answer {
                         refused = Some((call, words));
                     } else if at + 1 == count && refused.is_none() {
@@ -492,10 +487,10 @@ impl GhostexGpuiApp {
         failed: &'static str,
         cx: &mut gpui::Context<Self>,
     ) {
-        let route = self.gx_store_inbox_route(&machine);
-        let call = self.gx_store.inbox.next_call();
         cx.spawn(async move |this, cx| {
-            let answer = update_inbox(route, params).await;
+            let Some((call, answer)) = change_inbox(&this, &machine, params, cx).await else {
+                return;
+            };
             let _ = this.update(cx, |this, cx| {
                 this.gx_store_take_inbox_update(machine, call, answer, failed, cx);
             });
@@ -525,6 +520,37 @@ impl GhostexGpuiApp {
             }
         }
     }
+}
+
+/// Sends one change, and gives the list from after it with its number. A list asked for while the
+/// change was on its way counts as the newer one and can still be from before it: then it is read
+/// once more, or an item just answered would be back for a moment.
+async fn change_inbox(
+    app: &gpui::WeakEntity<GhostexGpuiApp>,
+    machine: &MachineId,
+    params: Value,
+    cx: &mut gpui::AsyncApp,
+) -> Option<(u64, Result<Value, String>)> {
+    let next = |app: &mut GhostexGpuiApp| {
+        let call = app.gx_store.inbox.next_call(machine);
+        (call, app.gx_store_inbox_route(machine))
+    };
+    let (call, route) = app.update(cx, |app, _| next(app)).ok()?;
+    let answer = update_inbox(route, params).await;
+    let overtaken = |app: &GhostexGpuiApp| {
+        (app.gx_store.inbox.started.get(machine)).is_some_and(|started| *started > call)
+    };
+    let again = app
+        .update(cx, |app, _| {
+            (answer.is_ok() && overtaken(app)).then(|| next(app))
+        })
+        .ok()?;
+    if let Some((again, Some(route))) = again
+        && let Ok(list) = gx_rpc(route, INBOX_READ_ENDPOINT, json!({ "fresh": false })).await
+    {
+        return Some((again, Ok(list)));
+    }
+    Some((call, answer))
 }
 
 async fn update_inbox(
