@@ -96,7 +96,11 @@ impl GhostexGpuiApp {
                     .active_loaded_tab_id_for_leaf(leaf)
                     .and_then(|tab_id| Some((tab_id, self.browser_tab_crash(tab_id)?)))
                 {
-                    this.child(self.render_crashed_browser_tab(tab_id, crash))
+                    // The card keeps its presses to itself, so its pane is selected before it gets them.
+                    this.capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
+                        this.focus_browser_pane(pane_id, window, cx);
+                    }))
+                    .child(self.render_crashed_browser_tab(tab_id, crash))
                 } else if let Some(signature) =
                     self.web_runtime_placeholder_signature(TitlebarMode::Browser)
                 {

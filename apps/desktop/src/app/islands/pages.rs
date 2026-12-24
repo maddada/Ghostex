@@ -194,7 +194,7 @@ impl GhostexGpuiApp {
     }
 
     /// What is in the place of a page that runs.
-    fn island_page_stand_in(&self, id: ContentId) -> Option<Shows> {
+    pub(super) fn island_page_stand_in(&self, id: ContentId) -> Option<Shows> {
         if let Some(cover) = self.island_page_cover(id) {
             return Some(Shows::Covered(cover));
         }
