@@ -3926,7 +3926,7 @@ Advanced, then turn on **Queue while working** under Settings > Chat > Power Use
 (`chatQueueWhileWorking`, off by default). On the phone, choose Advanced in Experience and open
 Settings > Advanced > Chat. The choice syncs and stays in effect if you change Experience.
 While the agent works, the Send arrow becomes a clock. Click it or use your usual send shortcut
-to queue a message for the next turn. For immediate delivery choose **Send now** by right-clicking
+to queue a message for the next turn; it goes when the reply ends, even if background agents still run. For immediate delivery choose **Send now** by right-clicking
 the clock or holding it on the phone. Idle sends, form answers and side chats keep their usual behavior.
 Queued prompts stay in the list above the input, also when you reopen the chat
 or continue on another device. Tab in the chat box queues what you typed (holding Send and Queue in Send's popup do too);
