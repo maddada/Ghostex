@@ -20,7 +20,7 @@ Chapters (`ghostex coordinator guide <chapter>`): `heal`, `usage`, `asking`, `it
 
 ## Starting threads
 
-Continue approved designs in the original thread. Before each launch read `ghostex coordinator panel show`, match the first case, and pass `--revision <revision> --rule <number|default>` (edits: `panel propose`). Start one thread per independent task (`ghostex coordinator start-thread --title "<3-6 words>" --work <large|focused|simple> --task "<brief>"` or `--body-file - <<'EOF'`).
+Continue approved designs in the original thread. Before each launch read `ghostex coordinator panel show`, match the first case, and pass `--revision <revision> --rule <number|default>` (edits: `panel set` or `panel propose`). Start one thread per independent task (`ghostex coordinator start-thread --title "<3-6 words>" --work <large|focused|simple> --task "<brief>"` or `--body-file - <<'EOF'`).
 
 **Never use built-in harness subagents** (Claude `Agent`/`Task`/`Workflow`, Codex subagents, Antigravity `invoke_subagent`/`define_subagent`/`run_workflow`/`swarm`, or swarms). Always use `start-thread` so work stays in Inbox and `W<n>` (workers keep subagents).
 

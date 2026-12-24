@@ -16,7 +16,12 @@
 //! way. The real call names the hold (`heldAs`), which drops the copy, and goes out under the
 //! copy's own `sendRequestId`: when the connection was gone for a while and the copy went out
 //! first, gxserver's send ledger answers the call and its retries (`questions/unreachable_retry.rs`)
-//! with the copy's result. An older gxserver refuses the hold, which costs only that safety.
+//! with the copy's result.
+//!
+//! CDXC:Coordinators 2026-12-24 WHY:
+//! A gxserver without the hold (14.1.0 and older) answers `notFound`; any other refusal comes from one that has it, and the wait goes on. The phone's clock stops in the
+//! background, so an answer waiting only here is not sent when the app is closed inside the wait.
+//! There the answer goes out at once, without Undo, as it did before Undo came.
 
 use serde_json::{json, Value};
 
@@ -48,6 +53,8 @@ pub struct Held {
     command: String,
     /// The holds gxserver keeps for it, one per call the command makes.
     holds: Vec<Hold>,
+    /// The calls that asked for them.
+    requests: Vec<u64>,
     /// Its page is marked read once the words went out (a Reply on a finished page).
     read_after: Option<String>,
     until_ms: i64,
@@ -176,6 +183,7 @@ pub(super) fn hold(
     }
     let now = context.now_millis();
     let mut holds = Vec::new();
+    let mut requests = Vec::new();
     for (index, (method, body, then)) in calls.into_iter().enumerate() {
         let name = |call: &Value| call["sendRequestId"].as_str().map(str::to_string);
         let send_request_id = name(&body);
@@ -188,6 +196,7 @@ pub(super) fn hold(
             .inbox_catch_up
             .hold_requests
             .push(request_id);
+        requests.push(request_id);
         effects.push(Effect::SendRpc {
             request_id,
             method: ChatRpcMethod::HoldSessionChatAnswer,
@@ -219,6 +228,7 @@ pub(super) fn hold(
         item: item.to_string(),
         command: serde_json::to_string(action).unwrap_or_default(),
         holds,
+        requests,
         read_after,
         until_ms: now + UNDO_MS,
     });
@@ -443,7 +453,20 @@ pub(crate) fn settle(
     if let Some(at) = run.hold_requests.iter().position(|id| *id == request_id) {
         run.hold_requests.remove(at);
         state.core.claim_refusal();
-        return Vec::new();
+        let unknown = matches!(
+            outcome,
+            RpcOutcome::Err { code, .. }
+                if matches!(code.as_deref(), Some("notFound" | "unknownEndpoint"))
+        );
+        let waiting = run
+            .held
+            .as_ref()
+            .is_some_and(|held| held.requests.contains(&request_id));
+        return if unknown && waiting {
+            flush(state, context)
+        } else {
+            Vec::new()
+        };
     }
     let Some(at) = run
         .sent
