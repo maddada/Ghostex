@@ -309,9 +309,15 @@ fn is_compaction_output(line: &str) -> bool {
 /// but a hook another tool registered answers `{}` (or any object), and matching the JSON demoted the
 /// whole row to a raw "Local command output" marker whenever a second hook was installed. Only "ran
 /// and succeeded" matters here; a failed receipt still falls through and stays readable.
-fn is_post_compact_success(line: &str) -> bool {
+///
+/// CDXC:SessionChat 2026-12-24 WHY:
+/// A PreCompact hook leaves the same receipt before the PostCompact ones, and one that printed nothing ends at "completed successfully" with no colon. Native Claude chats run one of Ghostex's own (server/src/acp/claude_session_start_hook.rs), so every compaction of theirs read as an ordinary command: a coordinator was told that an idle thread it had finished with "finished its turn, but its final message could not be read" (G5hii, G9cfn, G7flu).
+fn is_compact_hook_success(line: &str) -> bool {
     let lower = ascii_lower(line);
-    let Some(rest) = lower.strip_prefix("postcompact") else {
+    let Some(rest) = COMPACT_HOOKS
+        .iter()
+        .find_map(|hook| lower.strip_prefix(hook))
+    else {
         return false;
     };
     let space = leading_space_len(rest);
@@ -321,32 +327,42 @@ fn is_post_compact_success(line: &str) -> bool {
     let Some(rest) = rest[space..].strip_prefix('[') else {
         return false;
     };
-    // `\[.*\]\s+completed successfully:`: any bracket can close the list, so a `]` inside the
+    // `\[.*\]\s+completed successfully(:|$)`: any bracket can close the list, so a `]` inside the
     // hook's command does not hide the one the status follows.
     rest.match_indices(']').any(|(close, _)| {
         let tail = &rest[close + 1..];
         let space = leading_space_len(tail);
-        space > 0 && tail[space..].starts_with("completed successfully:")
+        space > 0
+            && tail[space..]
+                .strip_prefix("completed successfully")
+                .is_some_and(|after| after.is_empty() || after.starts_with(':'))
     })
 }
 
-/// Where each PostCompact receipt starts in one line of `/compact`'s output: a `PostCompact`
-/// word, at the start or after a space, followed by spaces and the `[` of its command list.
-fn post_compact_receipt_starts(line: &str) -> Vec<usize> {
+/// The hooks that leave a receipt under `/compact`, as the receipt names them, in lower case.
+const COMPACT_HOOKS: [&str; 2] = ["precompact", "postcompact"];
+
+/// Where each hook's receipt starts in one line of `/compact`'s output: a `PreCompact` or
+/// `PostCompact` word, at the start or after a space, followed by spaces and the `[` of its
+/// command list.
+fn compact_receipt_starts(line: &str) -> Vec<usize> {
     let lower = ascii_lower(line);
-    lower
-        .match_indices("postcompact")
-        .map(|(at, _)| at)
-        .filter(|&at| {
+    let mut starts: Vec<usize> = COMPACT_HOOKS
+        .iter()
+        .flat_map(|hook| lower.match_indices(hook))
+        .filter(|&(at, hook)| {
             let after_space = lower[..at]
                 .chars()
                 .next_back()
                 .is_none_or(crate::transcript::jsstr::is_js_space);
-            let rest = &lower[at + "postcompact".len()..];
+            let rest = &lower[at + hook.len()..];
             let space = leading_space_len(rest);
             after_space && space > 0 && rest[space..].starts_with('[')
         })
-        .collect()
+        .map(|(at, _)| at)
+        .collect();
+    starts.sort_unstable();
+    starts
 }
 
 /*
@@ -398,7 +414,7 @@ fn is_compaction_command_output(text: &str) -> bool {
     let lines: Vec<&str> = split_newlines(&body)
         .into_iter()
         .flat_map(|line| {
-            let starts = post_compact_receipt_starts(line);
+            let starts = compact_receipt_starts(line);
             let bounds: Vec<usize> = std::iter::once(0)
                 .chain(starts)
                 .chain(std::iter::once(line.len()))
@@ -417,7 +433,7 @@ fn is_compaction_command_output(text: &str) -> bool {
     is_compaction_output(completion)
         && hook_results
             .iter()
-            .all(|line| is_post_compact_success(line))
+            .all(|line| is_compact_hook_success(line))
 }
 
 /// What `/model`'s local-command output said.

@@ -1003,6 +1003,28 @@
       "agentWritable": true
     },
     {
+      "key": "sidebarWhenClosed",
+      "title": "When the sidebar is closed",
+      "subtitle": "Hide the sidebar fully (the default), or keep a narrow column of your lanes or projects beside the icons. Also in the menu that opens when you right-click Toggle sidebar.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "enum",
+      "default": "hidden",
+      "options": [
+        {
+          "label": "Keep a narrow column",
+          "value": "column"
+        },
+        {
+          "label": "Hide it fully",
+          "value": "hidden"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "sidebarSeparateByMachine",
       "title": "Computers",
       "subtitle": "One list (the default): every connected computer in one list, where a project on several computers is one entry with the sessions of all of them, and Spaces and project groups are shared by all of them. A tab each: one computer at a time, each with its own tab, project list and Spaces.",
@@ -16268,6 +16290,17 @@
       "key": "computerIcon",
       "title": "Icon",
       "subtitle": "The computer's icon beside its name in the sidebar and the chat; kept on the computer, so your phone and other computers show it too.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "currentMachine",
+      "sectionTitle": "This computer",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "computerLetters",
+      "title": "Letters",
+      "subtitle": "Up to two characters on a computer's icon, everywhere the icon shows, such as 14 and 16 for two Macs; kept on the computer, so your phone and other computers show them too. Empty, there are none.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",

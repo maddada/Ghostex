@@ -287,11 +287,15 @@ fn reuse_caches(main: &Path) -> Res {
 }
 
 /// The Ghostty library every desktop link reads (`apps/desktop/build.rs`, `GHOSTTYKIT_ARCHIVE`).
-///
+pub(crate) const KIT: &str = ".dependencies/ghostty/macos/GhosttyKit.xcframework";
+const ARCHIVE: &str = "macos-arm64_x86_64/ghostty-internal.a";
+
+pub(crate) fn ghosttykit_is_built() -> bool {
+    root().join(KIT).join(ARCHIVE).is_file()
+}
+
 /// CDXC:Build 2026-11-25 WHY: GhosttyKit.xcframework is an ignored build output that no dev build makes (`validate_ghosttykit_archive` in apps/desktop/scripts/build-macos-app.sh only checks for it), so `cargo test` and `cargo build` in apps/desktop failed to link in every fresh worktree. The main checkout's copy is cloned, not linked: a rebuild here must not overwrite the main checkout's.
 fn reuse_ghosttykit(main: Option<&Path>) -> Res {
-    const KIT: &str = ".dependencies/ghostty/macos/GhosttyKit.xcframework";
-    const ARCHIVE: &str = "macos-arm64_x86_64/ghostty-internal.a";
     let target = root().join(KIT);
     if target.join(ARCHIVE).is_file() {
         println!("==> {KIT}: already here");
@@ -330,8 +334,13 @@ fn reuse_ghosttykit(main: Option<&Path>) -> Res {
 fn print_ghosttykit_build_hint() {
     println!(
         "    Build it (needs the Zig Ghostty pins and the Metal toolchain, see apps/desktop/scripts/build-macos-app.sh `validate_ghosttykit_archive`):
-      (cd .dependencies/ghostty && DEVELOPER_DIR=\"$(xcode-select -p)\" SDKROOT=\"$(xcrun --sdk macosx --show-sdk-path)\" GHOSTTY_METAL_DEVELOPER_DIR=\"$(xcode-select -p)\" zig build -Demit-xcframework -Dxcframework-target=universal -Demit-macos-app=false -Doptimize=ReleaseSafe)"
+{}",
+        ghosttykit_build_command()
     );
+}
+
+pub(crate) fn ghosttykit_build_command() -> &'static str {
+    "      (cd .dependencies/ghostty && DEVELOPER_DIR=\"$(xcode-select -p)\" SDKROOT=\"$(xcrun --sdk macosx --show-sdk-path)\" GHOSTTY_METAL_DEVELOPER_DIR=\"$(xcode-select -p)\" zig build -Demit-xcframework -Dxcframework-target=universal -Demit-macos-app=false -Doptimize=ReleaseSafe)"
 }
 
 /// A ReleaseSafe zmx in `.dependencies/zmx/zig-out/bin`, where the start and `test-server` look for it. On macOS the start's own script builds it, so the SDK workarounds stay in one place.
