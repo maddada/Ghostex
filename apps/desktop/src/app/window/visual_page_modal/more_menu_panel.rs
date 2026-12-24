@@ -76,7 +76,7 @@ pub(crate) fn menu_lines(
     star: Option<bool>,
     reference: (bool, bool),
     ask_for_changes: bool,
-    withdraw: bool,
+    dismiss: bool,
     theme: Option<&str>,
 ) -> Vec<MenuLine> {
     let row = |label, icon| {
@@ -112,9 +112,13 @@ pub(crate) fn menu_lines(
             checked: false,
         }));
     }
+    // The Inbox row's Dismiss, beside Snooze as there (gx-chat-core `extras/inbox_menu.rs`).
+    if dismiss {
+        this_page.push(row("Dismiss", "titlebar/x.svg"));
+    }
     // CDXC:SessionChat 2026-11-16 DECISION: the user picked the ⋯ menu for the page window's
     // star (Q3545 on the star-resources page); the rest is on gx-chat-core questions/later.rs
-    // `starred_page_ids`. It follows Snooze, which stays first so its lengths line up with it.
+    // `starred_page_ids`. It follows Snooze (which stays first so its lengths line up with it) and Dismiss.
     match star {
         Some(true) => this_page.push(row("Unstar page", "titlebar/star-filled.svg")),
         Some(false) => this_page.push(row("Star page", "titlebar/star.svg")),
@@ -132,14 +136,9 @@ pub(crate) fn menu_lines(
         lines.extend(this_page);
         lines.push(MenuLine::Separator);
     }
-    if ask_for_changes || withdraw {
+    if ask_for_changes {
         lines.push(MenuLine::Heading("Ask the agent"));
-        if ask_for_changes {
-            lines.push(row("Ask for changes\u{2026}", "titlebar/edit.svg"));
-        }
-        if withdraw {
-            lines.push(row("Withdraw page", "titlebar/file-minus.svg"));
-        }
+        lines.push(row("Ask for changes\u{2026}", "titlebar/edit.svg"));
         lines.push(MenuLine::Separator);
     }
     // The page's Dark / Light switch lives here, not on the page (CDXC:SessionChat 2026-12-06

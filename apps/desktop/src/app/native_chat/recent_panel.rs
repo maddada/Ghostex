@@ -161,7 +161,7 @@ impl NativeChatView {
                     gpui::MouseButton::Right,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        let rows = this.row_menu(&menu_row, cx);
+                        let rows = Self::row_menu(&menu_row);
                         this.show_dock_row_menu(rows, event.position, window, cx);
                     }),
                 )

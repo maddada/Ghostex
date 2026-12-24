@@ -228,7 +228,7 @@ pub struct PanelsState {
     pub board_focus: Option<(String, u64)>,
     /// The Work panel group briefly highlighted when a count in the Inbox header was clicked (Q4681).
     pub board_focus_group: Option<String>,
-    /// What the last Seen, Not needed or Clear Inbox press cleared, kept for its Undo toast so Undo
+    /// What the last Seen, Dismiss or Clear Inbox press cleared, kept for its Undo toast so Undo
     /// brings back exactly those (`extras::actions`, `MarkAllInboxRead`).
     pub last_mark_all_read: Option<MarkAllReadUndo>,
     /// The Autopilot pill's save in flight, and what it showed before it flipped
@@ -390,9 +390,6 @@ pub enum PendingBoardChange {
     Approve,
     UndoApprove,
     ReviewOpened,
-    NothingToCheck {
-        id_lower: String,
-    },
     MarkNoteSeen {
         key: String,
         id_lower: String,
@@ -472,7 +469,7 @@ impl PanelsState {
     }
 }
 
-/// What one Seen, Not needed or Clear Inbox press cleared, so its Undo toast restores exactly
+/// What one Seen, Dismiss or Clear Inbox press cleared, so its Undo toast restores exactly
 /// those: each page with the name the agent was going to be told (`later::dismissal_name`), and
 /// each to-do by its tag.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
