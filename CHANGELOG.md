@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Submit on a Live page is always in reach.** On the computer it floats at the bottom right while you scroll, with a row of its own at the end so it never covers the last answer. The buttons at the top now have the same order from the edge on both sides, and Skip all is gone from Live pages and from the questions in a chat, on the computer and the phone. A question you leave blank is still sent as skipped.
 - **Flow: a three-dot menu next to the close button on every chat island.** Hover the top right of a chat island and click the three dots to open the chat's menu right there, without leaving the island or right-clicking its bar.
 - **One chat, whichever agent or computer it's on.** Pick another agent's model and the same chat goes on with it: same row, same title, same place, everything you both said still there. A line shows where it changed, like "Switched from Claude to Codex". Switch back and the first agent picks up its own conversation, with only what it missed. Ghostex asks first only while the agent is working.
 - **Coordinators, their threads, GBots, Ghostex AI and Cloud Box chats change agent in the same chat too.** A coordinator keeps its goal, memory and threads, a thread its task, a GBot its instructions and approval level. Change Agent on Ghostex AI no longer starts a new chat. When a thread runs out of usage, Switch to Claude (or Codex) carries the same thread on.

@@ -39,7 +39,6 @@ pub(crate) enum MoreAction {
     Snooze,
     Dismiss,
     AskForChanges,
-    SkipAll,
     CopyReference,
     ShareLink,
     OpenInBrowser,
@@ -87,9 +86,8 @@ pub(crate) struct MenuOffers {
     pub(crate) snooze: bool,
     /// The page is still on a list.
     pub(crate) dismiss: bool,
-    /// The page's bar has no button for these (send_bar.rs).
+    /// The page's bar has no button for it (send_bar.rs).
     pub(crate) ask_for_changes: bool,
-    pub(crate) skip_all: bool,
     pub(crate) copy_reference: bool,
     /// Whether the page is starred; `None` while its session is not known.
     pub(crate) starred: Option<bool>,
@@ -124,21 +122,12 @@ pub(crate) fn menu_lines(offers: MenuOffers) -> Vec<MenuLine> {
     if offers.dismiss {
         lines.push(row(MoreAction::Dismiss, "Dismiss", "titlebar/x.svg"));
     }
-    if offers.ask_for_changes || offers.skip_all {
-        lines.push(MenuLine::Heading("Tell the agent"));
-    }
     if offers.ask_for_changes {
+        lines.push(MenuLine::Heading("Tell the agent"));
         lines.push(row(
             MoreAction::AskForChanges,
             "Ask for changes\u{2026}",
             "titlebar/edit.svg",
-        ));
-    }
-    if offers.skip_all {
-        lines.push(row(
-            MoreAction::SkipAll,
-            "Skip all",
-            "titlebar/arrow-right.svg",
         ));
     }
     lines.push(MenuLine::Heading("Use elsewhere"));

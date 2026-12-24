@@ -91,7 +91,6 @@ impl GpuiVisualPageModalWindow {
             snooze: self.can_snooze(),
             dismiss: self.can_dismiss(),
             ask_for_changes: self.offers_ask_for_changes(),
-            skip_all: self.send_bar.skip_all_folded(),
             copy_reference: self.page_id.is_some(),
             starred: self.star_state(),
             light: self.page_theme.map(|theme| theme == "light"),
@@ -421,7 +420,6 @@ impl GpuiVisualPageModalWindow {
                     });
                 }
             }
-            MoreAction::SkipAll => self.press_send_bar("skip", cx),
             MoreAction::Dismiss => self.dismiss_page(cx),
             MoreAction::Star => self.star_page(cx),
             MoreAction::Snooze | MoreAction::More | MoreAction::LightTheme => {}

@@ -177,7 +177,7 @@ pub(crate) fn is_page_hand_off(message: &Value) -> bool {
     matches!(message["type"].as_str(), Some("submit" | "change"))
 }
 
-/// Queues a Live page's Send / Skip all / Seen / Archive, or its request for a change, into the
+/// Queues a Live page's Send / Seen / Archive, or its request for a change, into the
 /// pending actions queue and notifies every open chat view on that computer in the same turn.
 /// `message` is the page's hand-off (`is_page_hand_off`) and `body` what it would post.
 pub(crate) fn enqueue_live_page_hand_off(
