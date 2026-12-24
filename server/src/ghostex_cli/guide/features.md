@@ -6286,14 +6286,24 @@ version of the Projects features in Cursor and Claude Code.
   chat**, which point at the work item it reports. Point at a status on the
   computer and its time turns into a check: click it to mark it **Seen**; the
   phone shows that check at the end of every status. Statuses have no
-  right-click menu or swipe. Statuses are split into two sections:
-  **Suggestions** (the coordinator's ideas, which want an answer) and
-  **Finished** (one row per finished piece of work, which opens its report page
-  when it has one, plus other short statuses). Progress on work still running
-  shows on its row in **In progress**, never as a status. Each shows its three newest, then **N more**, and its
-  header's double-check button, **Mark all as read** (on the computer, Finished shows it while you point at its header;
-  a long press shows the name on the phone),
-  marks that section's statuses seen. Click a
+  right-click menu or swipe. Statuses are split into three sections:
+  **Suggestions** (the coordinator's ideas, which want an answer),
+  **Review** (what you should look at) and **Finished** (news you only need to
+  read). Ghostex puts something under Review when it is a new Live page, has
+  pictures, or belongs to a pull request that is not merged yet, and an agent
+  can put anything else there with a line saying what to check. Each Review row
+  has a blue icon, a tag that says why it is there (**Page**, **Pictures**,
+  **Not merged** or **To check**) and one button: **Open**, which turns into
+  **Approve** once you opened it. An opened one stays, dimmed, until you press
+  **Approve**. Approving means go ahead: the agent is told, and merges what was
+  waiting for you. Right-click a row (long press on the phone) for **Approve**
+  or **Nothing to check**, which moves it down to Finished. When its pull
+  request is merged and nothing else is left to look at, it moves down by itself. Progress on work still running
+  shows on its row in **In progress**, never as a status. Review shows everything in it; the others show their three newest, then
+  **N more**. The two checks on a section's header clear that section only: **Approve
+  all** on Review and **Mark seen** on Finished (on the computer they show while
+  you point at the header; a long press shows the name on the phone). Both leave
+  **Undo** for 8 seconds, and agents hear of an approval only after that. Click a
   section's header (tap it on the phone) to fold it away; it stays folded while
   the app runs. When a finished piece of work already has a report page, only
   the page shows: no separate Done card. Landed code or builds (`--landed
@@ -6304,16 +6314,16 @@ version of the Projects features in Cursor and Claude Code.
   Done card under **Finished** by default; routine `--landed none` triage,
   handoffs, and answered-page wrap-ups with no external link stay quiet in
   **Recent** right after you answered that item's Live page or ask (and
-  `--no-status` skips posting a status card). Opening a status page counts as
-  reading it, so it moves to Recent, as one marked Seen or read with Read, Catch
-  up or Mark all as read does. Agents send a to-do style status with `ghostex
+  `--no-status` skips posting a status card). One you approved, marked Seen or read in Catch
+  up moves to Recent. Agents send a to-do style status with `ghostex
   needs-you status "<outcome>" --detail "<markdown>"`. A coordinator's
   suggestion (bulb icon, `ghostex coordinator suggest`) opens with **Not now**,
   **Reply** and **Do it** instead of Seen: **Do it** tells the coordinator to go
   ahead, **Reply** opens the usual reply box to send it your own words (or
   put them in the chat box), and **Not now** only clears it. The card leaves at once and the message
   is retried on its own; you get a ping only if it can't be delivered. Statuses never count in the pink number, make a sound or
-  send a notification, and the Inbox's header doesn't count them. Open, the
+  send a notification. While the Inbox is folded, its bar says how many wait in
+  Review (an eye and **3 to review**; click it to open them); what is finished is not counted. Open, the
   header shows only **Inbox**, since each section counts itself. While the
   pointer is over the open Inbox's list (a finger on it on the phone), its pings
   and statuses keep their places so a click never lands on the wrong one; ones
@@ -6328,7 +6338,7 @@ version of the Projects features in Cursor and Claude Code.
   open or folded) or Ctrl+Option+U (Ctrl+Alt+Shift+U on Windows and Linux), goes
   through everything one at a time in one card of a
   fixed size centered over the window (the whole screen on the phone). It follows
-  the Inbox order, starting with **Pings** and then **Finished**, and its top says
+  the Inbox order, starting with **Pings**, then **Review** and then **Finished**, and its top says
   how many of each are left. Every item names the thread it came from and, under
   **You asked for this**, the message of yours that led to it. On a wide screen
   the list beside the card highlights the current item. Click another item to jump
@@ -6337,14 +6347,14 @@ version of the Projects features in Cursor and Claude Code.
   (on the phone, tap **Open page**); Cmd+F (Ctrl+F on Windows and Linux) finds text in
   it, and the bar's Reply and Read stand in for the page's own. A bar at the
   card's bottom holds every action:
-  → or **Read** (swipe right on the phone) reads a status, ← or **Later** (swipe
+  → or **Read** (**Approve** on something to review; swipe right on the phone) reads a status, ← or **Later** (swipe
   left) keeps it in the Inbox, **Snooze** (S) works on every item, finished ones
   and approvals included, **Undo** (Z) takes back the last one, O opens
   the status's link (an issue, a pull request or a page), R replies, D shows or
   hides its details, and Enter (or **Pop out** in the card's **⋯** menu, top
   right) opens the page in its own window. Hovering a button shows its key.
-  The double check beside **Finished** (**Mark all as read** on the phone) reads
-  every finished item at once, with Undo.
+  The double check beside **Review** approves everything there at once, and the one
+  beside **Finished** (**Mark seen** on the phone) reads every finished item, both with Undo.
   Opening Catch up, Later, Read, Open Link, Reply, Details, Undo and the number keys
   can be changed in Settings > Hotkeys (the Catch up rows), and Snooze with the
   Inbox's Snooze row; Enter and Escape stay fixed.
@@ -6411,8 +6421,8 @@ version of the Projects features in Cursor and Claude Code.
   the row); a group of pages from one turn has **All seen**. The Inbox header's
   ⋯ has **Mark everything as read**, which marks every page that only waits to
   be seen as seen, every such to-do as not needed and every ping read at once:
-  questions stay, nothing is deleted, and seen pages stay in the chat box's
-  Resources pill. After Mark everything as read or a section's Mark all as read,
+  questions and what is under Review stay, nothing is deleted, and seen pages stay in the chat box's
+  Resources pill. After Mark everything as read or a section's two checks,
   a small toast just above the Inbox says what was marked ("Marked 3
   pings read") with **Undo** for 8 seconds (it waits while the pointer is on
   it), which brings back exactly those rows, unread again on every device, and
@@ -9585,6 +9595,16 @@ notification (on a Mac; That window by default, or Whole screen), Lock this
 computer when sharing ends (off by default) and the devices you always allow,
 each with Remove. Those rows hide while Remote screen is off.
 
+If scrolling goes the wrong way on a computer you view, turn on Reverse mouse
+scrolling or Reverse trackpad scrolling in Settings > Devices > Remote screen on
+the computer you view from (`remoteScreenReverseMouseScroll`,
+`remoteScreenReverseTrackpadScroll`; both off by default, and there also while
+Allow remote screen is off). They change only what is sent to the other
+computer, never scrolling in Ghostex. A Magic Mouse counts as a trackpad. From
+a Mac or Windows, the computer you view needs this version of Ghostex too. The
+phone has the same two switches, for a mouse or trackpad connected to it, in an
+open screen's settings.
+
 You don't have to be at a computer to turn its Remote screen on. While another
 of your computers is connected and has Remote screen off, its card in
 Settings > Devices and its dialog there show Turn on (Turn on Remote
@@ -10097,23 +10117,25 @@ The ? pill on the chat's working row opens Chat Resources, a list of the chat's
 generated content: Ghostex forms, Live pages (with or without questions) and Ghostex visuals,
 each row marked by its icon. A small dropdown at the top right, on the header's
 line, picks what it shows: All, Pages, Forms or Visuals, with their counts. Items
-sit in folding groups (Unanswered, Earlier, and for a coordinator Worker pages):
-Unanswered lists waiting questions and For later items oldest first, while Earlier
-holds answered forms, pages, visuals, and withdrawn or canceled items newest first,
-each with its icon, title, tags and time; click a row to open or jump to it.
+sit in two folding groups, each newest first: Unanswered lists the questions that wait
+for you, then your For later items; Earlier holds everything else, such as answered
+forms, visuals and pages that ask nothing. Each row has its icon, title and time;
+click it to open or jump to it.
+The search field at the top filters the list as you type, by title, Worker name or Q
+number.
 On the computer the list opens when you rest the pointer on the pill, and a click
 on the pill still steps to the previous unanswered question; on the phone a tap
 opens it. The pill says just Resources and stays while the chat has anything to
 list, with a number only while a question is unanswered (none: just its word).
 The count and the list cover the whole conversation, including what the chat hasn't
-loaded. A coordinator's list also has Worker pages: the pages its Workers posted,
+loaded. The count is the questions your Inbox shows as waiting; a page that asks
+nothing is never counted. A coordinator's list also has the pages its Workers posted,
 closed Workers included, each with the Worker's name. In Coordinator v2, replies
 go directly to the thread that asked. In older coordinators, you can review the
 page here and reply in the coordinator's chat. When answers are disabled, hover
 over, focus or tap the info icon at the top right to see why and where to reply.
-Each group (Unanswered, Earlier, Worker pages) shows its newest 30 rows at first
-(Unanswered always in full) with its own "Show all N" under them, which loads the
-rest; a folded group shows none.
+Unanswered always shows in full. Earlier shows its newest 30 rows at first with
+"Show all N" under them, which loads the rest.
 Star a page to find it again: on the computer, Star page in the ⋯ menu at the right end
 of its card's window bar, the star on its row in Chat Resources (shown while the
 pointer is on the row), or Star page in its window's ⋯ menu; on the phone, Star in
@@ -11928,8 +11950,9 @@ With transparency on, popups show the same glass as the main window. Popups
 open again with their tabs at the next launch. Browser tabs stay in the main
 window. A popup shows sessions of the project the main window is on; a session
 of another project shows a card until the main window switches to its project.
-Popups are part of Classic: while the window shows Ghostex Flow there is no
-Popout, and open popups close and come back when you return to Classic.
+Popups stay open when you go from Classic to Ghostex Flow and back. In Flow a
+popup shows its sessions whichever lane or project you are in (see **Popout in
+Flow** there).
 
 Hotkey: Session: Popout (`popOutPane`) pops the focused pane's session out, or
 brings it back when it is already in a popup.
@@ -12094,9 +12117,17 @@ another agent, and when. The list of lanes also says who put a chat where it is.
 The Inbox works in Flow too: its row under **New chat** opens it in the strip's place, and a
 click on one of its rows opens that chat as an island. **Catch up** goes from island to island.
 
+**Popout in Flow** moves a chat or a terminal out of its lane into a small window of its own,
+the same one as in Classic, with its tabs, Keep on Top and Bring Back. Right-click an island's
+bar or a session in the sidebar and choose **Popout**, Option-click the session, or use the
+Session: Popout hotkey (`popOutPane`) for the island you are in. The window has nothing to do
+with lanes: going to another lane or Space, zooming out and closing islands leave it as it is.
+Clicking the session in the sidebar brings its window to the front. **Bring Back** shows it as an
+island in its lane again; closing the window puts it back there too, without moving you. Web
+pages stay in the lanes.
+
 The views, browser tabs, the Commands pane, Claude cloud sessions and Cloud Boxes still
 open in Classic, and opening a view from the rail or a link switches back to it.
-Popout is not in Flow yet either; popups you have open come back with Classic.
 
 Related settings: `islandsEnabled`, `preferredAgentInterface`, `confirmSessionClose`,
 `panelAnimationSpeed`, `flowSwipeKeys`, `flowSidewaysWheelKeys`.

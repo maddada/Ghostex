@@ -782,9 +782,12 @@ impl ControlPanel {
                 .child(self.btn("list", "Back to rules", false, |t, _| t.go(""), cx))
                 .into_any_element();
         }
-        if !self.edit.is_empty() {
+        // A path the draft no longer has draws the list of rules.
+        let edited = (!self.edit.is_empty())
+            .then(|| self.draft.pointer(&self.edit).cloned())
+            .flatten();
+        if let Some(r) = edited {
             let fallback = self.edit.ends_with("fallback");
-            let r = self.draft.pointer(&self.edit).unwrap().clone();
             let i = self
                 .edit
                 .rsplit('/')
@@ -1693,6 +1696,8 @@ impl Render for ControlPanel {
                         |t, _| {
                             t.draft = t.data["pending"]["draft"].clone();
                             t.proposal = true;
+                            // The rule that was open may not exist in the proposal.
+                            t.edit.clear();
                             t.go("review")
                         },
                         cx,

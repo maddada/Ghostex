@@ -17,9 +17,11 @@ use super::lanes::LaneAsked;
 use super::lone_pages::LonePage;
 use super::page_bar::PageAsked;
 use super::pages::IslandPage;
+use super::popouts::PoppedOut;
 use super::saved::{self, Contents};
 use super::stage::{
-    CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place, SlideEnded, StageChanged,
+    CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place, PopOutAsked, SlideEnded,
+    StageChanged,
 };
 use super::terminals::IslandTerminal;
 use crate::GhostexGpuiApp;
@@ -47,6 +49,8 @@ pub(crate) struct Islands {
     pub(super) chats: HashMap<ContentId, IslandChat>,
     pub(super) terminals: HashMap<ContentId, IslandTerminal>,
     pub(super) pages: HashMap<ContentId, IslandPage>,
+    /// The chats and terminals that are in a popup instead of a lane.
+    pub(super) popped: HashMap<ContentId, PoppedOut>,
     /// Pages agents opened, which run in no island until the user asks to see them.
     pub(super) unseen: BTreeSet<ContentId>,
     /// Those the sidebar lists, as it was last told.
@@ -92,6 +96,7 @@ impl Islands {
             chats: HashMap::new(),
             terminals: HashMap::new(),
             pages: HashMap::new(),
+            popped: HashMap::new(),
             unseen: BTreeSet::new(),
             lone_pages: Vec::new(),
             terminal_osc_states: HashMap::new(),
@@ -145,9 +150,9 @@ impl GhostexGpuiApp {
             self.set_shell_focus(ShellFocusTarget::AgentsPane(
                 self.agents_workspace.focused_pane,
             ));
-            self.rest_session_popups(cx);
             self.islands_stage(cx);
             self.islands.lanes.back = true;
+            self.session_popup_settle(cx);
             self.islands_reconcile(cx);
             if let Some(session) = self.islands_focused_session().cloned() {
                 self.gx_store_space_stays_for(&session);
@@ -156,7 +161,7 @@ impl GhostexGpuiApp {
             self.islands_rest(cx);
             self.islands_reconcile(cx);
             self.return_to_todays_window(cx);
-            self.reopen_saved_session_popups(false, cx);
+            self.session_popup_settle(cx);
             self.islands.keyboard_left_behind = true;
         }
         // Every page, terminal and chat of today's window asks whether it is on screen
@@ -272,6 +277,10 @@ impl GhostexGpuiApp {
         .detach();
         cx.subscribe(&stage, |this, _, other: &OtherViewAsked, cx| {
             this.handoff_agents_session_chat_mode(shell_id(other.0), cx);
+        })
+        .detach();
+        cx.subscribe(&stage, |this, _, asked: &PopOutAsked, cx| {
+            this.islands_pop_out(asked.0, cx);
         })
         .detach();
         cx.subscribe(&stage, |this, _, asked: &LaneAsked, cx| {

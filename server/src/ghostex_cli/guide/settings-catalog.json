@@ -16618,6 +16618,30 @@
       "agentWritable": false
     },
     {
+      "key": "remoteScreenReverseMouseScroll",
+      "title": "Reverse mouse scrolling",
+      "subtitle": "Flips the mouse wheel while you view another computer's screen from this one.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenReverseTrackpadScroll",
+      "title": "Reverse trackpad scrolling",
+      "subtitle": "Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
       "key": "easyConnectRelay",
       "title": "Relay",
       "subtitle": "Where phones meet this computer: Ghostex's relay first with Tailscale's public relays as fallback, public relays only, or a relay you run.",
