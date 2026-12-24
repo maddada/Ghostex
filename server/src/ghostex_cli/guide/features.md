@@ -11963,7 +11963,8 @@ working on. Every project is a lane of its own from the start, and you put lanes
 when several projects are one piece of work. Turn it on in
 Settings > Extensions > Beta. Two buttons then sit at the top of the rail: **Classic**
 is the window you know, and **Flow (beta)** is the new one. Switching between them
-changes nothing in either, and each window remembers what was open in it.
+changes nothing in either, and each window remembers what was open in it. The first time,
+Flow opens with the chat you had open in Classic.
 
 Lanes in the sidebar: Flow lists the lanes of the Space you picked, the same Spaces as in
 Classic, each with its chats under it. They come in the order Classic has their
@@ -12090,10 +12091,10 @@ menu has **Terminal View** and **Chat View** to change over. A terminal in an is
 as it does in Classic: two fingers up or down scroll its history, and sideways they move
 the lane. The same terminal can be open in Classic too; the window you use sets its size.
 
-Inside a lane, swipe sideways with two fingers to move along it; click a slice at the
-edge to bring that island in. Drag an island by its bar to move it, above or below
+Inside a lane, swipe sideways with two fingers to move along it, one island a swipe; click a
+slice at the edge to bring that island in. Drag an island by its bar to move it, above or below
 another one too, or onto another one to join them as tabs. Drag the gap between two
-islands to share the room differently, or double-click it to even them out. The buttons
+islands to make one wider and the other narrower, or double-click it to even them out. The buttons
 on an island's bar fill the window with it or close it. Closing an island never closes its
 chat. A terminal without a chat ends with its island, as with a tab in Classic, and
 `confirmSessionClose` decides whether Ghostex asks first. When you close a chat itself and take
@@ -12103,7 +12104,9 @@ With Animations (Settings > Window & Layout > Panels) set to Off, islands go str
 Keys: the Focus Left, Right, Up and Down hotkeys move between islands, and up and down
 between lanes at a lane's edge; Shift with them moves the island
 (Cmd+Option+Shift+arrows), Cmd+Option+Return fills the window, Cmd+Option+M joins the
-island as a tab with the one above or before it, and Close Tab closes it.
+island as a tab with the one above or before it, and Close Tab closes it. Back and Forward
+(Cmd+[ and Cmd+]) go through the chats and terminals you were in, in Flow and in Classic each on
+their own; in a web page they go through that page's own history.
 
 Lanes from a terminal, or by asking any agent: `ghostex lanes` lists the lanes with their
 chats, `ghostex lanes merge "Site" --into "Shop"` puts one in another, and `new`,

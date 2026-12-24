@@ -17,7 +17,7 @@
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -311,45 +311,32 @@ fn run_command(command: &str, folder: &Path) -> Result<String, String> {
     } else {
         ("/bin/sh", "-lc")
     };
-    let mut child = crate::platform::process::background_command(shell)
+    use crate::platform::process::{run_bounded, Keep, RunLimits, Unfinished};
+    let mut check = crate::platform::process::background_command(shell);
+    check
         .arg(flag)
         .arg(command)
         .current_dir(if folder.is_dir() {
             folder
         } else {
             Path::new("/")
-        })
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|error| format!("The check's command did not start: {error}"))?;
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or("The check's command had no output.")?;
-    let reader = std::thread::spawn(move || {
-        let mut output = Vec::new();
-        let _ = (&mut stdout)
-            .take(READ_LIMIT as u64)
-            .read_to_end(&mut output);
-        output
-    });
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-            break status;
-        }
-        if started.elapsed() > CHECK_TIMEOUT {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("The check's command ran longer than a minute and was stopped.".into());
-        }
-        std::thread::sleep(Duration::from_millis(100));
+        });
+    // Bounded to the end of its output too: a check that left a process behind with its output open
+    // was waited on for good, and its routine never ran again until gxserver restarted.
+    let limits = RunLimits {
+        timeout: CHECK_TIMEOUT,
+        stdin: None,
+        stdout: Keep::Head(READ_LIMIT),
+        stderr: Keep::Head(0),
     };
-    let output = reader.join().unwrap_or_default();
-    let code = status.code().unwrap_or(-1).to_string();
-    Ok(hash(&[code.as_bytes(), &output]))
+    let output = run_bounded(check, limits).map_err(|unfinished| match unfinished {
+        Unfinished::Start(error) => format!("The check's command did not start: {error}"),
+        Unfinished::TimedOut(_) | Unfinished::TooLarge(_) => {
+            "The check's command ran longer than a minute and was stopped.".to_string()
+        }
+    })?;
+    let code = output.status.code().unwrap_or(-1).to_string();
+    Ok(hash(&[code.as_bytes(), &output.stdout]))
 }
 
 fn read_url(url: &str) -> Result<String, String> {

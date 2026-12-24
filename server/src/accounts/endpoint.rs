@@ -430,11 +430,26 @@ pub(super) fn dispatch_checked(
                         helpers::tool_label(first.provider.helper())
                     ))
                 })?;
-            let output = crate::platform::process::background_command(binary)
-                .args(["swap", &first.selector, &second.selector])
-                .stdin(std::process::Stdio::null())
-                .output()
-                .map_err(store::error)?;
+            let mut swap = crate::platform::process::background_command(binary);
+            swap.args(["swap", &first.selector, &second.selector]);
+            // It runs while `mutation_gate` is held, so a helper that never answers (a Keychain
+            // prompt nobody sees) would hold every account switch, wake and restart for good. Long,
+            // because ending a swap that is still moving logins is worse than waiting for it.
+            let output = crate::managed_tools::run::output_within(
+                swap,
+                std::time::Duration::from_secs(120),
+            )
+            .map_err(|unfinished| match unfinished {
+                crate::managed_tools::run::Unfinished::Start => store::error(format!(
+                    "{} could not start",
+                    helpers::tool_label(first.provider.helper())
+                )),
+                crate::managed_tools::run::Unfinished::TimedOut(_) => {
+                    DomainStateError::bad_request(
+                        "Swapping these two accounts took too long and was stopped. Check both accounts, then try again.",
+                    )
+                }
+            })?;
             if !output.status.success() {
                 return Err(DomainStateError::bad_request(
                     "Couldn't swap these two accounts. For Claude, stop sessions using either account first, then try again.",

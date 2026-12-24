@@ -6,8 +6,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use base64::Engine as _;
 use serde_json::Value;
@@ -16,8 +16,11 @@ use tempfile::TempDir;
 use super::{mime_for_path, ProviderCallParams, ProviderOutput};
 use crate::media::keys::probe_worker;
 use crate::media::types::{MediaKind, MediaProviderId};
+use crate::platform::process::{run_bounded, Keep, RunLimits, Unfinished};
 
 const WORKER_TIMEOUT: Duration = Duration::from_secs(4 * 60);
+/// The most a worker may print: its events can carry a whole picture as text.
+const WORKER_OUTPUT_LIMIT: usize = 128 * 1024 * 1024;
 
 fn is_image_ext(path: &Path) -> bool {
     matches!(
@@ -46,46 +49,30 @@ fn write_staging_inputs(dir: &Path, call: &ProviderCallParams<'_>) -> Result<Vec
 
 /// Runs a child command with a strict wall-clock timeout and returns `(success, stdout, stderr)`.
 fn run_with_timeout(
-    mut cmd: Command,
+    cmd: Command,
     timeout: Duration,
     label: &str,
 ) -> Result<(bool, String, String), String> {
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Couldn't launch {label}: {e}"))?;
-
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => {
-                let out = child
-                    .wait_with_output()
-                    .map_err(|e| format!("Couldn't read {label} output: {e}"))?;
-                return Ok((
-                    out.status.success(),
-                    String::from_utf8_lossy(&out.stdout).into_owned(),
-                    String::from_utf8_lossy(&out.stderr).into_owned(),
-                ));
-            }
-            Ok(None) => {
-                if started.elapsed() > timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!(
-                        "{label} timed out after {} seconds.",
-                        timeout.as_secs()
-                    ));
-                }
-                std::thread::sleep(Duration::from_millis(250));
-            }
-            Err(e) => {
-                let _ = child.kill();
-                return Err(format!("Failed while waiting on {label}: {e}"));
-            }
-        }
+    // Its output is read while it runs: read only after the exit, a worker that printed more than a
+    // pipe holds (about 64 KB; an image in Codex's event stream) waited on it until the time limit.
+    let limits = RunLimits {
+        timeout,
+        stdin: None,
+        stdout: Keep::AtMost(WORKER_OUTPUT_LIMIT),
+        stderr: Keep::Tail(256 * 1024),
+    };
+    match run_bounded(cmd, limits) {
+        Ok(out) => Ok((
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )),
+        Err(Unfinished::Start(e)) => Err(format!("Couldn't launch {label}: {e}")),
+        Err(Unfinished::TimedOut(limit)) => Err(format!(
+            "{label} timed out after {} seconds.",
+            limit.as_secs()
+        )),
+        Err(Unfinished::TooLarge(_)) => Err(format!("{label} printed too much and was stopped.")),
     }
 }
 
