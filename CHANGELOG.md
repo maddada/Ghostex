@@ -11,6 +11,7 @@
 - **Unsend a message.** Every message you send now waits 5 seconds before the agent gets it. Click the arrow beside it, or press Esc or Ctrl+Z (Cmd+Z on a Mac), to get it back in the chat box with its pictures and files. Click the countdown, or press Cmd+Enter (Ctrl+Enter on Windows and Linux) in the empty chat box, to send it right away; both keys are named under the message. Interrupt & Send waits too, so unsending leaves the agent working. Change the seconds under Settings > Chat > Unsend, or choose Turn off Unsend under the three dots beside the message. Answers to an agent's question still go right away. It works the same on the phone.
 - **Chats on a computer with many projects are listed again from your other computers.** The list was too big for the link between them, so Ghostex said the computer did not answer. When a computer really is slow, the message now says that it is slow, not that it may be off.
 - **Back to composer is now called Unsend,** on messages the agent has queued but not read yet.
+- **Flow: open project views in a movable island with tabs.** Click **New pane** at the top of the Flow sidebar to open a view island next to your chats and pick Files, Changes, Browser, Code, Board, Automate, or an extension. Use **+** in the island's bar to add more views as tabs inside the same island, drag a tab out to split it, or drag the whole island anywhere in the lane or to another lane.
 - **Ghostex Flow (beta, macOS): a second window beside the one you know.** Turn it on in Settings > Extensions, under Beta. Two buttons at the top of the rail switch between Classic, today's window, and Flow. In Flow your chats, terminals and web pages stand side by side in lanes: swipe sideways through a lane, up and down between lanes, and pinch out to see them all. Everything stays running when you switch.
 - **Flow: dragging the gap between two islands makes one wider and the other narrower,** also in a lane that is longer than the window. Before, only the left one changed there. The widths stay where you let go. Double-clicking a gap keeps the focus where it was.
 - **Flow: every swipe along a lane brings the next island into focus.** An island a bit narrower than the window took two swipes to pass.
@@ -22,6 +23,9 @@
 - **Flow: the sidebar follows you.** Go to another chat or lane by keys or a swipe, and the list scrolls to it when it is out of sight.
 - **Drag a chat, a coordinator too, wherever you want it in the sidebar.** Drop it on another project to put it there, or between two to give it a place of its own, with the threads it started. In Flow that is a lane of its own. Only its place changes: it keeps working in its own project, and Undo or a drop on that project puts it back. Right-click does it too: Show under project in Classic, Move to lane in Flow. To make a chat work in another project, right-click it and choose Move to project.
 - **Home is the first Space.** Ghostex AI and the chats without a project are there, in Classic and in Flow, so your other Spaces hold just your projects.
+- **Flow: every lane has its own colour.** A square with two letters of its name stands where the crown was, in the list and in the narrow column of the closed sidebar. Other coordinators in a lane have a white crown.
+- **Flow: New lane is the button at the top of the sidebar,** where Classic has Add project. In Flow, Add Project is in the ☰ menu.
+- **Flow lists your chats without a project at Home,** like Classic, instead of folding them away under More chats.
 - **Flow: projects in a Group are lanes like all others,** in the order Classic has them, so every folder is a lane you can drag onto another.
 - **Flow keeps the chats of a computer that is not connected,** faded, as Classic does.
 - **Flow has everything of a Space that comes from another workspace.** Its projects and chats were left out there, so a Space that is full in Classic looked empty. Lanes that are new to your list open by themselves when a chat in them runs or waits for you.
@@ -32,6 +36,7 @@
 - **Flow: Back and Forward go through the chats you opened there,** one by one and across lanes. Classic and Flow each keep their own way back.
 - **Flow starts with the chat you had open.** The first switch showed an empty new chat instead.
 - **Flow: a question you open from the Inbox lands over its own chat,** also while the lane still slides there.
+- **Notices stay where they are.** In Flow they could jump from above the Inbox to the bottom of the window for a moment. The “Moved … Undo” message now shows beside the sidebar instead of over its edge.
 - **Flow: Undo puts a moved chat back where it was in its lane.** It came back as the last one.
 - **Flow: a new terminal takes dictation and emoji right away.** After a visit to Classic the first one needed a click before.
 - **Popout works in Flow.** Right-click an island or a chat in the sidebar and choose Popout to give a chat or terminal a window of its own, as in Classic. It stays open whichever lane or Space you go to, and when you switch between Flow and Classic. Bring Back puts it in its lane again.
@@ -43,6 +48,7 @@
 - **The chat keeps following the answer when two fingers only rest on the trackpad.** It stopped as soon as you touched it.
 - **Show this tab in Broadcast mode uncovers only that tab.** It also uncovered tabs of other projects.
 - **One Inbox for every project.** The sidebar has an **Inbox** row under New session, and the phone has it on a card above the bottom bar: swipe through what waits, answer right there, or tap See all. It lists what waits for you and what finished in every project, on every connected computer. Answer, allow or deny right there, with 5 seconds to undo. Mute a project, or pick which ones show; the pink number counts only what needs you.
+- **Catch up is a deck of cards on your theme's blurred picture.** A Live page opens out of its card, beside the list, with the same background. Click Fill the window at the page's top right to give it all the room, and Show the list to get the list back. On the phone too.
 - **Catch up on every project at once.** Press Catch up in the Inbox: it says how much waits, and you leave projects out or pick a part, such as Quick answers. Then it all comes as cards beside the list, Urgent first and then project by project. A Live page grows out of its card and you answer it right there; Hide the list gives it more room. Later, Snooze and Reply are always in the same place, Undo takes the last step back, and Stop ends it whenever you want. Works on the phone too.
 - **Catch up handles everything in one card.** Allow or deny a thread's command, snooze any item, reply to a finished page and mark all finished items read without leaving it. Answers wait 5 seconds behind an Undo, keys 1 to 4 pick one, and each item says what you asked for.
 - **Calmer account tiles at the bottom of the sidebar.** The numbers line up on the right. The yellow dots are gone, a used-up limit is red, and the round arrow shows only when a saved limit reset is worth using. An account that no computer is signed in to says "Sign in". A Codex account now shows its usage from your other computers too, on the computer and the phone.
@@ -92,6 +98,11 @@
 - **A Browser page that stays blank repairs itself.** Ghostex draws it again, and opens it anew once if that didn't help. It waits while you have text typed there.
 - **A Browser page that crashes says so.** A card takes its place, with Reload to open it again. Before, the page stayed empty.
 - **Mute a Browser tab.** A tab that plays sound shows a speaker. Click it to mute the tab, and again to hear it, or right-click the tab.
+- **Many clicks show right away, also for a chat on another computer.** Pin, park, snooze, star or tag a chat, rename or remove a project, delete or send a waiting message, commit, withdraw or snooze a Live page or switch account, and you see it at once. If it can't be done, it goes back to how it was and Ghostex says why. On the phone, snooze and project changes do the same.
+- **A chat's row says what is happening to it:** Moving…, Going to sleep…, Being made… (a fork) or Opening… (a closed chat you reopen). A fork and a reopened chat have their row from your click.
+- **Your reply to an Inbox card shows in the chat right away.** The card went away at once, but your answer took about 5 seconds to show.
+- **A chat on another computer opens at once** with its saved messages, and catches up from there.
+- **On the phone, a new chat opens on your tap.** Type while the computer starts it. A message you send early goes out as soon as the chat is ready, and your text stays if it can't start.
 
 ## 14.1.0 - 2026-12-23
 

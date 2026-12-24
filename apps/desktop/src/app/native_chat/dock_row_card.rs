@@ -41,6 +41,9 @@ impl RowCardLook {
 }
 
 pub(super) struct RowCardParts {
+    /// The row's icon and status pill, for the floating panel's top band (`panel_band`); Catch up
+    /// has none (its list marks the row, and its pill is in `head`).
+    pub mark: Option<AnyElement>,
     pub head: gpui::Div,
     pub column: gpui::Div,
     pub has_body: bool,
@@ -105,43 +108,24 @@ impl NativeChatView {
             (PROSE_SIZE + 2.0, PROSE_LINE_HEIGHT + 3.0)
         };
         // CDXC:Coordinators 2026-12-21 DECISION: Keep the status chip off the title
-        // line so a long status cannot force individual words to wrap.
+        // line so a long status cannot force individual words to wrap. (The floating panel's sits
+        // in its top band: CDXC:Coordinators 2026-12-24 on `panel_mark`.)
         let availability = text(&row, "availability");
-        let mark = div()
-            .flex()
-            .items_center()
-            .gap(px(10.0 * s))
-            .flex_shrink_0()
-            .child(
-                div()
-                    .h(px(title_line * s))
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .child(svg().path(icon).size(px(14.0 * s)).text_color(color)),
-            )
-            .when(!availability.is_empty(), |line| {
-                line.child(Self::status_availability_badge(&availability, p))
-            });
+        // Catch up's card has the mark and the chip on its own first line.
+        let mark = (!look.in_catch_up).then(|| Self::panel_mark(icon, color, &availability, p));
         let head = div()
             .flex()
+            .flex_col()
             .flex_shrink_0()
-            .items_start()
-            .gap(px(10.0 * s))
-            .when(!availability.is_empty(), |head| {
-                head.flex_col().gap(px(4.0 * s))
-            })
+            .gap(px(4.0 * s))
             .when(!look.in_catch_up, |head| head.px(px(PANEL_PAD_X * s)))
             .pb(px(10.0 * s))
-            // Catch up's card has the mark and the chip on its own first line.
-            .when(!look.in_catch_up, |head| head.child(mark))
             .child(
                 div()
                     .id("dock-ask-title")
                     .role(gpui::Role::Heading)
-                    .when(!availability.is_empty(), |line| {
-                        line.w_full().flex_shrink_0()
-                    })
+                    .w_full()
+                    .flex_shrink_0()
                     .min_w_0()
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .child(self.text_view_look(
@@ -483,6 +467,7 @@ impl NativeChatView {
             buttons.insert(0, details);
         }
         RowCardParts {
+            mark,
             head,
             column,
             has_body,

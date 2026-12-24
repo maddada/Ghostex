@@ -8,7 +8,7 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, div,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
@@ -18,12 +18,12 @@ use super::parts::RunButton;
 use crate::app::native_chat::appearance::ChatAppearance;
 use crate::app::native_chat::card_deck::{CardDeck, CatchUpLook, PageCard};
 use crate::app::native_inbox::page::InboxPage;
-use crate::app::window::native_modal_kit::{ModalPalette, hsla, modal_icon, neutral_button_fills};
+use crate::app::native_inbox::parts::{at, icon_at};
+use crate::app::window::native_modal_kit::{ModalPalette, hsla, neutral_button_fills};
 
 /// The page's own colours, as the deck takes them.
 pub(in crate::app::native_inbox) fn deck_colors(p: &ModalPalette) -> ChatAppearance {
     let mut colors = ChatAppearance::current(&Value::Null);
-    colors.scale = 1.0;
     colors.light = p.light;
     colors.foreground = hsla(p.foreground);
     colors.card_muted = hsla(p.muted);
@@ -76,8 +76,8 @@ impl CardDeck for InboxPage {
             .size_full()
             .items_center()
             .justify_center()
-            .gap(px(12.0))
-            .text_size(px(14.0))
+            .gap(at(12.0))
+            .text_size(at(14.0))
             .text_color(hsla(p.muted))
             .child(if failed {
                 "This page can't be shown here."
@@ -134,14 +134,14 @@ pub(super) fn gone_note(p: &ModalPalette) -> AnyElement {
         .aria_label(WORDS)
         .flex_shrink_0()
         .w_full()
-        .px(px(12.0))
-        .py(px(9.0))
-        .gap(px(9.0))
-        .rounded(px(8.0))
+        .px(at(12.0))
+        .py(at(9.0))
+        .gap(at(9.0))
+        .rounded(at(8.0))
         .bg(hsla(neutral_button_fills(p.light).rest))
-        .text_size(px(14.0))
+        .text_size(at(14.0))
         .text_color(hsla(p.foreground))
-        .child(modal_icon("titlebar/check.svg", 15.0, p.muted))
+        .child(icon_at("titlebar/check.svg", 15.0, p.muted))
         .child(WORDS)
         .into_any_element()
 }

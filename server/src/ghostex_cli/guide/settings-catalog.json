@@ -19012,8 +19012,8 @@
     },
     {
       "id": "catchUpRead",
-      "title": "Catch up: Read",
-      "description": "While Catch up is open, mark the current item read and go on.",
+      "title": "Catch up: Seen",
+      "description": "While Catch up is open, mark the current item seen and go on.",
       "defaultKey": "right",
       "noTerminalBinding": true
     },

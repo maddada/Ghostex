@@ -4,12 +4,12 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
-    px,
 };
 use gpui_component::h_flex;
 
+use crate::app::native_inbox::parts::{ROW_TEXT, at, icon_at};
 use crate::app::window::native_modal_kit::{
-    ButtonFills, MODAL_RADIUS_CONTROL, ModalPalette, hsla, modal_icon, neutral_button_fills,
+    ButtonFills, MODAL_RADIUS_CONTROL, ModalPalette, hsla, neutral_button_fills,
     primary_button_fills_for, rgba_of, ui_focus_ring_inset, ui_hover_wash,
 };
 
@@ -25,20 +25,20 @@ pub(super) fn key_cap(key: &str, p: &ModalPalette) -> Div {
         return div()
             .flex_shrink_0()
             .whitespace_nowrap()
-            .text_size(px(12.5))
+            .text_size(at(12.5))
             .text_color(hsla(p.muted))
             .child(label);
     }
     h_flex()
         .flex_shrink_0()
         .justify_center()
-        .min_w(px(18.0))
-        .h(px(18.0))
-        .px(px(4.0))
-        .rounded(px(4.0))
+        .min_w(at(18.0))
+        .h(at(18.0))
+        .px(at(4.0))
+        .rounded(at(4.0))
         .border_1()
         .border_color(hsla(rgba_of(p.foreground, 0.2)))
-        .text_size(px(11.0))
+        .text_size(at(11.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(hsla(p.muted))
         .child(label)
@@ -126,27 +126,27 @@ impl RunButton {
             .tab_index(0)
             .focus_visible(move |button| button.shadow(ui_focus_ring_inset(ring)))
             .flex_shrink_0()
-            .h(px(30.0))
-            .px(px(11.0))
-            .gap(px(7.0))
-            .rounded(px(MODAL_RADIUS_CONTROL))
+            .h(at(30.0))
+            .px(at(11.0))
+            .gap(at(7.0))
+            .rounded(at(MODAL_RADIUS_CONTROL))
             .bg(hsla(fills.rest))
             .hover(move |button| button.bg(hsla(fills.hover)))
             .active(move |button| button.bg(hsla(fills.pressed)))
             .cursor_pointer()
-            .text_size(px(13.0))
+            .text_size(at(ROW_TEXT))
             .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
             .text_color(hsla(ink))
             .when_some(self.icon, |button, icon| {
-                button.child(modal_icon(icon, 14.0, p.muted))
+                button.child(icon_at(icon, 14.0, p.muted))
             })
             .child(self.label)
             .when(!self.key.is_empty(), |button| {
                 button.child(key_cap(&self.key, p))
             })
             .when(self.menu, |button| {
-                button.child(modal_icon("titlebar/chevron-down.svg", 13.0, p.muted))
+                button.child(icon_at("titlebar/chevron-down.svg", 13.0, p.muted))
             })
             .when(!tip.is_empty(), |button| {
                 button.tooltip(move |window, cx| {
@@ -160,11 +160,11 @@ impl RunButton {
 pub(super) fn tick_box(on: bool, p: &ModalPalette) -> AnyElement {
     div()
         .flex_shrink_0()
-        .size(px(16.0))
+        .size(at(16.0))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(at(4.0))
         .border_1()
         .border_color(hsla(if on {
             p.foreground
@@ -172,7 +172,7 @@ pub(super) fn tick_box(on: bool, p: &ModalPalette) -> AnyElement {
             rgba_of(p.muted, 0.6)
         }))
         .when(on, |mark| {
-            mark.bg(hsla(p.foreground)).child(modal_icon(
+            mark.bg(hsla(p.foreground)).child(icon_at(
                 "titlebar/check-bold.svg",
                 12.0,
                 p.background,

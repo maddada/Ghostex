@@ -22,6 +22,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use ghostex_gx_core::{InboxMark, InboxPart, InboxRun, InboxRunPhase, InboxStepId};
+use ghostex_islands_core::spring::Spring;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Entity, IntoElement as _, KeyDownEvent, ParentElement as _, ScrollHandle,
@@ -29,16 +30,17 @@ use gpui::{
 };
 use gpui_component::input::TextareaState;
 use gpui_component::{h_flex, v_flex};
-use ghostex_islands_core::spring::Spring;
 use serde_json::{Value, json};
 use web_time::{Duration, Instant};
 
 use super::motion::{Side, SplitFrame, finished_name, row_name};
 use super::page::InboxPage;
+use super::parts::at;
 use super::rows::text;
 use crate::app::gx_store::InboxWrite;
 use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_chat::keyboard::matches_configured_inbox_hotkey as bound;
+use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::panel_motion::{panel_motion_duration, panel_spring};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla};
@@ -91,10 +93,11 @@ impl InboxPage {
         self.app.upgrade()?.read(cx).inbox_run()
     }
 
+    /// The page's width in lengths of its own (`at`): larger text leaves it less room.
     pub(super) fn page_width(&self) -> f32 {
-        self.page_bounds
-            .get()
-            .map_or(f32::MAX, |bounds| f32::from(bounds.size.width))
+        self.page_bounds.get().map_or(f32::MAX, |bounds| {
+            f32::from(bounds.size.width) / chat_scale()
+        })
     }
 
     fn is_narrow(&self) -> bool {
@@ -113,9 +116,10 @@ impl InboxPage {
         run: Option<&Rc<InboxRun>>,
         cx: &mut Context<Self>,
     ) -> SplitFrame {
-        let page = self.page_bounds.get().map(|_| self.page_width());
+        // In the window's own points, as everything of the move is.
+        let page = (self.page_bounds.get()).map(|bounds| f32::from(bounds.size.width));
         let list = if self.has_run_list() {
-            self.run_list_width() * self.look().list_share()
+            f32::from(at(self.run_list_width() * self.look().list_share()))
         } else {
             0.0
         };
@@ -194,11 +198,11 @@ impl InboxPage {
             div()
                 .flex_shrink_0()
                 .h_full()
-                .ml(px(-self.run_list_width() * (1.0 - share)))
+                .ml(at(-self.run_list_width() * (1.0 - share)))
                 .when(split.moving(), |list| list.w_full())
                 .child(self.render_run_list(run, split, p, cx))
         });
-        let pane = v_flex().min_w_0().h_full().pt(px(8.0)).child(pane);
+        let pane = v_flex().min_w_0().h_full().pt(at(8.0)).child(pane);
         let sides = h_flex()
             .relative()
             .flex_1()
@@ -243,7 +247,7 @@ impl InboxPage {
         beside: Option<gpui::Div>,
         pane: gpui::Div,
     ) -> gpui::Div {
-        let edge = px((self.page_width() - split.pane.extent).max(0.0));
+        let edge = (at(self.page_width()) - px(split.pane.extent)).max(px(0.0));
         let layer = |list: AnyElement, comes: bool| {
             div()
                 .absolute()
@@ -349,12 +353,7 @@ impl InboxPage {
 
     /// The run is over or was stopped: the keys are the list's again at once, and what was beside
     /// it is put away when it is `gone` from the screen.
-    pub(super) fn note_no_run(
-        &mut self,
-        gone: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn note_no_run(&mut self, gone: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.run_view.shown.take().is_some() {
             self.close_run_reply(cx);
             self.take_keyboard_after_draw(window, cx);

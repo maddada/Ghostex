@@ -33,8 +33,8 @@
 //! sometimes big sometimes small and it doesn't show the actions easily at the bottom like it should
 //! (snooze, etc)", picking Q1008 B "List and card": one card of a fixed size for every step, the
 //! list of everything the run goes through beside it (`list`: current, left, read, answered,
-//! later, snoozed, not needed), every ask drawn inside the card (`ask.row`; no separate panel), and
-//! a bar fixed at the card's bottom with Later, Snooze, Not needed (`ask.snooze`, `ask.dismiss`,
+//! later, snoozed, dismissed), every ask drawn inside the card (`ask.row`; no separate panel), and
+//! a bar fixed at the card's bottom with Later, Snooze, Dismiss (`ask.snooze`, `ask.dismiss`,
 //! both noted through `settle`), Pop out and the card's next step. The phone keeps its full screen
 //! card with the same bar and no list. Supersedes the 2026-12-08 strip along the top and Q653 A's
 //! ask opened in its own panel.
@@ -76,7 +76,7 @@ pub enum Took {
     Later,
     /// Later on a ping.
     AskLater,
-    /// An answer, Reply, Snooze or Not needed still waiting to go out (`held.rs`).
+    /// An answer, Reply, Snooze or Dismiss still waiting to go out (`held.rs`).
     Held,
 }
 
@@ -127,7 +127,7 @@ pub struct CatchUpState {
     /// The asks that were open when it started and are gone now (answered) are counted from
     /// `asks`; this counts how many asks it opened, so the end says "answered" only for those.
     pub opened_asks: Vec<String>,
-    /// Items answered, snoozed or marked Not needed here, with which (`answered`, `snoozed`,
+    /// Items answered, snoozed or dismissed here, with which (`answered`, `snoozed`,
     /// `dismissed`): asks by key, statuses by id.
     pub settled: Vec<(String, String)>,
     /// The list's Done section is open (`showRead`), showing what was gone through.
@@ -580,7 +580,7 @@ pub fn value(
             let for_review = review.is_object();
             out["card"] = json!({
                 // A to-do style status (`note`) has no page: it draws its floating card's content
-                // from `row`, whose Seen is the bar's Read.
+                // from `row`, whose Seen is the bar's.
                 "pageId": if note { "" } else { id.as_str() },
                 "id": id,
                 "note": note,
@@ -600,12 +600,12 @@ pub fn value(
                 "snooze": if now.gone { Value::Null } else { settling(id, "snoozed", super::row_snooze::choices(&row)) },
                 "read": { "type": "inboxCatchUp", "op": "read" },
                 "later": { "type": "inboxCatchUp", "op": "later" },
-                "readLabel": if for_review { "Approve" } else { "Read" },
+                "readLabel": if for_review { "Approve" } else { "Seen" },
                 // What the agent asked to check, over the item's own words (`inbox_review`).
                 "review": review,
                 "laterLabel": "Later",
                 "openLabel": "Pop out",
-                "hint": if for_review { "Swipe right to approve, left for later" } else { "Swipe right to read, left for later" },
+                "hint": if for_review { "Swipe right to approve, left for later" } else { "Swipe right for Seen, left for later" },
                 // Its agent retired or replaced it while it was open here (#1549).
                 "gone": if now.gone { gone_notice(state, id) } else { Value::Null },
             });
@@ -615,7 +615,7 @@ pub fn value(
             out["phase"] = json!("pause");
             out["pause"] = json!({
                 "title": "Finished items done",
-                "chips": chips(&[(approved, "approved"), (read, "read"), (later, "for later")]),
+                "chips": chips(&[(approved, "approved"), (read, "seen"), (later, "for later")]),
                 "line": if now.asks_left.len() == 1 {
                     "1 ping waits for you.".to_string()
                 } else {
@@ -630,7 +630,7 @@ pub fn value(
     if let Some(row) = now.asks_left.first() {
         let key = text(row, "key");
         // Its page was retired or replaced while it was open here (#1549): it stays until Next,
-        // and the row's own Snooze and Not needed have nothing left to act on.
+        // and the row's own Snooze and Dismiss have nothing left to act on.
         let gone = now.gone;
         // Counted by how many are through, so an ask jumped to reads as the next one.
         let place = asks_done + 1;
@@ -678,7 +678,7 @@ pub fn value(
             },
             "stop": { "label": "Stop", "command": close },
             "gone": if gone { gone_notice(state, text(&row["open"]["page"], "pageId")) } else { Value::Null },
-            // The bar's Snooze lengths and Not needed (or Dismiss), each noted by the run first.
+            // The bar's Snooze lengths and Dismiss, each noted by the run first.
             "snooze": if gone { Value::Null } else { settling(key, "snoozed", super::row_snooze::choices(row)) },
             "dismiss": if row["dismiss"].is_object() && !gone {
                 json!({
@@ -703,11 +703,11 @@ pub fn value(
     };
     let chips = chips(&[
         (approved, "approved"),
-        (read, "read"),
+        (read, "seen"),
         (answered + settled("answered"), "answered"),
         (later + run.kept.len(), "for later"),
         (settled("snoozed"), "snoozed"),
-        (settled("dismissed"), "not needed"),
+        (settled("dismissed"), "dismissed"),
     ]);
     let undo_left = held::left_ms(state, context.now_millis()).map(|left| left as u64);
     let mut kept_rows = run.kept_rows.clone();
@@ -1075,7 +1075,7 @@ fn approve_statuses(
 /// `inboxCatchUp {op}`: `start`, `read` (Approve on an item of Review), `readAll {section}` (every
 /// item of that section left), `later`, `undo`,
 /// `asks` (Go to the asks), `askLater {key}`, `opened {key}` (a renderer opened that ask), `settle
-/// {key, how, command}` (Snooze or Not needed), `pass {key}` (Next on an ask whose page was
+/// {key, how, command}` (Snooze or Dismiss), `pass {key}` (Next on an ask whose page was
 /// retired), `showRead` (fold or open the list's Done section), `jump {id}` (an item in the list: a
 /// status's page id or an ask's key comes next) and `close`.
 pub fn handle(
@@ -1316,7 +1316,7 @@ pub fn handle(
                 return Vec::new();
             }
         }
-        // Snooze or Not needed from the card's bar: noted so the list says so (not "answered"),
+        // Snooze or Dismiss from the card's bar: noted so the list says so (not "answered"),
         // then the row's own command runs as it would from the Inbox, once its Undo ran out.
         "settle" => {
             let key = field("key");
@@ -1350,7 +1350,7 @@ pub fn handle(
             effects.extend(crate::dispatch::actions::dispatch(state, &command, context));
         }
         // Next on an ask whose page its agent retired or replaced while it was open here (#1549):
-        // the run goes on, and the list counts it with what was not needed.
+        // the run goes on, and the list counts it with what was dismissed.
         "pass" => {
             let key = field("key");
             let run = &mut state.extras.panels.inbox_catch_up;

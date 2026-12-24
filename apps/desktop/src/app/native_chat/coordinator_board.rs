@@ -345,31 +345,29 @@ fn board_menu_entries(row: &Value) -> Vec<Value> {
         return entries;
     }
     let mut extra = Vec::new();
-    if dock["showInChat"].is_object() {
-        extra.push(
-            json!({"label": "Show in chat", "icon": "message-share", "command": dock["showInChat"]}),
-        );
-    }
+    // In the order the Inbox's own menu has them (gx-chat-core `extras/inbox_menu.rs`).
     if dock["markAnswered"].is_object() {
         extra.push(json!({"label": "Mark answered", "icon": "circle-check", "command": dock["markAnswered"]}));
-    }
-    if dock["dismiss"].is_object() {
-        let label = dock["dismissLabel"].as_str().unwrap_or("Dismiss");
-        let icon = if matches!(
-            label,
-            "Archive" | "Archive all" | "Done" | "Mark all done" | "Mark as read"
-        ) {
-            "check"
-        } else {
-            "x"
-        };
-        extra.push(json!({"label": label, "icon": icon, "command": dock["dismiss"]}));
     }
     if dock["snooze"]
         .as_array()
         .is_some_and(|choices| !choices.is_empty())
     {
         extra.push(json!({"label": "Snooze", "icon": "moon", "submenu": "snooze"}));
+    }
+    if dock["dismiss"].is_object() {
+        let label = dock["dismissLabel"].as_str().unwrap_or("Dismiss");
+        let icon = if super::work_actions::is_clear_label(label) {
+            "check"
+        } else {
+            "x"
+        };
+        extra.push(json!({"label": label, "icon": icon, "command": dock["dismiss"]}));
+    }
+    if dock["showInChat"].is_object() {
+        extra.push(
+            json!({"label": "Show in chat", "icon": "message-share", "command": dock["showInChat"]}),
+        );
     }
     // After Open, Copy reference and Reference in chat, before Tags, Mark done and Drop.
     let at = entries

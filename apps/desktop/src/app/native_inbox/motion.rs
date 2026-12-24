@@ -19,6 +19,7 @@ use gpui::{
 };
 use web_time::Instant;
 
+use super::parts::at;
 use crate::app::panel_motion::{PanelFrame, PanelMotion};
 
 /// The share of the way over which the list that comes fades in, and the one that goes fades out.
@@ -148,18 +149,18 @@ impl SplitMotion {
         } else {
             ((pane.extent - self.began.0) / all).clamp(0.0, 1.0)
         };
-        let at = |side: Side| side as usize;
+        let nth = |side: Side| side as usize;
         let (comes, goes) = if pane.animating {
             let other = if open { Side::Alone } else { Side::Beside };
             (
-                between(self.began.1[at(to)], 1.0, over(way, COMES)),
-                between(self.began.1[at(other)], 0.0, over(way, GOES)),
+                between(self.began.1[nth(to)], 1.0, over(way, COMES)),
+                between(self.began.1[nth(other)], 0.0, over(way, GOES)),
             )
         } else {
             (1.0, 0.0)
         };
-        self.shown[at(to)] = comes;
-        self.shown[1 - at(to)] = goes;
+        self.shown[nth(to)] = comes;
+        self.shown[1 - nth(to)] = goes;
         if let Some(run) = run {
             self.leaving = Some(run.clone());
         }
@@ -256,7 +257,7 @@ impl Rows {
     ) -> AnyElement {
         self.wrap(
             Some(name.into()),
-            point(px(title.0), px(title.1)),
+            point(at(title.0), at(title.1)),
             child.into_any_element(),
         )
     }
@@ -313,7 +314,7 @@ impl Rows {
     /// is in view there.
     fn keep_in_place(&self, seen: Pixels, rests: Pixels) {
         let view = self.scroll.bounds();
-        let in_view = rests > view.top() + px(18.0) && rests < view.bottom() - px(18.0);
+        let in_view = rests > view.top() + at(18.0) && rests < view.bottom() - at(18.0);
         if self.side == Side::Alone && in_view {
             return;
         }
@@ -473,7 +474,10 @@ mod tests {
         let first = way.frame(Some(&run));
         assert!(first.turned && first.moving());
         // The first frame is what was on screen before the press.
-        assert_eq!((first.pane.extent, first.comes, first.goes), (0.0, 0.0, 1.0));
+        assert_eq!(
+            (first.pane.extent, first.comes, first.goes),
+            (0.0, 0.0, 1.0)
+        );
         let mut last = first;
         let mut frames = 0;
         while last.moving() {
@@ -512,9 +516,13 @@ mod tests {
     fn without_motion_it_is_there_at_once() {
         let mut way = Way::new();
         let [alone, beside] = &way.scrolls;
-        let frame =
-            way.motion
-                .sample(Some(&a_run()), 1000.0, true, [alone, beside], Instant::now());
+        let frame = way.motion.sample(
+            Some(&a_run()),
+            1000.0,
+            true,
+            [alone, beside],
+            Instant::now(),
+        );
         assert!(!frame.moving() && !frame.turned);
         assert_eq!(frame.pane.extent, 1000.0);
     }
@@ -522,10 +530,7 @@ mod tests {
     #[test]
     fn a_row_in_both_lists_starts_where_the_one_that_came_showed_it() {
         let mut places = Places {
-            drawn: [
-                names(&[("a", 10.0), ("b", 50.0)]),
-                names(&[("a", 12.0)]),
-            ],
+            drawn: [names(&[("a", 10.0), ("b", 50.0)]), names(&[("a", 12.0)])],
             ..Default::default()
         };
         let (alone, beside) = (ScrollHandle::new(), ScrollHandle::new());
