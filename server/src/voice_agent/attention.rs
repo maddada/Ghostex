@@ -27,7 +27,8 @@ pub(super) enum Attention {
     /// A sign-in or another dialog on its screen.
     NeedsALook,
     AgentExited,
-    AtUsageLimit,
+    /// `stuck`: its dot is red and only the user gets it going (`ThreadWaitInfo::needs_user`).
+    AtUsageLimit { stuck: bool },
     /// It stands still with a red dot: a move to another account that did not go on, an error, a
     /// restart, or the memory guard, which also put it to sleep (presentation/attention_alerts.rs).
     Blocked,
@@ -49,13 +50,13 @@ impl Attention {
             Self::Rang => "needs a look, it may be waiting for your approval",
             Self::NeedsALook | Self::Blocked => "needs a look",
             Self::AgentExited => "agent exited",
-            Self::AtUsageLimit => "at its usage limit",
+            Self::AtUsageLimit { .. } => "at its usage limit",
         }
     }
 
     /// Whether it waits on the user although its state says idle or asleep.
     pub(super) fn waits(self) -> bool {
-        self == Self::Blocked
+        matches!(self, Self::Blocked | Self::AtUsageLimit { stuck: true })
     }
 
     /// Its name for the app and in tool results.
@@ -63,7 +64,7 @@ impl Attention {
         match self {
             Self::Rang | Self::NeedsALook | Self::Blocked => "needsALook",
             Self::AgentExited => "agentExited",
-            Self::AtUsageLimit => "atUsageLimit",
+            Self::AtUsageLimit { .. } => "atUsageLimit",
         }
     }
 
@@ -73,7 +74,7 @@ impl Attention {
             Self::Rang => "Its agent rang for the user, and what for can't be read from this call: it may be waiting for their approval. Tell them to look at this session in Ghostex.",
             Self::NeedsALook => "Its agent's screen needs the user, for a sign-in or another dialog that can't be read from this call. Tell them to look at this session in Ghostex.",
             Self::AgentExited => "Its agent exited. Tell the user they can continue it in Ghostex.",
-            Self::AtUsageLimit => "It is at its usage limit.",
+            Self::AtUsageLimit { .. } => "It is at its usage limit.",
             // `SessionInfo::waiting` has the words of its red dot.
             Self::Blocked => "",
         }
@@ -104,7 +105,9 @@ pub(super) fn attention(session: &Value, thread: ThreadState) -> Option<Attentio
         {
             Some(Attention::Blocked)
         }
-        ThreadWaitKind::UsageLimit => Some(Attention::AtUsageLimit),
+        ThreadWaitKind::UsageLimit => Some(Attention::AtUsageLimit {
+            stuck: wait.needs_user && blocked_state(session).is_some(),
+        }),
         ThreadWaitKind::SignIn | ThreadWaitKind::Other => Some(Attention::NeedsALook),
         _ => crate::coordinators::rang_without_a_prompt(session).then_some(Attention::Rang),
     }
@@ -218,7 +221,7 @@ pub(super) fn announced(session: &SessionInfo) -> String {
         }
         Some(Attention::NeedsALook | Attention::Blocked) => format!("{who} needs a look."),
         Some(Attention::AgentExited) => format!("The agent in {who} exited."),
-        Some(Attention::AtUsageLimit) => format!("{who} is at its usage limit."),
+        Some(Attention::AtUsageLimit { .. }) => format!("{who} is at its usage limit."),
         None if state == VoiceState::WaitingOnApproval => {
             format!("{who} is waiting for your approval.")
         }

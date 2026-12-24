@@ -194,7 +194,7 @@ impl SessionInfo {
         let asks = self.shown.turn_over && self.shown_state() == VoiceState::WaitingOnQuestion;
         self.shown.attention.filter(|attention| match attention {
             Attention::AgentExited => true,
-            Attention::AtUsageLimit => self.shown.state.is_none(),
+            Attention::AtUsageLimit { .. } => self.shown.state.is_none(),
             _ => !(self.shown.state.is_some() || asks),
         })
     }
