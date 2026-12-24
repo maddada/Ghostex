@@ -301,9 +301,8 @@ mentions `ghostex-answer:`; older versions show plain links.
   Ghostex versions send a question left blank as `"skipped"` (older ones as
   `null`). Don't add your own "Other" choice.
   A form of two or more questions also ends with a notes box for anything
-  else, so don't add your own "Anything else?" question either. Newer Ghostex
-  versions also have a Skip all button; a question the reader leaves blank
-  arrives as `"skipped"`. Don't add your own Skip choice.
+  else, so don't add your own "Anything else?" question either.
+  A question the reader leaves blank arrives as `"skipped"`. Don't add your own Skip choice.
 - The block is one JSON object whose `"questions"` is a list, even of one
   question: never a bare list of questions, a lone question object, or
   `"questions"` holding one object. Newer Ghostex versions read those
@@ -1029,12 +1028,12 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   question, ends the page with
   an "Anything else?" box (the reader can type there and paste or attach images), and adds
   the send bar: a row at the top of the page on a computer, flat on the bottom
-  edge on a phone (above the keyboard while the reader types). It covers nothing, so leave no space for it. Nothing is preselected
+  edge on a phone (above the keyboard while the reader types). On a computer Submit floats at the
+  bottom right and the page ends above it, so leave no space for them and put nothing fixed there. Nothing is preselected
   unless you mark it `recommended` or `picked` (the reader can also click a
   pick again to clear it), and a question left blank arrives as `"skipped"` (`null` in older
   Ghostex versions). Don't write your
-  own form, button, "Other" choice, note box or "Anything else?" question. Newer Ghostex versions also add
-  a Skip all button; a skipped question arrives as `"skipped"`.
+  own form, button, "Other" choice, note box or "Anything else?" question.
 - Once sent, the page is locked; opening it again shows the answers and an
   Answered note.
 - Paste the block exactly as `ghostex show` printed it: for a question page it

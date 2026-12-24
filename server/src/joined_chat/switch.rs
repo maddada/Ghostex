@@ -512,6 +512,11 @@ fn new_row(
                     };
                 }
                 launch = fresh_launch;
+                // CDXC:SessionChat 2026-12-24 WHY:
+                // A new launch is queued to run at the next start, and a queued launch goes before the resume: going back to an agent with a model picked started an empty conversation that was told it had this chat before.
+                if let Some(Value::Object(relevant)) = launch.get_mut("runtimeRelevant") {
+                    relevant.insert("queueProviderStartupText".into(), json!(false));
+                }
             }
             runtime.insert("agentSessionId".into(), json!(part.agent_session_id));
             runtime.insert("agentSessionPath".into(), json!(part.agent_session_path));
