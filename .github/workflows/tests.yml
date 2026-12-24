@@ -6,8 +6,8 @@ name: Tests
 # out one a release needs. A cache of compiled dependencies would save 2 to 4 minutes of a run,
 # because most of the time goes to compiling our own crates, which change with nearly every push.
 #
-# Left out: tests marked #[ignore] (they need a real login or a Mac), anything behind cfg(macos) or
-# cfg(windows), and the phone app's own suite, which lives in its repository.
+# Left out: tests marked #[ignore] (they need a real agent, a running Ghostex or a private network),
+# anything only macOS or Windows compiles, and the phone app's own suite, which lives in its repository.
 on:
   pull_request:
   push:
@@ -172,6 +172,7 @@ jobs:
     timeout-minutes: 30
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/build/tests-target
+      ESBUILD: ${{ github.workspace }}/node_modules/.bin/esbuild
     steps:
       - uses: actions/checkout@v6
         with:
@@ -179,10 +180,16 @@ jobs:
           submodules: false
       - name: Check out the disk scanner
         run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- .dependencies/disktree
+      # The screen helper's build bundles its web page with the repository's esbuild.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: Install JavaScript dependencies
+        run: tooling/release-gpui/retry.sh 3 5 -- bun install --frozen-lockfile
       - name: Install the screen helper's libraries
         run: |
           tooling/release-gpui/retry.sh 3 5 -- sudo apt-get update
-          tooling/release-gpui/retry.sh 3 5 -- sudo apt-get install -y pkg-config libx264-dev libopus-dev libyuv-dev
+          tooling/release-gpui/retry.sh 3 5 -- sudo apt-get install -y pkg-config libx264-dev libopus-dev
       - name: Install the pinned Rust toolchain
         working-directory: tooling/xtask
         run: '"$GITHUB_WORKSPACE/tooling/release-gpui/retry.sh" 3 5 -- rustup toolchain install --profile minimal'
@@ -196,7 +203,6 @@ jobs:
             packages/gx-chat-wasm
             apps/history-cli
             apps/screen-helper
-            apps/screen-helper/vendor/voxl-server-0.4.0
             server/collab
             server/push-relay
             server/share-relay
@@ -205,7 +211,10 @@ jobs:
           failed=()
           for crate in "${crates[@]}"; do
             echo "::group::$crate"
-            (cd "$crate" && cargo test --locked --no-fail-fast) || failed+=("$crate")
+            packages=()
+            # Its copy of the screen streamer carries our own changes and tests.
+            [[ "$crate" == apps/screen-helper ]] && packages=(-p ghostex-screen -p voxl-server)
+            (cd "$crate" && cargo test --locked --no-fail-fast "${packages[@]}") || failed+=("$crate")
             echo "::endgroup::"
           done
           if ((${#failed[@]})); then
