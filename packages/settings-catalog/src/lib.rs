@@ -30,6 +30,7 @@ pub mod hotkeys;
 pub mod interface_scale;
 pub mod intros;
 pub mod json;
+pub mod key_icons;
 pub mod layout;
 pub mod modules;
 pub mod never_stop;
@@ -58,7 +59,7 @@ pub use data::{
 pub use hotkey_chords::{
     customized_normal_hotkey, hotkey_keystroke, platform_hotkey, terminal_hotkey,
 };
-pub use hotkey_label::hotkey_label;
+pub use hotkey_label::{hotkey_label, hotkey_words};
 pub use hotkeys::{
     default_hotkeys, hotkey_definition, hotkey_definitions, hotkey_has_normal_binding,
     hotkey_has_terminal_binding, terminal_default_key, windows_linux_terminal_default_key,

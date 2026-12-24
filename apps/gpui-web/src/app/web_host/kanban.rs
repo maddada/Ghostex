@@ -17,7 +17,7 @@ use gpui::{
 };
 
 use crate::GhostexGpuiApp;
-use crate::app::helpers::menu_letters::{lettered_label, menu_letter_reader};
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_letter_reader, menu_row_key};
 use crate::app::helpers::titlebar_svg_icon;
 use crate::app::model::{GpuiRemoteGxserverRequestTarget, TitlebarMode};
 use crate::app::native_kanban::actions::NativeKanbanAction;
@@ -498,7 +498,7 @@ impl GhostexGpuiApp {
         self.handle_native_kanban_action(action, window, cx);
     }
 
-    /// An underlined letter pressed while the board's menu is open: what a click on its row does.
+    /// An action's letter pressed while the board's menu is open: what a click on its row does.
     fn pick_kanban_menu_letter(
         &mut self,
         letter: char,
@@ -602,16 +602,13 @@ impl GhostexGpuiApp {
                             this.child(titlebar_svg_icon(icon, 14.0, p.muted))
                         })
                         .child(match subtitle {
-                            None => div()
-                                .flex_1()
-                                .truncate()
-                                .child(lettered_label(label, letter)),
+                            None => div().flex_1().truncate().child(label),
                             Some(subtitle) => div()
                                 .flex_1()
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .child(div().truncate().child(lettered_label(label, letter)))
+                                .child(div().truncate().child(label))
                                 .child(
                                     div()
                                         .truncate()
@@ -620,6 +617,10 @@ impl GhostexGpuiApp {
                                         .child(subtitle),
                                 ),
                         })
+                        .children(
+                            menu_row_key(letter, None)
+                                .map(|key| menu_key_cell(key, p.foreground.into(), 1.0)),
+                        )
                         .when(checked, |this| {
                             this.child(titlebar_svg_icon("titlebar/check.svg", 14.0, p.muted))
                         })

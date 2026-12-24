@@ -18,14 +18,21 @@ close it; it stays open as you move the pointer across other rows. Long menus
 scroll vertically to keep every action reachable, without a horizontal
 scrollbar.
 
-In a right-click or ⋯ menu the common actions have one letter underlined. Press
-it while the menu is open to do that action, or to open its submenu, where the
-letters work too. In English that is S for Snooze, D for Dismiss, R for Rename
-and C for Copy, unless another action in the same menu has that letter: the
-underline always shows the right one. A letter never skips a confirmation: when
+In a right-click or ⋯ menu the common actions show one gray letter at the right.
+Press it while the menu is open to do that action, or to open its submenu, where
+the letters work too. In English that is S for Snooze, D for Dismiss, R for
+Rename and C for Copy, unless another action in the same menu has that letter:
+the menu always shows the right one. An action with a hotkey of its own shows
+that hotkey instead, and the letter still works while the menu is open. A letter never skips a confirmation: when
 the row asks "Are you sure?", press Enter or click it. The arrow keys, Enter and
 Escape work as before, and menus with a search box still take what you type as a
 search. The letters are fixed and need no setup.
+
+Hotkeys are drawn as small key icons side by side everywhere in the app. On
+Windows and Linux, Ctrl is an outlined key with a C, Alt an outlined key with an A, and
+the Windows or Super key four panes; a spark is Ctrl, Alt, Shift and Super held
+together. On a Mac they are the usual Mac symbols. Settings > Hotkeys writes each
+hotkey in words beside its icons, and searching it for "ctrl" or "alt" works.
 
 ## Views (tabs in the view panel)
 
@@ -2964,7 +2971,7 @@ the ids).
 A long message you sent (more than 20 lines or 2,000 characters, such as a
 pasted log) shows its first lines with Show more under them; Show less folds it
 again. Copy still copies the whole message.
-Unsend: every message you send from a chat box waits 3 seconds before the agent gets
+Unsend: every message you send from a chat box waits 5 seconds before the agent gets
 it. It shows in the chat right away, with an arrow, a countdown and three dots beside it.
 Click the arrow (tap it on the phone), or press Esc or Ctrl+Z (Cmd+Z on a Mac), to get it
 back in the chat box with its pictures, files and tags, after anything you typed since. Ctrl+Z does this only while the chat box is empty, since it undoes typing
@@ -2976,7 +2983,7 @@ their order, and a waiting message still goes if you close the window or quit. A
 to an agent's question, side chats, Send now, and messages from agents or the
 `ghostex` command go right away. To turn it off, choose Turn off Unsend under the three
 dots, or use Settings > Chat > Unsend (`chatUnsend`, on by default); type how long
-messages wait in Unsend for (`chatUnsendSeconds`, 3 by default, 1 to 60). Both sync
+messages wait in Unsend for (`chatUnsendSeconds`, 5 by default, 1 to 60). Both sync
 across your computers and phone. The keys are Unsend (`unsendMessage`) and Send now, skip
 the wait (`sendWaitingNow`) in Settings > Hotkeys; Esc always unsends. With an approval
 card up, the first Esc takes the waiting message back and the next one denies the approval.
