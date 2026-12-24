@@ -2,13 +2,13 @@
 //! ▶ button with its count in the Inbox bar, and the run it starts. The run draws as one panel of a fixed size centered over the window, inside it, over a
 //! dimmed backdrop: the list of everything it goes through on the left (the current one marked,
 //! the ones to come each a jump, the ones done ticked), the current item as a card beside it (look.rs), and a bar fixed at
-//! the panel's bottom with every action (Later, Snooze, Not needed; Read, an ask's answers, Go to
+//! the panel's bottom with every action (Later, Snooze, Dismiss; Seen, an ask's answers, Go to
 //! the asks, Back to the chat), and the Live page window's controls in the header's right corner
 //! (⋯ with Pop out, the Keep open pin, ×). A Live page (a status or a ping that is a page) shows
 //! as itself, grown out of its card, to read, scroll and answer there (catch_up_page.rs, one copy per host); anything else
 //! (a to-do style status, an ask, a to-do, a decision, an approval) shows its floating card's content
 //! in its card, its answers numbered right above the bar (answers.rs) and that
-//! card's other buttons in the bar (dock_row_card.rs). 1 to 4 (the answers), ← (Later), → (Read), O (Open link), R (Reply), D (Details) and Z (Undo),
+//! card's other buttons in the bar (dock_row_card.rs). 1 to 4 (the answers), ← (Later), → (Seen), O (Open link), R (Reply), D (Details) and Z (Undo),
 //! each rebindable in Settings > Hotkeys, Enter (Pop out) and Escape (close) work while it shows, and a click on the backdrop closes it unless the pin is
 //! on (never the click that brings the window back from another app). Answering any
 //! ask moves on by itself. The end card closes itself after `closeAfterMs`. The GPUI web build
@@ -218,7 +218,7 @@ impl NativeChatView {
     }
 
     /// Catch up's keys while its centered card shows, each as Settings > Hotkeys binds it (Catch
-    /// up: Later ←, Read →, Open Link O, Reply R, Details D, Undo Z; an ask's Snooze is the Inbox's
+    /// up: Later ←, Seen →, Open Link O, Reply R, Details D, Undo Z; an ask's Snooze is the Inbox's
     /// S), then Enter pops the page out and Escape closes. Answers whether it took the key.
     pub(super) fn inbox_catch_up_key_down(
         &mut self,
@@ -1270,7 +1270,7 @@ fn centered(column: gpui::Div) -> AnyElement {
         .into_any_element()
 }
 
-/// A bar button with no key: Snooze, Not needed, an answer, a Snooze length.
+/// A bar button with no key: Snooze, Dismiss, an answer, a Snooze length.
 fn plain_button(
     id: impl Into<gpui::ElementId>,
     label: &str,
@@ -1311,7 +1311,7 @@ fn quiet_button(id: &'static str, label: &str, p: &ChatAppearance) -> gpui::Stat
         .child(label.to_string())
 }
 
-/// The fills of a quiet bar button (Snooze, Not needed, Details): none until it is pointed at.
+/// The fills of a quiet bar button (Snooze, Dismiss, Details): none until it is pointed at.
 fn quiet_fills(p: &ChatAppearance) -> super::appearance::ChatButtonFills {
     super::appearance::ChatButtonFills {
         rest: gpui::transparent_black(),
@@ -1329,7 +1329,7 @@ pub(super) fn details_button(
         .with_tip_key("Show or hide more about it", "catchUpDetails")
 }
 
-/// The bar's next step (Read): the neutral fill one step stronger, so it stands out.
+/// The bar's next step (Seen): the neutral fill one step stronger, so it stands out.
 fn next_fills(p: &ChatAppearance) -> super::appearance::ChatButtonFills {
     let fills = p.neutral_button_fills();
     let lift = |fill: gpui::Hsla| fill.alpha((fill.a + 0.09).min(1.0));
@@ -1472,16 +1472,15 @@ impl CatchUpTip for gpui::Stateful<gpui::Div> {
     }
 }
 
-/// The key cap Later and Read wear: their key as Settings > Hotkeys sets it, none when unassigned.
+/// The key cap Later and Seen wear: their key as Settings > Hotkeys sets it, none when unassigned.
 fn bound_key(hotkey: &str) -> String {
     super::composer::hotkey_chord(Some(hotkey))
 }
 
-/// What Not needed, Dismiss or Seen does, by the label the ask's row gives it.
+/// What Dismiss or Seen does, by the label the ask's row gives it.
 fn dismiss_tip(label: &str) -> &'static str {
     match label {
         "Seen" => "Mark it seen and go on",
-        "Not needed" => "No answer needed. Undo from Recent",
         _ => "Drop it unanswered. Undo from Recent",
     }
 }

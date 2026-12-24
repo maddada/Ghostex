@@ -29,12 +29,11 @@ use crate::state::{ChatContext, ChatState};
 /// The section's id and name (`inbox_statuses::KINDS`).
 pub const REVIEW: (&str, &str) = ("review", "Review");
 
-/// What this chat did in Review before gxserver's frame says so: items opened, and items moved to
-/// Finished with Nothing to check. Lower-case ids (a page's, or a status's `s3`).
+/// The items this chat opened in Review before gxserver's frame says so, by lower-case id (a
+/// page's, or a status's `s3`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReviewState {
     pub opened: BTreeSet<String>,
-    pub cleared: BTreeSet<String>,
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -75,15 +74,6 @@ fn is_opened(state: &ChatState, id: &str) -> bool {
         || listed(state, "opened", id)
 }
 
-fn is_cleared(state: &ChatState, id: &str) -> bool {
-    state
-        .extras
-        .panels
-        .inbox_review
-        .cleared
-        .contains(&id.to_ascii_lowercase())
-}
-
 /// The id a review call names a row by: its page's, or its status's.
 fn row_id(row: &Value) -> &str {
     match text(row, "pageId") {
@@ -99,10 +89,7 @@ pub fn is_review(row: &Value) -> bool {
 
 /// Whether an opened page still waits in Review, instead of moving to Recent.
 pub fn keeps_opened_page(state: &ChatState, id: &str) -> bool {
-    available(state)
-        && is_opened(state, id)
-        && !is_cleared(state, id)
-        && !listed(state, "clearedPages", id)
+    available(state) && is_opened(state, id) && !listed(state, "clearedPages", id)
 }
 
 /// Approves `rows`: they leave Review at once, with one Undo, and the agent is told to go ahead.
@@ -124,7 +111,7 @@ pub fn approve_command(rows: &[&Value]) -> Value {
 }
 
 /// Puts what Review shows on a row that belongs there: `review: {why, pill, icon, what, opened,
-/// button: {label, command}, open, onOpen, approve, menu}`. `button` is the row's one button:
+/// button: {label, command}, open, onOpen, approve}`. `button` is the row's one button:
 /// Open first (`command` is `null` when opening means showing the row's own card), then Approve.
 /// `onOpen` goes out along with any opening of the row.
 pub fn mark(state: &ChatState, row: &mut Value, note: Option<&Value>) {
@@ -132,7 +119,7 @@ pub fn mark(state: &ChatState, row: &mut Value, note: Option<&Value>) {
         return;
     }
     let id = row_id(row).to_string();
-    if id.is_empty() || is_cleared(state, &id) {
+    if id.is_empty() {
         return;
     }
     let (why, what) = match note {
@@ -166,10 +153,6 @@ pub fn mark(state: &ChatState, row: &mut Value, note: Option<&Value>) {
         "opens": !opened,
         "onOpen": if opened { Value::Null } else { on_open },
         "approve": approve,
-        "menu": [
-            approve,
-            { "label": "Nothing to check", "command": { "type": "inboxReview", "op": "nothingToCheck", "id": id } },
-        ],
     });
     // An opened one stays, dimmed, until its button is pressed.
     row["opened"] = json!(opened);
@@ -296,8 +279,7 @@ pub fn undo_approve(state: &mut ChatState, approval: &str, request_id: u64) -> O
     ))
 }
 
-/// `inboxReview {op, id}`: `opened` (the row's link or card was opened) or `nothingToCheck` (it
-/// moves down to Finished, and the agent hears that it needed no review).
+/// `inboxReview {op: "opened", id}`: the row's link or card was opened.
 pub fn handle(state: &mut ChatState, params: &Map<String, Value>, request_id: u64) -> Vec<Effect> {
     let field = |key: &str| {
         params
@@ -308,33 +290,8 @@ pub fn handle(state: &mut ChatState, params: &Map<String, Value>, request_id: u6
             .to_string()
     };
     let id = field("id");
-    if id.is_empty() || !available(state) {
+    if field("op") != "opened" {
         return Vec::new();
     }
-    match field("op").as_str() {
-        "opened" => mark_opened(state, &id, request_id).into_iter().collect(),
-        "nothingToCheck" => {
-            let lower = id.to_ascii_lowercase();
-            if !state
-                .extras
-                .panels
-                .inbox_review
-                .cleared
-                .insert(lower.clone())
-            {
-                return Vec::new();
-            }
-            state.extras.panels.board_change_requests.insert(
-                request_id,
-                crate::state::PendingBoardChange::NothingToCheck { id_lower: lower },
-            );
-            state.core.request_publish();
-            vec![call(
-                state,
-                request_id,
-                json!({ "op": "nothingToCheck", "ids": [id] }),
-            )]
-        }
-        _ => Vec::new(),
-    }
+    mark_opened(state, &id, request_id).into_iter().collect()
 }

@@ -1,8 +1,8 @@
 use super::*;
 
 impl NativeChatView {
-    /// The bar at the window's bottom, in the same place on every card: Later, Snooze and Not
-    /// needed (an ask's), then the card's own next step (Reply, Read, Go to the asks, Back to the
+    /// The bar at the window's bottom, in the same place on every card: Later, Snooze and
+    /// Dismiss (an ask's), then the card's own next step (Reply, Seen, Go to the asks, Back to the
     /// chat). An ask's answers stand right above it (answers.rs).
     pub(super) fn catch_up_bar(
         &mut self,
@@ -23,7 +23,7 @@ impl NativeChatView {
                 let card = value["card"].clone();
                 let key = text(&card, "key");
                 if self.catch_up_snoozing(&key) {
-                    left = self.catch_up_snooze_lengths(&card["snooze"], fills, p, cx);
+                    left = self.catch_up_snooze_lengths(&card["snooze"], p, cx);
                 } else {
                     left.push(key_button(
                         "inbox-catch-up-later",
@@ -37,7 +37,7 @@ impl NativeChatView {
                         cx,
                     ));
                     left.extend(self.catch_up_snooze_button(&key, &card["snooze"], p, cx));
-                    // A to-do style status: its link and Details, then Reply and Read (its Seen).
+                    // A to-do style status: its link and Details, then Reply and Seen.
                     right.extend(foot_lead);
                     right.extend(foot_buttons);
                     right.extend(self.catch_up_reply_button(&card, fills, p, cx));
@@ -47,7 +47,7 @@ impl NativeChatView {
                         if card["review"].is_object() {
                             "Approve it and go on"
                         } else {
-                            "Mark it read and go on"
+                            "Mark it seen and go on"
                         },
                         &bound_key("catchUpRead"),
                         false,
