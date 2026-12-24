@@ -1,6 +1,6 @@
 //! The Context group of Claude Code's row panel in Settings > Agents: Compact idle chats
 //! automatically, Claude Code's own Compact chats above (Inherit follows the shared size
-//! under Defaults), Compact workers before a coordinator returns to them and Use a 1-hour prompt
+//! under Defaults), Compact workers before giving them more work and Use a 1-hour prompt
 //! cache.
 //! gxserver hands them to each Claude launch and resume (server/src/agents/claude_idle_compaction.rs,
 //! where the user's decision is).
@@ -190,8 +190,8 @@ impl AgentsTab {
             self,
             p,
             COMPACT_WORKERS,
-            RowSpec::new("Compact workers before a coordinator returns to them")
-                .description("When a coordinator messages one of its workers after the worker sat idle longer than its prompt cache lasts (5 minutes or 1 hour for Claude, 30 minutes for Codex), Ghostex compacts a worker at or above Compact chats above first, then hands it the message, to save tokens. Messages you type are never held.")
+            RowSpec::new("Compact workers before giving them more work")
+                .description("When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact chats above, under Defaults, are compacted.")
                 .keyed(&values, COMPACT_WORKERS),
             values.bool(COMPACT_WORKERS),
             cx,

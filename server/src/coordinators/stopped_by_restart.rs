@@ -77,9 +77,9 @@ const CARRY_ON_DETAIL: &str = "Ghostex didn't continue them by itself; Continue 
 /// Automatically continue next time (`CONTINUE_WORKERS_AFTER_RESTART_SETTING`), the button is
 /// Continue, and the card owns its dismissal (`ownsDismiss`) so clients add no Dismiss beside
 /// Not now. Older clients keep the single checkbox and `detail`.
-const CHECKBOXES_LEAD: &str = "Continue wakes each one to pick up where it stopped.";
+const CHECKBOXES_LEAD: &str = "Continue picks up where they stopped.";
 const CHECKBOXES_LEAD_COMPACT: &str =
-    "Continue wakes each one to pick up where it stopped, and compacts the ticked ones first to save usage.";
+    "Continue picks up where they stopped. Ticked ones compact first to save usage.";
 
 /// Settings > Coordinators "Continue worker threads after Ghostex closes", also the card's
 /// Automatically continue next time: on, threads a restart cut off are not held for the card and

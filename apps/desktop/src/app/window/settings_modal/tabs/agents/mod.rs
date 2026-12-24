@@ -25,7 +25,7 @@ mod idle_compaction;
 mod inline_input;
 pub(crate) mod logos;
 mod memory;
-pub(super) mod model;
+pub(crate) mod model;
 mod panel;
 mod pi_messages;
 mod remote_hooks;
