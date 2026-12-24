@@ -9,7 +9,8 @@
 //! User (onboarding v2 brief; the old flow had "too much on each screen, too much text, too many buttons, overly blue colours, and a right-side split panel with Ghostex graphics"): onboarding is four focused screens with few, big buttons: pick one of four agents as big cards (Next installs it when it is missing, on a "Setting your agents up" screen), sign in to it (its login starts by itself), how agents ask, and You're all set. Explanations sit behind an info icon that shows when the card or row is hovered. No split panel, no artwork, no blue: dark neutral surfaces, cards, buttons and type from `native_modal_kit`, as in Settings and the sidebar. No theme picker: once setup closes, a popup asks "Change how Ghostex looks?" and Yes opens the floating Theme Editor; then a short Live page explains the Ghostex way of working (app/onboarding_wrap_up.rs). More settings opens Settings while onboarding stays where it was (app/native_app_modal_lifecycle.rs). Supersedes the split stage, backdrop, progress dots and lockup (2026-09-12, 2026-09-15), the Welcome and Workspace pages, the intro video (2026-10-01, 2026-12-03), the Preferences step with its look card and Experience preset (2026-09-23 to 2026-11-25), Import chats on a reopen (CDXC:ChatImport 2026-12-06; ☰ Import Chats stays) and the 2026-11-24 streamlined flow.
 //!
 //! Telemetry (`onboarding.step`): `started` in `new()`, `cli_detected` once after a completed scan
-//! finds an installed CLI, `completed` in `finish()`, and `skipped` in `leave()`.
+//! finds an installed CLI, `completed` in `finish()`, and `skipped` in `leave()`, the last two with
+//! the screen setup ended on.
 //! SEE-ALSO: apps/desktop/src/app/onboarding_modal_lifecycle.rs (open, first-run gating, host commands), apps/desktop/src/app/onboarding_wrap_up.rs (the look question and the Live page after setup), apps/desktop/src/bin/native_modal_demo/onboarding.rs (standalone preview).
 mod agent_cli;
 mod finish_step;
@@ -154,8 +155,9 @@ pub(crate) enum OnboardingCommand {
         agent_id: String,
         request: AgentCliRequest,
     },
-    /// Zero-PII onboarding funnel milestone (`onboarding.step`).
-    TelemetryStep(&'static str),
+    /// Zero-PII onboarding funnel milestone (`onboarding.step`), with the screen setup ended on
+    /// for `completed` and `skipped`.
+    TelemetryStep(&'static str, Option<&'static str>),
 }
 
 pub(crate) type OnboardingHost = Rc<dyn Fn(OnboardingCommand, &mut App)>;
@@ -177,6 +179,23 @@ pub(crate) enum Screen {
     Migrate,
     Phone,
     Done,
+}
+
+impl Screen {
+    /// Its name in `onboarding.step` (`ONBOARDING_SCREENS` in server/src/telemetry/taxonomy.rs).
+    fn telemetry_name(self) -> &'static str {
+        match self {
+            Self::Welcome => "welcome",
+            Self::Look => "look",
+            Self::Pick => "pick_agents",
+            Self::SettingUp => "agent_setup",
+            Self::SignIn => "agent_sign_in",
+            Self::Integrations => "integrations",
+            Self::Migrate => "import_chats",
+            Self::Phone => "phone",
+            Self::Done => "done",
+        }
+    }
 }
 
 /// A line at the bottom of the screen: an install's progress or outcome the app raised while
@@ -312,7 +331,7 @@ impl GpuiOnboardingWindow {
             if this.first_run {
                 this.apply_first_run_defaults(cx);
             }
-            this.send(OnboardingCommand::TelemetryStep("started"), cx);
+            this.send(OnboardingCommand::TelemetryStep("started", None), cx);
         }
         this.checkpoint();
         this.send(OnboardingCommand::RescanAgents, cx);
@@ -518,7 +537,10 @@ impl GpuiOnboardingWindow {
         let after = AfterSetup {
             pair_phone: self.phone_queued,
         };
-        self.send(OnboardingCommand::TelemetryStep("completed"), cx);
+        self.send(
+            OnboardingCommand::TelemetryStep("completed", Some(self.screen.telemetry_name())),
+            cx,
+        );
         self.send(OnboardingCommand::Finish(target, after), cx);
     }
 
@@ -544,7 +566,10 @@ impl GpuiOnboardingWindow {
         self.close_intro_video(cx);
         self.reset_permissions_sheet();
         self.closed = true;
-        self.send(OnboardingCommand::TelemetryStep("skipped"), cx);
+        self.send(
+            OnboardingCommand::TelemetryStep("skipped", Some(self.screen.telemetry_name())),
+            cx,
+        );
         self.send(OnboardingCommand::Leave, cx);
     }
 
@@ -577,7 +602,7 @@ impl GpuiOnboardingWindow {
             self.agents_loading = false;
             if !self.cli_detected_reported && self.agents.iter().any(|agent| agent.installed) {
                 self.cli_detected_reported = true;
-                self.send(OnboardingCommand::TelemetryStep("cli_detected"), cx);
+                self.send(OnboardingCommand::TelemetryStep("cli_detected", None), cx);
             }
             self.pick_installed_when_untouched();
             self.checkpoint();

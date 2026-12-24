@@ -679,6 +679,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/readRemoteThreadWait"
         // The subworkers here of a connected computer's sessions (agents/subworker_links/remote.rs).
         | "/api/subworkerSessions"
+        // Finished workers here of a connected computer's coordinators (server/finished_worker_runtime.rs).
+        | "/api/finishedWorkers"
         // Repoints `remoteCoordinatorThreadOf` on the thread's computer when a coordinator here
         // moves an existing remote thread to another coordinator here (coordinators/remote_relay.rs).
         | "/api/repointRemoteCoordinatorThread"

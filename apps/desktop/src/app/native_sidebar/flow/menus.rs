@@ -45,10 +45,9 @@ impl GhostexGpuiApp {
                 json!({ "type": TYPE, "do": does, "lane": lane_id }),
             )
         };
-        let mut items = vec![
-            own("New chat here", "message-plus", "newChat"),
-            own("Rename", "pencil", "rename"),
-        ];
+        let mut new_chat = own("New chat here", "message-plus", "newChat");
+        new_chat["disabled"] = json!(!lane.can_start_chat());
+        let mut items = vec![new_chat, own("Rename", "pencil", "rename")];
         // A lane that is one chat goes where that chat can go.
         let chat = lane.coordinator.as_ref().filter(|_| lane.own);
         if let Some(chat) = chat {

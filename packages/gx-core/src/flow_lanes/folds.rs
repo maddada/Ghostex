@@ -36,9 +36,6 @@ pub struct FlowSidebarState {
     pub computers: BTreeSet<String>,
     /// The lanes the list has shown; `None` in what a version before 2026-12-24 saved.
     pub seen_lanes: Option<BTreeSet<String>>,
-    /// This run began with such a save, which can't say which lanes it had shown.
-    #[serde(skip)]
-    from_before: bool,
 }
 
 impl FlowSidebarState {
@@ -57,12 +54,8 @@ impl FlowSidebarState {
     /// whether anything changed.
     ///
     /// CDXC:Islands 2026-12-24 WHY:
-    /// This held only for the first run with Flow. Someone who had been in Flow before then got everything that turned up later folded: the lanes of Groups and of Spaces shown from another workspace, whose pinned coordinators Classic had in plain sight. A save from before knows no seen lanes, so there only a Group's lane, which is newer than those saves, counts as new; the others may be folded because the user folded them.
+    /// This held only for the first run with Flow. Someone who had been in Flow before then got everything that turned up later folded: the lanes of Spaces shown from another workspace, whose pinned coordinators Classic had in plain sight. A save from before does not say which lanes it had shown, so with one of those every lane counts as new, once.
     pub fn start(&mut self, list: &FlowList) -> bool {
-        if self.seen_lanes.is_none() {
-            self.from_before = self.open_lanes.is_some();
-        }
-        let from_before = self.from_before;
         let seen = self.seen_lanes.get_or_insert_with(BTreeSet::new);
         let open = self.open_lanes.get_or_insert_with(BTreeSet::new);
         let mut changed = false;
@@ -71,8 +64,7 @@ impl FlowSidebarState {
                 continue;
             }
             changed = true;
-            let is_new = lane.group || !from_before;
-            if is_new && super::sidebar::lane_status(lane).any() {
+            if super::sidebar::lane_status(lane).any() {
                 open.insert(lane.id.clone());
             }
         }

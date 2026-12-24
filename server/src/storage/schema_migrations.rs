@@ -1488,4 +1488,8 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0109_agent_changes",
         sql: include_str!("migrations/0109_agent_changes.sql"),
     },
+    Migration {
+        id: "0110_finished_workers",
+        sql: include_str!("migrations/0110_finished_workers.sql"),
+    },
 ];

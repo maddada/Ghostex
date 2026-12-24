@@ -31,7 +31,7 @@ fn on_here(state: &ChatState) -> bool {
     })
 }
 
-/// The line under the waiting card, `{ text, leave }` (`leave` the button, or null), or `None`
+/// The line under the waiting card, `{ text, leave, deciding }` (`leave` the button, or null), or `None`
 /// when Autopilot says nothing about it (off, not covering this chat, an older gxserver).
 pub fn line(state: &ChatState, context: &ChatContext) -> Option<Value> {
     if !on_here(state) {
@@ -98,7 +98,9 @@ fn worded(card: &Value, context: &ChatContext, command: Value) -> Option<Value> 
             "command": command,
         })
     });
-    Some(json!({ "text": text, "leave": leave }))
+    // While it decides, not once it left the card for the user: the short Inbox row says only that.
+    let deciding = matches!(card["state"].as_str(), Some("looking" | "supervisor"));
+    Some(json!({ "text": text, "leave": leave, "deciding": deciding }))
 }
 
 /// "Leave it" on a relayed card: the line goes from that card at once and gxserver is told
