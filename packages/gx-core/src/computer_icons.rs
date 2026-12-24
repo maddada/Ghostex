@@ -8,10 +8,13 @@
 //!
 //! CDXC:RemoteMachines 2026-11-16 DECISION:
 //! User: a Linux computer with no pick "should show its distro's icon (Arch, Ubuntu, Fedora, Debian, Linux Mint, Pop!_OS, openSUSE, Manjaro, NixOS, CachyOS, EndeavourOS, Omarchy uses Arch's, others fall back to the penguin)", as "proper, recognisable monochrome logo glyphs", not letters in squares. The distributions Tabler draws no logo for wear Simple Icons' glyphs (CC0; NixOS's is CC-BY-4.0, credited in THIRD_PARTY_NOTICES.md), scaled into the 18px box the Tabler outlines fill so they sit at the same size. A derivative with its own logo now wears it (Manjaro, EndeavourOS, CachyOS and Pop!_OS no longer wear Arch's or Ubuntu's); a derivative without one still wears its parent's, through `ID_LIKE`.
+//!
+//! CDXC:RemoteMachines 2026-12-24 DECISION:
+//! User, of the Arch icon beside the Apple one with letters: "just make the size of the os icons without the text same as the ones with the text on top of them ... needs to match the apple logo size in height. same for all other icons for machines need to have same size basically". Every computer icon, with letters or not, is drawn at one size (`ComputerGlyph` in the desktop's lettered_mark.rs, `ComputerIconGlyph` on the phone), and its drawing in `titlebar/computers/` has a viewBox cut so its longest side is as long as the Apple logo is high. They are copies: the same drawings in `titlebar/` keep their own box for everything that is not a computer. The phone's drawings carry the same viewBoxes.
 //! SEE-ALSO: server/src/computer_icon.rs (where it is kept), apps/desktop/src/app/gx_store/computer_icons.rs (the desktop's copy of every computer's), apps/desktop/src/app/native_sidebar/machines.rs (the computers row), native_sidebar/threads.rs (`computer_badge`), the phone's src/machines/computerIcons.ts and src/components/sessions/computerIconPaths.ts (its copy of the list and drawings).
 
 /// One icon a computer can wear: its id (what gxserver keeps), its name in the picker, and its
-/// drawing among the app's `titlebar/` icons.
+/// drawing among the app's `titlebar/computers/` icons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ComputerIcon {
     pub id: &'static str,
@@ -25,43 +28,51 @@ const fn icon(id: &'static str, label: &'static str, asset: &'static str) -> Com
 
 /// The icons Settings offers, in the picker's order.
 pub const COMPUTER_ICONS: [ComputerIcon; 33] = [
-    icon("apple", "Apple", "titlebar/brand-apple.svg"),
-    icon("windows", "Windows", "titlebar/brand-windows.svg"),
-    icon("linux", "Linux", "titlebar/brand-linux.svg"),
-    icon("ubuntu", "Ubuntu", "titlebar/brand-ubuntu.svg"),
-    icon("debian", "Debian", "titlebar/brand-debian.svg"),
-    icon("fedora", "Fedora", "titlebar/brand-fedora.svg"),
-    icon("arch", "Arch Linux", "titlebar/brand-arch.svg"),
-    icon("manjaro", "Manjaro", "titlebar/brand-manjaro.svg"),
+    icon("apple", "Apple", "titlebar/computers/brand-apple.svg"),
+    icon("windows", "Windows", "titlebar/computers/brand-windows.svg"),
+    icon("linux", "Linux", "titlebar/computers/brand-linux.svg"),
+    icon("ubuntu", "Ubuntu", "titlebar/computers/brand-ubuntu.svg"),
+    icon("debian", "Debian", "titlebar/computers/brand-debian.svg"),
+    icon("fedora", "Fedora", "titlebar/computers/brand-fedora.svg"),
+    icon("arch", "Arch Linux", "titlebar/computers/brand-arch.svg"),
+    icon("manjaro", "Manjaro", "titlebar/computers/brand-manjaro.svg"),
     icon(
         "endeavouros",
         "EndeavourOS",
-        "titlebar/brand-endeavouros.svg",
+        "titlebar/computers/brand-endeavouros.svg",
     ),
-    icon("cachyos", "CachyOS", "titlebar/brand-cachyos.svg"),
-    icon("mint", "Linux Mint", "titlebar/brand-mint.svg"),
-    icon("popos", "Pop!_OS", "titlebar/brand-popos.svg"),
-    icon("opensuse", "openSUSE", "titlebar/brand-opensuse.svg"),
-    icon("nixos", "NixOS", "titlebar/brand-nixos.svg"),
-    icon("redhat", "Red Hat", "titlebar/brand-redhat.svg"),
-    icon("laptop", "Laptop", "titlebar/device-laptop.svg"),
-    icon("desktop", "Desktop", "titlebar/device-desktop.svg"),
-    icon("server", "Server", "titlebar/server.svg"),
-    icon("cloud", "Cloud", "titlebar/cloud.svg"),
-    icon("terminal", "Terminal", "titlebar/terminal-2.svg"),
-    icon("cpu", "Chip", "titlebar/cpu.svg"),
-    icon("database", "Database", "titlebar/database.svg"),
-    icon("home", "House", "titlebar/home.svg"),
-    icon("building", "Building", "titlebar/building.svg"),
-    icon("briefcase", "Work", "titlebar/briefcase.svg"),
-    icon("world", "Globe", "titlebar/world.svg"),
-    icon("bolt", "Lightning", "titlebar/bolt.svg"),
-    icon("star", "Star", "titlebar/star.svg"),
-    icon("moon", "Moon", "titlebar/moon.svg"),
-    icon("leaf", "Leaf", "titlebar/leaf.svg"),
-    icon("rocket", "Rocket", "titlebar/rocket.svg"),
-    icon("flask", "Flask", "titlebar/flask.svg"),
-    icon("coffee", "Coffee", "titlebar/coffee.svg"),
+    icon("cachyos", "CachyOS", "titlebar/computers/brand-cachyos.svg"),
+    icon("mint", "Linux Mint", "titlebar/computers/brand-mint.svg"),
+    icon("popos", "Pop!_OS", "titlebar/computers/brand-popos.svg"),
+    icon(
+        "opensuse",
+        "openSUSE",
+        "titlebar/computers/brand-opensuse.svg",
+    ),
+    icon("nixos", "NixOS", "titlebar/computers/brand-nixos.svg"),
+    icon("redhat", "Red Hat", "titlebar/computers/brand-redhat.svg"),
+    icon("laptop", "Laptop", "titlebar/computers/device-laptop.svg"),
+    icon(
+        "desktop",
+        "Desktop",
+        "titlebar/computers/device-desktop.svg",
+    ),
+    icon("server", "Server", "titlebar/computers/server.svg"),
+    icon("cloud", "Cloud", "titlebar/computers/cloud.svg"),
+    icon("terminal", "Terminal", "titlebar/computers/terminal-2.svg"),
+    icon("cpu", "Chip", "titlebar/computers/cpu.svg"),
+    icon("database", "Database", "titlebar/computers/database.svg"),
+    icon("home", "House", "titlebar/computers/home.svg"),
+    icon("building", "Building", "titlebar/computers/building.svg"),
+    icon("briefcase", "Work", "titlebar/computers/briefcase.svg"),
+    icon("world", "Globe", "titlebar/computers/world.svg"),
+    icon("bolt", "Lightning", "titlebar/computers/bolt.svg"),
+    icon("star", "Star", "titlebar/computers/star.svg"),
+    icon("moon", "Moon", "titlebar/computers/moon.svg"),
+    icon("leaf", "Leaf", "titlebar/computers/leaf.svg"),
+    icon("rocket", "Rocket", "titlebar/computers/rocket.svg"),
+    icon("flask", "Flask", "titlebar/computers/flask.svg"),
+    icon("coffee", "Coffee", "titlebar/computers/coffee.svg"),
 ];
 
 /// The icon with this id, when it is one of [`COMPUTER_ICONS`].
@@ -150,5 +161,5 @@ pub fn computer_icon_asset(
         .or_else(|| logo.and_then(computer_icon))
         .or_else(|| system_logo(system, None).and_then(computer_icon))
         .or_else(|| kind.and_then(computer_icon))
-        .map_or("titlebar/device-desktop.svg", |icon| icon.asset)
+        .map_or("titlebar/computers/device-desktop.svg", |icon| icon.asset)
 }

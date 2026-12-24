@@ -102,9 +102,11 @@ impl PresentationStore {
         {
             return summary;
         }
-        let already_arrived = target
-            .loaded()
-            .is_some_and(|loaded| loaded.server_session(&to.project_id, &to.session_id).is_some());
+        let already_arrived = target.loaded().is_some_and(|loaded| {
+            loaded
+                .server_session(&to.project_id, &to.session_id)
+                .is_some()
+        });
         if already_arrived {
             return summary;
         }
@@ -136,9 +138,11 @@ impl PresentationStore {
             .is_some();
         let mut summary = ChangeSummary::default();
         if removed
-            && entry
-                .loaded()
-                .is_none_or(|loaded| loaded.server_session(&key.project_id, &key.session_id).is_none())
+            && entry.loaded().is_none_or(|loaded| {
+                loaded
+                    .server_session(&key.project_id, &key.session_id)
+                    .is_none()
+            })
         {
             summary.note_session_removed(key.clone());
             summary.note_session_order_changed(key.project_key());
@@ -317,6 +321,14 @@ impl PresentationStore {
         let before = entry
             .effective_session(&key.project_id, &key.session_id)
             .map(Cow::into_owned);
+        let earlier = entry
+            .overlays
+            .session_patches
+            .get(&key.project_id, &key.session_id);
+        let patch = match earlier {
+            Some(earlier) => patch.over(&earlier.patch),
+            None => patch,
+        };
         let stored = StoredPatch::new(patch, server);
         if stored.verdict(server) == PatchVerdict::Pending {
             entry
@@ -345,6 +357,28 @@ impl PresentationStore {
             .session_patches
             .remove(&key.project_id, &key.session_id);
         Self::session_change_since(entry, key, before)
+    }
+
+    /// Takes back what `refused` showed: its request failed. What other presses showed on the same
+    /// session stays.
+    pub fn take_back_session_patch(
+        &mut self,
+        key: &SessionKey,
+        refused: &SessionPatch,
+    ) -> ChangeSummary {
+        let shown = self.machines.get(&key.machine).and_then(|entry| {
+            let patches = &entry.overlays.session_patches;
+            patches.get(&key.project_id, &key.session_id)
+        });
+        let Some(shown) = shown else {
+            return ChangeSummary::default();
+        };
+        let left = shown.patch.clone().without(refused);
+        let mut summary = self.clear_session_patch(key);
+        if !left.is_empty() {
+            summary.merge(self.patch_session(key, left));
+        }
+        summary
     }
 
     fn session_change_since(
@@ -394,9 +428,9 @@ impl PresentationStore {
                     .overlays
                     .pending_sessions
                     .remove(&project_id, &session_id);
-                let server_has_it = entry
-                    .loaded()
-                    .is_some_and(|loaded| loaded.server_session(&project_id, &session_id).is_some());
+                let server_has_it = entry.loaded().is_some_and(|loaded| {
+                    loaded.server_session(&project_id, &session_id).is_some()
+                });
                 if !server_has_it {
                     summary.note_session_removed(SessionKey {
                         machine: machine.clone(),

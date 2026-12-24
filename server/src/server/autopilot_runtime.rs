@@ -1064,6 +1064,15 @@ fn decide(
     if !running && reason != IdleWaitReason::TurnCutOff {
         return None;
     }
+    let about_a_job = matches!(
+        reason,
+        IdleWaitReason::SaidWaiting | IdleWaitReason::Queued(_)
+    );
+    if (reason == IdleWaitReason::SaidWaiting && answered_job_reminder(&tail.messages))
+        || (about_a_job && work_is_closed(state, key))
+    {
+        return None;
+    }
     // "I wait on a background job" with no running job in sight: the job may be one Ghostex can't
     // see (started detached), so it gets the coordinator's idle round before it counts as done.
     // Queued results prove it ended and go at once.
@@ -1097,7 +1106,7 @@ fn decide(
         IdleWaitReason::SaidWaiting => (
             "parked-job-finished",
             "It stopped saying it waits on a background job that is no longer running.".to_string(),
-            "Ghostex: [Autopilot] your background job looks finished: read its result and carry on with your task.",
+            JOB_REMINDER,
         ),
         IdleWaitReason::SaidCarryingOn => (
             "stopped-mid-task",
@@ -1119,6 +1128,38 @@ fn decide(
             interrupt: false,
         },
     )
+}
+
+/// What Autopilot tells a session that says it waits on a background job which no longer runs.
+const JOB_REMINDER: &str = "Ghostex: [Autopilot] your background job looks finished: read its result and carry on with your task.";
+
+/// The newest turn is the answer to `JOB_REMINDER`, given in words alone: the session looked at
+/// its jobs and had nothing to do.
+///
+/// CDXC:Autopilot 2026-12-24 DECISION:
+/// User (Q2658), asked whether Autopilot may stay quiet while a job still runs, once the chat said its job finished, and once the chat's work is closed: "fix this please from the root cause" (G6w60 got the reminder three times for jobs that had ended long before, on a thread whose work item was closed; each answer was a new turn end, so the once-per-turn-end rule never held). An answer that ran something and still waits is reminded again after its round, so a job that is really stuck is still noticed.
+fn answered_job_reminder(messages: &[crate::session_chat::SessionChatMessage]) -> bool {
+    use crate::session_chat::{SessionChatBlock, SessionChatRole};
+    for message in messages.iter().rev().filter(|message| !message.queued) {
+        for block in message.blocks.iter().rev() {
+            match block {
+                SessionChatBlock::ToolCall { .. } | SessionChatBlock::ToolResult { .. } => {
+                    return false
+                }
+                SessionChatBlock::Text { text } if message.role == SessionChatRole::User => {
+                    return text.contains(JOB_REMINDER)
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// A coordinator's thread with no work left.
+fn work_is_closed(state: &AppState, key: &SessionKey) -> bool {
+    open_gxserver_database(&state.paths)
+        .is_ok_and(|db| coordinators::thread_work_is_closed(&db, &key.0, &key.1))
 }
 
 /// Runs one plan, logs it, and frees the session for the next look.
@@ -1804,10 +1845,21 @@ mod nudge_due_tests {
 
     /// A running Terminal-based Claude chat whose last turn ended `minutes` ago with `words`.
     fn idle_chat(state: &AppState, folder: &std::path::Path, words: &str, minutes: i64) -> Value {
+        idle_chat_after(state, folder, "Build it", words, minutes)
+    }
+
+    /// [`idle_chat`] whose last turn answered `prompt`.
+    fn idle_chat_after(
+        state: &AppState,
+        folder: &std::path::Path,
+        prompt: &str,
+        words: &str,
+        minutes: i64,
+    ) -> Value {
         let ended = coordinators::iso_from_ms(now_ms() - minutes * 60_000).expect("time");
-        let transcript = folder.join(format!("{minutes}-{}.jsonl", words.len()));
+        let transcript = folder.join(format!("{minutes}-{}-{}.jsonl", prompt.len(), words.len()));
         let lines = [
-            json!({ "type": "user", "uuid": "u1", "timestamp": ended, "message": { "role": "user", "content": "Build it" } }),
+            json!({ "type": "user", "uuid": "u1", "timestamp": ended, "message": { "role": "user", "content": prompt } }),
             json!({ "type": "assistant", "uuid": "a1", "parentUuid": "u1", "timestamp": ended, "message": { "id": "m1", "role": "assistant", "stop_reason": "end_turn", "content": [{ "type": "text", "text": words }] } }),
         ];
         std::fs::write(&transcript, format!("{}\n{}\n", lines[0], lines[1])).expect("transcript");
@@ -1911,9 +1963,52 @@ mod nudge_due_tests {
         let due = idle_chat(&state, temp.path(), WAITS, 11);
         assert!(look(&state, &due).0);
         assert!(!is_due(&due));
+        // It answered the reminder in words alone: not reminded again.
+        let answered = idle_chat_after(&state, temp.path(), JOB_REMINDER, WAITS, 11);
+        assert!(!look(&state, &answered).0);
         // A chat that waits for nothing sleeps as before.
         let finished = idle_chat(&state, temp.path(), "The build passed.", 6);
         assert!(!look(&state, &finished).0);
         assert!(!is_due(&finished));
+    }
+
+    #[tokio::test]
+    async fn a_thread_whose_work_is_closed_is_not_reminded_of_a_job() {
+        const WAITS: &str = "The build is still running in the background.";
+        let temp = tempfile::tempdir().expect("temp dir");
+        let state = test_app_state(crate::paths::get_gxserver_paths(Some(
+            temp.path().to_path_buf(),
+        )));
+        let coordinator = idle_chat(&state, temp.path(), "Ready.", 60);
+        let thread = idle_chat(&state, temp.path(), WAITS, 11);
+        let db = open_gxserver_database(&state.paths).expect("db");
+        let id = |session: &Value, key: &str| text_field(session, key);
+        coordinators::insert_coordinator(
+            &db,
+            &id(&coordinator, "projectId"),
+            &id(&coordinator, "sessionId"),
+            "",
+            "",
+        )
+        .expect("coordinator");
+        coordinators::link_thread(
+            &db,
+            &id(&thread, "projectId"),
+            &id(&thread, "sessionId"),
+            &id(&coordinator, "projectId"),
+            &id(&coordinator, "sessionId"),
+            "Build it",
+        )
+        .expect("thread");
+        // A thread with work left is reminded.
+        assert!(look(&state, &thread).0);
+        coordinators::set_thread_resolved(
+            &db,
+            &id(&thread, "projectId"),
+            &id(&thread, "sessionId"),
+            true,
+        )
+        .expect("resolve");
+        assert!(!look(&state, &thread).0);
     }
 }
