@@ -613,6 +613,7 @@ pub fn usage() -> String {
             "Print one chapter of the built-in Ghostex guide; list names the chapters, and with no chapter it says where to search the guide",
         ),
         format_help_command("guide --help", "Show Ghostex Help: the built-in guide's chapters"),
+        format_help_command("version | --version | -v", "Print the Ghostex version"),
         format_help_command(
             "docs [search <words>|read <page>[#section]|export|open [<page>[#section]]]",
             "List, search and read the Ghostex docs (ghostex.dev/docs), print all of them, or open a page in the Docs window",

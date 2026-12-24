@@ -84,11 +84,14 @@ pub fn run_scoped(args: &[String], scope: SessionScope) -> i32 {
         let arg = args[i].as_str();
         match arg {
             "--version" | "-v" => {
-                println!("zehn {} (bundled in Ghostex)", env!("CARGO_PKG_VERSION"));
+                println!(
+                    "ghostex find {} (part of Ghostex)",
+                    env!("CARGO_PKG_VERSION")
+                );
                 return 0;
             }
             "update" => {
-                println!("zehn now ships inside Ghostex — update Ghostex to update it.");
+                println!("ghostex find updates together with Ghostex.");
                 return 0;
             }
             "--list" => options.list_only = true,
@@ -140,7 +143,7 @@ pub fn run_scoped(args: &[String], scope: SessionScope) -> i32 {
     }
 
     let Some(mut index) = SearchIndex::build_from_env_scoped(scope) else {
-        eprintln!("zehn: HOME not set");
+        eprintln!("ghostex find: your home folder is unknown, because HOME is not set.");
         return 1;
     };
     if show_indexing {
@@ -166,16 +169,16 @@ pub fn run_scoped(args: &[String], scope: SessionScope) -> i32 {
     }
 
     if let Some(err) = &index.opencode_error {
-        eprintln!("zehn: opencode history found but could not be read — {err}");
+        eprintln!("ghostex find: could not read your OpenCode history: {err}");
     }
     if let Some(err) = &index.empryo_error {
-        eprintln!("zehn: empryo history found but could not be read — {err}");
+        eprintln!("ghostex find: could not read your Empryo history: {err}");
     }
 
     if index.records.is_empty() {
         match options.agent_filter {
-            Some(agent) => println!("zehn: no {} history found", agent.label()),
-            None => println!("zehn: no history found"),
+            Some(agent) => println!("No {} prompts found on this computer yet.", agent.label()),
+            None => println!("No prompts found on this computer yet."),
         }
         return 0;
     }
@@ -183,7 +186,7 @@ pub fn run_scoped(args: &[String], scope: SessionScope) -> i32 {
     let picked = match Tui::new(&mut index).run() {
         Ok(picked) => picked,
         Err(err) => {
-            eprintln!("zehn: {err}");
+            eprintln!("ghostex find: {err}");
             return 1;
         }
     };
@@ -217,14 +220,14 @@ pub fn run_scoped(args: &[String], scope: SessionScope) -> i32 {
     match outcome {
         Ok(()) => 0,
         Err(err) => {
-            eprintln!("zehn: {err}");
+            eprintln!("ghostex find: {err}");
             1
         }
     }
 }
 
 fn usage_error(msg: &str) -> i32 {
-    eprintln!("zehn: {msg}");
+    eprintln!("ghostex find: {msg}");
     eprintln!("{USAGE_LINE}");
     1
 }
