@@ -1,6 +1,6 @@
 //! Unsend in the chat: the three dots, the arrow and the countdown beside a message that still
-//! waits to leave, and the keys that take it back or send it now, named under it. The waiting itself is the chat core's
-//! (packages/gx-chat-core/src/composer/unsend.rs, with the user's words).
+//! waits to leave, and the keys that take it back or send it now, named under it. The waiting
+//! itself is the chat core's (packages/gx-chat-core/src/composer/unsend.rs, with the user's words).
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:
 //! User: "we need to show the hotkey to unsend the sent message somehow on screen easily no in the
