@@ -9584,6 +9584,16 @@ notification (on a Mac; That window by default, or Whole screen), Lock this
 computer when sharing ends (off by default) and the devices you always allow,
 each with Remove. Those rows hide while Remote screen is off.
 
+If scrolling goes the wrong way on a computer you view, turn on Reverse mouse
+scrolling or Reverse trackpad scrolling in Settings > Devices > Remote screen on
+the computer you view from (`remoteScreenReverseMouseScroll`,
+`remoteScreenReverseTrackpadScroll`; both off by default, and there also while
+Allow remote screen is off). They change only what is sent to the other
+computer, never scrolling in Ghostex. A Magic Mouse counts as a trackpad. From
+a Mac or Windows, the computer you view needs this version of Ghostex too. The
+phone has the same two switches, for a mouse or trackpad connected to it, in an
+open screen's settings.
+
 You don't have to be at a computer to turn its Remote screen on. While another
 of your computers is connected and has Remote screen off, its card in
 Settings > Devices and its dialog there show Turn on (Turn on Remote
