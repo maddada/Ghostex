@@ -2689,8 +2689,11 @@ the picture viewer's toolbar or its right-click menu. The picture opens in the
 Ghostex Capture editor (crop, arrows, text, rectangles). **Save** puts the
 marked-up picture in place of the one in the chat box; a picture from the chat
 itself (a sent message or an agent's reply) comes back as a new attachment with
-**Add to chat box**. **Discard** or Escape leaves everything as it was. Mark up
-is on the computer app only, not in a browser or on the phone.
+**Add to chat box**. **Discard** or Escape leaves everything as it was. On the
+phone, tap the picture in the chat box and then the pencil (**Mark up**): crop,
+arrows, rectangles and text, with Undo, Discard and Save. The phone marks up
+pictures in the chat box only, not ones already sent. Mark up is not available
+in a browser.
 When the agent opens a picture file (Claude's Read, Codex's view image,
 OpenCode's read, or any agent reading an image), its row in the chat shows a
 small thumbnail of it at the row's right, beside its duration. When the turn folds into "Worked for …" or "Previous
@@ -3414,10 +3417,11 @@ direction; lines in left-to-right languages stay as they are.
 Hex colors (#RRGGBB, #RRGGBBAA, and the short #RGB and #RGBA when they contain a letter, such as #fa0) in messages, inline code, and tables have a small rounded color swatch
 beside the value on desktop, web and the phone; an all-digit number such as #1234 is not a color and stays plain text (or links to the project's GitHub issue). Copying keeps the original text.
 Mermaid diagrams an agent writes (a ```mermaid block) are drawn as diagrams in
-the desktop chat once the block is complete. Source switches to the
-diagram's text and Copy copies it. The expand button opens a larger
-view you can zoom and pan. The phone and the web chat show the diagram's text
-as a code block instead.
+the desktop and mobile chats once the block is complete. Source switches to the
+diagram's text and Copy copies it. On desktop, the expand button opens a larger
+view you can zoom and pan; on the phone, tap the diagram for a larger view and
+pinch to zoom. The phone needs internet to draw a diagram and shows its text
+without it. The web chat shows the diagram's text as a code block.
 
 Ghostex has three names for what agents show in the chat. **Ghostex visuals**
 (gx visuals) are charts, tables, stat tiles, and short text layouts drawn right
