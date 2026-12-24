@@ -276,6 +276,10 @@ fn publish_page_detailed(
     route_worker_to_coordinator: bool,
     replaces: &[String],
 ) -> Result<PublishOutcome, PublishError> {
+    // Here too, so an older `ghostex` or another computer's page cannot get past it.
+    if let Some(refusal) = super::doubled_page_refusal(html) {
+        return Err(PublishError::Refused(refusal));
+    }
     let raw_publisher = session_ref
         .map(crate::agent_hooks::probing::parse_global_session_ref)
         .and_then(|parts| match parts {

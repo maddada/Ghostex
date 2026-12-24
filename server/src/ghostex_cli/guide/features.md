@@ -3534,7 +3534,9 @@ them, and turns green once you have answered every question; the page's Inbox ro
 counts the same), along with **Ask for changes** beside Skip all and Submit.
 In a narrow window, what does not fit moves into the ⋯ menu.
 You can also pick **Ask for changes…** (to send a note with your picks so far so the
-agent publishes a replacement in its place) or **Withdraw page** (to take the page
+agent publishes a replacement in its place; the page closes as soon as you send it and
+the note goes out in the background, and if it can't be sent the page is back in your
+Inbox with what you wrote in the box) or **Withdraw page** (to take the page
 back immediately with a 10-second Undo before telling the agent) from the Inbox row's
 ⋯ menu or the Live page's ⋯ menu. In the
 floating window, clicking outside it, its Hide button beside the close button,
@@ -8455,8 +8457,10 @@ and keyboard; on a Mac, and on Windows inside the one app set in Keep to one
 app; not on Linux) or Drive (it moves your mouse and types, only
 when Allow Drive is on in Settings > Extensions > Freefall). Before it sends, deletes or buys
 something it asks first (on Linux and Windows the question shows in the panel
-with Allow and Don't allow). On Windows it types one character at a time and
-pauses if you use the keyboard or mouse or another window comes to the front. Stop ends what it is doing; the X turns it off.
+with Allow and Don't allow). In Drive it also asks before it types into a
+password field, and it blacks password managers out of what it sees. On Windows
+it types one character at a time and pauses if you use the keyboard or mouse or
+another window comes to the front. Stop ends what it is doing; the X turns it off.
 
 If this computer has the Cua driver (the tool your agents use to control apps
 and browsers) and it is out of date, Freefall says so once in its panel, in
