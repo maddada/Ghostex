@@ -4,8 +4,8 @@
 use ghostex_gx_core::{InboxRun, InboxRunStep, InboxStepId};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, AppContext as _, Context, IntoElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::input::{InputEvent, TextareaState};
 use gpui_component::{ElementExt as _, h_flex};
@@ -64,7 +64,6 @@ impl InboxPage {
 
     pub(super) fn render_run_bar(
         &self,
-        run: &InboxRun,
         step: &InboxRunStep<'_>,
         gone: bool,
         p: &ModalPalette,
