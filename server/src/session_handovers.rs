@@ -200,8 +200,9 @@ pub(crate) fn handed_over_from(
         .collect()
 }
 
-/// `/api/recordSessionHandover`: a Handoff that started a NEW chat (the desktop's Handoff dialog and
-/// a chat dropped on another project) says so once the new chat exists, so the new chat's Related
+/// `/api/recordSessionHandover`: a client whose Handoff started a NEW chat says so once the new chat
+/// exists (Ghostex before 2026-12-23: the desktop's Handoff dialog and a chat dropped on another
+/// project; both keep the same chat now, joined_chat/, so only an older desktop still calls it), so the new chat's Related
 /// card lists the chat it came from. `{ fromProjectId, fromSessionId, toProjectId, toSessionId }`;
 /// both chats must be on this computer.
 ///

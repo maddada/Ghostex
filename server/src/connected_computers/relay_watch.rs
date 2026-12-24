@@ -103,8 +103,9 @@ pub(crate) struct CompletedRelayCall {
 enum RelayCallStage {
     /// This gxserver is still checking and preparing the call.
     LocalPrep,
-    /// Sent; waiting for the other computer's answer.
-    Forwarding,
+    /// Sent; waiting for the other computer's answer. `over_link`: over an approved pair or mesh
+    /// link, which has no address of its own to ask for a health check.
+    Forwarding { over_link: bool },
     Completed {
         call: CompletedRelayCall,
         finished_at: Instant,
@@ -207,9 +208,9 @@ pub(crate) fn track(
     true
 }
 
-pub(crate) fn mark_forwarding(request_id: &str) {
+pub(crate) fn mark_forwarding(request_id: &str, over_link: bool) {
     if let Some(entry) = calls().get_mut(request_id) {
-        entry.stage = RelayCallStage::Forwarding;
+        entry.stage = RelayCallStage::Forwarding { over_link };
     }
 }
 
@@ -377,7 +378,20 @@ pub(crate) async fn handle_status(
     });
     match stage {
         RelayCallStage::LocalPrep => result["state"] = json!("localPrep"),
-        RelayCallStage::Forwarding => {
+        RelayCallStage::Forwarding { over_link: true } => {
+            let server_id = server_id.to_string();
+            let probe = tokio::task::spawn_blocking(move || link_answers_health(&server_id));
+            let reachable = matches!(
+                tokio::time::timeout(STATUS_PROBE_TIMEOUT, probe).await,
+                Ok(Ok(true))
+            );
+            result["state"] = json!(if reachable {
+                "otherComputerSlow"
+            } else {
+                "connectionStalled"
+            });
+        }
+        RelayCallStage::Forwarding { over_link: false } => {
             // The other computer answers a health check while the call is out: it has the call
             // and is slow with it. No answer: the connection, or its gxserver, is stalled.
             let reachable = match computer
@@ -407,6 +421,11 @@ pub(crate) async fn handle_status(
         }
     }
     answer(request_id, result)
+}
+
+fn link_answers_health(server_id: &str) -> bool {
+    super::relay::send_over_link(server_id, "/api/health/server", b"")
+        .is_ok_and(|(status, ..)| (200..300).contains(&status))
 }
 
 fn answers_health(computer: &ConnectedComputer) -> bool {
@@ -884,5 +903,28 @@ impl StartWatchRun {
             &format!("late-start:{}", self.request_id),
         )
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_call_out_over_a_link_is_not_blamed_on_this_computer() {
+        let _serial = crate::connected_computers::tests::serial();
+        crate::connected_computers::tests::reset();
+        let (id, me) = ("w933-over-a-link", Principal::LocalAgent);
+        let state = || async {
+            let query = format!("requestId={id}");
+            let routed = handle_status(&Method::GET, &me, "S2", Some(&query), id.into()).await;
+            let body = to_bytes(routed.response.into_body(), 64 * 1024).await;
+            serde_json::from_slice::<Value>(&body.unwrap()).unwrap()["result"]["state"].clone()
+        };
+        assert!(track(id, &me, "S2", "Desk", "/api/listSessions"));
+        assert_eq!(state().await, json!("localPrep"));
+        mark_forwarding(id, true);
+        assert_eq!(state().await, json!("connectionStalled"));
+        calls().remove(id);
     }
 }

@@ -206,15 +206,16 @@ pub(crate) fn copy_command<V: 'static>(
         .into_any_element()
 }
 
-/// The account's mark as its sessions show it: the provider's logo in full colour with the badge
-/// label beside it (Codex in `#7db8fb`); a `-` indicator shows the logo alone.
+/// `.gx-account-mark` with its indicator: the provider logo at 30% under the badge label (Codex in
+/// `#7db8fb`); a `-` indicator shows the plain logo. `scale` 1.0 is the sidebar's 19.2px mark.
 ///
-/// CDXC:AgentProviders 2026-12-23 DECISION:
-/// User (Q2389 A, the calmer accounts list): the letters sit beside the logo, not on top of it.
-/// Account icons use original provider colors and labels the chat indicator's monospace font.
-/// Sidebar icons and account menus have no indicator. Labels accept up to two letters or digits; -
-/// hides the label and an empty setting uses the slot number. Supersedes the 2026-09-09 label
-/// centred over a larger, faded logo.
+/// CDXC:AgentProviders 2026-12-24 DECISION:
+/// User: "we moved the number/letters outside of the icon and it's not nice. same in the bottom of sidebar". The
+/// letters are centred on a larger, faded logo, here as in the chat box and on the sidebar's tiles.
+/// Account icons use original provider colors and labels the chat indicator's monospace font; Codex
+/// uses #7db8fb. Sidebar icons and account menus have no indicator. Labels accept up to two letters
+/// or digits; - hides the label and an empty setting uses the slot number. Supersedes the letters
+/// beside the logo of 2026-12-23 (Q2389 A).
 pub(crate) fn account_mark(
     p: &SettingsPalette,
     provider: &str,
@@ -224,17 +225,27 @@ pub(crate) fn account_mark(
     if indicator == "-" {
         return account_logo(p, provider, 21.0 * scale);
     }
-    h_flex()
+    let size = 19.2 * scale;
+    div()
+        .relative()
         .flex_shrink_0()
+        .size(px(size))
+        .flex()
         .items_center()
-        .gap(px(3.0 * scale))
-        .child(account_logo(p, provider, 12.0 * scale))
+        .justify_center()
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .opacity(0.3)
+                .child(account_logo(p, provider, size)),
+        )
         .child(
             div()
                 .font_family(MODAL_MONO_FONT)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_size(px(11.0 * scale))
-                .line_height(px(12.0 * scale))
+                .line_height(px(9.9 * scale))
                 .text_color(hsla(if provider == "codex" {
                     gpui::rgb(0x7db8fb)
                 } else {

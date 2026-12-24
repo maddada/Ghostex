@@ -24,3 +24,7 @@ Where it goes:
 Do not add: implementation details, file paths, internal state, debugging and diagnostics rows, or anything a customer would never ask about. When in doubt, write the one sentence a support person would say and stop.
 
 The gxserver binary embeds the reference files with `include_str!`, so `ghostex guide` always prints the docs matching the installed CLI (the `ghostex-help` skill that also carried them was retired on 2026-11-20).
+
+## Website docs (ghostex.dev/docs) stay current too
+
+The public docs live in the website repo, the sibling checkout `maddada-com` (`/Users/madda/dev/_active/maddada-com` on the Mac, `/home/madda/dev/maddada-com` on the Linux PC; GitHub `maddada/maddada-com`), one MDX page per feature under `ghostex-docs/docs/<section>/` (basics, workflows, views, anywhere, skills, customize). When a user-visible feature lands or changes (a new view, setting, menu path, CLI verb users run, or a feature leaving or entering beta), update its docs page in the same piece of work; add a page only for a genuinely new feature area. Keep pages short, plain and organized: what it is, how to use it, the commands, and nothing internal; edit or trim the existing page rather than appending. Check claims against `guide/features.md`. Commit and push in that repo, then deploy with `vp run deploy` (it builds the docs into `public/docs`); confirm the page loads at `https://ghostex.dev/docs/<section>/<page>`.

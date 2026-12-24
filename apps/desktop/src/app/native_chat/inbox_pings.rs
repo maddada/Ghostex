@@ -128,20 +128,24 @@ impl NativeChatView {
 }
 
 /// A dock header's Mark all as read: a quiet double-check button like the ⋯ beside it, with the
-/// tooltip "Mark all as read", running `command` (`markAllInboxRead`, which keeps an Undo toast);
+/// its section's words as the tooltip ("Approve all", "Mark seen"), running `command` (`markAllInboxRead`, which keeps an Undo toast);
 /// it stops the header's own click.
 pub(super) fn dock_header_mark_read_button(
     id: &'static str,
+    label: &str,
     command: Value,
     p: &ChatAppearance,
     cx: &mut Context<NativeChatView>,
 ) -> AnyElement {
-    const LABEL: &str = "Mark all as read";
+    let label = match label {
+        "" => "Mark all as read".to_string(),
+        label => label.to_string(),
+    };
     let s = p.scale;
     div()
         .id(id)
         .role(gpui::Role::Button)
-        .aria_label(LABEL)
+        .aria_label(label.clone())
         .flex_shrink_0()
         .w(px(22.0 * s))
         .h(px(22.0 * s))
@@ -151,7 +155,9 @@ pub(super) fn dock_header_mark_read_button(
         .rounded(px(6.0 * s))
         .chat_cursor_pointer()
         .hover(|style| style.bg(p.foreground.opacity(0.08)))
-        .tooltip(|window, cx| crate::app::screenshot_mode::tooltip(LABEL).build(window, cx))
+        .tooltip(move |window, cx| {
+            crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
+        })
         .child(
             svg()
                 .path("titlebar/checks.svg")

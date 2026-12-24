@@ -4,7 +4,10 @@ use std::{
     net::{SocketAddr, TcpListener, TcpStream},
     path::PathBuf,
     process::Stdio,
-    sync::OnceLock,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        OnceLock,
+    },
     time::{Duration, Instant},
 };
 
@@ -26,6 +29,9 @@ const READY_TIMEOUT: Duration = Duration::from_secs(15);
 /// at this computer. The viewers wait 80 seconds for a start
 /// (apps/desktop/src/app/window/remote_screen/window.rs, the phone's src/remoteScreen/api.ts).
 const DIALOG_TIMEOUT: Duration = Duration::from_secs(55);
+
+/// Where the last started helper's lines begin in its log.
+static LOG_START: AtomicU64 = AtomicU64::new(0);
 
 /// gxserver's logs folder, for [`trail`] (set as gxserver starts, watch.rs).
 static LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -224,6 +230,9 @@ pub(super) async fn launch(
         .map_err(|error| StartError::Failed(format!("Could not open the helper log: {error}")))?;
     // Where this start's lines begin, so only they are read for problems.
     let log_start = log.metadata().map(|meta| meta.len()).unwrap_or(0);
+    // The last stop is read while the offset is still its own.
+    let _ = super::state::stop_problem(paths);
+    LOG_START.store(log_start, Ordering::Relaxed);
     let (file_transfers_arg, effective_sound) = helper_file_transfers_and_sound(spec, read_only);
     let quality = crate::remote_screen::gate::remote_screen_quality(paths);
     let mut command = crate::platform::process::background_command(&binary);
@@ -327,7 +336,10 @@ pub(super) async fn launch(
             if problems.iter().any(|problem| problem.blocking) {
                 return Err(StartError::Diagnosed(problems));
             }
-            return Err(StartError::Failed(format!("{message} {}", log_tail(&log))));
+            return Err(StartError::Failed(format!(
+                "{message} {}",
+                crate::remote_screen::diagnose::last_lines(&log)
+            )));
         }
     };
     trail("the screen helper is ready");
@@ -372,9 +384,17 @@ fn log_since(path: &std::path::Path, start: u64) -> String {
     String::from_utf8_lossy(&bytes[start..]).into_owned()
 }
 
-fn log_tail(text: &str) -> String {
-    let lines: Vec<&str> = text.lines().rev().take(5).collect();
-    lines.into_iter().rev().collect::<Vec<_>>().join(" | ")
+/// Why the last started helper ended while someone watched, from its lines in the log.
+pub(super) fn read_stopped_problem(
+    paths: &GxserverPaths,
+) -> crate::remote_screen::diagnose::Problem {
+    crate::remote_screen::diagnose::stopped(
+        &log_since(
+            &paths.logs_dir.join(HELPER_LOG_FILE),
+            LOG_START.load(Ordering::Relaxed),
+        ),
+        crate::remote_screen::diagnose::MacContext::of_this_computer(paths),
+    )
 }
 
 pub(super) fn random_hex(bytes: usize) -> String {

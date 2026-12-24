@@ -23,7 +23,8 @@ use crate::menus::picker::model_picker::{
     MODEL_PICKER_DEFAULT_SCOPE_ONLY_REASON,
 };
 use crate::menus::picker::traits::{
-    model_menu_pill_labels, model_menu_traits, OptionRows, ResolvedOptionDescriptor,
+    model_menu_pill_labels, model_menu_traits, taking_over_pill_labels, OptionRows,
+    ResolvedOptionDescriptor,
 };
 
 /// The model menu's inputs, published as `modelMenuContext` and consumed by every pick.
@@ -50,18 +51,25 @@ pub struct ModelMenuContext {
     /// `sessionOptions.sessionKey`: the picker checks it again when it finishes, because the
     /// session can change under an open picker.
     pub session_key: Option<String>,
-    /// A draft has no conversation yet, so another agent's model switches the draft instead of
-    /// handing off.
+    /// A draft has no conversation yet.
     pub draft: bool,
     /// A coordinator's chat, whose picker notes a pick that may give a degraded experience.
     pub coordinator: bool,
     /// The Picking a model setting (`chatModelPickScope` set to `session`): a plain pick applies
     /// to this chat only (`pick_is_secondary` in model_picker.rs).
     pub picks_session_only: bool,
-    /// A new chat's agent list, one tab each (`picker::agent_tabs`); empty in a started chat.
+    /// A started chat that can't change its agent (`menus/chat_switch.rs`): only the models of its
+    /// own agent are listed.
+    pub keeps_agent: bool,
+    /// Another agent's model opens the Handoff sheet (`menus/chat_switch.rs` `hands_off`).
+    pub hands_off: bool,
+    /// The agents the chat can start or go on with, one tab each (`picker::agent_tabs`); empty in
+    /// a chat that keeps its agent.
     pub agent_tabs: Vec<ModelMenuAgentTab>,
-    /// The agent a new chat runs now.
+    /// The agent the chat runs now.
     pub draft_agent_id: Option<String>,
+    /// The agent a running switch gives the chat to: the pill names its pick until it has it.
+    pub taking_over: Option<TakingOver>,
     /// The family tabs' order: Settings > Agents order, then the rest.
     pub provider_order: Vec<ModelPickerProvider>,
     /// The value `modelMenuContext` itself is published as.
@@ -71,10 +79,32 @@ pub struct ModelMenuContext {
     pub raw: Value,
 }
 
+/// What the picked agent starts on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TakingOver {
+    pub provider: Option<ModelPickerProvider>,
+    pub name: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
 impl ModelMenuContext {
     /// The `modelMenuContext` document key.
     pub fn to_json(&self) -> Value {
         self.raw.clone()
+    }
+
+    /// The models this chat's picker lists, by family.
+    pub fn entries(
+        &self,
+        catalogs: &crate::menus::picker::model_menu::ModelMenuCatalogs,
+    ) -> ModelMenuEntries {
+        let mut entries = model_menu_entries(catalogs);
+        if self.keeps_agent {
+            let own = self.provider.map(|provider| provider.as_str());
+            entries.retain(|provider, _| Some(provider.as_str()) == own);
+        }
+        entries
     }
 
     /// The family tabs' order; the picker's own order when the context carries none.
@@ -116,7 +146,7 @@ pub enum ModelMenuPick {
         value: String,
         effort: Option<String>,
     },
-    /// Another agent's model: hand the conversation over, or switch a draft's agent.
+    /// Another agent's model: the chat switches to that agent.
     Handoff {
         provider: ModelPickerProvider,
         model: String,
@@ -296,7 +326,7 @@ fn search_query<'a>(
 /// The agent whose models the open tab lists: none on the favorites tab and on a "Start with" tab.
 pub fn open_provider(state: &crate::state::ChatState) -> Option<ModelPickerProvider> {
     let context = state.pickers.model_menu_context.as_ref()?;
-    let entries = model_menu_entries(&state.pickers.catalogs);
+    let entries = context.entries(&state.pickers.catalogs);
     let requested = state
         .pickers
         .model_menu_view
@@ -331,7 +361,7 @@ pub fn model_menu_projection(
     favorites: &[String],
     catalog: &AgentModelCatalog,
 ) -> Value {
-    let entries = model_menu_entries(catalogs);
+    let entries = context.entries(catalogs);
     let order = context.order();
     let requested = view.tab.clone().unwrap_or_else(|| {
         agent_tabs::opening_tab(
@@ -454,6 +484,7 @@ pub fn model_menu_projection(
         OpenTab::Start(agent) => vec![agent_tabs::start_row(
             agent,
             Some(agent.agent_id.as_str()) == context.draft_agent_id.as_deref(),
+            context.draft,
         )],
         OpenTab::Models { .. } => rows
             .iter()
@@ -496,9 +527,10 @@ pub fn model_menu_projection(
         )
             .into_iter()
             .map(|mut entry| {
-                entry.handoff = entry.id != MODEL_MENU_FAVORITES_TAB
-                    && context.provider.map(|provider| provider.as_str()) != Some(entry.id.as_str())
-                    && !context.draft;
+                entry.handoff = context.hands_off
+                    && entry.id != MODEL_MENU_FAVORITES_TAB
+                    && context.provider.map(|provider| provider.as_str())
+                        != Some(entry.id.as_str());
                 entry
             })
             .collect::<Vec<_>>(),
@@ -531,14 +563,17 @@ pub fn model_menu_projection(
                 .collect::<Vec<_>>(),
             OpenTab::Models { .. } => traits.iter().map(|row| row.to_json()).collect::<Vec<_>>(),
         },
-        "pill": model_menu_pill_labels(
-            &entries,
-            context.provider.map(|provider| provider.as_str()),
-            context.model_value.as_deref(),
-            context.model_label.as_deref(),
-            &traits,
-            catalog,
-        ),
+        "pill": match &context.taking_over {
+            Some(next) => taking_over_pill_labels(&entries, next, catalog),
+            None => model_menu_pill_labels(
+                &entries,
+                context.provider.map(|provider| provider.as_str()),
+                context.model_value.as_deref(),
+                context.model_label.as_deref(),
+                &traits,
+                catalog,
+            ),
+        },
         "error": context.selection_error,
         // What a coordinator's picker says while the highlighted row, at the level it would be
         // picked with, is marked `degraded`; absent outside a coordinator's chat.
@@ -595,7 +630,7 @@ pub fn model_menu_visible_rows(
     catalogs: &ModelMenuCatalogs,
     favorites: &[String],
 ) -> Vec<ModelMenuRow> {
-    let entries = model_menu_entries(catalogs);
+    let entries = context.entries(catalogs);
     let Some(tab) = context.open_tab(view, &entries).models_tab() else {
         return Vec::new();
     };

@@ -315,7 +315,11 @@ fn live_session_rows_with_caller(
 ) -> CliResult<(Vec<Value>, Option<(String, String)>)> {
     let deadline = Instant::now() + CALLER_LIVE_WAIT;
     loop {
-        match sessions::fetch_live_gxserver_session_list_with_caller(flags, only) {
+        match sessions::fetch_live_gxserver_session_list_with_caller(
+            flags,
+            sessions::ListParts::Sessions,
+            only,
+        ) {
             Ok((result, caller_session)) => {
                 let rows = result
                     .get("sessions")

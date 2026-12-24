@@ -30,7 +30,6 @@ fn hotkey(id: &str) -> Option<Option<Action>> {
         | "rotatePanesClockwise"
         | "focusPreviousGroup"
         | "focusNextGroup"
-        | "popOutPane"
         | "sleepFocusedSession"
         | "sleepFocusedSessionSecondKey"
         | "closeFocusedSession"
@@ -201,6 +200,7 @@ impl GhostexGpuiApp {
             (None, "openCommandsPanel" | "openCommandsPanelSecondKey") => {
                 self.islands_say_no_commands(cx);
             }
+            (None, "popOutPane") => self.islands_pop_out_focused(cx),
             (None, "wakeFocusedSession") => {
                 self.wake_focused_island_terminal(cx);
             }
