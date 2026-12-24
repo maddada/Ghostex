@@ -29,6 +29,7 @@ impl Host {
             "{}:{}:{}",
             state.metadata.server_id, chat.project, chat.session
         ));
+        let conversation = chat.runtime("/agentSessionId");
         let task = tokio::spawn(async move {
             loop {
                 let poll = json!({
@@ -48,7 +49,7 @@ impl Host {
                         }
                         json!({
                             "family": "claude", "working": true, "childExited": false,
-                            "nativeSessionId": "x", "accepted": true,
+                            "nativeSessionId": conversation, "accepted": true,
                             "pendingPermission": requests.first(),
                             "pendingPermissionCount": requests.len(),
                         })
@@ -291,7 +292,10 @@ fn relayed_cards(remote: &Remote) -> Vec<Value> {
     let db = open_gxserver_database(&remote.local.paths).unwrap();
     let repo = DomainRepository::new(&db, "S6l");
     crate::coordinators::refresh_coordinator_panels(&db, &repo);
-    crate::coordinators::read_coordinator_threads(&remote.coordinator)["approvals"]
+    let mut frame = serde_json::Map::new();
+    let (project, session) = &remote.coordinator;
+    crate::coordinators::insert_coordinator_threads(&mut frame, project, session);
+    frame["coordinatorThreads"]["approvals"]
         .as_array()
         .cloned()
         .unwrap_or_default()
@@ -360,6 +364,11 @@ async fn a_card_answered_on_the_agents_computer_leaves_the_coordinators_one_at_o
     // The quick look at open cards takes it away here, without waiting for the full pass.
     recheck(&remote, &memory).await;
     assert!(relayed_cards(&remote).is_empty());
+    let refusal = user_presses(&remote.local, &at_project, &at_session, old_press.clone()).await;
+    assert!(
+        ghostex_gx_protocol::over_approval::is_over(refusal.as_deref().unwrap_or_default()),
+        "{refusal:?}"
+    );
 
     // A newer one arrives with its own command, and the old press never answers it.
     let newer = approval("r2", "rm -rf build");

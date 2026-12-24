@@ -666,16 +666,22 @@ fn relayed_thread(
             .to_string()
     };
     let named = (named("serverId"), named("projectId"), named("sessionId"));
-    let carrying: Vec<RelayKey> = relays()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .iter()
-        .filter(|(_, relay)| relay.live.as_ref().is_some_and(|live| live.key == key))
-        .map(|(thread, _)| thread.clone())
-        .collect();
+    // The threads the card is open on, then those it ended on, whose refusal says how.
+    let carrying: Vec<RelayKey> = {
+        let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
+        let open = relays
+            .iter()
+            .filter(|(_, relay)| relay.live.as_ref().is_some_and(|live| live.key == key));
+        let ended = relays
+            .iter()
+            .filter(|(_, relay)| relay.settled.iter().any(|(_, card)| card["key"] == key));
+        open.chain(ended)
+            .map(|(thread, _)| thread.clone())
+            .collect()
+    };
     if !named.1.is_empty() && !named.2.is_empty() {
         // A chat core names no computer (cores before 2026-12-05 never do): a thread on another
-        // computer is the one of those ids whose open card was clicked.
+        // computer is the one of those ids whose card was clicked.
         if named.0.is_empty() {
             if let Some(remote) = carrying
                 .iter()
