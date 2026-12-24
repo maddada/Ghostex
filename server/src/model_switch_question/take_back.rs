@@ -24,7 +24,7 @@ use crate::logging::{GxserverLogInput, LogLevel};
 use crate::server::{read_runtime_text, AppState};
 use crate::session_chat::SessionChatTranscriptAgent;
 use crate::session_chat_draft_versions::{self as drafts, DraftVersion};
-use crate::session_chat_rewind::{stopped_at, StoppedPart};
+use crate::session_chat_rewind::{stopped_at, went_on_since, StoppedPart};
 use crate::session_chat_rewind_state::{
     clear_session_chat_pending_rewind, session_chat_pending_rewind,
     set_session_chat_pending_rewind, SessionChatPendingRewind,
@@ -163,8 +163,11 @@ fn take(
     let Some(path) = transcript_path(&target.session) else {
         return Ok(());
     };
-    // Taken back already, before gxserver restarted.
-    if let Some(pending) = session_chat_pending_rewind(&path) {
+    // Taken back already, before gxserver restarted. A record from an earlier stop stays until the
+    // chat is read again, which nobody may have done.
+    if let Some(pending) = session_chat_pending_rewind(&path)
+        .filter(|pending| !went_on_since(&path, pending.cutoff_offset))
+    {
         held().insert(
             key,
             Held {

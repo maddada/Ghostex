@@ -72,6 +72,19 @@ pub(crate) fn stopped_at(path: &Path) -> Option<StoppedAt> {
     }
 }
 
+/// Whether the conversation in `path` went on after `offset`, more than the notes a resumed Claude
+/// writes on its own. BLOCKING.
+pub(crate) fn went_on_since(path: &Path, offset: u64) -> bool {
+    let read = || {
+        let mut file = std::fs::File::open(path).ok()?;
+        file.seek(SeekFrom::Start(offset)).ok()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        Some(read_rows(&String::from_utf8_lossy(&bytes), false).0)
+    };
+    read().is_some_and(|rows| rows.values().any(|row| !matches!(row.kind, Kind::Skip)))
+}
+
 fn read_rows(text: &str, cut: bool) -> (HashMap<String, Row>, Option<String>) {
     let mut rows = HashMap::new();
     let mut leaf = None;
