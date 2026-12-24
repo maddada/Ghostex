@@ -2595,11 +2595,10 @@ arrow beside it; the arrow puts the text back in the
 chat box until the message leaves, and the picture lands there instead. If the
 picture can't be saved, the message comes back to the chat box and its error card
 says why. The phone's Send works while a picture uploads, the same way.
-On the computer and in the browser, pasting more than 32 KB of text into the chat
+On the computer, in the browser and on the phone, pasting more than 32 KB of text into the chat
 box (about 600 lines of code) saves it as a text file instead: it shows as a file
 tile and the agent reads the file. A short notice says so; its Keep inline button
-puts the pasted text back in the chat box as plain text. The phone pastes long
-text as text.
+puts the pasted text back in the chat box as plain text.
 A message you send is the chat's last message the moment you press Enter, with
 a spinner beside it while it is on its way (or the play button of a message
 waiting behind a working agent), and it reaches the agent once. If Ghostex's
@@ -3355,9 +3354,10 @@ direction; lines in left-to-right languages stay as they are.
 Hex colors (#RRGGBB, #RRGGBBAA, and the short #RGB and #RGBA when they contain a letter, such as #fa0) in messages, inline code, and tables have a small rounded color swatch
 beside the value on desktop, web and the phone; an all-digit number such as #1234 is not a color and stays plain text (or links to the project's GitHub issue). Copying keeps the original text.
 Mermaid diagrams an agent writes (a ```mermaid block) are drawn as diagrams in
-the desktop and mobile chats once the block is complete. Source switches to the
-diagram's text and Copy copies it. On desktop, the expand button opens a larger
-view you can zoom and pan. The web chat shows the diagram's source.
+the desktop chat once the block is complete. Source switches to the
+diagram's text and Copy copies it. The expand button opens a larger
+view you can zoom and pan. The phone and the web chat show the diagram's text
+as a code block instead.
 
 Ghostex has three names for what agents show in the chat. **Ghostex visuals**
 (gx visuals) are charts, tables, stat tiles, and short text layouts drawn right
