@@ -638,7 +638,8 @@ impl Start {
         if let Some(config) = &self.isolated {
             launch.envs(config.environment.iter().map(|(k, v)| (*k, v.as_str())));
         }
-        launch.current_dir(&self.app_path);
+        // CDXC:Build 2026-12-24 WHY: opened from the home folder, as the desktop's own launcher does. The staged build used to be its working folder, so the app and the ssh and tailcat helpers it starts kept a folder in use that the next build replaces, and it could never be cleared.
+        launch.current_dir(home_dir());
         if self.opts.profile {
             launch.arg("--profile");
         }
