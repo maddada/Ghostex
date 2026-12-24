@@ -53,6 +53,12 @@ pub(crate) fn gpui_remote_sidebar_request_params(
         | "/api/exportSessionTranscript" => {
             gpui_remote_sidebar_session_lifecycle_params(params, None)
         }
+        "/api/draftWorktree" => {
+            let mut shaped = gpui_remote_sidebar_session_lifecycle_params(params, None)?;
+            shaped["finish"] = serde_json::json!(true);
+            shaped["moved"] = serde_json::json!(true);
+            Some(shaped)
+        }
         "/api/snoozeSession" => {
             gpui_remote_sidebar_session_lifecycle_params(params, Some("snoozedUntil"))
         }

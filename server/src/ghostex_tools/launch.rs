@@ -2,7 +2,7 @@
 //! launch beside the connector tools' (connectors/agent/launch.rs), and what it is told about them.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{json, Value};
 
@@ -163,26 +163,12 @@ fn is_standard_sandbox_system_dir(dir: &Path) -> bool {
         .any(|prefix| dir.starts_with(prefix))
 }
 
-fn antigravity_acp_settings_path(home: &Path, private_profile: bool) -> PathBuf {
-    if private_profile {
-        home.join(".gemini-profiles")
-            .join("ghostex")
-            .join("antigravity-cli")
-            .join("settings.json")
-    } else {
-        home.join(".gemini")
-            .join("antigravity-cli")
-            .join("ghostex-acp")
-            .join("settings.json")
-    }
-}
-
-/// Ensures Ghostex's isolated Antigravity ACP settings file (`ghostex-acp/settings.json`, or the
-/// private profile's `settings.json`) carries a read-only `read_file(<bin_dir>)` allow rule when
+/// Ensures Ghostex's isolated Antigravity ACP settings file (`settings_path`: the one in the folder
+/// acp/antigravity_rules.rs readies, or the private profile's) carries a read-only `read_file(<bin_dir>)` allow rule when
 /// the bundled `ghostex` binary lives outside standard system mounts (such as `/opt/ghostex` on
 /// Linux), so offline shell commands like `ghostex visual build` and `ghostex --help` work inside
 /// the sandbox without exit 127. Never modifies the user's own `~/.gemini/antigravity-cli/settings.json`.
-pub(crate) fn ensure_antigravity_acp_cli_sandbox_read_allow(home: &Path, private_profile: bool) {
+pub(crate) fn ensure_antigravity_acp_cli_sandbox_read_allow(settings_path: &Path) {
     if cfg!(test) {
         return;
     }
@@ -210,8 +196,7 @@ pub(crate) fn ensure_antigravity_acp_cli_sandbox_read_allow(home: &Path, private
     if rules.is_empty() {
         return;
     }
-    let settings_path = antigravity_acp_settings_path(home, private_profile);
-    let mut root = match fs::read_to_string(&settings_path) {
+    let mut root = match fs::read_to_string(settings_path) {
         Ok(text) => match serde_json::from_str::<Value>(&text) {
             Ok(Value::Object(map)) => map,
             // Leave custom/invalid files untouched.
@@ -253,7 +238,7 @@ pub(crate) fn ensure_antigravity_acp_cli_sandbox_read_allow(home: &Path, private
     };
     let tmp = parent.join(format!(".settings.json.tmp.{}", std::process::id()));
     if fs::write(&tmp, format!("{serialized}\n")).is_ok() {
-        let _ = fs::rename(&tmp, &settings_path);
+        let _ = fs::rename(&tmp, settings_path);
     }
 }
 

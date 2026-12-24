@@ -22,6 +22,7 @@ use ghostex_gx_core::{
 use serde_json::{Map, Value, json};
 
 use super::super::host::now_ms;
+use super::super::sidebar_lifecycle::log_failed_call;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::gx_rpc;
 use crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode;
@@ -255,12 +256,22 @@ impl GhostexGpuiApp {
         });
         let call = self.gx_store_session_edit_call(route, "/api/saveSessionAgentNote", params, cx);
         cx.spawn(async move |this, cx| {
-            if call.await.is_err() {
+            if let Err(error) = call.await {
+                // gxserver keys the note by the agent's own id, which a new chat lacks until its
+                // first message.
+                let description = if error.contains("no agent session id") {
+                    ghostex_i18n::tr("The chat has no messages yet. Send one, then add the note.")
+                } else {
+                    log_failed_call("/api/saveSessionAgentNote", &error);
+                    ghostex_i18n::tr(
+                        "Write the note again. If it keeps happening, restart Ghostex.",
+                    )
+                };
                 let _ = this.update(cx, |this, cx| {
                     this.dispatch_gpui_app_modal_toast(
                         "warning",
-                        "Note not saved",
-                        "Send the agent a message first, then add the note.",
+                        ghostex_i18n::tr("Couldn't save the note"),
+                        description,
                         cx,
                     );
                 });

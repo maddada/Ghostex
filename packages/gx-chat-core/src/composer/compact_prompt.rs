@@ -21,12 +21,7 @@
 //! this card; that size still decides idle chats and workers.
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:
-//! User, of a card that said how full the chat is, that there is room left and that some detail is
-//! lost: "Forget about compacting losing details ... don't even mention that. Don't mention that
-//! there's still room left ... The user just needs to know the facts that he needs to know", then
-//! of a shorter one that said it in the title and twice in the text: "You're repeating the same
-//! thing multiple times! The user isn't stupid." So the card asks its question and gives the one
-//! reason, once: it saves usage. Supersedes the 2026-12-22 card that showed the size and idle time.
+//! User, of a card that said only "It saves a lot of usage.": "you went waay too simple again.. we need to say why we're suggesting it now and not other times u know? also we need to say why compact before sending saves a lot of usage". They picked this text from five (Q2520). What they ruled out of the longer cards before it still holds: "Forget about compacting losing details ... don't even mention that. Don't mention that there's still room left", and "You're repeating the same thing multiple times!".
 //!
 //! CDXC:SessionChat 2026-12-22 DECISION:
 //! User: "5s not more please. Unless user hovers on the card before sending the we pause the timer.
@@ -441,7 +436,10 @@ pub fn compact_before_send(
         tokens,
         tokens_label: format_tokens(tokens),
         title: "Compact before sending?".to_string(),
-        detail: "It saves a lot of usage.".to_string(),
+        detail: format!(
+            "This chat is long and has been sitting for a while, so {} has to read all of it again. Compact first, and from then on it reads only a short summary. That saves a lot of usage.",
+            crate::announcements::known_agent_name(state).as_deref().unwrap_or("the agent")
+        ),
         choice: choice.to_string(),
         countdown_seconds,
         countdown_label,

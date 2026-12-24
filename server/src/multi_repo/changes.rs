@@ -355,8 +355,9 @@ fn push_group<'a>(
 }
 
 /// `repoStates`: the state of each repo of the session folder `cwd` is in, for Delete Worktree's
-/// row per repo: `{multiRepo, branch, repos: [{name, rel, kind, exists, uncommitted, status,
-/// remoteBranchExists}]}`. `multiRepo` is false (and nothing else is sent) for a plain worktree.
+/// row per repo: `{multiRepo, branch, repos: [{name, rel, kind, exists, uncommitted, readable,
+/// status, remoteBranchExists}]}`. `readable` is false when git could not tell what a repo holds.
+/// `multiRepo` is false (and nothing else is sent) for a plain worktree.
 pub(crate) fn repo_states(cwd: &str) -> Value {
     let Some((root, record)) = super::record::find(std::path::Path::new(cwd)) else {
         return json!({ "action": "repoStates", "exitCode": 0, "multiRepo": false });
@@ -372,10 +373,10 @@ pub(crate) fn repo_states(cwd: &str) -> Value {
                     &state.path,
                     &["status", "--short", "--ignore-submodules=dirty"],
                 )
-                .unwrap_or_default()
             } else {
-                String::new()
+                Some(String::new())
             };
+            let readable = status.is_some() && state.uncommitted.is_some();
             let remote_branch_exists = state.exists
                 && super::git::run(
                     &state.path,
@@ -393,8 +394,9 @@ pub(crate) fn repo_states(cwd: &str) -> Value {
                 "rel": repo.rel,
                 "kind": repo.kind,
                 "exists": state.exists,
-                "uncommitted": state.uncommitted,
-                "status": status,
+                "uncommitted": state.uncommitted.unwrap_or(0),
+                "readable": readable,
+                "status": status.unwrap_or_default(),
                 "remoteBranchExists": remote_branch_exists,
             })
         })
