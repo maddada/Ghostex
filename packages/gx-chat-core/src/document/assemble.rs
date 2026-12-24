@@ -51,6 +51,9 @@ pub fn assemble_with(
     context: &ChatContext,
     cache: &mut AssembleCache,
 ) -> Document {
+    if composer::page_box::is_page_box(state) {
+        return composer::page_box::document(state, context);
+    }
     let mut document = Document::default();
     // Broadcast mode turned on or off: the kept work cards and dock hold the other words.
     let screen_mask = crate::transcript::screen_mask::mask_key(state);
@@ -273,6 +276,10 @@ pub fn frame_parts_with_items(
     context: &ChatContext,
     items: std::sync::Arc<crate::transcript::items::TranscriptItems>,
 ) -> FrameParts {
+    // A Live page's box draws no transcript.
+    if composer::page_box::is_page_box(state) {
+        return FrameParts::default();
+    }
     let item_identities = items
         .iter()
         .map(|item| item_identity(state, item))

@@ -46,6 +46,8 @@ use crate::wire::ChatRpcMethod;
 /// One step of a submission, in the order the TypeScript runs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SendPhase {
+    /// A page box's text goes to the app instead of the agent (`crate::composer::page_box`).
+    HandOver,
     /// The pictures still on their way into the chat box when Enter was pressed land first, and
     /// their references join the text (`crate::composer::attaching`).
     AwaitAttachments,
@@ -597,6 +599,14 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     match phase {
         // Answered above.
         SendPhase::AwaitAttachments => Vec::new(),
+        SendPhase::HandOver => {
+            let mut effects = vec![crate::composer::page_box::hand_over(state, submission)];
+            if let Some(submission) = state.composer.submitting.as_mut() {
+                submission.phases.remove(0);
+            }
+            effects.extend(run_head(state, context));
+            effects
+        }
         SendPhase::WriteDraft => {
             // A send that waited behind another can start after the user has typed the next
             // message under a new identity; the stored draft is that message now, not this one.

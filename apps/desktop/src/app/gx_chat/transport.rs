@@ -111,6 +111,15 @@ impl Transport {
         if !self.followed.remove(key) {
             return;
         }
+        // A page box and its chat follow one conversation: the last of them lets it go.
+        let conversation = identity.conversation_key();
+        let still_followed = self.followed.iter().any(|other| {
+            ChatIdentity::from_retention_key(other)
+                .is_some_and(|other| other.conversation_key() == conversation)
+        });
+        if still_followed {
+            return;
+        }
         if let Some(streams) = self.streams.as_mut() {
             streams.unfollow(
                 machine(identity),
@@ -164,6 +173,23 @@ pub(super) fn receive(world: &mut World, inbound: Inbound) {
                 Value::String(session_id),
             ])
             .to_string();
+            // The Live page boxes that write to this chat follow the same conversation; their keys
+            // are this one with a fourth part.
+            let box_prefix = format!("{},", key.trim_end_matches(']'));
+            let boxes: Vec<String> = world
+                .transport
+                .followed
+                .iter()
+                .filter(|other| other.starts_with(&box_prefix))
+                .cloned()
+                .collect();
+            for page_box in boxes {
+                if world.store.get(&page_box).is_some()
+                    && let Some(event) = super::events::frame(frame.clone())
+                {
+                    drive(world, &page_box, vec![event]);
+                }
+            }
             if world.store.get(&key).is_none() {
                 return;
             }

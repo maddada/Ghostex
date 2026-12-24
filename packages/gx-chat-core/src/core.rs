@@ -699,8 +699,9 @@ impl ChatCore {
             !rebuilt && self.parts_items_current && !self.state.transcript_view.items.is_empty();
         // No projection and no new pending/deferred objects: the rail and row
         // identities are identical. Only the side viewer and detail panel can move.
-        let reuse =
-            keep_items && self.parts_object_counter == self.state.messages.deferred_object_counter;
+        let reuse = keep_items
+            && !crate::composer::page_box::is_page_box(&self.state)
+            && self.parts_object_counter == self.state.messages.deferred_object_counter;
         let parts = if reuse {
             let subagent_items = crate::extras::subagent_rows(&self.state, &self.context);
             let row_details = crate::transcript::row_details(&self.state, &self.context);
