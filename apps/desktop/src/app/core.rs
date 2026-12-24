@@ -708,6 +708,8 @@ pub struct GhostexGpuiApp {
     pub(crate) sidebar_agents_delayed_sends_snapshot: String,
     /// The sidebar page's last-used launcher agent id, published over the native host bridge for the native New Thread picker.
     pub(crate) sidebar_primary_agent_launcher_id: Option<String>,
+    /// The setup of dictation with Hex and its dialog; see app/hex_setup.rs.
+    pub(crate) hex_setup: crate::app::hex_setup::HexSetup,
     /// The open native GPUI app modal, if any; see app/native_app_modal_lifecycle.rs.
     pub(crate) native_app_modal: Option<NativeAppModal>,
     /// The Settings window, in a slot of its own: opening another modal never closes it
@@ -1082,6 +1084,8 @@ pub struct GhostexGpuiApp {
     /// A status walk asked for while one was running (`Some(None)` = every agent), run when it ends.
     pub(crate) agent_hook_status_request_queued: Option<Option<Vec<String>>>,
     pub(crate) native_sidebar: crate::app::native_sidebar::state::NativeSidebarState,
+    /// The swipe or spin of the wheel under way (app/swipe_keys.rs).
+    pub(crate) swipe_keys: crate::app::swipe_keys::SwipeKeys,
     /// The native Kanban board's state; see app/native_kanban/.
     /// The native Docs view's state; see app/native_docs/.
     pub(crate) native_docs: crate::app::native_docs::state::NativeDocsState,

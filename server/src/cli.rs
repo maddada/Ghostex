@@ -234,7 +234,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
 /// CDXC:VoiceMode 2026-10-20 SEE-ALSO: `voiceAgent` means `/api/voice` (conversation and dictation) and `/api/readVoiceAgent` exist (docs/2026-10-20/voice-mode/voice-agent-client-contract.md).
 /// CDXC:Notifications 2026-10-31 SEE-ALSO: `notificationStream` means `/api/events?stream=notifications` carries only notification feed changes and the daemon's start and stop (`notification_event_matches` in server/src/server/ws.rs); an older daemon would send that socket its whole hub, so the phone opens it only behind this flag and otherwise polls the feed.
 /// CDXC:Notifications 2026-11-01 SEE-ALSO: `pushNotifications` means `/api/registerPushToken` exists and this daemon pushes finished, needs-input and failed notices and agent starts to the registered phones (server/src/push/); the phone shows its push switches only behind this flag, since an older daemon has no such route.
-const ENDPOINT_CAPABILITIES: [&str; 29] = [
+const ENDPOINT_CAPABILITIES: [&str; 31] = [
     "sendRequestLedger",
     "voiceAgent",
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_NOTIFICATION_STREAM,
@@ -289,6 +289,10 @@ const ENDPOINT_CAPABILITIES: [&str; 29] = [
     // push/message.rs); an older daemon refuses the extra fields, so the phone sends them only
     // here and falls back to `needsYou` on older computers.
     "pushSeparateNeedsYou",
+    // `/api/registerPushToken` takes the notification channels an Android phone made (`channels`),
+    // and a push names the one it goes to (push/channels.rs); an older daemon refuses the field, so
+    // the phone sends it only here.
+    "pushChannels",
     // `/api/switchSessionCliToAcp` supports mid-reply queueing (`activity == "working"` guard) and
     // cancellation (`cancel: true`); gates the phone's one-time Native announcement sheet and remote
     // Switch to Native offers (CDXC:AgentProviders 2026-11-24).
@@ -306,6 +310,9 @@ const ENDPOINT_CAPABILITIES: [&str; 29] = [
     // `/api/remoteScreenSwitch`: Remote screen turned on or off from another of your computers
     // (CDXC:RemoteScreen 2026-12-14 in remote_screen/switch.rs); older daemons have no such route.
     "remoteScreenSwitch",
+    // `/api/macPermissions`: what macOS lets Ghostex do on this Mac, for Settings > macOS Permissions
+    // on another computer and the phone (server/src/mac_permissions.rs); older daemons have no such route.
+    ghostex_gx_protocol::mac_permissions::MAC_PERMISSIONS_CAPABILITY,
     // `remoteScreenStateChanged` rides `/api/events?stream=notifications` so phones reuse the
     // narrow notification socket instead of opening the unfiltered event hub.
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_REMOTE_SCREEN_STATE_PUSH,
@@ -1452,11 +1459,13 @@ mod tests {
                 Value::from("permissionLevels"),
                 Value::from("pushSounds"),
                 Value::from("pushSeparateNeedsYou"),
+                Value::from("pushChannels"),
                 Value::from("nativeModeSwitch"),
                 Value::from("shareLinks"),
                 Value::from("browserLinks"),
                 Value::from("remoteScreen"),
                 Value::from("remoteScreenSwitch"),
+                Value::from("macPermissions"),
                 Value::from("remoteScreenStatePush"),
                 Value::from("noProjectChatsFolder"),
                 Value::from("questionAnswerBinding"),

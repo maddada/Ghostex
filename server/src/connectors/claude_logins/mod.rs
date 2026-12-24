@@ -37,7 +37,7 @@ fn claude_account(
 ) -> Result<SavedAccount, DomainStateError> {
     if !crate::agent_data_access::sign_ins_allowed() {
         return Err(DomainStateError::bad_request(
-            "Ghostex may not read agents' sign-ins (Settings > Permissions), so it can't check Claude logins.",
+            "Ghostex may not read agents' sign-ins (Settings > Agent Permissions), so it can't check Claude logins.",
         ));
     }
     let id = params

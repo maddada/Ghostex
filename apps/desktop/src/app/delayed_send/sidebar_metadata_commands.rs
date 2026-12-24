@@ -305,8 +305,20 @@ impl GhostexGpuiApp {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string);
-        if gpui_save_gxserver_pinned_prompt(content, title, prompt_id.as_deref()).is_ok() {
-            self.refresh_open_gpui_app_modal_sidebar_state_in_background(cx);
-        }
+        let (content, title) = (content.to_string(), title.to_string());
+        let background = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let saved = background
+                .spawn(async move {
+                    gpui_save_gxserver_pinned_prompt(&content, &title, prompt_id.as_deref())
+                })
+                .await;
+            if saved.is_ok() {
+                let _ = this.update(cx, |this, cx| {
+                    this.refresh_open_gpui_app_modal_sidebar_state_in_background(cx);
+                });
+            }
+        })
+        .detach();
     }
 }

@@ -14,6 +14,7 @@
 use serde_json::{json, Value};
 
 use crate::state::{ChatContext, ChatState};
+use crate::transcript::reference_words::reference_words;
 
 /// What this chat did to the list before gxserver's next frame says so.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -161,7 +162,7 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
         "tag": if is_work { Value::Null } else { json!("Page") },
         // The row's second line: the worker's latest progress line (gxserver's `now`), or, from a
         // gxserver before `now`, the brief's quoted words for pages.
-        "ask": line,
+        "ask": reference_words(&line),
         "state": if restarted && page_state == "stopped" { "building" } else { page_state },
         "stateLabel": label,
         "stateIcon": icon,
@@ -258,7 +259,7 @@ fn updating_page_entries(
             "itemRef": "",
             "title": format!("Updating \u{b7} {title}"),
             "tag": "Updating",
-            "ask": subtitle,
+            "ask": reference_words(&subtitle),
             "state": "building",
             "stateLabel": "Updating",
             "stateIcon": "loader",

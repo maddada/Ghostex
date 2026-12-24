@@ -140,7 +140,8 @@ fn question_card(state: &ChatState) -> Option<Value> {
 fn finished(state: &ChatState, row: &Value) -> Value {
     let id = status_id(row);
     let note = note_status_id(id).is_some();
-    json!({
+    let review = &row["review"];
+    let mut out = json!({
         "id": id,
         "kind": if note { "note" } else { "report" },
         "finished": true,
@@ -150,7 +151,21 @@ fn finished(state: &ChatState, row: &Value) -> Value {
         "unread": true,
         "page": page_of(row),
         "read": row["seen"],
-    })
+    });
+    // For review: listed under its own heading by a client that knows it (`inbox_review`); an older
+    // one shows it among the finished, with its plain Seen.
+    if review.is_object() {
+        out["review"] = json!({
+            "pill": review["pill"],
+            "icon": review["icon"],
+            "what": review["what"],
+            "opened": review["opened"],
+            "link": row["statusAction"]["url"],
+            "onOpen": review["onOpen"],
+            "approve": review["approve"],
+        });
+    }
+    out
 }
 
 /// `{pings, finished, snoozed}` of this chat, or `None` when it has none of them.

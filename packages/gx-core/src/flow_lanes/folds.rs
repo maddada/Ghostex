@@ -14,9 +14,13 @@ pub const FLOW_SIDEBAR_STATE_KEY: &str = "ghostex.sidebar.flow.v1";
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum FlowFold {
     Lane(String),
+    /// The pinned chats of a lane.
+    LanePinned(String),
+    /// The other ones, while they are not all it lists.
+    LaneChats(String),
     /// The older chats of a lane.
     LaneOlder(String),
-    /// The threads of a coordinator inside a lane or in Ungrouped.
+    /// The threads of a coordinator: a lane's own, one inside a lane or one in Ungrouped.
     Threads(String),
     ThreadsOlder(String),
     Ungrouped,
@@ -31,6 +35,8 @@ impl FlowFold {
     pub fn key(&self) -> String {
         match self {
             Self::Lane(id) => format!("lane:{id}"),
+            Self::LanePinned(id) => format!("lane-pinned:{id}"),
+            Self::LaneChats(id) => format!("lane-chats:{id}"),
             Self::LaneOlder(id) => format!("lane-older:{id}"),
             Self::Threads(id) => format!("chat:{id}"),
             Self::ThreadsOlder(id) => format!("chat-older:{id}"),
@@ -44,6 +50,8 @@ impl FlowFold {
     pub fn from_key(key: &str) -> Option<Self> {
         Some(match key.split_once(':') {
             Some(("lane", id)) => Self::Lane(id.to_string()),
+            Some(("lane-pinned", id)) => Self::LanePinned(id.to_string()),
+            Some(("lane-chats", id)) => Self::LaneChats(id.to_string()),
             Some(("lane-older", id)) => Self::LaneOlder(id.to_string()),
             Some(("chat", id)) => Self::Threads(id.to_string()),
             Some(("chat-older", id)) => Self::ThreadsOlder(id.to_string()),
@@ -65,12 +73,11 @@ pub struct FlowSidebarState {
     pub open_lanes: Option<BTreeSet<String>>,
     /// What has its older chats, or the ones put away, listed (by [`FlowFold::key`]).
     pub older_shown: BTreeSet<String>,
-    /// Which of Ungrouped, Recent and More chats are not the way they start: the first two open,
-    /// the last one folded.
+    /// Which headings are not the way they start: More chats folded, the others open.
     pub toggled: BTreeSet<String>,
     /// The lanes Collapse All folded last, which is what opens again.
     pub folded_together: BTreeSet<String>,
-    /// Coordinators inside a lane whose threads show; folded again on every start, as in Classic
+    /// Coordinators whose threads show; folded again on every start, as in Classic
     /// (CDXC:Coordinators 2026-11-20 in unified_sidebar/saved.rs).
     #[serde(skip)]
     pub open_coordinators: BTreeSet<String>,
@@ -128,7 +135,10 @@ impl FlowSidebarState {
                 self.older_shown.contains(&key())
             }
             FlowFold::Threads(id) => self.open_coordinators.contains(id),
-            FlowFold::Ungrouped | FlowFold::Recent => !self.toggled.contains(&key()),
+            FlowFold::Ungrouped
+            | FlowFold::Recent
+            | FlowFold::LanePinned(_)
+            | FlowFold::LaneChats(_) => !self.toggled.contains(&key()),
             FlowFold::More => self.toggled.contains(&key()),
         }
     }
@@ -147,9 +157,11 @@ impl FlowSidebarState {
             FlowFold::LaneOlder(_) | FlowFold::ThreadsOlder(_) | FlowFold::MoreAway => {
                 (&mut self.older_shown, fold.key())
             }
-            FlowFold::Ungrouped | FlowFold::Recent | FlowFold::More => {
-                (&mut self.toggled, fold.key())
-            }
+            FlowFold::Ungrouped
+            | FlowFold::Recent
+            | FlowFold::More
+            | FlowFold::LanePinned(_)
+            | FlowFold::LaneChats(_) => (&mut self.toggled, fold.key()),
         };
         if !set.remove(&name) {
             set.insert(name);
@@ -188,15 +200,28 @@ impl FlowSidebarState {
         let at = |chats: &[FlowChat], above: &mut Vec<String>| {
             chats.iter().any(|top| path_to(top, chat, above))
         };
-        let lane_of = |lane: &FlowLane, above: &mut Vec<String>| {
-            // The coordinator's own threads stand in the lane like its other chats.
-            lane.coordinator
-                .as_ref()
-                .is_some_and(|top| at(&top.threads, above))
-                || at(&lane.chats, above)
+        // The heading it is under in a lane.
+        let mut in_lane = |lane: &FlowLane| {
+            let parts = lane.parts();
+            let mut has = |chats: &[&FlowChat]| {
+                let mut chats = chats.iter();
+                chats.any(|top| path_to(top, chat, &mut above))
+            };
+            let heading = if has(&parts.threads) {
+                FlowFold::Threads(lane.coordinator.as_ref()?.id.clone())
+            } else if has(&parts.pinned) {
+                FlowFold::LanePinned(lane.id.clone())
+            } else if has(&parts.chats) {
+                FlowFold::LaneChats(lane.id.clone())
+            } else {
+                return None;
+            };
+            Some([FlowFold::Lane(lane.id.clone()), heading])
         };
-        if let Some(lane) = list.lanes().find(|lane| lane_of(lane, &mut above)) {
-            changed |= self.set_open(&FlowFold::Lane(lane.id.clone()), true);
+        if let Some(folds) = list.lanes().find_map(&mut in_lane) {
+            for fold in folds {
+                changed |= self.set_open(&fold, true);
+            }
         } else if at(&list.recent, &mut above) {
             changed |= self.set_open(&FlowFold::Ungrouped, true);
             changed |= self.set_open(&FlowFold::Recent, true);

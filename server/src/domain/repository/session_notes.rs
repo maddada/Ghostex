@@ -6,6 +6,7 @@ use crate::domain::{
     read_unvalidated_session_lookup_id, sql_error, DomainRepository, DomainResult,
     DomainStateError,
 };
+use crate::joined_chat::record::JoinedChat;
 use crate::presentation::read_runtime_text;
 
 /*
@@ -113,7 +114,7 @@ impl DomainRepository<'_> {
         note to read. That is a normal state (a terminal that has not started
         its agent), not a bad request, so both keys are absent.
         */
-        let Some(agent_session_id) = read_runtime_text(&session, "agentSessionId") else {
+        let Some(agent_session_id) = JoinedChat::notes_key(&session) else {
             return Ok(json!({}));
         };
         let note = read_session_agent_note_text(self.db, &agent_session_id)?;
@@ -176,7 +177,7 @@ impl DomainRepository<'_> {
 }
 
 fn require_session_agent_session_id(session: &Value) -> DomainResult<String> {
-    read_runtime_text(session, "agentSessionId")
+    JoinedChat::notes_key(session)
         .ok_or_else(|| DomainStateError::bad_request("session has no agent session id"))
 }
 

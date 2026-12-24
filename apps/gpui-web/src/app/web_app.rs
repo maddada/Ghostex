@@ -27,6 +27,7 @@ impl GpuiAppModalHostWindow {
 
 pub(crate) struct GhostexGpuiApp {
     pub(crate) native_sidebar: NativeSidebarState,
+    pub(crate) swipe_keys: crate::app::swipe_keys::SwipeKeys,
     pub(crate) gx_store: crate::app::gx_store::GxStoreHost,
     pub(crate) sidebar_width: f32,
     pub(crate) sidebar_collapsed: bool,
@@ -114,7 +115,7 @@ pub(crate) struct GhostexGpuiApp {
     /// The side chat drawn beside the chat (`web_host/side_chat.rs`), opened by `openSideChat`.
     pub(crate) side_chat_open: Option<ghostex_gx_core::SessionKey>,
     pub(crate) changes_width: f32,
-    /// Handoff / Export's Reveal path; an export never lands on a page's disk, so it stays empty.
+    /// Export's Reveal path; an export never lands on a page's disk, so it stays empty.
     pub(crate) pending_export_transcript_reveal_path: Option<String>,
     /// The agents a worktree or New Thread dialog offers (the HUD's `agents`).
     pub(crate) new_thread_picker_agents: Option<Vec<Value>>,
@@ -153,6 +154,7 @@ impl GhostexGpuiApp {
             root_action_focus_handle: cx.focus_handle().tab_stop(false),
             workspace_places: HashMap::new(),
             native_sidebar: NativeSidebarState::default(),
+            swipe_keys: Default::default(),
             gx_store: Default::default(),
             sidebar_width: 300.0,
             sidebar_collapsed: false,
@@ -393,6 +395,14 @@ impl GhostexGpuiApp {
     /// Option-click opens a session in a window of its own on the desktop (app/session_popup/);
     /// a page has no windows, so the click only focuses the session.
     pub(crate) fn open_session_popup_for_row(&mut self, _row_id: &str, _cx: &mut Context<Self>) {}
+
+    pub(crate) fn open_session_popup_beside_lanes(
+        &mut self,
+        _row_id: &str,
+        _cx: &mut Context<Self>,
+    ) -> bool {
+        false
+    }
 
     /// The desktop connects to a computer a coordinator's nested thread runs on before opening it
     /// (session_chat_fork_branches.rs); this build streams no other computer, so it never nests one.

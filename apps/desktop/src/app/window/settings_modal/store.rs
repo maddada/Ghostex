@@ -498,6 +498,11 @@ impl SettingsStore {
         cx.notify();
     }
 
+    /// A page opened a row or got new rows of its own, so its sections have new heights.
+    pub(crate) fn content_resized(&mut self, cx: &mut Context<Self>) {
+        self.notify_content(cx);
+    }
+
     // ---- settings values -------------------------------------------------------------------
 
     /// A cheap snapshot of the draft for a page's render (the store cannot stay borrowed while
@@ -894,28 +899,6 @@ impl SettingsStore {
         else {
             return;
         };
-        // A `partial` payload (the permission rows' quick re-check) updates only its own fields
-        // of the last full answer, and waits for a full one when there is none yet.
-        if payload.get("partial").and_then(Value::as_bool) == Some(true) {
-            let Some(existing) = self
-                .host_payloads
-                .get_mut(&kind)
-                .and_then(Value::as_object_mut)
-            else {
-                return;
-            };
-            if let Some(fields) = payload.as_object() {
-                for (key, value) in fields {
-                    if key != "partial" {
-                        existing.insert(key.clone(), value.clone());
-                    }
-                }
-            }
-            // Its own event kind, so a page waiting for the full answer keeps waiting.
-            cx.emit(SettingsStoreEvent::HostPayload(format!("{kind}:partial")));
-            self.notify_content(cx);
-            return;
-        }
         if kind == "settingsSyncChanged" {
             // Deferred: `refresh_followed_settings` reads this store, which is mid-update here
             // (GitHub #1405, "cannot read SettingsStore while it is already being updated").

@@ -3,3 +3,5 @@
 
 mod tag;
 mod window;
+
+pub(crate) use window::gpui_permission_guide_is_open;
