@@ -13,6 +13,7 @@ use ghostex_gx_core::flow_lanes::{
     FLOW_UNGROUPED, FlowEdit, FlowLane, FlowNewChat, FlowNewChats, flow_chat_ref,
     flow_lane_projects, made_lane_id,
 };
+use ghostex_gx_core::unified_sidebar::{UnifiedChoiceMachine, UnifiedProjectChoice};
 use ghostex_gx_core::{LOCAL_MACHINE_ID, MachineId, ProjectKey, SessionKey, is_pending_session_id};
 use serde_json::{Value, json};
 use web_time::{Duration, Instant};
@@ -56,15 +57,11 @@ impl MainComputer {
 struct Making {
     project: ProjectKey,
     chat: FlowNewChat,
-    /// The main computer, which can't be reached.
-    instead_of: Option<String>,
     since: Instant,
 }
 
 struct Made {
     chat: FlowNewChat,
-    /// The main computer it should have run on.
-    instead_of: Option<String>,
     /// The lane its gxserver knows of.
     told: Option<String>,
     since: Instant,
@@ -183,19 +180,8 @@ impl GhostexGpuiApp {
         let Some(choice) = choice else {
             return;
         };
-        let main = self.gx_store.flow_lanes.new_chats.main_computer.clone();
-        let local = self.gx_store.core.presentation().loaded(&MachineId::Local);
-        let main = main.filter(|main| local.is_none_or(|local| local.server_id != main.server_id));
-        let on_main = main.as_ref().and_then(|main| {
-            choice.machines.iter().find(|machine| {
-                let id = MachineId::Remote(machine.machine_id.clone());
-                let there = self.gx_store.core.presentation().loaded_live(&id);
-                machine.connected
-                    && there.is_some_and(|there| there.server_id == main.server_id)
-                    // Its agents are read when it connects; without them nothing could start there.
-                    && self.gx_store_remote_sidebar_hud(&machine.machine_id).is_some()
-            })
-        });
+        let main = self.gx_store_other_main_computer();
+        let on_main = main.and_then(|main| self.gx_store_reached_main_computer(main, &choice));
         let project = match on_main {
             Some(machine) => ProjectKey {
                 machine: MachineId::Remote(machine.machine_id.clone()),
@@ -206,7 +192,6 @@ impl GhostexGpuiApp {
                 None => return,
             },
         };
-        let instead_of = main.filter(|_| on_main.is_none()).map(|main| main.name);
         let space = self.gx_store_flow_scope().space.clone();
         let making = Making {
             project: project.clone(),
@@ -215,17 +200,47 @@ impl GhostexGpuiApp {
                 leads: true,
                 opens: Some(space.unwrap_or_default()),
             },
-            instead_of,
             since: Instant::now(),
         };
         self.gx_store.flow_lanes.new_chats.making = Some(making);
         self.start_new_agent_session_in_group(project.to_sidebar_group_id(), cx);
     }
 
-    /// The main computer that `session`, a new lane's empty chat, would be on if it could be reached.
+    /// The one picked in Settings > Sync, when that is not this one.
+    fn gx_store_other_main_computer(&self) -> Option<&MainComputer> {
+        let main = self.gx_store.flow_lanes.new_chats.main_computer.as_ref()?;
+        let local = self.gx_store.core.presentation().loaded(&MachineId::Local);
+        local
+            .is_none_or(|local| local.server_id != main.server_id)
+            .then_some(main)
+    }
+
+    fn gx_store_reached_main_computer<'a>(
+        &self,
+        main: &MainComputer,
+        choice: &'a UnifiedProjectChoice,
+    ) -> Option<&'a UnifiedChoiceMachine> {
+        choice.machines.iter().find(|machine| {
+            let id = MachineId::Remote(machine.machine_id.clone());
+            let there = self.gx_store.core.presentation().loaded_live(&id);
+            machine.connected
+                && there.is_some_and(|there| there.server_id == main.server_id)
+                // Its agents are read when it connects; without them nothing could start there.
+                && self.gx_store_remote_sidebar_hud(&machine.machine_id).is_some()
+        })
+    }
+
+    /// The main computer, which can't be reached, when `session` is a new lane's empty chat on this
+    /// one. It may have come back, or gone, since the chat was made.
     pub(crate) fn gx_store_flow_started_instead_of(&self, session: &SessionKey) -> Option<&str> {
-        let made = &self.gx_store.flow_lanes.new_chats.made;
-        made.get(session)?.instead_of.as_deref()
+        let made = self.gx_store.flow_lanes.new_chats.made.get(session)?;
+        if made.chat.opens.is_none() || session.machine != MachineId::Local {
+            return None;
+        }
+        let main = self.gx_store_other_main_computer()?;
+        let choice = self.gx_store_no_project_choice(LOCAL_MACHINE_ID)?;
+        let reached = self.gx_store_reached_main_computer(main, &choice).is_some();
+        (!reached).then_some(main.name.as_str())
     }
 
     /// `edits`, after those that make the lanes of theirs that are not saved yet.
@@ -347,9 +362,11 @@ impl GhostexGpuiApp {
         pending: Option<&SessionKey>,
         params: &mut Value,
     ) {
+        let instead_of = pending.and_then(|pending| self.gx_store_flow_started_instead_of(pending));
+        let instead_of = instead_of.map(str::to_string);
         let made = &mut self.gx_store.flow_lanes.new_chats.made;
         if let Some(made) = pending.and_then(|pending| made.get_mut(pending)) {
-            say_made_in(&made.chat, made.instead_of.as_deref(), params);
+            say_made_in(&made.chat, instead_of.as_deref(), params);
             made.told.clone_from(&made.chat.lane);
         }
     }
@@ -389,7 +406,7 @@ impl GhostexGpuiApp {
     ) {
         self.gx_store.flow_lanes.new_chats.made.remove(was);
         if let Some(chat) = chat {
-            self.gx_store_flow_keep_made(&session, chat, None);
+            self.gx_store_flow_keep_made(&session, chat);
         }
     }
 
@@ -455,7 +472,6 @@ impl GhostexGpuiApp {
         self.gx_store.flow_lanes.new_chats.making = Some(Making {
             project,
             chat,
-            instead_of: None,
             since: Instant::now(),
         });
         self.start_new_agent_session_in_group(group, cx);
@@ -467,7 +483,6 @@ impl GhostexGpuiApp {
             ProjectKey::parse_sidebar_group_id(group).map(|project| Making {
                 project,
                 chat: in_lane(Some(lane)),
-                instead_of: None,
                 since: Instant::now(),
             });
     }
@@ -510,13 +525,13 @@ impl GhostexGpuiApp {
             making.project == session.project_key() || making.since.elapsed() > MAKING
         });
         let asked = asked.filter(|making| making.since.elapsed() <= MAKING);
-        let (chat, instead_of) = match asked {
-            Some(making) => (Some(making.chat), making.instead_of),
-            None if was.is_none() => (self.gx_store_flow_place_beside(session), None),
-            None => (None, None),
+        let chat = match asked {
+            Some(making) => Some(making.chat),
+            None if was.is_none() => self.gx_store_flow_place_beside(session),
+            None => None,
         };
         if let Some(chat) = chat {
-            self.gx_store_flow_keep_made(session, chat, instead_of);
+            self.gx_store_flow_keep_made(session, chat);
         }
     }
 
@@ -526,7 +541,7 @@ impl GhostexGpuiApp {
             return;
         }
         if let Some(lane) = self.gx_store_flow_lane_of(source) {
-            self.gx_store_flow_keep_made(session, in_lane(lane), None);
+            self.gx_store_flow_keep_made(session, in_lane(lane));
         }
     }
 
@@ -538,15 +553,9 @@ impl GhostexGpuiApp {
         same.then(|| self.gx_store_flow_lane_of(focused).map(in_lane))?
     }
 
-    fn gx_store_flow_keep_made(
-        &mut self,
-        session: &SessionKey,
-        chat: FlowNewChat,
-        instead_of: Option<String>,
-    ) {
+    fn gx_store_flow_keep_made(&mut self, session: &SessionKey, chat: FlowNewChat) {
         let made = Made {
             chat,
-            instead_of,
             told: None,
             since: Instant::now(),
             placed: false,
@@ -570,7 +579,7 @@ impl GhostexGpuiApp {
         session: SessionKey,
         chat: FlowNewChat,
     ) {
-        self.gx_store_flow_keep_made(&session, chat, None);
+        self.gx_store_flow_keep_made(&session, chat);
         let made = &mut self.gx_store.flow_lanes.new_chats.made;
         if let Some(made) = made.get_mut(&session) {
             made.restored = true;
