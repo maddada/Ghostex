@@ -10,7 +10,7 @@ Read this before you change the phone app, before you change a gxserver or deskt
 |---|---|---|---|
 | 14.1.0 (2026-12-23) | `6ae6b90d6a8b9071` | `21ab6f6c0371f743` | apps 14.1.0 and newer |
 
-Before landing phone work, `node apps/mobile/app/scripts/ota-runtime-version.js ios` and `… android` must still print these (checked on 2026-12-24 against main and `ota.ghostex.dev`). It counts the files git tracks, so run it in a real checkout of the submodule. The release that ships a new runtime replaces this row and adds the old one to the history at the end of this file.
+Before landing phone work, `node apps/mobile/app/scripts/ota-runtime-version.js ios` and `… android` must still print these (checked on 2026-12-24 against main and `ota.ghostex.dev`). It counts the files git tracks, so run it in a real checkout of the submodule. The release that ships a new runtime replaces this row and adds its own line to the history at the end of this file (which includes the current one).
 
 ## The rules in full
 
