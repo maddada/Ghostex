@@ -68,7 +68,7 @@ pub struct KeptSend {
 }
 
 impl KeptSend {
-    fn of(send: &PendingSend) -> Self {
+    pub(crate) fn of(send: &PendingSend) -> Self {
         Self {
             id: send.id.clone(),
             text: send.text.clone(),
@@ -84,7 +84,7 @@ impl KeptSend {
         }
     }
 
-    fn echo(self) -> PendingSend {
+    pub(crate) fn echo(self) -> PendingSend {
         PendingSend {
             id: self.id,
             queued_prompt_id: self.queued_prompt_id,
