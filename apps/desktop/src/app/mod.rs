@@ -62,6 +62,7 @@ pub(crate) mod browser_profile_settings;
 pub(crate) mod browser_site_requests;
 pub(crate) mod browser_system_player;
 pub(crate) mod browser_tab_lend;
+pub(crate) mod browser_tab_sound;
 pub(crate) mod canvas;
 pub(crate) mod cef_deferred_startup;
 pub(crate) mod chrome_input_focus;

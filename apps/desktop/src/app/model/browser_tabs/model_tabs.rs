@@ -53,6 +53,8 @@ impl BrowserTabModel {
             runtime_is_loading: false,
             runtime_can_go_back: false,
             runtime_can_go_forward: false,
+            runtime_sounding: false,
+            muted: false,
             runtime_crash: None,
             url: default_url.clone(),
             state: BrowserTabState::Loaded,
@@ -420,6 +422,7 @@ impl BrowserTabModel {
             return false;
         };
         tab.runtime_is_loading = false;
+        tab.runtime_sounding = false;
         tab.runtime_crash = Some(if out_of_memory {
             PageCrash::OutOfMemory
         } else {
@@ -428,11 +431,26 @@ impl BrowserTabModel {
         true
     }
 
-    /// Its page was made anew.
-    pub(crate) fn forget_page_crash(&mut self, tab_id: BrowserTabId) {
-        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) {
-            tab.runtime_crash = None;
-        }
+    /// Its page was made anew. Answers whether the tab is muted.
+    pub(crate) fn note_new_page(&mut self, tab_id: BrowserTabId) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return false;
+        };
+        tab.runtime_crash = None;
+        tab.runtime_sounding = false;
+        tab.muted
+    }
+
+    pub(crate) fn record_page_sound(&mut self, tab_id: BrowserTabId, sounding: bool) -> bool {
+        let tab = self.tabs.iter_mut().find(|tab| tab.id == tab_id);
+        tab.is_some_and(|tab| std::mem::replace(&mut tab.runtime_sounding, sounding) != sounding)
+    }
+
+    /// Mutes the tab, or lets it be heard again. Answers which.
+    pub(crate) fn toggle_tab_muted(&mut self, tab_id: BrowserTabId) -> Option<bool> {
+        let tab = self.tabs.iter_mut().find(|tab| tab.id == tab_id)?;
+        tab.muted = !tab.muted;
+        Some(tab.muted)
     }
 
     /// CDXC:Browser 2026-09-24 WHY:
@@ -498,6 +516,8 @@ impl BrowserTabModel {
             runtime_is_loading: false,
             runtime_can_go_back: false,
             runtime_can_go_forward: false,
+            runtime_sounding: false,
+            muted: false,
             runtime_crash: None,
             url: requested_url.clone(),
             state: BrowserTabState::Loaded,

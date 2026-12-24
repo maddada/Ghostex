@@ -8890,5 +8890,9 @@
  "send now": "отправить сейчас",
  "This page crashed": "Страница аварийно закрылась",
  "It stopped working. Reload opens it again, but text you typed there may be lost.": "Она перестала работать. «Перезагрузить» откроет её снова, но введённый там текст может пропасть.",
- "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Ей не хватило памяти. «Перезагрузить» откроет её снова, но введённый там текст может пропасть."
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Ей не хватило памяти. «Перезагрузить» откроет её снова, но введённый там текст может пропасть.",
+ "Mute Tab": "Выключить звук вкладки",
+ "Unmute Tab": "Включить звук вкладки",
+ "Mute tab": "Выключить звук вкладки",
+ "Unmute tab": "Включить звук вкладки"
 }

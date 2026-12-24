@@ -8888,5 +8888,9 @@
  "send now": "wyślij teraz",
  "This page crashed": "Ta strona uległa awarii",
  "It stopped working. Reload opens it again, but text you typed there may be lost.": "Strona przestała działać. Przycisk Przeładuj otworzy ją ponownie, ale wpisany tam tekst może przepaść.",
- "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Stronie zabrakło pamięci. Przycisk Przeładuj otworzy ją ponownie, ale wpisany tam tekst może przepaść."
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Stronie zabrakło pamięci. Przycisk Przeładuj otworzy ją ponownie, ale wpisany tam tekst może przepaść.",
+ "Mute Tab": "Wycisz kartę",
+ "Unmute Tab": "Wyłącz wyciszenie karty",
+ "Mute tab": "Wycisz kartę",
+ "Unmute tab": "Wyłącz wyciszenie karty"
 }

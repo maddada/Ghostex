@@ -491,7 +491,9 @@ view from the strip.
   the same row as the view tabs, and stay there while you are in another view, so clicking one comes
   back to Browser with that tab in front. Each tab shows its page icon and
   title, closes with its own x or a middle click, and drags anywhere along the
-  strip to reorder. Right-click a tab for Select Tab, Pin Tab, Pop Out, Sleep (that tab),
+  strip to reorder. A tab that plays sound has a speaker: click it to mute the tab,
+  and again to hear it. A muted tab stays muted until you unmute it or restart
+  Ghostex. Right-click a tab for Select Tab, Pin Tab, Pop Out, Mute Tab, Sleep (that tab),
   Sleep Browser (every browser tab), and Close Tab. Closing the last browser tab closes the
   Browser the way closing any view does: the panel moves to the next open view,
   and shows the Open a view picker (or closes the panel, with Close side panel

@@ -308,8 +308,12 @@ impl GhostexGpuiApp {
         };
         pane.update(cx, |pane, cx| pane.show(shows, cx));
         let started = surface.is_some();
-        if started && let Some(tabs) = self.browser_tabs_of_mut(&page.project) {
-            tabs.forget_page_crash(page.tab);
+        let muted = started
+            && self
+                .browser_tabs_of_mut(&page.project)
+                .is_some_and(|tabs| tabs.note_new_page(page.tab));
+        if let Some(surface) = surface.as_ref().filter(|_| muted) {
+            surface.update(cx, |surface, _| surface.set_muted(true));
         }
         if let Some(known) = self.islands.pages.get_mut(&id) {
             known.surface = surface;
@@ -514,6 +518,9 @@ impl GhostexGpuiApp {
                 covers = is_loading && tabs.tab(tab).is_some_and(|tab| tab.runtime_crash.is_some());
                 tabs.record_page_loading_state_change(tab, is_loading, can_go_back, can_go_forward)
             }),
+            PageEvent::SoundChanged(sounding) => {
+                tabs.is_some_and(|tabs| tabs.record_page_sound(tab, sounding))
+            }
             PageEvent::Crashed { out_of_memory } => {
                 covers = tabs.is_some_and(|tabs| tabs.record_page_crash(tab, out_of_memory));
                 covers
@@ -610,7 +617,7 @@ impl GhostexGpuiApp {
             title: SharedString::from(crate::app::screenshot_mode::masked_string(title)),
             icon: None,
             terminal: false,
-            page: tab.map(PageFace::of),
+            page: tab.map(|tab| PageFace::of(tab, self.island_page_surface(id).is_some())),
             dot: None,
             both: false,
             body: self

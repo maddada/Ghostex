@@ -89,6 +89,7 @@
 - **Browser history leaves out sign-in codes.** Some sites put a one-time code in the address when you sign in; new visits are saved without it.
 - **A Browser page that stays blank repairs itself.** Ghostex draws it again, and opens it anew once if that didn't help. It waits while you have text typed there.
 - **A Browser page that crashes says so.** A card takes its place, with Reload to open it again. Before, the page stayed empty.
+- **Mute a Browser tab.** A tab that plays sound shows a speaker. Click it to mute the tab, and again to hear it, or right-click the tab.
 
 ## 14.1.0 - 2026-12-23
 

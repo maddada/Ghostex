@@ -161,6 +161,8 @@ pub enum BrowserPageMetadataEvent {
         can_go_forward: bool,
     },
     TitleChanged(String),
+    /// The page can be heard now, or no longer.
+    SoundChanged(bool),
     /// The process that runs the page ended by itself; the page is gone until it loads again.
     Crashed {
         out_of_memory: bool,

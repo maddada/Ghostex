@@ -448,6 +448,10 @@ impl CefSurface {
         self.browser.go_forward();
     }
 
+    pub(crate) fn set_muted(&mut self, muted: bool) {
+        self.browser.set_muted(muted);
+    }
+
     pub(crate) fn reload(&mut self) {
         self.browser.reload();
     }

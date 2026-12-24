@@ -8886,5 +8886,9 @@
  "send now": "kirim sekarang",
  "This page crashed": "Halaman ini berhenti mendadak",
  "It stopped working. Reload opens it again, but text you typed there may be lost.": "Halaman ini tidak berfungsi lagi. Muat ulang akan membukanya kembali, tetapi teks yang Anda ketik di sana mungkin hilang.",
- "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Halaman ini kehabisan memori. Muat ulang akan membukanya kembali, tetapi teks yang Anda ketik di sana mungkin hilang."
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Halaman ini kehabisan memori. Muat ulang akan membukanya kembali, tetapi teks yang Anda ketik di sana mungkin hilang.",
+ "Mute Tab": "Bisukan tab",
+ "Unmute Tab": "Bunyikan tab",
+ "Mute tab": "Bisukan tab",
+ "Unmute tab": "Bunyikan tab"
 }

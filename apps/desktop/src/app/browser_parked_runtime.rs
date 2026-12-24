@@ -207,6 +207,12 @@ impl GhostexGpuiApp {
                     cx.notify();
                 }
             }
+            cef::BrowserPageMetadataEvent::SoundChanged(sounding) => {
+                let parked_tabs = self.parked_browser_tabs_by_project.get_mut(project_id);
+                if parked_tabs.is_some_and(|tabs| tabs.record_page_sound(tab_id, sounding)) {
+                    cx.notify();
+                }
+            }
             cef::BrowserPageMetadataEvent::Crashed { out_of_memory } => {
                 let parked_tabs = self.parked_browser_tabs_by_project.get_mut(project_id);
                 if parked_tabs.is_some_and(|tabs| tabs.record_page_crash(tab_id, out_of_memory)) {

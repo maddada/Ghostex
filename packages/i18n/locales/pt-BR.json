@@ -8887,5 +8887,9 @@
  "send now": "enviar agora",
  "This page crashed": "Esta página travou",
  "It stopped working. Reload opens it again, but text you typed there may be lost.": "Ela parou de funcionar. Recarregar abre a página de novo, mas o texto que você digitou nela pode se perder.",
- "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Ela ficou sem memória. Recarregar abre a página de novo, mas o texto que você digitou nela pode se perder."
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Ela ficou sem memória. Recarregar abre a página de novo, mas o texto que você digitou nela pode se perder.",
+ "Mute Tab": "Silenciar aba",
+ "Unmute Tab": "Reativar som da aba",
+ "Mute tab": "Silenciar aba",
+ "Unmute tab": "Reativar som da aba"
 }

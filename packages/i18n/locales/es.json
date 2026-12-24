@@ -8888,5 +8888,9 @@
  "send now": "enviar ahora",
  "This page crashed": "Esta página se bloqueó",
  "It stopped working. Reload opens it again, but text you typed there may be lost.": "Dejó de funcionar. Recargar la abre de nuevo, pero el texto que escribiste en ella puede perderse.",
- "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Se quedó sin memoria. Recargar la abre de nuevo, pero el texto que escribiste en ella puede perderse."
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Se quedó sin memoria. Recargar la abre de nuevo, pero el texto que escribiste en ella puede perderse.",
+ "Mute Tab": "Silenciar pestaña",
+ "Unmute Tab": "Activar sonido de la pestaña",
+ "Mute tab": "Silenciar pestaña",
+ "Unmute tab": "Activar sonido de la pestaña"
 }

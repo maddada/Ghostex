@@ -92,6 +92,7 @@ pub struct CefBrowser {
     pinch_zoom: bool,
     /// Find for a page without a page metadata handler (`set_find_callbacks`).
     find_sink: BrowserFindSink,
+    page_sound: Option<StdRc<page_sound::PageSound>>,
 }
 
 /// The Files embed page (`manage.html?embed=1&path=…`) showing an Excalidraw drawing.
@@ -306,6 +307,16 @@ impl CefBrowser {
             .as_ref()
             .map(|_| GhostexGpuiDownloadHandler::new());
         let app_initiated_close = StdRc::new(Cell::new(false));
+        let page_sound = page_metadata_handler
+            .clone()
+            .map(page_sound::PageSound::new);
+        let mut extra_info = page_sound
+            .as_ref()
+            .and_then(|_| cef::dictionary_value_create());
+        if let Some(extra_info) = &mut extra_info {
+            let key = crate::cef::page_sound_bridge::PAGE_SOUND_EXTRA_INFO_KEY;
+            extra_info.set_bool(Some(&CefString::from(key)), 1);
+        }
         // A windowless page always has one, for its cursor.
         let display_handler = (windowless || page_metadata_handler.is_some()).then(|| {
             GhostexGpuiDisplayHandler::new(
@@ -375,6 +386,7 @@ impl CefBrowser {
                 trusted_clipboard_origin.clone(),
                 page_load_end_handler,
                 app_initiated_close.clone(),
+                page_sound.clone(),
             ))
         } else {
             /*
@@ -422,6 +434,7 @@ impl CefBrowser {
             jsdialog_handler,
             app_initiated_close.clone(),
             windowless.then(|| view.render_handler()),
+            page_sound.clone(),
         ));
         let mut request_context = cef_request_context_for_profile(profile)
             .map_err(|error| format!("failed to create GPUI CEF request context: {error}"))?;
@@ -439,7 +452,7 @@ impl CefBrowser {
             client.as_mut(),
             Some(&creation_url),
             Some(&browser_settings),
-            None,
+            extra_info.as_mut(),
             Some(&mut request_context),
         )
         .ok_or_else(|| {
@@ -518,6 +531,7 @@ impl CefBrowser {
             view,
             pinch_zoom: !pinch_zoom_disabled,
             find_sink,
+            page_sound,
         };
         if let Some((bounds, scale_factor)) = initial_frame {
             created.set_bounds(bounds, scale_factor);
@@ -1121,6 +1135,13 @@ impl CefBrowser {
         }
         self.focus();
         self.browser.borrow().go_forward();
+    }
+
+    /// The page plays on without a sound.
+    pub fn set_muted(&self, muted: bool) {
+        if let Some(sound) = &self.page_sound {
+            sound.set_muted(&self.browser.borrow(), muted);
+        }
     }
 
     pub fn reload(&self) {

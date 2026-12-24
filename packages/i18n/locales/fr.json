@@ -8887,5 +8887,9 @@
  "send now": "envoyer maintenant",
  "This page crashed": "Cette page a planté",
  "It stopped working. Reload opens it again, but text you typed there may be lost.": "Elle a cessé de fonctionner. Recharger la rouvre, mais le texte que vous y avez saisi peut être perdu.",
- "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Elle a manqué de mémoire. Recharger la rouvre, mais le texte que vous y avez saisi peut être perdu."
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Elle a manqué de mémoire. Recharger la rouvre, mais le texte que vous y avez saisi peut être perdu.",
+ "Mute Tab": "Couper le son de l'onglet",
+ "Unmute Tab": "Rétablir le son de l'onglet",
+ "Mute tab": "Couper le son de l'onglet",
+ "Unmute tab": "Rétablir le son de l'onglet"
 }

@@ -750,7 +750,9 @@ impl GhostexGpuiApp {
             }
         };
         self.browser_surfaces.insert(tab_id, surface.clone());
-        self.browser_tabs.forget_page_crash(tab_id);
+        if self.browser_tabs.note_new_page(tab_id) {
+            surface.update(cx, |surface, _| surface.set_muted(true));
+        }
         // Lets `listBrowserPages` say which DevTools page is this tab (browser_agent_pages.rs).
         CefSurface::learn_devtools_target_id(&surface, cx);
         if let Some(target) = target {

@@ -110,6 +110,30 @@ pub(crate) struct BrowserTabDragPreview {
     pub(crate) chrome_status: BrowserTabChromeStatus,
 }
 
+/// What a tab's speaker says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TabSound {
+    Playing,
+    Muted,
+}
+
+impl TabSound {
+    pub(crate) fn icon(self) -> &'static str {
+        match self {
+            Self::Playing => "titlebar/volume.svg",
+            Self::Muted => "titlebar/volume-off.svg",
+        }
+    }
+
+    /// What pressing the speaker does, in the user's language.
+    pub(crate) fn action(self) -> &'static str {
+        match self {
+            Self::Playing => ghostex_i18n::tr("Mute Tab"),
+            Self::Muted => ghostex_i18n::tr("Unmute Tab"),
+        }
+    }
+}
+
 /// Why a page's process ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PageCrash {
@@ -157,6 +181,10 @@ pub(crate) struct BrowserTab {
     pub(crate) runtime_is_loading: bool,
     pub(crate) runtime_can_go_back: bool,
     pub(crate) runtime_can_go_forward: bool,
+    /// Its page can be heard, or could be if the tab were not muted.
+    pub(crate) runtime_sounding: bool,
+    /// The user muted it. Kept while it sleeps, not across a restart.
+    pub(crate) muted: bool,
     /// Its page crashed and has not loaded again (app/browser_page_crash.rs).
     pub(crate) runtime_crash: Option<PageCrash>,
     pub(crate) url: String,

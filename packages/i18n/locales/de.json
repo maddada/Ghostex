@@ -8885,5 +8885,9 @@
  "send now": "jetzt senden",
  "This page crashed": "Diese Seite ist abgestürzt",
  "It stopped working. Reload opens it again, but text you typed there may be lost.": "Sie funktioniert nicht mehr. „Neu laden“ öffnet sie wieder, aber dort eingegebener Text kann verloren sein.",
- "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Ihr ging der Speicher aus. „Neu laden“ öffnet sie wieder, aber dort eingegebener Text kann verloren sein."
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Ihr ging der Speicher aus. „Neu laden“ öffnet sie wieder, aber dort eingegebener Text kann verloren sein.",
+ "Mute Tab": "Tab stummschalten",
+ "Unmute Tab": "Stummschaltung des Tabs aufheben",
+ "Mute tab": "Tab stummschalten",
+ "Unmute tab": "Stummschaltung des Tabs aufheben"
 }

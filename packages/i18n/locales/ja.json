@@ -8891,5 +8891,9 @@
  "send now": "今すぐ送信",
  "This page crashed": "このページはクラッシュしました",
  "It stopped working. Reload opens it again, but text you typed there may be lost.": "ページが動作を停止しました。「再読み込み」で開き直せますが、入力した文字は失われることがあります。",
- "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "ページのメモリが不足しました。「再読み込み」で開き直せますが、入力した文字は失われることがあります。"
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "ページのメモリが不足しました。「再読み込み」で開き直せますが、入力した文字は失われることがあります。",
+ "Mute Tab": "タブをミュート",
+ "Unmute Tab": "タブのミュートを解除",
+ "Mute tab": "タブをミュート",
+ "Unmute tab": "タブのミュートを解除"
 }
