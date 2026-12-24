@@ -1,0 +1,143 @@
+//! The run's items as a deck of cards on the Live pages' blurred background, drawn by what a chat's
+//! Catch up draws them with (native_chat/inbox_catch_up/look.rs, which has the user's decisions on
+//! how the cards look and move).
+//!
+//! CDXC:Inbox 2026-12-24 DECISION:
+//! User, of going through every project: "also we need the newer style we agreed on", the cards picked for a chat's Catch up the same day. So both Catch ups share one deck, and a Live page here can take the list's room too.
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, IntoElement as _, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, div, px,
+};
+use gpui_component::{h_flex, v_flex};
+use serde_json::Value;
+
+use super::NO_LIST;
+use super::parts::RunButton;
+use crate::app::native_chat::appearance::ChatAppearance;
+use crate::app::native_chat::card_deck::{CardDeck, CatchUpLook, PageCard};
+use crate::app::native_inbox::page::InboxPage;
+use crate::app::window::native_modal_kit::{ModalPalette, hsla, modal_icon, neutral_button_fills};
+
+/// The page's own colours, as the deck takes them.
+pub(in crate::app::native_inbox) fn deck_colors(p: &ModalPalette) -> ChatAppearance {
+    let mut colors = ChatAppearance::current(&Value::Null);
+    colors.scale = 1.0;
+    colors.light = p.light;
+    colors.foreground = hsla(p.foreground);
+    colors.card_muted = hsla(p.muted);
+    colors
+}
+
+impl CardDeck for InboxPage {
+    fn look(&self) -> &CatchUpLook {
+        &self.deck
+    }
+
+    fn look_mut(&mut self) -> &mut CatchUpLook {
+        &mut self.deck
+    }
+
+    fn deck_is_open(&self, cx: &gpui::App) -> bool {
+        self.run(cx).is_some()
+    }
+
+    fn cards_to_come(&self, cx: &gpui::App) -> usize {
+        self.run(cx).map_or(0, |run| run.to_come())
+    }
+
+    fn deck_list_width(&self) -> f32 {
+        self.run_list_width()
+    }
+
+    fn whole_tip(&self) -> &'static str {
+        "Hide the list"
+    }
+
+    fn redraw_deck(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+    }
+
+    fn page_stand_in(
+        &mut self,
+        page: &PageCard<'_>,
+        _: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette(cx);
+        let failed = self.live_page_failed();
+        let session = self.run(cx).and_then(|run| {
+            let step = run.step()?;
+            run.session(step.entries.first()?)
+        });
+        let url = page.url.to_string();
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap(px(12.0))
+            .text_size(px(14.0))
+            .text_color(hsla(p.muted))
+            .child(if failed {
+                "This page can't be shown here."
+            } else {
+                "Opening the page\u{2026}"
+            })
+            .when_some(session.filter(|_| failed), |column, session| {
+                column.child(
+                    RunButton::new("Open page")
+                        .draw("inbox-run-open-page", &p)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_page(session.clone(), url.clone(), cx)
+                        })),
+                )
+            })
+            .into_any_element()
+    }
+
+    #[cfg(not(ghostex_web))]
+    fn page_behind(&mut self) -> &mut crate::app::native_chat::card_deck::PageBehind {
+        self.run_view.live.behind()
+    }
+
+    #[cfg(not(ghostex_web))]
+    fn page_surface(&self) -> Option<gpui::Entity<crate::app::element::CefSurface>> {
+        self.run_view.live.surface()
+    }
+
+    #[cfg(not(ghostex_web))]
+    fn page_load_url(&self) -> &str {
+        self.run_view.live.load_url()
+    }
+}
+
+impl InboxPage {
+    /// Whether the list has room beside the item.
+    pub(super) fn has_run_list(&self) -> bool {
+        self.page_width() >= NO_LIST
+    }
+
+    /// The whole page's background while a run is on, first in the page.
+    pub(in crate::app::native_inbox) fn run_backdrop(&self, p: &ModalPalette) -> AnyElement {
+        self.catch_up_backed(div().absolute().inset_0(), 0.0, &deck_colors(p))
+            .into_any_element()
+    }
+}
+
+/// The item was answered, or taken back, somewhere else.
+pub(super) fn gone_note(p: &ModalPalette) -> AnyElement {
+    h_flex()
+        .flex_shrink_0()
+        .w_full()
+        .px(px(12.0))
+        .py(px(9.0))
+        .gap(px(9.0))
+        .rounded(px(8.0))
+        .bg(hsla(neutral_button_fills(p.light).rest))
+        .text_size(px(14.0))
+        .text_color(hsla(p.foreground))
+        .child(modal_icon("titlebar/check.svg", 15.0, p.muted))
+        .child("This was answered somewhere else.")
+        .into_any_element()
+}

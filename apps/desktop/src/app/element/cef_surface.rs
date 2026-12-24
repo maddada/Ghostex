@@ -13,6 +13,7 @@ pub(crate) use site_prompt::{SitePromptContent, SitePromptIcon, cef_surface_for_
 mod live_video;
 #[path = "cef_surface_picture.rs"]
 mod picture;
+pub(crate) use picture::decode as decode_page_picture;
 
 use super::page_frame::{
     PageFrame, PageFrameHooks, PageTarget, SharedPageFrame, page_file_drops, page_key_up,

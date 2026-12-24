@@ -17,6 +17,7 @@ use super::parts::{ROW_TEXT, SMALL_TEXT, icon_button, small_button, urgent_tile}
 use super::rows::text;
 use crate::app::element::count_badge;
 use crate::app::helpers::workspace_column_background;
+use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_sidebar::menus::{MenuOwner, press_position, record_menu_owner};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::screenshot_mode::masked_string;
@@ -31,7 +32,7 @@ const LIST_WIDTH: f32 = 960.0;
 const SUMMARY_FROM: f32 = 640.0;
 
 impl InboxPage {
-    fn palette(&self, cx: &gpui::App) -> ModalPalette {
+    pub(super) fn palette(&self, cx: &gpui::App) -> ModalPalette {
         match self.app.upgrade() {
             Some(app) => app.read(cx).gpui_native_panel_palette(),
             None => {
@@ -688,9 +689,11 @@ impl Render for InboxPage {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_prepaint(bounds);
+        self.sync_catch_up_look(window, cx);
         if let Some(run) = self.run(cx) {
             let body = self.render_run(&run, &p, window, cx);
             return page
+                .child(self.run_backdrop(&p))
                 .capture_any_mouse_up(cx.listener(Self::keep_run_keys))
                 .child(self.render_top(Some(run.phase), &p, cx))
                 .child(body);

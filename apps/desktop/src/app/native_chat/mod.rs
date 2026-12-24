@@ -84,6 +84,7 @@ pub(crate) mod image_viewer;
 mod images;
 mod inbox_blocked;
 mod inbox_catch_up;
+pub(crate) use inbox_catch_up::look as card_deck;
 mod inbox_hold;
 mod inbox_pings;
 mod inbox_statuses;

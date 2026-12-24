@@ -45,6 +45,9 @@ pub(crate) struct InboxPage {
     pub(super) projects_button: crate::app::native_sidebar::menus::MenuOwner,
     pub(super) page_bounds: crate::app::native_sidebar::menus::MenuOwner,
     pub(super) run_view: RunView,
+    /// The run's cards and their background (run/deck.rs). Kept between runs, so the next one opens
+    /// on its background at once.
+    pub(super) deck: crate::app::native_chat::card_deck::CatchUpLook,
 }
 
 /// A row's name in the page's own state.
@@ -90,6 +93,7 @@ impl InboxPage {
             projects_button: Default::default(),
             page_bounds: Default::default(),
             run_view: Default::default(),
+            deck: Default::default(),
         }
     }
 

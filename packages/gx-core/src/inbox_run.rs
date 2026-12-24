@@ -455,6 +455,15 @@ impl InboxRun {
         steps
     }
 
+    /// How many cards are still to come after the one on screen.
+    pub fn to_come(&self) -> usize {
+        self.steps()
+            .iter()
+            .filter(|step| self.current.as_ref() != Some(&step.id))
+            .filter(|step| step.entries.iter().any(|entry| self.is_left(entry)))
+            .count()
+    }
+
     /// What is beside the list.
     pub fn step(&self) -> Option<InboxRunStep<'_>> {
         let id = self.current.clone()?;

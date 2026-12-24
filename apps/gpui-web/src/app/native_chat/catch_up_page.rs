@@ -16,6 +16,7 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
 
 use super::appearance::ChatAppearance;
+use super::card_deck::CardDeck as _;
 use super::state::NativeChatView;
 use crate::app::page_change_box::{
     ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost, is_change_box_message,
@@ -302,6 +303,7 @@ impl NativeChatView {
             }));
         }
         let load = page_url(&resolved, light);
+        let card = web_page::InCard::new(web_page::CHAT, &load, light, self.look_mut());
         Some(
             div()
                 .id("inbox-catch-up-page")
@@ -313,7 +315,7 @@ impl NativeChatView {
                         gpui::canvas(
                             |_, _, _| {},
                             move |bounds, _, window, _| {
-                                web_page::place(web_page::CHAT, &load, bounds, window);
+                                web_page::place(web_page::CHAT, &load, bounds, &card, window);
                             },
                         )
                         .size_full(),
@@ -357,6 +359,12 @@ impl NativeChatView {
     }
 
     fn take_change_box_message(&mut self, message: &Value, cx: &mut Context<Self>) {
+        // The frame loaded its page, so its card may grow (inbox_catch_up/look.rs).
+        if message["type"] == web_page::LOADED {
+            self.look_mut().page_is_ready(None);
+            self.notify_composer(cx);
+            return;
+        }
         let url = self.board.catch_up_page.url.clone();
         let Some(id) = page_id(&url) else {
             return;

@@ -5,6 +5,7 @@
 //! Live page in it (live_page.rs, live_page_web.rs).
 
 mod bar;
+mod deck;
 mod ends;
 mod item;
 mod list;
@@ -34,6 +35,7 @@ use web_time::{Duration, Instant};
 use super::page::InboxPage;
 use super::rows::text;
 use crate::app::gx_store::InboxWrite;
+use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_chat::keyboard::matches_configured_inbox_hotkey as bound;
 use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::window::native_modal_kit::{ModalPalette, hsla};
@@ -65,6 +67,8 @@ pub(in crate::app::native_inbox) struct RunView {
     /// What was drawn beside the list last, and when it came.
     shown: Option<(InboxRunPhase, Option<InboxStepId>)>,
     came: Option<Instant>,
+    /// When the run came on screen: its list moves in from the page's whole width.
+    began: Option<Instant>,
     reply: Option<ReplyBox>,
     /// The words of a reply that was put aside, by its item.
     drafts: HashMap<String, String>,
@@ -73,7 +77,6 @@ pub(in crate::app::native_inbox) struct RunView {
     snooze_button: MenuOwner,
     more_button: MenuOwner,
     list_scroll: ScrollHandle,
-    item_scroll: ScrollHandle,
     /// The list still has to be scrolled to the row that is open.
     reveal: Rc<Cell<bool>>,
     live: live_page::LivePage,
@@ -116,12 +119,29 @@ impl InboxPage {
         if !shows_page {
             self.hide_live_page(cx);
         }
+        let card = match (run.phase, run.current()) {
+            (InboxRunPhase::Start, _) => "start".to_string(),
+            (InboxRunPhase::End, _) => "end".to_string(),
+            (_, Some(InboxStepId::One(key))) => format!("item:{key}"),
+            (_, Some(InboxStepId::Finished(project))) => format!("finished:{project}"),
+            (_, None) => "none".to_string(),
+        };
+        let has_list = self.has_run_list();
+        self.note_catch_up_card(card, shows_page && has_list, cx);
         let pane = match run.phase {
             InboxRunPhase::Start => self.render_run_start(run, p, cx),
             InboxRunPhase::Item => self.render_run_item(run, p, window, cx),
             InboxRunPhase::End => self.render_run_end(run, p, cx),
         };
-        let list = (self.page_width() >= NO_LIST).then(|| self.render_run_list(run, p, cx));
+        // A page that has the list's room slides it away; every other card shows it.
+        let share = self.look().list_share();
+        let list = (has_list && share > 0.0).then(|| {
+            div()
+                .flex_shrink_0()
+                .h_full()
+                .ml(px(-self.run_list_width() * (1.0 - share)))
+                .child(self.render_run_list(run, p, cx))
+        });
         v_flex()
             .flex_1()
             .min_h_0()
@@ -143,9 +163,11 @@ impl InboxPage {
                     .min_h_0()
                     .w_full()
                     .items_stretch()
+                    .overflow_hidden()
                     .children(list)
                     .child(v_flex().flex_1().min_w_0().h_full().child(pane)),
             )
+            .children(self.catch_up_pulse())
             .into_any_element()
     }
 
@@ -157,10 +179,12 @@ impl InboxPage {
             return;
         }
         self.close_run_reply(cx);
+        if self.run_view.shown.is_none() {
+            self.run_view.began = Some(Instant::now());
+        }
         self.run_view.shown = now;
         self.run_view.came = Some(Instant::now());
         self.run_view.ticks.clear();
-        self.run_view.item_scroll = ScrollHandle::new();
         self.run_view.reveal.set(true);
         self.take_keyboard_after_draw(window, cx);
         cx.defer_in(window, |this, window, cx| this.start_writing(window, cx));

@@ -34,17 +34,21 @@ const ROW: f32 = 30.0;
 const MOVES_IN: Duration = Duration::from_millis(280);
 
 impl InboxPage {
+    pub(super) fn run_list_width(&self) -> f32 {
+        if self.is_narrow() {
+            LIST_WIDTH_NARROW
+        } else {
+            LIST_WIDTH
+        }
+    }
+
     pub(super) fn render_run_list(
         &self,
         run: &InboxRun,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let width = if self.is_narrow() {
-            LIST_WIDTH_NARROW
-        } else {
-            LIST_WIDTH
-        };
+        let width = self.run_list_width();
         let sections = run.sections();
         let count = sections.len();
         let mut column = v_flex().w_full().px(px(8.0)).py(px(4.0));
@@ -60,13 +64,13 @@ impl InboxPage {
             );
         }
         let from = self.page_width().min(4_000.0);
-        let still = cx.reduce_motion() || self.page_bounds.get().is_none();
+        let still = cx.reduce_motion()
+            || self.page_bounds.get().is_none()
+            || (self.run_view.began).is_none_or(|began| began.elapsed() > MOVES_IN);
         let list = div()
             .relative()
             .flex_shrink_0()
             .h_full()
-            .border_r_1()
-            .border_color(hsla(p.hairline))
             .child(
                 div()
                     .id("inbox-run-list")

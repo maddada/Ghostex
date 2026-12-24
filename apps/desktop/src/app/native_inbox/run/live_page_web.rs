@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::PageAsk;
+use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::page_change_box::{
     ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost, is_change_box_message,
@@ -117,6 +118,8 @@ impl InboxPage {
         live.url = resolved.clone();
         live.machine = machine;
         let load = web_page::page_url(&resolved, p.light);
+        let card = web_page::InCard::new(web_page::INBOX, &load, p.light, self.look_mut());
+        let live = &self.run_view.live;
         Some(
             v_flex()
                 .id("inbox-run-page")
@@ -126,7 +129,7 @@ impl InboxPage {
                         gpui::canvas(
                             |_, _, _| {},
                             move |bounds, _, window, _| {
-                                web_page::place(web_page::INBOX, &load, bounds, window)
+                                web_page::place(web_page::INBOX, &load, bounds, &card, window)
                             },
                         )
                         .size_full(),
@@ -157,6 +160,12 @@ impl InboxPage {
     }
 
     fn take_change_box_message(&mut self, said: &Value, cx: &mut Context<Self>) {
+        // The frame loaded its page, so its card may grow.
+        if said["type"] == web_page::LOADED {
+            self.look_mut().page_is_ready(None);
+            cx.notify();
+            return;
+        }
         let live = &self.run_view.live;
         let Some(id) = web_page::page_id(&live.url) else {
             return;

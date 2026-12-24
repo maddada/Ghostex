@@ -1002,9 +1002,10 @@ full screen, and closing it brings you back. **See all** opens the whole list, w
   list. The list moves to the side and stays there. Beside it you see how much there is: untick the
   projects you want to leave out, then press **Start** (Enter), or pick just a part, such as **Quick
   answers** or **Finished** (keys 1 to 4). With one thing to go through, it opens right away.
-  - Items open one by one, **Urgent** first, then project by project. A Live page opens right there; a
-    question shows its answers, with keys 1 to 9. What a project finished comes as one list with
-    **Mark all seen**.
+  - Items come one by one as cards, **Urgent** first, then project by project. A question shows its
+    answers under its card, with keys 1 to 9. A Live page opens out of its card to read and answer
+    right there; **Hide the list** at its top right gives it the list's room too, and **Show the
+    list** brings the list back. What a project finished comes as one card with **Mark all seen**.
   - The bar under each item is always in the same place: **Later** (←), **Snooze**, **Reply** (R) and
     **Approve** or **Seen** (→). **Undo** (Z) takes the last step back for five seconds.
   - The list shows what is done and what is left. Click any row to jump to it, and **Skip** on a
@@ -6432,9 +6433,11 @@ version of the Projects features in Cursor and Claude Code.
   shows as **Image #1**: hover it to see the picture, click it (tap it on the
   phone) to open it. On a wide screen
   the list beside the card highlights the current item. Click another item to jump
-  to it, or expand **Done** to see what you handled. A status with a Live page
-  shows the page itself, to read and scroll right there
-  (on the phone, tap **Open page**); Cmd+F (Ctrl+F on Windows and Linux) finds text in
+  to it, or expand **Done** to see what you handled. Each item is a card, and a Live
+  page opens out of its card to read, scroll and answer right there, on the phone
+  too. On a wide screen the page stands beside the list; **Fill the window** at the
+  page's top right gives it the whole window, and **Show the list** brings the list
+  back. Cmd+F (Ctrl+F on Windows and Linux) finds text in
   it, and the bar's Reply and Read stand in for the page's own. A bar at the
   card's bottom holds every action:
   → or **Read** (**Approve** on something to review; swipe right on the phone) reads a status, ← or **Later** (swipe

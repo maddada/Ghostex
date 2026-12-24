@@ -20,6 +20,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::appearance::ChatAppearance;
+use super::card_deck::{CardDeck as _, PageBehind};
 use super::state::NativeChatView;
 use crate::app::element::CefSurface;
 use crate::app::helpers::GpuiRemoteProjectReference;
@@ -34,8 +35,8 @@ use crate::app::visual_page_modal_lifecycle::{
 #[derive(Default)]
 pub(super) struct CatchUpPage {
     url: String,
-    load_url: String,
-    surface: Option<Entity<CefSurface>>,
+    pub(super) load_url: String,
+    pub(super) surface: Option<Entity<CefSurface>>,
     /// The resolved page URL currently loaded, shared with the submit bridge.
     current_url: Rc<RefCell<String>>,
     /// Reads Live page Send / Archive handoffs from `PAGE_SUBMIT_SCRIPT` so Catch up clears
@@ -56,6 +57,8 @@ pub(super) struct CatchUpPage {
     broadcast_loaded: bool,
     /// The page's "Ask for changes" box, under it (app/page_change_box.rs).
     pub(super) change_box: ChangeBoxSlot,
+    /// What the browser was given of the background behind it (look.rs).
+    pub(super) behind: PageBehind,
 }
 
 impl PageChangeHost for NativeChatView {
@@ -193,6 +196,9 @@ impl NativeChatView {
                     );
                 });
             }
+            if flipped || url_changed {
+                self.keep_catch_up_backdrop(cx);
+            }
             if url_changed {
                 let base_changed =
                     self.board.catch_up_page.load_url.split('#').next() != load.split('#').next();
@@ -212,6 +218,9 @@ impl NativeChatView {
                 if !surface.read(cx).is_visible() {
                     surface.update(cx, |surface, _| surface.set_visible(true));
                 }
+            }
+            if self.look_mut().wants_picture() {
+                self.picture_new_page(cx);
             }
             let find_bar = self.board.catch_up_page.find.render(
                 "inbox-catch-up-page-find",
@@ -420,6 +429,11 @@ impl NativeChatView {
                             surface.set_visible(true);
                         });
                         this.board.catch_up_page.surface = Some(surface);
+                        this.give_catch_up_backdrop(cx);
+                        this.keep_catch_up_backdrop(cx);
+                        if this.look_mut().wants_picture() {
+                            this.picture_new_page(cx);
+                        }
                     }
                     Err(error) => {
                         crate::support_logs::append_always(

@@ -1,5 +1,5 @@
-//! The bar under an item, in the same place for all of them: Later and Snooze at the left, Reply
-//! and the item's own next step at the right. Over it, the last answer with its Undo.
+//! The bar under an item, in the same place for all of them: Later, Snooze, Reply and the item's own
+//! next step. Over it, the last answer with its Undo.
 
 use ghostex_gx_core::{InboxRun, InboxRunStep, InboxStepId};
 use gpui::prelude::FluentBuilder as _;
@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use super::ReplyBox;
 use super::parts::{Look, RunButton, key_of};
+use crate::app::native_chat::card_deck::CARD_WIDTH;
 use crate::app::native_inbox::menus::snooze_menu;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
@@ -35,12 +36,11 @@ impl InboxPage {
             h_flex()
                 .flex_shrink_0()
                 .w_full()
+                .max_w(px(CARD_WIDTH + 48.0))
+                .mx_auto()
                 .h(px(38.0))
-                .pl(px(16.0))
-                .pr(px(10.0))
+                .px(px(24.0))
                 .gap(px(8.0))
-                .border_t_1()
-                .border_color(hsla(p.hairline))
                 .text_size(px(13.0))
                 .text_color(hsla(p.muted))
                 .child(modal_icon("titlebar/check.svg", 14.0, p.muted))
@@ -74,16 +74,17 @@ impl InboxPage {
             h_flex()
                 .flex_shrink_0()
                 .w_full()
+                .max_w(px(CARD_WIDTH + 48.0))
+                .mx_auto()
                 .min_h(px(52.0))
-                .px(px(14.0))
-                .py(px(10.0))
+                .justify_center()
+                .px(px(24.0))
+                .pt(px(4.0))
+                .pb(px(14.0))
                 .gap(px(8.0))
-                .border_t_1()
-                .border_color(hsla(p.hairline))
         };
         if gone {
             return bar()
-                .child(div().flex_1())
                 .child(
                     RunButton::new("Next")
                         .key(key_of("catchUpRead"))
@@ -192,16 +193,6 @@ impl InboxPage {
                         )),
                 )
             })
-            .child(div().flex_1().min_w_0().when(
-                row["page"].is_object() && next.is_none() && !self.is_narrow(),
-                |room| {
-                    room.truncate()
-                        .text_right()
-                        .text_size(px(12.5))
-                        .text_color(hsla(p.muted))
-                        .child("Answer on the page to move on")
-                },
-            ))
             .when(row["reply"].is_object(), |bar| {
                 bar.child(
                     RunButton::new("Reply")

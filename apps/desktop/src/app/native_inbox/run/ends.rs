@@ -8,8 +8,9 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 
-use super::NO_LIST;
+use super::deck::deck_colors;
 use super::parts::{Look, RunButton, key_cap};
+use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
@@ -21,7 +22,7 @@ const START_WIDTH: f32 = 400.0;
 
 impl InboxPage {
     pub(super) fn render_run_start(
-        &self,
+        &mut self,
         run: &InboxRun,
         p: &ModalPalette,
         cx: &mut Context<Self>,
@@ -34,19 +35,17 @@ impl InboxPage {
             ui_hover_wash(p.foreground),
             neutral_button_fills(p.light).rest,
         );
-        let ticks = (self.page_width() < NO_LIST).then(|| self.run_ticks(run, p, cx));
-        v_flex()
-            .id("inbox-run-start")
-            .size_full()
-            .overflow_y_scroll()
+        let ticks = (!self.has_run_list()).then(|| self.run_ticks(run, p, cx));
+        let card = v_flex()
+            .w_full()
             .items_center()
-            .px(px(20.0))
-            .py(px(20.0))
+            .px(px(24.0))
+            .pt(px(26.0))
+            .pb(px(20.0))
             .child(
                 v_flex()
                     .w_full()
                     .max_w(px(START_WIDTH))
-                    .my_auto()
                     .child(
                         div()
                             .text_size(px(21.0))
@@ -159,12 +158,12 @@ impl InboxPage {
                             }))
                             .into_any_element()
                     })),
-            )
-            .into_any_element()
+            );
+        self.catch_up_deck_card(card.into_any_element(), &deck_colors(p), cx)
     }
 
     pub(super) fn render_run_end(
-        &self,
+        &mut self,
         run: &InboxRun,
         p: &ModalPalette,
         cx: &mut Context<Self>,
@@ -178,63 +177,60 @@ impl InboxPage {
                 .text_color(hsla(p.muted))
                 .child(words)
         };
-        v_flex()
-            .size_full()
+        let card = v_flex()
+            .w_full()
+            .items_center()
+            .text_center()
+            .gap(px(8.0))
+            .px(px(24.0))
+            .py(px(34.0))
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
+                div()
+                    .size(px(48.0))
+                    .flex()
                     .items_center()
                     .justify_center()
-                    .text_center()
-                    .gap(px(8.0))
-                    .p(px(20.0))
-                    .child(
-                        div()
-                            .size(px(48.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(hsla(neutral_button_fills(p.light).rest))
-                            .child(modal_icon("titlebar/circle-check.svg", 22.0, p.foreground)),
-                    )
-                    .child(
-                        div()
-                            .pt(px(6.0))
-                            .text_size(px(19.0))
-                            .line_height(px(26.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hsla(p.foreground))
-                            .child(title),
-                    )
-                    .when(!done.is_empty(), |column| column.child(line(done)))
-                    .when(!kept.is_empty(), |column| column.child(line(kept)))
-                    .child(
-                        h_flex()
-                            .pt(px(12.0))
-                            .gap(px(8.0))
-                            .when(more, |buttons| {
-                                buttons.child(
-                                    RunButton::new("Back to the Inbox")
-                                        .draw("inbox-run-back", p)
-                                        .on_click(cx.listener(|this, _, _, cx| this.stop_run(cx))),
-                                )
-                            })
-                            .child(
-                                RunButton::new(if more { "Go on" } else { "Back to the Inbox" })
-                                    .key("\u{21b5}")
-                                    .look(Look::Primary)
-                                    .draw("inbox-run-end", p)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if let Some(run) = this.run(cx) {
-                                            this.leave_run_end(&run, cx);
-                                        }
-                                    })),
-                            ),
-                    ),
+                    .rounded_full()
+                    .bg(hsla(neutral_button_fills(p.light).rest))
+                    .child(modal_icon("titlebar/circle-check.svg", 22.0, p.foreground)),
             )
+            .child(
+                div()
+                    .pt(px(6.0))
+                    .text_size(px(19.0))
+                    .line_height(px(26.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(hsla(p.foreground))
+                    .child(title),
+            )
+            .when(!done.is_empty(), |column| column.child(line(done)))
+            .when(!kept.is_empty(), |column| column.child(line(kept)))
+            .child(
+                h_flex()
+                    .pt(px(12.0))
+                    .gap(px(8.0))
+                    .when(more, |buttons| {
+                        buttons.child(
+                            RunButton::new("Back to the Inbox")
+                                .draw("inbox-run-back", p)
+                                .on_click(cx.listener(|this, _, _, cx| this.stop_run(cx))),
+                        )
+                    })
+                    .child(
+                        RunButton::new(if more { "Go on" } else { "Back to the Inbox" })
+                            .key("\u{21b5}")
+                            .look(Look::Primary)
+                            .draw("inbox-run-end", p)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(run) = this.run(cx) {
+                                    this.leave_run_end(&run, cx);
+                                }
+                            })),
+                    ),
+            );
+        v_flex()
+            .size_full()
+            .child(self.catch_up_deck_card(card.into_any_element(), &deck_colors(p), cx))
             .children(self.render_run_undo(run, p, cx))
             .into_any_element()
     }

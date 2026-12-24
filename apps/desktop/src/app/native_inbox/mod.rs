@@ -113,7 +113,7 @@ impl GhostexGpuiApp {
 
     /// Opens a row's chat, with the details of `ask` when the row is one that waits.
     #[cfg(not(ghostex_web))]
-    fn open_inbox_chat(
+    pub(in crate::app) fn open_inbox_chat(
         &mut self,
         session: &SessionKey,
         ask: Option<String>,

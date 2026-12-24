@@ -1,5 +1,5 @@
-//! One item beside the list: where it comes from, then its Live page, or its words with the
-//! answers under them, or everything a project finished as one list.
+//! One item beside the list, as a card: where it comes from, then its Live page, or its words with
+//! the answers under the card, or everything a project finished as one list.
 
 use ghostex_gx_core::{InboxRun, InboxRunEntry, InboxRunStep, InboxStepId};
 use gpui::prelude::FluentBuilder as _;
@@ -11,10 +11,12 @@ use gpui::{
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::Value;
 
+use super::ANSWER_KEYS;
+use super::deck::{deck_colors, gone_note};
 use super::kind_label;
 use super::list::row_age;
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
-use super::{ANSWER_KEYS, NO_LIST};
+use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
 use crate::app::native_inbox::menus::item_menu;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{SMALL_TEXT, age, icon_button};
@@ -23,12 +25,9 @@ use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{
-    MarkdownBox, ModalPalette, app_vertical_scrollbar, hsla, modal_icon, neutral_button_fills,
-    ui_focus_ring_inset, ui_hover_wash,
+    MarkdownBox, ModalPalette, hsla, modal_icon, neutral_button_fills, ui_focus_ring_inset,
+    ui_hover_wash,
 };
-
-/// The widest an item's words and answers run.
-const COLUMN: f32 = 600.0;
 
 impl InboxPage {
     pub(super) fn render_run_item(
@@ -42,34 +41,43 @@ impl InboxPage {
             return div().into_any_element();
         };
         let gone = run.answered_elsewhere();
-        let body = match step.entries.as_slice() {
+        let (body, answers) = match step.entries.as_slice() {
             [entry] if entry.row["page"].is_object() => {
-                self.run_page(run, entry, gone, p, window, cx)
+                (self.run_page(run, &step, entry, gone, p, window, cx), None)
             }
-            [entry] => self.run_words(entry, gone, p, cx),
-            entries => self.run_finished(entries, p, cx),
+            entries => {
+                let words = match entries {
+                    [entry] => self.run_words(entry, p, cx),
+                    entries => self.run_finished(entries, p, cx),
+                };
+                let card = v_flex()
+                    .w_full()
+                    .child(
+                        div()
+                            .w_full()
+                            .pt(px(10.0))
+                            .pl(px(22.0))
+                            .pr(px(12.0))
+                            .child(self.run_item_head(run, &step, gone, p, cx)),
+                    )
+                    .when(gone, |card| {
+                        card.child(div().px(px(22.0)).pt(px(8.0)).child(gone_note(p)))
+                    })
+                    .child(words);
+                let card = self.catch_up_deck_card(card.into_any_element(), &deck_colors(p), cx);
+                let answers = match entries {
+                    [entry] if !gone && entry.row["busy"] != true => {
+                        Some(self.run_answers(entry, p, cx))
+                    }
+                    _ => None,
+                };
+                (card, answers)
+            }
         };
         v_flex()
             .size_full()
-            .child(self.run_item_head(run, &step, gone, p, cx))
-            .when(gone, |column| {
-                column.child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .mx(px(18.0))
-                        .mt(px(6.0))
-                        .px(px(12.0))
-                        .py(px(9.0))
-                        .gap(px(9.0))
-                        .rounded(px(8.0))
-                        .bg(hsla(neutral_button_fills(p.light).rest))
-                        .text_size(px(14.0))
-                        .text_color(hsla(p.foreground))
-                        .child(modal_icon("titlebar/check.svg", 15.0, p.muted))
-                        .child("This was answered somewhere else."),
-                )
-            })
-            .child(div().flex_1().min_h_0().w_full().child(body))
+            .child(body)
+            .children(answers)
             .children(self.render_run_undo(run, p, cx))
             .child(self.render_run_bar(&step, gone, p, window, cx))
             .into_any_element()
@@ -102,7 +110,7 @@ impl InboxPage {
             "Finished".to_string()
         };
         // Beside a list there is always room for it; without one the name gives way.
-        let roomy = self.page_width() >= NO_LIST;
+        let roomy = self.has_run_list();
         let menu = single
             .then(|| run.session(first))
             .flatten()
@@ -116,12 +124,9 @@ impl InboxPage {
                 .child(words)
         };
         h_flex()
-            .flex_shrink_0()
-            .w_full()
-            .min_h(px(42.0))
-            .pt(px(12.0))
-            .pl(px(18.0))
-            .pr(px(14.0))
+            .flex_1()
+            .min_w_0()
+            .min_h(px(32.0))
             .gap(px(8.0))
             .text_size(px(13.0))
             .child(self.run_tile(project, p, cx))
@@ -206,10 +211,12 @@ impl InboxPage {
             .into_any_element()
     }
 
-    /// The Live page, in the room the item has.
+    /// The Live page, which comes as a card and grows to the room the item has.
+    #[allow(clippy::too_many_arguments)]
     fn run_page(
         &mut self,
         run: &InboxRun,
+        step: &InboxRunStep<'_>,
         entry: &InboxRunEntry,
         gone: bool,
         p: &ModalPalette,
@@ -220,48 +227,24 @@ impl InboxPage {
         let Some(session) = run.session(entry) else {
             return div().into_any_element();
         };
-        let shown = self.live_page_element(&session, text(page, "url"), p, window, cx);
-        let refused = self.run_refused(&entry.row, gone, p);
-        let body = shown.unwrap_or_else(|| {
-            let url = text(page, "url").to_string();
-            v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .gap(px(12.0))
-                .text_size(px(14.0))
-                .text_color(hsla(p.muted))
-                .child(masked_string(text(&entry.row, "title")))
-                .when(self.live_page_failed(), |column| {
-                    column.child(
-                        RunButton::new("Open page")
-                            .draw("inbox-run-open-page", p)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_page(session.clone(), url.clone(), cx)
-                            })),
-                    )
-                })
-                .into_any_element()
-        });
-        v_flex()
-            .size_full()
-            .px(px(18.0))
-            .pt(px(8.0))
-            .pb(px(14.0))
-            .gap(px(8.0))
-            .children(refused)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_hidden()
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(hsla(p.hairline))
-                    .child(body),
-            )
-            .into_any_element()
+        let url = text(page, "url");
+        let notice = match gone {
+            true => Some(gone_note(p)),
+            false => self.run_refused(&entry.row, gone, p),
+        };
+        let card = PageCard {
+            url,
+            page_id: String::new(),
+            open: Value::Null,
+            title: masked_string(text(&entry.row, "title")),
+            head: self.run_item_head(run, step, gone, p, cx),
+            notice,
+        };
+        let live = |this: &mut Self, cx: &mut Context<Self>| {
+            this.live_page_element(&session, url, p, window, cx)
+        };
+        let has_list = self.has_run_list();
+        self.catch_up_page_card(card, live, has_list, &deck_colors(p), cx)
     }
 
     /// Why an answer given before did not go through.
@@ -278,11 +261,10 @@ impl InboxPage {
         })
     }
 
-    /// The item's title and words, which scroll, with its answers right under them.
+    /// The item's title and words, which its card scrolls when they are long.
     fn run_words(
         &self,
         entry: &InboxRunEntry,
-        gone: bool,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -300,12 +282,11 @@ impl InboxPage {
         let command = text(row, "command").to_string();
         let from = text(row, "from");
         let why = &row["why"];
-        let column = v_flex()
+        v_flex()
             .w_full()
-            .max_w(px(COLUMN))
-            .mx_auto()
-            .pt(px(26.0))
-            .pb(px(20.0))
+            .px(px(22.0))
+            .pt(px(10.0))
+            .pb(px(22.0))
             .gap(px(10.0))
             .child(
                 v_flex()
@@ -374,32 +355,6 @@ impl InboxPage {
                                 .child(masked_string(text(why, "text"))),
                         ),
                 )
-            });
-        v_flex()
-            .size_full()
-            .child(
-                div()
-                    .relative()
-                    .flex_initial()
-                    .min_h(px(120.0))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .id("inbox-run-words")
-                            .w_full()
-                            .flex_initial()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.run_view.item_scroll)
-                            .px(px(24.0))
-                            .child(column),
-                    )
-                    .child(app_vertical_scrollbar(&self.run_view.item_scroll)),
-            )
-            .when(!gone && row["busy"] != true, |body| {
-                body.child(self.run_answers(entry, p, cx))
             })
             .into_any_element()
     }
@@ -514,7 +469,7 @@ impl InboxPage {
             .child(
                 v_flex()
                     .w_full()
-                    .max_w(px(COLUMN))
+                    .max_w(px(CARD_WIDTH))
                     .mx_auto()
                     .gap(px(6.0))
                     .children(refused)
@@ -631,44 +586,29 @@ impl InboxPage {
                     this.run_step(cx, move |run| run.open(id));
                 }))
         });
-        div()
-            .relative()
-            .size_full()
+        v_flex()
+            .w_full()
+            .px(px(22.0))
+            .pt(px(10.0))
+            .pb(px(22.0))
+            .gap(px(12.0))
             .child(
                 div()
-                    .id("inbox-run-finished")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.run_view.item_scroll)
-                    .px(px(24.0))
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .max_w(px(COLUMN))
-                            .mx_auto()
-                            .pt(px(26.0))
-                            .pb(px(20.0))
-                            .gap(px(12.0))
-                            .child(
-                                div()
-                                    .text_size(px(20.0))
-                                    .line_height(px(28.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(hsla(p.foreground))
-                                    .child(format!("{count} finished")),
-                            )
-                            .child(
-                                v_flex()
-                                    .w_full()
-                                    .rounded(px(8.0))
-                                    .overflow_hidden()
-                                    .border_1()
-                                    .border_color(hsla(p.hairline))
-                                    .children(lines),
-                            ),
-                    ),
+                    .text_size(px(20.0))
+                    .line_height(px(28.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(hsla(p.foreground))
+                    .child(format!("{count} finished")),
             )
-            .child(app_vertical_scrollbar(&self.run_view.item_scroll))
+            .child(
+                v_flex()
+                    .w_full()
+                    .rounded(px(8.0))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(hsla(p.hairline))
+                    .children(lines),
+            )
             .into_any_element()
     }
 }

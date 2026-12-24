@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::app::element::CefSurface;
 use crate::app::helpers::{GpuiRemoteProjectReference, cef_parent_native_view};
+use crate::app::native_chat::card_deck::{CardDeck as _, PageBehind};
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
 use crate::app::page_find_bar::{PageFind, PageFindCommand};
@@ -47,7 +48,23 @@ pub(in crate::app::native_inbox) struct LivePage {
     find: PageFind,
     broadcast: bool,
     change_box: ChangeBoxSlot,
+    /// What the browser was given of the background behind it.
+    behind: PageBehind,
     _bridge: Option<Task<()>>,
+}
+
+impl LivePage {
+    pub(super) fn behind(&mut self) -> &mut PageBehind {
+        &mut self.behind
+    }
+
+    pub(super) fn surface(&self) -> Option<Entity<CefSurface>> {
+        self.surface.clone()
+    }
+
+    pub(super) fn load_url(&self) -> &str {
+        &self.load
+    }
 }
 
 /// The keyboard back from a browser view, which holds it natively.
@@ -136,7 +153,12 @@ impl InboxPage {
         // gxserver masks a page when it is loaded, so it is loaded again when that flips.
         let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
         let flipped = std::mem::replace(&mut live.broadcast, broadcast) != broadcast;
-        if live.load != load {
+        let changed = live.load != load;
+        if flipped || changed {
+            self.keep_catch_up_backdrop(cx);
+        }
+        let live = &mut self.run_view.live;
+        if changed {
             let other = live.load.split('#').next() != load.split('#').next();
             live.load = load.clone();
             if other {
@@ -155,7 +177,10 @@ impl InboxPage {
                 surface.update(cx, |surface, _| surface.set_visible(true));
             }
         }
-        live.find.sync(
+        if self.look_mut().wants_picture() {
+            self.picture_new_page(cx);
+        }
+        self.run_view.live.find.sync(
             |this: &mut Self| &mut this.run_view.live.find,
             |this: &Self| this.run_view.live.surface.clone(),
             false,
@@ -296,6 +321,10 @@ impl InboxPage {
             surface.set_visible(true);
         });
         self.run_view.live.surface = Some(surface);
+        self.keep_catch_up_backdrop(cx);
+        if self.look_mut().wants_picture() {
+            self.picture_new_page(cx);
+        }
     }
 
     /// The page sent its answers, was put away, or asks for its "Ask for changes" box.
