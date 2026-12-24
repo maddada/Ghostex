@@ -50,28 +50,34 @@ fn all_missing(home: &Path) -> Vec<&'static str> {
     missing(home, &PACKAGES.map(|(name, _)| name))
 }
 
+/// The package manager this Linux uses, by its command.
+pub(crate) fn package_manager() -> Option<&'static str> {
+    ["apt-get", "dnf", "yum", "zypper", "pacman", "apk"]
+        .into_iter()
+        .find(|name| {
+            ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+                .iter()
+                .any(|dir| Path::new(dir).join(name).is_file())
+        })
+}
+
 fn package_command(packages: &[&str]) -> Option<String> {
     let list = packages.join(" ");
-    let has = |name: &str| {
-        ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-            .iter()
-            .any(|dir| Path::new(dir).join(name).is_file())
-    };
-    Some(if has("apt-get") {
-        format!("apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y {list}")
-    } else if has("dnf") {
-        format!("dnf install -y {list}")
-    } else if has("yum") {
-        format!("yum install -y {list}")
-    } else if has("zypper") {
-        format!("zypper --non-interactive install {list}")
-    } else if has("pacman") {
-        format!("pacman -Sy --noconfirm --needed {list}")
-    } else if has("apk") {
-        format!("apk add --no-cache {list}")
-    } else {
-        return None;
+    Some(match package_manager()? {
+        "apt-get" => {
+            format!("apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y {list}")
+        }
+        "dnf" => format!("dnf install -y {list}"),
+        "yum" => format!("yum install -y {list}"),
+        "zypper" => format!("zypper --non-interactive install {list}"),
+        "pacman" => format!("pacman -Sy --noconfirm --needed {list}"),
+        _ => format!("apk add --no-cache {list}"),
     })
+}
+
+/// The terminal line that installs `packages`.
+pub(crate) fn sudo_command(packages: &[&str]) -> Option<String> {
+    package_command(packages).map(|command| format!("sudo sh -c '{command}'"))
 }
 
 /// `pkexec` shows the desktop's own password dialog; WSL and headless sessions have no dialog to
@@ -91,7 +97,7 @@ pub(crate) fn terminal_command(home: &Path) -> Option<String> {
     if packages.is_empty() {
         return None;
     }
-    package_command(&packages).map(|command| format!("sudo sh -c '{command}'"))
+    sudo_command(&packages)
 }
 
 pub(crate) fn status(home: &Path) -> Status {
@@ -173,9 +179,19 @@ pub(crate) fn install(home: &Path, log: &Log) -> Result<(), String> {
             missing_list(&missing)
         ));
     }
+    install_packages(&missing, log)?;
+    crate::agent_hooks::probing::refresh_cli_environment(home);
+    Ok(())
+}
+
+/// Installs `packages` with the distribution's package manager, after the desktop's own password
+/// prompt (`pkexec`).
+pub(crate) fn install_packages(packages: &[&str], log: &Log) -> Result<(), String> {
+    let command =
+        package_command(packages).ok_or("Ghostex doesn't know this Linux's package manager.")?;
     log.line(&format!(
         "Installing {} (asks for your password).",
-        missing_list(&missing)
+        missing_list(packages)
     ));
     let result = run::run(
         "pkexec",
@@ -196,6 +212,5 @@ pub(crate) fn install(home: &Path, log: &Log) -> Result<(), String> {
             error
         });
     }
-    crate::agent_hooks::probing::refresh_cli_environment(home);
     Ok(())
 }

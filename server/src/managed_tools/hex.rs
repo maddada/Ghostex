@@ -1,13 +1,12 @@
 //! Hex 3 (anomalyco/hex), the local dictation app whose local API Dictate's Hex engine talks to
 //! (`voice_agent/speech/hex.rs`): found, installed and updated the way Hex's own instructions do it.
 //!
-//! - macOS (Apple silicon only): `Hex.app` from the Anomaly release service's stable manifest
-//!   (size and SHA-256 checked, then the code signature Hex's own updater requires), put in
-//!   /Applications (or ~/Applications when Hex is already there).
-//! - Linux (x64, arm64): Hex's `install-linux.sh`, which checks the release's ed25519 signature
-//!   and installs into `~/.local/share/hex` with `hex` in `~/.local/bin`.
-//! - Windows (x64, arm64): Hex's `install-windows.ps1`, which checks the Authenticode signature
-//!   and installs into `%APPDATA%\hex`.
+//! - macOS (Apple silicon only): `Hex.app`, put in /Applications (or ~/Applications when Hex is
+//!   already there).
+//! - Linux (x64, arm64): `~/.local/share/hex`, with `hex` in `~/.local/bin`.
+//! - Windows (x64, arm64): `%APPDATA%\hex`.
+//!
+//! Downloading, checking and installing it is `hex_setup/`.
 //!
 //! CDXC:Dictate 2026-11-07 DECISION:
 //! User: Ghostex's install and Updates surfaces cover Hex: the Updates list shows Hex with its installed version, says when a newer Hex release is out (GitHub releases of anomalyco/hex), and offers to install it when it's missing, on macOS, Linux and Windows. Installing or updating happens only when the user clicks, so Hex never updates automatically from Ghostex.
@@ -15,7 +14,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -31,31 +29,47 @@ use super::{
 pub(crate) const RELEASES_LATEST: &str = "https://github.com/anomalyco/hex/releases/latest";
 /// The download page the Settings row links to when Ghostex can't install Hex here.
 pub(crate) const DOWNLOAD_PAGE: &str = "https://github.com/anomalyco/hex#downloads";
-/// The Anomaly release service Hex's own updater and installers use.
-const RELEASE_ORIGIN: &str = "https://anoma.ly";
-const MANIFEST_PATH: &str = "/release/hex/desktop/stable.json";
-const LINUX_INSTALLER: &str = "https://anoma.ly/hex/install-linux.sh";
-const WINDOWS_INSTALLER: &str = "https://anoma.ly/hex/install-windows.ps1";
 
 /// Hex 3's bundle identifier; the Swift Hex before it (0.x, no local API) used the old one.
 const MAC_BUNDLE_ID: &str = "anomaly.hex";
 const OLD_MAC_BUNDLE_ID: &str = "com.kitlangton.Hex";
 /// What Hex's own updater requires of a new `Hex.app` (`app/update-requirement.txt` in Hex).
 const MAC_REQUIREMENT: &str = r#"anchor apple generic and identifier "anomaly.hex" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "5NZ4Q7NXJ4" and notarized"#;
-const INSTALLER_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 /// Whether Hex 3 ships for this computer (its README's downloads table: macOS on Apple silicon,
 /// Windows and Linux on x64 and arm64).
 pub(crate) fn supported() -> Result<(), String> {
     match (platform::os(), platform::arch()) {
-        (Os::Mac, Some(Arch::Arm64)) => Ok(()),
-        (Os::Mac, _) => Err("Hex 3 runs only on Macs with Apple silicon.".to_string()),
+        (Os::Mac, Some(Arch::Arm64)) if mac_is_new_enough() => Ok(()),
+        (Os::Mac, _) => Err("Hex needs Apple silicon and macOS 15 or newer.".to_string()),
         (Os::Linux | Os::Windows, Some(_)) => Ok(()),
         (_, None) => Err(format!(
             "Hex 3 has no build for a {} processor.",
             std::env::consts::ARCH
         )),
     }
+}
+
+/// Hex's minimum macOS (its `LSMinimumSystemVersion`). An unreadable version counts as new enough.
+fn mac_is_new_enough() -> bool {
+    static NEW_ENOUGH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *NEW_ENOUGH.get_or_init(|| {
+        crate::platform::process::background_command("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .and_then(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .trim()
+                    .split('.')
+                    .next()?
+                    .parse::<u32>()
+                    .ok()
+            })
+            .is_none_or(|major| major >= 15)
+    })
 }
 
 /// A Hex found on this computer.
@@ -106,6 +120,28 @@ pub(crate) fn support_dir_from(
         Os::Linux => absolute("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local").join("share")),
     };
     data.join("hex")
+}
+
+/// Where Hex keeps its speech models: in its data folder, but on Windows in `%LOCALAPPDATA%\hex`,
+/// which isn't copied to a server at every sign-in (`machine_local` in Hex's src/app_paths.rs).
+pub(crate) fn models_dir(home: &Path) -> PathBuf {
+    let support = support_dir(home);
+    let own_folder =
+        std::env::var_os("HEX_APPLICATION_SUPPORT_DIR").is_some_and(|dir| !dir.is_empty());
+    if platform::os() != Os::Windows || own_folder {
+        return support.join("models");
+    }
+    let local = (home == ghostex_paths::user_home_dir())
+        .then(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .flatten()
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home.join("AppData").join("Local"));
+    let (local, roaming) = (local.join("hex").join("models"), support.join("models"));
+    // An older Hex's models stay where they were while they can't be moved.
+    if !local.exists() && roaming.exists() {
+        return roaming;
+    }
+    local
 }
 
 /// The Hex on this computer, if any.
@@ -180,9 +216,16 @@ pub(crate) fn open_in_background(home: &Path) -> bool {
     if platform::os() != Os::Mac {
         return run_hex_start(&hex);
     }
+    open_mac_hidden(&hex)
+}
+
+/// Opens `Hex.app` with no window, the way it starts with the computer. Without `--hidden` a Hex
+/// that was never set up opens its own tour, which asks for permissions Ghostex doesn't need.
+fn open_mac_hidden(app: &Path) -> bool {
     crate::platform::process::background_command("/usr/bin/open")
         .arg("-g")
-        .arg(&hex)
+        .arg(app)
+        .args(["--args", "app", "--hidden"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -197,18 +240,12 @@ fn run_hex_start(hex: &Path) -> bool {
     if STARTING.swap(true, Ordering::SeqCst) {
         return true;
     }
-    let mut command = crate::platform::process::background_command(hex);
+    let mut command = hex_command(hex);
     command
         .arg("start")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    // Hex keeps the environment it starts with, and gxserver may carry a Ghostex session's own.
-    for key in crate::zmx::session_identity_environment_keys() {
-        command.env_remove(key);
-    }
-    #[cfg(target_os = "linux")]
-    command.envs(crate::platform::linux_desktop_env::desktop_display_overrides());
     let Ok(mut child) = command.spawn() else {
         STARTING.store(false, Ordering::SeqCst);
         return false;
@@ -220,8 +257,20 @@ fn run_hex_start(hex: &Path) -> bool {
     true
 }
 
+/// A Hex command with the desktop's display and none of a Ghostex session's own variables: Hex
+/// keeps the environment it starts with, and gxserver may carry a session's.
+pub(crate) fn hex_command(program: &Path) -> std::process::Command {
+    let mut command = crate::platform::process::background_command(program);
+    for key in crate::zmx::session_identity_environment_keys() {
+        command.env_remove(key);
+    }
+    #[cfg(target_os = "linux")]
+    command.envs(crate::platform::linux_desktop_env::desktop_display_overrides());
+    command
+}
+
 /// One key of an `Info.plist` (XML or binary), read with macOS's `plutil`.
-fn plist_value(plist: &Path, key: &str) -> Option<String> {
+pub(crate) fn plist_value(plist: &Path, key: &str) -> Option<String> {
     let output = crate::platform::process::background_command("/usr/bin/plutil")
         .args(["-extract", key, "raw", "-o", "-"])
         .arg(plist)
@@ -310,6 +359,9 @@ pub(crate) fn status(home: &Path) -> Status {
                     Some("Installed by your package manager, which keeps it updated.".to_string());
             } else {
                 status.operations = vec!["update"];
+                if super::hex_setup::removable_bytes(home).is_some() {
+                    status.operations.push("uninstall");
+                }
             }
         }
         Some(Found::Older { version, path }) => {
@@ -329,90 +381,15 @@ pub(crate) fn status(home: &Path) -> Status {
 fn plan() -> &'static str {
     match platform::os() {
         Os::Mac => {
-            "Downloads Hex.app from Hex's release service, checks its size, SHA-256 and Hex's code signature, and puts it in Applications (replacing an older Hex there). Hex quits and opens again if it was running. No password needed."
+            "Downloads Hex.app from its maker (anoma.ly), checks its checksum and signature, and puts it in Applications, in place of an older Hex there. Hex quits and opens again if it was running. No password needed."
         }
         Os::Linux => {
-            "Runs Hex's own installer (anoma.ly/hex/install-linux.sh), which checks the release's signature and installs Hex for you in ~/.local/share/hex with hex in ~/.local/bin. No password needed."
+            "Downloads Hex from its maker (anoma.ly), checks its checksum and signature, and installs it for you in ~/.local/share/hex with hex in ~/.local/bin. Your computer asks for your password only when a system part Hex needs is missing."
         }
         Os::Windows => {
-            "Runs Hex's own installer (anoma.ly/hex/install-windows.ps1), which checks the release's signature and installs Hex for you in %APPDATA%\\hex. No administrator needed."
+            "Downloads Hex Setup from its maker (anoma.ly), checks its checksum and signature, and installs Hex for you in %APPDATA%\\hex. No administrator needed."
         }
     }
-}
-
-/// Install and Update are the same: the newest stable Hex, the way Hex installs itself here.
-pub(crate) fn install(home: &Path, log: &Log) -> Result<(), String> {
-    supported()?;
-    match platform::os() {
-        Os::Mac => {
-            let dirs = mac_app_dirs(home);
-            // Replace a Hex where it is; a new one goes into /Applications.
-            let target = dirs
-                .iter()
-                .find(|dir| dir.join("Hex.app").exists())
-                .unwrap_or(&dirs[0])
-                .clone();
-            install_mac(RELEASE_ORIGIN, &target, true, log).map(|_| ())
-        }
-        Os::Linux => {
-            let scratch = Scratch::new()?;
-            let script = scratch.0.join("install-linux.sh");
-            download::download(LINUX_INSTALLER, &script, "Hex's installer", log)?;
-            log.line("Running Hex's installer.");
-            run_installer("/bin/sh", &[&script.to_string_lossy(), "install"], log)
-        }
-        Os::Windows => {
-            let scratch = Scratch::new()?;
-            let script = scratch.0.join("install-windows.ps1");
-            download::download(WINDOWS_INSTALLER, &script, "Hex's installer", log)?;
-            log.line("Running Hex's installer.");
-            run_installer(
-                "powershell.exe",
-                &[
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-File",
-                    &script.to_string_lossy(),
-                ],
-                log,
-            )
-        }
-    }?;
-    tools::forget_latest(tools::ToolId::Hex);
-    Ok(())
-}
-
-/// Runs Hex's own installer. A failure says what the installer said last ("Hex installation requires
-/// jq."), since that names what this computer is missing.
-fn run_installer(program: &str, args: &[&str], log: &Log) -> Result<(), String> {
-    let said = Arc::new(Mutex::new(String::new()));
-    let (heard, job_log) = (said.clone(), log.clone());
-    let log = Log::new(move |chunk| {
-        if let Ok(mut said) = heard.lock() {
-            said.push_str(&chunk);
-        }
-        job_log.chunk(chunk);
-    });
-    super::run::run(program, args, &[], &[], &log, INSTALLER_TIMEOUT).map_err(|error| {
-        let said = said.lock().map(|said| said.clone()).unwrap_or_default();
-        match last_words(&said) {
-            words if words.is_empty() => error,
-            words => format!("Hex's installer stopped: {words}"),
-        }
-    })
-}
-
-/// The last lines an installer printed, as one sentence: a missing package is named on its own line
-/// under the reason.
-fn last_words(said: &str) -> String {
-    let lines: Vec<&str> = said
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect();
-    lines[lines.len().saturating_sub(3)..].join(" ")
 }
 
 /// One file of a release, as the manifest names it.
@@ -466,44 +443,47 @@ pub(crate) fn manifest_target(
     })
 }
 
-/// Downloads the newest `Hex.app` from `origin`'s manifest and puts it in `apps_dir`, replacing
-/// the Hex there. Refuses a download whose size, SHA-256, bundle identifier or code signature
-/// isn't Hex's. `reopen` opens Hex afterwards when it was running (or wasn't installed).
-pub(crate) fn install_mac(
-    origin: &str,
+/// Why a downloaded `Hex.app` wasn't put in place.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MacInstall {
+    /// It isn't Hex, or not signed by Hex's maker.
+    NotHex(String),
+    Failed(String),
+}
+
+/// Where Hex goes: where it already is, else /Applications.
+pub(crate) fn mac_target_dir(home: &Path) -> PathBuf {
+    let dirs = mac_app_dirs(home);
+    dirs.iter()
+        .find(|dir| dir.join("Hex.app").exists())
+        .unwrap_or(&dirs[0])
+        .clone()
+}
+
+/// Puts the `Hex.app` of a checked download in `apps_dir`, replacing the Hex there. Refuses one
+/// whose bundle identifier or code signature isn't Hex's. A Hex that was running opens again.
+pub(crate) fn install_mac_zip(
+    archive: &Path,
+    version: &str,
     apps_dir: &Path,
-    reopen: bool,
     log: &Log,
-) -> Result<PathBuf, String> {
-    let manifest = download::get_json(&format!("{}{MANIFEST_PATH}", origin.trim_end_matches('/')))?;
-    let target = manifest_target(&manifest, "macos-arm64", origin)?;
-    log.line(&format!(
-        "Installing Hex {} from Hex's release service.",
-        target.version
-    ));
-    let scratch = Scratch::new()?;
-    let archive = scratch.0.join("Hex.zip");
-    download::download(&target.url, &archive, "Hex", log)?;
-    let size = std::fs::metadata(&archive)
-        .map(|meta| meta.len())
-        .unwrap_or(0);
-    if size != target.size {
-        return Err("The Hex download wasn't the size Hex's release feed gave, so Ghostex did not install it. Try again.".to_string());
-    }
-    download::verify(&archive, &target.sha256, "Hex", log)?;
+) -> Result<(), MacInstall> {
+    let scratch = Scratch::new().map_err(MacInstall::Failed)?;
     let unpacked = scratch.0.join("unpacked");
     let status = crate::platform::process::background_command("/usr/bin/ditto")
         .args(["-x", "-k"])
-        .arg(&archive)
+        .arg(archive)
         .arg(&unpacked)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map_err(|error| format!("Could not unpack Hex: {error}"))?;
+        .map_err(|error| MacInstall::Failed(format!("Hex couldn't be unpacked: {error}")))?;
     let app = unpacked.join("Hex.app");
     if !status.success() || !app.is_dir() {
-        return Err("The Hex download didn't contain Hex.app.".to_string());
+        return Err(MacInstall::NotHex(
+            "The download has no Hex.app in it.".to_string(),
+        ));
     }
     if plist_value(
         &app.join("Contents").join("Info.plist"),
@@ -512,7 +492,9 @@ pub(crate) fn install_mac(
     .as_deref()
         != Some(MAC_BUNDLE_ID)
     {
-        return Err("The downloaded app isn't Hex, so Ghostex did not install it.".to_string());
+        return Err(MacInstall::NotHex(
+            "The downloaded app isn't Hex.".to_string(),
+        ));
     }
     let signed = crate::platform::process::background_command("/usr/bin/codesign")
         .args(["--verify", "--deep", "--strict"])
@@ -524,14 +506,17 @@ pub(crate) fn install_mac(
         .status()
         .is_ok_and(|status| status.success());
     if !signed {
-        return Err(
-            "The downloaded Hex isn't signed by Hex's developer, so Ghostex did not install it."
-                .to_string(),
-        );
+        return Err(MacInstall::NotHex(
+            "The app isn't signed by Hex's maker.".to_string(),
+        ));
     }
     log.line("Hex's code signature verified.");
-    std::fs::create_dir_all(apps_dir)
-        .map_err(|error| format!("Could not create {}: {error}", apps_dir.display()))?;
+    std::fs::create_dir_all(apps_dir).map_err(|error| {
+        MacInstall::Failed(format!(
+            "{} couldn't be created: {error}",
+            apps_dir.display()
+        ))
+    })?;
     // Copied next to its place first, so the swap is a rename on one volume.
     let staged = apps_dir.join(format!(".Hex.app.new-{}", uuid::Uuid::new_v4().simple()));
     let copied = crate::platform::process::background_command("/usr/bin/ditto")
@@ -544,31 +529,26 @@ pub(crate) fn install_mac(
         .is_ok_and(|status| status.success());
     if !copied {
         let _ = std::fs::remove_dir_all(&staged);
-        return Err(format!(
-            "Ghostex couldn't write to {}. Install Hex from {DOWNLOAD_PAGE} instead.",
+        return Err(MacInstall::Failed(format!(
+            "Ghostex isn't allowed to add apps to {}. Ask this Mac's administrator to install Hex.",
             apps_dir.display()
-        ));
+        )));
     }
     let destination = apps_dir.join("Hex.app");
-    let was_installed = destination.exists();
     let was_running = quit_running_hex(log);
     if let Err(error) = download::replace_path(&staged, &destination) {
         let _ = std::fs::remove_dir_all(&staged);
-        return Err(error);
+        return Err(MacInstall::Failed(error));
     }
     log.line(&format!(
         "Hex {} is installed in {}.",
-        target.version,
+        version,
         apps_dir.display()
     ));
-    if reopen && (was_running || !was_installed) {
-        let _ = crate::platform::process::background_command("/usr/bin/open")
-            .arg(&destination)
-            .stdin(Stdio::null())
-            .status();
-        log.line("Opened Hex.");
+    if was_running {
+        open_mac_hidden(&destination);
     }
-    Ok(destination)
+    Ok(())
 }
 
 /// Quits a running Hex (the new or the old one) before its app is replaced; says whether one was.

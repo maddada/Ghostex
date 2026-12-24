@@ -45,7 +45,7 @@ mod sessions;
 mod settings_http;
 mod show;
 mod socket;
-mod speech;
+pub(crate) mod speech;
 mod talk;
 #[cfg(test)]
 mod talk_tests;
