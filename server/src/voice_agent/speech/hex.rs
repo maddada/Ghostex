@@ -615,14 +615,14 @@ pub(crate) fn chosen_model<'a>(
         },
         None => ready_models(models).into_iter().next().ok_or((
             "hexNoModels",
-            "Hex has no model ready. Open Hex and download a model there.".to_string(),
+            "Hex has no speech model yet. It needs one to dictate.".to_string(),
         )),
     }
 }
 
 /// Why Hex can't transcribe now, `(code, sentence)`, or `None` when it can.
 pub(crate) fn problem(state: &State, saved: Option<&str>) -> Option<(&'static str, String)> {
-    match state {
+    let problem = match state {
         State::Unsupported(reason) => Some(("hexUnsupported", reason.clone())),
         State::NotInstalled { older: Some(version) } => Some((
             "hexNotInstalled",
@@ -636,8 +636,20 @@ pub(crate) fn problem(state: &State, saved: Option<&str>) -> Option<(&'static st
             "hexNotRunning",
             "Hex isn't running on this computer. Open Hex.".to_string(),
         )),
-        State::Problem { code, message } => Some((code, message.clone())),
+        State::Problem { code, message } => Some((*code, message.clone())),
         State::Ready { models, .. } => chosen_model(models, saved).err(),
+    };
+    // While Ghostex sets Hex up, what is still missing is on its way. The code stays, so clients
+    // that don't know the setup keep their cards.
+    match (problem, crate::managed_tools::hex_setup::percent()) {
+        (
+            Some((code @ ("hexNotInstalled" | "hexNoModels" | "hexNotRunning"), _)),
+            Some(percent),
+        ) => Some((
+            code,
+            format!("Dictation is being set up ({percent}%). It works as soon as that's done."),
+        )),
+        (problem, _) => problem,
     }
 }
 
@@ -675,6 +687,8 @@ pub(crate) fn view(state: &State, saved: Option<&str>) -> Value {
             }))
             .collect::<Vec<_>>(),
         "model": chosen,
+        // How far Ghostex is with setting Hex up here, 0 to 99.
+        "setupPercent": crate::managed_tools::hex_setup::percent(),
         "ready": problem.is_none(),
         "problem": problem.map(|(code, message)| json!({"code": code, "message": message})),
         "downloadUrl": install::DOWNLOAD_PAGE,

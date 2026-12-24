@@ -38,6 +38,7 @@
 - **The chat tells you when and why it was compacted automatically,** instead of showing a "/compact" you never typed. One line says what happened, how much smaller the chat got and why. Its ⋯ menu turns that off, with Undo, or opens the setting, now called Compact idle chats automatically. A coordinator no longer gets a "could not be read" report when one of its threads is compacted while idle.
 - **Ghostex no longer closes by itself right after it starts on a Mac.** It could happen when a web page opened at the same moment as the window.
 - **History, Reload and Annotate keep working in the Browser after you change a setting.** Their shortcuts, Cmd+Y among them, stopped until Ghostex was opened again.
+- **Setting up dictation takes one click.** Press Install Hex on the microphone, in Settings or on the phone: one dialog downloads Hex, checks that it's the official one, gets its speech model and lets you try it. Hide it and keep working, or cancel and continue later. Remove Hex in Settings > Dictation takes it off again.
 
 ## 14.1.0 - 2026-12-23
 

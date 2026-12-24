@@ -199,12 +199,12 @@ impl VoiceAgentTab {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        // Install Hex and Open Hex answer as host payloads (voice_dictate/hex.rs).
+        // The Hex setup and Open Hex answer as host payloads (voice_dictate/hex.rs).
         cx.subscribe(
             &store,
             |tab: &mut Self, _store, event: &super::super::store::SettingsStoreEvent, cx| {
                 let super::super::store::SettingsStoreEvent::HostPayload(kind) = event;
-                if kind == "hexInstallState" || kind == "hexOpenFailed" {
+                if kind == "hexSetupState" || kind == "hexOpenFailed" {
                     tab.receive_hex_payload(kind, cx);
                 }
             },
@@ -270,7 +270,6 @@ impl VoiceAgentTab {
         if dictation {
             tab.read_dictate(cx);
             tab.apply_hex_preview_state(cx);
-            tab.open_hex_install_if_asked(window, cx);
         }
         // Dictate's Add key / Check key lands with the caret in that key's field.
         let focus = match store_request_key(&tab.store, cx).as_deref() {
@@ -839,7 +838,7 @@ impl Render for VoiceAgentTab {
             )));
         }
         let dialog = if page == SettingsTabId::Dictation {
-            self.render_hex_install_dialog(&p, window, cx)
+            self.render_hex_remove_dialog(&p, window, cx)
         } else {
             None
         };
