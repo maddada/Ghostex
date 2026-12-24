@@ -23,6 +23,8 @@ const HOTKEY: &str = "unsendMessage";
 const SEND_NOW_HOTKEY: &str = "sendWaitingNow";
 /// The hover group of each button here, for the glyph inside it.
 const GROUP: &str = "native-chat-unsend";
+/// Marks these buttons for the keyboard (`presses_control`).
+const KEY_CONTEXT: &str = "NativeChatUnsend";
 
 /// How long a message sent from this chat box waits, in ms; 0 while Unsend is off.
 pub(super) fn wait_ms() -> u64 {
@@ -194,6 +196,7 @@ impl NativeChatView {
             div()
                 .id(gpui::SharedString::from(format!("{name}:{id}")))
                 .group(GROUP)
+                .key_context(KEY_CONTEXT)
                 .role(gpui::Role::Button)
                 .aria_label(ghostex_i18n::tr(label))
                 .tab_index(0)
@@ -334,6 +337,17 @@ impl NativeChatView {
         }
         true
     }
+}
+
+/// Whether `key` presses the Unsend control the keyboard is on. Everywhere else in the chat Enter
+/// and Space go to the chat box (`composer_background_key`), but here there are only seconds.
+pub(super) fn presses_control(key: &gpui::Keystroke, window: &Window) -> bool {
+    matches!(key.key.as_str(), "enter" | "space")
+        && !key.modifiers.modified()
+        && window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains(KEY_CONTEXT))
 }
 
 fn is_hotkey(id: &str, key: &gpui::Keystroke, cx: &App) -> bool {

@@ -491,6 +491,10 @@ impl NativeChatView {
             the composer even when only the chat background is focused. The shared rules decide what
             counts as typing intent; everything else keeps its own keyboard ownership here.
             */
+            // Enter and Space press a focused Unsend control instead of going to the composer.
+            if super::unsend::presses_control(key, window) {
+                return;
+            }
             if this.side_question_key(key, cx) || this.composer_background_key(key, window, cx) {
                 cx.stop_propagation();
                 window.prevent_default();
