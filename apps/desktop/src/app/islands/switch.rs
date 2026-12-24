@@ -139,6 +139,7 @@ impl GhostexGpuiApp {
         }
         self.capture_view_pane_layout();
         self.islands.on = on;
+        self.navigation_history_layout_changed();
         self.islands_sidebar(cx);
         if on {
             // The strip has the keyboard now, not the view or page today's window left it with.
