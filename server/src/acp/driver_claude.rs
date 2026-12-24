@@ -2348,6 +2348,13 @@ fn spawn_and_init_claude(
                                             })
                                         })
                                 };
+                                // A safety check stopped the reply: `error` only says `invalid_request`.
+                                let refused = msg.get("stop_reason").and_then(Value::as_str)
+                                    == Some("refusal");
+                                let api_error = api_error.map(|(code, text)| {
+                                    let refusal = ghostex_gx_chat_core::transcript::api_errors::REFUSAL_API_ERROR_CODE;
+                                    (if refused { Some(refusal.to_string()) } else { code }, text)
+                                });
                                 if !s.working {
                                     (true, Vec::new(), false)
                                 } else if let Some(auth_err) = auth_error_text {

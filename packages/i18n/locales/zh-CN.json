@@ -3558,6 +3558,8 @@
  "Compact OpenCode chats above": "压缩超过此大小的 OpenCode 聊天",
  "Compact chats above": "压缩超过此大小的聊天",
  "Compact puts messages closer together and keeps a small row under each message for its buttons, which show on hover.": "紧凑模式让消息靠得更近，并在每条消息下保留一个小行放置按钮，悬停时显示。",
+ "A safety check stopped the reply": "安全检查停止了回复",
+ "Change your message and send it again. If it is stopped again, start a new chat.": "修改你的消息并重新发送。如果再次被停止，请开始新聊天。",
  "Compact workers before giving them more work": "在分配新工作前压缩工作智能体",
  "Compare the three words on both screens, then approve: type y in its terminal while it has no owner yet; once it has one, approve in Ghostex on a computer or phone that owns it (its terminal names them).": "比较两个屏幕上的三个词，然后批准：在尚无所有者时，在其终端中输入 y；已有所有者后，请在拥有它的电脑或手机上的 Ghostex 中批准（其终端会指明是哪些设备）。",
  "Complete": "完成",

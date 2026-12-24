@@ -3556,6 +3556,8 @@
  "Coming soon": "Wkrótce",
  "Comma-separated local ports exposed to paired phones.": "Lokalne porty oddzielone przecinkami, udostępniane sparowanym telefonom.",
  "Comma-separated project-relative folders to scan recursively in the Files view.": "Foldery względem projektu oddzielone przecinkami, skanowane rekurencyjnie w widoku Plików.",
+ "A safety check stopped the reply": "Kontrola bezpieczeństwa zatrzymała odpowiedź",
+ "Change your message and send it again. If it is stopped again, start a new chat.": "Zmień wiadomość i wyślij ją ponownie. Jeśli znów zostanie zatrzymana, zacznij nowy czat.",
  "Comma-separated project-relative folders to scan recursively in the Files view. Spaces around folder names are ignored. Leave blank to scan docs/, artifacts/, ai/, and tmp/ at the project root and one folder down, plus root Markdown, HTML, and Excalidraw files. A Docs directory set below adds its whole tree on top of this.": "Foldery względem projektu oddzielone przecinkami, skanowane rekurencyjnie w widoku Plików. Spacje wokół nazw folderów są ignorowane. Zostaw puste, aby skanować docs/, artifacts/, ai/ i tmp/ w katalogu głównym projektu i poziom niżej, a także pliki Markdown, HTML i Excalidraw w katalogu głównym. Katalog dokumentacji ustawiony poniżej dodaje do tego całe swoje drzewo.",
  "Command": "Polecenie",
  "Command finished sound": "Dźwięk zakończenia polecenia",

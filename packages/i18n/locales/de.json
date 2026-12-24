@@ -3555,6 +3555,8 @@
  "Close buttons": "Schließen-Schaltflächen",
  "Close empty sessions when starting a new one": "Leere Sitzungen schließen, wenn eine neue gestartet wird",
  "Close group?": "Gruppe schließen?",
+ "A safety check stopped the reply": "Eine Sicherheitsprüfung hat die Antwort gestoppt",
+ "Change your message and send it again. If it is stopped again, start a new chat.": "Ändern Sie Ihre Nachricht und senden Sie sie erneut. Wird sie wieder gestoppt, starten Sie einen neuen Chat.",
  "Close session after Done": "Sitzung nach Erledigt schließen",
  "Close side panel with its last tab": "Seitenpanel mit seinem letzten Tab schließen",
  "Close terminal after the command finishes": "Terminal schließen, nachdem der Befehl beendet ist",

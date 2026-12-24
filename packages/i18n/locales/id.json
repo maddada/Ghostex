@@ -3555,6 +3555,8 @@
  "Close the focused pane or session.": "Tutup panel atau sesi yang difokuskan.",
  "Close the focused terminal tab, browser tab or view tab.": "Tutup tab terminal, tab browser, atau tab tampilan yang difokuskan.",
  "Close the full prompt": "Tutup prompt lengkap",
+ "A safety check stopped the reply": "Pemeriksaan keamanan menghentikan balasan",
+ "Change your message and send it again. If it is stopped again, start a new chat.": "Ubah pesan Anda lalu kirim lagi. Jika dihentikan lagi, mulai chat baru.",
  "Close the side panel when you close its last tab, instead of showing the Open a view picker.": "Tutup panel samping saat Anda menutup tab terakhirnya, alih-alih menampilkan pemilih Buka tampilan.",
  "Closes this terminal 3 minutes after Done.": "Menutup terminal ini 3 menit setelah Selesai.",
  "Cloud Box Sessions": "Sesi Cloud Box",

@@ -3557,6 +3557,8 @@
  "Command line tool": "Инструмент командной строки",
  "Command output": "Вывод команды",
  "Command override": "Переопределение команды",
+ "A safety check stopped the reply": "Проверка безопасности остановила ответ",
+ "Change your message and send it again. If it is stopped again, start a new chat.": "Измените сообщение и отправьте его снова. Если его опять остановят, начните новый чат.",
  "Command source": "Источник команды",
  "Command-line examples: ghostex open, ghostex edit, ghostex terminal.": "Примеры командной строки: ghostex open, ghostex edit, ghostex terminal.",
  "Command-line sign-ins": "Входы через командную строку",

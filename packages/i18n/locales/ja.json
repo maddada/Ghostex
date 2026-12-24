@@ -3557,6 +3557,8 @@
  "Compact Antigravity chats above": "Antigravity チャットを圧縮するサイズ",
  "Compact Claude Code chats above": "Claude Code チャットを圧縮するサイズ",
  "Compact Grok Build chats above": "Grok Build チャットを圧縮するサイズ",
+ "A safety check stopped the reply": "安全チェックが返信を停止しました",
+ "Change your message and send it again. If it is stopped again, start a new chat.": "メッセージを変えてもう一度送ってください。また停止されたら、新規チャットを始めてください。",
  "Compact OpenCode chats above": "OpenCode チャットを圧縮するサイズ",
  "Compact chats above": "チャットを圧縮するサイズ",
  "Compact puts messages closer together and keeps a small row under each message for its buttons, which show on hover.": "コンパクトはメッセージの間隔を詰め、各メッセージの下にボタン用の小さな行を残します。ボタンはポインタを合わせると表示されます。",
