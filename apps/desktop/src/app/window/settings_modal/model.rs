@@ -58,7 +58,22 @@ pub(crate) enum SettingsTabId {
     CloudBoxes,
     Extensions,
     OsIntegration,
+    /// Devices > Overview (id `remote`, the id Devices had as one page): the computers and how they
+    /// connect. The Devices pages are drawn by the app (`shell::DevicesPage`) and share the
+    /// catalog's `remote` page, each showing one section of it (`devices_section`).
     Remote,
+    /// Devices > Pairing & access (id `easyConnect`).
+    DevicesPairing,
+    /// Devices > Saved computers (id `remoteMachines`).
+    DevicesSaved,
+    /// Devices > This computer (id `currentMachine`).
+    DevicesThisComputer,
+    /// Devices > Tailscale (id `tailscale`).
+    DevicesTailscale,
+    /// Devices > Remote screen (id `remoteScreen`).
+    DevicesScreen,
+    /// Devices > Advanced (id `remoteAdvanced`).
+    DevicesAdvanced,
     Sync,
     Projects,
     Agents,
@@ -113,6 +128,9 @@ pub(crate) enum SettingsTabId {
 ///
 /// CDXC:Settings 2026-12-12 DECISION:
 /// User, on the Accounts design review: "i want to move accounts to be a main sidebar page in the settings not sub thing under agents basically", then "implement pls" on the final walkthrough. Accounts stands on the icon rail by itself directly below Agents (no page list beside it); the Agents group (its heading now just "Agents") keeps Agents, Coordinators, Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer Use and Grok Bot. The `accounts` page id is unchanged, so deep links and saved navigation keep working.
+///
+/// CDXC:Settings 2026-12-24 DECISION:
+/// User: "let's please move devices to be on the left on the rail in settings, and the tabs here at the top should be on the left instead of on the top like we have them now". Devices is a rail entry of its own right above Connect, and its tabs (Overview, Pairing & access, Saved computers, This computer, Tailscale, Remote screen, Advanced) are the pages listed beside it; the tab row on the page is gone. Connect keeps Sync, Shared Chats and Share Links. The `remote` id opens Overview and a section's id opens its page, so deep links and saved navigation keep working. Supersedes Devices as Connect's first page and its tab strip (CDXC:RemoteMachines 2026-12-13 in native_sidebar/device_checks/controls.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RailTier {
     /// Updates on its own, first on the rail.
@@ -132,7 +150,10 @@ pub(crate) enum RailTier {
     AgentsAccounts,
     /// Accounts on its own, right under Agents (CDXC:Settings 2026-12-12 at `RailTier`).
     Accounts,
-    /// Remote, Sync, Collab, Sharing.
+    /// Devices: Overview, Pairing & access, Saved computers, This computer, Tailscale, Remote
+    /// screen, Advanced (CDXC:Settings 2026-12-24 at `RailTier`).
+    Devices,
+    /// Sync, Collab, Sharing.
     Connections,
     /// macOS Permissions, Notifications, Power & Sleep.
     System,
@@ -144,7 +165,7 @@ pub(crate) enum RailTier {
 
 impl RailTier {
     /// The rail's entries in order.
-    pub(crate) const ALL: [RailTier; 11] = [
+    pub(crate) const ALL: [RailTier; 12] = [
         RailTier::Updates,
         RailTier::Experience,
         RailTier::Interface,
@@ -152,6 +173,7 @@ impl RailTier {
         RailTier::Input,
         RailTier::AgentsAccounts,
         RailTier::Accounts,
+        RailTier::Devices,
         RailTier::Connections,
         RailTier::System,
         RailTier::Extensions,
@@ -180,6 +202,7 @@ impl RailTier {
             RailTier::Input => "input",
             RailTier::AgentsAccounts => "agents",
             RailTier::Accounts => "accounts",
+            RailTier::Devices => "devices",
             RailTier::Connections => "connect",
             RailTier::System => "system",
             RailTier::Extensions => "extensions",
@@ -196,6 +219,7 @@ impl RailTier {
             RailTier::Working => "Working",
             RailTier::Input => "Input",
             RailTier::AgentsAccounts => "Agents",
+            RailTier::Devices => "Devices",
             RailTier::Connections => "Connect",
             RailTier::System => "System",
             RailTier::Extensions => "Extensions",
@@ -212,6 +236,7 @@ impl RailTier {
             RailTier::Working => "Working",
             RailTier::Input => "Input",
             RailTier::AgentsAccounts => "Agents",
+            RailTier::Devices => "Devices",
             RailTier::Connections => "Connections",
             RailTier::System => "System",
             RailTier::Extensions => "Extensions",
@@ -228,6 +253,7 @@ impl RailTier {
             RailTier::Working => "modals/settings/message-circle.svg",
             RailTier::Input => "modals/settings/keyboard.svg",
             RailTier::AgentsAccounts => "modals/settings/code-dots.svg",
+            RailTier::Devices => "titlebar/devices.svg",
             RailTier::Connections => "modals/settings/cloud.svg",
             RailTier::System => "modals/settings/bell.svg",
             RailTier::Extensions => "modals/settings/puzzle.svg",
@@ -239,7 +265,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 53] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 59] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -286,6 +312,12 @@ impl SettingsTabId {
         SettingsTabId::GrokBot,
         SettingsTabId::Accounts,
         SettingsTabId::Remote,
+        SettingsTabId::DevicesPairing,
+        SettingsTabId::DevicesSaved,
+        SettingsTabId::DevicesThisComputer,
+        SettingsTabId::DevicesTailscale,
+        SettingsTabId::DevicesScreen,
+        SettingsTabId::DevicesAdvanced,
         SettingsTabId::Sync,
         SettingsTabId::Collab,
         SettingsTabId::Sharing,
@@ -377,7 +409,13 @@ impl SettingsTabId {
             | SettingsTabId::ComputerUse
             | SettingsTabId::GrokBot => RailTier::AgentsAccounts,
             SettingsTabId::Remote
-            | SettingsTabId::Sync
+            | SettingsTabId::DevicesPairing
+            | SettingsTabId::DevicesSaved
+            | SettingsTabId::DevicesThisComputer
+            | SettingsTabId::DevicesTailscale
+            | SettingsTabId::DevicesScreen
+            | SettingsTabId::DevicesAdvanced => RailTier::Devices,
+            SettingsTabId::Sync
             | SettingsTabId::Collab
             | SettingsTabId::Sharing => RailTier::Connections,
             SettingsTabId::MacPermissions
@@ -459,6 +497,12 @@ impl SettingsTabId {
             SettingsTabId::Extensions => "extensions",
             SettingsTabId::OsIntegration => "osIntegration",
             SettingsTabId::Remote => "remote",
+            SettingsTabId::DevicesPairing => "easyConnect",
+            SettingsTabId::DevicesSaved => "remoteMachines",
+            SettingsTabId::DevicesThisComputer => "currentMachine",
+            SettingsTabId::DevicesTailscale => "tailscale",
+            SettingsTabId::DevicesScreen => "remoteScreen",
+            SettingsTabId::DevicesAdvanced => "remoteAdvanced",
             SettingsTabId::Sync => "sync",
             SettingsTabId::Projects => "projects",
             SettingsTabId::Agents => "agents",
@@ -503,7 +547,51 @@ impl SettingsTabId {
         if id == "security" {
             return Some(SettingsTabId::Permissions);
         }
+        if id == "devices" {
+            return Some(SettingsTabId::Remote);
+        }
         Self::RAIL_ORDER.into_iter().find(|tab| tab.id() == id)
+    }
+
+    /// Whether this is one of the Devices pages.
+    pub(crate) fn is_devices_page(self) -> bool {
+        self.tier() == RailTier::Devices
+    }
+
+    /// The catalog section a Devices page shows (`ghostex_settings_catalog::DEVICES_PAGES`).
+    pub(crate) fn devices_section(self) -> Option<&'static str> {
+        match self {
+            SettingsTabId::Remote => Some("yourComputers"),
+            tab if tab.is_devices_page() => Some(tab.id()),
+            _ => None,
+        }
+    }
+
+    /// The Devices page that shows `section`: a catalog section, or a name links use for one.
+    pub(crate) fn devices_page_of(section: &str) -> Option<Self> {
+        let section = match section {
+            "addComputer" | "addComputerSsh" => "remoteMachines",
+            "advancedRemote" => "remoteAdvanced",
+            "currentMachineSsh" => "currentMachine",
+            "overview" => "yourComputers",
+            other => other,
+        };
+        Self::RAIL_ORDER
+            .into_iter()
+            .find(|tab| tab.devices_section() == Some(section))
+    }
+
+    /// The page's name away from its list ("Matches on:"), where Overview and Advanced alone say
+    /// nothing about Devices.
+    pub(crate) fn result_title(self) -> String {
+        let title = ghostex_i18n::tr(self.title());
+        match self {
+            SettingsTabId::Remote => ghostex_i18n::tr(RailTier::Devices.title()).to_string(),
+            tab if tab.is_devices_page() => {
+                format!("{} › {title}", ghostex_i18n::tr(RailTier::Devices.title()))
+            }
+            _ => title.to_string(),
+        }
     }
 
     /// A product-state label drawn beside the page's title and its search result ("Beta").
@@ -549,7 +637,13 @@ impl SettingsTabId {
             SettingsTabId::CloudBoxes => "Cloud Boxes",
             SettingsTabId::Extensions => "Extensions",
             SettingsTabId::OsIntegration => "Default Apps",
-            SettingsTabId::Remote => "Devices",
+            SettingsTabId::Remote => "Overview",
+            SettingsTabId::DevicesPairing => "Pairing & access",
+            SettingsTabId::DevicesSaved => "Saved computers",
+            SettingsTabId::DevicesThisComputer => "This computer",
+            SettingsTabId::DevicesTailscale => "Tailscale",
+            SettingsTabId::DevicesScreen => "Remote screen",
+            SettingsTabId::DevicesAdvanced => "Advanced",
             SettingsTabId::Sync => "Sync",
             SettingsTabId::Projects => "Projects",
             SettingsTabId::Agents => "Agents",
@@ -609,7 +703,13 @@ impl SettingsTabId {
             SettingsTabId::CloudBoxes => "modals/settings/box.svg",
             SettingsTabId::Extensions => "modals/settings/puzzle.svg",
             SettingsTabId::OsIntegration => "modals/settings/device-desktop.svg",
-            SettingsTabId::Remote => "modals/settings/cloud.svg",
+            SettingsTabId::Remote => "titlebar/devices.svg",
+            SettingsTabId::DevicesPairing => "modals/settings/qrcode.svg",
+            SettingsTabId::DevicesSaved => "modals/settings/server.svg",
+            SettingsTabId::DevicesThisComputer => "modals/settings/device-laptop.svg",
+            SettingsTabId::DevicesTailscale => "modals/settings/tailscale.svg",
+            SettingsTabId::DevicesScreen => "modals/settings/device-desktop.svg",
+            SettingsTabId::DevicesAdvanced => "modals/settings/adjustments-horizontal.svg",
             SettingsTabId::Sync => "modals/settings/refresh.svg",
             SettingsTabId::Projects => "modals/settings/folder-open.svg",
             SettingsTabId::Agents => "modals/settings/code-dots.svg",
@@ -702,6 +802,9 @@ pub(crate) struct SettingsOpenRequest {
     /// listed by the host when Settings opens (`app/read_aloud/voices.rs`). Empty in the preview
     /// binary, which offers System voice alone.
     pub(crate) read_aloud_voices: Vec<(String, String)>,
+    /// The store behind the page the app draws for Devices, not the Settings window's own: it
+    /// never saves which page Settings reopens on.
+    pub(crate) drawn_by_app: bool,
     /// The preview binary's state name, for page states no open message reaches (an open
     /// dialog, an expanded row, a scripted interaction). Always `None` in the app.
     pub(crate) preview_state: Option<String>,
@@ -764,8 +867,11 @@ impl SettingsOpenRequest {
                             | "advancedRemote"
                             | "remoteMachines"
                             | "currentMachine"
+                            | "currentMachineSsh"
                             | "remoteAdvanced"
                             | "manage"
+                            | "overview"
+                            | "yourComputers"
                     )
                 },
             ),
@@ -794,8 +900,34 @@ impl SettingsOpenRequest {
             open_select: None,
             gxserver_rpc_available: false,
             read_aloud_voices: Vec::new(),
+            drawn_by_app: false,
             preview_state: None,
         }
+    }
+
+    /// The Devices page this open lands on; `None` for an open of any other page. A saved computer
+    /// or a section wins over the page's own id, so an old `remote` address with a section opens
+    /// that section's page.
+    pub(crate) fn devices_page(&self) -> Option<SettingsTabId> {
+        if let Some(tab) = self.initial_tab
+            && !tab.is_devices_page()
+            && self.initial_remote_section.is_none()
+            && self.initial_remote_machine_id.is_none()
+        {
+            return None;
+        }
+        if self.initial_remote_machine_id.is_some() {
+            return Some(SettingsTabId::DevicesSaved);
+        }
+        self.initial_remote_section
+            .as_deref()
+            .or(self.initial_section.as_deref())
+            .and_then(SettingsTabId::devices_page_of)
+            .or(self.initial_tab.filter(|tab| tab.is_devices_page()))
+            .or(self
+                .initial_remote_section
+                .as_ref()
+                .map(|_| SettingsTabId::Remote))
     }
 
     /// `initialTab` as the React modal saw it (Chat, the old `settings` page, when nothing named one).
@@ -1027,9 +1159,22 @@ mod tests {
                 ),
                 ("Accounts", "Accounts", vec!["Accounts"]),
                 (
+                    "Devices",
+                    "Devices",
+                    vec![
+                        "Overview",
+                        "Pairing & access",
+                        "Saved computers",
+                        "This computer",
+                        "Tailscale",
+                        "Remote screen",
+                        "Advanced"
+                    ]
+                ),
+                (
                     "Connect",
                     "Connections",
-                    vec!["Devices", "Sync", "Shared Chats", "Share Links"]
+                    vec!["Sync", "Shared Chats", "Share Links"]
                 ),
                 (
                     "System",
