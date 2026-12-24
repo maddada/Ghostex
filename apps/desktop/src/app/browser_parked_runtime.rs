@@ -203,6 +203,14 @@ impl GhostexGpuiApp {
                     can_go_back,
                     can_go_forward,
                 ) {
+                    self.update_parked_window_page_visibility(cx);
+                    cx.notify();
+                }
+            }
+            cef::BrowserPageMetadataEvent::Crashed { out_of_memory } => {
+                let parked_tabs = self.parked_browser_tabs_by_project.get_mut(project_id);
+                if parked_tabs.is_some_and(|tabs| tabs.record_page_crash(tab_id, out_of_memory)) {
+                    self.update_parked_window_page_visibility(cx);
                     cx.notify();
                 }
             }

@@ -110,6 +110,13 @@ pub(crate) struct BrowserTabDragPreview {
     pub(crate) chrome_status: BrowserTabChromeStatus,
 }
 
+/// Why a page's process ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PageCrash {
+    Stopped,
+    OutOfMemory,
+}
+
 #[derive(Clone)]
 pub(crate) struct BrowserTab {
     /*
@@ -150,6 +157,8 @@ pub(crate) struct BrowserTab {
     pub(crate) runtime_is_loading: bool,
     pub(crate) runtime_can_go_back: bool,
     pub(crate) runtime_can_go_forward: bool,
+    /// Its page crashed and has not loaded again (app/browser_page_crash.rs).
+    pub(crate) runtime_crash: Option<PageCrash>,
     pub(crate) url: String,
     pub(crate) state: BrowserTabState,
     pub(crate) navigation_history: BrowserNavigationHistory,

@@ -52,6 +52,7 @@ pub(crate) mod background_jobs;
 pub(crate) mod browser_agent_pages;
 pub(crate) mod browser_history;
 pub(crate) mod browser_history_modal_lifecycle;
+pub(crate) mod browser_page_crash;
 pub(crate) mod browser_page_notifications;
 pub(crate) mod browser_pane;
 pub(crate) mod browser_parked_runtime;

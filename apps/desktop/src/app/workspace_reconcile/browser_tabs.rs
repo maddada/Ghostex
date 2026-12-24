@@ -281,12 +281,23 @@ impl GhostexGpuiApp {
                 can_go_back,
                 can_go_forward,
             } => {
+                let crashed = self.browser_tab_crash(tab_id).is_some();
                 if self.browser_tabs.record_page_loading_state_change(
                     tab_id,
                     is_loading,
                     can_go_back,
                     can_go_forward,
                 ) {
+                    if crashed {
+                        self.update_active_mode_cef_child_visibility(cx);
+                    }
+                    cx.notify();
+                }
+            }
+            cef::BrowserPageMetadataEvent::Crashed { out_of_memory } => {
+                self.clear_browser_media_permission_prompts(tab_id);
+                if self.browser_tabs.record_page_crash(tab_id, out_of_memory) {
+                    self.update_active_mode_cef_child_visibility(cx);
                     cx.notify();
                 }
             }

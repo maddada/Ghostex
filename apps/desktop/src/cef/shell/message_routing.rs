@@ -161,6 +161,10 @@ pub enum BrowserPageMetadataEvent {
         can_go_forward: bool,
     },
     TitleChanged(String),
+    /// The process that runs the page ended by itself; the page is gone until it loads again.
+    Crashed {
+        out_of_memory: bool,
+    },
     /// A page context-menu copy (link/image address, or the image itself).
     CopyToClipboard(gpui::ClipboardItem),
     /// A page context-menu copy that could not be made, in the words the user sees.

@@ -438,6 +438,7 @@ pub(crate) fn browser_tab_from_shell_state(
         runtime_is_loading: false,
         runtime_can_go_back: false,
         runtime_can_go_forward: false,
+        runtime_crash: None,
         url: url.clone(),
         state,
         navigation_history,

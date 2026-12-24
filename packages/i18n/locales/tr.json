@@ -8870,5 +8870,8 @@
  "Couldn't apply the permission level everywhere": "İzin düzeyi her yerde uygulanamadı",
  "The lower level is saved but isn't in effect everywhere yet. Ghostex keeps trying, or restart Ghostex to apply it.": "Daha düşük düzey kaydedildi ama henüz her yerde geçerli değil. Ghostex denemeye devam ediyor; uygulamak için Ghostex'i yeniden de başlatabilirsiniz.",
  "Kept your lower permission level": "Daha düşük izin düzeyiniz korundu",
- "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex hangi izin düzeyinin daha yeni olduğunu anlayamadı, bu yüzden düşük olanı korudu. Yükseltmek için Ayarlar > Ajan İzinleri'ni açın."
+ "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.": "Ghostex hangi izin düzeyinin daha yeni olduğunu anlayamadı, bu yüzden düşük olanı korudu. Yükseltmek için Ayarlar > Ajan İzinleri'ni açın.",
+ "This page crashed": "Bu sayfa çöktü",
+ "It stopped working. Reload opens it again, but text you typed there may be lost.": "Sayfa çalışmayı durdurdu. Yeniden yükle sayfayı tekrar açar, ancak oraya yazdığınız metin kaybolabilir.",
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Sayfanın belleği yetmedi. Yeniden yükle sayfayı tekrar açar, ancak oraya yazdığınız metin kaybolabilir."
 }

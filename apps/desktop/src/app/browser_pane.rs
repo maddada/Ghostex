@@ -595,7 +595,7 @@ impl GhostexGpuiApp {
             return None;
         }
         // Broadcast mode covers the page until its tab is allowed (app/broadcast_cover.rs).
-        if self.browser_tab_broadcast_covered(tab_id) {
+        if self.browser_tab_broadcast_covered(tab_id) || self.browser_tab_crash(tab_id).is_some() {
             return None;
         }
         self.browser_surfaces.get(&tab_id).cloned()
@@ -743,6 +743,7 @@ impl GhostexGpuiApp {
             }
         };
         self.browser_surfaces.insert(tab_id, surface.clone());
+        self.browser_tabs.forget_page_crash(tab_id);
         // Lets `listBrowserPages` say which DevTools page is this tab (browser_agent_pages.rs).
         CefSurface::learn_devtools_target_id(&surface, cx);
         if let Some(tab) = self.browser_tabs.tab(tab_id) {
