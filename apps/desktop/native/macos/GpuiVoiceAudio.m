@@ -191,6 +191,46 @@ size_t GhostexVoiceInputDevices(char *buffer, size_t length) {
   }
 }
 
+static UInt32 GhostexVoiceTransport(AudioDeviceID device) {
+  AudioObjectPropertyAddress address = {kAudioDevicePropertyTransportType,
+                                        kAudioObjectPropertyScopeGlobal,
+                                        kAudioObjectPropertyElementMain};
+  UInt32 transport = 0;
+  UInt32 size = sizeof(transport);
+  if (AudioObjectGetPropertyData(device, &address, 0, NULL, &size, &transport) != noErr) {
+    return 0;
+  }
+  return transport;
+}
+
+/* The name of the microphone that Hey Ghostex keeps open all day: the default one. Not a Bluetooth
+   headset's, whose open microphone makes music sound like a phone call, and not an iPhone's, which
+   shows that it is in use: then the computer's own. Returns the bytes written, 0 without one. */
+size_t GhostexVoiceListeningInput(char *buffer, size_t length) {
+  @autoreleasepool {
+    AudioDeviceID device = GhostexVoiceDefaultInputDevice();
+    UInt32 transport = GhostexVoiceTransport(device);
+    if (transport == kAudioDeviceTransportTypeBluetooth ||
+        transport == kAudioDeviceTransportTypeBluetoothLE || transport == 'ccwd' ||
+        transport == 'ccwl') {
+      for (NSNumber *input in GhostexVoiceInputDeviceIDs()) {
+        if (GhostexVoiceTransport(input.unsignedIntValue) == kAudioDeviceTransportTypeBuiltIn) {
+          device = input.unsignedIntValue;
+          break;
+        }
+      }
+    }
+    const char *utf8 =
+        device == kAudioObjectUnknown ? NULL : GhostexVoiceDeviceName(device).UTF8String;
+    size_t needed = utf8 == NULL ? 0 : strlen(utf8);
+    if (buffer == NULL || needed == 0 || needed + 1 > length) {
+      return 0;
+    }
+    memcpy(buffer, utf8, needed + 1);
+    return needed;
+  }
+}
+
 /* The input device named `name`, or kAudioObjectUnknown. */
 static AudioDeviceID GhostexVoiceInputDeviceNamed(const char *name) {
   if (name == NULL || name[0] == 0) {
@@ -203,6 +243,104 @@ static AudioDeviceID GhostexVoiceInputDeviceNamed(const char *name) {
     }
   }
   return kAudioObjectUnknown;
+}
+
+/* Has `input` hand what it hears to `capture`, in the format it has now. */
+static int32_t GhostexVoiceTap(AVAudioInputNode *input, GhostexVoiceCaptureCallback capture,
+                               void *context, char *errorBuffer, size_t errorLength) {
+  AVAudioFormat *inputFormat = [input outputFormatForBus:0];
+  if (inputFormat.sampleRate <= 0 || inputFormat.channelCount == 0) {
+    GhostexVoiceWriteError(errorBuffer, errorLength, @"No microphone was found.");
+    return GhostexVoiceStartNoInput;
+  }
+  AVAudioFormat *mono = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
+                                                         sampleRate:inputFormat.sampleRate
+                                                           channels:1
+                                                        interleaved:NO];
+  AVAudioFormat *target = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16
+                                                           sampleRate:GhostexVoiceSampleRate
+                                                             channels:1
+                                                          interleaved:YES];
+  AVAudioConverter *converter = [[AVAudioConverter alloc] initFromFormat:mono toFormat:target];
+  if (converter == nil) {
+    GhostexVoiceWriteError(errorBuffer, errorLength,
+                           @"The microphone's format could not be converted.");
+    return GhostexVoiceStartFailed;
+  }
+  double ratio = GhostexVoiceSampleRate / inputFormat.sampleRate;
+  [input installTapOnBus:0
+              bufferSize:(AVAudioFrameCount)(inputFormat.sampleRate / 50.0)
+                  format:inputFormat
+                   block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
+                     (void)when;
+                     AVAudioFrameCount frames = buffer.frameLength;
+                     if (frames == 0) {
+                       return;
+                     }
+                     /* The voice-processing unit can report several input channels; the
+                        first is the processed microphone. */
+                     AVAudioPCMBuffer *monoBuffer =
+                         [[AVAudioPCMBuffer alloc] initWithPCMFormat:mono frameCapacity:frames];
+                     monoBuffer.frameLength = frames;
+                     float *destination = monoBuffer.floatChannelData[0];
+                     if (buffer.floatChannelData != NULL) {
+                       memcpy(destination, buffer.floatChannelData[0], frames * sizeof(float));
+                     } else if (buffer.int16ChannelData != NULL) {
+                       const int16_t *source = buffer.int16ChannelData[0];
+                       NSUInteger stride = buffer.stride;
+                       for (AVAudioFrameCount i = 0; i < frames; i++) {
+                         destination[i] = source[i * stride] / 32768.0f;
+                       }
+                     } else {
+                       return;
+                     }
+                     AVAudioFrameCount capacity = (AVAudioFrameCount)(frames * ratio) + 64;
+                     AVAudioPCMBuffer *converted =
+                         [[AVAudioPCMBuffer alloc] initWithPCMFormat:target
+                                                       frameCapacity:capacity];
+                     __block BOOL supplied = NO;
+                     NSError *conversionError = nil;
+                     [converter
+                         convertToBuffer:converted
+                                   error:&conversionError
+                      withInputFromBlock:^AVAudioBuffer *(AVAudioPacketCount count,
+                                                          AVAudioConverterInputStatus *status) {
+                        (void)count;
+                        if (supplied) {
+                          *status = AVAudioConverterInputStatus_NoDataNow;
+                          return nil;
+                        }
+                        supplied = YES;
+                        *status = AVAudioConverterInputStatus_HaveData;
+                        return monoBuffer;
+                      }];
+                     if (converted.frameLength > 0 && converted.int16ChannelData != NULL) {
+                       capture(context, converted.int16ChannelData[0], converted.frameLength);
+                     }
+                   }];
+  return GhostexVoiceStartOk;
+}
+
+/* CDXC:HeyGhostex 2026-12-24 WHY: naming a microphone that isn't the default one makes macOS report
+   "configuration changed" 0.1 s after the engine started, while the engine goes on. Answering that
+   with a new engine, which names the microphone again, went on forever: the microphone opened and
+   closed twice a second and nothing was ever heard. So a report from an engine that still runs is
+   ignored. One that stopped for the same format starts again as it is. Never put a new tap on it:
+   after a change of the sample rate that raises an exception. */
+static BOOL GhostexVoiceStillWorks(GhostexVoiceAudio *audio, AVAudioFormat *tapped) {
+  @synchronized(audio) {
+    AVAudioEngine *engine = audio.engine;
+    if (engine == nil || engine.isRunning) {
+      return YES;
+    }
+    @try {
+      AVAudioFormat *now = [engine.inputNode inputFormatForBus:0];
+      return now.sampleRate == tapped.sampleRate && now.channelCount == tapped.channelCount &&
+             [engine startAndReturnError:NULL];
+    } @catch (NSException *exception) {
+      return NO;
+    }
+  }
 }
 
 /* Starts the engine. `capture` receives 24 kHz mono PCM16 on the audio thread; `event` reports a
@@ -259,76 +397,15 @@ int32_t GhostexVoiceAudioStart(int32_t voiceProcessing, int32_t playback, const 
         input.voiceProcessingOtherAudioDuckingConfiguration = ducking;
       }
     }
-    AVAudioFormat *inputFormat = [input outputFormatForBus:0];
-    if (inputFormat.sampleRate <= 0 || inputFormat.channelCount == 0) {
-      GhostexVoiceWriteError(errorBuffer, errorLength, @"No microphone was found.");
-      return GhostexVoiceStartNoInput;
+    int32_t heard = GhostexVoiceStartFailed;
+    @try {
+      heard = GhostexVoiceTap(input, capture, context, errorBuffer, errorLength);
+    } @catch (NSException *exception) {
+      GhostexVoiceWriteError(errorBuffer, errorLength, @"The microphone changed while it opened.");
     }
-    AVAudioFormat *mono = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
-                                                           sampleRate:inputFormat.sampleRate
-                                                             channels:1
-                                                          interleaved:NO];
-    AVAudioFormat *target = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16
-                                                             sampleRate:GhostexVoiceSampleRate
-                                                               channels:1
-                                                            interleaved:YES];
-    AVAudioConverter *converter = [[AVAudioConverter alloc] initFromFormat:mono toFormat:target];
-    if (converter == nil) {
-      GhostexVoiceWriteError(errorBuffer, errorLength,
-                             @"The microphone's format could not be converted.");
-      return GhostexVoiceStartFailed;
+    if (heard != GhostexVoiceStartOk) {
+      return heard;
     }
-    double ratio = GhostexVoiceSampleRate / inputFormat.sampleRate;
-    [input installTapOnBus:0
-                bufferSize:(AVAudioFrameCount)(inputFormat.sampleRate / 50.0)
-                    format:inputFormat
-                     block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
-                       (void)when;
-                       AVAudioFrameCount frames = buffer.frameLength;
-                       if (frames == 0) {
-                         return;
-                       }
-                       /* The voice-processing unit can report several input channels; the
-                          first is the processed microphone. */
-                       AVAudioPCMBuffer *monoBuffer =
-                           [[AVAudioPCMBuffer alloc] initWithPCMFormat:mono frameCapacity:frames];
-                       monoBuffer.frameLength = frames;
-                       float *destination = monoBuffer.floatChannelData[0];
-                       if (buffer.floatChannelData != NULL) {
-                         memcpy(destination, buffer.floatChannelData[0], frames * sizeof(float));
-                       } else if (buffer.int16ChannelData != NULL) {
-                         const int16_t *source = buffer.int16ChannelData[0];
-                         NSUInteger stride = buffer.stride;
-                         for (AVAudioFrameCount i = 0; i < frames; i++) {
-                           destination[i] = source[i * stride] / 32768.0f;
-                         }
-                       } else {
-                         return;
-                       }
-                       AVAudioFrameCount capacity = (AVAudioFrameCount)(frames * ratio) + 64;
-                       AVAudioPCMBuffer *converted =
-                           [[AVAudioPCMBuffer alloc] initWithPCMFormat:target
-                                                         frameCapacity:capacity];
-                       __block BOOL supplied = NO;
-                       NSError *conversionError = nil;
-                       [converter
-                           convertToBuffer:converted
-                                     error:&conversionError
-                        withInputFromBlock:^AVAudioBuffer *(AVAudioPacketCount count,
-                                                            AVAudioConverterInputStatus *status) {
-                          (void)count;
-                          if (supplied) {
-                            *status = AVAudioConverterInputStatus_NoDataNow;
-                            return nil;
-                          }
-                          supplied = YES;
-                          *status = AVAudioConverterInputStatus_HaveData;
-                          return monoBuffer;
-                        }];
-                       if (converted.frameLength > 0 && converted.int16ChannelData != NULL) {
-                         capture(context, converted.int16ChannelData[0], converted.frameLength);
-                       }
-                     }];
     if (playback) {
       AVAudioPlayerNode *player = [AVAudioPlayerNode new];
       AVAudioFormat *playbackFormat =
@@ -364,6 +441,9 @@ int32_t GhostexVoiceAudioStart(int32_t voiceProcessing, int32_t playback, const 
     if (audio.player != nil) {
       [audio.player play];
     }
+    AVAudioFormat *tapped = [input outputFormatForBus:0];
+    dispatch_queue_t changes =
+        dispatch_queue_create("com.madda.ghostex.voice-audio", DISPATCH_QUEUE_SERIAL);
     __weak GhostexVoiceAudio *weakAudio = audio;
     audio.configurationObserver = [[NSNotificationCenter defaultCenter]
         addObserverForName:AVAudioEngineConfigurationChangeNotification
@@ -371,9 +451,19 @@ int32_t GhostexVoiceAudioStart(int32_t voiceProcessing, int32_t playback, const 
                      queue:nil
                 usingBlock:^(NSNotification *notification) {
                   (void)notification;
-                  if (weakAudio != nil) {
-                    event(context, GhostexVoiceEventConfigurationChanged);
+                  if (playback) {
+                    if (weakAudio != nil) {
+                      event(context, GhostexVoiceEventConfigurationChanged);
+                    }
+                    return;
                   }
+                  /* Not in here: the engine is in the middle of its change. */
+                  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), changes, ^{
+                    GhostexVoiceAudio *changed = weakAudio;
+                    if (changed != nil && !GhostexVoiceStillWorks(changed, tapped)) {
+                      event(context, GhostexVoiceEventConfigurationChanged);
+                    }
+                  });
                 }];
     *out = (__bridge_retained void *)audio;
     return GhostexVoiceStartOk;

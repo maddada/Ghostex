@@ -11,6 +11,8 @@ use std::{
 use futures::channel::oneshot;
 use rusqlite::{Connection, OptionalExtension, params};
 
+mod sign_in_address;
+
 #[derive(Clone)]
 pub(crate) struct HistoryPage {
     pub(crate) project_id: String,
@@ -19,6 +21,18 @@ pub(crate) struct HistoryPage {
     pub(crate) title: String,
     pub(crate) favicon_url: Option<String>,
     pub(crate) remote_machine_id: Option<String>,
+}
+
+impl HistoryPage {
+    /// The page as History stores it (sign_in_address.rs).
+    fn without_sign_in_secrets(mut self) -> Self {
+        let clean = sign_in_address::without_sign_in_secrets(&self.url);
+        if clean.repeats_secret(&self.title) {
+            self.title.clear();
+        }
+        self.url = clean.url;
+        self
+    }
 }
 
 /// One visit as the history modal lists it.
@@ -102,8 +116,10 @@ fn run_worker(receiver: mpsc::Receiver<Command>) {
                 page,
                 navigation,
             } => {
+                let address = page.url.clone();
+                let page = page.without_sign_in_secrets();
                 let result = database.as_ref().map_err(Clone::clone).and_then(|db| {
-                    record_visit(db, &mut current_visits, key, page, navigation)
+                    record_visit(db, &mut current_visits, key, page, address, navigation)
                         .map_err(|error| error.to_string())
                 });
                 if let Err(error) = result {
@@ -111,6 +127,10 @@ fn run_worker(receiver: mpsc::Receiver<Command>) {
                 }
             }
             Command::Import(pages) => {
+                let pages = pages
+                    .into_iter()
+                    .map(HistoryPage::without_sign_in_secrets)
+                    .collect();
                 let result = database
                     .as_ref()
                     .map_err(Clone::clone)
@@ -146,9 +166,11 @@ fn record_visit(
     current_visits: &mut HashMap<(u64, u64), (i64, String)>,
     key: (u64, u64),
     page: HistoryPage,
+    // Where the tab really is, codes and all: two sign-ins in a row are two visits.
+    address: String,
     navigation: bool,
 ) -> rusqlite::Result<()> {
-    let current = current_visits.get(&key).filter(|(_, url)| *url == page.url);
+    let current = current_visits.get(&key).filter(|(_, url)| *url == address);
     if let Some((id, _)) = current {
         db.execute(
             "UPDATE visits SET title = CASE WHEN ?1 = '' THEN title ELSE ?1 END,
@@ -162,7 +184,7 @@ fn record_visit(
             .unwrap_or_default()
             .as_millis() as i64;
         insert_visit(db, &page, timestamp)?;
-        current_visits.insert(key, (db.last_insert_rowid(), page.url));
+        current_visits.insert(key, (db.last_insert_rowid(), address));
     }
     Ok(())
 }
