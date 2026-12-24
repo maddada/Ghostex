@@ -16,6 +16,9 @@ A hello over the phone's own link names the paired device; one through the CLI (
 plain SSH) names nobody, so those are told apart by phone OS and its version: two such phones on
 the same OS version still count as one, the last heard. When a phone moves from the second kind to
 the first, usually because its app was updated, its old entry stops being heard and is dropped.
+Nothing links the two entries but the phone OS and version, so a quiet old phone can be hidden by a
+paired one on the same version until it connects again, and an unnamed phone that updates its OS and
+its app together can leave its old entry behind for up to seven days.
 SEE-ALSO: apps/desktop/src/app/native_sidebar/phone_card.rs (the card), server/src/ghostex_cli/actions/parse_workspace.rs (`parse_client_hello`, the body).
 */
 use crate::security::Principal;
@@ -101,7 +104,11 @@ pub fn note_client_event(caller: &Principal, body: &Value) {
         _ => true,
     });
     if heard.len() >= MAX_PHONES {
-        heard.remove(0);
+        // Anyone with this computer's token can send unnamed hellos, so those make room first.
+        let oldest_unnamed = heard
+            .iter()
+            .position(|known| known.key == PhoneKey::Unnamed);
+        heard.remove(oldest_unnamed.unwrap_or(0));
     }
     heard.push(app);
 }
@@ -122,7 +129,7 @@ pub fn phone_apps_json(devices: &Value) -> Value {
     heard.retain(|app| now.saturating_sub(app.seen_at_ms) < FORGET_MS);
     let mut named_since: HashMap<(&str, &str), u64> = HashMap::new();
     for app in heard.iter() {
-        if matches!(app.key, PhoneKey::Device(_)) {
+        if matches!(&app.key, PhoneKey::Device(id) if paired.contains(id.as_str())) {
             let latest = named_since
                 .entry((app.os, app.os_version.as_str()))
                 .or_default();

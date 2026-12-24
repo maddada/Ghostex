@@ -371,13 +371,18 @@ impl GhostexGpuiApp {
             .text_size(px(12.0 * scale))
             .child(
                 h_flex()
+                    .items_start()
                     .gap(px(7.0 * scale))
-                    .child(titlebar_svg_icon(icon, 13.0 * scale, appearance.foreground))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .pt(px(3.0 * scale))
+                            .child(titlebar_svg_icon(icon, 13.0 * scale, appearance.foreground)),
+                    )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
                             .text_size(px(12.5 * scale))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(appearance.foreground)
