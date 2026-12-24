@@ -354,7 +354,30 @@ fn addressed(before: &[Word]) -> bool {
 ///
 /// CDXC:HeyGhostex 2026-12-24 WHY: "send this to the Ghostex coordinator" was written as "the Ghost Text coordinator", matched nothing, and the message went to another chat.
 fn heard(text: &str, alone: bool) -> Vec<Word> {
-    let all = words(text);
+    let mut all = Vec::new();
+    for word in words(text) {
+        // "GhostXPM": the name and the word after it, written as one.
+        let glued = ["ghostex", "ghostx"]
+            .iter()
+            .find_map(|name| Some((name.len(), word.letters.strip_prefix(name)?)))
+            .filter(|(_, rest)| !rest.is_empty() && *rest != "s")
+            .map(|(length, rest)| (length, rest.to_string()));
+        if let Some((length, rest)) = glued {
+            let end = word.start + length;
+            all.push(Word {
+                letters: "ghostex".to_string(),
+                start: word.start,
+                end,
+            });
+            all.push(Word {
+                letters: rest,
+                start: end,
+                end: word.end,
+            });
+        } else {
+            all.push(word);
+        }
+    }
     let mut out: Vec<Word> = Vec::new();
     let mut at = 0;
     while at < all.len() {

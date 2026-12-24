@@ -186,13 +186,13 @@ impl GhostexGpuiApp {
         match (named, asked) {
             (None, true) => {}
             (Some(target), true) => {
-                if let Some(pick) = self
-                    .hey_ghostex
-                    .talk
-                    .as_mut()
-                    .and_then(|talk| talk.pick.as_mut())
-                {
-                    pick.answer = Some(Picked::One(target));
+                if let Some(talk) = self.hey_ghostex.talk.as_mut() {
+                    // A new one, so a late answer about the words as they were spoken is dropped.
+                    talk.pick = Some(Pick {
+                        words: said.clone(),
+                        answer: Some(Picked::One(target)),
+                        _asking: Task::ready(()),
+                    });
                 }
             }
             (_, false) => self.pick_hey_ghostex_target(&said, cx),
