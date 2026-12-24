@@ -73,6 +73,13 @@
     let last = 0,
       state = '',
       current = 0,
+      tries = 0,
+      confirmed = 0,
+      failedAt = 0,
+      moved = 0,
+      watch = 0,
+      broken = false,
+      preparing = 0,
       rect = '',
       pulse = 0;
     // Every copy of the recording this viewer can try, best first. A phone starts with H.264, which
@@ -133,20 +140,89 @@
       show('ready', '', [play], true);
       if (url && !isLocal) overlay.append(tag('span', url.hostname));
     }
-    function mediaFailure() {
-      if (state !== 'playing') return;
-      if (video.error?.code === 2 || !navigator.onLine) {
-        show('offline', 'Connection lost', [
-          button('Retry' + (current ? ' at ' + duration(current).slice(3) : ''), start, '', 'start'),
-          button('More ways to watch', () => choices(true)),
-        ]);
-      } else if (copy + 1 < copies.length) {
-        copy += 1;
-        start();
-      } else {
-        copy = 0;
-        choices(false);
+    function connectionLost() {
+      show('offline', 'Connection lost', [
+        button('Retry' + (current >= 0.5 ? ' at ' + duration(current).slice(3) : ''), start, '', 'start'),
+        button('More ways to watch', () => choices(true)),
+      ]);
+    }
+    // Whether the video's server answers: 'ok', 'gone' (it no longer has the file), 'preparing'
+    // (it is making a copy this browser can decode), 'repaired' (that copy took this one's place)
+    // or 'down'.
+    async function reach(code) {
+      const at = absolute(copies[copy]);
+      if (!at || location.protocol === 'file:') return 'ok';
+      const limit = new AbortController();
+      const timer = setTimeout(() => limit.abort(), 8000);
+      try {
+        const signal = limit.signal;
+        if (at.origin !== new URL(location.href).origin) {
+          await fetch(at.href, { method: 'HEAD', mode: 'no-cors', cache: 'no-store', signal });
+          return 'ok';
+        }
+        if (shared()) {
+          const r = await fetch(at.href, { method: 'HEAD', cache: 'no-store', signal });
+          return r.ok ? 'ok' : r.status === 404 || r.status === 410 ? 'gone' : 'down';
+        }
+        const r = await fetch(location.pathname.replace(/\/$/, '') + '/video-check', {
+          method: 'POST',
+          signal,
+          body: JSON.stringify({
+            video: at.pathname,
+            code,
+            message: video.error?.message || '',
+            seconds: current,
+            attempt: tries,
+          }),
+        });
+        if (!r.ok) return 'down';
+        const a = await r.json();
+        if (a.video) {
+          copies[copy] = a.video;
+          return 'repaired';
+        }
+        return !a.found ? 'gone' : a.preparing ? 'preparing' : 'ok';
+      } catch {
+        return 'down';
+      } finally {
+        clearTimeout(timer);
       }
+    }
+    // CDXC:SessionChat 2026-12-24 WHY: a dropped or refused request ends in the same error code
+    // as a format the browser cannot play, so the code alone never decides. Load again at the
+    // same spot while the server is away; only a video whose every copy fails twice more while
+    // its server answers cannot play here.
+    async function recover(code) {
+      broken = true;
+      const attempt = ++last;
+      const stale = () => state !== 'playing' || last !== attempt;
+      const wait = [300, 700, 1500, 3000][tries++];
+      if (current > failedAt + 1) confirmed = 0;
+      failedAt = current;
+      if (wait === undefined) return connectionLost();
+      await new Promise((done) => setTimeout(done, wait));
+      if (stale()) return;
+      const answer = await reach(code);
+      if (stale()) return;
+      if ((answer === 'gone' || (answer === 'ok' && code > 2)) && copy + 1 < copies.length) {
+        copy += 1;
+        tries--;
+        return load();
+      }
+      if (answer === 'gone') {
+        copy = 0;
+        return show('offline', 'Video unavailable', [button('Try again', start, '', 'start')]);
+      }
+      if (answer === 'preparing' && ++preparing < 30) {
+        tries--;
+        return recover(code);
+      }
+      if (answer === 'down') return recover(code);
+      if (answer === 'ok' && code > 2) {
+        copy = 0;
+        if (++confirmed > 2) return choices(false);
+      }
+      load();
     }
     function choices(fromMenu) {
       if (!url || shared() || !host()) {
@@ -226,15 +302,33 @@
       ) {
         return systemVideo();
       }
+      tries = confirmed = failedAt = preparing = 0;
+      load(!video.error);
+    }
+    function load(keep) {
+      broken = false;
       if (video.getAttribute('src') !== copies[copy]) video.src = copies[copy];
-      else if (video.error) video.load();
+      else if (!keep) video.load();
       if (current) video.currentTime = current;
+      moved = performance.now();
+      clearInterval(watch);
+      watch = setInterval(stalled, 1000);
       const attempt = ++last;
       video.play().catch((e) => {
         if (state !== 'playing' || last !== attempt || e.name === 'AbortError') return;
-        if (e.name === 'NotAllowedError') ready();
-        else mediaFailure();
+        if (video.error || video.networkState === 3) broke();
+        else ready(); // The browser wants another press.
       });
+    }
+    function broke() {
+      if (state !== 'playing' || native === api || broken) return;
+      if (video.error || video.networkState === 3) recover(video.error?.code || 4);
+    }
+    // A request that is never answered raises no error at all.
+    function stalled() {
+      if (state !== 'playing' || native === api) return clearInterval(watch);
+      if (video.paused || broken || video.readyState > 2) moved = performance.now();
+      else if (performance.now() - moved > 8000) recover(0);
     }
     const api = {
       ready,
@@ -244,12 +338,28 @@
           show('offline', 'Video unavailable', [button('Try again', () => choices(false))]);
         if (event === 'ended' || event === 'opened') ready();
         if (event === 'size') confirm(n);
-        if (event === 'failed' && state !== 'ready') choices(false);
+        if (event === 'failed' && state !== 'ready') {
+          // The system player starts only on a press, so it can't load again by itself.
+          if (native !== api) return choices(false);
+          const attempt = ++last;
+          reach(4).then((answer) => {
+            if (state !== 'playing' || last !== attempt) return;
+            if (answer === 'ok' && current < 0.5) choices(false);
+            else connectionLost();
+          });
+        }
       },
     };
     players.set(id, api);
     video.addEventListener('timeupdate', () => {
-      if (native !== api) current = video.currentTime || 0;
+      if (native === api || video.error || !video.readyState) return;
+      current = video.currentTime || 0;
+      moved = performance.now();
+      // It plays on: a later break gets its own tries.
+      if (current > failedAt + 1) tries = 0;
+    });
+    video.addEventListener('progress', () => {
+      moved = performance.now();
     });
     video.addEventListener('ended', () => {
       current = 0;
@@ -260,9 +370,7 @@
     });
     const failed = () => {
       const attempt = last;
-      setTimeout(() => {
-        if (attempt === last && native !== api && (video.error || video.networkState === 3)) mediaFailure();
-      }, 50);
+      setTimeout(() => attempt === last && broke(), 50);
     };
     video.addEventListener('error', failed, true);
     video.addEventListener('play', () => {
