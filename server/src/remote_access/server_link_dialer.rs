@@ -1048,10 +1048,12 @@ fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
         let mut tries = connect_back_tries()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // No try yet counts as one just now with no failures, which is due at once below.
+        // Subtracting the wait from `now` panicked in Windows' first minutes after a boot.
         let (last, failures) = tries
             .get(server_id)
             .copied()
-            .unwrap_or((Instant::now() - CONNECT_BACK_RETRY, 0));
+            .unwrap_or_else(|| (Instant::now(), 0));
         if failures >= CONNECT_BACK_MAX_TRIES
             || (failures > 0 && last.elapsed() < CONNECT_BACK_RETRY)
         {

@@ -17,7 +17,8 @@ USAGE
   ghostex coordinator status [--coordinator <ref> | --project-id <id> [--computer <name>]] [--full] [--json]
   ghostex coordinator status threads [--sleeping | --all] | thread <ref> | memory | usage
   ghostex coordinator answer "<subject>: <short answer>" --detail "<markdown>" [--link <url|label=url>]
-                              [--details "<markdown>"] [--availability "<pill>"] [--coordinator <ref>] [--json]
+                              [--details "<markdown>"] [--availability "<pill>"] [--review "<what to check>"]
+                              [--coordinator <ref>] [--json]
   ghostex coordinator suggest "<short idea>" [--detail "<why>"] [--coordinator <ref>] [--json]
   ghostex coordinator thread <ref>      Brief state and latest report headline
   ghostex coordinator panel show [--json] [--coordinator <ref>]
@@ -84,7 +85,7 @@ USAGE
                               [--note "<internal bookkeeping>"] [--landed main|app|release|phone|posted|none]
                               [--release <name>] [--link <url|path>] [--final] [--force] [--wake]
                               [--link-purpose request|approved-design|preview|report=<Live page url>]...
-                              [--status | --no-status] [--no-page] [--json]
+                              [--review "<what to check>"] [--status | --no-status] [--no-page] [--json]
   ghostex coordinator item drop <W7> [--json]
   ghostex coordinator item restore <W7> [--json]
   ghostex coordinator item edit <W7> [--title "<name>"] [--status <status>] [--link <url|path>]...
@@ -603,7 +604,12 @@ WORK ITEMS
   Inbox > Recent when the user just answered that item's Live page or ask
   (within 30 minutes). `--no-status` skips posting any status record at all,
   and inside a thread `--no-page` bypasses the unshown Live page check for
-  draft-only tasks.
+  draft-only tasks. `--review "<what to check>"` puts the card under Review,
+  above Finished, for work the user should look at, and shows the words on it. A
+  Live page of the same work already waits there, so no second card is posted
+  for it. Live pages, reports with pictures and work whose pull request
+  (`--link`) is not merged go to Review by themselves. The user's
+  Approve reaches you as a message and means go ahead: merge what was waiting.
   Items finished on `main` show as "in your app after the next rebuild" until rebuilt.
   Re-running done on an already-finished item is idempotent, and a follow-up thread
   that becomes active after done resurfaces the item as In progress (flagged in

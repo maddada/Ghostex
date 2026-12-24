@@ -934,6 +934,12 @@ impl GhostexGpuiApp {
             self.pending_notification_ask_session = None;
             return;
         }
+        // The panel opens over the middle of its chat, which an island sliding in is not at yet. This
+        // runs again once it is there.
+        #[cfg(not(ghostex_web))]
+        if self.islands_on_their_way(cx) {
+            return;
+        }
         let (target_id, item) = (target_id.clone(), item.clone());
         let matched = visible_session_ids.iter().copied().find(|shell_id| {
             self.workspace_terminal_key_for_shell_session(*shell_id)

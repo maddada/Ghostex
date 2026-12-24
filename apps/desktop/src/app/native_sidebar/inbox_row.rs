@@ -31,7 +31,7 @@ impl GhostexGpuiApp {
         let showing = self.inbox_showing();
         let list = self.gx_store.inbox.list();
         let count = list.count();
-        let waits = list.pings() + list.finished() > 0;
+        let waits = list.pings() + list.review() + list.finished() > 0;
         let insets = self.native_sidebar_side_insets(scale);
         let label = ghostex_i18n::tr(LABEL);
         let radius = px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale);

@@ -97,9 +97,10 @@ pub enum Width {
     Auto,
     /// The whole view, less a slice of each neighbour.
     Fill,
-    /// Set by dragging the gap: a fraction of the view.
+    /// What dragging a gap set in the first betas: a fraction of the view, rounded to half units
+    /// once the lane scrolls. Read from windows saved then, and never made any more.
     Custom(f32),
-    /// The same while the gap is still held: follows the pointer without snapping.
+    /// Set by dragging the gap: a fraction of the room, as it is.
     Dragged(f32),
 }
 
