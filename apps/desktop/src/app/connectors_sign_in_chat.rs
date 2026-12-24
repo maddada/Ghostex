@@ -52,14 +52,17 @@ impl GhostexGpuiApp {
                 });
                 return;
             };
+            // In Flow it goes to its popup right away (app/islands/popouts.rs).
             let _ = this.update(cx, |this, cx| {
-                this.gx_store_focus_created_session(
-                    &project_id,
-                    &session_id,
-                    false,
-                    Some("chat"),
-                    cx,
-                );
+                if !this.islands_on() {
+                    this.gx_store_focus_created_session(
+                        &project_id,
+                        &session_id,
+                        false,
+                        Some("chat"),
+                        cx,
+                    );
+                }
             });
             let delivered: Result<(), String> = async {
                 gx_rpc(
