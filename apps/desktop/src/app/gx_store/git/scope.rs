@@ -176,9 +176,13 @@ impl GhostexGpuiApp {
         })
     }
 
-    /// The project the titlebar shows, as the store's scoped id.
+    /// The project the titlebar shows, or the views while the window shows Flow, as the store's
+    /// scoped id.
     pub(crate) fn git_active_scoped_project_id(&self) -> Option<String> {
-        self.gpui_app_modal_active_project_id()
-            .filter(|project_id| !project_id.trim().is_empty())
+        #[cfg(not(ghostex_web))]
+        let project_id = self.view_project_id().map(str::to_string);
+        #[cfg(ghostex_web)]
+        let project_id = self.gpui_app_modal_active_project_id();
+        project_id.filter(|project_id| !project_id.trim().is_empty())
     }
 }

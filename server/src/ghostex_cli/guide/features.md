@@ -12214,7 +12214,8 @@ and under **Web pages** the pages open in no lane. Point at a lane or at No proj
 chat there. **New chat** in another Space starts one in the project you are in.
 
 **New pane**, right under New chat at the top of the Flow sidebar, opens a movable view island next
-to your chats where you can pick Files, Changes, Project Board or Automate. A website opens as a page
+to your chats where you can pick Files, Changes, Project Board or Automate. They show the project of
+the chat you are in, and follow you to the next one. A website opens as a page
 of its own in a lane, and the Code view and extensions open in Classic. Use **+** in the island's bar
 to add more views as tabs inside that same island, drag a tab out to split it into its own island, or
 drag the island anywhere in the lane or to another lane.

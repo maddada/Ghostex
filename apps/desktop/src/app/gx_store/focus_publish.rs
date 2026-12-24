@@ -211,6 +211,7 @@ impl GhostexGpuiApp {
     /// the window shows Islands today's window keeps what it had: leaving Islands publishes again.
     pub(crate) fn gx_store_publish_workspace_focus(&mut self, cx: &mut gpui::Context<Self>) {
         if self.islands_on() {
+            self.islands_follow_project(cx);
             return;
         }
         if self.gx_store.focus_publish.publishing {

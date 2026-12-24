@@ -355,6 +355,8 @@ pub(crate) struct NativeChatView {
     pub(super) maximized_opening: bool,
     /// True while this session's pane is off screen: its modal windows stay closed, and the state behind them waits for the pane to come back.
     pub(super) pane_hidden: bool,
+    /// Its document stands still (`set_document_paused`).
+    pub(super) document_paused: bool,
     pub(crate) main_window: Option<gpui::AnyWindowHandle>,
     /// The native view of `main_window`, which the chat's own child windows attach to and are placed in.
     pub(super) drawn_native_view: Option<*mut std::ffi::c_void>,
@@ -1035,6 +1037,7 @@ impl NativeChatView {
             maximized_wanted: false,
             maximized_opening: false,
             pane_hidden: false,
+            document_paused: false,
             main_window: None,
             drawn_native_view: None,
             drawn_window_size: gpui::Size::default(),
@@ -1996,6 +1999,7 @@ impl NativeChatView {
         if saw_drained
             && (dock_changed || self.snapshot["workDock"].is_object())
             && !self.config.sidebar_session_id.is_empty()
+            && !self.document_paused
         {
             let ping_count = self.snapshot["workDock"]["pingCount"].as_u64().unwrap_or(0);
             let async_q = u64::from(self.snapshot["asyncQuestion"].is_object());
