@@ -86,10 +86,10 @@ impl GhostexGpuiApp {
             return ComputerGlyph::PLAIN;
         }
         ComputerGlyph::bare(match systems.get(&machine.id).copied() {
-            Some("windows") => "titlebar/brand-windows.svg",
-            Some("macos") => "titlebar/brand-apple.svg",
-            Some("linux") => "titlebar/brand-linux.svg",
-            _ => "titlebar/cloud.svg",
+            Some("windows") => "titlebar/computers/brand-windows.svg",
+            Some("macos") => "titlebar/computers/brand-apple.svg",
+            Some("linux") => "titlebar/computers/brand-linux.svg",
+            _ => "titlebar/computers/cloud.svg",
         })
     }
 

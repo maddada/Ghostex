@@ -175,3 +175,23 @@ pub(crate) fn with_recall(paths: &GxserverPaths, bot: &Bot, task: &str, message:
         None => message.to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_the_task_without_the_recall_line() {
+        let folder = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(folder.path().join("memory")).expect("memory folder");
+        std::fs::write(
+            folder.path().join("memory/vendors.md"),
+            "# Vendors\n\nAcme and Globex are the two vendors we compare.\n",
+        )
+        .expect("topic");
+        let task = "Compare the vendors Acme and Globex.";
+        let line = line_for(folder.path(), task).expect("a recall line");
+        shows(&format!("{task}\n\n{line}"), task);
+    }
+}

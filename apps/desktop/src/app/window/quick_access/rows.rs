@@ -271,19 +271,24 @@ fn row_text_marked(
                 .gap(px(4.0))
                 .items_center()
                 .self_center()
-                .child(if subtitle_letters.is_empty() {
-                    quick_access_icon(subtitle_icon, 12.0, p.muted)
-                } else {
-                    // The computer's letters on its icon, taking no more height than the icon.
-                    lettered_mark(
-                        quick_access_icon(subtitle_icon, LETTERED_MARK_SIZE, p.muted),
-                        subtitle_letters.to_string(),
-                        hsla(p.muted),
-                        MODAL_MONO_FONT,
-                        1.0,
-                    )
-                    .my(px((12.0 - LETTERED_MARK_SIZE) / 2.0))
-                    .into_any_element()
+                .child({
+                    // A computer's icon, as large with letters as without, in a 12px line.
+                    let icon = quick_access_icon(subtitle_icon, LETTERED_MARK_SIZE, p.muted);
+                    div()
+                        .flex_shrink_0()
+                        .my(px((12.0 - LETTERED_MARK_SIZE) / 2.0))
+                        .child(if subtitle_letters.is_empty() {
+                            icon
+                        } else {
+                            lettered_mark(
+                                icon,
+                                subtitle_letters.to_string(),
+                                hsla(p.muted),
+                                MODAL_MONO_FONT,
+                                1.0,
+                            )
+                            .into_any_element()
+                        })
                 })
                 .child(text)
         }))

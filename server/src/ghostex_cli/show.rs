@@ -585,6 +585,9 @@ struct ShowPage {
 fn local_page(file: &str) -> CliResult<ShowPage> {
     let path = absolute_path(file);
     let source = read_source(&path)?;
+    if let Some(refusal) = crate::visual_pages::doubled_page_refusal(&source) {
+        return Err(CliError::Other(refusal));
+    }
     let fixed = autofix_page(&source);
     let base_dir = path.parent().unwrap_or(Path::new("/"));
     let prepared = prepare_page(&fixed.html, base_dir).map_err(|error| {

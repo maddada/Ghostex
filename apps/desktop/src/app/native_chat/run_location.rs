@@ -15,9 +15,9 @@ use serde_json::json;
 /// The chip glyphs, the New Thread picker's.
 fn icon_path(icon: &str) -> &'static str {
     match icon {
-        "computer" => "titlebar/device-desktop.svg",
-        "server" => "titlebar/server.svg",
-        "cloud" => "titlebar/cloud.svg",
+        "computer" => "titlebar/computers/device-desktop.svg",
+        "server" => "titlebar/computers/server.svg",
+        "cloud" => "titlebar/computers/cloud.svg",
         _ => "titlebar/box.svg",
     }
 }

@@ -388,7 +388,7 @@ impl GhostexGpuiApp {
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| "Cloud Box".to_string());
             return ComputerMark {
-                icon: ComputerGlyph::bare("titlebar/cloud.svg"),
+                icon: ComputerGlyph::bare("titlebar/computers/cloud.svg"),
                 name,
             };
         }
@@ -958,7 +958,7 @@ impl GhostexGpuiApp {
         let default_local = defaults
             .get(LOCAL_MACHINE_ID)
             .cloned()
-            .unwrap_or_else(|| json!("titlebar/device-desktop.svg"));
+            .unwrap_or_else(|| json!("titlebar/computers/device-desktop.svg"));
         self.dispatch_open_gpui_app_modal_message(
             json!({
                 "type": "computerIcons",

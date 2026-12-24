@@ -2,7 +2,7 @@
 //! its icon. Every place that shows either draws it here.
 //!
 //! CDXC:RemoteMachines 2026-12-24 DECISION:
-//! User, of the two Macs in the Workers list: "wish we can add 2 characters to indicate each one like we do for accounts (exactly same look as that but for machine icons this time)". The logo grows to 19.2px and fades to 30%, the letters are centred on it, 11px semibold in a monospace font. A computer's icon and letters take the colour its icon has in that place (red while it is offline); without letters the icon is drawn as before.
+//! User, of the two Macs in the Workers list: "wish we can add 2 characters to indicate each one like we do for accounts (exactly same look as that but for machine icons this time)". The logo grows to 19.2px and fades to 30%, the letters are centred on it, 11px semibold in a monospace font. A computer's icon and letters take the colour its icon has in that place (red while it is offline). Without letters the icon keeps that size, so every computer's icon is as large as the next one (gx-core computer_icons.rs, 2026-12-24).
 //! SEE-ALSO: packages/gx-core/src/computer_letters.rs (which letters fit), `InlineLinkMark::LetteredIcon` and `InlineReplacementMark::LetteredIcon` in .dependencies/gpui-component (the same drawing inside a line of text), apps/mobile/app/src/components/common/LetteredMark.tsx (the phone).
 
 use std::collections::BTreeSet;
@@ -56,6 +56,11 @@ pub(crate) fn lettered_mark(
         )
 }
 
+/// Whether `asset` is one of the drawings computers wear (gx-core computer_icons.rs).
+pub(crate) fn is_computer_asset(asset: &str) -> bool {
+    asset.starts_with("titlebar/computers/")
+}
+
 /// How a computer's icon looks: its drawing and the letters set on it, empty when none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ComputerGlyph {
@@ -65,7 +70,7 @@ pub(crate) struct ComputerGlyph {
 
 impl ComputerGlyph {
     /// A computer nothing is known of.
-    pub(crate) const PLAIN: Self = Self::bare("titlebar/device-desktop.svg");
+    pub(crate) const PLAIN: Self = Self::bare("titlebar/computers/device-desktop.svg");
 
     /// A drawing without letters.
     pub(crate) const fn bare(asset: &'static str) -> Self {
@@ -92,18 +97,24 @@ impl ComputerGlyph {
         Self { asset, letters }
     }
 
-    /// The zoom a lettered icon is drawn at where a plain one is `size` wide: the mark's own size
+    /// A computer's icon, which is drawn as large without letters as with them. A box, a folder or
+    /// a branch in the same place is not one.
+    fn is_computer(&self) -> bool {
+        !self.letters.is_empty() || is_computer_asset(self.asset)
+    }
+
+    /// The zoom a computer's icon is drawn at where a plain one is `size` wide: the mark's own size
     /// at that place's `scale`, or the plain icon's where that is larger.
     fn mark_scale(&self, size: f32, scale: f32) -> f32 {
         scale.max(size / LETTERED_MARK_SIZE)
     }
 
-    /// How wide the icon is where a plain one is `size` wide (`size` with the zoom in it).
+    /// How wide the icon is where one that is no computer's is `size` wide (`size` with the zoom in it).
     pub(crate) fn width(&self, size: f32, scale: f32) -> f32 {
-        if self.letters.is_empty() {
-            size
-        } else {
+        if self.is_computer() {
             LETTERED_MARK_SIZE * self.mark_scale(size, scale)
+        } else {
+            size
         }
     }
 
@@ -123,8 +134,8 @@ impl ComputerGlyph {
         })
     }
 
-    /// The icon in `color`, `size` wide when it has no letters. With letters it is wider, but takes
-    /// no more height than the plain icon, so no row it stands in grows.
+    /// The icon in `color`, `size` wide when it is no computer's. A computer's is wider, but takes
+    /// no more height than that, so no row it stands in grows.
     pub(crate) fn element(self, size: f32, scale: f32, color: Hsla) -> AnyElement {
         self.element_in(size, scale, color, MODAL_MONO_FONT)
     }
@@ -144,7 +155,7 @@ impl ComputerGlyph {
             .flex_shrink_0()
             .text_color(color);
         if self.letters.is_empty() {
-            return icon.into_any_element();
+            return icon.my(px((size - width) / 2.0)).into_any_element();
         }
         lettered_mark(
             icon,
@@ -164,11 +175,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn letters_widen_the_icon_and_nothing_else_does() {
-        let plain = ComputerGlyph::new("titlebar/brand-apple.svg", None);
-        assert_eq!(plain, ComputerGlyph::bare("titlebar/brand-apple.svg"));
-        assert_eq!(plain.width(12.0, 1.0), 12.0);
-        let lettered = ComputerGlyph::new("titlebar/brand-apple.svg", Some(" 14 "));
+    fn every_computer_icon_is_as_large_as_the_next() {
+        let plain = ComputerGlyph::new("titlebar/computers/brand-apple.svg", None);
+        assert_eq!(
+            plain,
+            ComputerGlyph::bare("titlebar/computers/brand-apple.svg")
+        );
+        assert_eq!(plain.width(12.0, 1.0), LETTERED_MARK_SIZE);
+        assert_eq!(
+            ComputerGlyph::bare("titlebar/box.svg").width(12.0, 1.0),
+            12.0
+        );
+        let lettered = ComputerGlyph::new("titlebar/computers/brand-apple.svg", Some(" 14 "));
         assert_eq!(lettered.letters, "14");
         assert_eq!(lettered.width(12.0, 1.0), LETTERED_MARK_SIZE);
         assert_eq!(lettered.width(24.0, 2.0), LETTERED_MARK_SIZE * 2.0);
@@ -178,8 +196,8 @@ mod tests {
 
     #[test]
     fn the_same_letters_are_the_same_glyph() {
-        let one = ComputerGlyph::new("titlebar/brand-apple.svg", Some("16"));
-        let two = ComputerGlyph::new("titlebar/brand-apple.svg", Some("16x"));
+        let one = ComputerGlyph::new("titlebar/computers/brand-apple.svg", Some("16"));
+        let two = ComputerGlyph::new("titlebar/computers/brand-apple.svg", Some("16x"));
         assert_eq!(one, two);
         assert!(std::ptr::eq(one.letters, two.letters));
     }

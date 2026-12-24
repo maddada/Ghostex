@@ -142,14 +142,14 @@ fn icon_path(name: &str) -> String {
 fn machine_icon(pill: &Value) -> ComputerGlyph {
     let machine = &pill["machine"];
     match machine["kind"].as_str() {
-        Some("cloudBox") => ComputerGlyph::bare("titlebar/cloud.svg"),
+        Some("cloudBox") => ComputerGlyph::bare("titlebar/computers/cloud.svg"),
         Some("box") => ComputerGlyph::bare("titlebar/box.svg"),
         Some("remote") => machine["serverId"]
             .as_str()
             .map(crate::app::gx_chat::session_directory::computer_icon)
             // An unknown computer's mark is the plain desktop, which reads as this computer.
             .filter(|icon| *icon != ComputerGlyph::PLAIN)
-            .unwrap_or(ComputerGlyph::bare("titlebar/server.svg")),
+            .unwrap_or(ComputerGlyph::bare("titlebar/computers/server.svg")),
         _ => crate::app::gx_chat::session_directory::this_computer_icon()
             .unwrap_or(ComputerGlyph::PLAIN),
     }

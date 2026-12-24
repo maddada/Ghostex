@@ -142,7 +142,7 @@ pub(crate) fn machine_icon(machine_id: &str) -> ComputerGlyph {
 pub(crate) fn place_icon(machine_id: &str) -> ComputerGlyph {
     let icon = machine_icon(machine_id);
     if icon == ComputerGlyph::PLAIN && machine_id != ghostex_gx_core::LOCAL_MACHINE_ID {
-        ComputerGlyph::bare("titlebar/server.svg")
+        ComputerGlyph::bare("titlebar/computers/server.svg")
     } else {
         icon
     }

@@ -288,14 +288,14 @@ pub(super) fn computer_short_name_field(
 }
 
 /// The drawing a computer wears unpicked until the app says its system.
-const UNKNOWN_DEFAULT_ASSET: &str = "titlebar/device-desktop.svg";
+const UNKNOWN_DEFAULT_ASSET: &str = "titlebar/computers/device-desktop.svg";
 
 /// One entry of the icon dropdown: `None` goes back to the system's logo.
 type IconEntry = Option<&'static ghostex_gx_core::computer_icons::ComputerIcon>;
 
 /// Whether an icon is one of the systems' logos (the dropdown's first grid).
 fn is_system_logo(icon: &ghostex_gx_core::computer_icons::ComputerIcon) -> bool {
-    icon.asset.starts_with("titlebar/brand-")
+    icon.asset.starts_with("titlebar/computers/brand-")
 }
 
 /// The dropdown's entries the filter keeps, in the order they are drawn: the system logo row,
