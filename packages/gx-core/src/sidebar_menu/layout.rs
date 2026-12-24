@@ -481,7 +481,9 @@ fn nodes(ids: &[&'static str]) -> Vec<LayoutNode> {
 /// Links, Side Chat and Attach, then Files, Changes, New Terminal and Search, so a project's files
 /// and changes are one tap closer. Attach and Search leave the rows below, so Close still fits on
 /// the smallest iPhone. Supersedes the grouping above for Files, Changes, New Terminal and
-/// Branches. Branches stands beside Fork because it lists this chat's forks, not Git's branches.
+/// Branches. In this menu alone it also supersedes the one quick row and the one name per action of
+/// 2026-11-20 (top of this file): there are two rows, and Attach and Search show a shorter name on
+/// their tile. Branches stands beside Fork because it lists this chat's forks, not Git's branches.
 /// `chatToolbar` still stands for Attach too: a phone page without the tile draws it there.
 fn phone_chat_more() -> Vec<LayoutNode> {
     use LayoutNode::{Group, Row, Separator};
