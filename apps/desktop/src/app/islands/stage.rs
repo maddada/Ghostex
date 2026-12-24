@@ -8,11 +8,11 @@ use std::time::Instant;
 
 use ghostex_islands_core::{
     Action, Content, ContentId, Focus, Frame, IslandFrame, LaneId, Lanes, Rect, Row, Scene, Size,
-    TabId, Was,
+    TabId, TileId, Was,
 };
 use gpui::{
     Bounds, Context, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Render, SharedString, Styled as _, Task, Window, div,
+    Pixels, Point, Render, SharedString, Styled as _, Task, Window, div,
 };
 
 use super::body::Body;
@@ -73,6 +73,18 @@ pub(crate) struct OtherViewAsked(pub(super) ContentId);
 /// A menu row wants the session in a window of its own.
 pub(crate) struct PopOutAsked(pub(super) ContentId);
 
+/// The three-dot menu button on a chat island's bar was pressed.
+#[derive(Clone)]
+pub(crate) struct ChatMenuAsked {
+    pub(super) tile: TileId,
+    pub(super) content: ContentId,
+    pub(super) both: bool,
+    pub(super) button: Option<Bounds<Pixels>>,
+    pub(super) press: Option<Point<Pixels>>,
+    pub(super) position: Point<Pixels>,
+    pub(super) room: Bounds<Pixels>,
+}
+
 /// Where the window is among its lanes, as `StageChanged` last said.
 #[derive(Clone, Copy, PartialEq)]
 struct Whereabouts {
@@ -124,6 +136,9 @@ pub(crate) struct IslandsStage {
     pub(super) pictures: RefCell<Pictures>,
     /// Where the islands are, for the ground's tint to leave out.
     pub(super) ground_cards: GroundCards,
+    /// The trigger id of the currently open native menu, so a chat island's bar keeps its buttons
+    /// visible while its menu is open.
+    pub(super) open_menu_trigger: Option<String>,
 }
 
 /// The islands stopped sliding, so what waited for that can go on.
@@ -139,6 +154,7 @@ impl EventEmitter<KeyboardLeft> for IslandsStage {}
 impl EventEmitter<CloseAsked> for IslandsStage {}
 impl EventEmitter<OtherViewAsked> for IslandsStage {}
 impl EventEmitter<PopOutAsked> for IslandsStage {}
+impl EventEmitter<ChatMenuAsked> for IslandsStage {}
 impl EventEmitter<PageAsked> for IslandsStage {}
 
 impl IslandsStage {
@@ -169,6 +185,7 @@ impl IslandsStage {
             busy: Rc::default(),
             pictures: RefCell::default(),
             ground_cards: GroundCards::default(),
+            open_menu_trigger: None,
         }
     }
 

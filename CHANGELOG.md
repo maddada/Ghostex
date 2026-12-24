@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Flow: a three-dot menu next to the close button on every chat island.** Hover the top right of a chat island and click the three dots to open the chat's menu right there, without leaving the island or right-clicking its bar.
 - **One chat, whichever agent or computer it's on.** Pick another agent's model and the same chat goes on with it: same row, same title, same place, everything you both said still there. A line shows where it changed, like "Switched from Claude to Codex". Switch back and the first agent picks up its own conversation, with only what it missed. Ghostex asks first only while the agent is working.
 - **Coordinators, their threads, GBots, Ghostex AI and Cloud Box chats change agent in the same chat too.** A coordinator keeps its goal, memory and threads, a thread its task, a GBot its instructions and approval level. Change Agent on Ghostex AI no longer starts a new chat. When a thread runs out of usage, Switch to Claude (or Codex) carries the same thread on.
 - **Move a chat to another project or computer.** Click the pill above the chat box that names the project, then the project or the computer. The same chat opens there with its history, unsent text, pictures and files. Your code stays where it is, and Ghostex says so when the branches differ.
