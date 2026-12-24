@@ -478,12 +478,16 @@ fn announce(state: &AppState, db: &rusqlite::Connection, project_id: &str, sessi
 /// CDXC:LivePages 2026-12-24 WHY:
 /// Only a running session's chat is read again on its own, so a sleeping coordinator kept the rows written before linked pages had an address (session_chat_open_questions.rs `linked_pages`), and a tap on them still said "That question isn't in this chat any more." after the update. So the rows are put right as they are sent, too.
 fn repair_linked_pages(root_dir: &std::path::Path, entries: &mut [ResourceEntry]) {
-    let bases: Vec<(String, String)> = entries
+    let bases: Vec<(String, String, bool)> = entries
         .iter()
-        .filter(|entry| entry.kind == "page" && entry.linked_from.is_some())
+        .filter(|entry| entry.kind == "page")
         .filter_map(|entry| {
             let base = entry.url.as_deref()?.rsplit_once("/visual/")?.0;
-            Some((entry.id.clone(), base.to_string()))
+            Some((
+                entry.id.clone(),
+                base.to_string(),
+                entry.linked_from.is_some(),
+            ))
         })
         .collect();
     for entry in entries.iter_mut().filter(|entry| {
@@ -495,9 +499,9 @@ fn repair_linked_pages(root_dir: &std::path::Path, entries: &mut [ResourceEntry]
             // Its cover's, else any page's this gxserver stored: they share its address.
             entry.url = bases
                 .iter()
-                .find(|(id, _)| Some(id) == entry.linked_from.as_ref())
-                .or(bases.first())
-                .map(|(_, base)| format!("{base}/visual/{}", entry.id));
+                .find(|(id, ..)| Some(id) == entry.linked_from.as_ref())
+                .or(bases.iter().find(|(.., stored_here)| *stored_here))
+                .map(|(_, base, _)| format!("{base}/visual/{}", entry.id));
         }
     }
 }

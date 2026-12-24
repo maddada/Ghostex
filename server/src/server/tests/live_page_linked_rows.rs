@@ -275,6 +275,27 @@ async fn two_linked_pages_never_share_a_tag() {
     );
 }
 
+/// A page a link made before links numbered them, opened from its row.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_linked_page_gets_its_numbers_when_it_is_opened() {
+    let linked = Linked::new().await;
+    let stored = linked
+        .state
+        .paths
+        .root_dir
+        .join(format!("visual-pages/{}.html", linked.page));
+    let html = std::fs::read_to_string(&stored).expect("stored page");
+    let older = html
+        .replace("tag=\"Q2\"", "tag=\"auto\"")
+        .replace("tag=\"Q3\"", "tag=\"auto\"");
+    assert_ne!(older, html);
+    std::fs::write(&stored, older).expect("older page");
+    assert!(linked.entry().tags.is_empty());
+    let opened = linked.get(&format!("/visual/{}", linked.page)).await;
+    assert_eq!(opened.status(), StatusCode::OK);
+    assert_eq!(linked.entry().tags.len(), 2);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_linked_page_that_is_gone_leaves_the_list_and_says_so() {
     let linked = Linked::new().await;

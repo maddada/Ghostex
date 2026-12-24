@@ -683,7 +683,13 @@ pub(super) fn rewrite_question_tags_if_needed(
         || html.contains("tag=\"AUTO\"")
         || html.contains("tag=\"Q?\"")
         || html.contains("tag='Q?'")
-        || html.contains("tag=\"\"");
+        || html.contains("tag=\"\"")
+        || super::questions::parse_questions(html)
+            .iter()
+            .any(|question| {
+                !question.tag.trim().is_empty()
+                    && super::question_numbers::is_placeholder(&question.tag)
+            });
     let has_missing_tag = has_question_without_tag(html)
         && (retag_collisions || crate::coordinators::is_coordinator_v2(&db, owner));
     if !has_placeholder && !has_collision && !has_missing_tag {
@@ -766,17 +772,7 @@ pub(super) fn rewrite_question_tags_if_needed(
         cursor = end;
     }
     out.push_str(&html[cursor..]);
-    for (old_tag, new_tag) in remapped {
-        out = out
-            .replace(
-                &format!("data-question=\"{old_tag}\""),
-                &format!("data-question=\"{new_tag}\""),
-            )
-            .replace(
-                &format!("data-question='{old_tag}'"),
-                &format!("data-question='{new_tag}'"),
-            );
-    }
+    out = super::question_numbers::rename_references(&out, &remapped.into_iter().collect());
     (out, assigned)
 }
 
@@ -835,17 +831,7 @@ pub(crate) fn rewrite_stored_page_tags(
         return Ok(false);
     }
     out.push_str(&html[cursor..]);
-    for (old_tag, new_tag) in applied {
-        out = out
-            .replace(
-                &format!("data-question=\"{old_tag}\""),
-                &format!("data-question=\"{new_tag}\""),
-            )
-            .replace(
-                &format!("data-question='{old_tag}'"),
-                &format!("data-question='{new_tag}'"),
-            );
-    }
+    out = super::question_numbers::rename_references(&out, &applied.into_iter().collect());
     let mtime = super::store::read_record(gxserver_state_dir, id)
         .and_then(|rec| rec.get("sourceModifiedMs").and_then(Value::as_u64));
     super::store::replace_page_html(gxserver_state_dir, id, &out, mtime).map_err(
@@ -1176,8 +1162,8 @@ pub(super) fn taken_tag_refusal(
         .iter()
         .filter_map(|id| published_page_summary(&state.paths.root_dir, id, &key.0, &key.1))
         .collect();
-    // The sections opened through links on this chat's pages, each with whether it is this file's
-    // own unanswered page.
+    // The sections opened through links on this chat's pages, each with whether its tags are this
+    // page's to take: an unanswered page of this file.
     let linked: Vec<(super::file_page::LinkedPageSummary, bool)> =
         crate::session_chat_open_questions::read_linked_page_ids(&db, &key.0, &key.1)
             .iter()
@@ -1186,6 +1172,13 @@ pub(super) fn taken_tag_refusal(
                 let page = super::file_page::linked_page_summary(root, id, &key.0, &key.1)?;
                 let own = !page.answered
                     && same_source_file(source, page_source_path(root, id).as_deref());
+                // One `--replaces` names passes its tags on, as a published page does.
+                let own = own
+                    || (!page.answered
+                        && replaces
+                            .iter()
+                            .filter_map(|text| super::retire::page_id_of(text))
+                            .any(|old| old.eq_ignore_ascii_case(id)));
                 Some((page, own))
             })
             .collect();

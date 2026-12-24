@@ -100,7 +100,7 @@ pub(crate) use publish::{
     visual_block_for_published_page, PublishedPageSummaryRead,
     PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES, PUBLISH_VISUAL_PAGE_ENDPOINT,
 };
-pub(crate) use question_numbers::number_stored_page;
+pub(crate) use question_numbers::{number_opened_page, number_stored_page};
 pub(crate) use questions::{
     page_answered, page_overview, page_question_counts, page_questions, page_title,
     stored_page_tags, written_questions,

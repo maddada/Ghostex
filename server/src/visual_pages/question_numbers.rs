@@ -154,30 +154,61 @@ fn retagged(html: &str, tag: impl Fn(&PageQuestion) -> Option<String>) -> String
         })
         .map(|question| (question.tag, question.key))
         .collect();
-    let mut out = with_tags(html, tag);
+    let out = with_tags(html, tag);
+    rename_references(&out, &renamed)
+}
+
+/// `html` with each row that names a question (`data-question`, or `question` on a row) by a key
+/// of `renamed` naming it by that entry's value instead. Each is changed once, so Q1 to Q2 beside
+/// Q2 to Q3 mixes nothing up.
+pub(super) fn rename_references(html: &str, renamed: &HashMap<String, String>) -> String {
     if renamed.is_empty() {
-        return out;
+        return html.to_string();
     }
-    for quote in ['"', '\''] {
-        let opening = format!("question={quote}");
-        let mut parts = out.split(opening.as_str());
-        let mut next = parts.next().unwrap_or_default().to_string();
-        for part in parts {
-            // `data-question` on any row, or a `<gx-pick>`'s own `question`.
-            let names_a_question = next.ends_with("data-") || next.ends_with(char::is_whitespace);
-            next.push_str(&opening);
-            match part.split_once(quote) {
-                Some((value, rest)) if names_a_question && renamed.contains_key(value.trim()) => {
-                    next.push_str(&escaped(&renamed[value.trim()]));
-                    next.push(quote);
-                    next.push_str(rest);
-                }
-                _ => next.push_str(part),
+    let mut out = String::with_capacity(html.len());
+    let mut copied = 0;
+    for token in tokens(html) {
+        let Token::Start(tag) = token else { continue };
+        if tag.name == "gx-question" {
+            continue;
+        }
+        let mut found: Vec<Range<usize>> = ["question", "data-question"]
+            .into_iter()
+            .filter_map(|name| attribute_value(&html[tag.start..tag.end], name))
+            .collect();
+        found.sort_by_key(|range| range.start);
+        for range in found {
+            let (from, to) = (tag.start + range.start, tag.start + range.end);
+            if let Some(new) = renamed.get(html[from..to].trim()) {
+                out.push_str(&html[copied..from]);
+                out.push_str(&escaped(new));
+                copied = to;
             }
         }
-        out = next;
     }
+    out.push_str(&html[copied..]);
     out
+}
+
+/// Where the quoted value of attribute `name` sits in a start tag, as questions.rs `attribute`
+/// reads it.
+fn attribute_value(head: &str, name: &str) -> Option<Range<usize>> {
+    let mut at = 0;
+    while let Some(found) = head[at..].find(name) {
+        let start = at + found;
+        at = start + name.len();
+        if !head[..start].ends_with(char::is_whitespace) {
+            continue;
+        }
+        let Some(value) = head[at..].trim_start().strip_prefix('=') else {
+            continue;
+        };
+        let value = value.trim_start();
+        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let from = head.len() - value.len() + 1;
+        return Some(from..from + head[from..].find(quote)?);
+    }
+    None
 }
 
 fn escaped(text: &str) -> String {
@@ -243,6 +274,19 @@ fn question_places(html: &str) -> Vec<Range<usize>> {
     places
 }
 
+/// [`number_stored_page`] for a page about to be opened at its own address (`/visual/<id>`).
+pub(crate) async fn number_opened_page(state: &std::sync::Arc<AppState>, path: &str) {
+    let Some(id) = path
+        .strip_prefix(super::VISUAL_PAGE_ROUTE_PREFIX)
+        .filter(|id| super::store::is_page_id(id))
+        .map(str::to_string)
+    else {
+        return;
+    };
+    let state = state.clone();
+    let _ = tokio::task::spawn_blocking(move || number_stored_page(&state, &id)).await;
+}
+
 /// Whether a written tag only asks for a number (`auto`, `Q?`, or nothing).
 pub(super) fn is_placeholder(tag: &str) -> bool {
     let tag = tag.trim();
@@ -302,10 +346,24 @@ mod tests {
     #[test]
     fn a_new_question_on_a_linked_page_never_takes_a_number_another_one_has() {
         let stored = page("<gx-question tag=\"Q2\" name=\"a\"></gx-question>");
-        let again = page("<gx-question tag=\"Q1\" name=\"a\"></gx-question><gx-question tag=\"Q2\" title=\"B's?\"></gx-question><gx-pick data-question=\"Q2\"></gx-pick><gx-pick question='Q1'></gx-pick>");
+        let again = page("<gx-question tag=\"Q1\" name=\"a\"></gx-question><gx-question tag=\"Q2\" title=\"B's?\"></gx-question><gx-pick data-question=\"Q2\"></gx-pick><gx-pick question = 'Q1'></gx-pick>");
         assert_eq!(
             keep(&stored, &again, true),
-            page("<gx-question tag=\"Q2\" name=\"a\"></gx-question><gx-question tag=\"auto\" title=\"B's?\"></gx-question><gx-pick data-question=\"B&#39;s?\"></gx-pick><gx-pick question='a'></gx-pick>")
+            page("<gx-question tag=\"Q2\" name=\"a\"></gx-question><gx-question tag=\"auto\" title=\"B's?\"></gx-question><gx-pick data-question=\"B&#39;s?\"></gx-pick><gx-pick question = 'a'></gx-pick>")
+        );
+    }
+
+    #[test]
+    fn references_are_renamed_once() {
+        let renamed = [("Q1", "Q2"), ("Q2", "Q3")]
+            .map(|(old, new)| (old.to_string(), new.to_string()))
+            .into();
+        assert_eq!(
+            rename_references(
+                "<p data-question=\"Q1\"></p><gx-pick question='Q2'></gx-pick><p>question=\"Q1\"</p>",
+                &renamed
+            ),
+            "<p data-question=\"Q2\"></p><gx-pick question='Q3'></gx-pick><p>question=\"Q1\"</p>"
         );
     }
 }
