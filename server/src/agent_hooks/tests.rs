@@ -668,6 +668,32 @@ fn an_omp_ask_needs_the_user_and_other_pre_tool_events_keep_working() {
     );
 }
 
+/// Rovo Dev's `on_tool_permission` fires while it waits for the user to allow a tool, the wait
+/// Claude's and Codex's PermissionRequest report; its finished and failed turns stay idle.
+#[test]
+fn rovo_devs_tool_permission_request_needs_the_user() {
+    let activity = |event: &str| {
+        activity_for_hook_event(
+            "rovodev",
+            event,
+            &json!({
+                "session_id": "5f0c2a8e-1b7d-4c39-9e64-2d8a7b3f1c05",
+                "transcript_path": null,
+                "cwd": "/tmp/project",
+                "timestamp": "2026-12-21T04:30:00.000000+00:00",
+                "hook_event_name": event,
+                "attributes": {}
+            }),
+        )
+    };
+    assert_eq!(
+        activity("on_tool_permission"),
+        Some("attention".to_string())
+    );
+    assert_eq!(activity("on_complete"), Some("idle".to_string()));
+    assert_eq!(activity("on_error"), Some("idle".to_string()));
+}
+
 #[test]
 fn hook_session_sidecar_migration_keeps_the_newest_identity_rows() {
     let temp = tempfile::tempdir().expect("tempdir");
