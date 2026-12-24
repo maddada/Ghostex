@@ -12032,9 +12032,10 @@ changes nothing in either, and each window remembers what was open in it. The fi
 Flow opens with the chat you had open in Classic.
 
 Lanes in the sidebar: Flow lists the lanes of the Space you picked, the same Spaces as in
-Classic, each with its chats under it. Projects you put in a Group are one lane, and dropping a
-project on another in Classic makes them one. They come in the order Classic has their
-projects until you drag one. A lane's row is its coordinator, with the crown, and a
+Classic, each with its chats under it. Every project is a lane, also one in a Group, and Groups
+themselves are not shown. They come in the order Classic has their projects until you drag one.
+The chats of a computer that is not connected stay in the list, faded, and can't be opened until
+it is back. A lane's row is its coordinator, with the crown, and a
 click on it goes to the lane and opens the coordinator. A lane without one opens an empty
 chat, and your first message there starts its coordinator. Point at the crown and click the
 arrow to fold a lane; folded, it shows the most urgent state of its chats and the mark of an

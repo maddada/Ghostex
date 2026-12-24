@@ -908,13 +908,6 @@ impl SidebarViewModel {
                     store,
                     places,
                     &effective.ui.collapse.expanded_coordinators,
-                    &|| {
-                        let own = machine_collections(store, effective, &machine);
-                        match merging {
-                            true => super::merged::union_documents(store, effective, None, own).1,
-                            false => own,
-                        }
-                    },
                 );
             }
             super::thread_fold::fold_cross_project_threads(&mut plans, &mut drawn_focus, &placed);

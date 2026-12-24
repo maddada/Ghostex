@@ -18,7 +18,8 @@
 - **Flow: the sidebar follows you.** Go to another chat or lane by keys or a swipe, and the list scrolls to it when it is out of sight.
 - **Drag a chat, a coordinator too, wherever you want it in the sidebar.** Drop it on another project to put it there, or between two to give it a place of its own, with the threads it started. In Flow that is a lane of its own. Only its place changes: it keeps working in its own project, and Undo or a drop on that project puts it back. Right-click does it too: Show under project in Classic, Move to lane in Flow. To make a chat work in another project, right-click it and choose Move to project.
 - **Home is the first Space.** Ghostex AI and the chats without a project are there, in Classic and in Flow, so your other Spaces hold just your projects.
-- **Flow: projects in a Group are one lane.**
+- **Flow: projects in a Group are lanes like all others,** in the order Classic has them, so every folder is a lane you can drag onto another.
+- **Flow keeps the chats of a computer that is not connected,** faded, as Classic does.
 - **Flow has everything of a Space that comes from another workspace.** Its projects and chats were left out there, so a Space that is full in Classic looked empty. Lanes that are new to your list open by themselves when a chat in them runs or waits for you.
 - **With Flow on, each Space can have its own accounts, connected apps and browser sign-ins.** Right-click a Space in Flow and choose Accounts and connectors. When none of its accounts has room, the chat asks before it uses another one or waits.
 - **Hotkeys are small icons now, everywhere in the app.** Instead of Ctrl+Alt+Shift+Escape you see one small icon per key, side by side. Settings > Hotkeys still writes each hotkey in words next to its icons.
