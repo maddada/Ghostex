@@ -8900,5 +8900,12 @@
  "Autopilot approves what an agent asks for as soon as the card shows. It declines the hard limits you haven't turned on in Settings > Agent Permissions.": "Autopilot zatwierdza to, o co prosi agent, gdy tylko pojawi się karta. Odrzuca twarde limity, których nie włączono w Ustawienia > Uprawnienia agentów.",
  "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "Domyślnie włączone. Gdy Autopilot jest włączony, odpowiada na kartę zatwierdzenia agenta, gdy tylko się pojawi: zatwierdza to, o co prosi agent, i odrzuca twarde limity, których nie włączono w Ustawienia > Uprawnienia agentów. Po wyłączeniu wszystkie karty zatwierdzenia czekają na Ciebie.",
  "unsend": "cofnij wysłanie",
- "send now": "wyślij teraz"
+ "send now": "wyślij teraz",
+ "This page crashed": "Ta strona uległa awarii",
+ "It stopped working. Reload opens it again, but text you typed there may be lost.": "Strona przestała działać. Przycisk Przeładuj otworzy ją ponownie, ale wpisany tam tekst może przepaść.",
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Stronie zabrakło pamięci. Przycisk Przeładuj otworzy ją ponownie, ale wpisany tam tekst może przepaść.",
+ "Mute Tab": "Wycisz kartę",
+ "Unmute Tab": "Wyłącz wyciszenie karty",
+ "Mute tab": "Wycisz kartę",
+ "Unmute tab": "Wyłącz wyciszenie karty"
 }

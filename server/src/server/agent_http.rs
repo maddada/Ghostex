@@ -197,6 +197,7 @@ pub(crate) fn dispatch_agent_http_blocking(
                     params.get("sessionId").and_then(Value::as_str),
                 ) {
                     if card_stored {
+                        crate::coordinators::thread_card_changed();
                         crate::autopilot::card::card_stored(project_id, session_id);
                         crate::model_switch_question::take_back::card_stored(
                             state, project_id, session_id,

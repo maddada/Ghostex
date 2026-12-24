@@ -269,6 +269,7 @@ fn set_session_prompt(
         crate::autopilot::card::card_stored(project_id, session_id);
         crate::autopilot::signal_turn_ended(project_id, session_id);
     }
+    crate::coordinators::thread_card_changed();
     crate::session_chat_interactive::emit_session_chat_prompt_state_frame(state, &updated);
     let _ = crate::server::schedule_presentation_session_delta(
         state,

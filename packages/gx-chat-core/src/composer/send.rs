@@ -26,6 +26,7 @@ pub use terminal::*;
 
 use serde_json::{json, Value};
 
+use crate::composer::queue_press::{self, QueueMutation};
 use crate::composer::storage::{
     encode_stored_draft, StoredDraftRecord, DRAFTS_STORE, DRAFT_PARK_STORE, DRAFT_RECEIVE_STORE,
     DRAFT_SUBMITTED_STORE,
@@ -1253,23 +1254,34 @@ pub fn settle_queue_mutation(
     request_id: u64,
     outcome: &crate::wire::RpcOutcome,
 ) -> Option<Vec<Effect>> {
-    let (pending, removed) = state.composer.queue_mutation.clone()?;
-    if pending != request_id {
-        return None;
+    let at = state
+        .composer
+        .queue_mutations
+        .iter()
+        .position(|mutation| mutation.request_id == request_id)?;
+    let QueueMutation { removed, press, .. } = state.composer.queue_mutations.remove(at);
+    if let Some(press) = &press {
+        queue_press::answered(state, press);
     }
-    state.composer.queue_mutation = None;
     match outcome {
         crate::wire::RpcOutcome::Ok { result } => {
             if let Some(queue) = result.get("queue").and_then(Value::as_array) {
                 // `setQueuePrompts(result.queue)`: the answer's own array, equal or not.
                 let queue_version = result.get("queueVersion").and_then(Value::as_u64);
-                crate::session::apply::apply_server_queue_versioned(
-                    state,
-                    queue,
-                    queue_version,
-                    true,
-                );
+                // Without a version only the order of the calls says which queue is newer.
+                let late = queue_version.is_none() && request_id < state.composer.queue_answered;
+                let adopted = !late
+                    && crate::session::apply::apply_server_queue_versioned(
+                        state,
+                        queue,
+                        queue_version,
+                        true,
+                    );
+                if !adopted {
+                    queue_press::redraw(state, removed.as_deref());
+                }
             }
+            state.composer.queue_answered = state.composer.queue_answered.max(request_id);
             if let Some(removed) = removed.as_deref() {
                 crate::questions::forms::reopen_after_removed_answers(state, removed);
                 sends::drop_queued_send(state, removed);
@@ -1294,6 +1306,9 @@ pub fn settle_queue_mutation(
             }
             state.core.fail(message.clone(), code.clone());
         }
+    }
+    if let Some(press) = &press {
+        queue_press::settled(state, press);
     }
     Some(Vec::new())
 }

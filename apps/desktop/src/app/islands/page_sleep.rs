@@ -32,9 +32,9 @@ impl GhostexGpuiApp {
         let pages = self.islands.pages.keys().copied();
         let hidden = pages.filter(|id| {
             let surface = self.island_page_surface(*id);
-            // A covered one may be on screen.
+            // A page with something in its place may be on screen.
             surface.is_some_and(|surface| !surface.read(cx).is_visible())
-                && self.island_page_cover(*id).is_none()
+                && self.island_page_stand_in(*id).is_none()
         });
         hidden.collect()
     }
@@ -55,9 +55,11 @@ impl GhostexGpuiApp {
             };
             let tab = self.islands.contents.page(*id);
             let tab = tab.and_then(|page| self.island_page_tab(page));
-            // A covered one may be on screen.
+            // A page with something in its place may be on screen.
             !tab.is_some_and(|tab| {
-                browser_tab_cover(tab).is_some() || self.keeps_claude_cloud_page_awake(&tab.url)
+                browser_tab_cover(tab).is_some()
+                    || tab.runtime_crash.is_some()
+                    || self.keeps_claude_cloud_page_awake(&tab.url)
             }) && web_page_is_due(surface, limit, cx)
         });
         due.collect()

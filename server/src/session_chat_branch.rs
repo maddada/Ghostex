@@ -307,14 +307,6 @@ impl ActiveBranchScan {
         BranchVerdict::Keep
     }
 
-    fn drop_subtree(&mut self, root: &str) -> BranchVerdict {
-        let offsets = self.subtree_offsets(root);
-        let dropped: HashSet<u64> = offsets.iter().copied().collect();
-        self.kept_tree_rows
-            .retain(|(offset, _)| !dropped.contains(offset));
-        BranchVerdict::DropSubtree { offsets }
-    }
-
     /// Id of the newest row that survived, which is the row an ordinary next
     /// prompt will name as its parent.
     pub(crate) fn newest_kept_row_id(&self) -> Option<String> {
