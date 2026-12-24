@@ -11,21 +11,19 @@ use std::collections::HashMap;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, AppContext as _, Bounds, ClickEvent, Corners, Entity, Focusable as _, FontWeight,
+    AnyElement, AppContext as _, Bounds, Corners, Entity, Focusable as _, FontWeight,
     InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
     StatefulInteractiveElement, Styled, Subscription, Window, div, px, relative,
 };
 use gpui_component::input::{Escape, Input, InputEvent, InputState};
-use gpui_component::{ElementExt as _, Sizable as _, Size as ComponentSize, h_flex, v_flex};
+use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
 
 use ghostex_gx_core::flow_lanes::{FlowEdit, FlowFind, FlowFold, FlowOffer, FlowOfferOf};
 
 use super::state::lane_row_id;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
-use crate::app::native_sidebar::appearance::{
-    SIDEBAR_NOTE_TEXT_SIZE, SIDEBAR_ROW_RADIUS, SidebarAppearance,
-};
+use crate::app::native_sidebar::appearance::{SIDEBAR_NOTE_TEXT_SIZE, SidebarAppearance};
 use crate::app::window::native_modal_kit::{UI_RADIUS_PANEL, UI_RADIUS_SMALL, UI_TEXT_MIN};
 
 /// The least width of the box, at 100%: that of a sidebar of the usual width. The sidebar

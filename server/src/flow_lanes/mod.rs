@@ -15,8 +15,7 @@ pub(crate) use edit::{read, refuse_while_off, tell_agents, tell_clients, update}
 pub(crate) use feature::{flow_on, flow_on_in};
 pub(crate) use gone_chats::{drop_gone_chats, follow_chat_to_computer, follow_restored_chat};
 pub(crate) use new_lane::{
-    drop_empty_lane_folders, is_lane_folder, is_users, make_lane_folder, new_lane_chapter,
-    projects_folder,
+    drop_empty_lane_folders, is_users, make_lane_folder, new_lane_chapter, projects_folder,
 };
 pub(crate) use sidebars::{list_from_sidebars, ComputerSidebar};
 pub(crate) use space::{

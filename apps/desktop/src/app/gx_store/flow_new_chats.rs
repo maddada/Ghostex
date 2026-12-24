@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use ghostex_gx_core::flow_lanes::{
-    FLOW_UNGROUPED, FlowEdit, FlowLane, FlowNewChat, FlowNewChats, FlowSpaceRef, flow_chat_ref,
+    FLOW_UNGROUPED, FlowEdit, FlowLane, FlowNewChat, FlowNewChats, flow_chat_ref,
     flow_lane_projects, made_lane_id,
 };
 use ghostex_gx_core::{LOCAL_MACHINE_ID, MachineId, ProjectKey, SessionKey, is_pending_session_id};
@@ -237,7 +237,9 @@ impl GhostexGpuiApp {
                 let mut lanes = edits.iter().flat_map(FlowEdit::lanes);
                 lanes.any(|named| named == lane)
             });
-            let place = host.places.get(session).filter(|_| named && !made.placed);
+            // One still being made has an id nobody else knows.
+            let unsaved = !made.placed && !is_pending_session_id(&session.session_id);
+            let place = host.places.get(session).filter(|_| named && unsaved);
             let Some(opening) = place.and_then(|place| made.chat.opening(&place.chat)) else {
                 continue;
             };

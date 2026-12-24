@@ -33,6 +33,7 @@ pub use data::{
     QuickAccessRemoteScreen, QuickAccessRunState, QuickAccessSession, QuickAccessStorage,
     QuickAccessStoreGroup,
 };
+pub(crate) use session_titles::is_untitled;
 pub use store_groups::quick_access_store_groups;
 pub use text::{FixedClock, HotkeyPlatform, QuickAccessClock};
 pub use wire::QuickAccessUpdate;

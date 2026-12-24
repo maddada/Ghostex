@@ -209,10 +209,6 @@ pub fn session_folders_remembered(
     let folders = repository_trust_folders(repository, project_id, session_id);
     folders_remembered(&folders)
         || ghostex_config_folder_trusted(&folders)
-        // A folder Ghostex made empty for a new lane's coordinator holds nothing to ask about.
-        || folders
-            .iter()
-            .any(|folder| crate::flow_lanes::is_lane_folder(std::path::Path::new(folder)))
         || crate::coordinators::coordinator_thread_folder_trusted(
             repository, project_id, session_id,
         )

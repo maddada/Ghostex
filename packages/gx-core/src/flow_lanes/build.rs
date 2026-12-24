@@ -18,6 +18,7 @@ use super::list::{
 };
 use super::own_lanes::{place_own_lanes, Beside};
 use super::space_of::space_of_lane;
+use crate::quick_access::is_untitled;
 
 /// How far up a chat's coordinators are followed.
 const MAX_DEPTH: usize = 64;
@@ -271,9 +272,10 @@ impl LaneBuild {
             .map(str::to_string)
             .or_else(|| {
                 let lead = self.coordinator.as_ref().filter(|_| self.own.is_some())?;
-                // One nothing was sent in yet has no title of its own.
+                // One nothing was sent in yet has no title of its own, nor has one still called
+                // after its agent ("∗ Claude Session").
                 let is_empty = lead.row.as_deref().is_some_and(|row| row.is_draft);
-                (!is_empty).then(|| lead.title.clone())
+                (!is_empty && !is_untitled(&lead.title)).then(|| lead.title.clone())
             })
             .or_else(|| {
                 let first = self.projects.first()?;

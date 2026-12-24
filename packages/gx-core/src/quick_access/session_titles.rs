@@ -132,6 +132,11 @@ pub(crate) fn is_default_session_search_title(title: &str) -> bool {
     is_ignored_placeholder_session_title(&normalized)
 }
 
+/// Whether a row's title is only its agent's name, with or without the mark in front.
+pub(crate) fn is_untitled(title: &str) -> bool {
+    is_default_session_search_title(title.trim_start_matches(is_status_marker))
+}
+
 fn is_ignored_placeholder_session_title(title: &str) -> bool {
     let normalized = collapse_js_whitespace(title);
     let lower = normalized.to_lowercase();

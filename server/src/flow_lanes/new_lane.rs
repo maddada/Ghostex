@@ -41,13 +41,6 @@ fn lane_folders(paths: &GxserverPaths) -> PathBuf {
     paths.app_data_dir.join("lanes")
 }
 
-/// Whether `folder` is one of these, which no agent has to ask about.
-pub(crate) fn is_lane_folder(folder: &Path) -> bool {
-    let all = lane_folders(&crate::paths::get_gxserver_paths(None));
-    let all = std::fs::canonicalize(&all).unwrap_or(all);
-    folder.parent() == Some(&all)
-}
-
 /// The folder for a chat that New lane makes, there now; `None` for every other chat, and when it
 /// can't be made.
 ///

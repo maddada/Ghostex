@@ -27,22 +27,23 @@ pub struct LaneTile {
 }
 
 /// The tiles of the lanes of one Space, by lane. No two of them have the same letters while a name
-/// has others left, nor the same colour until all are taken. The hidden ones choose last.
+/// has others left, nor the same colour until all are taken. The hidden ones choose last, and before them the chats'
+/// own lanes: those come and go, and must not recolour the others.
 pub(super) fn lane_tiles(lanes: &[FlowLane]) -> BTreeMap<&str, LaneTile> {
     let mut tiles: BTreeMap<&str, LaneTile> = BTreeMap::new();
     let mut taken = BTreeSet::new();
-    let hidden_last = |hidden: bool| lanes.iter().filter(move |lane| lane.hidden == hidden);
-    for lane in hidden_last(false).chain(hidden_last(true)) {
+    let mut by_turn: Vec<&FlowLane> = lanes.iter().collect();
+    by_turn.sort_by_key(|lane| (lane.hidden, lane.own));
+    for lane in &by_turn {
         let letters = two_letters(&lane.name, &taken);
         taken.insert(letters.clone());
         let tile = LaneTile { letters, color: 0 };
         tiles.insert(&lane.id, tile);
     }
     // By id, so moving a lane up or down the list recolours nothing.
-    let mut by_id: Vec<&FlowLane> = lanes.iter().collect();
-    by_id.sort_by(|left, right| (left.hidden, &left.id).cmp(&(right.hidden, &right.id)));
+    by_turn.sort_by_key(|lane| (lane.hidden, lane.own, &lane.id));
     let mut free = [true; COLORS.len()];
-    for lane in by_id {
+    for lane in by_turn {
         if !free.contains(&true) {
             free = [true; COLORS.len()];
         }
