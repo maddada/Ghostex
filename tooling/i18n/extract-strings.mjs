@@ -28,6 +28,7 @@ const SOURCES = [
   'apps/desktop/src/app/helpers/os_cli/main_menus.rs',
   'apps/desktop/src/app/helpers/titlebar',
   'packages/gx-core/src/sidebar_menu',
+  'packages/gx-protocol/src/freefall.rs',
   'packages/gx-protocol/src/remote_screen_words.rs',
   'packages/gx-protocol/src/snooze.rs',
   'packages/settings-catalog/src',
