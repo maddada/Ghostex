@@ -8639,8 +8639,8 @@ agents, a connection from either side is enough.
   Phone line at the bottom of the sidebar, shown while no phone is paired (its
   × hides it; the menu row stays). If an agent waited for you while you were
   in another app and no phone is paired, a "Follow this on your phone" card
-  offers the same window (twice at most). When a connected phone runs a
-  Ghostex app too old to get updates (before 12.5.0), an "Update Ghostex on
+  offers the same window (twice at most). When any phone that connected runs a
+  Ghostex app too old to get updates (before 14.1.0), an "Update Ghostex on
   your phone" card there opens the App Store or the Android download. One window,
   Connect a device, opens with three ways listed at its left (Phone, Computer,
   Tailscale) and turns Easy Connect on by itself (if SSH access is off, it asks
