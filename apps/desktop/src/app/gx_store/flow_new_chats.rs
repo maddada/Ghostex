@@ -407,6 +407,7 @@ impl GhostexGpuiApp {
             session_id: row.clone(),
             // Only reveal requests of the sidebar snapshot are numbered.
             request_id: 0,
+            follows: false,
         });
         self.native_sidebar.scroll_animation = None;
         self.gx_store.flow_lanes.sidebar.reveal = Some(row);

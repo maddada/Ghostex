@@ -297,7 +297,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "autopilot [status|on|off|log [--last n]|project <id> on|off|session <project-id> <session-id> on|off|read-only-plan on|off] [--json]",
-            "Autopilot keeps sessions going while you are away (carries on, interrupts a hung command, reloads, switches account at a limit) and logs every decision; Settings > Autopilot has every choice",
+            "Autopilot keeps sessions going while you are away (carries on, interrupts a hung command, reloads, switches account at a limit) and logs every decision; Settings > Autopilot and Settings > Agent Permissions have its choices",
         ),
         format_help_command(
             "create-session [title] (--project-id id | --no-project) [--input text] [--start] [--group-id id] [--cwd path]",

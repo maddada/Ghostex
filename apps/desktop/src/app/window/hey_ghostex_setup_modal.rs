@@ -28,6 +28,8 @@ pub(crate) enum HeyGhostexSetupCommand {
     /// Look at the microphone again.
     TryMicrophone,
     OpenMicrophoneSettings,
+    /// Ghostex's own microphone picker.
+    ChooseMicrophone,
     AllowScreen,
     /// Go on without pictures of the screen.
     SkipScreen,
@@ -44,11 +46,15 @@ pub(crate) enum HeyGhostexSetupStep {
         sentence: String,
         settings: Option<&'static str>,
     },
+    /// It may be used, but doesn't work.
+    MicrophoneFails {
+        sentence: String,
+    },
     /// `heard` of `of` times so far.
     Say {
         heard: usize,
         of: usize,
-        hint: Option<&'static str>,
+        hint: Option<String>,
     },
     /// macOS lets no app see the screen before the user allows it.
     Screen,
@@ -109,7 +115,9 @@ impl GpuiHeyGhostexSetupModalWindow {
     ) {
         if matches!(
             command,
-            HeyGhostexSetupCommand::Close | HeyGhostexSetupCommand::SetUpHex
+            HeyGhostexSetupCommand::Close
+                | HeyGhostexSetupCommand::SetUpHex
+                | HeyGhostexSetupCommand::ChooseMicrophone
         ) {
             window.remove_window();
         }
@@ -154,6 +162,14 @@ impl GpuiHeyGhostexSetupModalWindow {
                 not_now,
                 Some(("hey-ghostex-setup-again", "Try again", C::TryMicrophone)),
             ),
+            HeyGhostexSetupStep::MicrophoneFails { .. } => (
+                not_now,
+                Some((
+                    "hey-ghostex-setup-choose",
+                    "Choose a microphone",
+                    C::ChooseMicrophone,
+                )),
+            ),
             HeyGhostexSetupStep::Say { .. } => (not_now, None),
             HeyGhostexSetupStep::Screen => (
                 Some(("hey-ghostex-setup-skip", "Skip", C::SkipScreen)),
@@ -171,7 +187,8 @@ impl GpuiHeyGhostexSetupModalWindow {
                 "Hey Ghostex needs Hex",
                 "Hex is the free app that writes down what you say. Set it up first, then turn this on again.".into(),
             ),
-            HeyGhostexSetupStep::MicrophoneOff { sentence, .. } => {
+            HeyGhostexSetupStep::MicrophoneOff { sentence, .. }
+            | HeyGhostexSetupStep::MicrophoneFails { sentence } => {
                 ("Ghostex can't hear you", sentence.clone())
             }
             HeyGhostexSetupStep::Say { of, .. } => (
@@ -213,7 +230,7 @@ impl GpuiHeyGhostexSetupModalWindow {
     }
 
     /// One microphone for each time, checked once it was heard.
-    fn render_tries(&self, heard: usize, of: usize, hint: Option<&'static str>) -> AnyElement {
+    fn render_tries(&self, heard: usize, of: usize, hint: Option<&str>) -> AnyElement {
         let p = &self.palette;
         let tries = (0..of).map(|index| {
             let done = index < heard;
@@ -251,7 +268,7 @@ impl GpuiHeyGhostexSetupModalWindow {
                     .text_size(px(UI_TEXT_SMALL))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
-                    .child(ghostex_i18n::tr(hint).to_string())
+                    .child(hint.to_string())
             }))
             .into_any_element()
     }
@@ -329,8 +346,8 @@ impl Render for GpuiHeyGhostexSetupModalWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let mut blocks = vec![self.render_header()];
-        if let HeyGhostexSetupStep::Say { heard, of, hint } = self.step {
-            blocks.push(self.render_tries(heard, of, hint));
+        if let HeyGhostexSetupStep::Say { heard, of, hint } = &self.step {
+            blocks.push(self.render_tries(*heard, *of, hint.as_deref()));
             blocks.push(
                 v_flex()
                     .w_full()

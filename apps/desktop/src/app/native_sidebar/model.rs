@@ -378,6 +378,10 @@ pub(crate) struct NativeSidebarCollection {
 pub(crate) struct NativeSidebarRevealRequest {
     pub(crate) session_id: String,
     pub(crate) request_id: u64,
+    /// The list goes along with the user, who did not ask for the row: it moves only when the row
+    /// is out of sight, and does not flash it.
+    #[serde(default)]
+    pub(crate) follows: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]

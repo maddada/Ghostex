@@ -484,6 +484,19 @@ bool GhostexGpuiPrimaryMouseButtonDown(void) {
   return (NSEvent.pressedMouseButtons & 1) != 0;
 }
 
+/// Where the pointer is, from the top left of the main display, and whether its primary button is
+/// held. Asks Quartz and not AppKit, so any thread may call it.
+bool GhostexGpuiPenPointer(double *x, double *y, bool *pressed) {
+  CGEventRef event = CGEventCreate(NULL);
+  if (event == NULL) return false;
+  CGPoint location = CGEventGetLocation(event);
+  CFRelease(event);
+  *x = location.x;
+  *y = location.y;
+  *pressed = CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft);
+  return true;
+}
+
 /// Marks a window Ghostex put aside (`GhostexGpuiDetachChildWindow`), so the end of a drag that
 /// was still going leaves it off its parent.
 static char GhostexGpuiPutAsideKey;
