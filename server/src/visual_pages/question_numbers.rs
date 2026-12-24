@@ -145,7 +145,7 @@ fn keep(stored: &str, html: &str, always: bool) -> String {
 }
 
 /// `html` with each question given the tag `tag` answers for it, and the rows that name a question
-/// by a tag it loses (`data-question`) naming it by its key instead, which the page reads the same.
+/// by a tag it loses (`data-question`, `question`) naming it by its key instead, which the page reads the same.
 fn retagged(html: &str, tag: impl Fn(&PageQuestion) -> Option<String>) -> String {
     let renamed: HashMap<String, String> = parse_questions(html)
         .into_iter()
@@ -159,13 +159,15 @@ fn retagged(html: &str, tag: impl Fn(&PageQuestion) -> Option<String>) -> String
         return out;
     }
     for quote in ['"', '\''] {
-        let opening = format!("data-question={quote}");
+        let opening = format!("question={quote}");
         let mut parts = out.split(opening.as_str());
         let mut next = parts.next().unwrap_or_default().to_string();
         for part in parts {
+            // `data-question` on any row, or a `<gx-pick>`'s own `question`.
+            let names_a_question = next.ends_with("data-") || next.ends_with(char::is_whitespace);
             next.push_str(&opening);
             match part.split_once(quote) {
-                Some((value, rest)) if renamed.contains_key(value.trim()) => {
+                Some((value, rest)) if names_a_question && renamed.contains_key(value.trim()) => {
                     next.push_str(&escaped(&renamed[value.trim()]));
                     next.push(quote);
                     next.push_str(rest);
@@ -300,10 +302,10 @@ mod tests {
     #[test]
     fn a_new_question_on_a_linked_page_never_takes_a_number_another_one_has() {
         let stored = page("<gx-question tag=\"Q2\" name=\"a\"></gx-question>");
-        let again = page("<gx-question tag=\"Q1\" name=\"a\"></gx-question><gx-question tag=\"Q2\" title=\"B's?\"></gx-question><gx-pick data-question=\"Q2\"></gx-pick><gx-pick data-question='Q1'></gx-pick>");
+        let again = page("<gx-question tag=\"Q1\" name=\"a\"></gx-question><gx-question tag=\"Q2\" title=\"B's?\"></gx-question><gx-pick data-question=\"Q2\"></gx-pick><gx-pick question='Q1'></gx-pick>");
         assert_eq!(
             keep(&stored, &again, true),
-            page("<gx-question tag=\"Q2\" name=\"a\"></gx-question><gx-question tag=\"auto\" title=\"B's?\"></gx-question><gx-pick data-question=\"B&#39;s?\"></gx-pick><gx-pick data-question='a'></gx-pick>")
+            page("<gx-question tag=\"Q2\" name=\"a\"></gx-question><gx-question tag=\"auto\" title=\"B's?\"></gx-question><gx-pick data-question=\"B&#39;s?\"></gx-pick><gx-pick question='a'></gx-pick>")
         );
     }
 }
