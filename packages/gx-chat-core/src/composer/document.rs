@@ -47,6 +47,7 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
         crate::composer::queue_take_back::TAKE_BACK_HOTKEY_LABEL.to_string();
     into.first_message_card = crate::composer::first_message::card(state);
     into.attaching_messages = crate::composer::attaching::attaching_messages(state, context);
+    into.unsending = crate::composer::unsend::document(state, context);
     into.draft = Draft {
         can_sync: into.queue.capabilities.can_sync_draft,
         client_id: state.identity.client_id.clone(),
@@ -258,6 +259,20 @@ pub fn queue(state: &ChatState) -> Queue {
         })
         .collect();
     prompts.extend(queueing_prompts(state, &prompts));
+    prompts.extend(crate::composer::unsend::strip_rows(state).into_iter().map(
+        |(id, text, image_paths)| {
+            let (images, pictures_label) = queue_row_pictures(&image_paths);
+            QueuedPrompt {
+                id,
+                images,
+                pictures_label,
+                preview: queue_row_preview(&text),
+                text,
+                state: "queued".to_string(),
+                ..Default::default()
+            }
+        },
+    ));
     Queue {
         capabilities,
         prompts,

@@ -17,9 +17,16 @@
 //! 80% for every agent) "I like B but please make claude compact at the actual number they do not
 //! 294k". So what counts as long is [`automatic_above`]: the size the agent compacts at by itself
 //! in that window ([`agent_compacts_at`]), all of it for Claude and 80% of it for the others,
-//! never under 100K, where compacting costs more than it saves, nor over 500K. The setting `compactBeforeSendingAbove` can name a size instead. The card says how full
-//! the chat is and why it asks. Supersedes Compact chats above (200K for every agent) deciding
+//! never under 100K, where compacting costs more than it saves, nor over 500K. The setting `compactBeforeSendingAbove` can name a size instead. Supersedes Compact chats above (200K for every agent) deciding
 //! this card; that size still decides idle chats and workers.
+//!
+//! CDXC:SessionChat 2026-12-24 DECISION:
+//! User, of a card that said how full the chat is, that there is room left and that some detail is
+//! lost: "Forget about compacting losing details ... don't even mention that. Don't mention that
+//! there's still room left ... The user just needs to know the facts that he needs to know", then
+//! of a shorter one that said it in the title and twice in the text: "You're repeating the same
+//! thing multiple times! The user isn't stupid." So the card asks its question and gives the one
+//! reason, once: it saves usage. Supersedes the 2026-12-22 card that showed the size and idle time.
 //!
 //! CDXC:SessionChat 2026-12-22 DECISION:
 //! User: "5s not more please. Unless user hovers on the card before sending the we pause the timer.
@@ -169,8 +176,8 @@ pub fn dismissed_loaded(state: &mut ChatState, key: &StorageKey, value: Option<&
 enum CacheStatus {
     /// Prompt cache is currently warm; `expires_at_ms` is when it will expire.
     Warm { expires_at_ms: Option<i64> },
-    /// Prompt cache has expired; `idle_ms` is how long since the newest transcript row if known.
-    Expired { idle_ms: Option<i64> },
+    /// Prompt cache has expired.
+    Expired,
     /// Not enough information to tell.
     Unknown,
 }
@@ -312,9 +319,6 @@ fn context_tokens(state: &ChatState) -> Option<u64> {
 /// Determines whether the chat's prompt cache has expired (or when it will).
 fn cache_status(state: &ChatState, agent: &str, now_ms: i64) -> CacheStatus {
     let newest = newest_transcript_row_at(state);
-    let idle_ms = newest
-        .map(|ts| now_ms.saturating_sub(ts))
-        .filter(|ms| *ms >= 0);
 
     if matches!(agent, "claude" | "openclaude") {
         if let Some(cache) = state
@@ -325,7 +329,7 @@ fn cache_status(state: &ChatState, agent: &str, now_ms: i64) -> CacheStatus {
             .and_then(|status| status.get("promptCache"))
         {
             if cache.get("warm").and_then(|v| v.as_bool()) == Some(false) {
-                return CacheStatus::Expired { idle_ms };
+                return CacheStatus::Expired;
             }
             if let Some(expires_at_secs) = cache
                 .get("expiresAt")
@@ -334,7 +338,7 @@ fn cache_status(state: &ChatState, agent: &str, now_ms: i64) -> CacheStatus {
             {
                 let expires_at_ms = (expires_at_secs * 1000.0).round() as i64;
                 if now_ms >= expires_at_ms {
-                    return CacheStatus::Expired { idle_ms };
+                    return CacheStatus::Expired;
                 }
                 return CacheStatus::Warm {
                     expires_at_ms: Some(expires_at_ms),
@@ -344,7 +348,7 @@ fn cache_status(state: &ChatState, agent: &str, now_ms: i64) -> CacheStatus {
         return match newest {
             Some(ts) => {
                 if now_ms.saturating_sub(ts) > CLAUDE_FALLBACK_CACHE_MS {
-                    CacheStatus::Expired { idle_ms }
+                    CacheStatus::Expired
                 } else {
                     CacheStatus::Warm {
                         expires_at_ms: Some(ts.saturating_add(CLAUDE_FALLBACK_CACHE_MS)),
@@ -358,7 +362,7 @@ fn cache_status(state: &ChatState, agent: &str, now_ms: i64) -> CacheStatus {
     match newest {
         Some(ts) => {
             if now_ms.saturating_sub(ts) > OTHER_AGENT_IDLE_CACHE_MS {
-                CacheStatus::Expired { idle_ms }
+                CacheStatus::Expired
             } else {
                 CacheStatus::Warm {
                     expires_at_ms: Some(ts.saturating_add(OTHER_AGENT_IDLE_CACHE_MS)),
@@ -376,32 +380,6 @@ pub fn format_tokens(tokens: u64) -> String {
         format!("{}M", millions.trim_end_matches(".0"))
     } else {
         format!("{}K", (tokens + 500) / 1_000)
-    }
-}
-
-/// Concise human idle time, e.g. "45m", "1h 40m", "2d 3h".
-fn format_idle_duration(idle_ms: i64) -> Option<String> {
-    if idle_ms < 60_000 {
-        return None;
-    }
-    let total_minutes = idle_ms / 60_000;
-    let days = total_minutes / (24 * 60);
-    let hours = (total_minutes % (24 * 60)) / 60;
-    let minutes = total_minutes % 60;
-    if days > 0 {
-        if hours > 0 {
-            Some(format!("{days}d {hours}h"))
-        } else {
-            Some(format!("{days}d"))
-        }
-    } else if hours > 0 {
-        if minutes > 0 {
-            Some(format!("{hours}h {minutes}m"))
-        } else {
-            Some(format!("{hours}h"))
-        }
-    } else {
-        Some(format!("{minutes}m"))
     }
 }
 
@@ -434,35 +412,12 @@ pub fn compact_before_send(
     context: &ChatContext,
 ) -> Option<CompactBeforeSendOffer> {
     let (agent, tokens) = eligible_base(state)?;
-    let CacheStatus::Expired { idle_ms } = cache_status(state, agent, context.now_ms as i64) else {
+    if !matches!(
+        cache_status(state, agent, context.now_ms as i64),
+        CacheStatus::Expired
+    ) {
         return None;
-    };
-    let tokens_label = format_tokens(tokens);
-    let idle_label = idle_ms.and_then(format_idle_duration);
-    let window = context_window(state);
-    let percent = window.map(|window| ((tokens * 100 + window / 2) / window).min(100));
-    let size_label = match (window, percent) {
-        (Some(window), Some(percent)) => {
-            format!(
-                "{tokens_label} of {} tokens ({percent}%)",
-                format_tokens(window)
-            )
-        }
-        _ => format!("{tokens_label} tokens"),
-    };
-    let label = state
-        .session
-        .agent
-        .as_deref()
-        .or(state.session.session_agent_id.as_deref());
-    let name = crate::extras::welcome::chat_agent_name(state, label)
-        .unwrap_or_else(|| "the agent".to_string());
-    // Under half full, the card says first that it is not about running out of room.
-    let reason = if percent.is_some_and(|percent| percent < 50) {
-        format!("There is room left, but after a long break {name} reads the whole chat again.")
-    } else {
-        format!("After a long break {name} reads the whole chat again.")
-    };
+    }
     let open = state.composer.compact_prompt_open;
     let choice = choice(state);
     // Paused under the pointer, the count stands still at what is left.
@@ -484,11 +439,9 @@ pub fn compact_before_send(
     Some(CompactBeforeSendOffer {
         open,
         tokens,
-        tokens_label,
-        size_label: Some(size_label),
-        idle_label,
+        tokens_label: format_tokens(tokens),
         title: "Compact before sending?".to_string(),
-        detail: format!("{reason} Compacting takes about a minute and uses less on long tasks, but some detail is lost."),
+        detail: "It saves a lot of usage.".to_string(),
         choice: choice.to_string(),
         countdown_seconds,
         countdown_label,
@@ -653,7 +606,7 @@ fn settle_offer(state: &mut ChatState, context: &ChatContext) {
         return;
     };
     match cache_status(state, agent, now_ms) {
-        CacheStatus::Expired { .. } => {
+        CacheStatus::Expired => {
             state.core.timers.cancel(COMPACT_PROMPT_TIMER);
         }
         CacheStatus::Warm { expires_at_ms } => {

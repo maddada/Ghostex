@@ -383,6 +383,9 @@ pub(crate) struct NativeChatView {
     pub(super) context_status_scroll: gpui::ScrollHandle,
     pub(crate) composer_measurements: Option<Value>,
     pub(super) composer_held_key: Option<String>,
+    /// A modifier went up or down since `composer_held_key` was pressed. A Mac reports no key up
+    /// for a key pressed with Cmd, so this is what tells a second Cmd+Enter from a held one.
+    pub(super) composer_chord_let_go: bool,
     /// When the last `Paste` reached a chat field, for the slow clipboard read log (clipboard.rs).
     pub(super) paste_started: Option<web_time::Instant>,
     /// The composer pastes this view has started and the chat host may not have counted yet
@@ -1047,6 +1050,7 @@ impl NativeChatView {
             stop_cooldown_task: None,
             composer_measurements: None,
             composer_held_key: None,
+            composer_chord_let_go: false,
             paste_started: None,
             paste_tiles: Default::default(),
             failed_uploads: Vec::new(),

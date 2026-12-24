@@ -967,7 +967,7 @@ window); pinning, dragging and choosing which icons stay in view are on the comp
 
 ### The Inbox of every project
 
-**Inbox**, right under **New session** in the sidebar (at the top of the sessions list on the phone),
+**Inbox**, right under **New session** in the sidebar (on the phone, the card above the bottom bar),
 shows what waits for you in every chat of every project, on all your connected computers. The pink
 number counts only pings: questions, approvals, to-dos and Live pages that need an answer. Finished
 work never adds to it.
@@ -978,6 +978,12 @@ the command it allows), **Choices** for a question, **Read** for finished work. 
 **Undo** takes an answer back; it goes out even if you close Ghostex meanwhile. Click an item's title
 to open it in its chat. On the phone, tap an item to open it, or hold it for its answers. A
 coordinator's threads aren't listed on their own: what they need is in their coordinator's Inbox.
+
+On the phone the Inbox is a card above the bottom bar, one item at a time, in the order Catch up goes
+through them. Swipe it left or right for the next one or the one before, answer right on it, or swipe
+it down to tuck it into one line and tap that line to open it again. **Open Live page** shows the page
+full screen, and closing it brings you back. **See all** opens the whole list, which is also under
+**Inbox** in the ☰ menu. Nothing shows when nothing waits.
 
 - **Catch up on every project**: the play button on the Inbox row, or **Catch up** at the top of the
   list. It opens each chat in turn and goes through its pings, then its finished work, one card at a
@@ -2613,7 +2619,7 @@ Ghostex: Ghostex keeps one copy of it on this computer and shows its thumbnail.
 Press Enter while a pasted, dropped or attached picture is still being saved and
 the message is sent at once: it moves into the chat with a loading tile where the
 picture will be, and goes to the agent the moment the picture is in. When saving
-takes more than a moment, the message gets a spinner and the Back to composer
+takes more than a moment, the message gets a spinner and the Unsend
 arrow beside it; the arrow puts the text back in the
 chat box until the message leaves, and the picture lands there instead. If the
 picture can't be saved, the message comes back to the chat box and its error card
@@ -2729,18 +2735,24 @@ xAI's speech-to-text
 free local dictation app from anomalyco/hex (macOS on Apple silicon, Windows and
 Linux): it transcribes with its own models while it runs on that computer, with
 no key and no internet, and the recording never leaves it. Ghostex no longer has
-a speech model of its own; Hex replaced it. To set Hex up, pick Hex as the
-engine and follow its row: Install Hex asks you to confirm, then your
-computer's own prompt (Touch ID, Windows Hello or your password), and Ghostex
-downloads Hex 3 from anoma.ly, checks that it is the official version and installs
-it for you. A Mac needs no Homebrew for it. A link beside it opens Hex's website
-(anoma.ly/hex) to download it yourself. If the install fails, the row says why and
-Install Hex tries again. An older Hex without Hex 3's local API counts
-as not installed. Then open Hex (Open Hex starts it and checks again by itself),
-allow the microphone and download a model in Hex's
-settings (Parakeet v3 for English and 24 European languages, Whisper for the
-rest); Ghostex finds it by itself and the row becomes a picker of the models
-Hex has ready. You don't need to keep Hex open: when you dictate and Hex isn't
+a speech model of its own; Hex replaced it. To set Hex up, press the microphone in
+a chat and then Install Hex (or Install Hex in Settings > Dictation, or in the
+phone's Settings > Voice for the computer picked there). A small dialog says what
+Hex is, and Install does the rest: it downloads Hex 3 from anoma.ly, checks that it
+is the official version, installs it, downloads a speech model (Parakeet), asks for
+the microphone and lets you try it. There is no website to visit and nothing to do
+in Hex, and a Mac needs no Homebrew. You can hide the dialog and keep working: a
+ring around the microphone shows how far it is, and a press on it brings the dialog
+back. Offline, it waits and carries on by itself; Cancel keeps what was downloaded,
+so Continue starts where it stopped. If something goes wrong the dialog says what,
+with Try again; on Linux it names a missing system part and adds it after your
+computer asks for your password, or shows the command to run. An older Hex without
+Hex 3's local API counts as not installed, and a Hex you installed yourself is left
+as it is. A link in the dialog opens Hex's website (anoma.ly/hex). Once it is ready,
+the Hex row in Settings > Dictation is a picker of the models Hex has; download
+others in Hex's settings (Whisper for languages outside Europe). Remove Hex, at the
+end of those rows, deletes a Hex that Ghostex installed and its speech models and
+says how much space that frees. You don't need to keep Hex open: when you dictate and Hex isn't
 running, Ghostex opens it in the background, with no window, and waits for it, so the
 recording is transcribed anyway (from the phone too). If Hex isn't installed or
 has no model yet, the recording is kept and transcribed by itself once Hex is
@@ -2759,7 +2771,7 @@ command). Ghostex starts Superwhisper's service when needed.
 A computer that used Ghostex's old built-in model moves to Hex (never to a paid
 engine), and Ghostex deletes the speech models that model downloaded by itself.
 Moving to Hex never installs or opens Hex: it stays off the computer until you
-install it here or from Settings > Updates.
+press Install.
 A new install
 picks the xAI or OpenAI key when one is saved, Superwhisper when there is no key
 and it is installed (Linux), and Hex otherwise, then keeps that choice until you
@@ -2811,7 +2823,8 @@ says what went wrong in plain words and that your recording is safe in Settings 
 Dictation > Past recordings (no key, a refused key, Hex not installed, no
 internet, too many requests, credit or plan usage, audio the provider couldn't
 read), with Add key or Check key, which opens that key's field in Settings >
-Dictation, Install Hex when Hex isn't installed, Open settings, which opens
+Dictation, Install Hex when Hex isn't installed (Finish setup when only its speech
+model is missing), Open settings, which opens
 Settings > Dictation at the engine, and Try again; hover its sentence for the provider's own words when it gave any. A
 microphone Ghostex can't use and a recording with no words show the same kind of
 card; hover a card for its ✕ on the corner. Every recording and its text stay in
@@ -2922,13 +2935,28 @@ the ids).
 A long message you sent (more than 20 lines or 2,000 characters, such as a
 pasted log) shows its first lines with Show more under them; Show less folds it
 again. Copy still copies the whole message.
+Unsend: every message you send from a chat box waits 3 seconds before the agent gets
+it. It shows in the chat right away, with an arrow, a countdown and three dots beside it.
+Click the arrow (tap it on the phone), or press Esc or Ctrl+Z (Cmd+Z on a Mac), to get it
+back in the chat box with its pictures, files and tags, after anything you typed since. Ctrl+Z does this only while the chat box is empty, since it undoes typing
+otherwise. To send at once, click the countdown (it turns into an up arrow under the
+pointer; on the phone, tap it) or press Cmd+Enter (Ctrl+Enter on Windows and Linux) in the
+empty chat box, which sends everything that waits, in order. Interrupt & Send waits too: the agent
+is stopped only when the wait is over, so unsending leaves it working. Messages keep
+their order, and a waiting message still goes if you close the window or quit. Answers
+to an agent's question, side chats, Send now, and messages from agents or the
+`ghostex` command go right away. To turn it off, choose Turn off Unsend under the three
+dots, or use Settings > Chat > Unsend (`chatUnsend`, on by default); type how long
+messages wait in Unsend for (`chatUnsendSeconds`, 3 by default, 1 to 60). Both sync
+across your computers and phone. The keys are Unsend (`unsendMessage`) and Send now, skip
+the wait (`sendWaitingNow`) in Settings > Hotkeys; Esc always unsends.
 Under your own messages and an agent's final reply, a quiet line shows the time
 (hover it for the full date; under your own messages it sits at the bubble's edge).
 Point at the message, its time or that line and a ⋯ button appears beside the
 time. Click ⋯ for the message's actions:
 Copy message, Reply (quotes the whole reply as a quote pill), Reply by
 Annotating, Save to Markdown and Read aloud for an agent's final reply; Copy message, Save prompt and Rewind to here for your own
-messages, plus Edit message, Back to composer and Delete message while one still
+messages, plus Edit message, Unsend and Delete message while one still
 waits for the agent.
 Message IDs: every message you write in a chat gets an ID that counts up in that
 chat (M1, M2, M3…), so you can point back to it instead of pasting it again. The ID
@@ -3817,7 +3845,7 @@ Ghostex waits for the agent to be ready. It appears once, with a spinner beside 
 bubble's bottom-left corner while it waits; you can retry or remove it if delivery fails.
 A message sent while the agent is still working shows a play button there instead:
 click it (tap it on the phone) to interrupt the agent so it takes that message right away. For Claude
-Code and Grok Build, Back to composer (the arrow left of the play button, also in the message's ⋯
+Code and Grok Build, Unsend (the arrow left of the play button, also in the message's ⋯
 menu and in the menu you get by holding the message on the phone) takes it out of the agent's queue
 and adds its text and pictures to your chat draft instead, unsent. Pressing Up in an empty chat box
 brings back the messages you sent earlier in this chat, newest first (Down goes forward again); it
@@ -3916,18 +3944,17 @@ To compact before sending a new prompt, press `⌥Enter` on macOS or `Alt+Enter`
 Option-click Send (Alt-click on Windows and Linux), or right-click Send and choose Compact & Send. Ghostex sends `/compact` first,
 then puts your written prompt in the queue above the input to send after compaction.
 On a Codex chat whose last turn is more than 30 minutes old (its prompt cache is gone by then), the chat box
-shows an "Option + Enter to compact then send" hint ("Alt + Enter" on Windows and Linux) until the next turn.
+shows an "Option + Enter to compact then send (saves tokens)" hint ("Alt + Enter" on Windows and Linux) until the next turn.
 Compact context in Session details (the context ring) sends `/compact` the same way a typed
 `/compact` goes, and says why in the chat box when it can't run.
 When you send to a big chat after a long break, a card above the chat box asks **Compact before
-sending?** and says how full the chat is and why it asks: after a break (an hour for Claude, 30
+sending?**, because it saves a lot of usage: after a break (an hour for Claude, 30
 minutes for the others) the agent reads the whole chat again. Pick Compact, then send or Send
 now; without a pick it runs your last one after 5 seconds, and sends without compacting if you
 never picked. Moving the pointer over the card pauses the countdown, and typing or pressing the
 card stops it. Settings > Agents > Defaults > Offer to compact before sending sets when it asks.
 Automatic, the default, goes by the size the agent compacts at by itself. For Claude it is that
-size: 367K tokens in a 1M chat, which is Claude Code's own number (its 400K automatic size minus
-the 33K it keeps free), and 167K in a 200K one, so the card seldom shows there. It doesn't know a
+size: 367K tokens in a 1M chat, which is Claude Code's own number, and 167K in a 200K one, so the card seldom shows there. It doesn't know a
 size you set with Claude's `/autocompact`; pick a size here then. For the
 others it is 80% of it: 196K for Codex with 272K, 174K for Grok Build with 256K, never under
 100K or over 500K. Or pick 200K to 500K, or Never. The i beside the setting explains the choices
@@ -3940,9 +3967,9 @@ Quick Compact (Settings > Extensions, on Staff picks and the Beta tab, on by def
 compacting take seconds in Native Claude and Codex chats, also in the middle of a long job. For
 Claude, once the chat is about two thirds of the way to the point where Claude compacts by itself,
 Ghostex has Claude write the summary on a copy of the chat while the work goes on. When the chat
-fills up (or you send `/compact`), Claude moves onto that summary between two steps, with
+reaches that point (or you send `/compact`), Claude moves onto that summary between two steps, with
 everything since the copy kept word for word, and goes on with the job; background commands,
-subagents and queued messages are not touched. If the chat fills up before the summary is ready, or
+subagents and queued messages are not touched. If the chat gets there before the summary is ready, or
 anything changed in between (another model or effort, a rewind, the session slept) it compacts the
 usual way. This needs Claude Code 2.1.357 or newer; with an older one the chat moves between
 replies only, with a short restart of Claude, and a long job compacts the usual way. Each background summary counts
@@ -4313,10 +4340,10 @@ reports and notes that arrive while it compacts (urgent reports that need you or
 through right away) and delivers them in arrival order once compaction finishes and the
 coordinator is idle. Expand Claude Code's row in
 Settings > Agents: its Context group has Compact idle chats automatically (on by
-default), its own Compact chats above (Inherit by default), Compact workers before a coordinator returns to them (on by
-default; waits for Claude's 5-minute or 1-hour cache, or 30 minutes for Codex) and Use a 1-hour
+default), its own Compact chats above (Inherit by default), Compact workers before giving them more work (on by
+default; a worker as big as Compact chats above under Defaults, once it has been idle longer than Claude's 5-minute or 1-hour cache, or 30 minutes for Codex) and Use a 1-hour
 prompt cache (off by default). Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
-API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt cache (in Claude Code's row, shown with the page's Power User Flags) is on, and
+API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt cache (in Claude Code's row, shown with the page's Power User Flags, and only where Claude runs on one of those or it is already on) is on, and
 1-hour cache writes cost more. Ghostex passes a value to Claude only once you have changed it in
 Ghostex (then it wins over your Claude settings files, even when it matches Claude's default); one
 you never touched leaves your own Claude settings in charge. They apply to Claude sessions started
@@ -4347,12 +4374,12 @@ Copilot chat. Settings: `claudeIdleCompaction`, `claudeIdleCompactAbove`,
 
 Why was my chat compacted: when a chat is compacted without you asking, it shows one quiet line that
 says what happened, how much smaller the chat got and why: while idle, before a coordinator's
-message, before your message (the compact card's countdown ran out), by Quick Compact, when the chat
-was full, after a restart or a usage limit. It never shows as a `/compact` you typed; one you typed
+message, before your message (the compact card's countdown ran out), by Quick Compact, by the agent itself at
+the model's recommended compaction target (about 370K for Claude in a 1M chat, so the chat was not full), after a restart or a usage limit. It never shows as a `/compact` you typed; one you typed
 or pressed stays yours. The line's three dots turn that kind of compaction off for every chat it
 covers, with Undo, and open its setting. Turning it off counts for the open chat at once, except for
-a Terminal-based Claude chat, which keeps it until you reopen it; the line says so. An agent that
-compacts by itself because it ran out of room can't be stopped from Ghostex. Compactions from before
+a Terminal-based Claude chat, which keeps it until you reopen it; the line says so. Ghostex has no switch for
+an agent that compacts by itself. Compactions from before
 this version, whose reason was never recorded, say only Chat compacted. On the phone the line and
 its menu are the same.
 
@@ -4687,7 +4714,7 @@ usage in the sidebar**. To hide the strip, right-click a meter and choose
 **Hide all usage meters**. Point at the chart icon near the bottom of the
 sidebar to peek, or click it to pin the strip again. Adding a new account
 pins the strip. Resuming a paused account keeps your choice.
-Each meter shows the agent's logo, the account's session badge and how much of
+Each meter shows the agent's logo with the account's session badge on it, and how much of
 its limits is used. A limit that is used up is red. A small round arrow means a
 saved limit reset is worth using now: a limit is used up, or the reset expires
 within 2 days. The pop-up lists every saved reset. A meter without numbers says
@@ -5676,7 +5703,10 @@ conversations stay on disk instead of being deleted after 30 days; a value you
 set yourself is left unchanged. Installing the Claude Code hooks also
 registers a Ghostex status line command, which still runs your
 own status line script so the terminal footer looks the same; it is what feeds
-the chat's status line and More details. Removing the hooks restores your own command. The Hermes Agent hooks
+the chat's status line and More details. Removing the hooks restores your own command. That command is only for
+Terminal-based chats (Native ones get the same details from Claude directly), so its switch, Read live status from Claude
+Code (Settings > Agents > Power User Flags), shows only while Claude is set to Terminal-based, you have a Terminal-based
+Claude chat, or you changed it. The Hermes Agent hooks
 cover every Hermes profile as well as the default one, so each bot's sessions
 report their status and fill their chat; a profile you add later gets them the
 next time Ghostex starts. Claude Code, Codex and OpenCode need no hooks:
@@ -9194,18 +9224,13 @@ agents, a connection from either side is enough.
   list row, or hold for the same menu. The choice is remembered, but the outer
   display and other phones use the list.
 
-  **Waiting for you** on the phone is a card above the Sessions screen's bottom
-  bar that holds the sessions waiting for you, longest wait first, on every
-  phone and in every pose of the iPhone Duo. It covers every computer the list
-  shows, within its filter. With several waiting, swipe the card left or right
-  for the next one ("2 of 4"); swipe it down to tuck it into one line, and tap
-  that line to open it again. Tap the card's heading to open its session, or
-  answer an approval or a single-choice question right on the card. **Open Live
-  page** opens the page a session waits on right there, full screen, and closing
-  it brings you back to the list. **Open Question** takes questions
-  needing several choices, several answers or written text into the session,
-  and **Open Chat** opens a session that needs a written reply. Nothing shows
-  when nothing waits.
+  The card above the Sessions screen's bottom bar is the phone's **Inbox**, one
+  item at a time (see The Inbox of every project). After its items come the
+  sessions that wait for you without one, longest wait first: **Open Chat** opens
+  a session that needs a written reply, and **Open Question** one that asks for
+  several choices or answers. A computer whose Ghostex has no Inbox yet shows
+  only these, under **Waiting for you**. It is there on every phone and in every
+  pose of the iPhone Duo.
 
   The project's **Actions…** menu on the phone lists **Project Actions**, then
   that computer's **Global Actions**, when available; a project with only
@@ -9681,8 +9706,16 @@ Sleep > Power); then anyone at the computer can use it too. A Mac cannot share
 a display that is asleep or behind a closed lid; leave recording permission
 alone if it is already on. With the lid closed, it shares in Keep Awake's
 closed-lid mode (below), or in clamshell mode with power, an external screen,
-keyboard and mouse connected. If the screen helper itself fails, retry and use
-Copy fix steps if it fails again.
+keyboard and mouse connected.
+
+When a screen does not open, or stops by itself, the window and the phone say
+why, with a Copy report button. The report says what failed, both computers'
+systems and Ghostex versions, the desktop, graphics card and driver of the
+computer being viewed, and what to try. It has no names or addresses in it, so
+it can go into Send Bug / Feedback or to an agent on that computer. "Picture
+format not supported" means that desktop hands over its screen in a format
+Ghostex can't read, seen with Sway on NVIDIA cards: start Sway with
+`WLR_RENDERER=vulkan`, or use Hyprland, GNOME or KDE there.
 
 When the link to a phone drops, the computer lets go of any keys or mouse button
 that phone was holding, and the phone says so while it reconnects. When sharing
@@ -9692,9 +9725,7 @@ display you last looked at.
 On Linux, the computer needs a signed-in
 desktop. GNOME, KDE and similar desktops also need PipeWire and their desktop
 portal, and someone there allows the screen sharing dialog the first time;
-Hyprland, Sway and X11 ask nothing. Copy fix steps copies the steps
-with the details, ready to paste to an agent on that computer or into Send Bug /
-Feedback. Each failed start is logged on the computer being viewed (`ghostex
+Hyprland, Sway and X11 ask nothing. Each failed start is logged on the computer being viewed (`ghostex
 logs --file remote-screen-connect.jsonl`).
 
 Related settings and commands: `remoteScreenEnabled`, `remoteScreenQuality`,
@@ -11493,9 +11524,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   when something you set up needs them: Node.js and npm, uv, Homebrew (Mac),
   System tools (curl, certificates, unzip and git on Linux), Beads, the
   GitHub and GitLab CLIs, and Hex (the dictation app Dictate's Hex engine uses:
-  on a Mac Ghostex downloads Hex.app from Hex's release service, checks its
-  checksum and Hex's code signature and puts it in Applications, replacing an
-  older Hex there; on Linux and Windows it runs Hex's own installer). Each Install button installs with one click and its
+  Ghostex downloads it from Hex's release service, checks its checksum and its maker's
+  signature, then installs it, replacing an older Hex). Each Install button installs with one click and its
   tooltip says exactly how. When you already have a tool (for example Node.js
   from nvm or Homebrew), Ghostex uses yours and shows it as installed by you;
   otherwise it downloads the official release, checks its checksum and keeps
@@ -12324,7 +12354,7 @@ icon back to their defaults, except the remote machines you added, the usage ana
 switch and What Ghostex reads (Settings > Accounts). It asks first, in a "Reset all settings?" dialog
 that needs a second click (from 11.6.0; before, one click reset everything with no
 way back). While a Settings confirmation such as this one, Turn on Skip permissions? or
-Install Hex? is open, the keys you type stay in it instead of going into the
+Remove Hex? is open, the keys you type stay in it instead of going into the
 Settings search behind it.
 
 Settings shows only the rows that apply: a setting that only matters while its
@@ -12677,7 +12707,7 @@ app lifecycle, server requests, session links, extension panels and a few more) 
 warnings, errors, and crashes are always captured. Both rows are Power User Flags: they show
 on Experience > Advanced, or while one of them is changed; otherwise the page says how to see
 them. Use agent hooks (`useAgentHooks`) moved from this page to Settings > Agents > Power User
-Flags, under Read live status (see Agent Hooks).
+Flags (see Agent Hooks).
 Open the page with `ghostex settings open --tab debugging`.
 Settings that depend on a setting above them have an indented ↳ before their
 name. They appear when the parent setting enables them.

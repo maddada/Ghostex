@@ -316,6 +316,14 @@ export const storageCatalog = Object.freeze({
     textCodec,
     { policy: 'protected' }
   ),
+  unsend: define(
+    'unsend',
+    'Messages waiting out their Unsend',
+    'packages/gx-chat-core/src/composer/unsend.rs',
+    'ghostex.sessionChat.unsend.',
+    arrayCodec,
+    protectedDisk
+  ),
   returnedPrompts: define(
     'returnedPrompts',
     'Returned prompt receipts',

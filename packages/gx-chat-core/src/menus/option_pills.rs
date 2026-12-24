@@ -12,7 +12,7 @@ use crate::menus::option_catalog::{OptionDescriptor, SessionOptionCatalog, MODES
 use crate::menus::option_menu::{is_mode_button, OptionSection};
 use crate::menus::option_values::{option_value_label, options_pill_label, OptionState};
 
-/// The account mark the model pill draws beside the provider logo: the account this session is
+/// The account mark the model pill draws over the provider logo: the account this session is
 /// bound to, by its own two-character indicator or, without one, its slot selector. `-` hides the
 /// mark, and a session with no bound account (or an agent that has no accounts) leaves the logo
 /// plain.
