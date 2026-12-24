@@ -184,17 +184,16 @@ they ask for one.
    access switch are not live tests.
 
    For a question about using several computers together (one sidebar with
-   the same projects and sessions, continuing a conversation on another
+   the same projects and sessions, continuing a chat on another
    computer, agents on different computers talking to each other), answer
    from "Several computers as one workspace" at the top of the Remote
    machines section of `ghostex guide features`. In short: all of it works
    today. A coordinator's threads can run on another computer and report
    back (`ghostex coordinator start-thread --computer <name>`); any agent can
    message sessions on another computer (`ghostex agents send <ref>`, refs
-   from `ghostex sessions --computer <name>`); a conversation can be handed
-   over to another computer with Handoff / Export > Handoff to an agent >
-   Destination > Change… (a new session there with the conversation
-   attached, not the running one); and projects and sessions share one
+   from `ghostex sessions --computer <name>`); a chat can move
+   to another computer from the pill above its chat box that names the
+   project (click it, then the computer: the same chat goes on there); and projects and sessions share one
    sidebar unless Computers (`sidebarSeparateByMachine`) is set to A tab each.
 
 8. When the user wants an app connected ("connect my Slack", "can you read my

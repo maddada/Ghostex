@@ -126,7 +126,7 @@ impl GhostexGpuiApp {
             }
             Some("exportSessionTranscript") => {
                 if let Some(session_id) = text("sessionId") {
-                    self.git_export_session_transcript(&session_id, None, cx);
+                    self.git_export_session_transcript(&session_id, cx);
                 }
                 true
             }

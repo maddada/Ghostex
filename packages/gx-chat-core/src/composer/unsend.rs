@@ -626,6 +626,16 @@ pub fn send_now(
     release(state, context)
 }
 
+/// The chat is about to change its agent, its project or its computer, which would leave behind
+/// what waits here: everything goes to the agent it was typed for, in [`settle`] of this event.
+/// Returns whether anything waited, so the change asks first, as it does while the agent works.
+pub fn send_before_change(state: &mut ChatState) -> bool {
+    for waiting in &mut state.composer.unsend.waiting {
+        waiting.due_ms = 0;
+    }
+    !state.composer.unsend.waiting.is_empty()
+}
+
 /// The phone is about to stop running this chat (the app went to the background, where the clock
 /// stands still): what gxserver has no confirmed copy of leaves now, so no message sits on a
 /// locked phone. A copy it has goes out by itself.

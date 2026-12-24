@@ -557,6 +557,7 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
         },
     );
     state.session.available_agents = result.available_agents.clone();
+    state.session.chat_agents = result.chat_agents.clone();
     state.session.agent_fields_known = true;
     state.session.switchable_agents = result
         .switchable_agents
