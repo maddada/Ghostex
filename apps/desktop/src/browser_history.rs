@@ -11,6 +11,8 @@ use std::{
 use futures::channel::oneshot;
 use rusqlite::{Connection, OptionalExtension, params};
 
+mod sign_in_address;
+
 #[derive(Clone)]
 pub(crate) struct HistoryPage {
     pub(crate) project_id: String,
@@ -19,6 +21,18 @@ pub(crate) struct HistoryPage {
     pub(crate) title: String,
     pub(crate) favicon_url: Option<String>,
     pub(crate) remote_machine_id: Option<String>,
+}
+
+impl HistoryPage {
+    /// The page as History stores it (sign_in_address.rs).
+    fn without_sign_in_secrets(mut self) -> Self {
+        let clean = sign_in_address::without_sign_in_secrets(&self.url);
+        if clean.repeats_secret(&self.title) {
+            self.title.clear();
+        }
+        self.url = clean.url;
+        self
+    }
 }
 
 /// One visit as the history modal lists it.
@@ -102,6 +116,7 @@ fn run_worker(receiver: mpsc::Receiver<Command>) {
                 page,
                 navigation,
             } => {
+                let page = page.without_sign_in_secrets();
                 let result = database.as_ref().map_err(Clone::clone).and_then(|db| {
                     record_visit(db, &mut current_visits, key, page, navigation)
                         .map_err(|error| error.to_string())
@@ -111,6 +126,10 @@ fn run_worker(receiver: mpsc::Receiver<Command>) {
                 }
             }
             Command::Import(pages) => {
+                let pages = pages
+                    .into_iter()
+                    .map(HistoryPage::without_sign_in_secrets)
+                    .collect();
                 let result = database
                     .as_ref()
                     .map_err(Clone::clone)
