@@ -807,18 +807,10 @@ impl NativeChatView {
         );
         #[cfg(not(ghostex_web))]
         {
-            for (page_id, seen_only, at_ms) in
-                crate::app::pending_actions::in_flight_page_submits(&config.machine_id, cx)
+            for action in
+                crate::app::pending_actions::in_flight_page_actions(&config.machine_id, cx)
             {
-                runtime.call(
-                    "action",
-                    vec![json!({
-                        "type": "pageSubmitPending",
-                        "pageId": page_id,
-                        "seenOnly": seen_only,
-                        "atMs": at_ms,
-                    })],
-                );
+                runtime.call("action", vec![action]);
             }
             crate::app::pending_actions::register_chat_view(cx.weak_entity(), cx);
         }

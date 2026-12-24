@@ -361,7 +361,7 @@ impl Render for NativeChatView {
         });
         let rows = self.list.item_count();
         // Overlay `ComposerHost` over full-height `TranscriptHost` in all window modes (opaque,
-        // art-themed, and translucent window glass without artwork via paint-time clipping in
+        // and window glass, with or without artwork, via paint-time clipping in
         // `TranscriptGlassClip`). That keeps `TranscriptHost`'s bounds, content mask and list
         // position stable while only the box changes.
         let can_overlay =
@@ -422,7 +422,6 @@ impl Render for NativeChatView {
             };
             let row_motion = in_place(indicator_overlay::ROW_MOTION, self.row_motion_layer());
             if can_overlay {
-                let clip_glass_transcript = glass && !crate::app::helpers::window_art_active();
                 let transcript_box = div()
                     .relative()
                     .flex()
@@ -438,7 +437,7 @@ impl Render for NativeChatView {
                 let clipped_transcript = TranscriptGlassClip {
                     child: transcript_box.into_any_element(),
                     composer_outer_bounds: self.composer_outer_bounds.clone(),
-                    active: clip_glass_transcript,
+                    active: glass,
                 };
                 let stage = div()
                     .id("chat-transcript")

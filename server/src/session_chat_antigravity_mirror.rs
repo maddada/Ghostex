@@ -52,6 +52,7 @@ use serde_json::{json, Map, Value};
 
 use crate::resume_lookup::home_dir;
 use crate::session_chat::{extract_string, parse_json_object};
+use crate::session_chat_antigravity_turn_error::{database_stamp, step_errors, Stamp, StepError};
 
 const ANTIGRAVITY_SESSION_ID_MAX_LENGTH: usize = 128;
 pub(crate) const ANTIGRAVITY_TRANSCRIPT_FILE_NAMES: [&str; 2] =
@@ -757,10 +758,21 @@ fn is_compact_command(record: &Map<String, Value>) -> bool {
         .is_some_and(|text| text.trim() == "/compact")
 }
 
-/// The whole mirror for a raw log. Only complete lines are read: the CLI
-/// appends a step in one write, but a torn tail would otherwise be mirrored
-/// as a parse failure and never revisited.
-fn build_mirror(raw: &[u8]) -> Vec<u8> {
+/// The row that closes a turn agy ended with an error (session_chat_antigravity_turn_error.rs).
+fn error_row(error: &StepError) -> Value {
+    json!({
+        "stepIndex": error.step_index,
+        "part": "error",
+        "createdAt": error.at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "text": error.closing_text(),
+        "usageLimit": error.is_usage_limit(),
+    })
+}
+
+/// The whole mirror for a raw log and the error steps it leaves out. Only complete lines are
+/// read: the CLI appends a step in one write, but a torn tail would otherwise be mirrored as a
+/// parse failure and never revisited.
+fn build_mirror(raw: &[u8], errors: &[StepError]) -> Vec<u8> {
     let complete = match raw.iter().rposition(|byte| *byte == b'\n') {
         Some(end) => &raw[..=end],
         None => &[][..],
@@ -775,6 +787,13 @@ fn build_mirror(raw: &[u8]) -> Vec<u8> {
     // child's first tool call with no task. A conversation whose first step is such a message is a
     // sub-agent; that sender's messages are its prompts and become user rows.
     let mut parent: Option<String> = None;
+    let push = |out: &mut Vec<u8>, row: &Value| {
+        if let Ok(serialized) = serde_json::to_vec(row) {
+            out.extend_from_slice(&serialized);
+            out.push(b'\n');
+        }
+    };
+    let mut errors = errors.iter().peekable();
     for line in text.lines() {
         if line.trim().is_empty() {
             continue;
@@ -782,10 +801,20 @@ fn build_mirror(raw: &[u8]) -> Vec<u8> {
         let Some(record) = parse_json_object(line) else {
             continue;
         };
+        let step_index = record.get("step_index").and_then(Value::as_u64);
+        // An error the model went on from did not end the turn, so it is no row of the chat.
+        let model_went_on = record.get("source").and_then(Value::as_str) == Some("MODEL");
+        while let Some(error) =
+            errors.next_if(|error| step_index.is_some_and(|at| error.step_index < at))
+        {
+            if !model_went_on {
+                push(&mut out, &error_row(error));
+            }
+        }
         // A task that ended in this step no longer holds the step's own prose open.
         let mut rows = background_tasks.end_rows(&record);
         if let Some((sender, text)) = conversation_message(&record) {
-            if parent.is_none() && record.get("step_index").and_then(Value::as_u64) == Some(0) {
+            if parent.is_none() && step_index == Some(0) {
                 parent = Some(sender.clone());
             }
             if parent.as_deref() == Some(sender.as_str()) {
@@ -813,11 +842,11 @@ fn build_mirror(raw: &[u8]) -> Vec<u8> {
             _ => {}
         }
         for row in rows {
-            if let Ok(serialized) = serde_json::to_vec(&row) {
-                out.extend_from_slice(&serialized);
-                out.push(b'\n');
-            }
+            push(&mut out, &row);
         }
+    }
+    for error in errors {
+        push(&mut out, &error_row(error));
     }
     out
 }
@@ -829,6 +858,9 @@ struct AntigravityMirrorState {
     raw_path: Option<PathBuf>,
     raw_len: u64,
     raw_modified: Option<std::time::SystemTime>,
+    /// The database `errors` were read from.
+    database: Option<Stamp>,
+    errors: Vec<StepError>,
     output_len: usize,
     output_hash: u64,
 }
@@ -1028,18 +1060,35 @@ fn sync_antigravity_transcript_mirror(
         state.output_len = 0;
         state.output_hash = 0;
     }
+    let database = database_stamp(session_id);
+    // `None` keeps the errors last read: the database is unchanged, or cannot be read now.
+    let new_errors = match &database {
+        None => Some(Vec::new()),
+        Some(_) if state.database == database => None,
+        Some(_) => step_errors(session_id),
+    };
     let up_to_date = mirror_exists
+        && new_errors
+            .as_ref()
+            .is_none_or(|errors| *errors == state.errors)
         && state.output_len > 0
         && state.raw_len == raw_len
         && state.raw_modified == raw_modified;
     if up_to_date {
+        if new_errors.is_some() {
+            state.database = database;
+        }
         return Some(mirror_path);
     }
     let raw = fs::read(&raw_path).ok()?;
-    let output = build_mirror(&raw);
+    let output = build_mirror(&raw, new_errors.as_ref().unwrap_or(&state.errors));
     write_mirror(&mirror_path, &output, state, mirror_exists)?;
     if gz_path.is_file() {
         let _ = fs::remove_file(&gz_path);
+    }
+    if let Some(errors) = new_errors {
+        state.database = database;
+        state.errors = errors;
     }
     state.raw_len = raw_len;
     state.raw_modified = raw_modified;

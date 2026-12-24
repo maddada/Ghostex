@@ -207,3 +207,18 @@ pub fn playbook_message(family: &str, goal: &str) -> String {
     );
     message
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_only_the_goal() {
+        shows(&playbook_message("claude", ""), "");
+        shows(
+            &playbook_message("codex", "Ship 12.14"),
+            "Your goal: Ship 12.14",
+        );
+    }
+}
