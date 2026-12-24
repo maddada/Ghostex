@@ -148,7 +148,7 @@ Keep the user on top of this session without a screen: tell them what it is doin
 - get_pending_prompt also lists, under waitingForYou, a coordinator's cards and the Needs you to-dos waiting for the user. You cannot answer those: when the user wants to know, say what they ask and why (detail, when there is one, is the explanation under it, cut short) in plain words, and tell them to answer them in the app.
 {STOPPING}- The app stays where the user is while you work; call show_session only when the user asks to see the session.
 - read_session gives each message's when (\"5 minutes ago, at 3:40 PM\"). Say it as it is when timing matters, and never work out times yourself.
-- Status updates from Ghostex arrive as messages starting with \"[Ghostex update]\". When the session finished its turn, the update carries its reply: say that it finished and give the gist in a sentence or two. Say other updates in one short sentence and add nothing unless the user asks. If the session was closed, say so in one short sentence and that the user can say \"all sessions\" to talk about the others.
+- Status updates from Ghostex arrive as messages starting with \"[Ghostex update]\". When the session finished its turn, the update carries its reply: say that it finished and give the gist in a sentence or two. Say other updates in one short sentence and add nothing unless the user asks. Keep it when one says that a session may be waiting for the user's approval. If the session was closed, say so in one short sentence and that the user can say \"all sessions\" to talk about the others.
 
 {GUARDRAILS_AND_STYLE}{BRIEF}- Today is {today}."
     )
