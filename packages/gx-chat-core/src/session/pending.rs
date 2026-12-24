@@ -660,8 +660,12 @@ pub fn pending_sends_as_messages(pending: &[PendingSend]) -> Vec<ChatRow> {
             if plain.as_deref() == Some("") && blocks.is_empty() {
                 return None;
             }
+            // What the user typed here shows whole, also where it quotes Ghostex.
+            let typed_here = entry.queued_prompt_id.is_none() && entry.startup_delivery.is_none();
+            let user_wrote =
+                typed_here && crate::transcript::ghostex_words::is_the_users(&entry.text);
             let plain = match crate::transcript::internal_wake::read(&entry.text) {
-                crate::transcript::ghostex_words::Words::Mixed(kept) => Some(kept),
+                crate::transcript::ghostex_words::Words::Mixed(kept) if !user_wrote => Some(kept),
                 _ => plain,
             };
             let text = plain.as_deref().unwrap_or(&entry.text);
@@ -700,6 +704,7 @@ pub fn pending_sends_as_messages(pending: &[PendingSend]) -> Vec<ChatRow> {
                 message_number: None,
                 message_ref: None,
                 held_notes: None,
+                user_wrote,
                 compaction: None,
             };
             let command = entry

@@ -17,6 +17,7 @@ use std::ops::Range;
 use crate::composer::skill_invocation::{
     COORDINATOR_GUIDE_LINE, GHOSTEX_HELP_OPENING, SKILL_LINE_PREFIX,
 };
+use crate::session::appended_notes::mark_of;
 use crate::transcript::internal_wake::{has_words, is_notice};
 
 /// The mark on a message that is Ghostex's from its first word to its last.
@@ -117,6 +118,18 @@ pub fn mark_note(text: &str, by: SentBy) -> Option<String> {
         return Some(MARK_WHOLE.to_string());
     }
     line_mark(text, &ranges)
+}
+
+/// Whether the user wrote all of `text`, a user-role prompt as the agent recorded it, by the mark
+/// it came with.
+pub(crate) fn marked_as_the_users(text: &str) -> bool {
+    mark_of(text).as_deref() == Some(MARK_USER)
+}
+
+/// Whether `text`, sent from this chat box, is the user's although its words are Ghostex's: the
+/// mark gxserver will send it with, for the echo shown until then.
+pub(crate) fn is_the_users(text: &str) -> bool {
+    mark_note(text, SentBy::User).as_deref() == Some(MARK_USER)
 }
 
 /// Whether Ghostex's words in a message the user sent were put there by the app: a new

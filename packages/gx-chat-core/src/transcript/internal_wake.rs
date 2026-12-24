@@ -223,6 +223,7 @@ pub fn shown_words(text: &str) -> String {
 /// no picture and no held note beside it, and not one that failed to reach the agent.
 pub fn is_system_prompt(message: &ChatMessage) -> bool {
     message.role == ChatRole::User
+        && !message.user_wrote
         && message.held_notes.as_ref().is_none_or(Vec::is_empty)
         && message
             .startup_delivery
@@ -249,9 +250,14 @@ pub(crate) fn is_opening_prompt(message: &ChatMessage) -> bool {
 /// CDXC:Coordinators 2026-12-19 WHY: a bare `Ghostex: ` prefix also matched a message the user typed ("Ghostex: please stop the workers"), which Quiet View then folded and the turn end marked seen. Only the exact notices gxserver writes count.
 /// SEE-ALSO: `server/src/coordinators/quiet_turn_end.rs` (`is_internal_coordinator_wake_text`).
 pub fn is_internal_coordinator_wake_text(text: &str) -> bool {
+    is_drawn_wake_text(text) || read(text.trim()) == Words::Hidden
+}
+
+/// Whether `text`, of a row the chat draws, is one Ghostex wrote: the hidden ones are gone by then
+/// ([`is_system_prompt`]), so a drawn row with their words is the user's.
+pub(crate) fn is_drawn_wake_text(text: &str) -> bool {
     let trimmed = text.trim();
     FOLDED_PREFIXES
         .iter()
         .any(|prefix| trimmed.starts_with(prefix))
-        || read(trimmed) == Words::Hidden
 }

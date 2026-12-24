@@ -16,7 +16,7 @@
 
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole};
 
-use crate::transcript::ghostex_words::Words;
+use crate::transcript::ghostex_words::{marked_as_the_users, Words};
 use crate::transcript::internal_wake::{is_system_prompt, read};
 
 /// Under a coordinator's next message after its shipped guide changed (a Ghostex update, or the
@@ -888,6 +888,7 @@ pub fn shown_message(message: &ChatMessage) -> Option<ChatMessage> {
         .iter()
         .any(|block| !matches!(block, ChatBlock::Text { .. }));
     let mut changed = false;
+    let mut user_wrote = false;
     let mut held = Vec::new();
     let joined = joined_note_text(&message.blocks);
     // A fence may itself be in the previous block. Do not parse its contents a second
@@ -911,6 +912,7 @@ pub fn shown_message(message: &ChatMessage) -> Option<ChatMessage> {
                     text.as_str()
                 };
                 held.extend(held_notes(text));
+                user_wrote |= marked_as_the_users(text);
                 // Pictures the user sent as a role's first request, under its instructions.
                 if pictures && read(text) == Words::Hidden {
                     changed = true;
@@ -946,6 +948,7 @@ pub fn shown_message(message: &ChatMessage) -> Option<ChatMessage> {
         held_notes: (!held.is_empty())
             .then_some(held)
             .or(message.held_notes.clone()),
+        user_wrote: message.user_wrote || user_wrote,
         ..message.clone()
     })
 }
