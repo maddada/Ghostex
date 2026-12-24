@@ -219,9 +219,12 @@ fn take(
         },
     );
     let text = match stopped.part {
-        StoppedPart::Message { text } => {
-            with_sent_pictures(&target.project_id, &target.session_id, text)
-        }
+        // What Ghostex added under it for Claude is not the user's.
+        StoppedPart::Message { text } => with_sent_pictures(
+            &target.project_id,
+            &target.session_id,
+            ghostex_gx_chat_core::session::appended_notes::without_added_notes(&text),
+        ),
         StoppedPart::LastStep => SKIP_LAST_STEP.to_string(),
     };
     let boxed = put_in_box(state, target, &text)?;
