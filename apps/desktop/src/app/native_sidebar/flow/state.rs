@@ -9,7 +9,7 @@ use ghostex_gx_core::RowNesting;
 use ghostex_gx_core::flow_lanes::{
     FlowAway, FlowBlock, FlowFold, FlowRow, FlowRowChat, FlowSuggestion, FlowTile,
 };
-use gpui::SharedString;
+use gpui::{Bounds, Pixels, SharedString};
 use serde_json::Value;
 
 use super::agent_row::AgentRow;
@@ -141,6 +141,8 @@ pub(crate) struct FlowListState {
     drawn: RefCell<HashMap<String, DrawnChat>>,
     /// Where the rows on screen are, for a drag to find the one under the pointer.
     pub(super) laid: RefCell<Vec<LaidRow>>,
+    /// The row under the pointer when the list was last drawn, and where it was.
+    pub(super) pointed: RefCell<Option<(String, Bounds<Pixels>)>>,
     /// Escape while a row is dragged.
     pub(super) escape: Option<gpui::Subscription>,
     pub(crate) new_lane: Option<NewLaneBox>,
