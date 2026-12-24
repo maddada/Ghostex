@@ -617,6 +617,11 @@ pub(crate) async fn relay(
             user_header,
             bytes.to_vec(),
         );
+        // A grant the other computer no longer knows (it restarted) or a tunnel that didn't answer:
+        // a server link renews now, not at its next minute.
+        if !matches!(&result, Ok((status, _, _)) if *status != 401) {
+            crate::remote_access::server_link_dialer::renew_early(&call.server_id);
+        }
         if let Ok((status, _, body)) = &result {
             note_subworker(subworker_opener.as_ref(), &call, *status, body);
         }
@@ -850,17 +855,25 @@ pub(crate) fn relayed_user_header(
 }
 
 /// Sends one call over the approved link to `server_id`. One link per call: a call that may have
-/// arrived is never sent again another way.
+/// arrived is never sent again another way (only a read is asked twice, older_link.rs).
 pub(super) fn send_over_link(
     server_id: &str,
     path: &str,
     body: &[u8],
 ) -> anyhow::Result<super::pairs::Reply> {
-    if super::mesh::usable_link(server_id) {
-        super::mesh::send(server_id, path, body)
-    } else {
-        super::pairs::send(server_id, path, body)
-    }
+    let name = || {
+        super::find(server_id).map_or_else(
+            || "the other computer".to_string(),
+            |computer| computer.name,
+        )
+    };
+    super::older_link::send_or_ask_for_update(path, body, name, |path, body| {
+        if super::mesh::usable_link(server_id) {
+            super::mesh::send(server_id, path, body)
+        } else {
+            super::pairs::send(server_id, path, body)
+        }
+    })
 }
 
 // A busy agent can take three five-minute waits to accept a message.

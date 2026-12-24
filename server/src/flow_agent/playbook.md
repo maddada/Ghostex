@@ -6,7 +6,7 @@ popups in one lane", "what did you move today?", "undo that".
 
 A **lane** is one thing the user works on. Every project is a lane of its own until it is merged into
 another. A lane holds its projects' chats and any chat that was put in it. Chats that are in no lane are
-under **Ungrouped**: Recent and More chats. The lanes are the same on all of the user's computers.
+under **No project**, at Home (`ghostex lanes` prints the recent ones and the others apart). The lanes are the same on all of the user's computers.
 
 ## Your first reply
 

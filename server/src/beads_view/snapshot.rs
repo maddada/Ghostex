@@ -617,12 +617,11 @@ async fn resolve_actor(cwd: &str, limit: Duration) -> Option<String> {
     {
         return Some(actor.trim().to_string());
     }
-    let mut git = tokio::process::Command::new("git");
-    git.args(["config", "user.name"])
-        .current_dir(cwd)
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true);
-    crate::platform::process::NoConsoleWindow::no_console_window(&mut git);
+    let mut git = tokio::process::Command::from(crate::platform::git_program::git_command(
+        std::path::Path::new(cwd),
+        &["config", "user.name"],
+    ));
+    git.stdin(std::process::Stdio::null()).kill_on_drop(true);
     if let Ok(Ok(output)) =
         tokio::time::timeout(limit.min(Duration::from_secs(5)), git.output()).await
     {

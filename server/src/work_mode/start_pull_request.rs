@@ -282,10 +282,12 @@ fn pull_request_url_repo(selector: &str) -> Option<String> {
 
 /// `owner/name` of a folder's `origin` remote, lowercased.
 pub(crate) fn origin_repo(path: &str) -> Option<String> {
-    let output = crate::platform::process::background_command("git")
-        .args(["-C", path, "remote", "get-url", "origin"])
-        .output()
-        .ok()?;
+    let output = crate::platform::git_program::git_command(
+        std::path::Path::new(path),
+        &["remote", "get-url", "origin"],
+    )
+    .output()
+    .ok()?;
     if !output.status.success() {
         return None;
     }

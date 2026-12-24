@@ -198,6 +198,8 @@ impl Chat {
 /// A stand-in for the agent's Native host. It never runs an agent and never reaches a network.
 pub(super) struct Host {
     pub(super) taken: Arc<Mutex<Vec<String>>>,
+    /// The approval it waits on, as the real host reports it.
+    pub(super) asks: Arc<Mutex<Value>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -206,7 +208,9 @@ impl Host {
     /// way a host that is busy starting its agent does.
     pub(super) fn open(chat: &Chat, pause: Option<Duration>) -> Self {
         let taken = Arc::new(Mutex::new(Vec::new()));
+        let asks = Arc::new(Mutex::new(Value::Null));
         let (state, log, agent) = (chat.state.clone(), taken.clone(), chat.agent);
+        let waits_on = asks.clone();
         let reference = json!(format!(
             "{}:{}:{}",
             state.metadata.server_id, chat.project, chat.session
@@ -227,7 +231,8 @@ impl Host {
                     let result = if command["kind"] == "state" {
                         asked = true;
                         json!({ "family": agent, "working": false, "childExited": false,
-                            "nativeSessionId": "x" })
+                            "nativeSessionId": "x",
+                            "pendingPermission": waits_on.lock().unwrap().clone() })
                     } else {
                         if command["kind"] == "send" {
                             let text = command["params"]["text"].as_str().unwrap_or_default();
@@ -247,7 +252,7 @@ impl Host {
                 }
             }
         });
-        Self { taken, task }
+        Self { taken, asks, task }
     }
 
     /// The messages the agent took, without the notes under them.

@@ -41,6 +41,16 @@ pub(crate) struct InboxPage {
     /// Where the Projects button and each project's ⋯ were last painted.
     pub(super) projects_button: crate::app::native_sidebar::menus::MenuOwner,
     pub(super) page_bounds: crate::app::native_sidebar::menus::MenuOwner,
+    /// In Flow, which draws the page's ground itself (islands/inbox.rs).
+    pub(crate) in_flow: Option<InFlow>,
+}
+
+/// The top row in Flow, where it is at the window's top as a chat's bar is.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct InFlow {
+    pub(crate) height: f32,
+    /// How far it starts past the window's lights.
+    pub(crate) past_lights: f32,
 }
 
 /// A row's name in the page's own state.
@@ -85,6 +95,7 @@ impl InboxPage {
             moved: Instant::now(),
             projects_button: Default::default(),
             page_bounds: Default::default(),
+            in_flow: None,
         }
     }
 
@@ -110,7 +121,10 @@ impl InboxPage {
             )
         });
         match icon.as_deref().and_then(sidebar_image) {
-            Some(image) => img(image).size(px(16.0)).flex_shrink_0().into_any_element(),
+            Some(image) => img(image)
+                .size(super::parts::at(16.0))
+                .flex_shrink_0()
+                .into_any_element(),
             None => letter_tile(&project.name, p).into_any_element(),
         }
     }

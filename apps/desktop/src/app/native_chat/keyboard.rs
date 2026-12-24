@@ -414,23 +414,23 @@ impl NativeChatView {
         if this.snapshot["questionCard"]["visible"] == true
             && this.snapshot["prompt"]["kind"] == "question"
         {
-            let editing = this
-                .input
-                .iter()
-                .chain(this.answer_input.iter().map(|(_, input)| input))
-                .chain(this.async_answer_input.iter().map(|(_, input)| input))
-                .any(|input| input.read(cx).focus_handle(cx).is_focused(window));
+            // Any field of the chat: a digit typed in the find bar is part of the search.
+            let editing = this.chat_text_field_focused(window, cx);
             let collapsed = this
                 .collapsed
                 .contains(&format!("question:{}", this.snapshot["prompt"]));
             if !editing
                 && !collapsed
+                && !event.is_held
                 && !key.modifiers.platform
                 && !key.modifiers.control
                 && !key.modifiers.alt
                 && let Ok(digit @ 1..=9) = key.key.parse::<usize>()
             {
-                this.invoke(json!({"type":"questionOption","index":digit - 1}), cx);
+                this.invoke(
+                    json!({"type":"questionOption","index":digit - 1,"keyed":true}),
+                    cx,
+                );
                 cx.stop_propagation();
                 window.prevent_default();
             }
@@ -448,20 +448,15 @@ impl NativeChatView {
             && !key.modifiers.alt
             && let Ok(digit @ 1..=9) = key.key.parse::<u64>()
         {
-            let editing = this
-                .input
-                .iter()
-                .any(|input| input.read(cx).focus_handle(cx).is_focused(window))
-                || this
-                    .terminal_dialog_input
-                    .as_ref()
-                    .is_some_and(|input| input.field.focus_handle(cx).is_focused(window));
+            let editing = this.chat_text_field_focused(window, cx);
             let answer = this.snapshot["terminalNotice"]["choices"]
                 .as_array()
                 .and_then(|choices| choices.iter().find(|choice| choice["number"] == digit))
                 .map(|choice| choice["answer"].clone());
             if !editing && let Some(answer) = answer {
-                this.invoke(json!({"type":"answer","answer":answer}), cx);
+                if !event.is_held {
+                    this.invoke(json!({"type":"answer","answer":answer}), cx);
+                }
                 cx.stop_propagation();
                 window.prevent_default();
                 return;
@@ -610,7 +605,21 @@ impl NativeChatView {
         let card_up = this.snapshot["noticeVisible"] == true
             || (this.snapshot["questionCard"]["visible"] == true
                 && this.snapshot["prompt"]["kind"] == "approval");
-        if secondary && card_up && (event.is_held || this.unsend_on_escape(cx)) {
+        // What is open over the chat box, and a recording, close first too, as they do with no card up: Escape meant for them denied the approval.
+        if secondary
+            && card_up
+            && (event.is_held
+                || this.close_send_popup(cx)
+                || this.dismiss_compact_prompt(cx)
+                || this.cancel_dictation(cx)
+                || this.unsend_on_escape(cx))
+        {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
+        if secondary && card_up && this.maximized_window.is_some() {
+            this.close_maximized(cx);
             cx.stop_propagation();
             window.prevent_default();
             return;

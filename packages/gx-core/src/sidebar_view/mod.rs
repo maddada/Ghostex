@@ -38,7 +38,7 @@ pub(crate) mod membership;
 pub(crate) mod merged;
 pub(crate) mod merged_order;
 mod model;
-mod narrow_column;
+pub(crate) mod narrow_column;
 pub(crate) mod ordering;
 mod placed_chats;
 mod program_status;

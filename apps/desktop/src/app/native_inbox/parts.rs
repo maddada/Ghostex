@@ -2,18 +2,38 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
+    Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Rgba, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Svg, div, px,
 };
 use gpui_component::h_flex;
 
+use crate::app::native_chat::chat_text_look::PROSE_SIZE;
+use crate::app::native_chat::zoom::chat_scale;
 use crate::app::window::native_modal_kit::{
     MODAL_RADIUS_CONTROL, ModalPalette, hsla, modal_icon, neutral_button_fills,
     ui_focus_ring_inset, ui_hover_wash,
 };
 
-pub(super) const ROW_TEXT: f32 = 14.0;
-pub(super) const SMALL_TEXT: f32 = 12.0;
+/// A row's title, its time and the notes beside them: the size of the rows above the chat box.
+///
+/// CDXC:Inbox 2026-12-24 DECISION:
+/// User: "the font here in the full screen inbox is smaller than the font in the actual inbox above the chat box pls fix". Titles, times and buttons take the chat's own sizes, and the whole page follows the chat's text size (`at`), so the two stay equal at any size.
+/// SEE-ALSO: native_chat/work_cards.rs and native_chat/inbox_statuses.rs (the rows above the chat box).
+pub(super) const ROW_TEXT: f32 = PROSE_SIZE;
+/// A Review row's pill.
+pub(super) const PILL_TEXT: f32 = 12.0;
+/// What an approval would allow, as the chat draws a command.
+pub(super) const COMMAND_TEXT: f32 = PROSE_SIZE * 0.9;
+
+/// A length of the page at the chat's text size.
+pub(super) fn at(length: f32) -> Pixels {
+    px(length * chat_scale())
+}
+
+/// `modal_icon` at the chat's text size, never squeezed by a long title beside it.
+pub(super) fn icon_at(path: &'static str, size: f32, color: Rgba) -> Svg {
+    modal_icon(path, size * chat_scale(), color).flex_shrink_0()
+}
 
 /// A small filled button; the caller adds its click.
 pub(super) fn small_button(
@@ -33,24 +53,23 @@ pub(super) fn small_button(
         .tab_index(0)
         .focus_visible(move |button| button.shadow(ui_focus_ring_inset(ring)))
         .flex_shrink_0()
-        .h(px(28.0))
-        .px(px(10.0))
-        .gap(px(6.0))
-        .rounded(px(MODAL_RADIUS_CONTROL))
+        .h(at(28.0))
+        .px(at(10.0))
+        .gap(at(6.0))
+        .rounded(at(MODAL_RADIUS_CONTROL))
         .bg(hsla(fills.rest))
         .hover(move |button| button.bg(hsla(fills.hover)))
         .active(move |button| button.bg(hsla(fills.pressed)))
         .cursor_pointer()
-        .text_size(px(13.0))
-        .font_weight(FontWeight::MEDIUM)
+        .text_size(at(ROW_TEXT))
         .whitespace_nowrap()
         .text_color(hsla(p.foreground))
         .when_some(icon, |button, icon| {
-            button.child(modal_icon(icon, 14.0, p.muted))
+            button.child(icon_at(icon, 14.0, p.muted))
         })
         .child(label)
         .when(more, |button| {
-            button.child(modal_icon("titlebar/chevron-down.svg", 13.0, p.muted))
+            button.child(icon_at("titlebar/chevron-down.svg", 13.0, p.muted))
         })
 }
 
@@ -70,30 +89,30 @@ pub(super) fn icon_button(
         .tab_index(0)
         .focus_visible(move |button| button.shadow(ui_focus_ring_inset(ring)))
         .flex_shrink_0()
-        .size(px(26.0))
+        .size(at(26.0))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(6.0))
+        .rounded(at(6.0))
         .cursor_pointer()
         .hover(move |button| button.bg(hsla(wash)))
         .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(label).build(window, cx))
-        .child(modal_icon(icon, 15.0, p.muted))
+        .child(icon_at(icon, 15.0, p.muted))
 }
 
 /// A project's first letter, as the sidebar tiles it.
 pub(super) fn letter_tile(name: &str, p: &ModalPalette) -> impl IntoElement {
     div()
         .flex_shrink_0()
-        .size(px(16.0))
+        .size(at(16.0))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(3.0))
+        .rounded(at(3.0))
         .bg(hsla(p.raised_hover))
         .text_color(hsla(p.muted))
-        .text_size(px(11.0))
-        .line_height(px(16.0))
+        .text_size(at(11.0))
+        .line_height(at(16.0))
         .font_weight(FontWeight::SEMIBOLD)
         .child(
             name.trim()

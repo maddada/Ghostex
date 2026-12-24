@@ -12,6 +12,7 @@ use super::merge_card::MergeCard;
 use super::new_lane::NewLaneBox;
 use super::space_panel::{AddedFor, SpacePanel};
 use crate::GhostexGpuiApp;
+use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::native_sidebar::status::TileCounts;
 
 /// What the sidebar shows around the lanes, as gx_store/flow_sidebar.rs last worked it out.
@@ -67,6 +68,8 @@ pub(crate) struct FlowListState {
     /// Escape while a row is dragged.
     pub(super) escape: Option<gpui::Subscription>,
     pub(crate) new_lane: Option<NewLaneBox>,
+    /// Where the top row drew New lane's button.
+    pub(in crate::app::native_sidebar) new_lane_button: MenuOwner,
     pub(crate) space_panel: Option<SpacePanel>,
     pub(super) connecting: Option<AddedFor>,
     pub(super) adding: Option<AddedFor>,

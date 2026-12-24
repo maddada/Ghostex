@@ -15,6 +15,7 @@ pub mod compact_hint;
 pub mod compact_prompt;
 pub mod delivery;
 pub mod delivery_card;
+pub mod delivery_words;
 pub mod document;
 pub mod draft_sync;
 pub mod files_links;

@@ -1479,6 +1479,8 @@ pub(crate) fn persistable_agent_activity_snapshot(value: Option<&Value>) -> Valu
         "sessionChatPrompt",
         "suppressedUntil",
         "userInterrupted",
+        // The agent waits for the user (session_status/user_wait.rs).
+        "waitsOnUser",
         "workingSource",
         "workingStartedAt",
         // The working stint is only background work after the turn ended (session_status).
