@@ -538,6 +538,28 @@ pub(super) async fn route_sidebar_http(
             )
             .await
         }
+        "/api/readFlowLanes" => {
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |_, db, params, _| crate::flow_lanes::read(&state, db, params, &caller),
+            )
+            .await
+        }
+        "/api/updateFlowLanes" => {
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, db, params, _| {
+                    crate::flow_lanes::update(&state, repository, db, params, &caller)
+                },
+            )
+            .await
+        }
         "/api/readCustomSessionTags" => {
             handle_domain_http(
                 &state,

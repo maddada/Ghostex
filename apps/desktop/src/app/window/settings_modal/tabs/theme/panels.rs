@@ -112,7 +112,7 @@ impl ThemeTab {
                 .spec(
                     ANIMATION_KEY,
                     "Animations",
-                    "How fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed, and how fast sidebar sections, groups and projects fold. Reduce Motion in your computer settings always turns them off.",
+                    "How fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed, and how fast sidebar sections, groups and projects fold. Off also stops the sliding in Ghostex Flow. Reduce Motion in your computer settings always turns them off.",
                 )
                 .modified(values.is_modified(ANIMATION_KEY));
             let options =

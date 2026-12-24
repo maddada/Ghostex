@@ -1,0 +1,594 @@
+//! Dragging islands and tabs, and dragging the gaps between islands.
+
+use super::*;
+use crate::layout::Drop;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DragSource {
+    /// An island, by its bar.
+    Tile(TileId),
+    /// One tab out of an island.
+    Tab(TileId, usize),
+}
+
+/// Where a dragged thing would land.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum DropAt {
+    Lane(LaneId, Drop),
+    NewLane,
+    Ungrouped,
+}
+
+pub(crate) struct Drag {
+    source: DragSource,
+    start: Point,
+    pos: Point,
+    /// The pointer moved far enough to mean it.
+    pub(crate) active: bool,
+    pub(crate) drop: Option<DropAt>,
+    pub(crate) lift: Spring,
+}
+
+impl Drag {
+    pub(crate) fn lifted_tile(&self) -> Option<TileId> {
+        match self.source {
+            DragSource::Tile(id) if self.active => Some(id),
+            _ => None,
+        }
+    }
+}
+
+/// Dragging the gap between two columns, or between two islands of a stack.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Resize {
+    Columns {
+        left: usize,
+        right: usize,
+        x: f32,
+        a: f32,
+        b: f32,
+        room: f32,
+        fits: bool,
+    },
+    Stack {
+        col: usize,
+        above: usize,
+        y: f32,
+        a: f32,
+        b: f32,
+        shares: f32,
+    },
+}
+
+const GHOST: Size = Size { w: 268.0, h: 46.0 };
+const START_DISTANCE: f32 = 5.0;
+
+impl Scene {
+    /// Call on mouse down over something draggable. Nothing shows until the pointer moves a
+    /// little, so a click stays a click.
+    pub fn drag_begin(&mut self, source: DragSource, pos: Point) {
+        let source = match source {
+            DragSource::Tab(id, _) if self.lanes.tile(id).is_some_and(|t| t.tabs.len() == 1) => {
+                DragSource::Tile(id)
+            }
+            s => s,
+        };
+        self.drag = Some(Drag {
+            source,
+            start: pos,
+            pos,
+            active: false,
+            drop: None,
+            lift: Spring::unit(0.0, FADE),
+        });
+    }
+
+    /// Whether something is being dragged right now (and a mouse up should not count as a click).
+    pub fn dragging(&self) -> bool {
+        self.drag.as_ref().is_some_and(|d| d.active)
+    }
+
+    pub fn drag_move(&mut self, pos: Point) {
+        let Some(d) = &mut self.drag else { return };
+        d.pos = pos;
+        if !d.active {
+            if (pos.x - d.start.x).hypot(pos.y - d.start.y) < START_DISTANCE {
+                return;
+            }
+            d.active = true;
+            d.lift.to(1.0);
+        }
+        let drop = self.drop_at(pos);
+        if let Some(d) = &mut self.drag {
+            d.drop = drop;
+        }
+        self.relayout(true);
+    }
+
+    pub fn drag_cancel(&mut self) {
+        if let Some(d) = self.drag.take().filter(|d| d.active) {
+            self.put_back(&d);
+            self.relayout(true);
+        }
+    }
+
+    /// How the island being dragged looks: it shrinks and fades into the card under the pointer.
+    pub(crate) fn lifted_look(&self, id: TileId, rect: Rect) -> Option<(Rect, f32)> {
+        let d = self.drag.as_ref().filter(|d| d.lifted_tile() == Some(id))?;
+        Some(look_of(d, rect))
+    }
+
+    /// Where the dragged island is seen now, to start its way home or to its new place.
+    fn lifted_rect(&self, d: &Drag) -> Option<Rect> {
+        let id = d.lifted_tile()?;
+        let lane = self.lanes.lane_of(id)?.id;
+        let room = OVERVIEW_GAP * self.zoomed();
+        let rect = self.tiles.get(&id)?.spread(room);
+        Some(look_of(d, self.lane_map(lane).rect(rect)).0)
+    }
+
+    /// Let go where nothing lands: the island flies home from under the pointer.
+    fn put_back(&mut self, d: &Drag) {
+        if let Some(id) = d.lifted_tile()
+            && let Some(rect) = self.lifted_rect(d)
+            && let Some(lane) = self.lanes.lane_of(id).map(|l| l.id)
+        {
+            self.grow_from(id, lane, rect);
+        }
+    }
+
+    /// Starts an island's way to its place in a lane at a rect of the stage.
+    pub(crate) fn grow_from(&mut self, id: TileId, lane: LaneId, from: Rect) {
+        let map = self.lane_map(lane);
+        let at = map.local(pt(from.x, from.y));
+        let rect = Rect::new(at.x, at.y, from.w / map.scale, from.h / map.scale);
+        let mut a = TileAnim::at(rect, 0.6);
+        a.opacity.to(1.0);
+        self.tiles.insert(id, a);
+    }
+
+    /// Returns whether this was a drag; when not, treat the mouse up as a click.
+    pub fn drag_end(&mut self, pos: Point) -> bool {
+        self.drag_move(pos);
+        let Some(d) = self.drag.take() else {
+            return false;
+        };
+        if !d.active {
+            return false;
+        }
+        let from = self.lifted_rect(&d).unwrap_or(ghost_rect(&d));
+        if let Some(at) = d.drop {
+            self.land(d.source, at, from);
+        } else {
+            self.put_back(&d);
+        }
+        self.relayout(true);
+        true
+    }
+
+    pub(crate) fn ghost(&self, d: &Drag) -> Option<GhostFrame> {
+        let (content, more) = match d.source {
+            DragSource::Tile(id) => {
+                let tile = self.lanes.tile(id)?;
+                (tile.content(), tile.tabs.len() - 1)
+            }
+            DragSource::Tab(id, i) => (self.lanes.tile(id)?.tabs.get(i)?.content, 0),
+        };
+        Some(GhostFrame {
+            rect: ghost_rect(d),
+            content,
+            more,
+            lands: d.drop.is_some(),
+            lift: d.lift.value.clamp(0.0, 1.0),
+        })
+    }
+
+    fn drop_at(&self, pos: Point) -> Option<DropAt> {
+        if pos.x < self.view.x - 4.0 {
+            return None;
+        }
+        let over = self.in_overview();
+        let l = if over {
+            // The lane under the pointer; its name counts as part of it.
+            match self.lane_at(pos) {
+                Some(id) => self.lanes.get(id)?,
+                None => return self.drop_beside_lanes(pos),
+            }
+        } else {
+            // Beside an ungrouped chat there are only the pages opened from it.
+            let own = self.drag.as_ref().map(|d| match d.source {
+                DragSource::Tile(id) | DragSource::Tab(id, _) => id,
+            });
+            let own = |l: &Lane| own.is_some_and(|id| l.tile(id).is_some());
+            self.lanes.current().filter(|l| !l.ungrouped || own(l))?
+        };
+        let at = |drop| Some(DropAt::Lane(l.id, drop));
+        let skip = self.drag.as_ref().and_then(|d| d.lifted_tile());
+        // Hit testing uses the row without the opening, so the opening never moves things from
+        // under the pointer and back.
+        let base = lane_layout(l, self.view.size(), None, skip);
+        let p = self.lane_map(l.id).local(pos);
+        let own_tab = match self.drag.as_ref().map(|d| d.source) {
+            Some(DragSource::Tab(id, _)) => Some(id),
+            _ => None,
+        };
+        let apart = if over { OVERVIEW_GAP } else { 0.0 };
+        let columns: Vec<(usize, f32, f32)> = base
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(n, c)| (c.0, c.1 + n as f32 * apart, c.2))
+            .collect();
+        let Some(&(last, lx, lw)) = columns.last() else {
+            return at(Drop::Column { index: 0 });
+        };
+        if p.x >= lx + lw {
+            return at(Drop::Column { index: last + 1 });
+        }
+        for &(index, x, w) in &columns {
+            if p.x < x {
+                return at(Drop::Column { index });
+            }
+            if p.x > x + w {
+                continue;
+            }
+            let rel = (p.x - x) / w;
+            let side = (110.0 / w).min(0.24);
+            if rel < side {
+                return at(Drop::Column { index });
+            }
+            if rel > 1.0 - side {
+                return at(Drop::Column { index: index + 1 });
+            }
+            let tiles = &l.columns[index].tiles;
+            for (i, t) in tiles.iter().enumerate() {
+                let Some(r) = base.rect(t.id) else { continue };
+                if p.y >= r.bottom() && i + 1 < tiles.len() {
+                    continue;
+                }
+                let y = ((p.y - r.y) / r.h).clamp(0.0, 1.0);
+                if p.y - r.y < HEADER_H || (0.32..0.68).contains(&y) {
+                    return (own_tab != Some(t.id))
+                        .then_some(Drop::Tabs { tile: t.id })
+                        .and_then(at);
+                }
+                return at(Drop::Stack {
+                    col: index,
+                    index: if y < 0.5 { i } else { i + 1 },
+                });
+            }
+        }
+        None
+    }
+
+    /// Where a thing lands that is let go over none of the user's lanes.
+    fn drop_beside_lanes(&self, pos: Point) -> Option<DropAt> {
+        let button = self.new_lane_button();
+        if button.contains(pos) {
+            return Some(DropAt::NewLane);
+        }
+        let source = self.drag.as_ref()?.source;
+        (pos.y > button.bottom() && self.can_ungroup(source)).then_some(DropAt::Ungrouped)
+    }
+
+    fn land(&mut self, source: DragSource, at: DropAt, from_rect: Rect) {
+        let (to, drop) = match at {
+            DropAt::Lane(to, drop) => (to, drop),
+            DropAt::NewLane | DropAt::Ungrouped => {
+                let to = if at == DropAt::NewLane {
+                    Destination::NewLane
+                } else {
+                    Destination::Ungrouped
+                };
+                if let Some(id) = self.put(source, to, Some(from_rect)) {
+                    self.focus_tile(id);
+                }
+                return;
+            }
+        };
+        let (DragSource::Tile(was) | DragSource::Tab(was, _)) = source;
+        let away = self.lanes.lane_of(was).is_some_and(|l| l.id != to);
+        // Take it from where it is; its column stays, empty, so indices still mean the same.
+        let Some((tile, from)) = self.take(source) else {
+            return;
+        };
+        let id = tile.id;
+        if away {
+            self.moved.extend(tile.tabs.iter().map(|t| t.content.id));
+        }
+        let from = from.filter(|f| f.0 == to).map(|f| f.1);
+        let Some(lane) = self.lanes.get_mut(to) else {
+            return;
+        };
+        match drop {
+            Drop::Column { index } => {
+                let column = Column::new(vec![Tile { share: 1.0, ..tile }], Width::Auto);
+                let index = index.min(lane.columns.len());
+                lane.columns.insert(index, column);
+            }
+            Drop::Stack { col, index } => {
+                let shift = from.is_some_and(|f| f.col == col && f.tile < index) as usize;
+                let tiles = &mut lane.columns[col].tiles;
+                let mean = if tiles.is_empty() {
+                    1.0
+                } else {
+                    tiles.iter().map(|t| t.share).sum::<f32>() / tiles.len() as f32
+                };
+                let index = (index - shift).min(tiles.len());
+                tiles.insert(
+                    index,
+                    Tile {
+                        share: mean,
+                        ..tile
+                    },
+                );
+            }
+            Drop::Tabs { tile: into } => {
+                if let Some(t) = lane.tile_mut(into) {
+                    t.active = t.tabs.len() + tile.active;
+                    t.tabs.extend(tile.tabs);
+                }
+            }
+        }
+        self.tidy();
+        let focus_on = match drop {
+            Drop::Tabs { tile } => tile,
+            _ => id,
+        };
+        self.focus_tile(focus_on);
+        if !matches!(drop, Drop::Tabs { .. }) {
+            self.grow_from(id, to, from_rect);
+        }
+    }
+
+    /// Takes an island, or one tab out of it as an island of its own, out of its lane. Also says
+    /// where the whole island was; the column it leaves stays, empty, until `tidy`.
+    pub(crate) fn take(&mut self, source: DragSource) -> Option<(Tile, Option<(LaneId, Focus)>)> {
+        let (DragSource::Tile(id) | DragSource::Tab(id, _)) = source;
+        let at = self.lanes.lane_of(id)?.id;
+        let lane = self.lanes.get_mut(at)?;
+        let f = lane.find(id)?;
+        let tiles = &mut lane.columns[f.col].tiles;
+        let index = match source {
+            DragSource::Tab(_, index) if tiles[f.tile].tabs.len() > 1 => index,
+            _ => return Some((tiles.remove(f.tile), Some((at, f)))),
+        };
+        let tile = &mut tiles[f.tile];
+        if index >= tile.tabs.len() {
+            return None;
+        }
+        let tab = tile.tabs.remove(index);
+        if tile.active > index || tile.active >= tile.tabs.len() {
+            tile.active = tile.active.saturating_sub(1);
+        }
+        Some((Tile::of(vec![tab], 0, 1.0), None))
+    }
+
+    /// Near the strip's left and right edge a drag slides the strip along.
+    pub(crate) fn autoscroll(&mut self, dt: f32) -> bool {
+        let Some(pos) = self.drag.as_ref().filter(|d| d.active).map(|d| d.pos) else {
+            return false;
+        };
+        let view = self.view;
+        let Some(lane) = self.lanes.current().map(|l| l.id) else {
+            return false;
+        };
+        let max = self.layout_of(lane).map_or(0.0, |l| l.max_cam);
+        if self.in_overview() || max == 0.0 || pos.x < view.x {
+            return false;
+        }
+        let edge = 64.0;
+        let push = if pos.x < view.x + edge {
+            -(view.x + edge - pos.x) / edge
+        } else if pos.x > view.right() - edge {
+            (pos.x - view.right() + edge) / edge
+        } else {
+            return false;
+        };
+        let Some(cam) = self.strips.get_mut(&lane).map(|s| &mut s.cam) else {
+            return false;
+        };
+        if !(0.0..=max).contains(&cam.value) {
+            // Still on its way back into a strip that just got shorter.
+            return false;
+        }
+        let next = (cam.value + push.clamp(-1.0, 1.0) * 1100.0 * dt).clamp(0.0, max);
+        if next == cam.value {
+            return false;
+        }
+        cam.snap(next);
+        let drop = self.drop_at(pos);
+        if let Some(d) = &mut self.drag {
+            d.drop = drop;
+        }
+        self.relayout(true);
+        true
+    }
+
+    pub fn resizing(&self) -> bool {
+        self.resize.is_some()
+    }
+
+    pub fn resize_begin(&mut self, edge: Edge, pos: Point) {
+        self.resized = false;
+        let Some(lane) = self.lanes.current() else {
+            return;
+        };
+        let Some(layout) = self.layout_of(lane.id) else {
+            return;
+        };
+        let before = lane
+            .columns
+            .iter()
+            .flat_map(|c| c.tiles.iter().map(|t| (t.id, c.width, t.share)))
+            .collect();
+        self.resize = match edge {
+            Edge::Columns { left, right } => {
+                let width = |i| layout.columns.iter().find(|c| c.0 == i).map(|c| c.2);
+                let (Some(a), Some(b)) = (width(left), width(right)) else {
+                    return;
+                };
+                let room = self.view.w - GAP * (layout.columns.len() as f32 - 1.0);
+                Some(Resize::Columns {
+                    left,
+                    right,
+                    x: pos.x,
+                    a,
+                    b,
+                    room,
+                    fits: layout.fits,
+                })
+            }
+            Edge::Stack { col, above } => {
+                let tiles = &lane.columns[col].tiles;
+                let h = |i: usize| tiles.get(i).and_then(|t| layout.rect(t.id)).map(|r| r.h);
+                let (Some(a), Some(b)) = (h(above), h(above + 1)) else {
+                    return;
+                };
+                let shares = tiles[above].share + tiles[above + 1].share;
+                Some(Resize::Stack {
+                    col,
+                    above,
+                    y: pos.y,
+                    a,
+                    b,
+                    shares,
+                })
+            }
+        };
+        self.resize_before = before;
+    }
+
+    pub fn resize_move(&mut self, pos: Point) {
+        let v = self.view.w;
+        let Some(r) = self.resize else { return };
+        let by = match r {
+            Resize::Columns { x, .. } => pos.x - x,
+            Resize::Stack { y, .. } => pos.y - y,
+        };
+        self.resized |= by.abs() > 2.0;
+        if !self.resized {
+            return;
+        }
+        let Some(lane) = self.lanes.current_mut() else {
+            return;
+        };
+        let columns = &mut lane.columns;
+        match r {
+            Resize::Columns {
+                left,
+                right,
+                a,
+                b,
+                room,
+                fits,
+                ..
+            } => {
+                let least = 300.0_f32.min((a + b) * 0.4);
+                if fits {
+                    let na = (a + by).clamp(least, a + b - least);
+                    columns[left].width = Width::Dragged(na / room);
+                    columns[right].width = Width::Dragged((a + b - na) / room);
+                } else {
+                    let na = (a + by).max(least);
+                    columns[left].width = Width::Dragged(na / v);
+                }
+            }
+            Resize::Stack {
+                col,
+                above,
+                a,
+                b,
+                shares,
+                ..
+            } => {
+                let least = 120.0_f32.min((a + b) * 0.4);
+                let na = (a + by).clamp(least, a + b - least);
+                let tiles = &mut columns[col].tiles;
+                tiles[above].share = shares * na / (a + b);
+                tiles[above + 1].share = shares * (1.0 - na / (a + b));
+            }
+        }
+        self.relayout(false);
+    }
+
+    /// Letting go of a gap. One that never moved was a click on the ground.
+    pub fn resize_end(&mut self) {
+        if self.resize.take().is_none() {
+            return;
+        }
+        if !self.resized {
+            self.blur();
+            return;
+        }
+        for c in self
+            .lanes
+            .current_mut()
+            .map_or(&mut [][..], |l| &mut l.columns)
+        {
+            if let Width::Dragged(f) = c.width {
+                c.width = Width::Custom(f);
+            }
+        }
+        self.relayout(true);
+    }
+
+    /// Everything back to the widths and heights from before the gap was taken. Returns whether it
+    /// had moved.
+    pub fn resize_cancel(&mut self) -> bool {
+        if self.resize.take().is_none() || !self.resized {
+            return false;
+        }
+        for (id, width, share) in std::mem::take(&mut self.resize_before) {
+            if let Some(lane) = self.lanes.current_mut()
+                && let Some(at) = lane.find(id)
+            {
+                let column = &mut lane.columns[at.col];
+                column.width = width;
+                column.tiles[at.tile].share = share;
+            }
+        }
+        self.relayout(true);
+        true
+    }
+
+    /// Double click on a gap: back to the widths Ghostex picks.
+    pub fn resize_reset(&mut self, edge: Edge) {
+        self.resize = None;
+        let Some(lane) = self.lanes.current_mut() else {
+            return;
+        };
+        let columns = &mut lane.columns;
+        match edge {
+            Edge::Columns { left, right } => {
+                for i in [left, right] {
+                    if let Some(c) = columns.get_mut(i) {
+                        c.width = Width::Auto;
+                    }
+                }
+            }
+            Edge::Stack { col, .. } => {
+                if let Some(c) = columns.get_mut(col) {
+                    c.tiles.iter_mut().for_each(|t| t.share = 1.0);
+                }
+            }
+        }
+        self.relayout(true);
+    }
+}
+
+/// Just under the pointer, so what is dropped on stays in sight.
+fn ghost_rect(d: &Drag) -> Rect {
+    Rect::new(d.pos.x - 34.0, d.pos.y + 10.0, GHOST.w, GHOST.h)
+}
+
+fn look_of(d: &Drag, rect: Rect) -> (Rect, f32) {
+    let (g, t) = (ghost_rect(d), d.lift.value.clamp(0.0, 1.0));
+    let r = Rect::new(
+        lerp(rect.x, g.x, t),
+        lerp(rect.y, g.y, t),
+        lerp(rect.w, g.w, t),
+        lerp(rect.h, g.h, t),
+    );
+    (r, 1.0 - t)
+}

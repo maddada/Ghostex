@@ -281,17 +281,19 @@ impl GhostexGpuiApp {
     }
 
     /// The chat `owner` is on screen: an Agents pane of the current project shows it as a chat, or
-    /// the side panel shows it.
+    /// the side panel or an island shows it.
     fn page_owner_chat_on_screen(&self, owner: &PageOwnerChat, cx: &gpui::App) -> bool {
         self.native_chat_views
             .values()
             .chain(self.side_panel_chat_views())
+            .chain(self.island_chat_views())
             .map(|view| &view.read(cx).config)
             .filter(|config| PageOwnerChat::of_chat(config).as_ref() == Some(owner))
             .any(|config| {
                 let session_id = config.shell_session_id;
                 self.agents_terminal_chat_is_visible(session_id)
                     || self.side_panel_chat_on_screen_shell_session() == Some(session_id)
+                    || self.island_chat_on_screen(session_id)
             })
     }
 

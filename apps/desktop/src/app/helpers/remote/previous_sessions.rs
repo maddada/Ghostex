@@ -86,6 +86,44 @@ pub(crate) enum GpuiPreviousSessionRestoreResult {
     },
 }
 
+impl GpuiPreviousSessionRestoreResult {
+    /// The session it is from now on.
+    pub(crate) fn session_key(&self) -> ghostex_gx_core::SessionKey {
+        use ghostex_gx_core::SessionKey;
+        match self {
+            Self::Local {
+                project_id,
+                session_id,
+            } => SessionKey::local(project_id.as_str(), session_id.as_str()),
+            Self::Remote {
+                project_id,
+                remote_machine_id,
+                session_id,
+            } => SessionKey::remote(
+                remote_machine_id.as_str(),
+                project_id.as_str(),
+                session_id.as_str(),
+            ),
+        }
+    }
+}
+
+/// The session a `session_history_id` names.
+pub(crate) fn gpui_session_key_from_history_id(
+    history_id: &str,
+) -> Option<ghostex_gx_core::SessionKey> {
+    use ghostex_gx_core::SessionKey;
+    if let Some(remote) = gpui_remote_previous_session_reference_from_history_id(history_id) {
+        return Some(SessionKey::remote(
+            remote.remote_machine_id,
+            remote.project_id,
+            remote.session_id,
+        ));
+    }
+    let (project_id, session_id) = gpui_previous_session_reference_from_history_id(history_id)?;
+    Some(SessionKey::local(project_id, session_id))
+}
+
 pub(crate) fn gpui_previous_sessions_request_from_command(
     command: &serde_json::Map<String, serde_json::Value>,
 ) -> GpuiPreviousSessionsRequest {

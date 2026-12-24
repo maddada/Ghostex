@@ -18,10 +18,10 @@ const SCRIPT: &str = include_str!("broadcast_page_mask.js");
 const STOP: &str = "window.__gxBroadcastMask&&window.__gxBroadcastMask.stop();";
 
 thread_local! {
-    /// The Browser tabs whose page runs the mask now.
+    /// The surfaces of the Browser pages that run the mask now.
     /// Per app window: each window has its own Browser tabs and keeps only its own here, so one
     /// window's pass never forgets (and never stops) another window's masked pages.
-    static MASKED_TABS: RefCell<std::collections::HashMap<gpui::EntityId, HashSet<BrowserTabId>>> =
+    static MASKED_PAGES: RefCell<std::collections::HashMap<gpui::EntityId, HashSet<gpui::EntityId>>> =
         RefCell::new(std::collections::HashMap::new());
     /// The private values' generation each app window last gave its masked pages (each window
     /// has its own Browser tabs).
@@ -58,9 +58,9 @@ fn mask_script() -> String {
 }
 
 impl GhostexGpuiApp {
-    /// Every Browser page (the project on screen's, and parked projects' in their own windows),
-    /// with whether its page is on this computer.
-    fn broadcast_browser_pages(&self) -> Vec<(BrowserTabId, Entity<CefSurface>, bool)> {
+    /// Every Browser page (the project on screen's, parked projects' in their own windows, and
+    /// Ghostex Flow's), with whether its page is on this computer.
+    fn broadcast_browser_pages(&self) -> Vec<(Entity<CefSurface>, bool)> {
         let local = |model: Option<&BrowserTabModel>, tab_id: BrowserTabId| {
             model
                 .and_then(|model| model.tab(tab_id))
@@ -69,20 +69,15 @@ impl GhostexGpuiApp {
         let mut pages: Vec<_> = self
             .browser_surfaces
             .iter()
-            .map(|(tab_id, surface)| {
-                (
-                    *tab_id,
-                    surface.clone(),
-                    local(Some(&self.browser_tabs), *tab_id),
-                )
-            })
+            .map(|(tab_id, surface)| (surface.clone(), local(Some(&self.browser_tabs), *tab_id)))
             .collect();
         for (project, runtime) in &self.parked_browser_runtimes_by_project {
             let model = self.parked_browser_tabs_by_project.get(project);
             for (tab_id, surface) in &runtime.surfaces {
-                pages.push((*tab_id, surface.clone(), local(model, *tab_id)));
+                pages.push((surface.clone(), local(model, *tab_id)));
             }
         }
+        pages.extend(self.island_pages_to_mask());
         pages
     }
 
@@ -93,14 +88,16 @@ impl GhostexGpuiApp {
         let pages = self.broadcast_browser_pages();
         let script = on.then(mask_script);
         let entity = cx.entity_id();
-        MASKED_TABS.with(|masked| {
+        MASKED_PAGES.with(|masked| {
             let mut all = masked.borrow_mut();
             let masked = all.entry(entity).or_default();
-            let live: HashSet<BrowserTabId> = pages.iter().map(|(tab_id, ..)| *tab_id).collect();
-            masked.retain(|tab_id| live.contains(tab_id));
-            for (tab_id, surface, local) in pages {
+            let live: HashSet<gpui::EntityId> =
+                pages.iter().map(|(page, _)| page.entity_id()).collect();
+            masked.retain(|page| live.contains(page));
+            for (surface, local) in pages {
+                let page = surface.entity_id();
                 let want = on && !local;
-                if want == masked.contains(&tab_id) {
+                if want == masked.contains(&page) {
                     continue;
                 }
                 let run = match (&script, want) {
@@ -109,9 +106,9 @@ impl GhostexGpuiApp {
                 };
                 surface.update(cx, |surface, _| surface.execute_app_owned_script(run));
                 if want {
-                    masked.insert(tab_id);
+                    masked.insert(page);
                 } else {
-                    masked.remove(&tab_id);
+                    masked.remove(&page);
                 }
             }
         });
@@ -127,14 +124,14 @@ impl GhostexGpuiApp {
         {
             return;
         }
-        let masked: HashSet<BrowserTabId> =
-            MASKED_TABS.with(|masked| masked.borrow().get(&entity).cloned().unwrap_or_default());
+        let masked: HashSet<gpui::EntityId> =
+            MASKED_PAGES.with(|masked| masked.borrow().get(&entity).cloned().unwrap_or_default());
         if masked.is_empty() {
             return;
         }
         let script = mask_script();
-        for (tab_id, surface, _) in self.broadcast_browser_pages() {
-            if masked.contains(&tab_id) {
+        for (surface, _) in self.broadcast_browser_pages() {
+            if masked.contains(&surface.entity_id()) {
                 surface.update(cx, |surface, _| surface.execute_app_owned_script(&script));
             }
         }
@@ -144,33 +141,50 @@ impl GhostexGpuiApp {
     /// document gets the mask (a new page starts without it).
     pub(crate) fn reapply_browser_page_mask(
         &mut self,
+        runtime_key: u64,
         tab_id: BrowserTabId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let surfaces = match self.browser_runtime_owner_for_key(runtime_key) {
+            Some(BrowserRuntimeOwner::Live) => Some(&self.browser_surfaces),
+            Some(BrowserRuntimeOwner::Parked(project)) => self
+                .parked_browser_runtimes_by_project
+                .get(&project)
+                .map(|runtime| &runtime.surfaces),
+            None => None,
+        };
+        if let Some(page) = surfaces.and_then(|surfaces| surfaces.get(&tab_id)) {
+            self.mask_new_browser_document(page.entity_id(), cx);
+        }
+    }
+
+    /// The same for a page by its surface.
+    pub(crate) fn mask_new_browser_document(
+        &mut self,
+        page: gpui::EntityId,
         cx: &mut gpui::Context<Self>,
     ) {
         if !broadcast_cover_on() {
             return;
         }
-        let Some((_, surface, local)) = self
-            .broadcast_browser_pages()
-            .into_iter()
-            .find(|(id, ..)| *id == tab_id)
-        else {
+        let mut pages = self.broadcast_browser_pages().into_iter();
+        let Some((surface, local)) = pages.find(|(surface, _)| surface.entity_id() == page) else {
             return;
         };
         let entity = cx.entity_id();
-        MASKED_TABS.with(|masked| {
+        MASKED_PAGES.with(|masked| {
             let mut all = masked.borrow_mut();
             let masked = all.entry(entity).or_default();
             if local {
                 // A page that moved to this computer: its earlier mask (if any) is stopped.
-                if masked.remove(&tab_id) {
+                if masked.remove(&page) {
                     surface.update(cx, |surface, _| surface.execute_app_owned_script(STOP));
                 }
                 return;
             }
             let script = mask_script();
             surface.update(cx, |surface, _| surface.execute_app_owned_script(&script));
-            masked.insert(tab_id);
+            masked.insert(page);
         });
     }
 }

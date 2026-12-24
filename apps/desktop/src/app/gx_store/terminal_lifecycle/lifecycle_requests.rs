@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use ghostex_gx_core::protocol::LifecycleState;
 use ghostex_gx_core::{
-    Event, FocusOptions, Intent, LIFECYCLE_PATCH_TTL_MS, REMOTE_AWAITED_TIMEOUT_MS, SessionKey,
-    SessionPatch, close_keeps_claude_cloud_row, close_source, open_remote_session_terminal,
+    Event, Intent, LIFECYCLE_PATCH_TTL_MS, REMOTE_AWAITED_TIMEOUT_MS, SessionKey, SessionPatch,
+    close_keeps_claude_cloud_row, close_source, open_remote_session_terminal,
     provider_transition_committed, session_is_restorable_on_close,
     terminal_lifecycle_fallback_focus,
 };
@@ -142,12 +142,7 @@ impl GhostexGpuiApp {
             );
         }
         if let Some(replacement) = replacement {
-            self.gx_store_select_local_workspace_session(
-                &replacement,
-                None,
-                FocusOptions::default(),
-                cx,
-            );
+            self.gx_store_focus_replacement_session(&replacement, cx);
         }
         let params = json!({
             "action": "close",
@@ -193,12 +188,7 @@ impl GhostexGpuiApp {
                 if committed {
                     this.gx_store_patch_tab_lifecycle(&session, LifecycleState::Sleeping, cx);
                     if let Some(replacement) = replacement {
-                        this.gx_store_select_local_workspace_session(
-                            &replacement,
-                            None,
-                            FocusOptions::default(),
-                            cx,
-                        );
+                        this.gx_store_focus_replacement_session(&replacement, cx);
                     }
                 }
                 this.gx_store_finish_tab_lifecycle(request.request_id, committed, cx);
@@ -297,7 +287,7 @@ impl GhostexGpuiApp {
             }
             // CDXC:RemoteMachines 2026-08-08 WHY: a remote direct close focuses its surviving terminal through the same native open as a remote session click; a presentation-only focus update selected the row but never moved keyboard ownership.
             if let Some(replacement) = replacement {
-                self.gx_store_open_remote_tab(&replacement, cx);
+                self.gx_store_focus_remote_replacement(&replacement, cx);
             }
             let task = self.start_gpui_remote_sidebar_rpc(
                 &machine_id,
@@ -348,7 +338,7 @@ impl GhostexGpuiApp {
                     && sleeping
                     && let Some(replacement) = replacement
                 {
-                    this.gx_store_open_remote_tab(&replacement, cx);
+                    this.gx_store_focus_remote_replacement(&replacement, cx);
                 }
                 this.gx_store_finish_tab_lifecycle(request.request_id, ok, cx);
             });
@@ -356,11 +346,18 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    pub(crate) fn gx_store_open_remote_tab(
+    /// `gx_store_focus_replacement_session` for a session of another computer.
+    pub(crate) fn gx_store_focus_remote_replacement(
         &mut self,
         session: &SessionKey,
         cx: &mut gpui::Context<Self>,
     ) {
+        if !self.islands_on() {
+            self.gx_store_open_remote_tab(session, cx);
+        }
+    }
+
+    fn gx_store_open_remote_tab(&mut self, session: &SessionKey, cx: &mut gpui::Context<Self>) {
         let action = open_remote_session_terminal(&session.to_sidebar_session_id(), false, None);
         self.receive_sidebar_native_project_path_action_payload(&action.to_string(), cx);
     }

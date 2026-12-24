@@ -289,7 +289,7 @@ impl OffscreenBrowser {
         if !context_initialized() {
             return Err("The browser component is not running yet.".to_string());
         }
-        let view = OffscreenView::new(width, height, scale);
+        let view = OffscreenView::new(width, height, scale, crate::cef::windowless_pages());
         let frame_sink = sink.clone();
         view.frames()
             .set_waker(Arc::new(move || frame_sink(OffscreenEvent::Frame)));
@@ -311,7 +311,7 @@ impl OffscreenBrowser {
         // SAFETY: a null parent handle (a pointer or a window id, per OS) means "no parent window";
         // CEF then uses the main screen for monitor information.
         let no_parent: cef::sys::cef_window_handle_t = unsafe { std::mem::zeroed() };
-        let window_info = windowless_window_info(no_parent);
+        let window_info = windowless_window_info(no_parent, &view);
         let browser_settings = BrowserSettings {
             windowless_frame_rate: OFFSCREEN_FRAME_RATE,
             background_color: background,

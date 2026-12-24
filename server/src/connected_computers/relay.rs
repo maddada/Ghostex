@@ -270,6 +270,9 @@ pub(crate) async fn relay(
         long_poll: false,
         tracked: false,
     };
+    if let Some(refusal) = crate::flow_agent::refused_elsewhere(&state, caller, forwarded) {
+        return call.refuse(StatusCode::FORBIDDEN, "forbidden", refusal.into());
+    }
     // A coordinator's calls about its own thread there are answered from this computer's record of
     // it, and nothing leaves (coordinator_calls.rs).
     if super::coordinator_calls::ANSWERED_HERE.contains(&forwarded) {

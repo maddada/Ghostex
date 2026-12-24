@@ -7,7 +7,8 @@ use crate::*;
 
 impl GhostexGpuiApp {
     /// Opens the window for the `browserHistory` open message: `paneId` is the Browser pane a
-    /// chosen visit opens in, `runtimeKey` the Browser runtime that pane belonged to.
+    /// chosen visit opens in, `runtimeKey` the Browser runtime that pane belonged to, `projectId` the
+    /// project its Current Project lists.
     pub(crate) fn open_gpui_browser_history_modal(
         &mut self,
         message: &serde_json::Value,
@@ -23,7 +24,11 @@ impl GhostexGpuiApp {
         let runtime_key = message
             .get("runtimeKey")
             .and_then(serde_json::Value::as_u64);
-        let current_project_id = self.browser_tabs_project_id.clone().unwrap_or_default();
+        let current_project_id = message
+            .get("projectId")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         let host = self.native_app_modal_host(cx, move |app, command, cx| {
             app.handle_gpui_browser_history_modal_command(pane_id, runtime_key, command, cx);
         });
@@ -78,8 +83,10 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let kind = GpuiAppModalKind::BrowserHistory;
+        // The Browser is out of sight while Flow shows, and may be another project's by now.
+        let island = pane_id == crate::app::islands::ISLAND_PAGE_PANE;
         if self.native_app_modal_kind() != Some(kind)
-            || runtime_key != Some(self.browser_tabs_runtime_key)
+            || (!island && runtime_key != Some(self.browser_tabs_runtime_key))
         {
             return;
         }
@@ -92,6 +99,11 @@ impl GhostexGpuiApp {
                 };
                 if pane_id == crate::app::custom_links::CUSTOM_LINK_PAGE_PANE {
                     self.open_custom_link_history_visit(url, window, cx);
+                    return;
+                }
+                if island {
+                    self.close_gpui_browser_history_modal(cx);
+                    self.open_island_history_visit(page, url, cx);
                     return;
                 }
                 if !self.browser_tabs.focus_pane(pane_id) {

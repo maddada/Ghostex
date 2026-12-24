@@ -73,17 +73,21 @@ pub fn unified_space_scope(
     {
         return None;
     }
+    picked_space_scope(store, list_inputs)
+}
+
+/// The same whatever list the sidebar shows. Ghostex Flow's lanes are in the window beside the bots
+/// too, so they stay those of the Space the user picked.
+pub(crate) fn picked_space_scope(
+    store: &PresentationStore,
+    list_inputs: &SidebarInputs,
+) -> Option<UnifiedSpaceScope> {
     let machine = match list_inputs.ui.selected_machine_id.as_str() {
         LOCAL_MACHINE_ID => MachineId::Local,
         remote => MachineId::Remote(remote.to_string()),
     };
-    let spaces = unified_machine_spaces(store, list_inputs, &machine)?;
-    // The Space row of the one list draws every machine's Spaces together.
     let every_machine = list_inputs.host.merge_machines && machine.is_local();
-    let spaces = match every_machine {
-        true => crate::sidebar_view::merged::union_spaces_of(store, list_inputs, spaces),
-        false => spaces,
-    };
+    let spaces = space_row_spaces(store, list_inputs, &machine)?;
     let selection = resolve_selected_space(
         &spaces,
         list_inputs
@@ -117,4 +121,20 @@ pub fn unified_space_scope(
         label,
         every_machine,
     })
+}
+
+/// The Spaces the Space row of `machine` draws; the row of the one list draws every machine's
+/// together. `None` when `machine` has Spaces off.
+pub(crate) fn space_row_spaces(
+    store: &PresentationStore,
+    list_inputs: &SidebarInputs,
+    machine: &MachineId,
+) -> Option<SpacesState> {
+    let spaces = unified_machine_spaces(store, list_inputs, machine)?;
+    Some(
+        match list_inputs.host.merge_machines && machine.is_local() {
+            true => crate::sidebar_view::merged::union_spaces_of(store, list_inputs, spaces),
+            false => spaces,
+        },
+    )
 }

@@ -39,6 +39,7 @@ impl GhostexGpuiApp {
             remote,
             initial_snapshot: None,
             initial_presentation: self.initial_web_chat_presentation(session),
+            in_flow: false,
         };
         let draft_coordinator_mode = self
             .gx_store
@@ -126,6 +127,7 @@ impl GhostexGpuiApp {
             remote,
             initial_snapshot: None,
             initial_presentation: self.initial_web_chat_presentation(&new_key),
+            in_flow: false,
         };
         let key_for_sub = new_key.clone();
         let subscription =

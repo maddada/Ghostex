@@ -79,6 +79,8 @@ pub mod extensions;
 pub(crate) mod feedback;
 pub(crate) mod file_links;
 pub(crate) mod file_memo;
+pub(crate) mod flow_agent;
+pub(crate) mod flow_lanes;
 pub(crate) mod free_computers;
 pub(crate) mod freebuff_activity;
 pub(crate) mod gbots;
