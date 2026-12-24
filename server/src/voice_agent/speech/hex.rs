@@ -507,19 +507,20 @@ impl Client {
             if left <= BUSY_PAUSE {
                 return Err(busy());
             }
-            match self.transcribe_now(model, language, wav, left)? {
+            match self.transcribe_now(model, language, wav, left, timeout)? {
                 Some(text) => return Ok(text),
                 None => std::thread::sleep(BUSY_PAUSE),
             }
         }
     }
 
-    /// `None` while Hex is busy with another sound.
+    /// `None` while Hex is busy with another sound. `left` is what is left of `timeout`.
     fn transcribe_now(
         &self,
         model: &HexModel,
         language: Option<&str>,
         wav: &[u8],
+        left: Duration,
         timeout: Duration,
     ) -> Result<Option<String>, Failure> {
         let response = crate::http_agent::answering_agent()
@@ -532,7 +533,7 @@ impl Client {
             .header("content-type", "audio/wav")
             .config()
             .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_global(Some(timeout))
+            .timeout_global(Some(left))
             .build()
             .send(wav);
         match response {
