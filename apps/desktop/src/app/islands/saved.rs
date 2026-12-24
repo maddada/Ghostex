@@ -281,10 +281,16 @@ fn index(value: &Value, name: &str) -> usize {
     value.get(name).and_then(Value::as_u64).unwrap_or(0) as usize
 }
 
-fn width_from(value: Option<&Value>) -> Width {
-    match value {
+/// How a column's width that is kept as it was dragged is marked. The first betas saved the bare
+/// number and rounded it.
+const EXACT: &str = "exactWidth";
+
+fn width_from(column: &Value) -> Width {
+    let exact = column.get(EXACT) == Some(&Value::Bool(true));
+    match column.get("width") {
         Some(Value::String(word)) if word == "fill" => Width::Fill,
         Some(Value::Number(share)) => match share.as_f64().map(|share| share as f32) {
+            Some(share) if exact && share > 0.0 && share <= 2.0 => Width::Dragged(share),
             Some(share) if share > 0.0 && share <= 1.0 => Width::Custom(share),
             _ => Width::Auto,
         },
@@ -292,11 +298,14 @@ fn width_from(value: Option<&Value>) -> Width {
     }
 }
 
-fn width_to(width: Width) -> Value {
-    match width {
+fn width_to(width: Width, column: &mut Value) {
+    column["width"] = match width {
         Width::Auto => json!("auto"),
         Width::Fill => json!("fill"),
         Width::Custom(share) | Width::Dragged(share) => json!(share),
+    };
+    if matches!(width, Width::Dragged(_)) {
+        column[EXACT] = true.into();
     }
 }
 
@@ -414,7 +423,7 @@ fn lane_from(id: LaneId, from: &Value, contents: &mut Contents, open: &mut Vec<C
             }
         }
         if !tiles.is_empty() {
-            columns.push(Column::new(tiles, width_from(column.get("width"))));
+            columns.push(Column::new(tiles, width_from(column)));
         }
     }
     let name = from.get("name").and_then(Value::as_str);
@@ -475,7 +484,9 @@ fn lane_to(lane: &Lane, now: &Strip) -> Value {
                     json!({ "share": tile.share, "active": tile.active, "chats": chats })
                 })
                 .collect::<Vec<_>>();
-            json!({ "width": width_to(column.width), "islands": islands })
+            let mut saved = json!({ "islands": islands });
+            width_to(column.width, &mut saved);
+            saved
         })
         .collect::<Vec<_>>();
     json!({
