@@ -241,8 +241,8 @@ impl InboxPage {
             .into_any_element()
     }
 
-    /// Both lists up to the edge they share with the item, which moves in or out with it. What
-    /// leaves is only looked at: a press reaches what comes.
+    /// Both lists up to the edge they share with the item, which moves in or out with it. A press
+    /// reaches the list that is seen, which is the last one here.
     fn moving_sides(
         &self,
         sides: gpui::Div,
@@ -253,7 +253,8 @@ impl InboxPage {
         pane: gpui::Div,
     ) -> gpui::Div {
         let edge = (at(self.page_width()) - px(split.pane.extent)).max(px(0.0));
-        let layer = |list: AnyElement, comes: bool| {
+        let pressed = split.pressed();
+        let layer = |list: AnyElement, side: Side| {
             div()
                 .absolute()
                 .top_0()
@@ -261,30 +262,29 @@ impl InboxPage {
                 .h_full()
                 .w(edge)
                 .overflow_hidden()
-                .opacity(if comes { split.comes } else { split.goes })
-                .when(comes, |layer| layer.occlude())
+                .opacity(split.shows(side))
+                .when(side == pressed, |layer| layer.occlude())
                 .child(list)
         };
         let beside = beside.map(|list| list.into_any_element());
-        let (goes, comes) = match split.to {
+        let alone = alone.map(|list| layer(list, Side::Alone));
+        let beside = beside.map(|list| layer(list, Side::Beside));
+        let (under, over) = match pressed {
             Side::Beside => (alone, beside),
             Side::Alone => (beside, alone),
         };
-        sides
-            .children(goes.map(|list| layer(list, false)))
-            .children(comes.map(|list| layer(list, true)))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(edge)
-                    .h_full()
-                    .w(px(split.pane.content_extent))
-                    .child(pane.size_full())
-                    .when(leaving, |pane| {
-                        pane.child(div().absolute().inset_0().occlude())
-                    }),
-            )
+        sides.children(under).children(over).child(
+            div()
+                .absolute()
+                .top_0()
+                .left(edge)
+                .h_full()
+                .w(px(split.pane.content_extent))
+                .child(pane.size_full())
+                .when(leaving, |pane| {
+                    pane.child(div().absolute().inset_0().occlude())
+                }),
+        )
     }
 
     /// Moves the list on to the row that is open. Whether it still has a way to go.

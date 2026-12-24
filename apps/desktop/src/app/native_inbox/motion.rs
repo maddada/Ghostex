@@ -113,6 +113,25 @@ impl SplitFrame {
         self.pane.animating
     }
 
+    /// How far one of the lists shows.
+    pub(super) fn shows(&self, side: Side) -> f32 {
+        if side == self.to {
+            self.comes
+        } else {
+            self.goes
+        }
+    }
+
+    /// The list a press goes to. The rows of the one beside an item do nothing once its run is
+    /// over, so on the way back it is the other one at once.
+    pub(super) fn pressed(&self) -> Side {
+        if self.to == Side::Beside && self.comes < self.goes {
+            Side::Alone
+        } else {
+            self.to
+        }
+    }
+
     /// How far the item's side still stands out of its place, to the right.
     pub(super) fn aside(&self) -> f32 {
         if self.moving() {
@@ -610,6 +629,8 @@ mod tests {
         while last.moving() {
             let next = way.frame(Some(&run));
             assert!(next.comes >= last.comes && next.goes <= last.goes);
+            // A press always finds a list whose rows are there.
+            assert!(next.shows(next.pressed()) > 0.0);
             assert!(!next.turned);
             last = next;
             frames += 1;
