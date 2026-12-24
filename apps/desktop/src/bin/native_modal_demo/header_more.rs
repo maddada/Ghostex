@@ -184,8 +184,9 @@ fn build_menu(
                 let action = RunWorkareaHeaderSlot {
                     slot: row.slot.key().to_string(),
                 };
-                menu =
-                    menu.menu_element(Box::new(action), move |_, _| header_more_row(row.clone()));
+                menu = menu.menu_element(Box::new(action), move |_, _| {
+                    header_more_row(row.clone(), None)
+                });
             }
         }
         menu.separator()

@@ -1,3 +1,4 @@
+use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters};
 use gpui::{AnyWindowHandle, SharedString, WeakEntity};
 use gpui_component::{
     Root, Side,
@@ -6,7 +7,9 @@ use gpui_component::{
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::app::helpers::menu_letters::lettered_label;
 use crate::app::helpers::*;
+use crate::app::titlebar::menu_picks::MenuPick;
 use crate::app::titlebar::popup_menu_builders::titlebar_popup_menu_with_scroll_behavior;
 use crate::*;
 
@@ -19,6 +22,13 @@ fn shown(text: impl Into<SharedString>) -> SharedString {
         std::borrow::Cow::Owned(masked) => masked.into(),
         std::borrow::Cow::Borrowed(_) => text,
     }
+}
+
+/// Whether the row at `index` reads "Are you sure?" now.
+fn row_is_armed(armed: &Cell<Option<(usize, web_time::Instant)>>, index: usize) -> bool {
+    armed.get().is_some_and(|(armed, at)| {
+        armed == index && at.elapsed() < ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_TIMEOUT
+    })
 }
 
 /// A row with a `subtitle`: its label and the dimmed line under it.
@@ -635,18 +645,94 @@ impl GpuiContextMenu {
         )
     }
 
+    /// The letter each entry is picked with (gx-core menu_letters.rs), by its place.
+    fn letters(&self) -> Vec<Option<MenuLetter>> {
+        let labels: Vec<_> = self
+            .entries
+            .iter()
+            .map(|entry| match entry {
+                ContextMenuEntry::Separator => None,
+                ContextMenuEntry::Row(row) | ContextMenuEntry::RowWithMore { row, .. } => {
+                    Some(MenuLabel::english(&row.label))
+                }
+                ContextMenuEntry::Submenu { label, .. } => Some(MenuLabel::english(label)),
+            })
+            .collect();
+        menu_letters(&labels)
+    }
+
+    /// What each letter does: what a click on its row does (titlebar/menu_picks.rs).
+    pub(crate) fn picks(&self) -> Vec<MenuPick> {
+        self.entries
+            .iter()
+            .zip(self.letters())
+            .enumerate()
+            .filter_map(|(index, (entry, letter))| {
+                let letter = letter?.letter;
+                match entry {
+                    ContextMenuEntry::Row(row) | ContextMenuEntry::RowWithMore { row, .. }
+                        if row.disabled =>
+                    {
+                        None
+                    }
+                    ContextMenuEntry::Row(row) if row.confirm => {
+                        let armed = self.armed.clone();
+                        Some(MenuPick {
+                            letter,
+                            armed: Rc::new(move || row_is_armed(&armed, index)),
+                            press: self.confirm_press(index, row),
+                        })
+                    }
+                    ContextMenuEntry::Row(row) | ContextMenuEntry::RowWithMore { row, .. } => {
+                        let run = self.row_runner(row);
+                        Some(MenuPick::new(letter, move |_, cx| {
+                            run(cx);
+                            true
+                        }))
+                    }
+                    ContextMenuEntry::Submenu {
+                        disabled: false,
+                        entries,
+                        ..
+                    } => {
+                        // Opening it closes this menu. Dismissing this one as well would arrive
+                        // after the submenu opened, and the app would forget the submenu.
+                        let open = self.reopen_with(entries);
+                        Some(MenuPick::new(letter, move |window, cx| {
+                            open(window, cx);
+                            false
+                        }))
+                    }
+                    ContextMenuEntry::Submenu { .. } | ContextMenuEntry::Separator => None,
+                }
+            })
+            .collect()
+    }
+
     fn row_element(
         label: SharedString,
+        letter: Option<MenuLetter>,
         icon: Option<&'static str>,
         disabled: bool,
         chevron: bool,
         destructive: bool,
     ) -> PopupMenuItem {
-        Self::row_element_with_more(label, None, icon, disabled, chevron, destructive, None)
+        Self::row_element_with_more(
+            label,
+            letter,
+            None,
+            icon,
+            disabled,
+            chevron,
+            destructive,
+            None,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn row_element_with_more(
         label: SharedString,
+        letter: Option<MenuLetter>,
         subtitle: Option<SharedString>,
         icon: Option<&'static str>,
         disabled: bool,
@@ -657,6 +743,7 @@ impl GpuiContextMenu {
         PopupMenuItem::element(move |_, _| {
             Self::row_content(
                 label.clone(),
+                letter,
                 subtitle.clone(),
                 icon,
                 disabled,
@@ -667,9 +754,11 @@ impl GpuiContextMenu {
         })
     }
 
-    /// A row's contents: its icon, label, subtitle, chevron and ⋯.
+    /// A row's contents: its icon, label (its letter underlined), subtitle, chevron and ⋯.
+    #[allow(clippy::too_many_arguments)]
     fn row_content(
         label: SharedString,
+        letter: Option<MenuLetter>,
         subtitle: Option<SharedString>,
         icon: Option<&'static str>,
         disabled: bool,
@@ -678,6 +767,7 @@ impl GpuiContextMenu {
         more: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     ) -> gpui::Div {
         {
+            let letter = letter.filter(|_| !disabled);
             let ink = if destructive {
                 titlebar_popup_menu_destructive()
             } else {
@@ -719,14 +809,22 @@ impl GpuiContextMenu {
                 // The menu is sized to its widest label, so a label keeps its full width rather
                 // than shrinking into an ellipsis ("Browser…" for "Browser Tab").
                 .map(|row| match subtitle.clone() {
-                    None => row.child(div().flex_none().child(label.clone())),
+                    None => row.child(
+                        div()
+                            .flex_none()
+                            .child(lettered_label(label.clone(), letter)),
+                    ),
                     Some(subtitle) => row.child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(div().flex_none().child(label.clone()))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .child(lettered_label(label.clone(), letter)),
+                            )
                             .child(
                                 div()
                                     .min_w_0()
@@ -786,18 +884,20 @@ impl GpuiContextMenu {
     /// opener still reaches a handler is asked with `is_action_available_in` (an undrawn handle
     /// resolves to the window root), because the fallback handle sits on a zero-size leaf and no
     /// longer contains the rest of the body.
-    fn popup_menu_item(&self, row: &ContextMenuRow) -> PopupMenuItem {
-        self.popup_menu_item_with_more(row, None)
+    fn popup_menu_item(&self, row: &ContextMenuRow, letter: Option<MenuLetter>) -> PopupMenuItem {
+        self.popup_menu_item_with_more(row, letter, None)
     }
 
     fn popup_menu_item_with_more(
         &self,
         row: &ContextMenuRow,
+        letter: Option<MenuLetter>,
         more: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     ) -> PopupMenuItem {
         let run = self.row_runner(row);
         Self::row_element_with_more(
             row.label.clone(),
+            letter,
             row.subtitle.clone(),
             row.icon,
             row.disabled,
@@ -859,50 +959,62 @@ impl GpuiContextMenu {
         })
     }
 
+    /// A press on the `confirm_in_place` row at `index`; true when it runs.
+    fn confirm_press(
+        &self,
+        index: usize,
+        row: &ContextMenuRow,
+    ) -> Rc<dyn Fn(&mut Window, &mut App) -> bool> {
+        use ghostex_gx_core::confirm_in_place::{
+            CONFIRM_IN_PLACE_TIMEOUT, ConfirmPress, confirm_press,
+        };
+        let run = self.row_runner(row);
+        let armed = self.armed.clone();
+        Rc::new(move |window, cx| {
+            let since = armed
+                .get()
+                .filter(|(armed, _)| *armed == index)
+                .map(|(_, at)| at.elapsed());
+            match confirm_press(since) {
+                ConfirmPress::Arm => {
+                    armed.set(Some((index, web_time::Instant::now())));
+                    // Back to its label once the wait is over.
+                    let handle = Window::window_handle(window);
+                    cx.spawn(async move |cx| {
+                        cx.background_executor()
+                            .timer(CONFIRM_IN_PLACE_TIMEOUT)
+                            .await;
+                        let _ = handle.update(cx, |_, window, _| window.refresh());
+                    })
+                    .detach();
+                    window.refresh();
+                    false
+                }
+                ConfirmPress::Ignore => false,
+                ConfirmPress::Run => {
+                    armed.set(None);
+                    run(cx);
+                    true
+                }
+            }
+        })
+    }
+
     /// A `confirm_in_place` row. The row takes its own clicks across its whole width (as a row's
     /// ⋯ takes its own), so the popup menu, which closes on every click it handles, never sees the
     /// first one and stays open while the row reads "Are you sure?"; the click that runs it closes
     /// the menu with the popup's own Cancel. Enter on the row reaches the popup instead, which
     /// closes the menu, so the keyboard's first Enter shows the menu again in the same place with
     /// the row armed.
-    fn popup_confirm_item(&self, index: usize, row: &ContextMenuRow) -> PopupMenuItem {
-        use ghostex_gx_core::confirm_in_place::{
-            CONFIRM_IN_PLACE_LABEL, CONFIRM_IN_PLACE_TIMEOUT, ConfirmPress, confirm_press,
-        };
-        let run = self.row_runner(row);
+    fn popup_confirm_item(
+        &self,
+        index: usize,
+        row: &ContextMenuRow,
+        letter: Option<MenuLetter>,
+    ) -> PopupMenuItem {
+        use ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL;
         let armed = self.armed.clone();
-        // The press on this row; true when it runs.
-        let press: Rc<dyn Fn(&mut Window, &mut App) -> bool> = {
-            let armed = armed.clone();
-            Rc::new(move |window, cx| {
-                let since = armed
-                    .get()
-                    .filter(|(armed, _)| *armed == index)
-                    .map(|(_, at)| at.elapsed());
-                match confirm_press(since) {
-                    ConfirmPress::Arm => {
-                        armed.set(Some((index, web_time::Instant::now())));
-                        // Back to its label once the wait is over.
-                        let handle = Window::window_handle(window);
-                        cx.spawn(async move |cx| {
-                            cx.background_executor()
-                                .timer(CONFIRM_IN_PLACE_TIMEOUT)
-                                .await;
-                            let _ = handle.update(cx, |_, window, _| window.refresh());
-                        })
-                        .detach();
-                        window.refresh();
-                        false
-                    }
-                    ConfirmPress::Ignore => false,
-                    ConfirmPress::Run => {
-                        armed.set(None);
-                        run(cx);
-                        true
-                    }
-                }
-            })
-        };
+        let press = self.confirm_press(index, row);
         let reopen = self.reopen_armed();
         let keyboard_press = press.clone();
         let (label, subtitle, icon, disabled, destructive) = (
@@ -913,9 +1025,7 @@ impl GpuiContextMenu {
             row.destructive,
         );
         PopupMenuItem::element(move |_, _| {
-            let is_armed = armed.get().is_some_and(|(armed, at)| {
-                armed == index && at.elapsed() < CONFIRM_IN_PLACE_TIMEOUT
-            });
+            let is_armed = row_is_armed(&armed, index);
             let press = press.clone();
             Self::row_content(
                 if is_armed {
@@ -923,6 +1033,7 @@ impl GpuiContextMenu {
                 } else {
                     label.clone()
                 },
+                letter.filter(|_| !is_armed),
                 subtitle.clone(),
                 icon,
                 disabled,
@@ -1009,6 +1120,7 @@ impl GpuiContextMenu {
     fn popup_submenu_item(
         &self,
         label: &SharedString,
+        letter: Option<MenuLetter>,
         icon: Option<&'static str>,
         entries: &[ContextMenuEntry],
     ) -> PopupMenuItem {
@@ -1020,29 +1132,31 @@ impl GpuiContextMenu {
         let source_focus = self.source_focus.clone();
         let app = self.app.clone();
         let trigger_bounds = self.trigger_bounds;
-        Self::row_element(label.clone(), icon, false, true, false).on_click(move |_, _, cx| {
-            let (Some(source_window), Some(app), Some(trigger_bounds)) = (
-                source_window,
-                app.as_ref().and_then(WeakEntity::upgrade),
-                trigger_bounds,
-            ) else {
-                return;
-            };
-            let submenu = GpuiContextMenu {
-                entries: entries.iter().map(ContextMenuEntry::cloned).collect(),
-                ..GpuiContextMenu::default()
-            };
-            let source_focus = source_focus.clone();
-            // PopupMenu dismisses after this callback, so the submenu opens afterward.
-            cx.defer(move |cx| {
-                let _ = source_window.update(cx, |_, window, cx| {
-                    if let Some(focus) = source_focus {
-                        focus.focus(window, cx);
-                    }
-                    submenu.show_for_app_anchored(app, trigger_bounds, false, window, cx);
+        Self::row_element(label.clone(), letter, icon, false, true, false).on_click(
+            move |_, _, cx| {
+                let (Some(source_window), Some(app), Some(trigger_bounds)) = (
+                    source_window,
+                    app.as_ref().and_then(WeakEntity::upgrade),
+                    trigger_bounds,
+                ) else {
+                    return;
+                };
+                let submenu = GpuiContextMenu {
+                    entries: entries.iter().map(ContextMenuEntry::cloned).collect(),
+                    ..GpuiContextMenu::default()
+                };
+                let source_focus = source_focus.clone();
+                // PopupMenu dismisses after this callback, so the submenu opens afterward.
+                cx.defer(move |cx| {
+                    let _ = source_window.update(cx, |_, window, cx| {
+                        if let Some(focus) = source_focus {
+                            focus.focus(window, cx);
+                        }
+                        submenu.show_for_app_anchored(app, trigger_bounds, false, window, cx);
+                    });
                 });
-            });
-        })
+            },
+        )
     }
 
     pub(crate) fn build(
@@ -1055,16 +1169,19 @@ impl GpuiContextMenu {
         let mut menu =
             titlebar_popup_menu_with_scroll_behavior(menu, width, max_height, scrollable)
                 .check_side(Side::Right);
-        for (index, entry) in self.entries.iter().enumerate() {
+        for (index, (entry, letter)) in self.entries.iter().zip(self.letters()).enumerate() {
             match entry {
                 ContextMenuEntry::Separator => menu = menu.separator(),
                 ContextMenuEntry::Row(row) if row.confirm => {
-                    menu = menu.item(self.popup_confirm_item(index, row))
+                    menu = menu.item(self.popup_confirm_item(index, row, letter))
                 }
-                ContextMenuEntry::Row(row) => menu = menu.item(self.popup_menu_item(row)),
+                ContextMenuEntry::Row(row) => menu = menu.item(self.popup_menu_item(row, letter)),
                 ContextMenuEntry::RowWithMore { row, more } => {
-                    menu =
-                        menu.item(self.popup_menu_item_with_more(row, Some(self.reopen_with(more))))
+                    menu = menu.item(self.popup_menu_item_with_more(
+                        row,
+                        letter,
+                        Some(self.reopen_with(more)),
+                    ))
                 }
                 ContextMenuEntry::Submenu {
                     label,
@@ -1074,11 +1191,11 @@ impl GpuiContextMenu {
                 } => {
                     menu = if *disabled {
                         menu.item(
-                            Self::row_element(label.clone(), *icon, true, false, false)
+                            Self::row_element(label.clone(), None, *icon, true, false, false)
                                 .disabled(true),
                         )
                     } else {
-                        menu.item(self.popup_submenu_item(label, *icon, entries))
+                        menu.item(self.popup_submenu_item(label, letter, *icon, entries))
                     };
                 }
             }
