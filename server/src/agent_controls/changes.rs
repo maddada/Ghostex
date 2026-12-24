@@ -9,7 +9,7 @@ use super::Result;
 use crate::domain::{sql_error, DomainStateError};
 
 /// The newest this many are kept.
-const KEEP: i64 = 500;
+pub(super) const KEEP: i64 = 500;
 
 /// Who made a change: the chat's ids and its title then.
 #[derive(Clone, Debug)]

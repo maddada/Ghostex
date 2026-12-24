@@ -17,6 +17,8 @@ const ENDPOINT: &str = "/api/agentControls";
 const UNDO_TIMEOUT: Duration = Duration::from_secs(30);
 const FIRST_SHOWN: usize = 6;
 const READ: usize = 100;
+/// Every change the server keeps, read once the user asks for the rest.
+const READ_ALL: usize = 500;
 
 #[derive(Default)]
 pub(super) struct AgentChanges {
@@ -28,6 +30,8 @@ pub(super) struct AgentChanges {
     error: Option<String>,
     /// Why the list could not be read just now.
     unread: Option<String>,
+    /// Goes up when an Undo lands, so a read that started before it is dropped.
+    undone: u64,
 }
 
 impl AgentChanges {
@@ -47,20 +51,31 @@ impl AgentChanges {
 impl SecurityTab {
     pub(super) fn reload_agent_changes(&mut self, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
+        let undone = self.changes.undone;
+        let limit = if self.changes.all_shown {
+            READ_ALL
+        } else {
+            READ
+        };
         store_gxserver_rpc(
             &self.store.clone(),
             ENDPOINT,
-            json!({ "op": "changes", "limit": READ }),
+            json!({ "op": "changes", "limit": limit }),
             CALL_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
+                    if page.changes.undone != undone {
+                        return;
+                    }
                     match result {
                         Ok(answer) => {
                             page.changes.rows = answer["changes"].as_array().cloned();
                             page.changes.unread = None;
                         }
                         // An older gxserver keeps no list.
-                        Err(error) if error.contains("No gxserver endpoint") => {}
+                        Err(error) if error.contains("No gxserver endpoint") => {
+                            page.changes.unread = None;
+                        }
                         Err(error) => page.changes.unread = Some(error),
                     }
                     cx.notify();
@@ -85,6 +100,7 @@ impl SecurityTab {
                     page.changes.error = match result {
                         Ok(answer) => {
                             page.changes.replace(&answer["undone"]);
+                            page.changes.undone += 1;
                             None
                         }
                         Err(error) => Some(error),
@@ -135,6 +151,8 @@ impl SecurityTab {
         if list.len() > FIRST_SHOWN {
             let label = if self.changes.all_shown {
                 "Show fewer".to_string()
+            } else if list.len() == READ {
+                "Show all".to_string()
             } else {
                 format!("Show {} more", list.len() - FIRST_SHOWN)
             };
@@ -148,6 +166,7 @@ impl SecurityTab {
                 None,
                 |page: &mut Self, _window, cx| {
                     page.changes.all_shown = !page.changes.all_shown;
+                    page.reload_agent_changes(cx);
                     cx.notify();
                 },
                 cx,

@@ -318,7 +318,16 @@ pub(crate) fn reconnect_now(paths: &GxserverPaths, name: &str) -> Option<String>
         return None;
     }
     let link = found.pop()?;
-    note_success(link.server_id.as_deref()?);
+    let server_id = link.server_id.as_deref()?;
+    note_success(server_id);
+    // A grant from a moment ago would count as fresh, and nothing would be dialed.
+    if let Some(open) = live()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get_mut(server_id)
+    {
+        open.last_grant = None;
+    }
     wake();
     Some(link.name)
 }

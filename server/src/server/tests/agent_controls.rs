@@ -335,3 +335,41 @@ async fn clearing_what_finished_keeps_questions_and_warnings() {
     left.sort();
     assert_eq!(left, ["question", "security", "worker-ask:1"]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_with_the_token_file_is_asked_once_and_its_change_lands() {
+    let controls = Controls::new();
+    let own_session = format!("S7k:{}:{}", controls.project, controls.session);
+    let call = |params: Value| {
+        let mut request = rpc_request(
+            "/api/agentControls",
+            &controls.state.auth_token,
+            json!({ "protocolVersion": 1, "params": params }),
+        );
+        request.headers_mut().insert(
+            crate::audit::CALLER_SESSION_HEADER,
+            own_session.parse().expect("header"),
+        );
+        let state = controls.state.clone();
+        async move {
+            let response = handle_http_request(state, request).await.expect("response");
+            response_json(response).await
+        }
+    };
+    let mut params = json!({"op": "change", "control": "lowUsage", "choice": "ask"});
+    let asked = call(params.clone()).await;
+    assert_eq!(asked["error"], "approvalRequired", "{asked}");
+    let id = asked["approval"]["id"].as_str().expect("approval id");
+    let user = Principal::Owner {
+        device_id: "desk".to_string(),
+    };
+    controls
+        .state
+        .security
+        .approvals
+        .approve_plain(id, &user, crate::security::now_ms())
+        .expect("approve");
+    params[ghostex_gx_protocol::approval::APPROVAL_ID_PARAM] = json!(id);
+    let done = call(params).await;
+    assert_eq!(done["result"]["changed"], true, "{done}");
+}

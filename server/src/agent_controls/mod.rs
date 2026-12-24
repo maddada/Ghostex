@@ -256,7 +256,9 @@ async fn list_changes(
     let limit = params
         .get("limit")
         .and_then(Value::as_u64)
-        .map_or(LIST_LIMIT, |limit| (limit as usize).clamp(1, 200));
+        .map_or(LIST_LIMIT, |limit| {
+            (limit as usize).clamp(1, changes::KEEP as usize)
+        });
     let rows = changes::list(&*open_db(state)?, since, limit)?;
     let mut shown = Vec::with_capacity(rows.len());
     // Newest first: only the newest change of a thing can still be undone, so an older one of the
@@ -334,7 +336,11 @@ async fn undo(
             session,
         )?;
     } else {
-        let written = target.write(state, &change.before).await;
+        let written = if grant.is_some() {
+            write_approved(state, &target, &change.before).await
+        } else {
+            target.write(state, &change.before).await
+        };
         if let Some(grant) = &grant {
             crate::collab_shim::http::performed(state, caller, grant, written.is_ok());
         }
@@ -476,6 +482,16 @@ fn ask_first(
     .map(Some)
 }
 
+/// Writes `value` the user approved. A target saved through another route goes there as the user's
+/// own call: that route asks an agent too, and this approval is already spent.
+async fn write_approved(state: &Arc<AppState>, target: &Target, value: &Value) -> Result<()> {
+    let approval = crate::audit::current_caller().and_then(|(_, approval)| approval);
+    let own = crate::audit::Caller::SharedToken {
+        claimed_session: None,
+    };
+    crate::audit::within_caller(Some((own, approval)), target.write(state, value)).await
+}
+
 fn asking_action(target: &Target) -> SensitiveAction {
     match target {
         Target::ThreadModel { .. } | Target::LowUsage {} => SensitiveAction::ChangeThreadModels,
@@ -505,14 +521,22 @@ async fn change(
     }
     let grant = if plan.asks_first {
         let action = asking_action(&plan.target);
-        match ask_first(state, caller, action, &plan.ask, params, body, request_id) {
+        // The approval is for what the card named: a call that left a part to the saved choice
+        // asks again when that choice changed meanwhile.
+        let mut exact = params.clone();
+        exact.insert("resolved".to_string(), plan.value.clone());
+        match ask_first(state, caller, action, &plan.ask, &exact, body, request_id) {
             Ok(grant) => grant,
             Err(response) => return Ok(Answer::Routed(response)),
         }
     } else {
         None
     };
-    let written = plan.target.write(state, &plan.value).await;
+    let written = if grant.is_some() {
+        write_approved(state, &plan.target, &plan.value).await
+    } else {
+        plan.target.write(state, &plan.value).await
+    };
     if let Some(grant) = &grant {
         crate::collab_shim::http::performed(state, caller, grant, written.is_ok());
     }

@@ -218,23 +218,33 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
     }
 }
 
-/// The task a thread rule is about, which no two rules share; `None` for any other list item.
-fn rule_case(item: &Value) -> Option<String> {
+/// What tells one rule of a list from the others: a standing rule's id, or the task a thread rule
+/// is about, which no two share. `None` for any other list item.
+fn rule_key(item: &Value) -> Option<String> {
+    let id = item["id"].as_str().map(str::trim).unwrap_or_default();
+    if !id.is_empty() {
+        return Some(format!("id {id}"));
+    }
     item.get("model")?;
     let case = item["when"].as_str()?.trim().to_lowercase();
-    (!case.is_empty()).then_some(case)
+    (!case.is_empty()).then(|| format!("when {case}"))
 }
 
-fn same_case<'a>(list: &'a [Value], item: &Value) -> Option<&'a Value> {
-    let case = rule_case(item)?;
+fn same_rule<'a>(list: &'a [Value], item: &Value) -> Option<&'a Value> {
+    let key = rule_key(item)?;
     list.iter()
-        .find(|other| rule_case(other).as_ref() == Some(&case))
+        .find(|other| rule_key(other).as_ref() == Some(&key))
 }
+
+/// Picked together: a model belongs to its agent and an effort to its model.
+const ONE_PICK: [&str; 3] = ["agent", "model", "effort"];
 
 /// `draft` with what changed from `old` to `new` taken over wherever the user had not edited it.
 fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
     if let (Some(edited), Some(latest)) = (draft.as_object(), new.as_object()) {
         let keys: std::collections::BTreeSet<_> = edited.keys().chain(latest.keys()).collect();
+        let picked = ONE_PICK.iter().all(|k| edited.contains_key(*k))
+            && ONE_PICK.iter().any(|k| draft[*k] != old[*k]);
         return keys
             .into_iter()
             .filter(|k| match (edited.get(*k), old.get(k)) {
@@ -242,7 +252,14 @@ fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
                 (None, Some(_)) => false,
                 (mine, was) => mine != was || latest.contains_key(*k),
             })
-            .map(|k| (k.clone(), rebase(&old[k], &draft[k], &new[k])))
+            .map(|k| {
+                let merged = if picked && ONE_PICK.contains(&k.as_str()) {
+                    draft[k].clone()
+                } else {
+                    rebase(&old[k], &draft[k], &new[k])
+                };
+                (k.clone(), merged)
+            })
             .collect::<serde_json::Map<_, _>>()
             .into();
     }
@@ -256,10 +273,10 @@ fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
         let kept = mine
             .iter()
             .filter(|item| {
-                latest.contains(item) || !was.contains(item) || same_case(latest, item).is_some()
+                latest.contains(item) || !was.contains(item) || same_rule(latest, item).is_some()
             })
             .map(
-                |item| match (same_case(was, item), same_case(latest, item)) {
+                |item| match (same_rule(was, item), same_rule(latest, item)) {
                     (Some(was), Some(latest)) => rebase(was, item, latest),
                     _ => item.clone(),
                 },
@@ -270,8 +287,8 @@ fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
             .filter(|item| {
                 !was.contains(item)
                     && !mine.contains(item)
-                    && same_case(was, item).is_none()
-                    && same_case(mine, item).is_none()
+                    && same_rule(was, item).is_none()
+                    && same_rule(mine, item).is_none()
             })
             .cloned();
         return kept.chain(added).collect();
@@ -292,10 +309,15 @@ fn moved_edit(edit: &str, before: &Value, now: &Value) -> String {
     else {
         return String::new();
     };
-    let case = rule_case(rule);
+    let key = rule_key(rule);
     rules
         .iter()
-        .position(|other| other == rule || (case.is_some() && rule_case(other) == case))
+        .position(|other| other == rule)
+        .or_else(|| {
+            rules
+                .iter()
+                .position(|other| key.is_some() && rule_key(other) == key)
+        })
         .map_or(String::new(), |index| format!("/config/rules/{index}"))
 }
 

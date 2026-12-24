@@ -1163,6 +1163,26 @@ fn sensitive_action(
     }
 }
 
+/// The built-in features saving `patch` would turn on now.
+pub(super) fn features_turned_on(
+    state: &AppState,
+    patch: &Map<String, Value>,
+) -> Vec<&'static str> {
+    use ghostex_settings_catalog::built_in_extensions as features;
+    let saved = crate::shared_settings_file::read_shared_settings(&state.paths);
+    let read = |key: &str| saved.as_ref()?.get(key)?.as_bool();
+    // A value that is no switch position leaves the default, which may be on.
+    let saved_after = |key: &str| match patch.get(key) {
+        Some(value) => value.as_bool(),
+        None => read(key),
+    };
+    patch
+        .keys()
+        .filter_map(|key| crate::agent_controls::feature_of_switch(key))
+        .filter(|id| features::enabled_with(id, saved_after) && !features::enabled_with(id, read))
+        .collect()
+}
+
 /// The older routes to what `/api/agentControls` asks for first (new threads' model, turning a
 /// feature on), so an agent can't go around its card with them.
 fn agent_controls_action(
@@ -1206,21 +1226,7 @@ fn agent_controls_action(
         _ => {
             (text(params, "action")? == "updateSettingsPatch").then_some(())?;
             let patch = params.get("payload")?.get("patch")?.as_object()?;
-            let saved = crate::shared_settings_file::read_shared_settings(&state.paths);
-            let read = |key: &str| saved.as_ref()?.get(key)?.as_bool();
-            let turned_on: Vec<&str> = patch
-                .iter()
-                .filter_map(|(key, _)| {
-                    let id = crate::agent_controls::feature_of_switch(key)?;
-                    // A value that is no switch position leaves the default, which may be on.
-                    let saved_after = |key: &str| match patch.get(key) {
-                        Some(value) => value.as_bool(),
-                        None => read(key),
-                    };
-                    (features::enabled_with(id, saved_after) && !features::enabled_with(id, read))
-                        .then_some(id)
-                })
-                .collect();
+            let turned_on = features_turned_on(state, patch);
             (!turned_on.is_empty()).then_some(())?;
             let titles: Vec<&str> = features::switchable()
                 .filter(|(id, _)| turned_on.contains(id))

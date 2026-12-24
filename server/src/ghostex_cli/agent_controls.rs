@@ -226,13 +226,15 @@ pub(super) fn open_page(args: &[String]) -> CliResult<()> {
         payload["sessionId"] = coordinator["sessionId"].clone();
     }
     let answer = super::actions::send_gxserver_cli_action("openPage", &payload, &server)?;
+    let opened = answer["toastShown"] == true || answer["ok"] == true;
     if flags.truthy("json") {
         print_json(&answer);
     } else if answer["toastShown"] == true {
         println!("The user sees an Open button for {title}.");
-    } else if answer["ok"] == true {
+    } else if opened {
         println!("Opened {title}.");
-    } else {
+    }
+    if !opened {
         return Err(CliError::Other(
             answer["error"]
                 .as_str()
