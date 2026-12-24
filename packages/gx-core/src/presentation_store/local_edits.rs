@@ -1,5 +1,6 @@
 //! Local-first edits: hides and optimistic patches. None of them touches the revision.
 
+use crate::row_work::RowWork;
 use std::borrow::Cow;
 
 use ghostex_gx_protocol::{LifecycleState, PresentationSession};
@@ -254,6 +255,23 @@ impl PresentationStore {
         if let Some(project) = entry.loaded_project_mut(&key.project_id) {
             project.title = rename.base_title;
             summary.note_project_changed(key.clone());
+        }
+        summary
+    }
+
+    /// Says on a session's row what is being done to it; `None` when it is done or failed.
+    pub fn set_row_work(&mut self, key: &SessionKey, work: Option<RowWork>) -> ChangeSummary {
+        let Some(entry) = self.machines.get_mut(&key.machine) else {
+            return ChangeSummary::ignored(IgnoredReason::UnknownTarget);
+        };
+        let said = &mut entry.overlays.row_work;
+        let before = match work {
+            Some(work) => said.insert(&key.project_id, &key.session_id, work),
+            None => said.remove(&key.project_id, &key.session_id),
+        };
+        let mut summary = ChangeSummary::default();
+        if before != work {
+            summary.note_session_changed(key.clone());
         }
         summary
     }
