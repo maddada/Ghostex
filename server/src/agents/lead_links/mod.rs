@@ -1004,9 +1004,9 @@ pub fn handle_lead_links_endpoint(
             if !may_unlink {
                 return Err(DomainStateError::bad_request(NOT_ALLOWED));
             }
-            // A helper becomes an ordinary session (agents/helper_links/).
+            // A subworker becomes an ordinary session (agents/subworker_links/).
             if let Some(link) =
-                crate::agents::helper_links::read_helper_link(db, "", &linked.0, &linked.1)
+                crate::agents::subworker_links::read_subworker_link(db, "", &linked.0, &linked.1)
             {
                 if caller_session
                     .as_ref()
@@ -1016,7 +1016,7 @@ pub fn handle_lead_links_endpoint(
                         "Only the session that opened it, the session itself or the user can unlink it.",
                     ));
                 }
-                crate::agents::helper_links::remove_helper_link(db, "", &linked.0, &linked.1)?;
+                crate::agents::subworker_links::remove_subworker_link(db, "", &linked.0, &linked.1)?;
                 return Ok(LeadLinksOutput {
                     result: json!({
                         "unlinked": true,

@@ -1,12 +1,12 @@
-//! Whether a finished helper may close by itself. Every check must positively say yes: anything
-//! that cannot be read keeps the helper open.
+//! Whether a finished subworker may close by itself. Every check must positively say yes: anything
+//! that cannot be read keeps the subworker open.
 //!
-//! CDXC:HelperSessions 2026-12-24 DECISION:
+//! CDXC:SubworkerSessions 2026-12-24 DECISION:
 //! The self-closing "must never close a chat that is working, waiting for the user, pinned, holding
 //! unmerged or uncommitted work, or whose state it can't read. When unsure, keep it open." So a
 //! failed read is never taken for "closed", "done" or "nothing there", and all of it is read again
-//! right before the close. Closing removes no files: a helper kept open only stays folded.
-//! SEE-ALSO: server/src/server/helper_runtime.rs (who asks, and when the worker counts as done).
+//! right before the close. Closing removes no files: a subworker kept open only stays folded.
+//! SEE-ALSO: server/src/server/subworker_runtime.rs (who asks, and when the worker counts as done).
 
 use super::*;
 
@@ -17,7 +17,7 @@ use crate::session_chat::SessionChatTurnLifecycleState;
 use crate::session_chat_queue_runtime::SessionChatTranscriptGate;
 use crate::session_git_status::run_git_probe_command_with_status;
 
-/// The reason the helper must stay open, or `None` when it may close. `shared_folder` is its
+/// The reason the subworker must stay open, or `None` when it may close. `shared_folder` is its
 /// opener's folder when that is on this computer: work there is the opener's to finish.
 pub(super) fn keep_open_reason(
     db: &rusqlite::Connection,
@@ -43,7 +43,7 @@ pub(super) fn keep_open_reason(
     }
     let now = crate::presentation::now_iso();
     if !matches!(
-        crate::agents::helper_links::helper_state(&session, &now),
+        crate::agents::subworker_links::subworker_state(&session, &now),
         ThreadState::Finished | ThreadState::Sleeping
     ) {
         return Some("it works or waits");

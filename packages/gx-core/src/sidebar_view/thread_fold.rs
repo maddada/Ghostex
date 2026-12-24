@@ -16,11 +16,11 @@ use crate::keys::SessionKey;
 
 use super::groups::{FocusKey, GroupKind, GroupPlan, ProjectContextInput};
 
-/// The longest chain of openers a row follows into another group: a coordinator's worker's helper.
+/// The longest chain of openers a row follows into another group: a coordinator's worker's subworker.
 const MAX_CHAIN: usize = 4;
 
-/// Moves each thread and helper under the row it belongs to, wherever that one's own coordinator
-/// moved it (CDXC:HelperSessions 2026-12-24 in view.rs `SessionRow::is_helper`).
+/// Moves each thread and subworker under the row it belongs to, wherever that one's own coordinator
+/// moved it (CDXC:SubworkerSessions 2026-12-24 in view.rs `SessionRow::is_subworker`).
 pub(super) fn fold_cross_project_threads(plans: &mut [GroupPlan], focus: &mut FocusKey) {
     for _ in 0..MAX_CHAIN {
         if !fold_once(plans, focus) {
@@ -53,8 +53,8 @@ fn fold_once(plans: &mut [GroupPlan], focus: &mut FocusKey) -> bool {
                 continue;
             };
             // Another computer's thread is already drawn under its coordinator, and a lead's linked
-            // session stays in its own project; a helper follows its opener anywhere.
-            if !row.row.is_helper && (key.machine != parent.machine || row.row.lead_linked) {
+            // session stays in its own project; a subworker follows its opener anywhere.
+            if !row.row.is_subworker && (key.machine != parent.machine || row.row.lead_linked) {
                 continue;
             }
             let Some(&to) = coordinators.get(parent) else {

@@ -1106,11 +1106,11 @@ fn remote_thread_rows(
                 inputs,
                 context,
             ) {
-                // A worker there with helpers of its own brings them along
-                // (CDXC:HelperSessions 2026-12-24).
+                // A worker there with subworkers of its own brings them along
+                // (CDXC:SubworkerSessions 2026-12-24).
                 if row.row.is_lead {
                     if let Some(key) = &row.row.key {
-                        threads.extend(helper_rows(state, store, key, inputs, context));
+                        threads.extend(subworker_rows(state, store, key, inputs, context));
                     }
                     if !row.row.coordinator_remote_threads.is_empty() {
                         openers.push(row.clone());
@@ -1130,8 +1130,8 @@ fn remote_thread_rows(
 /// The most rows of other computers' threads one project borrows.
 const MAX_BORROWED_ROWS: usize = 500;
 
-/// The helpers of the borrowed worker `opener`, on its own computer.
-fn helper_rows(
+/// The subworkers of the borrowed worker `opener`, on its own computer.
+fn subworker_rows(
     state: &mut CacheState,
     store: &PresentationStore,
     opener: &SessionKey,
@@ -1144,7 +1144,7 @@ fn helper_rows(
     let keys: Vec<SessionKey> = loaded
         .server_sessions()
         .filter(|session| {
-            session.is_helper
+            session.is_subworker
                 && session.lead_project_id.as_deref() == Some(opener.project_id.as_str())
                 && session.lead_session_id.as_deref() == Some(opener.session_id.as_str())
         })
@@ -1290,9 +1290,9 @@ pub(super) fn borrowed_session_row(
         context,
     );
     row.coordinator_parent = parent.cloned();
-    row.is_helper |= thread.is_helper;
+    row.is_subworker |= thread.is_subworker;
     row.started_by_coordinator |= thread.started_by_coordinator;
-    row.lead_linked = row.is_helper && !row.started_by_coordinator;
+    row.lead_linked = row.is_subworker && !row.started_by_coordinator;
     row.thread_state = thread.thread_state.clone();
     row.computer_name = Some(computer_name);
     row.machine_short_name = short_name;

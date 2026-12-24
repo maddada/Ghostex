@@ -52,7 +52,7 @@ pub fn quick_access_store_groups(
                     row.is_coordinator
                         || !(row.stays_under_coordinator()
                             || row.started_by_coordinator
-                            || row.is_helper)
+                            || row.is_subworker)
                 })
                 .map(|row| QuickAccessSession {
                     session_id: row.sidebar_session_id.clone(),

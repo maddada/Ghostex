@@ -1197,7 +1197,7 @@ pub fn guard_update_session_params(
                     .chain(SESSION_CONVERSATION_KEYS)
                     .chain(FLOW_RUNTIME_KEYS)
                     .chain(&[crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY])
-                    .chain(&crate::agents::helper_links::REMOTE_HELPER_PARAMS)
+                    .chain(&crate::agents::subworker_links::REMOTE_SUBWORKER_PARAMS)
                 {
                     match stored_runtime.and_then(|m| m.get(*key)) {
                         Some(val) => {

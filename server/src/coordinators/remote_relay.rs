@@ -104,7 +104,7 @@ pub(crate) fn started_by_peer_coordinator(
     server_id: &str,
     coordinator: &SessionKey,
 ) -> bool {
-    crate::agents::helper_links::is_helper_of_computer(session, server_id)
+    crate::agents::subworker_links::is_subworker_of_computer(session, server_id)
         || !server_id.is_empty()
             && super::remote_coordinator_of_session(session).is_some_and(|started_by| {
                 started_by
@@ -188,7 +188,7 @@ pub fn read_remote_thread_wait(
 }
 
 /// What another computer reads of the session `thread` it started here (a coordinator's thread, or a
-/// helper, agents/helper_links/remote.rs): its state, its wait and the card to show there, which is
+/// subworker, agents/subworker_links/remote.rs): its state, its wait and the card to show there, which is
 /// watched from then on.
 pub(crate) fn peer_read(thread: SessionKey, session: &Value) -> Value {
     let state = classify_thread_session(
@@ -404,8 +404,8 @@ fn unsupported() -> &'static Mutex<HashMap<RemoteThreadKey, i64>> {
     UNSUPPORTED.get_or_init(Default::default)
 }
 
-/// Whether the last read of the helper `key` said it waits for an approval.
-pub(crate) fn remote_helper_waits(key: &RemoteThreadKey) -> bool {
+/// Whether the last read of the subworker `key` said it waits for an approval.
+pub(crate) fn remote_subworker_waits(key: &RemoteThreadKey) -> bool {
     remote_thread_read(key).is_some_and(|read| read["needsApproval"] == true)
 }
 

@@ -1,19 +1,19 @@
-//! The helper fields clients read.
+//! The subworker fields clients read.
 
 use std::collections::HashMap;
 
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-use super::{list_helper_links, remote_opener_of, under_coordinator, HelperLink};
+use super::{list_subworker_links, remote_opener_of, under_coordinator, SubworkerLink};
 use crate::coordinators::SessionKey;
 use crate::domain::DomainRepository;
 
-/// CDXC:HelperSessions 2026-12-24 WHY:
-/// A helper carries the lead fields (`leadProjectId`, `leadSessionId`, and `isLead` on its opener) beside `isHelper`, and its opener names helpers on other computers in `coordinatorRemoteThreads`: phones and desktops from before helpers already nest rows by those, so they fold helpers too. `leadLinkCount` stays out, which keeps their Stop Leading row off.
+/// CDXC:SubworkerSessions 2026-12-24 WHY:
+/// A subworker carries the lead fields (`leadProjectId`, `leadSessionId`, and `isLead` on its opener) beside `isSubworker`, and its opener names subworkers on other computers in `coordinatorRemoteThreads`: phones and desktops from before subworkers already nest rows by those, so they fold subworkers too. `leadLinkCount` stays out, which keeps their Stop Leading row off.
 fn insert(
     session: &mut Value,
-    links: &[HelperLink],
+    links: &[SubworkerLink],
     db: &Connection,
     repository: &DomainRepository<'_>,
     coordinated: &mut HashMap<SessionKey, bool>,
@@ -40,7 +40,7 @@ fn insert(
         let coordinated = *coordinated
             .entry(opener.clone())
             .or_insert_with(|| under_coordinator(db, repository, &opener));
-        object.insert("isHelper".into(), json!(true));
+        object.insert("isSubworker".into(), json!(true));
         object.insert("leadProjectId".into(), json!(opener.0));
         object.insert("leadSessionId".into(), json!(opener.1));
         object.insert("coordinatorThreadState".into(), json!(link.state));
@@ -66,7 +66,7 @@ fn insert(
                 "projectId": link.project_id,
                 "sessionId": link.session_id,
                 "threadState": link.state,
-                "isHelper": true,
+                "isSubworker": true,
                 "startedByCoordinator": coordinated_here(),
             }));
         }
@@ -85,25 +85,25 @@ fn insert(
     }
 }
 
-/// Adds the helper fields to every session of a presentation snapshot, after the coordinator and
+/// Adds the subworker fields to every session of a presentation snapshot, after the coordinator and
 /// lead fields.
-pub(crate) fn insert_helper_presentation_payload(
+pub(crate) fn insert_subworker_presentation_payload(
     snapshot: &mut Value,
     db: &Connection,
     repository: &DomainRepository<'_>,
 ) {
     if let Some(sessions) = snapshot.get_mut("sessions").and_then(Value::as_array_mut) {
-        insert_helper_session_projections(sessions, db, repository);
+        insert_subworker_session_projections(sessions, db, repository);
     }
 }
 
 /// The same fields on the given presentation sessions (one, for a delta).
-pub(crate) fn insert_helper_session_projections(
+pub(crate) fn insert_subworker_session_projections(
     sessions: &mut [Value],
     db: &Connection,
     repository: &DomainRepository<'_>,
 ) {
-    let links = list_helper_links(db);
+    let links = list_subworker_links(db);
     if links.is_empty() {
         return;
     }
@@ -113,17 +113,17 @@ pub(crate) fn insert_helper_session_projections(
     }
 }
 
-/// On the computer a helper runs on for an opener elsewhere: marked, and out of the list, as
+/// On the computer a subworker runs on for an opener elsewhere: marked, and out of the list, as
 /// clients draw it under its opener from `coordinatorRemoteThreads`.
-pub(crate) fn insert_remote_helper_fields(
+pub(crate) fn insert_remote_subworker_fields(
     output: &mut serde_json::Map<String, Value>,
     session: &Value,
 ) {
     let Some(opener) = remote_opener_of(session) else {
         return;
     };
-    output.insert("isHelper".into(), json!(true));
-    output.insert("helperOf".into(), json!(opener.reference));
+    output.insert("isSubworker".into(), json!(true));
+    output.insert("subworkerOf".into(), json!(opener.reference));
     output.insert("visibleInSidebarByDefault".into(), json!(false));
     if opener.under_coordinator {
         output.insert("startedByCoordinator".into(), json!(true));

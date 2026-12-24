@@ -1452,11 +1452,11 @@ pub struct PresentationSession {
     pub is_lead: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_link_count: Option<u32>,
-    /// An agent in another session opened this one (server/src/agents/helper_links/): it nests
+    /// An agent in another session opened this one (server/src/agents/subworker_links/): it nests
     /// under its opener by the lead fields, or, on another computer, by the opener's
     /// `coordinator_remote_threads`. Absent otherwise and from an older gxserver.
     #[serde(default, skip_serializing_if = "is_false")]
-    pub is_helper: bool,
+    pub is_subworker: bool,
     /// The main session this session is a side chat of (server/src/side_chats/); a side chat is
     /// left out of every session list and shown from its main chat's Side chats pill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1609,9 +1609,9 @@ pub struct PresentationRemoteThread {
     pub session_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_state: Option<String>,
-    /// A helper the session opened there (`is_helper`), and whether it works under a coordinator.
+    /// A subworker the session opened there (`is_subworker`), and whether it works under a coordinator.
     #[serde(default, skip_serializing_if = "is_false")]
-    pub is_helper: bool,
+    pub is_subworker: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub started_by_coordinator: bool,
 }

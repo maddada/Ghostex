@@ -245,9 +245,9 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
     if lead.is_some() && (args.worktree || remote_server_id.is_some()) {
         payload[crate::agents::codex_lean::LEAD_WORKER_KEY] = json!(true);
     }
-    // An ordinary chat for the user, or a lead's linked session: never folded as a helper.
+    // An ordinary chat for the user, or a lead's linked session: never folded as a subworker.
     if args.standalone || lead.is_some() {
-        payload[crate::agents::helper_links::HELPER_PARAM] = json!(false);
+        payload[crate::agents::subworker_links::SUBWORKER_PARAM] = json!(false);
     }
     let send_request_id = uuid::Uuid::new_v4().to_string();
     // A coordinator starting a session on another computer through `agents create --computer`

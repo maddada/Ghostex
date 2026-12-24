@@ -153,7 +153,7 @@ pub(crate) fn delayed_send(
 /// linked to a lead, not a browser tab). The machine tabs count with it (`machines.rs`).
 pub(crate) fn session_is_worker(session: &PresentationSession) -> bool {
     (session.coordinator_project_id.is_some() && session.coordinator_session_id.is_some()
-        || session.is_helper && session.started_by_coordinator)
+        || session.is_subworker && session.started_by_coordinator)
         && session_kind(&session.kind) != "browser"
 }
 
@@ -499,8 +499,8 @@ pub(crate) fn session_row(
         lead_linked: session.coordinator_session_id.is_none()
             && session.lead_project_id.is_some()
             && session.lead_session_id.is_some()
-            && !(session.is_helper && session.started_by_coordinator),
-        is_helper: session.is_helper,
+            && !(session.is_subworker && session.started_by_coordinator),
+        is_subworker: session.is_subworker,
         thread_state: session.coordinator_thread_state.clone(),
         coordinator_remote_threads: session
             .coordinator_remote_threads

@@ -277,8 +277,8 @@ pub(super) async fn route_sessions_http(
                     &session,
                     Some((*state).clone()),
                 );
-                if !is_coordinator && crate::agents::helper_links::create_makes_helper(params) {
-                    crate::server::worktree_ops::note_helper(
+                if !is_coordinator && crate::agents::subworker_links::create_makes_subworker(params) {
+                    crate::server::worktree_ops::note_subworker(
                         &state,
                         db,
                         repository,
@@ -1060,7 +1060,7 @@ pub(super) async fn route_sessions_http(
                 },
             ).await
         }
-        crate::agents::helper_links::HELPER_SESSIONS_ENDPOINT => {
+        crate::agents::subworker_links::SUBWORKER_SESSIONS_ENDPOINT => {
             let caller = caller.clone();
             handle_domain_http(
                 &state,
@@ -1068,7 +1068,7 @@ pub(super) async fn route_sessions_http(
                 request_id,
                 &body_json,
                 |repository, _, params, _| {
-                    crate::agents::helper_links::handle_helper_sessions(
+                    crate::agents::subworker_links::handle_subworker_sessions(
                         &caller, repository, params,
                     )
                 },

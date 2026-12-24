@@ -82,7 +82,7 @@ fn open_thread(
                     .map(|link| (link.project_id, link.session_id))
             })
             .or_else(|| {
-                crate::agents::helper_links::is_helper_under(
+                crate::agents::subworker_links::is_subworker_under(
                     db,
                     "",
                     project_id,
@@ -93,15 +93,15 @@ fn open_thread(
             }),
     };
     let Some((thread_project_id, thread_session_id)) = local else {
-        // A helper on another computer.
-        if let Some(helper) = crate::agents::helper_links::list_helper_links(db)
+        // A subworker on another computer.
+        if let Some(subworker) = crate::agents::subworker_links::list_subworker_links(db)
             .into_iter()
             .find(|link| {
                 link.is_remote()
                     && link.project_id == project_id
                     && link.session_id == session_id
                     && server_id.is_none_or(|server_id| link.server_id == server_id)
-                    && crate::agents::helper_links::is_helper_under(
+                    && crate::agents::subworker_links::is_subworker_under(
                         db,
                         &link.server_id,
                         project_id,
@@ -111,10 +111,10 @@ fn open_thread(
             })
         {
             return open_remote_thread(
-                helper.server_id,
-                helper.project_id,
-                helper.session_id,
-                helper.state == "closed",
+                subworker.server_id,
+                subworker.project_id,
+                subworker.session_id,
+                subworker.state == "closed",
             );
         }
         // A client that sends no server id (the phone, an older build) still finds a thread on

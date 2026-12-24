@@ -657,23 +657,23 @@ struct TrayPresentationSession<'a> {
     title: Option<Cow<'a, str>>,
     #[serde(rename = "updatedAt", borrow, default)]
     updated_at: Option<Cow<'a, str>>,
-    /// A helper (agents/helper_links/), the session it nests under, and a thread's coordinator.
-    #[serde(rename = "isHelper", default)]
-    is_helper: Option<bool>,
+    /// A subworker (agents/subworker_links/), the session it nests under, and a thread's coordinator.
+    #[serde(rename = "isSubworker", default)]
+    is_subworker: Option<bool>,
     #[serde(rename = "leadSessionId", borrow, default)]
     lead_session_id: Option<Cow<'a, str>>,
     #[serde(rename = "coordinatorSessionId", borrow, default)]
     coordinator_session_id: Option<Cow<'a, str>>,
 }
 
-/// The sessions there that show a helper's approval as their own: its opener's coordinator, else
+/// The sessions there that show a subworker's approval as their own: its opener's coordinator, else
 /// its opener.
 fn waiting_openers<'a>(snapshot: &'a TrayPresentationSnapshot<'_>) -> Vec<&'a str> {
     snapshot
         .sessions
         .iter()
         .filter(|session| {
-            session.is_helper == Some(true) && session.awaiting_approval == Some(true)
+            session.is_subworker == Some(true) && session.awaiting_approval == Some(true)
         })
         .filter_map(|session| session.lead_session_id.as_deref())
         .map(|opener| {
@@ -748,7 +748,7 @@ fn grouped_from_snapshot(
         .iter()
         .filter_map(|session| {
             if session.lifecycle_state.as_deref().map(str::trim) == Some("stopped")
-                || session.is_helper == Some(true)
+                || session.is_subworker == Some(true)
             {
                 return None;
             }

@@ -24,8 +24,8 @@ fn is_busy_thread(row: &SessionRow) -> bool {
 ///
 /// CDXC:WorkMode 2026-11-20 SEE-ALSO: the user's decision in server/src/server/work_cleanup_threads.rs (Q4286, C): finished threads fold away behind the coordinator's older-threads row however recently they were active, and the row reads "N finished threads" while every thread it holds is finished.
 pub(crate) fn is_finished_thread(row: &SessionRow) -> bool {
-    // A helper has no PR to wait for: it is finished once it rests, unseen reply or not.
-    if row.is_helper {
+    // A subworker has no PR to wait for: it is finished once it rests, unseen reply or not.
+    if row.is_subworker {
         return !is_busy_thread(row)
             && !row.needs_user_only
             && !matches!(
@@ -43,7 +43,7 @@ pub(crate) fn is_finished_thread(row: &SessionRow) -> bool {
 
 /// A thread an expanded coordinator lists without its "N older threads" row.
 pub(crate) fn is_recent_thread(row: &SessionRow, now_ms: u64) -> bool {
-    if row.is_helper {
+    if row.is_subworker {
         return !is_finished_thread(row);
     }
     is_busy_thread(row)
@@ -360,17 +360,18 @@ pub(crate) fn nest_threads(
     // its coordinator's section, and is folded when a coordinator above it is folded or it waits
     // behind its coordinator's "N older threads" row.
     // A lead (lead links) folds like a coordinator but has no "N older threads" row, so all its
-    // linked sessions stay listed while it is open; only its finished helpers wait behind one.
+    // linked sessions stay listed while it is open; only its finished subworkers wait behind one.
     let lead_parent: Vec<bool> = sessions
         .iter()
         .map(|session| session.row.is_lead && !session.row.is_coordinator)
         .collect();
-    let is_helper: Vec<bool> = sessions
+    let is_subworker: Vec<bool> = sessions
         .iter()
-        .map(|session| session.row.is_helper)
+        .map(|session| session.row.is_subworker)
         .collect();
-    let tucks =
-        |parent: usize, child: usize| (!lead_parent[parent] || is_helper[child]) && is_older[child];
+    let tucks = |parent: usize, child: usize| {
+        (!lead_parent[parent] || is_subworker[child]) && is_older[child]
+    };
     let hidden = |parent: usize, child: usize| !shows_older[parent] && tucks(parent, child);
     // Only move children hidden behind "N older threads" after the drawn ones so `lay_out_tree`
     // marks the last drawn child cleanly; leads and coordinators with older threads shown hide
@@ -535,9 +536,9 @@ pub(crate) fn nest_threads(
                 u16::try_from(list.iter().filter(|child| tucks(index, **child)).count())
                     .unwrap_or(u16::MAX)
             }),
-            older_are_helpers: children.get(&index).is_some_and(|list| {
+            older_are_subworkers: children.get(&index).is_some_and(|list| {
                 list.iter()
-                    .all(|child| is_helper[*child] || !tucks(index, *child))
+                    .all(|child| is_subworker[*child] || !tucks(index, *child))
             }),
             older_threads_shown: shows_older[index],
             finished_threads: children.get(&index).map_or(0, |list| {

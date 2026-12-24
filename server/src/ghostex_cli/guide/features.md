@@ -5820,13 +5820,13 @@ folders left inside skills folders are moved to the same backup folder. The same
 `ghostex agent-sync apply --yes [--agent <id>] [--group <group>...]
 [--prune-lock] [--seed-main-from <agent|path>] [--pointer-policy <replace|prepend|leave-alone>]`; `ghostex agent-sync agents` lists the ids.
 
-A session that another agent opens is a helper: it is listed under the chat that opened it
-(coordinator, then worker, then helper), folded until you open that chat's row, on the
-desktop, the web and the phone, and in that chat's Workers list. Finished helpers wait behind
-an "N finished helpers" row and close by themselves once the chat that opened them is done,
+A session that another agent opens is a subworker: it is listed under the chat that opened it
+(coordinator, then worker, then subworker), folded until you open that chat's row, on the
+desktop, the web and the phone, and in that chat's Workers list. Finished subworkers wait behind
+an "N finished subworkers" row and close by themselves once the chat that opened them is done,
 never while one works, waits for you or holds changes that are not merged. Closed ones stay
 out of History and search, and open again from the Workers list. One that needs you turns
-its coordinator's dot red and puts its card in the coordinator's chat. A helper on another
+its coordinator's dot red and puts its card in the coordinator's chat. A subworker on another
 computer is listed under its worker too, not in that computer's own list. To keep one, right-click it (long-press on the phone) and pick
 Keep as a Normal Session. When you ask an agent to open a chat for you to use, it adds
 `--standalone` (`ghostex agents create`, `ghostex create-agent`), and that chat stays an ordinary one.

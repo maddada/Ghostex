@@ -269,13 +269,13 @@ fn look_over(state: &AppState) -> Result<(Vec<Seen>, Vec<(String, String)>), Str
         .list_sessions_excluding_stopped(None)
         .map_err(|error| error.message)?;
     let threads = crate::coordinators::ThreadSessions::read(&db);
-    // A helper with no coordinator above it asks here like an ordinary chat
-    // (CDXC:HelperSessions 2026-12-24 in agents/helper_links/mod.rs).
-    let own: Vec<_> = crate::agents::helper_links::list_helper_links(&db)
+    // A subworker with no coordinator above it asks here like an ordinary chat
+    // (CDXC:SubworkerSessions 2026-12-24 in agents/subworker_links/mod.rs).
+    let own: Vec<_> = crate::agents::subworker_links::list_subworker_links(&db)
         .into_iter()
         .filter(|link| !link.is_remote())
         .filter(|link| {
-            crate::agents::helper_links::coordinator_above(&db, &link.opener_key()).is_none()
+            crate::agents::subworker_links::coordinator_above(&db, &link.opener_key()).is_none()
         })
         .map(|link| link.key())
         .collect();

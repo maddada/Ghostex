@@ -95,7 +95,7 @@ pub(crate) async fn handle_worktree_session_http(
     let result = match endpoint_path.as_str() {
         "/api/createWorktreeSession" => {
             // Read before the request is narrowed to the session's own params.
-            let makes_helper = crate::agents::helper_links::create_makes_helper(&params);
+            let makes_subworker = crate::agents::subworker_links::create_makes_subworker(&params);
             match crate::acp::approval::guard_create_session_params(
                 &params,
                 caller.is_user_device(),
@@ -104,8 +104,8 @@ pub(crate) async fn handle_worktree_session_http(
                 Ok(params) => match place_worktree_session_create(state, params) {
                     Ok(params) => {
                         let created = create_worktree_session(state, &params).await;
-                        if let Some(created) = created.as_ref().ok().filter(|_| makes_helper) {
-                            note_created_helper(state, caller, created);
+                        if let Some(created) = created.as_ref().ok().filter(|_| makes_subworker) {
+                            note_created_subworker(state, caller, created);
                         }
                         created
                     }
@@ -130,8 +130,8 @@ pub(crate) async fn handle_worktree_session_http(
     }
 }
 
-/// Folds a session an agent opened under that agent's session (agents/helper_links/).
-fn note_created_helper(state: &AppState, caller: &crate::security::Principal, created: &Value) {
+/// Folds a session an agent opened under that agent's session (agents/subworker_links/).
+fn note_created_subworker(state: &AppState, caller: &crate::security::Principal, created: &Value) {
     let (Some(project_id), Some(session_id)) =
         (created["projectId"].as_str(), created["sessionId"].as_str())
     else {
@@ -141,11 +141,11 @@ fn note_created_helper(state: &AppState, caller: &crate::security::Principal, cr
         return;
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    note_helper(state, &db, &repository, caller, project_id, session_id);
+    note_subworker(state, &db, &repository, caller, project_id, session_id);
 }
 
-/// Records the helper `caller` opened, when it opens helpers, and republishes both rows.
-pub(crate) fn note_helper(
+/// Records the subworker `caller` opened, when it opens subworkers, and republishes both rows.
+pub(crate) fn note_subworker(
     state: &AppState,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
@@ -153,13 +153,13 @@ pub(crate) fn note_helper(
     project_id: &str,
     session_id: &str,
 ) {
-    use crate::agents::helper_links::{add_helper_link, opener_for};
+    use crate::agents::subworker_links::{add_subworker_link, opener_for};
     let Some(opener) = opener_for(db, repository, caller) else {
         return;
     };
-    let helper = (project_id.to_string(), session_id.to_string());
-    if add_helper_link(db, "", &helper, &opener, "").unwrap_or(false) {
-        for (project_id, session_id) in [&helper, &opener] {
+    let subworker = (project_id.to_string(), session_id.to_string());
+    if add_subworker_link(db, "", &subworker, &opener, "").unwrap_or(false) {
+        for (project_id, session_id) in [&subworker, &opener] {
             let _ =
                 schedule_presentation_session_delta(state, db, repository, project_id, session_id);
         }
@@ -404,14 +404,14 @@ pub(crate) fn normalize_worktree_session_create_request(
             crate::coordinators::REMOTE_COORDINATOR_THREAD_OF_PARAM,
             crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY,
         ),
-        // The opener on another computer of a helper (agents/helper_links/remote.rs).
+        // The opener on another computer of a subworker (agents/subworker_links/remote.rs).
         (
-            crate::agents::helper_links::REMOTE_HELPER_PARAMS[0],
-            crate::agents::helper_links::REMOTE_HELPER_PARAMS[0],
+            crate::agents::subworker_links::REMOTE_SUBWORKER_PARAMS[0],
+            crate::agents::subworker_links::REMOTE_SUBWORKER_PARAMS[0],
         ),
         (
-            crate::agents::helper_links::REMOTE_HELPER_PARAMS[1],
-            crate::agents::helper_links::REMOTE_HELPER_PARAMS[1],
+            crate::agents::subworker_links::REMOTE_SUBWORKER_PARAMS[1],
+            crate::agents::subworker_links::REMOTE_SUBWORKER_PARAMS[1],
         ),
         // Which computer's agent started it (free_computers/slow.rs), written by the gate that
         // let the create in.

@@ -366,11 +366,11 @@ pub(super) fn create_gxserver_agent_session(payload: &Value, flags: &Flags) -> C
     if flags.truthy("deferStart") {
         params.insert("draft".to_string(), json!(true));
     }
-    // Run by an agent, the new session folds under it (agents/helper_links/); `--standalone` keeps
+    // Run by an agent, the new session folds under it (agents/subworker_links/); `--standalone` keeps
     // it an ordinary chat, for one the user asked for.
     if flags.truthy("standalone") {
         params.insert(
-            crate::agents::helper_links::HELPER_PARAM.to_string(),
+            crate::agents::subworker_links::SUBWORKER_PARAM.to_string(),
             json!(false),
         );
     }

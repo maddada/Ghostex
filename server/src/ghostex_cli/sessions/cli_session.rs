@@ -267,8 +267,8 @@ pub(super) fn to_cli_session(
     insert_js(&mut map, "leadSessionId", &[p("leadSessionId")]);
     insert_js(&mut map, "isLead", &[p("isLead")]);
     insert_js(&mut map, "leadLinkCount", &[p("leadLinkCount")]);
-    // A helper (server/src/agents/helper_links), which the phone folds under its opener.
-    insert_js(&mut map, "isHelper", &[p("isHelper")]);
+    // A subworker (server/src/agents/subworker_links), which the phone folds under its opener.
+    insert_js(&mut map, "isSubworker", &[p("isSubworker")]);
     // CDXC:Sidebar 2026-11-09 SEE-ALSO: the threads a coordinator here runs on other computers
     // (server/src/coordinators/remote_threads.rs), so the phone's Unified list nests them under it
     // too (gx-core unified_sidebar/tree.rs); absent when it has none, which is also what an older

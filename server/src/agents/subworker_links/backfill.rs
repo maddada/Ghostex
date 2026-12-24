@@ -1,18 +1,18 @@
-//! Helpers opened before Ghostex recorded who opened them.
+//! Subworkers opened before Ghostex recorded who opened them.
 
 use rusqlite::Connection;
 use serde_json::Value;
 
-use super::{add_helper_link, opens_helpers, top_opener};
+use super::{add_subworker_link, opens_subworkers, top_opener};
 use crate::coordinators::SessionKey;
 use crate::domain::DomainRepository;
 
-const DONE_KEY: &str = "helperLinks.backfilled";
+const DONE_KEY: &str = "subworkerLinks.backfilled";
 
-/// Folds the helpers already open under the sessions that opened them, once: an agent's first
+/// Folds the subworkers already open under the sessions that opened them, once: an agent's first
 /// message to a session it opened ends with its own address (`Reply to:`). One with no match, or
 /// whose opener is on another computer or gone, stays an ordinary chat.
-pub(crate) fn backfill_helper_links(db: &Connection, repository: &DomainRepository<'_>) {
+pub(crate) fn backfill_subworker_links(db: &Connection, repository: &DomainRepository<'_>) {
     let done = db
         .query_row("SELECT 1 FROM metadata WHERE key = ?1", [DONE_KEY], |_| {
             Ok(())
@@ -38,26 +38,26 @@ pub(crate) fn backfill_helper_links(db: &Connection, repository: &DomainReposito
                 .unwrap_or_default()
                 .to_string()
         };
-        let helper: SessionKey = (text("projectId"), text("sessionId"));
+        let subworker: SessionKey = (text("projectId"), text("sessionId"));
         let Some(opener) = first_sender(session, repository.server_id.as_str()) else {
             continue;
         };
-        let has_parent = crate::coordinators::read_thread(db, &helper.0, &helper.1)
+        let has_parent = crate::coordinators::read_thread(db, &subworker.0, &subworker.1)
             .ok()
             .flatten()
             .is_some()
-            || crate::agents::lead_links::read_lead_link(db, &helper.0, &helper.1)
+            || crate::agents::lead_links::read_lead_link(db, &subworker.0, &subworker.1)
                 .ok()
                 .flatten()
                 .is_some()
             || crate::coordinators::started_as_thread(session);
         if has_parent
-            || !opens_helpers(db, repository, &helper)
-            || !opens_helpers(db, repository, &opener)
+            || !opens_subworkers(db, repository, &subworker)
+            || !opens_subworkers(db, repository, &opener)
         {
             continue;
         }
-        let _ = add_helper_link(db, "", &helper, &top_opener(db, opener), &text("title"));
+        let _ = add_subworker_link(db, "", &subworker, &top_opener(db, opener), &text("title"));
     }
     let _ = db.execute(
         "INSERT OR REPLACE INTO metadata (key, value, updatedAt) VALUES (?1, '1', ?2)",

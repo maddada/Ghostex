@@ -68,12 +68,12 @@ pub(crate) fn relay_forwards(forwarded: &str) -> bool {
         && forwarded != crate::coordinators::THREAD_NOTE_ENDPOINT
         && forwarded != crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT
         && forwarded != crate::coordinators::REPOINT_REMOTE_THREAD_ENDPOINT
-        && forwarded != crate::agents::helper_links::HELPER_SESSIONS_ENDPOINT
+        && forwarded != crate::agents::subworker_links::SUBWORKER_SESSIONS_ENDPOINT
         && super::scope::is_peer_allowed(forwarded)
 }
 
-/// Records the helper another computer just made for an agent here, and republishes its opener.
-fn note_helper(
+/// Records the subworker another computer just made for an agent here, and republishes its opener.
+fn note_subworker(
     opener: Option<&(crate::coordinators::SessionKey, crate::paths::GxserverPaths)>,
     call: &RelayCall,
     status: u16,
@@ -88,7 +88,7 @@ fn note_helper(
     let Ok(db) = crate::storage::open_gxserver_database(paths) else {
         return;
     };
-    let _ = crate::agents::helper_links::add_helper_link(
+    let _ = crate::agents::subworker_links::add_subworker_link(
         &db,
         &call.server_id,
         &created.key(),
@@ -480,13 +480,13 @@ pub(crate) async fn relay(
     } else {
         bytes
     };
-    // A session an agent here opens there is its helper (agents/helper_links/remote.rs).
-    let mut helper_opener = None;
+    // A session an agent here opens there is its subworker (agents/subworker_links/remote.rs).
+    let mut subworker_opener = None;
     let bytes = {
         let marked = crate::storage::open_gxserver_database(paths)
             .ok()
             .and_then(|db| {
-                crate::agents::helper_links::mark_relayed_create(
+                crate::agents::subworker_links::mark_relayed_create(
                     &db,
                     server_id_here,
                     forwarded,
@@ -496,7 +496,7 @@ pub(crate) async fn relay(
             });
         match marked {
             Some((marked, opener)) => {
-                helper_opener = Some((opener, paths.clone()));
+                subworker_opener = Some((opener, paths.clone()));
                 marked.into()
             }
             None => bytes,
@@ -564,7 +564,7 @@ pub(crate) async fn relay(
             }
             let result = send_over_link(&call.server_id, &call.forwarded, &bytes);
             if let Ok((status, _, body)) = &result {
-                note_helper(helper_opener.as_ref(), &call, *status, body);
+                note_subworker(subworker_opener.as_ref(), &call, *status, body);
             }
             match &result {
                 Ok((status, _, body)) => {
@@ -617,7 +617,7 @@ pub(crate) async fn relay(
             bytes.to_vec(),
         );
         if let Ok((status, _, body)) = &result {
-            note_helper(helper_opener.as_ref(), &call, *status, body);
+            note_subworker(subworker_opener.as_ref(), &call, *status, body);
         }
         let failure = call.finish_forward(&blocking_name, &result);
         if let (Ok((status, _, _)), Some(((sid, pid, sess_id), paths, caller))) =

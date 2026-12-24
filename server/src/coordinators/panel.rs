@@ -417,9 +417,9 @@ struct PanelInputs {
     row_ids: Vec<(SessionKey, u64)>,
     /// The threads on other computers, built fresh every tick (`build_remote_row`).
     remote_rows: Vec<Value>,
-    /// The helpers its threads opened, for their approval cards only, and its own ones, listed
-    /// (`helper_rows`).
-    helper_rows: (Vec<Value>, Vec<Value>),
+    /// The subworkers its threads opened, for their approval cards only, and its own ones, listed
+    /// (`subworker_rows`).
+    subworker_rows: (Vec<Value>, Vec<Value>),
     /// The very list `list_all_work_items` gave while the items are unchanged, so comparing it
     /// with the next one is a pointer comparison.
     items: Arc<Vec<super::work::WorkItem>>,
@@ -1025,30 +1025,30 @@ fn build_lead_row(
     row
 }
 
-/// A helper's row in the Workers list of the session that opened it.
-struct HelperRow {
+/// A subworker's row in the Workers list of the session that opened it.
+struct SubworkerRow {
     opener: SessionKey,
     coordinator: Option<SessionKey>,
     row: Value,
 }
 
-/// Every helper as a Workers row, the closed ones too, so they open again from there
-/// (CDXC:HelperSessions 2026-12-24 in agents/helper_links/mod.rs).
-fn open_helper_rows(
+/// Every subworker as a Workers row, the closed ones too, so they open again from there
+/// (CDXC:SubworkerSessions 2026-12-24 in agents/subworker_links/mod.rs).
+fn open_subworker_rows(
     db: &Connection,
     server_id: &str,
     sessions: &mut TickSessionCache<'_>,
     generated_at: &str,
     now: chrono::DateTime<chrono::Utc>,
-) -> Vec<HelperRow> {
+) -> Vec<SubworkerRow> {
     let mut coordinators: HashMap<SessionKey, Option<SessionKey>> = HashMap::new();
-    crate::agents::helper_links::list_helper_links(db)
+    crate::agents::subworker_links::list_subworker_links(db)
         .into_iter()
         .map(|link| {
             let opener = link.opener_key();
             let coordinator = coordinators
                 .entry(opener.clone())
-                .or_insert_with(|| crate::agents::helper_links::coordinator_above(db, &opener))
+                .or_insert_with(|| crate::agents::subworker_links::coordinator_above(db, &opener))
                 .clone();
             let mut row = if link.is_remote() {
                 build_remote_row(
@@ -1102,8 +1102,8 @@ fn open_helper_rows(
                 }
                 row
             };
-            row["isHelper"] = json!(true);
-            HelperRow {
+            row["isSubworker"] = json!(true);
+            SubworkerRow {
                 opener,
                 coordinator,
                 row,
@@ -1112,15 +1112,16 @@ fn open_helper_rows(
         .collect()
 }
 
-/// The rows of the helpers `key`'s threads opened, and of its own.
-fn helper_rows_of(helpers: &[HelperRow], key: &SessionKey) -> (Vec<Value>, Vec<Value>) {
+/// The rows of the subworkers `key`'s threads opened, and of its own.
+fn subworker_rows_of(subworkers: &[SubworkerRow], key: &SessionKey) -> (Vec<Value>, Vec<Value>) {
     let rows = |own: bool| {
-        helpers
+        subworkers
             .iter()
-            .filter(|helper| {
-                (helper.opener == *key) == own && (own || helper.coordinator.as_ref() == Some(key))
+            .filter(|subworker| {
+                (subworker.opener == *key) == own
+                    && (own || subworker.coordinator.as_ref() == Some(key))
             })
-            .map(|helper| helper.row.clone())
+            .map(|subworker| subworker.row.clone())
             .collect()
     };
     (rows(false), rows(true))
@@ -1557,7 +1558,7 @@ fn rebuild_coordinator_panels(
         Vec<Value>,
         chrono::DateTime<chrono::Utc>,
     )> = Vec::new();
-    let helpers = open_helper_rows(
+    let subworkers = open_subworker_rows(
         db,
         repository.server_id.as_str(),
         sessions,
@@ -1709,7 +1710,7 @@ fn rebuild_coordinator_panels(
             sessions,
             &generated_at,
         );
-        let helper_rows = helper_rows_of(&helpers, &key);
+        let subworker_rows = subworker_rows_of(&subworkers, &key);
         if let Some(last) = inputs.remove(&key).filter(|last| {
             panels.contains_key(&key)
                 && last.topic == topic
@@ -1722,7 +1723,7 @@ fn rebuild_coordinator_panels(
                 && last.idle_floor == idle_floor
                 && last.row_ids == row_ids
                 && last.remote_rows == remote_rows
-                && last.helper_rows == helper_rows
+                && last.subworker_rows == subworker_rows
         }) {
             next_inputs.insert(key.clone(), last);
             kept.push(key);
@@ -1738,16 +1739,16 @@ fn rebuild_coordinator_panels(
             })
             .collect::<Vec<_>>();
         panel_rows.extend(remote_rows.iter().cloned());
-        panel_rows.extend(helper_rows.1.iter().cloned());
-        // A thread's helper is in that thread's own Workers list; only its card shows here.
+        panel_rows.extend(subworker_rows.1.iter().cloned());
+        // A thread's subworker is in that thread's own Workers list; only its card shows here.
         let listed = panel_rows.len();
-        panel_rows.extend(helper_rows.0.iter().cloned());
+        panel_rows.extend(subworker_rows.0.iter().cloned());
         let approvals = super::relay::track_approvals(&mut panel_rows);
         let listed_rows = panel_rows[..listed].to_vec();
-        // Its board and Inbox hold a helper only while that one needs the user (a secret, a
+        // Its board and Inbox hold a subworker only while that one needs the user (a secret, a
         // sign-in, an approval with no card).
         panel_rows
-            .retain(|row| row["isHelper"] != true || super::work::thread_wait_needs_user(row));
+            .retain(|row| row["isSubworker"] != true || super::work::thread_wait_needs_user(row));
         let mut board =
             super::board::board_value(&panel_rows, &items, Some(super::board::SUMMARY_ROWS), now);
         super::board::add_tag_looks(&mut board, &custom_tags);
@@ -1906,7 +1907,7 @@ fn rebuild_coordinator_panels(
             PanelInputs {
                 row_ids,
                 remote_rows,
-                helper_rows,
+                subworker_rows,
                 items,
                 custom_tags: custom_tags.clone(),
                 topic,
@@ -1944,9 +1945,9 @@ fn rebuild_coordinator_panels(
         lead_keys.insert(lead_key.clone());
         remote_by_lead.entry(lead_key).or_default().push(link);
     }
-    for helper in &helpers {
-        if !next.contains_key(&helper.opener) && !kept.contains(&helper.opener) {
-            lead_keys.insert(helper.opener.clone());
+    for subworker in &subworkers {
+        if !next.contains_key(&subworker.opener) && !kept.contains(&subworker.opener) {
+            lead_keys.insert(subworker.opener.clone());
         }
     }
     for lead_key in lead_keys {
@@ -1998,7 +1999,7 @@ fn rebuild_coordinator_panels(
             }
             lead_rows.push(row);
         }
-        lead_rows.extend(helper_rows_of(&helpers, &lead_key).1);
+        lead_rows.extend(subworker_rows_of(&subworkers, &lead_key).1);
         let lead_approvals = super::relay::track_approvals(&mut lead_rows);
         let panel = cached_panel(
             lead_rows,
@@ -2049,7 +2050,9 @@ fn rebuild_coordinator_panels(
         || crate::secret_requests::has_any_pending()
         || !lead_links.is_empty()
         || !remote_lead_links.is_empty()
-        || helpers.iter().any(|helper| helper.row["state"] != "closed")
+        || subworkers
+            .iter()
+            .any(|subworker| subworker.row["state"] != "closed")
         || remote_threads
             .iter()
             .any(|thread| thread.resolved_at.is_none());

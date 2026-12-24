@@ -1253,7 +1253,7 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
             }
         }
     }
-    for link in crate::agents::helper_links::list_helper_links(&db) {
+    for link in crate::agents::subworker_links::list_subworker_links(&db) {
         let key = link.key();
         if !link.is_remote() && link.closed_at.is_none() && !screen_keys.contains(&key) {
             screen_keys.push(key);

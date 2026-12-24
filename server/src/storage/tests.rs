@@ -64,7 +64,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_gbots_bots_name".to_string(),
             "idx_gbots_changes_at".to_string(),
             "idx_global_sidebar_commands_order".to_string(),
-            "idx_helper_links_opener".to_string(),
+            "idx_subworker_links_opener".to_string(),
             "idx_id_allocations_kind_parent".to_string(),
             "idx_lead_links_lead".to_string(),
             "idx_notification_feed_read".to_string(),

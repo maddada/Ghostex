@@ -387,19 +387,21 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
     }))
 }
 
-/// Leaves the helpers out; one waiting for an approval shows as the coordinator above it (or the
+/// Leaves the subworkers out; one waiting for an approval shows as the coordinator above it (or the
 /// session that opened it) needing you.
 ///
-/// CDXC:HelperSessions 2026-12-24 SEE-ALSO: the user's decision in agents/helper_links/mod.rs.
-fn fold_helper_rows(db: &rusqlite::Connection, sessions: &[Value], rows: &mut Vec<Value>) {
-    use crate::agents::helper_links::{coordinator_above, list_helper_links, remote_opener_of};
+/// CDXC:SubworkerSessions 2026-12-24 SEE-ALSO: the user's decision in agents/subworker_links/mod.rs.
+fn fold_subworker_rows(db: &rusqlite::Connection, sessions: &[Value], rows: &mut Vec<Value>) {
+    use crate::agents::subworker_links::{
+        coordinator_above, list_subworker_links, remote_opener_of,
+    };
     let key_of = |row: &Value| {
         (
             text(row, "projectId").to_string(),
             text(row, "sessionId").to_string(),
         )
     };
-    let links = list_helper_links(db);
+    let links = list_subworker_links(db);
     let elsewhere: Vec<_> = sessions
         .iter()
         .filter(|session| remote_opener_of(session).is_some())
@@ -411,7 +413,7 @@ fn fold_helper_rows(db: &rusqlite::Connection, sessions: &[Value], rows: &mut Ve
     let mut waiting = Vec::new();
     for link in &links {
         let waits = if link.is_remote() {
-            crate::coordinators::remote_helper_waits(&(
+            crate::coordinators::remote_subworker_waits(&(
                 link.server_id.clone(),
                 link.project_id.clone(),
                 link.session_id.clone(),
@@ -471,7 +473,7 @@ fn here_grouped(
             .with_project_metadata(|projects| {
                 let mut rows =
                     crate::live_activity::runtime::rows_only_of(projects, &sessions, now);
-                fold_helper_rows(&db, &sessions, &mut rows);
+                fold_subworker_rows(&db, &sessions, &mut rows);
                 rows
             })
             .map_err(|error| error.message)?;

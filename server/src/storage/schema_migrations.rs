@@ -1481,7 +1481,7 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0107_chat_compactions.sql"),
     },
     Migration {
-        id: "0108_helper_links",
-        sql: include_str!("migrations/0108_helper_links.sql"),
+        id: "0108_subworker_links",
+        sql: include_str!("migrations/0108_subworker_links.sql"),
     },
 ];
