@@ -145,5 +145,6 @@ pub(crate) use user_actions::{
 };
 pub(crate) use version::{is_modern_page, PAGE_VERSION_META_TAG};
 pub(crate) use videos::{
-    carry_videos, is_video_route, serve_video as serve_page_video, MediaReport,
+    carry_videos, check_page_video, is_video_check_route, is_video_route,
+    serve_video as serve_page_video, MediaReport,
 };
