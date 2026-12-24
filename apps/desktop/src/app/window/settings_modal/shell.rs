@@ -173,6 +173,11 @@ impl GpuiSettingsModalWindow {
         // Runs after the update that opened the window has finished, so the app is free again.
         cx.defer_in(window, |shell, _window, cx| {
             shell.devices_ready = true;
+            // Which connected computers are Macs decides whether macOS Permissions is listed here
+            // (tabs/mac_permissions.rs); on a Mac it always is.
+            if !cfg!(target_os = "macos") {
+                super::tabs::machine_picker::request_machine_states(&shell.store, cx);
+            }
             cx.notify();
         });
         // However the window goes away, the forms it had open are kept for the next open, and

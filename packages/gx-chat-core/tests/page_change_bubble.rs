@@ -233,6 +233,8 @@ fn previews_history_queue_inbox_minimap_and_delivery_notice_never_show_raw_tag()
             target_state: "sent".to_string(),
             computer_name: None,
             requested_at_ms: 1_800_000_005_000,
+            from_page: false,
+            in_flight: false,
         },
     );
     let dock = being_built::dock_value(&state, &context);

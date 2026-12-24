@@ -4,7 +4,9 @@
 //! prompt editor) is today's window's own code, which finds it by the id the island's session has
 //! there (`shell_id`).
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::protocol::LifecycleState;
@@ -311,8 +313,15 @@ impl GhostexGpuiApp {
             return;
         };
         let (view, zmx_name) = (record.view.clone(), terminal.zmx_name.clone());
-        let target = GpuiEngineTerminalEventTarget::Agents(shell);
-        self.focus_gpui_engine_terminal_view(target, &view, window, cx);
+        if content_id(shell).is_some_and(|id| self.is_popped_out(id)) {
+            // The keyboard of its popup, and not the main window's.
+            window.focus(&view.focus_handle(cx), cx);
+            // Or the popup's root takes it as the press reaches it.
+            window.prevent_default();
+        } else {
+            let target = GpuiEngineTerminalEventTarget::Agents(shell);
+            self.focus_gpui_engine_terminal_view(target, &view, window, cx);
+        }
         // As a press in today's window does; only a size that is shown may be passed on.
         if !view.read(cx).zmx_visible_announce_pending() {
             let (cols, rows) = view.read(cx).model().size();
@@ -423,7 +432,10 @@ impl GhostexGpuiApp {
         };
         let remote = !session.machine.is_local();
         let app = cx.weak_entity();
-        let busy = self.islands_stage(cx).read(cx).busy.clone();
+        let busy = match self.is_popped_out(id) {
+            true => Rc::default(),
+            false => self.islands_stage(cx).read(cx).busy.clone(),
+        };
         let terminal = IslandTerminal {
             pane: cx.new(|_| TerminalPane::new(app, shell_id(id), busy)),
             state: Attachment::Idle,
@@ -439,6 +451,26 @@ impl GhostexGpuiApp {
             waking: false,
         };
         self.islands.terminals.insert(id, terminal);
+    }
+
+    /// What says that a terminal keeps its size for now: the strip for its own, nothing for one in
+    /// a popup.
+    pub(super) fn island_terminal_slides_with(
+        &mut self,
+        id: ContentId,
+        busy: Rc<Cell<bool>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(terminal) = self.islands.terminals.get(&id) {
+            terminal
+                .pane
+                .update(cx, |pane, cx| pane.slide_with(busy, cx));
+        }
+    }
+
+    pub(super) fn island_terminal_shown(&self, id: ContentId) -> bool {
+        let terminal = self.islands.terminals.get(&id);
+        terminal.is_some_and(|terminal| terminal.shown)
     }
 
     pub(super) fn show_island_terminals(
@@ -465,7 +497,9 @@ impl GhostexGpuiApp {
 
     pub(super) fn island_terminal_keys_on_screen(&self) -> impl Iterator<Item = SessionKey> {
         let shown = self.islands.terminals.iter();
-        let shown = shown.filter(|(_, terminal)| terminal.shown && self.islands_on());
+        let shown = shown.filter(|(id, terminal)| {
+            terminal.shown && (self.islands_on() || self.is_popped_out(**id))
+        });
         shown.filter_map(|(id, _)| self.islands.contents.key(*id).cloned())
     }
 
@@ -497,6 +531,7 @@ impl GhostexGpuiApp {
         ids.extend(rest.copied().collect::<Vec<_>>());
         let mut due = None::<Duration>;
         for id in ids {
+            let overview = overview && !self.is_popped_out(id);
             self.follow_island_session(id, cx);
             if self.island_terminal_wants_attaching(id) {
                 if !overview {

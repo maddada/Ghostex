@@ -232,7 +232,7 @@ pub fn resolve_gxserver_inventory_session(
     if let Some(session) = resolve_from_id_candidates(selector, &list_flags, flags) {
         return Ok(Some(session));
     }
-    let result = fetch_gxserver_session_list(&list_flags)?;
+    let result = fetch_gxserver_session_list(&list_flags, ListParts::Sessions)?;
     let empty = Vec::new();
     let sessions = result
         .get("sessions")

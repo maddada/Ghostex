@@ -338,7 +338,7 @@ impl PermissionsTab {
             .clone()
             .unwrap_or_else(|| "that computer".into());
         self.error = Some(format!(
-            "To raise the level on {name}, open Settings > Permissions there, or on a phone paired with it, and confirm with Touch ID, Windows Hello or Face ID. You can lower it from here."
+            "To raise the level on {name}, open Settings > Agent Permissions there, or on a phone paired with it, and confirm with Touch ID, Windows Hello or Face ID. You can lower it from here."
         ));
         cx.notify();
         true

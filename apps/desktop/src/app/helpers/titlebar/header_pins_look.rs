@@ -229,7 +229,10 @@ pub(crate) struct HeaderMoreRow {
 
 /// One ⋯ row: the control's icon and name, what it is doing now, and the pin, shown while the
 /// pointer is on the row.
-pub(crate) fn header_more_row(row: HeaderMoreRow) -> impl IntoElement {
+pub(crate) fn header_more_row(
+    row: HeaderMoreRow,
+    letter: Option<ghostex_gx_core::menu_letters::MenuLetter>,
+) -> impl IntoElement {
     let slot = row.slot;
     let group: gpui::SharedString = format!("header-more-row-{}", slot.key()).into();
     let foreground = titlebar_popup_menu_foreground();
@@ -255,7 +258,10 @@ pub(crate) fn header_more_row(row: HeaderMoreRow) -> impl IntoElement {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(slot.label()),
+                .child(crate::app::helpers::menu_letters::lettered_label(
+                    slot.label(),
+                    letter,
+                )),
         )
         .child(div().min_w_0().flex_1())
         .when_some(row.status, |this, status| {

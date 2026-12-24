@@ -804,7 +804,7 @@ impl GhostexGpuiApp {
         if focus {
             self.request_keyboard_handoff_for_session(session_id);
         }
-        // A staged first-input draft (Handoff / Export's transcript mention)
+        // A staged first-input draft (a continued chat's transcript mention)
         // belongs in the chat composer the user is about to see, not in the
         // terminal this launch parks. See `request_session_chat_launch_draft`.
         self.request_session_chat_launch_draft(session_id, cx);
@@ -932,6 +932,12 @@ impl GhostexGpuiApp {
         };
         if at.elapsed().as_secs() > 8 {
             self.pending_notification_ask_session = None;
+            return;
+        }
+        // The panel opens over the middle of its chat, which an island sliding in is not at yet. This
+        // runs again once it is there.
+        #[cfg(not(ghostex_web))]
+        if self.islands_on_their_way(cx) {
             return;
         }
         let (target_id, item) = (target_id.clone(), item.clone());

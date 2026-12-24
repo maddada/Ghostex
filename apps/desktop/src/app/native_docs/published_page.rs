@@ -287,14 +287,35 @@ impl GhostexGpuiApp {
                 )
             })
             .unwrap_or_default();
+        let change_sent: Rc<dyn Fn(&mut App)> = {
+            let app = cx.weak_entity();
+            let url = page_url.clone();
+            Rc::new(move |cx| {
+                let _ = app.update(cx, |this, cx| this.native_docs_close_asked_page(&url, cx));
+            })
+        };
         self.native_docs.page_dictation = crate::app::page_dictation::PageDictation::attach(
             &surface,
             shown,
             page_url,
             page_machine_id,
+            change_sent,
             cx,
         );
         Ok(surface)
+    }
+
+    /// Closes the page at `url`, which the reader just asked to be changed.
+    fn native_docs_close_asked_page(&mut self, url: &str, cx: &mut Context<Self>) {
+        let open = self
+            .native_docs
+            .documents
+            .iter()
+            .find(|document| document.page.as_ref().is_some_and(|page| page.url == url))
+            .map(|document| document.path.to_string());
+        if let Some(path) = open {
+            self.native_docs_close(&path, cx);
+        }
     }
 
     /// Opens the open page in the reader's browser (the header's Open in browser).

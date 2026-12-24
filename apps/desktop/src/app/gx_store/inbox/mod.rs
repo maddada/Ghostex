@@ -6,6 +6,7 @@
 //! `inboxChanged`. A click on a row leaves the list at once; gxserver waits out the Undo and sends
 //! the answer, so closing the app never loses it.
 
+mod asked;
 mod machines;
 
 use std::collections::BTreeMap;
@@ -18,11 +19,16 @@ use ghostex_gx_core::{
 use serde_json::{Value, json};
 use web_time::{Duration, Instant};
 
+pub(crate) use asked::PageAsk;
+
 use super::gx_rpc;
 use crate::GhostexGpuiApp;
 
 /// How long an answer can be taken back, as Catch up's (gx-chat-core `inbox_catch_up/held.rs`).
 pub(crate) const UNDO: Duration = Duration::from_millis(5_000);
+/// How soon a list that could not be read is asked for again, and the longest it comes to wait.
+const RETRY_FIRST: Duration = Duration::from_secs(2);
+const RETRY_LONGEST: Duration = Duration::from_secs(60);
 
 /// One item of the list, wherever it is.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,8 +54,12 @@ pub(crate) struct InboxHost {
     /// dropped.
     applied: BTreeMap<MachineId, u64>,
     calls: u64,
+    /// The number of the last read of each list: a read that failed is tried again only while no
+    /// later one was made.
+    reads: BTreeMap<MachineId, u64>,
     /// The items a click just answered, gone from the list before gxserver says so.
     leaving: Vec<InboxItemRef>,
+    asked: Vec<asked::AskedPage>,
     held: Vec<HeldInboxAnswer>,
     /// The computers and whether each was online, as the last join saw them.
     machines: Vec<(MachineId, bool)>,
@@ -87,7 +97,7 @@ impl InboxHost {
         }
     }
 
-    /// `list` without the rows a click just answered.
+    /// `list` without the rows a click just answered and the pages just asked to be changed.
     fn without_leaving(&self, machine: &MachineId, list: &Value) -> Value {
         let mut list = list.clone();
         for project in list["projects"].as_array_mut().into_iter().flatten() {
@@ -103,7 +113,7 @@ impl InboxHost {
                             && project_id == leaving.session.project_id.as_str()
                             && row["sessionId"] == leaving.session.session_id.as_str()
                             && row["id"] == leaving.item.as_str()
-                    })
+                    }) && !self.is_asked(machine, row)
                 });
                 if field == "pings" {
                     unread = rows.iter().filter(|row| row["unread"] == true).count();
@@ -123,16 +133,40 @@ impl GhostexGpuiApp {
         machine: MachineId,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.gx_store_read_inbox(machine, RETRY_FIRST, cx);
+    }
+
+    /// CDXC:Inbox 2026-12-24 WHY: any failed read used to empty the list in Ghostex web, as if
+    /// nothing waited, and nothing asked again until something else changed. Only a Ghostex that
+    /// says it has no Inbox for this app empties it; every other failure keeps the last list and
+    /// asks again after `retry`, waiting twice as long each time.
+    fn gx_store_read_inbox(
+        &mut self,
+        machine: MachineId,
+        retry: Duration,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some(route) = self.gx_store_inbox_route(&machine) else {
             return;
         };
         let call = self.gx_store.inbox.next_call();
+        self.gx_store.inbox.reads.insert(machine.clone(), call);
         cx.spawn(async move |this, cx| {
             let answer = gx_rpc(route, INBOX_READ_ENDPOINT, json!({})).await;
             let list = match answer {
                 Ok(list) => Some(list),
-                Err(error) if error.unanswered => return,
-                Err(_) => None,
+                Err(error) if matches!(error.code.as_deref(), Some("notFound" | "forbidden")) => {
+                    None
+                }
+                Err(_) => {
+                    cx.background_executor().timer(retry).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.gx_store.inbox.reads.get(&machine) == Some(&call) {
+                            this.gx_store_read_inbox(machine, (retry * 2).min(RETRY_LONGEST), cx);
+                        }
+                    });
+                    return;
+                }
             };
             let _ = this.update(cx, |this, cx| {
                 this.gx_store.inbox.hold(&machine, call, list);
@@ -149,10 +183,12 @@ impl GhostexGpuiApp {
         let listed = |machine: &MachineId| machines.iter().any(|(listed, ..)| listed == machine);
         store.inbox.lists.retain(|machine, _| listed(machine));
         store.inbox.applied.retain(|machine, _| listed(machine));
+        store.inbox.reads.retain(|machine, _| listed(machine));
         store.inbox.machines = machines
             .iter()
             .map(|(machine, _, online)| (machine.clone(), *online))
             .collect();
+        store.inbox.settle_asked();
         let inputs = &store.sidebar_list.last_inputs;
         let parts: Vec<(Option<Value>, Vec<String>)> = machines
             .iter()

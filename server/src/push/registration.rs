@@ -10,6 +10,7 @@ use crate::{
     storage::open_gxserver_database,
 };
 
+use super::channels::PushChannels;
 use super::sounds::PushSounds;
 use super::store::{
     AlertChoice, AlertChoices, PushKinds, PushRegistration, PushRegistrationStore, PushStoreError,
@@ -31,6 +32,7 @@ const REGISTER_FIELDS: &[&str] = &[
     "hideProjectNames",
     "alerts",
     "sounds",
+    "channels",
     "quietWhileActive",
 ];
 const UNREGISTER_FIELDS: &[&str] = &["action", "machineId"];
@@ -45,6 +47,7 @@ enum PushTokenRequest {
         hide_project_names: bool,
         alerts: Option<AlertChoices>,
         sounds: Option<PushSounds>,
+        channels: Option<PushChannels>,
         quiet_while_active: Option<bool>,
     },
     Unregister {
@@ -178,6 +181,20 @@ fn parse_push_token_request(body: &Value) -> Result<PushTokenRequest, PushTokenE
                         })?,
                 ),
             };
+            // An Android phone's notification channels (push/channels.rs); an iPhone sends none.
+            let channels = match params.get("channels") {
+                None => None,
+                Some(value) => Some(
+                    serde_json::from_value::<PushChannels>(value.clone())
+                        .ok()
+                        .filter(PushChannels::is_valid)
+                        .ok_or_else(|| {
+                            PushTokenError::bad_request(
+                                "channels must hold exactly finished, needsYou and silent, each 1 to 64 letters, digits, underscores or hyphens.",
+                            )
+                        })?,
+                ),
+            };
             // Optional phone-side "Quiet the phone while I'm at a computer" switch; a phone that
             // sends none follows the computer's setting (default on).
             let quiet_while_active = match params.get("quietWhileActive") {
@@ -195,6 +212,7 @@ fn parse_push_token_request(body: &Value) -> Result<PushTokenRequest, PushTokenE
                 hide_project_names,
                 alerts,
                 sounds,
+                channels,
                 quiet_while_active,
             })
         }
@@ -342,6 +360,7 @@ fn apply_push_token_request(
                 return Ok(());
             }
             data.sounds.remove(&machine_id);
+            data.channels.remove(&machine_id);
         }
         PushTokenRequest::Register {
             token,
@@ -352,6 +371,7 @@ fn apply_push_token_request(
             hide_project_names,
             alerts,
             sounds,
+            channels,
             quiet_while_active,
         } => {
             let device_id = match (caller_device, device_id) {
@@ -416,8 +436,12 @@ fn apply_push_token_request(
                 None => registrations.push(registration),
             }
             match sounds {
-                Some(sounds) => data.sounds.insert(machine_id_key, sounds),
+                Some(sounds) => data.sounds.insert(machine_id_key.clone(), sounds),
                 None => data.sounds.remove(&machine_id_key),
+            };
+            match channels {
+                Some(channels) => data.channels.insert(machine_id_key, channels),
+                None => data.channels.remove(&machine_id_key),
             };
         }
     }

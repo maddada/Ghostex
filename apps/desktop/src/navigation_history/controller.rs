@@ -18,9 +18,11 @@
 
 use std::time::Duration;
 
+#[cfg(not(ghostex_web))]
+use ghostex_gx_core::SessionKey;
 use ghostex_gx_core::navigation_history::{
     MAX_NAVIGATION_ATTEMPTS, NAVIGATION_HISTORY_NAVIGATE_ENDPOINT,
-    NAVIGATION_HISTORY_READ_ENDPOINT, NAVIGATION_HISTORY_SCOPE_GPUI,
+    NAVIGATION_HISTORY_READ_ENDPOINT, NAVIGATION_HISTORY_SCOPE_FLOW, NAVIGATION_HISTORY_SCOPE_GPUI,
     NAVIGATION_HISTORY_VISIT_ENDPOINT, NAVIGATION_VISIT_DEBOUNCE_MS, NavigationHistoryButtons,
     NavigationHistoryEntry, NavigationTrail, navigation_history_buttons, navigation_history_target,
 };
@@ -30,9 +32,41 @@ use super::GpuiNavigationHistoryState;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::gx_rpc;
 
-/// The trail's client state. The buttons themselves are `navigation_history_state`.
+/// Whose Back and Forward: the window's two layouts each have a trail of their own, so what is opened
+/// in Ghostex Flow is no stop of Classic's, and the other way round.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    Classic,
+    Flow,
+}
+
+impl Layout {
+    fn scope(self) -> &'static str {
+        match self {
+            Self::Classic => NAVIGATION_HISTORY_SCOPE_GPUI,
+            Self::Flow => NAVIGATION_HISTORY_SCOPE_FLOW,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct NavigationHistoryHost {
+    classic: Walk,
+    flow: Walk,
+}
+
+impl NavigationHistoryHost {
+    fn of(&mut self, layout: Layout) -> &mut Walk {
+        match layout {
+            Layout::Classic => &mut self.classic,
+            Layout::Flow => &mut self.flow,
+        }
+    }
+}
+
+/// One trail's client state. The buttons of the layout on screen are `navigation_history_state`.
+#[derive(Default)]
+struct Walk {
     trail: NavigationTrail,
     /// Bumped to cancel an armed debounce.
     visit_timer: u64,
@@ -42,6 +76,7 @@ pub(crate) struct NavigationHistoryHost {
     queued: Option<&'static str>,
     /// A navigation waiting for the visits in flight to land first.
     after_visit: Option<&'static str>,
+    buttons: GpuiNavigationHistoryState,
 }
 
 fn now_ms() -> u64 {
@@ -55,38 +90,77 @@ impl GhostexGpuiApp {
     /// Adopts the trail this scope already has, so Back works across an app restart. Run when
     /// this computer's stream goes live.
     pub(crate) fn navigation_history_refresh(&mut self, cx: &mut gpui::Context<Self>) {
+        self.read_navigation_history(Layout::Classic, cx);
+        #[cfg(not(ghostex_web))]
+        if self.islands_offered() {
+            self.read_navigation_history(Layout::Flow, cx);
+        }
+    }
+
+    fn read_navigation_history(&mut self, layout: Layout, cx: &mut gpui::Context<Self>) {
         cx.spawn(async move |this, cx| {
             let response = gx_rpc(
                 None,
                 NAVIGATION_HISTORY_READ_ENDPOINT,
-                json!({ "scopeId": NAVIGATION_HISTORY_SCOPE_GPUI }),
+                json!({ "scopeId": layout.scope() }),
             )
             .await;
             if let Ok(response) = response {
-                let _ = this.update(cx, |app, cx| app.apply_navigation_history(&response, cx));
+                let _ = this.update(cx, |app, cx| {
+                    app.apply_navigation_history(layout, &response, cx)
+                });
             }
         })
         .detach();
     }
 
-    /// The sidebar list was rebuilt: record the stop it is on.
-    pub(crate) fn navigation_history_sidebar_changed(&mut self, cx: &mut gpui::Context<Self>) {
-        // Back and Forward are Classic's: what is opened in Ghostex Flow is no stop of theirs.
+    fn navigation_layout(&self) -> Layout {
         #[cfg(not(ghostex_web))]
         if self.islands_on() {
-            return;
+            return Layout::Flow;
         }
-        let Some(entry) = self.gx_store_navigation_entry() else {
+        Layout::Classic
+    }
+
+    /// The window shows its other layout now: Back and Forward are that one's.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn navigation_history_layout_changed(&mut self) {
+        let layout = self.navigation_layout();
+        self.navigation_history_state = self.navigation_history.of(layout).buttons.clone();
+    }
+
+    /// The stop the layout on screen is on. Flow's is the chat or terminal with the focus, also one
+    /// Classic's list does not have, such as an ungrouped chat; a web page is none.
+    fn navigation_history_stop(&self) -> Option<NavigationHistoryEntry> {
+        #[cfg(not(ghostex_web))]
+        if self.islands_on() {
+            let session = self.islands_focused_session()?;
+            return Some(NavigationHistoryEntry {
+                project_id: session.project_key().to_workspace_project_id(),
+                session_id: Some(session.to_sidebar_session_id()),
+                ..Default::default()
+            });
+        }
+        self.gx_store_navigation_entry()
+    }
+
+    /// The sidebar list was rebuilt, or the focus in Flow moved: record the stop the window is on.
+    pub(crate) fn navigation_history_sidebar_changed(&mut self, cx: &mut gpui::Context<Self>) {
+        let layout = self.navigation_layout();
+        let Some(entry) = self.navigation_history_stop() else {
             return;
         };
-        if self.navigation_history.trail.record_visit(entry, now_ms()) {
-            self.arm_navigation_visit(cx);
+        let walk = self.navigation_history.of(layout);
+        if walk.trail.record_visit(entry, now_ms()) {
+            self.arm_navigation_visit(layout, cx);
         }
     }
 
     /// The user clicked a session's row, or did what stands for a click on it.
     pub(crate) fn navigation_history_session_clicked(&mut self, session_id: &str) {
-        self.navigation_history.trail.session_clicked(session_id);
+        let layout = self.navigation_layout();
+        let walk = self.navigation_history.of(layout);
+        walk.trail.session_clicked(session_id);
     }
 
     /// One arrow click, hotkey or swipe.
@@ -95,7 +169,16 @@ impl GhostexGpuiApp {
         direction: &'static str,
         cx: &mut gpui::Context<Self>,
     ) {
-        let host = &mut self.navigation_history;
+        self.walk_navigation_history(self.navigation_layout(), direction, cx);
+    }
+
+    fn walk_navigation_history(
+        &mut self,
+        layout: Layout,
+        direction: &'static str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let host = self.navigation_history.of(layout);
         if host.navigating {
             // One queued click covers a double click while the first hop activates.
             host.queued = Some(direction);
@@ -107,15 +190,15 @@ impl GhostexGpuiApp {
         if host.visit_in_flight || host.trail.has_pending() {
             host.after_visit = Some(direction);
             if !host.visit_in_flight {
-                self.send_navigation_visit(cx);
+                self.send_navigation_visit(layout, cx);
             }
             return;
         }
-        self.navigation_history_step(direction, Vec::new(), cx);
+        self.navigation_history_step(layout, direction, Vec::new(), cx);
     }
 
-    fn arm_navigation_visit(&mut self, cx: &mut gpui::Context<Self>) {
-        let host = &mut self.navigation_history;
+    fn arm_navigation_visit(&mut self, layout: Layout, cx: &mut gpui::Context<Self>) {
+        let host = self.navigation_history.of(layout);
         if host.visit_timer_armed {
             return;
         }
@@ -126,27 +209,29 @@ impl GhostexGpuiApp {
                 .timer(Duration::from_millis(NAVIGATION_VISIT_DEBOUNCE_MS))
                 .await;
             let _ = this.update(cx, |app, cx| {
-                if app.navigation_history.visit_timer != token {
+                let host = app.navigation_history.of(layout);
+                if host.visit_timer != token {
                     return;
                 }
-                app.navigation_history.visit_timer_armed = false;
-                if !app.navigation_history.visit_in_flight {
-                    app.send_navigation_visit(cx);
+                host.visit_timer_armed = false;
+                if !host.visit_in_flight {
+                    app.send_navigation_visit(layout, cx);
                 }
             });
         })
         .detach();
     }
 
-    fn send_navigation_visit(&mut self, cx: &mut gpui::Context<Self>) {
-        let Some((entry, replace_current)) = self.navigation_history.trail.take_pending() else {
-            self.navigation_history_visits_settled(cx);
+    fn send_navigation_visit(&mut self, layout: Layout, cx: &mut gpui::Context<Self>) {
+        let host = self.navigation_history.of(layout);
+        let Some((entry, replace_current)) = host.trail.take_pending() else {
+            self.navigation_history_visits_settled(layout, cx);
             return;
         };
-        self.navigation_history.visit_in_flight = true;
+        host.visit_in_flight = true;
         let mut params = json!({
             "entry": entry.to_json(),
-            "scopeId": NAVIGATION_HISTORY_SCOPE_GPUI,
+            "scopeId": layout.scope(),
         });
         if replace_current {
             params["replaceCurrent"] = json!(true);
@@ -154,16 +239,16 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             let response = gx_rpc(None, NAVIGATION_HISTORY_VISIT_ENDPOINT, params).await;
             let _ = this.update(cx, |app, cx| {
-                app.navigation_history.visit_in_flight = false;
+                app.navigation_history.of(layout).visit_in_flight = false;
                 match response {
-                    Ok(response) => app.apply_navigation_history(&response, cx),
-                    Err(_) => app.navigation_history.trail.visit_failed(),
+                    Ok(response) => app.apply_navigation_history(layout, &response, cx),
+                    Err(_) => app.navigation_history.of(layout).trail.visit_failed(),
                 }
                 // A stop that changed while this one was in flight goes next.
-                if app.navigation_history.trail.has_pending() {
-                    app.send_navigation_visit(cx);
+                if app.navigation_history.of(layout).trail.has_pending() {
+                    app.send_navigation_visit(layout, cx);
                 } else {
-                    app.navigation_history_visits_settled(cx);
+                    app.navigation_history_visits_settled(layout, cx);
                 }
             });
         })
@@ -171,21 +256,21 @@ impl GhostexGpuiApp {
     }
 
     /// No visit is pending or in flight: a navigation that waited for them goes now.
-    fn navigation_history_visits_settled(&mut self, cx: &mut gpui::Context<Self>) {
-        if let Some(direction) = self.navigation_history.after_visit.take() {
-            self.navigation_history_step(direction, Vec::new(), cx);
+    fn navigation_history_visits_settled(&mut self, layout: Layout, cx: &mut gpui::Context<Self>) {
+        if let Some(direction) = self.navigation_history.of(layout).after_visit.take() {
+            self.navigation_history_step(layout, direction, Vec::new(), cx);
         }
     }
 
     /// One `navigateHistory` call, and the activation of the stop it answers with.
     fn navigation_history_step(
         &mut self,
+        layout: Layout,
         direction: &'static str,
         forget_keys: Vec<String>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let mut params =
-            json!({ "direction": direction, "scopeId": NAVIGATION_HISTORY_SCOPE_GPUI });
+        let mut params = json!({ "direction": direction, "scopeId": layout.scope() });
         if !forget_keys.is_empty() {
             params["forgetKeys"] = json!(forget_keys);
         }
@@ -193,44 +278,45 @@ impl GhostexGpuiApp {
             let response = gx_rpc(None, NAVIGATION_HISTORY_NAVIGATE_ENDPOINT, params).await;
             let _ = this.update(cx, |app, cx| {
                 let Ok(response) = response else {
-                    app.finish_navigation_history(cx);
+                    app.finish_navigation_history(layout, cx);
                     return;
                 };
-                app.apply_navigation_history(&response, cx);
-                let Some(target) = navigation_history_target(&response) else {
-                    app.finish_navigation_history(cx);
+                app.apply_navigation_history(layout, &response, cx);
+                let target = navigation_history_target(&response);
+                // The window went to its other layout meanwhile, which this stop is none of.
+                let Some(target) = target.filter(|_| app.navigation_layout() == layout) else {
+                    app.finish_navigation_history(layout, cx);
                     return;
                 };
-                let current = app.gx_store_navigation_entry();
-                let left = app
-                    .navigation_history
-                    .trail
-                    .leaving(current.as_ref(), now_ms());
+                let current = app.navigation_history_stop();
+                let trail = &app.navigation_history.of(layout).trail;
+                let left = trail.leaving(current.as_ref(), now_ms());
                 if app.activate_navigation_history_entry(&target, cx) {
-                    let active = app.gx_store_navigation_entry();
-                    let host = &mut app.navigation_history;
+                    let active = app.navigation_history_stop();
+                    let host = app.navigation_history.of(layout);
                     host.trail.landed(target, active.as_ref(), left, now_ms());
                     host.visit_timer += 1;
                     host.visit_timer_armed = false;
-                    app.finish_navigation_history(cx);
+                    app.finish_navigation_history(layout, cx);
                     return;
                 }
                 let mut forget_keys = forget_keys;
                 forget_keys.push(target.key());
                 if forget_keys.len() < MAX_NAVIGATION_ATTEMPTS {
-                    app.navigation_history_step(direction, forget_keys, cx);
+                    app.navigation_history_step(layout, direction, forget_keys, cx);
                 } else {
-                    app.finish_navigation_history(cx);
+                    app.finish_navigation_history(layout, cx);
                 }
             });
         })
         .detach();
     }
 
-    fn finish_navigation_history(&mut self, cx: &mut gpui::Context<Self>) {
-        self.navigation_history.navigating = false;
-        if let Some(direction) = self.navigation_history.queued.take() {
-            self.navigate_history(direction, cx);
+    fn finish_navigation_history(&mut self, layout: Layout, cx: &mut gpui::Context<Self>) {
+        let host = self.navigation_history.of(layout);
+        host.navigating = false;
+        if let Some(direction) = host.queued.take() {
+            self.walk_navigation_history(layout, direction, cx);
         }
     }
 
@@ -241,6 +327,14 @@ impl GhostexGpuiApp {
         entry: &NavigationHistoryEntry,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        #[cfg(not(ghostex_web))]
+        if self.islands_on() {
+            let id = entry.session_id.as_deref().unwrap_or_default();
+            let session = SessionKey::parse_sidebar_session_id(id);
+            let presentation = self.gx_store.core.presentation();
+            let exists = session.is_some_and(|key| presentation.session(&key).is_some());
+            return exists && self.gx_store_focus_activated_session(id, cx);
+        }
         let groups = self.gx_store.sidebar_list.model().built_groups();
         if let Some(session_id) = entry.session_id.as_deref() {
             let exists = groups
@@ -257,7 +351,12 @@ impl GhostexGpuiApp {
         exists && self.gx_store_focus_activated_group(group_id, cx)
     }
 
-    fn apply_navigation_history(&mut self, response: &Value, cx: &mut gpui::Context<Self>) {
+    fn apply_navigation_history(
+        &mut self,
+        layout: Layout,
+        response: &Value,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let NavigationHistoryButtons {
             can_go_back,
             can_go_forward,
@@ -266,7 +365,8 @@ impl GhostexGpuiApp {
             can_go_back,
             can_go_forward,
         };
-        if self.navigation_history_state != state {
+        self.navigation_history.of(layout).buttons = state.clone();
+        if self.navigation_layout() == layout && self.navigation_history_state != state {
             self.navigation_history_state = state;
             cx.notify();
         }

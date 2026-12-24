@@ -23,6 +23,9 @@
 //! SEE-ALSO: apps/mobile/app/src/chat/native/cards/CoordinatorBoard.tsx (the phone's sheet),
 //! session_details/mod.rs (the other docked column, whose slide this reuses).
 
+use crate::app::helpers::menu_letters::{lettered_label, menu_letter_reader};
+use ghostex_gx_core::menu_letters::{MenuLetter, MenuRowLetters};
+
 use super::{
     appearance::{ChatAppearance, ChatFilledButton as _},
     state::NativeChatView,
@@ -2996,6 +2999,18 @@ impl NativeChatView {
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.close_board_card_menu(cx);
                         }))
+                        // The Custom… picker is typed in.
+                        .when(menu.picker.is_none(), |place| {
+                            let view = cx.weak_entity();
+                            place.child(menu_letter_reader(
+                                "chat-board-card-menu-letters",
+                                move |letter, window, cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.pick_board_menu_letter(letter, window, cx);
+                                    });
+                                },
+                            ))
+                        })
                         .child(content),
                 ),
             )
@@ -3051,50 +3066,53 @@ impl NativeChatView {
             };
             rgb(color).into()
         };
-        let item =
-            |id: String, label: String, icon: Option<(String, gpui::Hsla)>, checked: bool| {
-                div()
-                    .id(gpui::SharedString::from(id))
-                    .role(gpui::Role::MenuItem)
-                    .aria_label(label.clone())
-                    .w_full()
-                    .h(px(SIDEBAR_MENU_ROW_HEIGHT * s))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .px(px(10.0 * s))
-                    .gap(px(8.0 * s))
-                    .rounded(px(6.0 * s))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .when_some(icon, |row, (path, color)| {
-                        row.child(
-                            svg()
-                                .path(path)
-                                .size(px(16.0 * s))
-                                .flex_shrink_0()
-                                .text_color(color),
-                        )
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(label),
+        let item = |id: String,
+                    label: String,
+                    letter: Option<MenuLetter>,
+                    icon: Option<(String, gpui::Hsla)>,
+                    checked: bool| {
+            div()
+                .id(gpui::SharedString::from(id))
+                .role(gpui::Role::MenuItem)
+                .aria_label(label.clone())
+                .w_full()
+                .h(px(SIDEBAR_MENU_ROW_HEIGHT * s))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .px(px(10.0 * s))
+                .gap(px(8.0 * s))
+                .rounded(px(6.0 * s))
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .when_some(icon, |row, (path, color)| {
+                    row.child(
+                        svg()
+                            .path(path)
+                            .size(px(16.0 * s))
+                            .flex_shrink_0()
+                            .text_color(color),
                     )
-                    .when(checked, |row| {
-                        row.child(
-                            svg()
-                                .path("titlebar/check.svg")
-                                .size(px(14.0 * s))
-                                .flex_shrink_0()
-                                .text_color(foreground),
-                        )
-                    })
-            };
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(lettered_label(label, letter)),
+                )
+                .when(checked, |row| {
+                    row.child(
+                        svg()
+                            .path("titlebar/check.svg")
+                            .size(px(14.0 * s))
+                            .flex_shrink_0()
+                            .text_color(foreground),
+                    )
+                })
+        };
         let separator = || {
             div()
                 .h(px(SIDEBAR_MENU_SEPARATOR_HEIGHT * s))
@@ -3153,31 +3171,26 @@ impl NativeChatView {
         if menu.picker.is_some() {
             panel = panel.children(menu.picker.clone());
         } else if menu.snooze {
-            for (index, choice) in board_snooze_choices(&row).into_iter().enumerate() {
+            let choices = board_snooze_choices(&row);
+            let letters = MenuRowLetters::new(&choices, str::to_owned);
+            for (index, choice) in choices.into_iter().enumerate() {
                 if choice["separator"] == true {
                     panel = panel.child(separator());
                     continue;
                 }
-                let command = choice["command"].clone();
-                let custom = choice["custom"] == true;
                 let view = view.clone();
                 panel = panel.child(
                     item(
                         format!("chat-board-card-snooze:{index}"),
                         text(&choice, "label"),
+                        letters.letter(index, None),
                         None,
                         false,
                     )
                     .on_click(move |_, window, cx| {
                         cx.stop_propagation();
-                        let command = command.clone();
                         view.update(cx, |this, cx| {
-                            if custom {
-                                this.open_board_card_snooze_picker(command, window, cx);
-                                return;
-                            }
-                            this.close_board_card_menu(cx);
-                            this.invoke(command, cx);
+                            this.pick_board_snooze_choice(&choice, window, cx);
                         });
                     }),
                 );
@@ -3188,6 +3201,7 @@ impl NativeChatView {
                 item(
                     "chat-board-card-menu-back".to_string(),
                     "Tag As".to_string(),
+                    None,
                     Some(("titlebar/chevron-left.svg".to_string(), foreground)),
                     false,
                 )
@@ -3217,6 +3231,7 @@ impl NativeChatView {
                     item(
                         "chat-board-card-menu-untag".to_string(),
                         "No tag".to_string(),
+                        None,
                         Some(("titlebar/tag-off.svg".to_string(), foreground)),
                         false,
                     )
@@ -3236,6 +3251,7 @@ impl NativeChatView {
                     item(
                         format!("chat-board-card-menu-tag:{value}"),
                         text(&option, "label"),
+                        None,
                         Some((
                             format!("titlebar/{icon}.svg"),
                             tint(&text(&option, "color"), &icon),
@@ -3247,24 +3263,23 @@ impl NativeChatView {
             }
         } else {
             let agent_icon = text(&row, "agentIcon");
-            for entry in board_menu_entries(&row) {
+            let entries = board_menu_entries(&row);
+            let letters = MenuRowLetters::new(&entries, str::to_owned);
+            for (index, entry) in entries.into_iter().enumerate() {
                 let label = text(&entry, "label");
                 let icon = match text(&entry, "icon").as_str() {
                     "agent" => format!("agent-icons/{agent_icon}.svg"),
                     "moon" => "modals/settings/moon.svg".to_string(),
                     icon => format!("titlebar/{icon}.svg"),
                 };
-                let tags = text(&entry, "submenu") == "tags";
-                // A Needs you card's Snooze opens its choices (`board_snooze_choices`).
-                let snooze = text(&entry, "submenu") == "snooze";
-                let command = entry["command"].clone();
                 let mut row_element = item(
                     format!("chat-board-card-menu:{label}"),
                     label,
+                    letters.letter(index, None),
                     Some((icon, foreground)),
                     false,
                 );
-                if tags || snooze {
+                if matches!(text(&entry, "submenu").as_str(), "tags" | "snooze") {
                     row_element = row_element.child(
                         svg()
                             .path("titlebar/chevron-right.svg")
@@ -3276,40 +3291,98 @@ impl NativeChatView {
                 let view = view.clone();
                 panel = panel.child(row_element.on_click(move |_, _, cx| {
                     cx.stop_propagation();
-                    let command = command.clone();
-                    view.update(cx, |this, cx| {
-                        if tags {
-                            this.show_board_card_menu_tags(true, cx);
-                            return;
-                        }
-                        if snooze {
-                            if let Some(menu) = this.board.menu.as_mut() {
-                                menu.snooze = true;
-                            }
-                            this.sync_board_card_menu_host(cx);
-                            cx.notify();
-                            return;
-                        }
-                        this.close_board_card_menu(cx);
-                        if command["type"] == "insertBoardReference" {
-                            this.insert_board_reference(&text(&command, "reference"), cx);
-                        } else if command["type"] == "copyText" {
-                            // Copy reference (gx-chat-core `card_menu`).
-                            crate::app::helpers::gpui_copy_to_clipboard(
-                                gpui::ClipboardItem::new_string(text(&command, "text").to_string()),
-                                cx,
-                            );
-                        } else {
-                            this.invoke_board_jump(command.clone(), cx);
-                            if command["type"] == "openMarkdownLink" {
-                                this.close_pill_menu(cx);
-                            }
-                        }
-                    });
+                    view.update(cx, |this, cx| this.pick_board_menu_entry(&entry, cx));
                 }));
             }
         }
         Some(panel.into_any_element())
+    }
+
+    /// A press on a row of the card menu's first page: Tag As and a Needs you card's Snooze open
+    /// their page (`board_snooze_choices`), the rest closes the menu and runs.
+    fn pick_board_menu_entry(&mut self, entry: &Value, cx: &mut Context<Self>) {
+        match text(entry, "submenu").as_str() {
+            "tags" => {
+                self.show_board_card_menu_tags(true, cx);
+                return;
+            }
+            "snooze" => {
+                if let Some(menu) = self.board.menu.as_mut() {
+                    menu.snooze = true;
+                }
+                self.sync_board_card_menu_host(cx);
+                cx.notify();
+                return;
+            }
+            _ => {}
+        }
+        let command = &entry["command"];
+        self.close_board_card_menu(cx);
+        if command["type"] == "insertBoardReference" {
+            self.insert_board_reference(&text(command, "reference"), cx);
+        } else if command["type"] == "copyText" {
+            // Copy reference (gx-chat-core `card_menu`).
+            crate::app::helpers::gpui_copy_to_clipboard(
+                gpui::ClipboardItem::new_string(text(command, "text").to_string()),
+                cx,
+            );
+        } else {
+            self.invoke_board_jump(command.clone(), cx);
+            if command["type"] == "openMarkdownLink" {
+                self.close_pill_menu(cx);
+            }
+        }
+    }
+
+    /// A press on one of the card menu's Snooze lengths; Custom… shows its picker.
+    fn pick_board_snooze_choice(
+        &mut self,
+        choice: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let command = choice["command"].clone();
+        if choice["custom"] == true {
+            self.open_board_card_snooze_picker(command, window, cx);
+            return;
+        }
+        self.close_board_card_menu(cx);
+        self.invoke(command, cx);
+    }
+
+    /// An underlined letter pressed while the card's menu is up. The tags page has none: its rows
+    /// are the user's own tags.
+    fn pick_board_menu_letter(
+        &mut self,
+        letter: char,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((key, snooze)) = self
+            .board
+            .menu
+            .as_ref()
+            .filter(|menu| !menu.tags || menu.snooze)
+            .map(|menu| (menu.key.clone(), menu.snooze))
+        else {
+            return;
+        };
+        let Some(row) = self.board_menu_row(&key) else {
+            return;
+        };
+        let rows = if snooze {
+            board_snooze_choices(&row)
+        } else {
+            board_menu_entries(&row)
+        };
+        let Some((index, _)) = MenuRowLetters::new(&rows, str::to_owned).picks(letter) else {
+            return;
+        };
+        if snooze {
+            self.pick_board_snooze_choice(&rows[index], window, cx);
+        } else {
+            self.pick_board_menu_entry(&rows[index], cx);
+        }
     }
 
     /// Opens what a card or row points to (gx-chat-core `go`, or its `open`): a page at once from
