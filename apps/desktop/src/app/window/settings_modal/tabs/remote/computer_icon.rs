@@ -42,9 +42,16 @@ pub(crate) struct ComputerIcons {
     dropdown: DropdownState,
     dropdown_machine: Option<String>,
     subscriptions: Vec<Subscription>,
+    pub(super) letters: super::computer_letters::ComputerLetters,
 }
 
 impl ComputerIcons {
+    /// Whether what a computer keeps of its look can be changed now: this one's always, a saved
+    /// one's while it is connected.
+    pub(super) fn can_change(&self, machine_id: &str) -> bool {
+        machine_id == ghostex_gx_core::LOCAL_MACHINE_ID || self.connected.contains(machine_id)
+    }
+
     /// The icon the app last said was picked for that computer.
     pub(super) fn picked(&self, machine_id: &str) -> Option<&str> {
         self.picked.get(machine_id)?.as_deref()
@@ -116,6 +123,7 @@ impl RemoteTab {
                 .unwrap_or_default();
             icons.default_short_names = text_map("defaultShortNames");
         }
+        icons.letters.receive(message);
         icons.connected = message
             .get("connected")
             .and_then(Value::as_array)
@@ -280,14 +288,14 @@ pub(super) fn computer_short_name_field(
 }
 
 /// The drawing a computer wears unpicked until the app says its system.
-const UNKNOWN_DEFAULT_ASSET: &str = "titlebar/device-desktop.svg";
+const UNKNOWN_DEFAULT_ASSET: &str = "titlebar/computers/device-desktop.svg";
 
 /// One entry of the icon dropdown: `None` goes back to the system's logo.
 type IconEntry = Option<&'static ghostex_gx_core::computer_icons::ComputerIcon>;
 
 /// Whether an icon is one of the systems' logos (the dropdown's first grid).
 fn is_system_logo(icon: &ghostex_gx_core::computer_icons::ComputerIcon) -> bool {
-    icon.asset.starts_with("titlebar/brand-")
+    icon.asset.starts_with("titlebar/computers/brand-")
 }
 
 /// The dropdown's entries the filter keeps, in the order they are drawn: the system logo row,

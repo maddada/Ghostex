@@ -24,9 +24,10 @@
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::{
-    Event, Intent, RemoteActionKind, RemoteCallMode, RemoteSessionPlan, RemoteStep,
-    close_keeps_claude_cloud_row, is_pending_session_id, owns_remote_session_message,
-    plan_remote_session_action, session_is_restorable_on_close, terminal_lifecycle_fallback_focus,
+    Event, Intent, RemoteActionKind, RemoteCallMode, RemoteSessionPlan, RemoteStep, RowWork,
+    close_keeps_claude_cloud_row, forked_session, is_pending_session_id,
+    owns_remote_session_message, plan_remote_session_action, session_is_restorable_on_close,
+    terminal_lifecycle_fallback_focus,
 };
 use serde_json::{Value, json};
 
@@ -202,6 +203,14 @@ impl GhostexGpuiApp {
             RemoteActionKind::Reload => counters.reloads += 1,
         }
         let press = self.gx_store_show_session_press(message, cx);
+        let sleeping = plan.kind == RemoteActionKind::Sleep;
+        if sleeping {
+            self.gx_store_say_row_work(&plan.session, Some(RowWork::GoingToSleep), cx);
+        }
+        let mut copy = match plan.kind {
+            RemoteActionKind::Fork => self.gx_store_show_copy_being_made(&plan.session, cx),
+            _ => None,
+        };
         Some(cx.spawn(async move |this, cx| {
             let started = Instant::now();
             let mut index = 0;
@@ -245,6 +254,15 @@ impl GhostexGpuiApp {
                         // The press showed what the first call does; a sleep after it has its own rules.
                         if let (0, false, Some(press)) = (index, ok, &press) {
                             this.gx_store_take_back_session_press(press, cx);
+                        }
+                        if sleeping {
+                            this.gx_store_say_row_work(&plan.session, None, cx);
+                        }
+                        if let Some(copy) = copy.take() {
+                            let answer = result.as_ref().ok();
+                            let made =
+                                answer.and_then(|answer| forked_session(&plan.session, answer));
+                            this.gx_store_chat_was_made(Some(copy), made.as_ref(), cx);
                         }
                         let counters = &mut this.gx_store.sidebar_remote.counters;
                         match ok {

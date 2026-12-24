@@ -96,6 +96,7 @@ impl GhostexGpuiApp {
                 file_paths,
                 new_branch,
                 multi_repo,
+                done,
             } => self.changes_commit(
                 &project_key,
                 action,
@@ -104,6 +105,7 @@ impl GhostexGpuiApp {
                 file_paths,
                 new_branch,
                 multi_repo,
+                done,
                 cx,
             ),
             ChangesRequest::MultipleCommits {

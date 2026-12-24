@@ -1036,6 +1036,7 @@ fn retire_stored_session_chat_prompt(
         return;
     };
     if let Ok(updated) = repository.update_session(update) {
+        crate::coordinators::thread_card_changed();
         emit_session_chat_prompt_state_frame(state, &updated);
     }
 }

@@ -10,7 +10,7 @@
 //! User (issue #1814, Live page Q1932 "picker=all"): the "Editing settings for" computer picker goes on every per-computer Settings page, Coordinators first, so the setup a coordinator on another computer follows can be changed from here. Supersedes the same day's line that only named this computer. The Playbook rows are this computer's own Settings, so with another computer picked the page says where to change them instead of showing this computer's.
 //!
 //! CDXC:Coordinators 2026-12-08 DECISION:
-//! User (Q401, Q402): a Coordinators page in Settings under Agents and accounts with Thread models (agent, model and effort for large, focused and simple work), When usage runs low (switch agent, ask me or wait, plus the weekly cap), which computers threads may run on, and the playbook, effort level, board and Quiet View rows moved here from the Chat page. (Q405) How coordinators work is a link here, never pushed into Needs you. Which accounts threads may use stays on the Accounts page; this page only links to it. Since 2026-12-08 (user: "remove this section please", "remove this setting we dont need it, lets adhere to the rules of coordinator v2") the page has no Your coordinators list with Tell it to re-read (Q400, superseded) and no Answers as Live pages switch.
+//! User (Q401, Q402): a Coordinators page in Settings under Agents and accounts with Thread models (agent, model and effort for large, focused and simple work), When usage runs low (switch agent, ask me or wait), which computers threads may run on, and the playbook, effort level, board and Quiet View rows moved here from the Chat page. (Q405) How coordinators work is a link here, never pushed into Needs you. Which accounts threads may use stays on the Accounts page; this page only links to it. Since 2026-12-08 (user: "remove this section please", "remove this setting we dont need it, lets adhere to the rules of coordinator v2") the page has no Your coordinators list with Tell it to re-read (Q400, superseded) and no Answers as Live pages switch. (The weekly cap was removed on 2026-12-24 at the user's request: server/src/ghostex_cli/coordinator/thread_account.rs.)
 //! SEE-ALSO: packages/settings-catalog/src/pages/coordinators.rs (its search rows), server/src/ghostex_cli/coordinator/work_pick.rs (what `start-thread` does with it).
 use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
@@ -49,9 +49,6 @@ const KINDS: [(&str, &str, &str); 3] = [
     ("hard", "focused", "Hard, focused work"),
     ("simple", "simple", "Simple work"),
 ];
-/// Keep every account under: the weekly caps offered, in percent.
-const WEEKLY_CAPS: [u32; 5] = [70, 80, 85, 90, 95];
-
 pub(crate) fn coordinators_tab_view(
     store: &Entity<SettingsStore>,
     window: &mut Window,
@@ -464,39 +461,6 @@ impl CoordinatorsTab {
                 window,
                 cx,
             ));
-        }
-        if visible("coordinatorWeeklyCap") {
-            let cap = view["setup"]["weeklyCap"]
-                .as_f64()
-                .map(|cap| cap.round() as u32);
-            let mut caps: Vec<u32> = WEEKLY_CAPS.to_vec();
-            if let Some(cap) = cap.filter(|cap| !caps.contains(cap)) {
-                caps.push(cap);
-                caps.sort_unstable();
-            }
-            let mut cap_options = vec![option("No cap", "none")];
-            cap_options.extend(
-                caps.iter()
-                    .map(|cap| option(format!("{cap}% of weekly"), cap.to_string())),
-            );
-            rows.push(select_field(
-            self,
-            p,
-            row_id("coordinatorWeeklyCap", "coordinatorWeeklyCap-remote"),
-            RowSpec::new("Keep every account under").description(
-                "A new thread never starts on an account that has used this much of its weekly limit.",
-            ),
-            None,
-            &cap_options,
-            &cap.map_or_else(|| "none".to_string(), |cap| cap.to_string()),
-            Some(200.0),
-            |page: &mut Self, next, _window, cx| {
-                let cap = next.parse::<u32>().map_or(Value::Null, |cap| json!(cap));
-                page.set(json!({ "weeklyCap": cap }), cx);
-            },
-            window,
-            cx,
-        ));
         }
         settings_section(p, "When usage runs low", None, None, rows)
             .map(|section| PageBlock::section("lowUsage", section))

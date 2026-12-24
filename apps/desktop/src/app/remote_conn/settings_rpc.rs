@@ -178,9 +178,7 @@ fn coordinator_remote_params(path: &str, params: &Map<String, Value>) -> Option<
         // Copy from <main> (server/src/coordinators/copy_from.rs): the other computer's copyable
         // setup rides in `source`, bounded by the overall size check.
         "/api/copyCoordinatorSettings" => &["op", "source"],
-        "/api/setCoordinatorSettings" => {
-            &["work", "lowUsage", "otherAgent", "weeklyCap", "computer"]
-        }
+        "/api/setCoordinatorSettings" => &["work", "lowUsage", "otherAgent", "computer"],
         "/api/coordinatorWorkMenu" => &[
             "op",
             "kind",
@@ -212,7 +210,6 @@ fn coordinator_remote_params(path: &str, params: &Map<String, Value>) -> Option<
         let allowed = match key.as_str() {
             "work" | "computer" | "trait" => small_object(value),
             "source" => value.is_object(),
-            "weeklyCap" => value.is_null() || value.is_number(),
             "legacyOpen" => value.is_boolean(),
             "tab" => value.is_null() || short(value),
             "favorites" => value

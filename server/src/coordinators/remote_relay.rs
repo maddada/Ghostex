@@ -164,7 +164,7 @@ fn answered_lately(thread: &SessionKey) -> bool {
 }
 
 /// `/api/readRemoteThreadWait`, from the coordinator's computer (`senderServerId`, set by gxserver
-/// from the peer's token): `{ state, wait, needsApproval, card }` for a thread its coordinator
+/// from the peer's token): `{ state, wait, needsApproval, card, jobRuns }` for a thread its coordinator
 /// started here, read the way the coordinator's panel reads a thread on its own computer.
 pub fn read_remote_thread_wait(
     repository: &DomainRepository<'_>,
@@ -230,6 +230,9 @@ pub(crate) fn peer_read(thread: SessionKey, session: &Value) -> Value {
         "wait": wait,
         "needsApproval": state == ThreadState::Waiting && thread_needs_user_approval(session),
         "card": card,
+        // Its background job still runs, so its coordinator's computer does not remind it of it.
+        "jobRuns": crate::presentation::session_background_work_detected_at(session).is_some()
+            || crate::session_details::native_claude_job_runs(session),
     })
 }
 
@@ -326,6 +329,11 @@ pub fn note_remote_thread_read(key: &RemoteThreadKey, read: Option<Value>) {
     let mut reads = remote_reads()
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    let card_key = |read: Option<&Value>| read.map(|read| read["card"]["key"].clone());
+    let shown = card_key(reads.get(key).map(|(read, _)| read)).unwrap_or_default();
+    if shown != card_key(read.as_ref()).unwrap_or_default() {
+        super::card_wake::thread_card_changed();
+    }
     match read {
         Some(read) => {
             reads.insert(key.clone(), (read, now_ms()));
@@ -361,6 +369,17 @@ pub fn remote_thread_read(key: &RemoteThreadKey) -> Option<Value> {
         .unwrap_or_else(PoisonError::into_inner);
     reads.retain(|_, (_, at)| now - *at < HOLD_MS);
     reads.get(key).map(|(read, _)| read.clone())
+}
+
+/// The threads on other computers whose card shows here.
+pub(crate) fn remote_threads_with_cards() -> std::collections::HashSet<RemoteThreadKey> {
+    remote_reads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|(_, (read, _))| read["card"].is_object())
+        .map(|(key, _)| key.clone())
+        .collect()
 }
 
 /// The card the thread `key` on another computer waits on, from the supervisor's last read.

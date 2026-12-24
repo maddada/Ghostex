@@ -8882,5 +8882,12 @@
  "Autopilot approves what an agent asks for as soon as the card shows. It declines the hard limits you haven't turned on in Settings > Agent Permissions.": "Autopilot gibt frei, was ein Agent anfragt, sobald die Karte erscheint. Harte Limits, die Sie unter Einstellungen > Agent-Berechtigungen nicht eingeschaltet haben, lehnt er ab.",
  "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "Standardmäßig an. Solange Autopilot an ist, beantwortet er die Freigabekarte eines Agents, sobald sie erscheint: Er gibt frei, was der Agent anfragt, und lehnt die harten Limits ab, die Sie unter Einstellungen > Agent-Berechtigungen nicht eingeschaltet haben. Aus lässt jede Freigabekarte für Sie stehen.",
  "unsend": "zurückholen",
- "send now": "jetzt senden"
+ "send now": "jetzt senden",
+ "This page crashed": "Diese Seite ist abgestürzt",
+ "It stopped working. Reload opens it again, but text you typed there may be lost.": "Sie funktioniert nicht mehr. „Neu laden“ öffnet sie wieder, aber dort eingegebener Text kann verloren sein.",
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Ihr ging der Speicher aus. „Neu laden“ öffnet sie wieder, aber dort eingegebener Text kann verloren sein.",
+ "Mute Tab": "Tab stummschalten",
+ "Unmute Tab": "Stummschaltung des Tabs aufheben",
+ "Mute tab": "Tab stummschalten",
+ "Unmute tab": "Stummschaltung des Tabs aufheben"
 }

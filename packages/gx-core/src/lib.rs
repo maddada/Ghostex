@@ -25,6 +25,7 @@ mod change;
 mod claude_cloud;
 pub mod cloud_boxes;
 pub mod computer_icons;
+pub mod computer_letters;
 pub mod computer_short_names;
 pub mod confirm_in_place;
 mod connection;
@@ -55,6 +56,7 @@ mod project_docs;
 mod quick_access;
 mod refetch;
 mod renderer_commands;
+mod row_work;
 mod selectors;
 mod session_create;
 mod session_deep_link;
@@ -160,6 +162,7 @@ pub use crate::quick_access::{
     QuickAccessStorage, QuickAccessStoreGroup, QuickAccessTab, QuickAccessUpdate,
 };
 pub use crate::renderer_commands::*;
+pub use crate::row_work::RowWork;
 pub use crate::selectors::{
     Loadable, TabDirection, TabSession, DEFAULT_TERMINAL_SESSION_TITLE, NO_PROJECT_NAME,
     QUICK_AUTOMATIONS_PROJECT_ID, TAB_SESSION_TITLE_MAX_UTF16,
@@ -177,7 +180,7 @@ pub use crate::sidebar_accounts::{
 };
 pub use crate::sidebar_actions::{
     apply_close_answer, apply_fork_answer, apply_lifecycle_answer, apply_snooze_answer,
-    bulk_request_summary, close_as_claude_cloud_sleep, close_optimistic_follow_ups,
+    bulk_request_summary, close_as_claude_cloud_sleep, close_optimistic_follow_ups, forked_session,
     inactive_sessions_message, iso_string_from_ms, local_project_group_project_id,
     new_coordinator_modal_payload, owns_batch_command, owns_bulk_message, owns_close_message,
     owns_flags_message, owns_fork_message, owns_lifecycle_message, owns_modal_message,
@@ -328,10 +331,11 @@ pub use crate::sidebar_view::{
     SESSIONS_LOADING_TITLE, SUGGESTED_SHOWN_FIRST, THIS_COMPUTER_NOTICE_STATE, UNTAGGED_TAG_FILTER,
 };
 pub use crate::sidebar_view::{
-    collection_groups, machine_switch_memory, owner_project_group_id, plan_machine_switch_restore,
-    plan_workspace_switch_restore, project_list_merges_machines, project_workspace_id,
-    toggle_all_project_ids, window_machine_tabs, window_spaces, window_workspace, WindowWorkspace,
-    MACHINE_SESSION_MEMORY_SPACE_ID,
+    collection_groups, column_entries, column_last_chat_at_home, column_space_at_home,
+    column_status_of_home, inputs_in_space, machine_switch_memory, owner_project_group_id,
+    plan_machine_switch_restore, plan_workspace_switch_restore, project_list_merges_machines,
+    project_workspace_id, toggle_all_project_ids, window_machine_tabs, window_spaces,
+    window_workspace, ColumnEntry, WindowWorkspace, MACHINE_SESSION_MEMORY_SPACE_ID,
 };
 pub use crate::sidebar_view::{
     gbots_department_storage_id, gbots_section_storage_id, GbotsDepartmentView, GbotsSectionView,

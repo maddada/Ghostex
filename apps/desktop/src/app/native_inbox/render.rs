@@ -185,7 +185,19 @@ impl InboxPage {
                                 .gap(at(4.0))
                                 .text_size(at(ROW_TEXT))
                                 .text_color(hsla(p.muted))
-                                .child(icon_at("titlebar/device-desktop.svg", 13.0, p.muted))
+                                .child(
+                                    crate::app::gx_chat::session_directory::machine_icon(
+                                        project
+                                            .machine
+                                            .remote_id()
+                                            .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID),
+                                    )
+                                    .element(
+                                        13.0 * chat_scale(),
+                                        chat_scale(),
+                                        hsla(p.muted),
+                                    ),
+                                )
                                 .child(masked_string(computer)),
                         )
                     })

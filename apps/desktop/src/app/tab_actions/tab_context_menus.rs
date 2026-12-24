@@ -104,6 +104,20 @@ impl GhostexGpuiApp {
         {
             menu = menu.menu("Pop Out", Box::new(PopOutBrowserTab { tab_id: tab_id.0 }));
         }
+        if let Some(tab) = self
+            .browser_tabs
+            .tab(tab_id)
+            .filter(|tab| tab.muted || self.browser_surfaces.contains_key(&tab.id))
+        {
+            menu = menu.menu(
+                if tab.muted {
+                    TabSound::Muted.action()
+                } else {
+                    TabSound::Playing.action()
+                },
+                Box::new(ToggleBrowserTabMuted { tab_id: tab_id.0 }),
+            );
+        }
         if self.browser_surfaces.contains_key(&tab_id) {
             menu = menu.menu(
                 "Sleep",

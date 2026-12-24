@@ -511,6 +511,8 @@ validate_assembled_app() {
 	# a release that lost the variable would ship an app nothing can open files or links with.
 	plutil -extract CFBundleDocumentTypes.0 xml1 -o /dev/null "$INFO_PLIST"
 	[[ "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$INFO_PLIST")" == "ghostex" ]]
+	# Without its session host app gxserver copies the whole app for sessions, which Finder's Open With then lists too (CDXC:Zmx in apps/desktop/scripts/session-host-app.sh).
+	[[ "$(plutil -extract CFBundleVersion raw "$APP_PATH/Contents/Helpers/GhostexSessionHost.app/Contents/Info.plist")" == "0" ]]
 	codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 	node --input-type=module -e \
 		'import { validateMacosAppBundle } from "./tooling/validate-macos-app-bundle.mjs"; await validateMacosAppBundle({ appName: "Ghostex", appPath: process.argv[1], arch: "arm64" });' \

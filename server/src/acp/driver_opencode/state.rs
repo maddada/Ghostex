@@ -539,62 +539,44 @@ impl OpenCodeActivityReporter {
         };
         let (tx, rx) = mpsc::channel::<()>();
         thread::spawn(move || {
-            while rx.recv().is_ok() {
-                while rx.try_recv().is_ok() {}
-                let snapshot = || {
-                    let s = state.lock().unwrap_or_else(|p| p.into_inner());
-                    let front = s
-                        .pending_requests
-                        .front()
-                        .map(|p| p.to_activity_permission());
-                    let act = if front.is_some() {
-                        "attention"
-                    } else if s.working {
-                        "working"
-                    } else {
-                        "idle"
+            crate::acp::activity_report::deliver_reports(
+                &rx,
+                &crate::acp::activity_report::RETRY_DELAYS,
+                crate::acp::activity_report::newest,
+                |()| {
+                    let (act, sid, tpath, perm, interrupted, stop_error) = {
+                        let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        let front = s
+                            .pending_requests
+                            .front()
+                            .map(|p| p.to_activity_permission());
+                        let act = if front.is_some() {
+                            "attention"
+                        } else if s.working {
+                            "working"
+                        } else {
+                            "idle"
+                        };
+                        (
+                            act,
+                            s.session_id.clone(),
+                            s.transcript_path_string(),
+                            front,
+                            s.last_turn_interrupted,
+                            s.last_turn_stop_error.clone(),
+                        )
                     };
-                    (
+                    ep.report_activity_with_error(
+                        "opencode",
                         act,
-                        s.session_id.clone(),
-                        s.transcript_path_string(),
-                        front,
-                        s.last_turn_interrupted,
-                        s.last_turn_stop_error.clone(),
+                        sid.as_deref(),
+                        tpath.as_deref(),
+                        perm.as_ref(),
+                        interrupted,
+                        stop_error.as_deref(),
                     )
-                };
-                let (act, sid, tpath, perm, interrupted, stop_error) = snapshot();
-                let mut ok = ep.report_activity_with_error(
-                    "opencode",
-                    act,
-                    sid.as_deref(),
-                    tpath.as_deref(),
-                    perm.as_ref(),
-                    interrupted,
-                    stop_error.as_deref(),
-                );
-                for delay_ms in [500u64, 1_000, 2_000] {
-                    if ok {
-                        break;
-                    }
-                    match rx.recv_timeout(Duration::from_millis(delay_ms)) {
-                        Ok(()) => break,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            let (act, sid, tpath, perm, interrupted, stop_error) = snapshot();
-                            ok = ep.report_activity_with_error(
-                                "opencode",
-                                act,
-                                sid.as_deref(),
-                                tpath.as_deref(),
-                                perm.as_ref(),
-                                interrupted,
-                                stop_error.as_deref(),
-                            );
-                        }
-                    }
-                }
-            }
+                },
+            );
         });
         Self { tx: Some(tx) }
     }
