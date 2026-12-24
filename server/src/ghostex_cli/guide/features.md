@@ -4126,7 +4126,7 @@ to read the notes. On the phone the card shows the most serious note's severity 
 other notes there are.
 Chat follows the app theme by default. In Settings > Themes > Chat colours, set Chat theme to Light, Dark, or System for a separate appearance, or choose Follow app to use the main Appearance (`sessionChatTheme`, `sidebarTheme`).
 
-The chat's size follows Scale in Settings > Size & Zoom (see Appearance and app): Scale sizes the chat together with the sidebar, Files and the terminal text, and with Scale areas separately on, Chat zoom (%) sizes it alone, including messages, controls, and the prompt composer, from 70% to 200% in 5% steps (`sessionChatZoomPercent`). With a chat focused, Cmd+= and Cmd+- (Ctrl on Windows and Linux) step whichever of the two applies, so every chat changes size together and the new level is saved; Cmd+0 sets it back to 100%.
+The chat's size follows Scale in Settings > Size & Zoom (see Appearance and app): Scale sizes the chat together with the sidebar, Files and the terminal text, and with Scale areas separately on, Chat zoom (%) sizes it alone, including messages, controls, the prompt composer and the full screen Inbox, from 70% to 200% in 5% steps (`sessionChatZoomPercent`). With a chat focused, Cmd+= and Cmd+- (Ctrl on Windows and Linux) step whichever of the two applies, so every chat changes size together and the new level is saved; Cmd+0 sets it back to 100%.
 
 To search a chat, press Cmd+F (Ctrl+F on Windows and Linux) with the chat focused, including while typing in the chat box. Only what you can see is searched: text inside a folded turn, tool group, thinking or collapsed card, or the hidden part of a long message behind Show more, is skipped until you open it. Every matching word is highlighted, the current one more strongly, and the counter shows which match you are on. The search starts at the newest match, the one nearest the bottom of the chat, and counts from there (1/42 is the newest; a + after the total means older messages aren't loaded yet): Shift+Enter or the up arrow goes to the previous, older match (loading older messages when it needs them), Enter or the down arrow back toward the newest, and the chat scrolls to it. Escape or the close button ends the search and returns you to the chat box. On the phone, Search Conversation in the session's menu opens the same search.
 
@@ -12111,9 +12111,12 @@ Lanes in the sidebar: Flow lists the lanes of the Space you picked, the same Spa
 Classic, each with its chats under it. Every project is a lane, also one in a Group, and Groups
 themselves are not shown. They come in the order Classic has their projects until you drag one.
 The chats of a computer that is not connected stay in the list, faded, and can't be opened until
-it is back. A lane's row is its coordinator, with the crown, and a
+it is back. In front of a lane stands a square with two letters of its name, in a colour that tells
+it from the other lanes of its Space; another computer with the same lanes shows the same ones. A
+lane's row is its coordinator: a
 click on it goes to the lane and opens the coordinator. A lane without one opens an empty
-chat, and your first message there starts its coordinator. Point at the crown and click the
+chat, and your first message there starts its coordinator. Other coordinators in the lane are listed
+among its chats, with a white crown. Point at the square and click the
 arrow to fold a lane; folded, it shows the most urgent state of its chats and the mark of an
 unsent message. When two lanes have the same name, rest the pointer on one to see its folder.
 An open lane has its pinned chats under **Pinned** and the others under **Chats**. The threads its
@@ -12131,9 +12134,8 @@ while you scroll through its chats, its arrow beside the new chat button picks w
 lane, and its right-click menu has **Sleep Inactive** and **Close Inactive**.
 
 **Home**, the first Space (see Spaces), holds what is in no lane: Flow's own row, **Ghostex AI** with
-a row for each computer, and under **No project** the chats without a lane: **Recent** has the ones
-that run or wait for you and the new ones you have not written in yet, **More chats** all the others,
-and **Web pages** the pages open in no lane. Point at a lane or at No project and click **+** for a new
+a row for each computer, and under **No project** the chats without a lane, listed as in Classic,
+and under **Web pages** the pages open in no lane. Point at a lane or at No project and click **+** for a new
 chat there. **New chat** in another Space starts one in the project you are in.
 
 **New pane**, right under New chat at the top of the Flow sidebar, opens a movable view island next
@@ -12161,7 +12163,8 @@ the sidebar's ☰ menu lists hidden lanes again, faded, and **Unhide** in such a
 brings it back. Classic keeps showing its projects. A project you hid in Classic is no lane here;
 Show Hidden lists it too. A chat's menu has **Move to lane**, with **Its own lane** and **New lane**.
 
-**New lane**, above the lanes, asks what you are working on. As you type it offers the projects and
+**New lane** is the button beside the ☰ at the top of the sidebar, where Classic has Add project;
+in Flow **Add Project** is in the ☰ menu. It asks what you are working on. As you type it offers the projects and
 chats that fit, ticked; untick what does not belong and press Return.
 
 What a Space's chats use: right-click a Space's button in Flow and choose **Accounts and

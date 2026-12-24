@@ -13,15 +13,16 @@ use serde_json::{Value, json};
 
 use super::menus::{PROJECTS_MENU, project_menu, projects_menu};
 use super::page::{InboxPage, session_of};
-use super::parts::{ROW_TEXT, SMALL_TEXT, icon_button, small_button};
+use super::parts::{ROW_TEXT, at, icon_at, icon_button, small_button};
 use super::rows::text;
 use crate::app::element::count_badge;
 use crate::app::helpers::workspace_column_background;
+use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_sidebar::menus::{MenuOwner, press_position, record_menu_owner};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
-    ModalPalette, app_vertical_scrollbar, hsla, modal_icon, ui_hover_wash,
+    ModalPalette, app_vertical_scrollbar, hsla, ui_hover_wash,
 };
 
 /// The list stays readable on a wide window: titles and their buttons keep near each other.
@@ -43,17 +44,20 @@ impl InboxPage {
         h_flex()
             .flex_shrink_0()
             .w_full()
-            .h(px(self.in_flow.map_or(48.0, |flow| flow.height)))
-            .pl(px(16.0 + self.in_flow.map_or(0.0, |flow| flow.past_lights)))
-            .pr(px(16.0))
-            .gap(px(9.0))
+            // In Flow as tall as the bar of a chat, which no zoom changes, or more for its buttons.
+            .h(self
+                .in_flow
+                .map_or(at(48.0), |flow| px(flow.height).max(at(flow.height))))
+            .pl(at(16.0) + px(self.in_flow.map_or(0.0, |flow| flow.past_lights)))
+            .pr(at(16.0))
+            .gap(at(9.0))
             .border_b_1()
             .border_color(hsla(p.hairline))
-            .child(modal_icon("titlebar/inbox.svg", 16.0, p.muted))
+            .child(icon_at("titlebar/inbox.svg", 16.0, p.muted))
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(14.0))
+                    .text_size(at(14.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(p.foreground))
                     .child("Inbox"),
@@ -63,7 +67,7 @@ impl InboxPage {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.0))
+                    .text_size(at(13.0))
                     .text_color(hsla(p.muted))
                     .child(list.summary()),
             )
@@ -134,9 +138,9 @@ impl InboxPage {
             .id(group.clone())
             .group(group.clone())
             .w_full()
-            .h(px(36.0))
-            .pr(px(8.0))
-            .rounded(px(8.0))
+            .h(at(36.0))
+            .pr(at(8.0))
+            .rounded(at(8.0))
             .hover(move |head| head.bg(hsla(wash)))
             .on_mouse_down(
                 gpui::MouseButton::Right,
@@ -156,10 +160,10 @@ impl InboxPage {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .pl(px(6.0))
-                    .gap(px(9.0))
+                    .pl(at(6.0))
+                    .gap(at(9.0))
                     .cursor_pointer()
-                    .child(modal_icon(
+                    .child(icon_at(
                         if folded {
                             "titlebar/chevron-right.svg"
                         } else {
@@ -173,7 +177,7 @@ impl InboxPage {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(ROW_TEXT))
+                            .text_size(at(ROW_TEXT))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(hsla(p.foreground))
                             .child(masked_string(project.name.clone())),
@@ -182,8 +186,8 @@ impl InboxPage {
                         line.child(
                             h_flex()
                                 .flex_shrink_0()
-                                .gap(px(4.0))
-                                .text_size(px(SMALL_TEXT))
+                                .gap(at(4.0))
+                                .text_size(at(ROW_TEXT))
                                 .text_color(hsla(p.muted))
                                 .child(
                                     crate::app::gx_chat::session_directory::machine_icon(
@@ -193,8 +197,8 @@ impl InboxPage {
                                             .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID),
                                     )
                                     .element(
-                                        13.0,
-                                        1.0,
+                                        13.0 * chat_scale(),
+                                        chat_scale(),
                                         hsla(p.muted),
                                     ),
                                 )
@@ -205,21 +209,21 @@ impl InboxPage {
                         line.child(count_badge(
                             project.pings.len().to_string(),
                             gpui::rgb(QUESTION_COLOR).into(),
-                            1.0,
+                            chat_scale(),
                         ))
                     })
                     .when(!project.review.is_empty(), |line| {
                         line.child(count_badge(
                             project.review.len().to_string(),
                             crate::app::native_chat::review_blue(p.light).into(),
-                            1.0,
+                            chat_scale(),
                         ))
                     })
                     .when(!project.finished.is_empty(), |line| {
                         line.child(count_badge(
                             project.finished.len().to_string(),
                             hsla(p.success),
-                            1.0,
+                            chat_scale(),
                         ))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -258,7 +262,7 @@ impl InboxPage {
             );
         let mut column = v_flex()
             .w_full()
-            .py(px(8.0))
+            .py(at(8.0))
             .when(line_under, |column| {
                 column.border_b_1().border_color(hsla(p.hairline))
             })
@@ -309,7 +313,7 @@ impl InboxPage {
         let session = session_of(project, row);
         let item = row.clone();
         foot_row(p)
-            .child(modal_icon("titlebar/clock.svg", 15.0, p.muted))
+            .child(icon_at("titlebar/clock.svg", 15.0, p.muted))
             .child(foot_title(masked_string(text(row, "title")), p))
             .child(foot_note(masked_string(project.name.clone()), p))
             .child(foot_note(text(row, "back").to_string(), p))
@@ -397,7 +401,7 @@ impl InboxPage {
         if snoozed.is_empty() && muted.is_empty() {
             return None;
         }
-        let mut column = v_flex().w_full().py(px(8.0));
+        let mut column = v_flex().w_full().py(at(8.0));
         if !snoozed.is_empty() {
             column = column.child(
                 fold_line(
@@ -455,18 +459,18 @@ impl InboxPage {
             h_flex()
                 .flex_shrink_0()
                 .w_full()
-                .px(px(16.0))
-                .py(px(8.0))
-                .gap(px(10.0))
+                .px(at(16.0))
+                .py(at(8.0))
+                .gap(at(10.0))
                 .justify_center()
                 .border_t_1()
                 .border_color(hsla(p.hairline))
-                .child(modal_icon("titlebar/check.svg", 15.0, p.muted))
+                .child(icon_at("titlebar/check.svg", 15.0, p.muted))
                 .child(
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.0))
+                        .text_size(at(13.0))
                         .text_color(hsla(p.foreground))
                         .child(masked_string(words)),
                 )
@@ -502,21 +506,21 @@ fn fold_line(
         .aria_expanded(open)
         .tab_index(0)
         .w_full()
-        .h(px(34.0))
-        .pl(px(inset))
-        .pr(px(8.0))
-        .gap(px(10.0))
-        .rounded(px(8.0))
+        .h(at(34.0))
+        .pl(at(inset))
+        .pr(at(8.0))
+        .gap(at(10.0))
+        .rounded(at(8.0))
         .cursor_pointer()
         .hover(move |line| line.bg(hsla(wash)))
-        .text_size(px(ROW_TEXT))
+        .text_size(at(ROW_TEXT))
         .text_color(hsla(p.muted))
-        .child(modal_icon(icon, 15.0, color))
+        .child(icon_at(icon, 15.0, color))
         .child(label)
         .when_some(count, |line, count| {
-            line.child(count_badge(count.to_string(), hsla(p.muted), 1.0))
+            line.child(count_badge(count.to_string(), hsla(p.muted), chat_scale()))
         })
-        .child(modal_icon(
+        .child(icon_at(
             if open {
                 "titlebar/chevron-up.svg"
             } else {
@@ -530,10 +534,10 @@ fn fold_line(
 fn foot_row(_: &ModalPalette) -> gpui::Div {
     h_flex()
         .w_full()
-        .h(px(36.0))
-        .pl(px(30.0))
-        .pr(px(8.0))
-        .gap(px(10.0))
+        .h(at(36.0))
+        .pl(at(30.0))
+        .pr(at(8.0))
+        .gap(at(10.0))
 }
 
 fn foot_title(title: String, p: &ModalPalette) -> gpui::Div {
@@ -541,7 +545,7 @@ fn foot_title(title: String, p: &ModalPalette) -> gpui::Div {
         .flex_1()
         .min_w_0()
         .truncate()
-        .text_size(px(ROW_TEXT))
+        .text_size(at(ROW_TEXT))
         .text_color(hsla(p.muted))
         .child(title)
 }
@@ -549,7 +553,7 @@ fn foot_title(title: String, p: &ModalPalette) -> gpui::Div {
 fn foot_note(words: String, p: &ModalPalette) -> gpui::Div {
     div()
         .flex_shrink_0()
-        .text_size(px(SMALL_TEXT))
+        .text_size(at(ROW_TEXT))
         .text_color(hsla(p.muted))
         .child(words)
 }
@@ -557,14 +561,14 @@ fn foot_note(words: String, p: &ModalPalette) -> gpui::Div {
 fn render_empty(loaded: bool, p: &ModalPalette) -> AnyElement {
     v_flex()
         .w_full()
-        .py(px(72.0))
-        .gap(px(6.0))
+        .py(at(72.0))
+        .gap(at(6.0))
         .items_center()
-        .child(modal_icon("titlebar/inbox.svg", 28.0, p.muted))
+        .child(icon_at("titlebar/inbox.svg", 28.0, p.muted))
         .child(
             div()
-                .pt(px(6.0))
-                .text_size(px(15.0))
+                .pt(at(6.0))
+                .text_size(at(15.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(hsla(p.foreground))
                 .child(if loaded {
@@ -576,7 +580,7 @@ fn render_empty(loaded: bool, p: &ModalPalette) -> AnyElement {
         .when(loaded, |column| {
             column.child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(at(13.0))
                     .text_color(hsla(p.muted))
                     .child("Nothing waits in the projects shown here."),
             )
@@ -591,22 +595,22 @@ impl Render for InboxPage {
         self.note_rows(&list);
         let mut column = v_flex()
             .w_full()
-            .max_w(px(LIST_WIDTH))
+            .max_w(at(LIST_WIDTH))
             .mx_auto()
-            .px(px(12.0))
-            .py(px(4.0));
+            .px(at(12.0))
+            .py(at(4.0));
         if let Some(line) = list.offline_line() {
             column = column.child(
                 h_flex()
                     .w_full()
-                    .py(px(10.0))
-                    .px(px(6.0))
-                    .gap(px(9.0))
+                    .py(at(10.0))
+                    .px(at(6.0))
+                    .gap(at(9.0))
                     .border_b_1()
                     .border_color(hsla(p.hairline))
-                    .text_size(px(13.0))
+                    .text_size(at(13.0))
                     .text_color(hsla(p.muted))
-                    .child(modal_icon("titlebar/device-desktop.svg", 15.0, p.muted))
+                    .child(icon_at("titlebar/device-desktop.svg", 15.0, p.muted))
                     .child(div().min_w_0().child(masked_string(line))),
             );
         }

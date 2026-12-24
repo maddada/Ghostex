@@ -121,7 +121,10 @@ impl InboxPage {
             )
         });
         match icon.as_deref().and_then(sidebar_image) {
-            Some(image) => img(image).size(px(16.0)).flex_shrink_0().into_any_element(),
+            Some(image) => img(image)
+                .size(super::parts::at(16.0))
+                .flex_shrink_0()
+                .into_any_element(),
             None => letter_tile(&project.name, p).into_any_element(),
         }
     }

@@ -404,6 +404,9 @@ impl GhostexGpuiApp {
                 });
             }
         }
+        // The toasts find the strip's chats through it, also in a frame that reuses it.
+        let drawn =
+            crate::app::window::toast::drawn_marker(stage.entity_id(), gpui::Point::default());
         let stage = gpui::AnyView::from(stage);
         // An island's menu is drawn here, from the stage's own area (`show_menu`).
         let menu = self.render_native_region_menu(window, cx);
@@ -412,6 +415,7 @@ impl GhostexGpuiApp {
             .relative()
             .size_full()
             .child(stage.cached(gpui::StyleRefinement::default().size_full()))
+            .child(drawn)
             .children(menu)
             .children(space)
             .into_any_element()
