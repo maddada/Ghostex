@@ -10,7 +10,7 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     time::{Duration, Instant},
 };
 
@@ -124,10 +124,8 @@ fn resolve_git_common_dir(repo_path: &Path) -> Option<PathBuf> {
 }
 
 fn run_git_command(cwd: &Path, args: &[&str], timeout: Duration) -> Option<String> {
-    let mut cmd: Command = crate::platform::process::background_command("git");
-    cmd.current_dir(cwd)
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
+    let mut cmd = crate::platform::git_program::own_git_command(cwd, args);
+    cmd.env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
