@@ -27,7 +27,7 @@ pub(super) enum Attention {
     /// A sign-in or another dialog on its screen.
     NeedsALook,
     AgentExited,
-    /// `stuck`: its dot is red and only the user gets it going (`ThreadWaitInfo::needs_user`).
+    /// `stuck`: it does not go on by itself (`ThreadWaitInfo::auto_recover`).
     AtUsageLimit { stuck: bool },
     /// It stands still with a red dot: a move to another account that did not go on, an error, a
     /// restart, or the memory guard, which also put it to sleep (presentation/attention_alerts.rs).
@@ -106,7 +106,7 @@ pub(super) fn attention(session: &Value, thread: ThreadState) -> Option<Attentio
             Some(Attention::Blocked)
         }
         ThreadWaitKind::UsageLimit => Some(Attention::AtUsageLimit {
-            stuck: wait.needs_user && blocked_state(session).is_some(),
+            stuck: !wait.auto_recover,
         }),
         ThreadWaitKind::SignIn | ThreadWaitKind::Other => Some(Attention::NeedsALook),
         _ => crate::coordinators::rang_without_a_prompt(session).then_some(Attention::Rang),

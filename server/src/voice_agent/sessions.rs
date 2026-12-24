@@ -177,7 +177,7 @@ impl SessionInfo {
     }
 
     /// Its place in a list that starts with the waiting sessions: a sleeping coordinator with
-    /// something open and a chat stopped with a red dot are among them.
+    /// something open and a chat that does not go on by itself are among them.
     fn order(&self) -> u8 {
         match self.shown_state() {
             VoiceState::Sleeping | VoiceState::Finished if self.waits_on_user() => {
