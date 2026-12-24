@@ -1875,6 +1875,21 @@ fn spawn_and_init_claude(
                                         msg.get("uuid").and_then(Value::as_str),
                                     );
                                 }
+                            } else if let Some(change) = msg.as_object().and_then(
+                                crate::session_chat_claude_model_change::claude_model_change,
+                            ) {
+                                // Claude moved the chat to another model after a refusal: the chat
+                                // box names it now, not only once a reply from it has landed.
+                                let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                let model = crate::agent_model_catalog::preserve_claude_1m_context(
+                                    s.current_model.as_deref(),
+                                    &change.to,
+                                    s.usage_window_size,
+                                );
+                                if s.current_model.as_deref() != Some(model.as_str()) {
+                                    s.current_model = Some(model);
+                                    super::options_changed::notify();
+                                }
                             } else if subtype == Some("background_tasks_changed") {
                                 let running = msg
                                     .get("tasks")

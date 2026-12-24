@@ -121,6 +121,8 @@ pub struct SessionState {
     /// The agents a started chat can go on with in the same chat (`menus/chat_switch.rs`), reads
     /// alone.
     pub chat_agents: Option<Value>,
+    /// The chat can't go to another project or computer (`extras/chat_move.rs`), reads alone.
+    pub chat_stays: bool,
     /// The same-family accounts a prompted session can resume under, reads alone.
     pub switchable_agents: Option<Value>,
     /// The session runs on its own login (its command sets the profile or runs a wrapper), so it
@@ -300,6 +302,7 @@ impl Default for SessionState {
             session_agent_id: None,
             available_agents: None,
             chat_agents: None,
+            chat_stays: false,
             switchable_agents: None,
             uses_own_login: false,
             enabled_agent_icons: None,
