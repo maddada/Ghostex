@@ -53,7 +53,7 @@ struct Boxed {
 }
 
 /// By chat. Lost when gxserver restarts, which only means that Use another model leaves the text
-/// in the box: the rewind record is kept on disk.
+/// in the box: `went_back_to` finds the place again.
 static HELD: LazyLock<Mutex<HashMap<String, Held>>> = LazyLock::new(Default::default);
 
 pub(super) fn key(project_id: &str, session_id: &str) -> String {
@@ -166,6 +166,31 @@ pub(super) fn refresh(state: &AppState, project_id: &str, session_id: &str) {
     );
 }
 
+/// The transcript and the row the chat goes back to, also after gxserver restarted under an open
+/// card: from the rewind record on disk, or read from the transcript again.
+async fn went_back_to(target: &SessionChatSendTarget) -> Option<(PathBuf, Option<String>)> {
+    if let Some(held) = held().get(&key(&target.project_id, &target.session_id)) {
+        return Some((held.path.clone(), held.leaf_id.clone()));
+    }
+    let path = transcript_path(&target.session)?;
+    tokio::task::spawn_blocking(move || {
+        let leaf_id = match recorded(&path) {
+            Some(pending) => pending.leaf_id,
+            None => stopped_at(&path)?.leaf_id,
+        };
+        Some((path, leaf_id))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// The part taken back already. A record from an earlier stop stays until the chat is read again,
+/// which nobody may have done.
+fn recorded(path: &std::path::Path) -> Option<SessionChatPendingRewind> {
+    session_chat_pending_rewind(path).filter(|pending| !went_on_since(path, pending.cutoff_offset))
+}
+
 /// BLOCKING.
 fn take(
     state: &AppState,
@@ -179,11 +204,8 @@ fn take(
     let Some(path) = transcript_path(&target.session) else {
         return Ok(());
     };
-    // Taken back already, before gxserver restarted. A record from an earlier stop stays until the
-    // chat is read again, which nobody may have done.
-    if let Some(pending) = session_chat_pending_rewind(&path)
-        .filter(|pending| !went_on_since(&path, pending.cutoff_offset))
-    {
+    // Taken back already, before gxserver restarted.
+    if let Some(pending) = recorded(&path) {
         held().insert(
             key,
             Held {
@@ -359,10 +381,7 @@ pub(crate) async fn answer(
             Ok(answered)
         }
         Some(Choice::NewChat | Choice::TryAgain) => {
-            let before = held()
-                .get(&key(&target.project_id, &target.session_id))
-                .map(|held| (held.path.clone(), held.leaf_id.clone()));
-            match before {
+            match went_back_to(target).await {
                 // The chat's first message was stopped, so there is nothing to sum up.
                 Some((_, None)) => handover::open_empty(state, target, card).await,
                 Some((path, Some(leaf_id))) => {
@@ -420,9 +439,8 @@ pub(crate) async fn go_back(
         .map(|_| ())
     };
     let key = key(&target.project_id, &target.session_id);
-    let leaf_id = held().get(&key).map(|held| held.leaf_id.clone());
-    match leaf_id {
-        Some(leaf_id) => {
+    match went_back_to(target).await {
+        Some((_, leaf_id)) => {
             crate::session_chat_rewind::go_back_to(state, target, leaf_id, cancel).await?;
         }
         // Nothing to go back to was found: Claude's own cancel is all there is.
