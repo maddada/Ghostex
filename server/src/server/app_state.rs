@@ -188,6 +188,8 @@ pub(super) const RENDERER_COMMAND_ACTIONS: &[&str] = &[
     "openRemoteScreen",
     // `ghostex docs open`: the Docs window at a page (CDXC:GhostexDocs in docs_site/mod.rs).
     "openDocs",
+    // `ghostex open-page`: Usage, the Inbox, a Control panel and the rail's other pages.
+    "openPage",
     "readFocusedSession",
     "readResourcesSnapshot",
     "restartSession",

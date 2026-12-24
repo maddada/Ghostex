@@ -522,7 +522,6 @@ How to use this file:
 
 - **When an agent runs low** `coordinatorLowUsage` (Settings UI row without a settings key; use `ghostex settings open`): Switch agent, Ask me or Wait for reset: what new threads do once every account of the agent they use has little room left.
 - **Switch to** `coordinatorLowUsageAgent` (Settings UI row without a settings key; use `ghostex settings open`): With Switch agent: the agent new threads move to, on its model and effort for each kind of work.
-- **Keep every account under** `coordinatorWeeklyCap` (Settings UI row without a settings key; use `ghostex settings open`): No cap, or a share of the weekly limit no new thread starts above (85% of weekly and the like). Also ghostex coordinator setup weekly-cap.
 ### Where threads run
 
 - **When agents may start work on each computer** `coordinatorComputers` (Settings UI row without a settings key; use `ghostex settings open`): Always, Only when I'm away or Never, for this computer and every connected one whose agents are shared. While you use a computer set to Only when I'm away, only reading and writing may start there, and work already running slows down.
@@ -564,12 +563,15 @@ How to use this file:
 - **Hard limits** `autopilotHardLimits` (Settings UI row without a settings key; use `ghostex settings open`): Each off until you turn it on: push a branch, finish a release you asked for, push main, merge pull requests, delete outside the project, change files outside the project, post publicly. They count while Autopilot answers permission cards. Sign-ins, 2FA, identity checks and payments are never done.
 - **Allowed folders** `autopilotAllowedFolders` (Settings UI row without a settings key; use `ghostex settings open`): Folders outside the project where Autopilot may still change and delete files, such as the temporary folders a build tool leaves behind. Shown while Delete outside the project or Change files outside the project is off; Edit folders opens the list to add or remove them. Keys, logins and settings files stay protected inside them, and / or your home folder can't be added. Also ghostex autopilot allowed-folders list|add|remove.
 - **GitHub commands** `autopilotGhCommands` (Settings UI row without a settings key; use `ghostex settings open`): What Autopilot does with GitHub CLI (gh) commands that change something on GitHub: Allow all (the default), Check them with the supervisor, or Hold the risky ones. Also ghostex autopilot gh-commands allow-all|supervisor|hold-risky.
+### Changes by agents
+
+- **Changes by agents** `agentChanges` (Settings UI row without a settings key; use `ghostex settings open`): What agents changed in Ghostex on this computer, newest first: settings, features, extensions, models, projects, Spaces and Control panel switches. Each says which chat did it and when, with Undo. `ghostex changes` reads the same list.
 ### Approvals for this computer
 
 - **Approve with** `approvalsRequirePresence` (boolean, default false): One click: Approve on a card (a new phone or computer, a guest's message in Collab, an agent turning on Easy Connect) goes through at once. Touch ID or password: your computer asks for Touch ID, Windows Hello or your password first, and your phone for Face ID or your fingerprint. It applies to every device that approves for this computer.
 ### What still asks
 
-- **What still asks** `stillAsks` (Settings UI row without a settings key; use `ghostex settings open`): What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat or turning on Send mode. Everything else works without asking, and your own clicks never ask.
+- **What still asks** `stillAsks` (Settings UI row without a settings key; use `ghostex settings open`): What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.
 ### Ghostex in permission prompts
 
 - **Ghostex Server and Ghostex Sessions** `helperNames` (Settings UI row without a settings key; use `ghostex settings open`): The names macOS and Windows show when Ghostex's helpers ask for a permission. Ghostex Server is Ghostex's background service (your projects, phone and other computers). Ghostex Sessions keeps your terminals and agents running, and anything run in a session asks through it. Rows named zmx or gxserver in Privacy & Security are from Ghostex before 10.46 and can be removed. Keep Awake and Remote Login ask for your password in a dialog that names Ghostex. Only on macOS and Windows.

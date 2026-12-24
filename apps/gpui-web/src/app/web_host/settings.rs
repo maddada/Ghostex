@@ -9,7 +9,7 @@ use crate::app::model::GpuiAppModalKind;
 use crate::app::window::settings_modal::{
     GpuiSettingsModalWindow, GpuiThemeEditorWindow, SETTINGS_MODAL_HEIGHT, SETTINGS_MODAL_WIDTH,
     SettingsModalCommand, SettingsModalConfig, SettingsOpenRequest, THEME_EDITOR_HEIGHT,
-    THEME_EDITOR_WIDTH, model::SettingsTabId,
+    THEME_EDITOR_WIDTH, model::SettingsTabId, store::SETTINGS_WINDOW_MEMORY_KEYS,
 };
 
 /// The sentence a command answers with when only the app can do it.
@@ -228,6 +228,13 @@ impl GhostexGpuiApp {
         settings.extend(patch.clone());
         crate::shared_settings::install(settings);
         crate::app::helpers::apply_settings_theme_colours();
+        // Where Settings was left belongs to the app's own window; gxserver takes no such key from
+        // a page and would refuse the real settings saved with it.
+        let mut patch = patch;
+        patch.retain(|key, _| !SETTINGS_WINDOW_MEMORY_KEYS.contains(&key.as_str()));
+        if patch.is_empty() {
+            return;
+        }
         cx.spawn(async move |_, _| {
             if let Err(error) = crate::app::gx_store::gx_rpc(
                 None,
