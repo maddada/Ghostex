@@ -1033,7 +1033,7 @@ impl Render for GpuiAppToastWindow {
                                                             .text_color(colors.title),
                                                     )
                                                     .child(crate::app::screenshot_mode::masked_string(
-                                                        toast.title.to_string(),
+                                                        ghostex_i18n::tr_sent(&toast.title),
                                                     )))
                                                     .when_some(
                                                         description,
