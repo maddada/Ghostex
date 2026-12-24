@@ -42,6 +42,8 @@ enum Kind {
 struct Row {
     parent: Option<String>,
     kind: Kind,
+    /// The note a restarted Claude writes.
+    start_hook: bool,
 }
 
 enum Search {
@@ -107,6 +109,10 @@ fn read_rows(text: &str, cut: bool) -> (HashMap<String, Row>, Option<String>) {
             Row {
                 parent: field("parentUuid").map(str::to_string),
                 kind: kind_of(&record, row_type, line),
+                start_hook: record
+                    .pointer("/attachment/hookEvent")
+                    .and_then(Value::as_str)
+                    == Some("SessionStart"),
             },
         );
         leaf = Some(id.to_string());
@@ -154,8 +160,18 @@ struct Step {
 }
 
 fn search(rows: &HashMap<String, Row>, leaf: Option<String>) -> Search {
-    let found =
-        |leaf_id: Option<String>, part: StoppedPart| Search::Found(StoppedAt { leaf_id, part });
+    // Those notes stand after an earlier stopped message, which would show again (`row_before`).
+    let found = |mut leaf_id: Option<String>, part: StoppedPart| {
+        while let Some(above) = leaf_id
+            .as_ref()
+            .and_then(|id| rows.get(id))
+            .filter(|row| row.start_hook)
+            .and_then(|row| row.parent.clone())
+        {
+            leaf_id = Some(above);
+        }
+        Search::Found(StoppedAt { leaf_id, part })
+    };
     let mut step: Option<Step> = None;
     let mut cursor = leaf;
     while let Some(id) = cursor {
