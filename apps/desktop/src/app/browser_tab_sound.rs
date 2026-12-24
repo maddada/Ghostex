@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement as _, MouseButton,
     ParentElement as _, SharedString, Styled as _, div, px,
 };
-use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
+use gpui_component::tooltip::{ManagedTooltipExt, ManagedTooltipPlacement};
 
 use crate::GhostexGpuiApp;
 use crate::app::consts::WORKAREA_VIEW_TAB_CLOSE_SIZE;
