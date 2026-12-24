@@ -142,11 +142,13 @@ impl QuickAccessController {
                                 .or_else(|| index.checked_sub(1).and_then(|i| items.get(i)))
                                 .map(|item| item.key().to_string())
                                 .unwrap_or_default();
-                            let mut message = json!({ "historyId": session["historyId"], "type": "restorePreviousSession" });
-                            for key in ["title", "agentIcon"] {
-                                if session[key].is_string() {
-                                    message[key] = session[key].clone();
-                                }
+                            let mut message = json!({
+                                "historyId": session["historyId"],
+                                "title": sessions::card_title(*session),
+                                "type": "restorePreviousSession",
+                            });
+                            if session["agentIcon"].is_string() {
+                                message["agentIcon"] = session["agentIcon"].clone();
                             }
                             if let Some(find_query) = chat_match
                                 .and_then(|found| sessions::chat_find_query(&self.query, found))

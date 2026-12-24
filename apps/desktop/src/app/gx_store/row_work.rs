@@ -93,9 +93,14 @@ impl GhostexGpuiApp {
             Some((title.clone(), row.agent_icon.clone()))
         })?;
         let row = row.as_ref();
+        let kind = match (row, &icon) {
+            (Some(row), _) => row.kind.clone(),
+            (None, Some(_)) => SessionKind::Agent,
+            (None, None) => SessionKind::Terminal,
+        };
         let pending = self.gx_store_stage_pending_session(
             &closed.project_key(),
-            row.map_or(SessionKind::Agent, |row| row.kind.clone()),
+            kind,
             title.trim(),
             false,
             row.and_then(|row| row.agent_id.as_deref()),
