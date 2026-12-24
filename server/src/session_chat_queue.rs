@@ -1445,8 +1445,21 @@ fn inbox_versions() -> &'static std::sync::Mutex<std::collections::HashMap<(Stri
     VERSIONS.get_or_init(Default::default)
 }
 
-/// Current monotonic Inbox mutation version for `(project_id, session_id)` in this gxserver
-/// process (starts at 1 so `Some(1)` is always emitted on frames).
+/// The version every session's Inbox has when this gxserver starts: its start time in milliseconds.
+///
+/// CDXC:SessionChat 2026-12-24 WHY:
+/// It started at 1 each time. A chat that is asleep is read without a stream epoch, so a client that kept the chat from the run before (the phone's saved copy) compared the bare versions, took the new run's smaller one for an old answer, and kept its old Inbox: pages without an address after an update that gave them one. Counting on from the start time, a later run is always ahead, for the clients already installed too.
+fn first_inbox_version() -> u64 {
+    static FIRST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *FIRST.get_or_init(|| {
+        u64::try_from(chrono::Utc::now().timestamp_millis())
+            .unwrap_or(1)
+            .max(1)
+    })
+}
+
+/// Current monotonic Inbox mutation version for `(project_id, session_id)`, ahead of every one an
+/// earlier gxserver process gave.
 pub(crate) fn current_inbox_version(project_id: &str, session_id: &str) -> u64 {
     inbox_versions()
         .lock()
@@ -1455,7 +1468,7 @@ pub(crate) fn current_inbox_version(project_id: &str, session_id: &str) -> u64 {
             map.get(&(project_id.to_string(), session_id.to_string()))
                 .copied()
         })
-        .unwrap_or(1)
+        .unwrap_or_else(first_inbox_version)
 }
 
 /// Bumps the monotonic Inbox mutation version for `(project_id, session_id)`.
@@ -1464,14 +1477,14 @@ pub(crate) fn current_inbox_version(project_id: &str, session_id: &str) -> u64 {
 /// reading DB rows so no pre-mutation snapshot can ever carry a version >= a post-mutation one.
 pub(crate) fn bump_inbox_version(project_id: &str, session_id: &str) -> u64 {
     if project_id.is_empty() || session_id.is_empty() {
-        return 1;
+        return first_inbox_version();
     }
     let Ok(mut map) = inbox_versions().lock() else {
-        return 1;
+        return first_inbox_version();
     };
     let entry = map
         .entry((project_id.to_string(), session_id.to_string()))
-        .or_insert(1);
+        .or_insert_with(first_inbox_version);
     *entry = entry.saturating_add(1);
     *entry
 }

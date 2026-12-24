@@ -509,8 +509,16 @@ pub(crate) fn inbox_version_is_stale(
     if prev_epoch > 0 && inc_epoch > 0 && inc_epoch != prev_epoch {
         return inc_epoch < prev_epoch;
     }
+    if prev >= COUNTED_FROM_START_TIME && inc < COUNTED_FROM_START_TIME {
+        return false;
+    }
     inc < prev
 }
+
+/// A gxserver since 2026-12-24 counts its Inbox versions from its start time in milliseconds, an
+/// older one from 1: a small version after a large one is a computer that went back to the version
+/// it had before an update, not an old answer.
+const COUNTED_FROM_START_TIME: u64 = 1_000_000_000_000;
 
 /// A side value the frame carries, else the one the fold held: `incoming ?? previous`, keeping
 /// the previous allocation when the frame repeats an equal value, so the fold, the session state
@@ -976,5 +984,19 @@ fn incoming_session_agent_id<'a>(incoming: &'a StateCarrier<'a>) -> Option<&'a S
         StateCarrier::Read(result) => result.session_agent_id.as_ref(),
         StateCarrier::Snapshot(frame) => frame.session_agent_id.value(),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod inbox_version_tests {
+    use super::inbox_version_is_stale;
+
+    #[test]
+    fn a_computer_that_went_back_to_an_older_version_is_not_stale() {
+        let now = 1_790_000_000_000;
+        assert!(inbox_version_is_stale(0, Some(now + 5), 0, Some(now)));
+        assert!(!inbox_version_is_stale(0, Some(5), 0, Some(now)));
+        assert!(!inbox_version_is_stale(0, Some(now), 0, Some(2)));
+        assert!(inbox_version_is_stale(0, Some(5), 0, Some(2)));
     }
 }
