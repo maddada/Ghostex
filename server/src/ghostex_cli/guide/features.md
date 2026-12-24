@@ -6694,7 +6694,7 @@ version of the Projects features in Cursor and Claude Code.
   refuses a thread's messages to its own coordinator in the middle of a turn
   and tells it to end its turn with its report.
 - **Threads on another computer**: a coordinator can start a thread on a
-  computer this one is connected to (Settings > Devices > Computers this machine connects to): ask
+  computer this one is connected to (Settings > Devices > Saved computers): ask
   it to, for example "run this on Omarchy". The thread uses that computer's
   project with the same name (or the one you name), its agents and its
   folders, sits under the coordinator in the sidebar with the computer's name
@@ -8229,12 +8229,12 @@ even while typing. It sees a coordinator's threads as part of that
 coordinator: asked what is going on, it reads the coordinator (like Main
 Coordinator) and reads a thread only when you ask for it ("what's the Windows
 popup thread doing"). It also sees the sessions on the other computers you are
-connected to (Settings > Devices > Computers this machine connects to), named with their computer
+connected to (Settings > Devices > Saved computers), named with their computer
 ("Sidebar fix on Omarchy"): it can read them, send them prompts, answer their
 question cards and approvals, stop them, show them and start agents and
 coordinators in that computer's projects. Drafting into a chat on another
 computer and answering Ghostex forms there are not available; it says so. A
-computer whose Agent access is off (in Settings > Devices > Computers this machine connects to, on
+computer whose Agent access is off (in Settings > Devices > Saved computers, on
 either computer) stays out of reach, and the agent tells you why. A call
 about all your sessions reads them when it starts (up to 25, waiting ones
 first, each with its title, project, computer and state, a coordinator's
@@ -8732,8 +8732,10 @@ agents, a connection from either side is enough.
   access, Tailscale on the phone, the code), with a button to Settings >
   Devices > Tailscale, where its code and its switch are; while Tailscale is
   off it says so, and the button leads to where it is turned on.
-  Settings > Devices holds everything about your computers and phones. Pairing & access
-  shows phones and computers that can reach this machine (Easy Connect's switch, Connect a Phone, Connect a Computer and
+  Settings > Devices holds everything about your computers and phones. It has its own
+  icon on Settings' left rail, right above Connect, and its pages are in the list beside
+  it: Overview, Pairing & access, Saved computers, This computer, Tailscale, Remote
+  screen and Advanced. Pairing & access shows phones and computers that can reach this machine (Easy Connect's switch, Connect a Phone, Connect a Computer and
   every paired or waiting device, whether Easy Connect is on or off; while SSH
   access is off it says so with Turn on, and while the Easy Connect helper
   isn't installed it says so with Install, the install's step while it runs,
@@ -8989,10 +8991,10 @@ agents, a connection from either side is enough.
   terminal that can't answer (no keyboard input), it says to approve in the app
   or on a phone.
   Devices brings connection checks and controls together. Overview shows the
-  graph, and the tabs beside it (Pairing & access, Saved computers, This
+  graph, and the pages listed under it (Pairing & access, Saved computers, This
   computer, Tailscale, Remote screen, Advanced) hold the settings. Your
   computers under the graph lists each computer with its status and its ⋯
-  menu. Add computer and a ⋯ menu are at the top. Devices checks your
+  menu. Add computer and a ⋯ menu are at the top of every page. Devices checks your
   computers quietly each time it opens and shows Check now at the top only
   while a connection fails (otherwise it is in the ⋯ menu). Choose a computer
   on the graph to open its screen, edit it or remove it. Remove asks first.
@@ -9645,7 +9647,8 @@ Linux stores saved SSH passwords in the desktop keyring; Windows uses Windows
 Credential Manager.
 
 Related settings: Settings > Devices (all rows are user-only; open them with
-`ghostex settings open --tab remote`) and `keepAwakeAlways` (on by default), which
+`ghostex settings open --tab remote`, or a page by its id: `easyConnect`, `remoteMachines`,
+`currentMachine`, `tailscale`, `remoteScreen`, `remoteAdvanced`) and `keepAwakeAlways` (on by default), which
 keeps a machine that must stay reachable from going to sleep by itself.
 
 ### Remote screen (off by default)
@@ -10059,7 +10062,7 @@ Below what agents may do, Settings > Agent Permissions has the approval parts (t
 
 Settings that are account or pairing state, or hold a key or token (the Devices and Accounts pages), aren't written through `ghostex settings`: change them in Settings. Easy Connect serves only SSH and Ghostex itself, never other ports. Private file links never open keys (such as `~/.ssh`), Ghostex's own data, or a project's hidden files like `.env`.
 
-After updating to 11.1, Ghostex shows a one-time notice: Ghostex went through a big security audit and every phone and computer now gets its own key, so each one pairs once. The notice lists your devices, one row each, with a status (Needs pairing, Waiting for you, Paired, Nothing to do); click one to pair it. A phone on Easy Connect: its page shows the Easy Connect code (scan it, or Copy Easy Connect code and paste it on the phone), then the phone's 4-character PIN to approve (three words on a phone app that doesn't show a PIN yet). A phone that signs in over Tailscale, your network or SSH: open Ghostex on it, then approve its PIN or words. A computer on Easy Connect: on that computer open Settings > Devices > Easy Connect > Show QR > Copy Easy Connect code, paste it on the computer's page here, and approve it there when its PIN matches. Computers you reach over SSH need nothing. Remind me later brings the notice back tomorrow (twice at most); Settings > Devices keeps a Pair again line, counting only devices that still need pairing again, until every one is done. An old pairing that needs nothing (never used, an older pairing of the same phone, or a phone that now signs in over Tailscale or SSH) shows Not needed and isn't counted; Forget on its row (then Forget again to confirm) takes it off the notice without unpairing anything. Phones you already removed don't show at all.
+After updating to 11.1, Ghostex shows a one-time notice: Ghostex went through a big security audit and every phone and computer now gets its own key, so each one pairs once. The notice lists your devices, one row each, with a status (Needs pairing, Waiting for you, Paired, Nothing to do); click one to pair it. A phone on Easy Connect: its page shows the Easy Connect code (scan it, or Copy Easy Connect code and paste it on the phone), then the phone's 4-character PIN to approve (three words on a phone app that doesn't show a PIN yet). A phone that signs in over Tailscale, your network or SSH: open Ghostex on it, then approve its PIN or words. A computer on Easy Connect: on that computer open Settings > Devices > Pairing & access > Show QR > Copy Easy Connect code, paste it on the computer's page here, and approve it there when its PIN matches. Computers you reach over SSH need nothing. Remind me later brings the notice back tomorrow (twice at most); Settings > Devices keeps a Pair again line, counting only devices that still need pairing again, until every one is done. An old pairing that needs nothing (never used, an older pairing of the same phone, or a phone that now signs in over Tailscale or SSH) shows Not needed and isn't counted; Forget on its row (then Forget again to confirm) takes it off the notice without unpairing anything. Phones you already removed don't show at all.
 
 ## macOS Permissions (screen recording, microphone, folders and the rest)
 
@@ -13265,7 +13268,7 @@ terminalViewWidthMode match-chat`.
 - "Use Ghostex from my phone or another computer": see Remote machines, web,
   and mobile, then `ghostex settings open --tab remote`.
 - "Have my coordinator run work on my other computer": connect that computer
-  (Settings > Devices > Computers this machine connects to, Agent access on), then tell the
+  (Settings > Devices > Saved computers, Agent access on), then tell the
   coordinator "run this on <computer name>"; see Coordinators, Threads on
   another computer.
 - "Run an agent on a schedule": see Automations; open the Automate view or

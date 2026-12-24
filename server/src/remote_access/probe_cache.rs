@@ -10,7 +10,7 @@ use super::tailscale::{read_tailscale_status, TailscaleStatus};
 
 /*
 CDXC:RemotePairing 2026-09-03:
-Settings → Remote polls `/api/remotePairingCode` every few seconds while it is
+Settings → Devices polls `/api/remotePairingCode` every few seconds while it is
 open, and both status handlers shell out (`scutil`, `tailscale status --json`)
 to answer. The identity cannot change for the life of the process, so it is
 read once; the Tailscale state can, so it is re-read after a short TTL that
