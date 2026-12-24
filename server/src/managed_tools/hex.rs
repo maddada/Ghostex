@@ -122,6 +122,28 @@ pub(crate) fn support_dir_from(
     data.join("hex")
 }
 
+/// Where Hex keeps its speech models: in its data folder, but on Windows in `%LOCALAPPDATA%\hex`,
+/// which isn't copied to a server at every sign-in (`machine_local` in Hex's src/app_paths.rs).
+pub(crate) fn models_dir(home: &Path) -> PathBuf {
+    let support = support_dir(home);
+    let own_folder =
+        std::env::var_os("HEX_APPLICATION_SUPPORT_DIR").is_some_and(|dir| !dir.is_empty());
+    if platform::os() != Os::Windows || own_folder {
+        return support.join("models");
+    }
+    let local = (home == ghostex_paths::user_home_dir())
+        .then(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .flatten()
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home.join("AppData").join("Local"));
+    let (local, roaming) = (local.join("hex").join("models"), support.join("models"));
+    // An older Hex's models stay where they were while they can't be moved.
+    if !local.exists() && roaming.exists() {
+        return roaming;
+    }
+    local
+}
+
 /// The Hex on this computer, if any.
 pub(crate) fn find(home: &Path) -> Option<Found> {
     match platform::os() {

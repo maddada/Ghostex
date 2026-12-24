@@ -41,10 +41,6 @@ fn owned_by_package_manager(found: &Found) -> bool {
     }
 }
 
-fn models_dir(home: &Path) -> PathBuf {
-    hex::support_dir(home).join("models")
-}
-
 /// Where Hex's program files are, for their size.
 fn program_dir(home: &Path, path: &Path) -> PathBuf {
     match platform::os() {
@@ -67,7 +63,7 @@ pub(crate) fn removable_bytes(home: &Path) -> Option<u64> {
     let Found::Current { path, .. } = &found else {
         return None;
     };
-    Some(folder_bytes(&program_dir(home, path)) + folder_bytes(&models_dir(home)))
+    Some(folder_bytes(&program_dir(home, path)) + folder_bytes(&hex::models_dir(home)))
 }
 
 fn folder_bytes(dir: &Path) -> u64 {
@@ -142,7 +138,7 @@ pub(crate) fn remove(home: &Path, log: &Log) -> Result<(), String> {
             )?;
         }
     }
-    let models = models_dir(home);
+    let models = hex::models_dir(home);
     // A models folder linked somewhere else may hold more than Hex's.
     if models.is_dir() && !models.is_symlink() {
         std::fs::remove_dir_all(&models)

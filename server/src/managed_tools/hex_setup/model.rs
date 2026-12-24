@@ -91,7 +91,7 @@ pub(super) fn ready(home: &Path, saved_model: Option<&str>) -> bool {
     if hex_answers(home) {
         return false;
     }
-    std::fs::read_dir(hex::support_dir(home).join("models"))
+    std::fs::read_dir(hex::models_dir(home))
         .into_iter()
         .flatten()
         .flatten()
