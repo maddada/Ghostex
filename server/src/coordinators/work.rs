@@ -2115,8 +2115,17 @@ pub fn parse_answers(answers: &str) -> Vec<Value> {
 /// answers. An answer may hold a comma: the repeatable `--answer` flag takes it as is, and
 /// `--answers` takes `\,`; both are stored with the comma escaped.
 fn split_answers(answers: &str) -> Vec<String> {
+    split_answers_spaced(answers)
+        .into_iter()
+        .map(|(answer, _)| answer)
+        .collect()
+}
+
+/// `split_answers`, each answer with whether a space followed the comma before it.
+fn split_answers_spaced(answers: &str) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     let mut current = String::new();
+    let mut spaced = false;
     let mut chars = answers.chars().peekable();
     while let Some(character) = chars.next() {
         match character {
@@ -2124,18 +2133,48 @@ fn split_answers(answers: &str) -> Vec<String> {
                 current.push(',');
                 chars.next();
             }
-            ',' => out.push(std::mem::take(&mut current).trim().to_string()),
+            ',' => {
+                out.push((std::mem::take(&mut current).trim().to_string(), spaced));
+                spaced = chars.peek().is_some_and(|next| next.is_whitespace());
+            }
             _ => current.push(character),
         }
     }
-    out.push(current.trim().to_string());
+    out.push((current.trim().to_string(), spaced));
     out
 }
 
 /// The answers of a `--answers "A,B"` (a `\,` is a comma inside an answer) with `--recommended
-/// B`, as stored ("A,B*").
-pub fn mark_answers(answers: &str, recommended: &str) -> String {
-    mark_answer_list(&split_answers(answers), recommended)
+/// B`, as stored ("A,B*"), or why they can't be told apart.
+///
+/// CDXC:Coordinators 2026-12-24 WHY:
+/// `item ask --answers "Yes, column in Classic too,Only in Flow" --recommended "Yes, column in Classic too"` drew two starred buttons, "Yes" and "column in Classic too": both flags were cut at the comma inside the label. A recommended answer that spans several pieces of a pick-one ask is one label. When some commas have a space after them and others don't, the spaced ones are most likely inside a label, but that is a guess, so the asker is told to give each answer on its own.
+pub fn mark_answers(answers: &str, recommended: &str, multiple: bool) -> Result<String, String> {
+    let mut pieces = split_answers_spaced(answers);
+    pieces.retain(|(answer, _)| !answer.is_empty());
+    let named = split_answers(recommended);
+    if !multiple && named.len() > 1 {
+        let start = pieces.windows(named.len()).position(|run| {
+            run.iter().zip(&named).all(|((answer, _), named)| {
+                answer
+                    .trim_end_matches('*')
+                    .eq_ignore_ascii_case(named.trim_end_matches('*'))
+            })
+        });
+        if let Some(start) = start {
+            let spaced = pieces[start].1;
+            let label = recommended.trim().trim_end_matches('*').to_string();
+            pieces.splice(start..start + named.len(), [(label, spaced)]);
+        }
+    }
+    let between = pieces.iter().skip(1);
+    if between.clone().any(|(_, spaced)| *spaced) && between.clone().any(|(_, spaced)| !spaced) {
+        return Err(format!(
+            "--answers \"{answers}\" can be read two ways: its commas split the answers, and some look like part of an answer. Give each answer with its own --answer \"<label>\", or write \\, for a comma inside an answer."
+        ));
+    }
+    let answers: Vec<String> = pieces.into_iter().map(|(answer, _)| answer).collect();
+    Ok(mark_answer_list(&answers, recommended))
 }
 
 /// A list of answers (`--answer` repeated, commas allowed) with the recommended ones marked, as
@@ -6436,4 +6475,78 @@ pub fn ask_tags(db: &Connection, key: &SessionKey) -> std::collections::BTreeSet
         .map(|ask| ask.tag.to_ascii_uppercase())
         .filter(|tag| !tag.is_empty())
         .collect()
+}
+
+#[cfg(test)]
+mod answer_label_tests {
+    use super::{mark_answer_list, mark_answers, parse_answers};
+
+    fn labels(stored: &str) -> Vec<(String, bool)> {
+        parse_answers(stored)
+            .iter()
+            .map(|answer| {
+                (
+                    answer["label"].as_str().unwrap().to_string(),
+                    answer["recommended"] == true,
+                )
+            })
+            .collect()
+    }
+
+    fn pairs(expected: &[(&str, bool)]) -> Vec<(String, bool)> {
+        expected
+            .iter()
+            .map(|(label, recommended)| (label.to_string(), *recommended))
+            .collect()
+    }
+
+    #[test]
+    fn a_recommended_label_with_a_comma_stays_one_answer() {
+        let expected = pairs(&[
+            ("Yes, column in Classic too", true),
+            ("Only in Flow", false),
+        ]);
+        for (answers, recommended) in [
+            (
+                "Yes, column in Classic too,Only in Flow",
+                "Yes, column in Classic too",
+            ),
+            (
+                "Yes, column in Classic too, Only in Flow",
+                "Yes, column in Classic too",
+            ),
+            (
+                "Yes\\, column in Classic too,Only in Flow",
+                "Yes, column in Classic too",
+            ),
+        ] {
+            let stored = mark_answers(answers, recommended, false).unwrap();
+            assert_eq!(labels(&stored), expected, "{answers}");
+        }
+        let each = ["Yes, column in Classic too".into(), "Only in Flow".into()];
+        let stored = mark_answer_list(&each, "Yes, column in Classic too");
+        assert_eq!(labels(&stored), expected);
+    }
+
+    #[test]
+    fn plain_lists_split_as_before() {
+        let expected = pairs(&[("Yes", true), ("No", false)]);
+        for answers in ["Yes,No", "Yes, No", "Yes*,No"] {
+            let stored = mark_answers(answers, "Yes", false).unwrap();
+            assert_eq!(labels(&stored), expected, "{answers}");
+        }
+        for recommended in ["macOS,Windows", "macOS, Windows"] {
+            let stored = mark_answers("macOS,Windows,Linux", recommended, true).unwrap();
+            assert_eq!(
+                labels(&stored),
+                pairs(&[("macOS", true), ("Windows", true), ("Linux", false)])
+            );
+        }
+    }
+
+    #[test]
+    fn commas_that_read_two_ways_are_refused() {
+        assert!(mark_answers("Yes, column in Classic too,Only in Flow", "", false).is_err());
+        assert!(mark_answers("Yes, both,No", "No", true).is_err());
+    }
 }

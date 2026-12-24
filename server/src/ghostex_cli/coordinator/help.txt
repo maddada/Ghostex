@@ -543,8 +543,8 @@ WORK ITEMS
   you recommend and why, any risks, and links. Ask the
   user only this way, with a ```questions form or with a page: never with
   answer links (ghostex-answer:) in your reply. One-click answers
-  with --answers (commas split them; write \, for a comma inside an answer,
-  or give each with --answer "Too small to read, simplify it"); at most 4
+  with --answers (commas split them; for a comma inside an answer give each
+  with its own --answer "Too small to read, simplify it", or write \,); at most 4
   answers of about 40 characters each (item ask refuses more or longer:
   explain each in --detail, or put choices that need a sentence each on a
   Live page). --answer-detail "<label>=<text>" (repeated, up to 200
