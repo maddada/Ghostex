@@ -3917,7 +3917,8 @@ under it saying Not sent and why, with the main actions as buttons and the rest 
 its ⋯ menu. Retry sends it again, Fix it restarts the agent on its conversation and
 then sends it, Start fresh starts the agent over when it has no conversation to
 resume, Terminal view shows what the agent is showing, Edit puts the words back in
-the chat box and Remove drops the message. If a message you retried fails again,
+the chat box and Remove drops the message. Details, when the card has it, shows
+the full technical reason. If a message you retried fails again,
 the card says Still not sent and offers Fix it first. A message still waiting says
 why on the same card. Every notice in the chat has the same calm look: only its
 icon is coloured, red when something failed and amber when it waits for you. The session gets a

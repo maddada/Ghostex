@@ -565,7 +565,7 @@ where
                         request_id,
                         DomainStateError {
                             code: SEND_OUTCOME_UNKNOWN,
-                            message: "gxserver restarted while this message was being sent, and the agent's chat does not show it yet. Read the chat; if it never arrived, send it again as a new message.".to_string(),
+                            message: "Ghostex restarted while this message was being sent. Check the chat, then send it again if it isn't there.".to_string(),
                         },
                     ),
                     &send_request_id,

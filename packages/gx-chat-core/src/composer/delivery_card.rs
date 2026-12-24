@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole, StartupDelivery};
 use serde_json::{json, Value};
 
+use crate::composer::delivery_words;
 use crate::questions::model::TerminalNotice;
 use crate::questions::terminal_prompts::terminal_notice_action_answer;
 use crate::state::ChatState;
@@ -31,6 +32,26 @@ pub fn note_retry(state: &mut ChatState, prompt_id: &str) {
         let excess = retried.len() - RETRIED_LIMIT;
         retried.drain(..excess);
     }
+}
+
+/// Opens the card's Details, gxserver's own text for why the message was not sent, or closes them.
+pub fn toggle_details(state: &mut ChatState, prompt_id: &str) {
+    let open = &mut state.composer.delivery_details_open;
+    *open = (open.as_deref() != Some(prompt_id)).then(|| prompt_id.to_string());
+    state.core.request_publish();
+}
+
+/// The reason a failed message carries, before it was put in plain words.
+fn raw_reason<'a>(state: &'a ChatState, delivery: &'a StartupDelivery) -> &'a str {
+    let unsent = state.composer.unsent.iter().map(|unsent| &unsent.echo);
+    unsent
+        .chain(&state.pending.sends)
+        .filter_map(|echo| echo.startup_delivery.as_ref())
+        .find(|own| own.state == "failed" && own.prompt_id == delivery.prompt_id)
+        .unwrap_or(delivery)
+        .error_message
+        .as_deref()
+        .unwrap_or_default()
 }
 
 /// The failed message the session's notice card stands for, when gxserver sent one.
@@ -99,6 +120,15 @@ fn send_now(prompt_id: &str) -> Item {
     }
 }
 
+fn details(prompt_id: &str, open: bool) -> Item {
+    Item {
+        id: "details",
+        label: if open { "Hide details" } else { "Details" },
+        icon: None,
+        command: Some(json!({ "type": "toggleDeliveryDetails", "promptId": prompt_id })),
+    }
+}
+
 /// Edit puts the words back in the chat box: a row the chat itself could not send has its own
 /// action, and a row in gxserver's queue moves back the queue's way (`edit: true`).
 fn edit(prompt_id: &str) -> Item {
@@ -137,8 +167,11 @@ fn plain_user_message(message: &ChatMessage) -> bool {
 /// what to do, the sentence says what happened.
 pub fn plain_reason(reason: &str) -> String {
     let mut text = reason.trim();
-    for lead in ["Not sent.", "Not sent:", "Not delivered:"] {
-        if let Some(rest) = text.strip_prefix(lead) {
+    for lead in ["sent.", "sent:", "delivered:"] {
+        if let Some(rest) = text
+            .strip_prefix("Not ")
+            .and_then(|rest| rest.strip_prefix(lead))
+        {
             text = rest.trim_start();
         }
     }
@@ -239,8 +272,10 @@ fn card(
 /// The card for one message's delivery, or `None` while it only needs the spinner beside it.
 fn delivery_card(
     delivery: &StartupDelivery,
+    raw_reason: &str,
     notice: Option<&TerminalNotice>,
     retried: bool,
+    details_open: bool,
     can_remove: bool,
     can_send_now: bool,
 ) -> Option<Value> {
@@ -248,10 +283,7 @@ fn delivery_card(
     let reason = delivery.wait_reason.as_deref().unwrap_or_default().trim();
     match delivery.state.as_str() {
         "failed" => {
-            let sentence = match plain_reason(delivery.error_message.as_deref().unwrap_or("")) {
-                text if text.is_empty() => "Ghostex couldn't deliver it.".to_string(),
-                text => text,
-            };
+            let words = delivery_words::not_sent_words(raw_reason);
             let from_notice = notice.map(notice_actions);
             let own_retry = Item {
                 id: "retry",
@@ -286,12 +318,25 @@ fn delivery_card(
                 .collect();
             menu.push(edit(prompt_id));
             menu.push(remove(prompt_id));
+            // Open, or the only thing that says why, Details are a button; else a menu row.
+            if words.details.is_some() {
+                let item = details(prompt_id, details_open);
+                if details_open || words.sentence == delivery_words::UNKNOWN {
+                    buttons.push(item);
+                } else {
+                    menu.insert(0, item);
+                }
+            }
             let title = if retried {
                 "Still not sent"
             } else {
                 "Not sent"
             };
-            Some(card(prompt_id, "failed", title, &sentence, &buttons, &menu))
+            let mut card = card(prompt_id, "failed", title, &words.sentence, &buttons, &menu);
+            if let Some(details) = words.details.filter(|_| details_open) {
+                card["details"] = json!(details);
+            }
+            Some(card)
         }
         crate::session::constants::DELIVERY_UNCONFIRMED => {
             let sentence = if reason.is_empty() {
@@ -386,8 +431,10 @@ pub fn project(state: &ChatState) -> (BTreeMap<String, Value>, Option<String>) {
             .any(|id| id == prompt_id);
         let Some(card) = delivery_card(
             delivery,
+            raw_reason(state, delivery),
             notice.as_ref().filter(|_| stands_for),
             retried,
+            state.composer.delivery_details_open.as_deref() == Some(prompt_id),
             can_remove,
             offers_send_now(prompt_id),
         ) else {
