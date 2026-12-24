@@ -1839,7 +1839,7 @@ where they are while you open, change and close views.
   Park in the sidebar; the chat box's folded controls, View and Stop Reading in
   a chat), then Coordinator, Mark Thread Done, Copy and Tag As. **More** holds
   Sleep, Fork, Bring Back to Parent, Full Reload, Switch Account, Delayed Send and Note, then Close
-  After Done, Handoff / Export, Link to, Branches, Make Coordinator and
+  After Done, Export, Link to, Branches, Make Coordinator and
   Postpone By, then the place's rarer rows (Move to Group, Sleep Below and
   Close Below in the sidebar; Stash Prompt, Skills, Context window and Options
   in the chat box). Close is last. A row shows only where it applies, such as
@@ -2448,64 +2448,51 @@ names it and says to change its background model in Settings on that computer
   selected agent has remained idle for 10 seconds and restarts that wait if it
   resumes work. Close After Done (also off until you turn it on in Settings >
   Extensions) closes a session once its agent finishes.
-- Handoff / Export (a session's right-click menu, or picking
-  another agent's model in the model picker) writes the conversation to a
-  Markdown file and offers two choices. **Handoff to an agent** starts a new
-  session. Its chat box starts with a line saying which session and project it
-  continues from, then a link to that file, with the cursor two lines below the
-  link; nothing is sent, so you write the first message, and the old session keeps
-  running. Pick the agent under Continue with. Destination says where the session
-  goes: this project on the same computer until you choose **Change…**, which opens
-  Computer and Project. The session's own computer comes first, starting on this
-  project, with every other connected computer after it. On another computer the
-  project with the same Git repository is picked for you, and every other project
-  there is listed too. If that computer doesn't have the repository yet, Clone it
-  there opens Add Project on that computer with the repository already filled in,
-  so you only pick the folder; once it is cloned, Handoff / Export comes back with
-  the new project picked. When two checkouts of the repository are on different
-  branches, the dialog says so: only the conversation moves, the branch over there
-  is not switched. Files the conversation points at outside the project (pasted
-  images and attachments, and files the old agent saved in its own folders or in
-  temporary folders) are copied next to the transcript, and on another computer
-  carried there with it, so the new session can open them; the file lists them
-  under Files from this conversation. Files in the project, folders, and anything
-  that looks like a key or password are never copied. It works in every direction, from this computer to a remote one,
-  back, and between two remote ones. The button says where it goes: Handoff to the
-  agent's name for this project, or Handoff to the project's name, with the computer
-  when it's another one. **Use this project** goes back. **Handoff to MD** only
-  saves the file and copies its path. Include, closed at first and with everything
-  off, chooses what else the file holds: Commands & output, File changes and
-  Reasoning. Handoff / Export remembers the card, Include, the agent you picked and
-  the destination for next time. A remembered destination opens showing where it
-  goes; one that's gone, or is the project you're handing off from, goes back to
-  this project. Picking another agent's model in the model picker always starts
-  from this project on that model's agent, and only in a session that has a
-  conversation: one with none yet just switches to that agent. Handing off a coordinator starts the
-  new session as a coordinator with the same Goal and Standing instructions, on
-  whichever agent you pick.
+- One chat, whichever agent, project or computer it is on. The chat keeps its row,
+  title, pin, tag, links and unsent text, and queued messages go to the agent that
+  takes over. A line in the chat shows each change, like "Switched from Claude to
+  Codex" or "Moved from laptop to studio", and everything above it stays readable.
+  - **Another agent**: pick one of its models in the model list. When the agent is
+    idle that is one click; while it is working Ghostex asks first (**Stop and
+    switch**). The new agent gets the conversation with your next message: the last
+    20 turns, and a file with the rest that it can open. Switching back continues
+    the first agent's own conversation, with only what it missed. If the new agent
+    can't start or isn't signed in, the chat stays with the one it had and a card
+    says why.
+  - **Another project or computer**: click the pill above the chat box that names
+    the project and branch, then the project or the computer at the top of its card,
+    and pick where the chat goes. Its pictures and files outside the project go
+    along to another computer. The code doesn't: changes you haven't pushed stay
+    where they are, and Ghostex asks first when the branch over there is a different
+    one. The chat leaves the first computer's list; with the same project shown once
+    for all your computers, its row stays in place. Links to it open it where it is
+    now. Both computers need this version of Ghostex.
+  - Coordinators and their threads, GBots and chats in a box stay with their agent
+    and place; their model list shows only their own agent's models. A message from
+    before a change can't be edited or rewound, but you can fork from it.
+  - From the command line: `ghostex switch-chat-agent <chat> --agent-id <agent>` and
+    `ghostex move-session-to-project <chat> --to <project>`.
+- Export (a session's right-click menu > More) saves the conversation to a Markdown
+  file and shows its path to copy. Include, closed at first and with everything off,
+  chooses what else the file holds: Commands & output, File changes and Reasoning.
+  Files the conversation points at outside the project (pasted images and
+  attachments) are copied next to it; anything that looks like a key or password
+  never is.
   Include also holds History. At first the file keeps the last 20 turns, a turn
   being your message and everything up to your next one, and the slider picks 1,
   2, 3, 5, 10, 20, 50 or 100 of them. The top of the file then lists what you
   asked in the older turns, one line each. Turn on **Whole conversation** to keep
   all of it. Under the slider the dialog says what that comes to, like "10 of 120
   turns · about 9k tokens (the whole is 87k)", and the Include heading sums it up,
-  like "Last 10 turns · Messages only". History is remembered with the rest, and
-  dragging a session onto another project uses it too. On a computer running a
-  Ghostex from before History, it is hidden and the whole conversation goes.
-- Drag a session onto another project in the Project sidebar to hand it over
-  there: a session can't change project, so this starts a new session in that
-  project with the conversation attached, the same way Handoff / Export does. The
-  project's header lights up while you drag (or the session group's, and the new
-  session joins that group), and letting go opens a message, **Handoff to**
-  followed by the project's name. Pick the agent under Continue with. **Close
-  source session**, on by default, closes the old session once the new one has
-  started; turn it off to keep it. If the agent is still working, the message says
-  so and handing off stops its turn first; if it can't be stopped, nothing is
-  handed over and a message says why. A draft, a terminal, a browser tab, a
-  coordinator and its threads can't be handed over, so they light nothing. Only
-  the row you drag hands over, also when several are selected. In the Unified
-  sidebar, or for a project on another computer or in another Space, use Handoff /
-  Export from the session's menu.
+  like "Last 10 turns · Messages only". Export remembers all of this for next time.
+  On a computer running a Ghostex from before History, it is hidden and the file has
+  the whole conversation.
+- Drag a session onto another project in the Project sidebar to move the chat there.
+  The project's header lights up while you drag (or the session group's, and the chat
+  joins that group). If the agent is still working, Ghostex asks before it stops it. A
+  draft, a terminal, a browser tab, a coordinator and its threads can't be dragged
+  there, so they light nothing. Only the row you drag moves, also when several are
+  selected.
 
 Related settings: `autoSleep*`, `keepViewsLoaded`, `clickToWakeSleepingSessions`,
 `dimSleepingSessions`, `dimInactiveProjects`, `wakeSleepingSessionsOnSelect`,
@@ -4528,15 +4515,12 @@ keeps itself, the button is dimmed. The OpenCode tab is there in every
 thread and lists the models of the providers you set up in OpenCode; an OpenCode
 thread lists the ones its own folder can use. Click a row's star to keep that
 model on the Favorites tab; hover the info icon that appears on a row to read
-what that model is for. In a session that has started, another agent's tab
-shows a small handoff badge: picking one of its models hands the conversation
-off to that agent instead of changing this session's model. In a session with
-no conversation yet (a new thread you have not sent anything in, a coordinator
-before you click Start, or a session whose agent has not had a message) there is
-no badge and no handoff: the session itself switches to that agent and model,
-keeping its place, its title, what you typed in the chat box and a coordinator's
-waiting first message, and an OpenCode model becomes the session's model as soon
-as OpenCode is up. To change a
+what that model is for. Another agent's tab
+works the same: picking one of its models switches this chat to that agent, in the
+same place and with its conversation (One chat, under Sessions). In a session with
+no conversation yet, what you typed in the chat box and a coordinator's waiting first
+message stay, and an OpenCode model becomes the session's model as soon as OpenCode
+is up. To change a
 session's Claude or Codex account, use More actions > More > Switch Account.
 
 The Model & Effort Picker shortcut (Option+P by default on macOS) opens the same
@@ -4630,17 +4614,11 @@ OMP chat it applies to this session only; in an Empryo chat it saves the model a
 Empryo's default and sets the level for that tab).
 Tap the info icon on the highlighted model to read what it is for. The bottom
 buttons work as on the computer; long-press one (Claude only) to apply the change
-to this session alone. In a session that has started, the other agents' tabs carry the
-same handoff badge, and the button there reads Hand off to and the agent's name.
+to this session alone. Another agent's tab switches the chat to that agent, as on the
+computer.
 When a model change holds messages, the phone shows a card above the chat box
 with how many are waiting, why, and what releases them. **Pick model** opens the
 same model sheet; **Details** shows the diagnostic behind the plain explanation.
-
-Picking a model from another agent's tab does not change the running session,
-which cannot switch agents. It opens Handoff / Export on Handoff to an agent with
-that agent already selected; confirm it and the new session starts on the model
-and reasoning level you picked (Claude and Codex; for other agents choose the
-model in the new session). You can still choose a different agent in the dialog.
 
 In terminal view, an agent terminal's bottom bar shows the same model pill after
 the session id; click it or press Option+P to open the same picker there, and
@@ -5657,7 +5635,7 @@ command, set its Works like to Plain command.
 
 Prompt history search (**Find**, `ghostex f`) indexes both your prompts and each
 agent turn's closing answer in a rebuildable local SQLite FTS5 store, with a
-scope toggle for **All**, **Prompts**, or **Answers**. Session Handoff / Export
+scope toggle for **All**, **Prompts**, or **Answers**. Export
 also offers a **Final answers only** toggle (and `preset: "prompts_and_answers"`
 plus `/api/handoffToExistingSession` delta handovers tracked in
 `session_handovers`) for compact transfers between Terminal-based and Native
@@ -7079,13 +7057,9 @@ it by the old ref still reach it, and `ghostex` commands find it by either ref.
 
 **Move to project**: a chat in No project can move into one of your projects
 on the same computer: right-click it in the sidebar (on the phone, long press)
-and pick **Move to project**, then the project. It moves at once, with no
-confirm, and opens in that project's folder under a new session ref. Claude Code and
-Codex take the conversation with them. Other agents get a handover: Ghostex
-writes the conversation (your messages and the agent's final replies, without
-tool calls) to a Markdown file, starts a new chat of the same agent in the
-project with that file's link in its message box, and closes the old chat (it
-stays in No project's History). Files the chat made stay where they are in
+and pick **Move to project**, then the project. It moves at once and opens in that
+project's folder under a new session ref, as the same chat: a line says it moved, and
+everything above it stays. Files the chat made stay where they are in
 your home folder; nothing is copied.
 
 From the command line: `ghostex create-agent <agent> --no-project` starts a
@@ -8520,7 +8494,7 @@ Answer "can my computers share projects, move a conversation to another
 computer, or let agents talk to each other?" from here. The short answer is
 yes to all three: a coordinator's threads can run on another computer and
 report back, any agent can message sessions on another computer, a
-conversation can be handed over to another computer, and every computer's
+chat can move to another computer, and every computer's
 projects share one sidebar. Add each computer in Settings > Devices on the
 computer whose sidebar should show it (From another computer below); for
 agents, a connection from either side is enough.
@@ -8572,19 +8546,13 @@ agents, a connection from either side is enough.
   (Settings > Devices, the machine's Edit dialog, Advanced; on by default).
   Agents there can start, message, read, sleep, wake and close sessions,
   nothing else.
-- **Hand a conversation over to another computer (yes)**: right-click the
-  session > Handoff / Export > Handoff to an agent, then Destination >
-  Change… and pick the computer and project (the project with
-  the same repository there is picked for you; Clone it there adds it when
-  it's missing). Pick the agent under Continue with. Ghostex starts a new
-  session there with the conversation attached as a file (the last 20 turns
-  at first; turn on Whole conversation under Include for all of it), and
-  carries over the pictures and files the conversation used outside the
-  project. Write the first message there yourself. Only the conversation
-  moves: the old session keeps running until you close it, and the code
-  changes don't travel, so commit and push them (or pull them on the other
-  computer) first. It works from this computer to a remote one, back, and
-  between two remote ones. Ghostex doesn't move a session by itself when a
+- **Move a chat to another computer (yes)**: click the pill above the chat box
+  that names the project and branch, then the computer at the top of its card, and
+  pick the other one. The same chat goes on there, with its history, title, unsent
+  text, pictures and files. The code changes don't travel, so commit and push them
+  (or pull them on the other computer) first. It works from this computer to a
+  remote one, back, and between two remote ones, when both run this version of
+  Ghostex and the other one has the project. Ghostex doesn't move a session by itself when a
   computer runs low on memory or disk; the Memory guard only acts on that
   computer's own sessions. Low memory and disk warnings are off by default:
   turn them on per computer under Settings > Extensions > Staff picks (or Beta) > Low
@@ -10087,11 +10055,11 @@ Ghostex tells you when an agent needs you: a completion sound when a session
 finishes, an attention state on the session card, system notifications
 (macOS banners, Windows toasts, and Linux desktop notifications; clicking one on
 macOS or Windows opens the session), the tray icon with the number of agents
-working (see Tray icon below), and terminal bell detection. On iPhone, paired computers can also send
-push notifications through the Expo Push Service while Ghostex is in the
-background or closed (see the phone notification settings below); on Android,
-push notifications are not available yet, and an ongoing notification lists your
-sessions while the app is open.
+working (see Tray icon below), and terminal bell detection. On iPhone and
+Android, paired computers can also send push notifications through the Expo Push
+Service while Ghostex is in the background or closed (see the phone notification
+settings below); on Android an ongoing notification also lists your sessions
+while the app runs.
 Claude progress updates do not trigger completion notifications while Claude
 reports background work still running. Completion notifications arrive when
 Claude finishes after that work completes; requests for your input or permission
@@ -10219,7 +10187,7 @@ back, and a line names that computer. iPhone and Android show the same list. On
 Android the ongoing notification lists your sessions that need you first, then
 done and failed, then working ones, and tapping a row there opens the session.
 
-The iPhone's **Settings > Notifications** has a master Notifications switch
+The phone's **Settings > Notifications** has a master Notifications switch
 and, under **What notifies you**, a choice of **Sound**, **Silent** (shown
 without a sound) or **Off** for each kind:
 
@@ -10258,15 +10226,18 @@ An agent starting or working never notifies, and the session you are looking at
 makes no alert or attention sound in the running app; it still shows in the bell
 while it needs you. The notices of one session stack together, and several close
 together play one sound (a notice within 30 seconds of the last one comes
-without it). For quiet hours, use an iOS Focus (iOS Settings > Focus). **Send a
+without it). For quiet hours, use an iOS Focus (iOS Settings > Focus) or, on
+Android, Do Not Disturb. **Send a
 test notification** shows a notice 5 seconds later, so you can leave Ghostex or
 lock the phone to see and hear it. Settings from before 11.4.0 keep a kind you
-had switched off as Off and take the defaults for the rest. The first answered
-iOS permission prompt turns notifications on if allowed and leaves them off if
-denied; after a denial, **Open iOS Settings** leads to the system controls.
+had switched off as Off and take the defaults for the rest. Once a computer is
+paired, the phone asks one time whether to turn notifications on; allowing the
+system's prompt turns them on, and **Not now** or a denial leaves them off. After
+a denial, **Open iOS Settings** (**Open Android Settings**) leads to the system
+controls.
 **Attention notification sound** and **Alert me for** stay under Sound.
 An alert names the session, or with **Show session names** off (Settings > Live
-Activity) the agent and project, such as **Codex · My project**, with
+Activity on iPhone, Settings > Notifications on Android) the agent and project, such as **Codex · My project**, with
 **Finished**, **Waiting for approval**, **Waiting for you**, **Has a question**, **Ended with an error** or
 **Reported to its coordinator** under it, never prompt or reply text. Stopping
 an agent yourself does not send an error alert. Alerts and the attention sound
@@ -10275,9 +10246,9 @@ push, notifications arrive only while iOS lets Ghostex run, not once it pauses
 the app; opening the app shows in the bell what needs you, what finished and
 what failed, without a burst of old alerts.
 
-A computer that supports push and has accepted this iPhone can also notify
-while Ghostex is closed or paused, through the Expo Push Service. iOS decides
-when to deliver a push, so it can be late or missing. With Ghostex 11.4.0 on the
+A computer that supports push and has accepted this phone can also notify
+while Ghostex is closed or paused, through the Expo Push Service. The phone's
+system decides when to deliver a push, so it can be late or missing. With Ghostex 11.4.0 on the
 computer the same choices apply to pushes: a kind that is Off is not sent, a
 Silent one comes without a sound, and Workers notices come only if you chose
 them, but a computer without the three choices pushes approvals, questions and
@@ -10286,7 +10257,14 @@ Finished, Waiting for you and Ended with an error as before. An unreachable
 computer keeps your previous choices until it accepts them on a later
 connection, for example when you open Ghostex again. Tap an
 alert to open its session; a question goes to its question card when Chat is
-available. Notifications on Android are not available yet.
+available. Removing the computer from the phone stops its alerts.
+
+Alerts on Android need Google Play services, and work without them only while
+Ghostex runs. Each session has one alert, which the next one replaces. Android's
+own settings for Ghostex list them as **Agent finished**, **Agent needs you** and
+**Silent alerts**; a computer whose Ghostex is older sends all of its alerts as
+**Alerts from an older Ghostex**, with Android's standard sound, also for a kind
+set to Silent.
 
 The iPhone's **Settings > Live Activity > Show Live Activity** controls one
 card on the Lock Screen and the counts in the Dynamic Island. It starts with
@@ -10556,8 +10534,7 @@ the work area header shows it ("Cloning 14%", the full line on hover), and a
 click opens the list of running jobs with each one's progress and Cancel. The
 project shows in the sidebar when the clone finishes, with a short "Repository
 cloned" message; a clone that fails stays in that list with the reason, Retry
-and a close button. (A clone started from Handoff / Export still runs in the
-dialog, which waits for it.)
+and a close button.
 
 Project headers show the branch and diff stats; the header’s Commit (Git) menu offers
 Commit, Push, Create PR (or View PR), Sync with Main (in a worktree), Multicommit &

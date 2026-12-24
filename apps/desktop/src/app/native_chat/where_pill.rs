@@ -658,6 +658,127 @@ impl NativeChatView {
         .detach();
     }
 
+    /// Opens the project or the computer list in the details' place, above the pill. The details are
+    /// a window of their own that closes here, so the list opens from the window the chat is drawn
+    /// in once that one is gone, or the focus it hands back would close the list.
+    fn open_place_list(&mut self, machines: bool, cx: &mut Context<Self>) {
+        let Some(main) = self.open_main_window(cx) else {
+            return;
+        };
+        let pill = self.pill_bounds.cell(WHERE_MENU).get();
+        self.draft_machine_chip_bounds.set(pill);
+        self.draft_project_chip_bounds.set(pill);
+        self.close_pill_menu(cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(16))
+                .await;
+            let _ = main.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| {
+                    this.toggle_draft_place_picker(machines, window, cx);
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+    }
+
+    /// The details' header while the chat can move: the project and the computer are the two lists a
+    /// new chat's bar has (draft_project_picker.rs), and a pick moves the chat there.
+    ///
+    /// CDXC:SessionChat 2026-12-23 DECISION:
+    /// User: "to actually switch between machines or switch agents it's all done from the machine
+    /// picker pill or the model picker ui".
+    fn movable_header(
+        &self,
+        pill: &Value,
+        ink: CardInk,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let s = p.scale;
+        let wash = p.foreground.opacity(0.06);
+        // With no other computer to go to, its name stays the plain fact it was.
+        let elsewhere = self
+            .draft_machine_part(cx)
+            .is_some_and(|(_, _, others)| others);
+        let list = |machines: bool, name: String| {
+            let opens = !machines || elsewhere;
+            let path = if machines {
+                machine_icon(pill)
+            } else {
+                icon_path("folder")
+            };
+            div()
+                .id(if machines {
+                    "where-pill-computer"
+                } else {
+                    "where-pill-project"
+                })
+                .flex()
+                .items_center()
+                .min_w_0()
+                .gap(px(6.0 * s))
+                .px(px(4.0 * s))
+                .py(px(2.0 * s))
+                .rounded(px(6.0 * s))
+                .when(opens, |list| {
+                    list.role(gpui::Role::Button)
+                        .aria_label(if machines {
+                            format!("Move to another computer, now on {name}")
+                        } else {
+                            format!("Move to another project, now in {name}")
+                        })
+                        .chat_cursor_pointer()
+                        .hover(move |style| style.bg(wash))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_place_list(machines, cx);
+                        }))
+                })
+                .child(
+                    svg()
+                        .path(path)
+                        .size(px(14.0 * s))
+                        .flex_shrink_0()
+                        .text_color(ink.secondary),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(px(if machines { 200.0 } else { 150.0 } * s))
+                        .truncate()
+                        .when(!machines, |name| name.font_weight(FontWeight::SEMIBOLD))
+                        .text_color(if machines {
+                            ink.secondary
+                        } else {
+                            ink.foreground
+                        })
+                        .child(name),
+                )
+                .when(opens, |list| {
+                    list.child(
+                        svg()
+                            .path(icon_path("chevron-down"))
+                            .size(px(CHEVRON * s))
+                            .flex_shrink_0()
+                            .text_color(ink.secondary),
+                    )
+                })
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0 * s))
+            .pb(px(4.0 * s))
+            .border_b_1()
+            .border_color(ink.hairline)
+            .text_size(px(13.0 * s))
+            .child(list(false, text(&pill["card"], "title")))
+            .child(div().flex_1())
+            .child(list(true, text(&pill["card"], "subtitle")))
+    }
+
     /// CDXC:SessionChat 2026-11-18 DECISION:
     /// User: "remove the buttons at the bottom, instead make clicking on different values there copy
     /// them also make folder have 2 buttons next to it for copy path and open folder". The details
@@ -684,7 +805,11 @@ impl NativeChatView {
             .flex_col()
             .justify_end()
             .px(px(4.0 * s))
-            .child(card_header(&pill, ink, s).pb(px(6.0 * s)))
+            .child(if pill["movable"] == true {
+                self.movable_header(&pill, ink, p, cx)
+            } else {
+                card_header(&pill, ink, s).pb(px(6.0 * s))
+            })
             .into_any_element();
         let group_id = {
             let key = if self.config.machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID {

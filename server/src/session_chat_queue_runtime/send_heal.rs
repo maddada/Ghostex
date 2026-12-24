@@ -1276,6 +1276,10 @@ fn queue_restart_startup_send(
     text: &str,
     image_paths: &[String],
 ) -> std::result::Result<(), DomainStateError> {
+    // The message waits as the user wrote it and takes the lead-in again when it goes out.
+    crate::joined_chat::lead_in::not_delivered(state, &target.project_id, &target.session_id, 0);
+    let words = crate::joined_chat::lead_in::without_lead_in(text);
+    let text = words.as_deref().unwrap_or(text);
     let mut params = Map::new();
     params.insert("projectId".to_string(), json!(target.project_id));
     params.insert("sessionId".to_string(), json!(target.session_id));

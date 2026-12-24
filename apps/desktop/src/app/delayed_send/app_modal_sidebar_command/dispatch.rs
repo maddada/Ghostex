@@ -157,7 +157,6 @@ impl GhostexGpuiApp {
             | "commitWorktreeBeforeDelete"
             | "revealExportedTranscript"
             | "cancelExportSessionTranscript"
-            | "startExportedTranscriptConversation"
             | "runExportSessionTranscript"
             | "savePinnedPrompt"
             | "renameSession"

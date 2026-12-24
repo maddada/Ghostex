@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **One chat, whichever agent or computer it's on.** Pick another agent's model and the same chat goes on with it: same row, same title, same place, everything you both said still there. A line shows where it changed, like "Switched from Claude to Codex". Switch back and the first agent picks up its own conversation, with only what it missed. Ghostex asks first only while the agent is working.
+- **Move a chat to another project or computer.** Click the pill above the chat box that names the project, then the project or the computer. The same chat opens there with its history, unsent text, pictures and files. Your code stays where it is, and Ghostex says so when the branches differ. Dragging a chat onto another project moves it too.
+- **Handoff / Export is now just Export,** under More in a chat's menu. It saves the chat to a Markdown file.
 - **Put two letters on a computer's icon.** With two Macs, set 14 on one and 16 on the other in Settings > Devices, and you can tell them apart everywhere the icon shows, on the computer and the phone, like the letters on your accounts. Ghostex suggests letters when two computers have the same icon.
 - **Every row in a coordinator's Workers list shows its computer's icon,** the computer you're on too, once you have more than one. Point at the icon for the computer's name.
 - **Unsend a message.** Every message you send now waits 3 seconds before the agent gets it. Click the arrow beside it, or press Esc or Ctrl+Z (Cmd+Z on a Mac), to get it back in the chat box with its pictures and files. Click the countdown, or press Cmd+Enter (Ctrl+Enter on Windows and Linux) in the empty chat box, to send it right away. Interrupt & Send waits too, so unsending leaves the agent working. Change the seconds under Settings > Chat > Unsend, or choose Turn off Unsend under the three dots beside the message. Answers to an agent's question still go right away. It works the same on the phone.
