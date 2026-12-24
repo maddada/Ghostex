@@ -1555,6 +1555,14 @@ fn supervise(
             // `missing` / `unknown`: the provider has not been probed or died; nothing to report yet.
             continue;
         }
+        // It is getting another agent: that it sleeps and starts for it is no turn that ended
+        // (joined_chat/role.rs `settle_thread`).
+        if crate::agents::draft_agent_switch_in_progress(&key.0, &key.1) {
+            memory.not_working_since.remove(&key);
+            memory.stalls.remove(&key);
+            memory.idle_waits.remove(&key);
+            continue;
+        }
         // CDXC:Coordinators 2026-11-14 DECISION in coordinators/stopped_by_restart.rs (GitHub #608,
         // Q3234): a thread a restart cut off gets no nudge and no report until it works again.
         if coordinators::held_by_restart(&session) {
