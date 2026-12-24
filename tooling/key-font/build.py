@@ -127,8 +127,16 @@ for index, (name, drawing) in enumerate(KEYS):
     glyphs[name], metrics[name] = glyph, (round(width), glyph.xMin)
     characters[FIRST + index] = name
 
+# gpui takes a font as one to draw in only when it has an "m" (it measures layouts with it).
+target = TTGlyphPen(None)
+inter(regular, "m", target)
+glyphs["m"] = target.glyph(dropImpliedOnCurves=False)
+glyphs["m"].recalcBounds(None)
+metrics["m"] = (regular["hmtx"][regular.getBestCmap()[ord("m")]][0], glyphs["m"].xMin)
+characters[ord("m")] = "m"
+
 build = FontBuilder(EM, isTTF=True)
-build.setupGlyphOrder([".notdef", *[name for name, _ in KEYS]])
+build.setupGlyphOrder([".notdef", *[name for name, _ in KEYS], "m"])
 build.setupCharacterMap(characters)
 build.setupGlyf(glyphs)
 build.setupHorizontalMetrics(metrics)
