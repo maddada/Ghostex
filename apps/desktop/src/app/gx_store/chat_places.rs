@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use ghostex_gx_core::flow_lanes::{FlowDocument, FlowEditContext};
 use ghostex_gx_core::{
-    SessionPlace, SessionPlaceLands, SessionPlaceMenu, plan_session_drop, plan_session_place,
-    session_place_menu,
+    SessionPlace, SessionPlaceLands, SessionPlaceMenu, SessionPlaceTo, plan_session_drop,
+    plan_session_place, session_place_menu,
 };
 use serde_json::{Value, json};
 
@@ -173,16 +173,22 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The menu's `{type: "placeSession", sessionId, ownLine}`.
+    /// The menu's `{type: "placeSession", sessionId, group}` for Show under project, `ownLine` in
+    /// place of `group` for its own line, and neither for Back to.
     pub(crate) fn gx_store_place_session(&mut self, command: &Value, cx: &mut gpui::Context<Self>) {
         let list = &self.gx_store.sidebar_list;
+        let to = match (command["group"].as_str(), command["ownLine"] == true) {
+            (Some(group), _) => SessionPlaceTo::Under(group),
+            (None, true) => SessionPlaceTo::OwnLine,
+            (None, false) => SessionPlaceTo::Home,
+        };
         let place = command["sessionId"].as_str().and_then(|session_id| {
             plan_session_place(
                 &self.gx_store.core,
                 &list.last_inputs,
                 list.model(),
                 session_id,
-                command["ownLine"] == true,
+                to,
             )
         });
         if let Some(place) = place {
@@ -190,7 +196,11 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// A chat's menu with where else it can stand: back with its project, or on a line of its own.
+    /// A chat's menu with where else it can stand: with another project, on a line of its own, or
+    /// back with its own project.
+    ///
+    /// CDXC:Sidebar 2026-12-24 WHY: Move to project, the row above, really moves the chat, and these only change where it stands. So they are a part of the menu of their own and the page of projects says it. Ghostex Flow has Move to lane instead.
+    /// SEE-ALSO: apps/mobile/app/src/contract/chatPlaces.ts and the phone's long press.
     pub(crate) fn gx_store_with_place_rows(
         &self,
         session_id: &str,
@@ -205,6 +215,7 @@ impl GhostexGpuiApp {
         }
         let list = &self.gx_store.sidebar_list;
         let SessionPlaceMenu {
+            projects,
             back_to,
             can_have_own_line,
         } = session_place_menu(
@@ -218,6 +229,21 @@ impl GhostexGpuiApp {
                 json!({ "type": "placeSession", "sessionId": session_id, "ownLine": own_line });
             json!({ "label": label, "icon": icon, "command": command })
         };
+        let under = projects.into_iter().map(|project| {
+            let command = json!({ "type": "placeSession", "sessionId": session_id, "group": project.group_id });
+            json!({ "label": project.title, "suffix": project.computer, "icon": "folder", "command": command })
+        });
+        let mut page =
+            vec![json!({ "label": ghostex_i18n::tr("Changes only its place"), "heading": true })];
+        page.extend(under);
+        let under = (page.len() > 1).then(|| {
+            json!({
+                "label": ghostex_i18n::tr("Show under project"),
+                "icon": "corner-down-right",
+                "presentation": "page",
+                "children": page,
+            })
+        });
         let back = back_to.map(|to| {
             let label = ghostex_i18n::tr_args("Back to {lane}", &[("lane", &to)]);
             row(label, "arrow-back-up", false)
@@ -228,7 +254,16 @@ impl GhostexGpuiApp {
         let park = after("Move to project").or_else(|| after("Park"));
         let at = park.or_else(|| after("Unpark"));
         let at = at.map_or(rows.len(), |at| at + 1);
-        rows.splice(at..at, back.into_iter().chain(own));
+        let mut places: Vec<Value> = back.into_iter().chain(under).chain(own).collect();
+        if places.is_empty() {
+            return rows;
+        }
+        let line = json!({ "separator": true });
+        places.insert(0, line.clone());
+        if rows.get(at).is_some_and(|next| next["separator"] != true) {
+            places.push(line);
+        }
+        rows.splice(at..at, places);
         rows
     }
 }
