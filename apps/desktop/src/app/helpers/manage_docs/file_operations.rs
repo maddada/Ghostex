@@ -185,6 +185,13 @@ pub(crate) fn manage_save_project_file(
     {
         return Err("Select a file to save.".to_string());
     }
+    // Saving replaces the file, so a linked one (CLAUDE.md pointing at AGENTS.md) is saved where it
+    // points; replacing the link would leave the real file unchanged and split the two.
+    let target = if fs::symlink_metadata(&target).is_ok_and(|file| file.file_type().is_symlink()) {
+        manage_existing_url(&path)?
+    } else {
+        target
+    };
     let parent = target
         .parent()
         .ok_or_else(|| "Select a file to save.".to_string())?;
@@ -194,6 +201,10 @@ pub(crate) fn manage_save_project_file(
         system_time_epoch_millis_string(std::time::SystemTime::now())
     ));
     fs::write(&temp, content).map_err(|_| "Could not save project file.".to_string())?;
+    if let Ok(metadata) = fs::metadata(&target) {
+        // Keeps a script runnable: the new file starts with plain permissions.
+        let _ = fs::set_permissions(&temp, metadata.permissions());
+    }
     fs::rename(&temp, &target).map_err(|_| "Could not save project file.".to_string())?;
     manage_project_file_preview_with_baseline(context, Some(&path.outer), false)
 }
