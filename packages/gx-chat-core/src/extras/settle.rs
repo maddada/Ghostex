@@ -125,6 +125,7 @@ fn settle_with_ids(
                 answer.clone(),
                 next_request_id(),
             ) {
+                crate::extras::coordinator_board::draw_answers(state, context);
                 effects.extend(more);
             } else if let Some(more) =
                 crate::extras::autopilot::settle_toggle(state, *request_id, answer.clone())

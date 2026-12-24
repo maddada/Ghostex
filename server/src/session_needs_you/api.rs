@@ -330,6 +330,9 @@ fn item_json(item: &store::NeedsYouItem) -> Value {
     if store::is_reminder(item) {
         value["reminder"] = json!(true);
     }
+    if item.holds {
+        value["holds"] = json!(true);
+    }
     if let Some(window) = item
         .screen_target
         .as_ref()

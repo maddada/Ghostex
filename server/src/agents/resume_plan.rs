@@ -613,6 +613,14 @@ fn resume_input_for(
         let command = super::with_claude_bypass_consent(agent_id.as_deref(), &command);
         // Claude's idle compaction and cache length from Settings (claude_idle_compaction.rs).
         let command = super::with_claude_compaction_settings(agent_id.as_deref(), &command);
+        // Claude asks before another model carries on after a safety check (model_switch_question.rs).
+        let command = crate::model_switch_question::with_ask_first(
+            agent_id.as_deref(),
+            &command,
+            read_text_value(session, "cwd")
+                .or_else(|| read_text_value(project, "path"))
+                .as_deref(),
+        );
         // A named effort level starts with Claude's Ultracode switch off (claude_launch_ultracode.rs).
         let command = super::with_claude_launch_ultracode(agent_id.as_deref(), &command);
         // Ghostex's skills, slash-only for a Claude Ghostex didn't start, back on for the model

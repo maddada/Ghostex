@@ -274,7 +274,7 @@ pub fn save(
 /// The client id a restored chat's text is saved under: it goes straight into the chat box, since
 /// it is the chat's own and no other device's
 /// (`RESTORED_DRAFT_CLIENT_ID` in packages/gx-chat-core/src/composer/draft_sync.rs).
-const RESTORED_DRAFT_CLIENT_ID: &str = "gxserver-restore";
+pub(crate) const RESTORED_DRAFT_CLIENT_ID: &str = "gxserver-restore";
 
 /// The unsent text of a closed chat comes along to the row it is restored as, as a draft of its
 /// own: the closed row's identities and what they sent stay with it.

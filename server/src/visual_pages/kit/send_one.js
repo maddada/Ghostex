@@ -8,8 +8,8 @@ function sendOne(questions,host){
   if(!api||api.exported||api.shared)return null;
   var known=api.sentCards||{},cards=known,going=[],earlier={},place=host.place;
   if(!Object.keys(cards).length&&(questions.length<ONE_MIN||window.__gxReadOnly||api.answered||api.withdrawn))return null;
-  /* `reopened`: sent cards the reader opened for a change, kept in the draft. `until`: when a held card goes, on this device's clock. `told`: the same as Ghostex put it, to notice when a card sent on another device starts the wait again. `missed` counts the presses that failed. `asked` counts the presses, so an answer to an older look never undoes what a press just did. */
-  var reopened={},until={},told={},missed=0,locked={},closed=false,previewing=false,asked=0,pressedAt=-1000,looking=false,timer=0,ticker=0,wait=0,queue=Promise.resolve(),units=[],folds=[];
+  /* `reopened`: sent cards the reader opened for a change, kept in the draft. `until`: when a held card goes, on this device's clock. `told`: the same as Ghostex put it, to notice when a card sent on another device starts the wait again. `asked` counts the presses, so an answer to an older look never undoes what a press just did. */
+  var reopened={},until={},told={},locked={},closed=false,previewing=false,asked=0,pressedAt=-1000,looking=false,timer=0,ticker=0,wait=0,queue=Promise.resolve(),units=[],folds=[];
   questions.forEach(function(q){
     /* Questions with the same `together="<word>"` go in one press. */
     var word=(q.el.getAttribute("together")||"").trim(),unit=word&&units.filter(function(u){return u.word===word;})[0];
@@ -230,6 +230,8 @@ function sendOne(questions,host){
     fold.back=moved&&{side:side,from:before[side],scroll:moved.scroll,s:moved.s};
   }
   function press(fold,op){
+    /* Not a script's click (`pressed` in theme.rs). */
+    if(api.__pressed&&!api.__pressed())return;
     var why=host.busy(),unit=fold.unit,given={},shown={},now=Date.now(),before=fold.node.getBoundingClientRect(),name="\u201c"+titleOf(fold)+"\u201d";
     if(why){unit.error=why;draw();return;}
     /* The page's last card answers the page, so words in "Anything else?" must be with Ghostex before it goes: they wait for Submit then. */
@@ -244,7 +246,7 @@ function sendOne(questions,host){
       good:function(){keepReopened();host.save();},
       bad:function(message){
         if(pressedAgain(unit))return null;
-        missed++;unit.error=message;if(op==="change")unit.qs.forEach(function(q){if(known[q.key])reopened[q.key]=true;});keepReopened();
+        unit.error=message;if(op==="change")unit.qs.forEach(function(q){if(known[q.key])reopened[q.key]=true;});keepReopened();
         if(!seen(fold)){host.say(name+" was not sent. "+message);return null;}
         return Object.assign(backAgain(fold),{focus:fold});
       }},{show:fold,focus:fold});
@@ -302,9 +304,7 @@ function sendOne(questions,host){
       settle(true,{still:true});if(Object.keys(cards).length)look();
     },
     preview:function(on){previewing=on;place.keep(draw,{still:true});if(!on)plan();},
-    /* A press Ghostex has not answered yet: Submit and Skip all wait for it, or they would send that card a second time. Promises whether every one of them went through. */
-    going:function(){var before=missed;return going.length?idle().then(function(){return missed===before;}):null;},
-    /* Submit sends what is left. A card open for a change goes first, or its edit would be lost: the rest leaves it out. */
+    /* Submit sends what is left, once Ghostex answered every press, or it would send that card a second time. A card open for a change goes first, or its edit would be lost: the rest leaves it out. */
     changes:function(){
       var self=this;
       if(going.length)return function(){return idle().then(function(){var more=self.changes();return more?more():null;});};

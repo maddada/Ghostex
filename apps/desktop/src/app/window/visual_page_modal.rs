@@ -34,7 +34,10 @@ mod send_bar;
 mod snooze_popover;
 mod source;
 
-pub(crate) use glass::{PAGE_TOP_DARK, PAGE_TOP_LIGHT, warm_page_glass_picture};
+pub(crate) use glass::{
+    InWindowGlass, PAGE_TOP_DARK, PAGE_TOP_LIGHT, in_window_glass, in_window_look_script,
+    in_window_picture_script, page_zoom_factor, warm_page_glass_picture,
+};
 pub(crate) use page::{
     READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme, with_theme_menu_query,
 };
@@ -142,9 +145,6 @@ pub(crate) enum VisualPageModalCommand {
     /// The Try again link the window shows while the browser component's download has failed
     /// (CDXC:CefRuntime 2026-12-03 in app/web_runtime_install.rs): a download starts now.
     TryWebRuntimeDownloadAgain,
-    /// The page's link for the chat box (Reference in chat in its ⋯ menu), for the chat whose card
-    /// opened it.
-    ReferenceInChat { owner: PageOwnerChat, text: String },
     /// Closes the window and opens the page in the reader's browser.
     OpenInBrowser { url: String },
     /// Saves the page's exported file, built by this computer's gxserver from the page at `url`
@@ -252,11 +252,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// Whether the page is starred in that session's chat (`readVisualPageSource`'s `starred`, a
     /// gxserver from 2026-11-16 on), for the menu's Star page; `None` until it says.
     page_starred: Option<bool>,
-    /// When the page was published, in milliseconds since the epoch (`readVisualPageSource`'s
-    /// `createdAtMs`, a gxserver from 2026-11-25 on), for the ⋯ menu's age; `None` until it says.
-    page_created_ms: Option<i64>,
     /// The page's theme while the reader may switch it, as the page last said (`more_menu.rs`
-    /// reads it when the menu opens), for the menu's Dark and Light; `None` hides them.
+    /// reads it when the menu opens), for the menu's Light theme switch; `None` hides it.
     page_theme: Option<&'static str>,
     /// The press in another window counted last, so the same press is never counted twice.
     counted_press: Option<Instant>,
@@ -431,7 +428,6 @@ impl GpuiVisualPageModalWindow {
             snooze_popover: None,
             page_session: None,
             page_starred: None,
-            page_created_ms: None,
             page_theme: None,
             more_button: Rc::default(),
             refreshing: false,

@@ -38,9 +38,7 @@ struct HeldPoint {
 /// The form a transcript action answers in place, when it is one that holds the transcript.
 pub(super) fn holding_form(action: &Value) -> Option<&str> {
     match action["type"].as_str()? {
-        "inlineAnswer" | "inlineAnswerChange" | "formSend" | "formSkipAll" => {
-            action["form"].as_str()
-        }
+        "inlineAnswer" | "inlineAnswerChange" | "formSend" => action["form"].as_str(),
         // The reader's own words from the Reply popover: by its form, or its tag alone.
         "inlineAnswerText" => action["form"].as_str().or(action["tag"].as_str()),
         _ => None,
@@ -279,7 +277,6 @@ mod tests {
             "inlineAnswerChange",
             "inlineAnswerText",
             "formSend",
-            "formSkipAll",
         ] {
             assert_eq!(
                 holding_form(&json!({"type": kind, "form": "f1", "choice": 0})),

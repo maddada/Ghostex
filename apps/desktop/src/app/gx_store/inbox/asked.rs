@@ -1,5 +1,5 @@
-//! The Live pages whose reader just asked for a change: their rows leave the Inbox, and its
-//! counts, on the press. gxserver may still be out of reach then, and lists the page as waiting
+//! The Live pages whose reader just sent their answers or asked for a change: their rows leave the
+//! Inbox, and its counts, on the press. gxserver may still be out of reach then, and lists the page as waiting
 //! until it has the request (CDXC:LivePages 2026-12-24 in server/src/visual_pages/change_send.rs).
 
 use ghostex_gx_core::MachineId;
@@ -18,7 +18,7 @@ pub(super) struct AskedPage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PageAsk {
     OnItsWay,
-    /// gxserver has it.
+    /// gxserver has the answers or the request.
     Taken,
     /// It failed or was let go of: the page waits on the reader again.
     NotSent,
@@ -70,6 +70,7 @@ impl GhostexGpuiApp {
                 taken: (ask == PageAsk::Taken).then_some(inbox.calls),
             });
         }
+        self.inbox_run_page_asked(page_id, ask != PageAsk::NotSent);
         self.gx_store_join_inbox(cx);
         if ask != PageAsk::OnItsWay {
             let online: Vec<MachineId> = self
@@ -81,7 +82,7 @@ impl GhostexGpuiApp {
                 .map(|(machine, _)| machine.clone())
                 .collect();
             for machine in online {
-                self.gx_store_refresh_inbox(machine, cx);
+                self.gx_store_read_inbox(machine, super::RETRY_FIRST, true, cx);
             }
         }
     }

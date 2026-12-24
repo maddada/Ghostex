@@ -1,15 +1,15 @@
 //! Preview of the Ghostex page window's ⋯ menu open under its button: the band's round controls
 //! (⋯, Hide, close) at the band's sizes, and the menu panel the app draws
-//! (`visual_page_modal/more_menu_panel.rs`) with its Snooze lengths open, placed as `more_menu.rs`
+//! (`visual_page_modal/more_menu_panel.rs`) with its More panel open, placed as `more_menu.rs`
 //! places them (right edge on the ⋯ button's, 6pt below it), in the frosted colours of
 //! `more_menu.rs` `menu_ink`. The app's macOS window shadow is stood in for by a drawn one, and the
 //! glass shows the preview's backdrop unblurred. Run it with
 //! `GHOSTEX_NATIVE_MODAL_DEMO=page-window-menu` (`GHOSTEX_NATIVE_MODAL_DEMO_THEME=light` for light;
-//! `GHOSTEX_NATIVE_MODAL_DEMO_STATE=hover` marks Star page as if hovered).
+//! `GHOSTEX_NATIVE_MODAL_DEMO_STATE=hover` marks Copy reference as if hovered).
 use super::page_band_geometry::{CONTROL_INSET, CONTROL_SIZE, PAGE_BAND_HEIGHT};
 use super::page_window_menu_panel::{
-    MENU_RADIUS, MENU_WIDTH, MenuInk, SUBMENU_WIDTH, first_row_top, height, menu_lines, panel,
-    snooze_lines,
+    MENU_RADIUS, MENU_WIDTH, MORE_WIDTH, MenuInk, MenuOffers, MoreAction, height, menu_lines,
+    more_lines, panel, row_actions, row_top,
 };
 use gpui::{
     App, AppContext as _, BoxShadow, Context, Hsla, IntoElement, ParentElement as _, Render,
@@ -46,6 +46,7 @@ fn control(icon: &'static str, pressed: bool, light: bool) -> impl IntoElement {
 fn ink(light: bool) -> MenuInk {
     if light {
         MenuInk {
+            light,
             foreground: rgb(0x18181b).into(),
             muted: rgb(0x71717b).into(),
             icon: rgb(0x3f3f46).into(),
@@ -57,6 +58,7 @@ fn ink(light: bool) -> MenuInk {
         }
     } else {
         MenuInk {
+            light,
             foreground: rgb(0xf4f4f5).into(),
             muted: rgb(0xa6a6ae).into(),
             icon: rgb(0xd4d4d8).into(),
@@ -114,30 +116,33 @@ impl Render for PageWindowMenuDemo {
         let more_right = WIDTH - CONTROL_INSET - 2.0 * (CONTROL_SIZE + 6.0);
         let menu_left = more_right - MENU_WIDTH;
         let menu_top = CONTROL_INSET + CONTROL_SIZE + 6.0;
-        let lines = menu_lines(
-            "Sidebar cleanup",
-            Some("2h ago"),
-            true,
-            Some(false),
-            (true, true),
-            true,
-            false,
-            true,
-            Some(if light { "light" } else { "dark" }),
-        );
-        let sub_lines = snooze_lines();
-        let sub_top = menu_top + first_row_top(&lines) - first_row_top(&sub_lines);
+        let offers = MenuOffers {
+            snooze: true,
+            dismiss: true,
+            copy_reference: true,
+            starred: Some(false),
+            light: Some(light),
+            ..MenuOffers::default()
+        };
+        let lines = menu_lines(offers);
+        let more = row_actions(&lines)
+            .iter()
+            .position(|row| *row == Some(MoreAction::More))
+            .unwrap_or_default();
+        let sub_lines = more_lines(offers);
+        let sub_top = menu_top + row_top(&lines, more) - row_top(&sub_lines, 0);
+        let hovered_top = row_top(&lines, 2);
         let menu_height = height(&lines);
         let sub_height = height(&sub_lines);
         let mut menu = panel(
             "visual-page-more-menu",
             ink,
             lines,
-            Some(0),
+            Some(more),
             std::rc::Rc::new(|_, _| {}),
         );
         if self.hover {
-            // Star page under the pointer, drawn as the row's hover draws it.
+            // Copy reference under the pointer, drawn as the row's hover draws it.
             menu = div()
                 .relative()
                 .size_full()
@@ -147,17 +152,7 @@ impl Render for PageWindowMenuDemo {
                         .absolute()
                         .left(px(7.0))
                         .right(px(7.0))
-                        .top(px(first_row_top(&menu_lines(
-                            "",
-                            None,
-                            true,
-                            Some(false),
-                            (true, true),
-                            true,
-                            false,
-                            true,
-                            None,
-                        )) + 32.0))
+                        .top(px(hovered_top))
                         .h(px(32.0))
                         .rounded(px(8.0))
                         .bg(ink.hover),
@@ -218,18 +213,18 @@ impl Render for PageWindowMenuDemo {
                     .shadow(soft_shadow(light))
                     .child(menu),
             )
-            // The Snooze lengths, beside the Snooze row toward the page (more_menu.rs).
+            // The More panel, beside the More row toward the page (more_menu.rs).
             .child(
                 div()
                     .absolute()
-                    .left(px(menu_left - SUBMENU_WIDTH - 4.0))
+                    .left(px(menu_left - MORE_WIDTH - 4.0))
                     .top(px(sub_top))
-                    .w(px(SUBMENU_WIDTH))
+                    .w(px(MORE_WIDTH))
                     .h(px(sub_height))
                     .rounded(px(MENU_RADIUS))
                     .shadow(soft_shadow(light))
                     .child(panel(
-                        "visual-page-snooze-menu",
+                        "visual-page-more-submenu",
                         ink,
                         sub_lines,
                         None,

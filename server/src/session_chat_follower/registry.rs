@@ -224,6 +224,7 @@ pub(crate) fn sync_session_chat_follower_for_session(
                     working: session_chat_hook_working(&session),
                     agent_session_id: read_runtime_text(&session, "agentSessionId"),
                     agent_session_path: read_runtime_text(&session, "agentSessionPath"),
+                    native: crate::acp::session_is_acp(&session),
                 })
             };
             read().unwrap_or_default()

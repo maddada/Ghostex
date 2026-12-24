@@ -147,7 +147,10 @@ pub(super) async fn route(
     let (state, headers, body_json) = (state.clone(), headers.clone(), body_json.clone());
     let read = path == INBOX_READ_ENDPOINT;
     let result = tokio::spawn(async move {
-        if read {
+        if read && body_json["params"]["fresh"] == true {
+            // Something just happened in a chat, a sent Live page: the last look is too old.
+            inbox_list::refresh(&state).await
+        } else if read {
             inbox_list::wanted(&state).await
         } else {
             update(&state, &headers, &body_json).await

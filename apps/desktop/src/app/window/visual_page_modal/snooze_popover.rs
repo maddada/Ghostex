@@ -3,6 +3,7 @@
 //! drawn in the page window can sit above its page, so the picker has a small window of its own.
 //! Back puts the menu and its lengths back; a click away only closes the picker.
 use super::more_menu::{OpenMoreMenu, menu_ink};
+use super::more_menu_panel::MoreAction;
 use super::more_menu_panel::{MENU_RADIUS, frame};
 use super::{GpuiVisualPageModalWindow, VisualPageModalCommand};
 use crate::app::native_chat::child_window::{content_bounds, window_native_view};
@@ -79,7 +80,7 @@ impl GpuiVisualPageModalWindow {
             return;
         }
         self.more_menu = Some(OpenMoreMenu {
-            snooze: true,
+            open: Some(MoreAction::Snooze),
             ..menu
         });
         self.show_more_menu(cx);

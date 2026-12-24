@@ -1,7 +1,8 @@
-/* CDXC:SessionChat 2026-12-23 DECISION: User: "For this bar that we show floating at the bottom in live pages, I don't like it. It's covering up part of the screen, and there's margin below it, taking up space ... Actually, it can be on the top, opposite of the side that has those close/minimize buttons." On the page "Live pages: where the send bar goes" the user picked "A. Top, across from the window buttons" for the computer (Q2370) and "A. Flat on the bottom" for the phone (Q2371). Supersedes the 2026-12-16 DECISION ("should be just 1 floating near the bottom one"): there is still just one bar, but it never floats over the page and nothing is kept free at the bottom on a computer.
+/* CDXC:SessionChat 2026-12-23 DECISION: User: "For this bar that we show floating at the bottom in live pages, I don't like it. It's covering up part of the screen, and there's margin below it, taking up space ... Actually, it can be on the top, opposite of the side that has those close/minimize buttons." On the page "Live pages: where the send bar goes" the user picked "A. Top, across from the window buttons" for the computer (Q2370) and "A. Flat on the bottom" for the phone (Q2371). Supersedes the 2026-12-16 DECISION ("should be just 1 floating near the bottom one"): there is still just one bar, but it never floats over the page, except for Submit (next).
+   CDXC:SessionChat 2026-12-24 DECISION: User, of that row: "please mirror the order of these buttons here on the left when the close button is set to appear on the right side" and "take out the submit button from being shown there and instead have it floating on top of the page on the bottom right so i can click it any time and it's in the right spot"; then, on the page "Live page buttons: what I understood" (Q2616, Q2617): "in the smaller widths it's fine for the submit button to be floating above the content as long as when we reach the end it gets it's own row ... so it doesn't cover the last text/content of the page", the phone's bar stays as it is, and "let's please fully remove the "skip all" action i think it's useless. (for desktop and mobile)". So on a computer Submit is one button that stays at the bottom right (`gx-float`) and the page ends above it (`data-gx-float`); the row reads outwards from the edge the same way on both sides (`seat`). Supersedes Submit in the top row and its second copy at the page's end.
    Where it is drawn (`data-gx-bar` on <html>): `window`, the page's window draws it in its own row of round buttons (`__ghostexHostBar`, apps/desktop/src/app/window/visual_page_modal/send_bar.js); `top`, a thin row the page draws itself where there is no such row (a browser, the Files view, Catch up, and the page windows of older apps); `bottom`, flat on the bottom edge of a phone.
    The buttons in the page stay the real ones wherever they are drawn: the window shows a copy of the bar's children (`items`) and presses them through `barPress`, so a button added to the bar shows up in every place, the installed apps included. Give it `data-gx-item="<id>"`, and its words through `barText(el, long, short)`.
-   What gives way when the row is tight (`data-gx-fold`, one step at a time): the (i), Ask for changes and then Skip all into the ⋯ menu, the count's long words, the main button's long words.
+   What gives way when the row is tight (`data-gx-fold`, one step at a time): the (i), Ask for changes into the ⋯ menu, nothing at step 3 (Skip all's until 2026-12-24; the windows of installed apps count it), the count's long words, the main button's long words.
    SEE-ALSO: apps/desktop/src/app/window/visual_page_modal/send_bar.rs (the window's drawing and the same steps). */
 function barText(e,long,short){
   if(short==null)short=long;
@@ -16,24 +17,23 @@ function sendBar(root,bar,send,label,count,status,info,panels){
   var fold=0,place="",closed=false,told="",LAST=5,view=window.visualViewport,lift=0,zoomKept=false;
   bar.setAttribute("role","group");bar.setAttribute("aria-label","Send your answers");
   var more=el("button","gx-bar-more");more.type="button";more.setAttribute("aria-label","More");more.setAttribute("aria-haspopup","menu");more.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
-  var menu=el("div","gx-bar-menu"),noteCard=el("div","gx-bar-note"),line=el("div","gx-bar-line"),end=el("div","gx-end"),endButton=el("button","gx-end-button");
-  menu.hidden=noteCard.hidden=end.hidden=true;menu.setAttribute("role","menu");noteCard.setAttribute("role","status");endButton.type="button";end.append(endButton);
+  var menu=el("div","gx-bar-menu"),noteCard=el("div","gx-bar-note"),line=el("div","gx-bar-line"),float=el("div","gx-float");
+  menu.hidden=noteCard.hidden=float.hidden=true;menu.setAttribute("role","menu");noteCard.setAttribute("role","status");
   bar.insertBefore(more,send);panels.classList.add("gx-bar-panels");panels.append(menu,noteCard);
-  root.append(end);document.body.append(bar,panels,line);
-  endButton.addEventListener("click",function(){send.click();});
-  function foldable(){return ["gx-ask-changes","gx-skip-all"].map(function(c){return bar.querySelector("."+c);}).filter(function(b){return b&&!(askInMenu()&&b.classList.contains("gx-ask-changes"));});}
+  document.body.append(float,bar,panels,line);
+  function foldable(){var ask=bar.querySelector(".gx-ask-changes");return ask&&!askInMenu()?[ask]:[];}
   function away(b){return !b.offsetWidth;}
   /* The ⋯ of a row the page draws itself holds what the row had no room for. The window has its own ⋯ menu. */
   more.addEventListener("click",function(){
     if(!menu.hidden){menu.hidden=true;return;}
     menu.textContent="";
-    foldable().filter(away).forEach(function(b){var row=el("button",null,b.textContent+(b.classList.contains("gx-ask-changes")?"\u2026":""));row.type="button";row.disabled=b.disabled;row.setAttribute("role","menuitem");row.addEventListener("click",function(){menu.hidden=true;b.click();});menu.append(row);});
+    foldable().filter(away).forEach(function(b){var row=el("button",null,b.textContent+"\u2026");row.type="button";row.disabled=b.disabled;row.setAttribute("role","menuitem");row.addEventListener("click",function(){menu.hidden=true;b.click();});menu.append(row);});
     noteCard.hidden=true;menu.hidden=!menu.children.length;if(!menu.hidden)menu.firstChild.focus();
   });
   document.addEventListener("click",function(e){
     if(!menu.hidden&&!menu.contains(e.target)&&!more.contains(e.target))menu.hidden=true;
     /* The row keeps the short words, with the sentence as their tooltip. */
-    if(!noteCard.hidden&&!noteCard.contains(e.target)&&!bar.contains(e.target)&&!end.contains(e.target))noteCard.hidden=true;
+    if(!noteCard.hidden&&!noteCard.contains(e.target)&&!bar.contains(e.target)&&!float.contains(e.target))noteCard.hidden=true;
   });
   document.addEventListener("keydown",function(e){
     if(e.key!=="Escape")return;
@@ -53,10 +53,10 @@ function sendBar(root,bar,send,label,count,status,info,panels){
     return"top";
   }
   function set(name,value){if(value==null)html.removeAttribute(name);else if(html.getAttribute(name)!==value)html.setAttribute(name,value);}
-  function shorten(){[count,status].forEach(function(e){if(e.__gxLong==null)return;var t=fold>=4?e.__gxShort:e.__gxLong;if(e.textContent!==t)e.textContent=t;});var l=fold>=5?label.__gxShort:label.__gxLong;if(l!=null&&label.textContent!==l)label.textContent=l;}
+  function shorten(){[count,status].forEach(function(e){if(e.__gxLong==null)return;var t=fold>=4?e.__gxShort:e.__gxLong;if(e.textContent!==t)e.textContent=t;});var l=place==="bottom"&&fold>=5?label.__gxShort:label.__gxLong;if(l!=null&&label.textContent!==l)label.textContent=l;}
   function setFold(n){
     fold=n;bar.setAttribute("data-gx-fold",String(n));shorten();
-    var hidden=!host&&foldable().some(function(b){return n>=(b.classList.contains("gx-ask-changes")?2:3);});
+    var hidden=!host&&n>=2&&foldable().length>0;
     bar.classList.toggle("gx-has-more",hidden);
   }
   function fits(){
@@ -77,7 +77,7 @@ function sendBar(root,bar,send,label,count,status,info,panels){
     Array.prototype.forEach.call(document.querySelectorAll("[data-gx-edge]"),function(e){var o=e.__gxEdge;if(o){if(o[1])e.style.setProperty(o[0],o[1],o[2]);else e.style.removeProperty(o[0]);}e.removeAttribute("data-gx-edge");});
     if(!side)return;
     Array.prototype.forEach.call(document.body.querySelectorAll("*"),function(e){
-      if(e===bar||e===panels||e===line||bar.contains(e)||panels.contains(e)||/^gx-/.test(e.id)||/(^| )gx-(outside-bar|review-info)/.test(e.className&&e.className.baseVal==null?e.className:""))return;
+      if(e===bar||e===float||e===panels||e===line||bar.contains(e)||panels.contains(e)||/^gx-/.test(e.id)||/(^| )gx-(outside-bar|review-info)/.test(e.className&&e.className.baseVal==null?e.className:""))return;
       var cs=getComputedStyle(e);if(cs.position!=="sticky"&&cs.position!=="fixed")return;
       var at=parseFloat(cs[side]);if(!(at>=0&&at<60))return;
       if(cs.position==="fixed"){if(side==="top"?e.getBoundingClientRect().top>60:e.getBoundingClientRect().bottom<innerHeight-60)return;}
@@ -91,10 +91,10 @@ function sendBar(root,bar,send,label,count,status,info,panels){
     var said=bar.classList.contains("gx-said");
     return Array.prototype.map.call(bar.children,function(c){
       if(c===more||c.hidden||c===count&&(said||!count.__gxLong)||c===status&&!said||c===info&&(said||closed))return null;
-      var words=c===send?label:c,button=c.tagName==="BUTTON",long=words.__gxLong!=null?words.__gxLong:words.textContent.trim();
-      return{id:c.getAttribute("data-gx-item"),kind:c===info?"info":c===send?"primary":button?"button":"text",label:c===info?c.getAttribute("aria-label"):long,short:words.__gxShort!=null?words.__gxShort:long,
+      var button=c.tagName==="BUTTON",long=c.__gxLong!=null?c.__gxLong:c.textContent.trim();
+      return{id:c.getAttribute("data-gx-item"),kind:c===info?"info":button?"button":"text",label:c===info?c.getAttribute("aria-label"):long,short:c.__gxShort!=null?c.__gxShort:long,
         tone:c.classList.contains("gx-error")?"error":c.classList.contains("gx-all")?"good":"",disabled:!!c.disabled,tip:c.getAttribute("data-gx-tip")||"",keys:c.getAttribute("data-gx-tip-keys")||"",
-        focused:document.activeElement===c&&c.matches(":focus-visible")||c.classList.contains("gx-step-on"),away:c===send&&bar.classList.contains("gx-end-on")};
+        focused:document.activeElement===c&&c.matches(":focus-visible")};
     }).filter(function(i){return i&&i.id;});
   }
   /* The window's own round buttons come after the bar for the Tab key too: the page has the keyboard, so it holds a button for each, unseen, and the window draws the focus on the real one and presses it. */
@@ -105,36 +105,36 @@ function sendBar(root,bar,send,label,count,status,info,panels){
     windowKeys.addEventListener("focusin",function(){tell();});windowKeys.addEventListener("focusout",function(){setTimeout(tell,0);});
   }
   function tell(){if(!host)return;var f=document.activeElement,s=JSON.stringify({items:items(),button:windowKeys&&windowKeys.contains(f)?f.getAttribute("data-gx-window"):""});if(s!==told){told=s;host(s);}}
-  /* At the end of a page that scrolls, the main button is where the reader finished; the row's own keeps its place, empty, while that one shows. Whether the page scrolls is asked without the end button, or it would flip the answer itself. */
-  function syncEnd(){
-    var se=document.scrollingElement||html,room=end.hidden?0:end.offsetHeight+(parseFloat(getComputedStyle(root).rowGap)||0);
-    var show=!closed&&place!=="bottom"&&!bar.hasAttribute("data-gx-preview-hidden")&&se.scrollHeight-room>innerHeight+1;
-    if(end.hidden===show)end.hidden=!show;
-    if(!show)bar.classList.remove("gx-end-on");
-    if(label.__gxLong!=null&&endButton.textContent!==label.__gxLong)endButton.textContent=label.__gxLong;
-    endButton.disabled=send.disabled;
-    ["data-gx-tip","data-gx-tip-keys"].forEach(function(a){var v=send.getAttribute(a);if(v==null)endButton.removeAttribute(a);else if(endButton.getAttribute(a)!==v)endButton.setAttribute(a,v);});
+  /* Submit floats at the page's bottom right, or sits in a phone's bar. The rest of the row is in the order the reader sees it, so the Tab key follows it: the count is always furthest from the window's edge. Nothing is moved that is in its place already, which would take the focus from it. */
+  function seat(){
+    var low=place==="bottom",order=[count,status,info,bar.querySelector(".gx-ask-changes"),more].filter(Boolean),held=document.activeElement;
+    if(!low&&html.getAttribute("data-gx-controls")==="right")order.reverse();
+    if(low)order.push(send);else if(send.parentNode!==float)float.append(send);
+    if(order.some(function(c,i){return bar.children[i]!==c;}))bar.append.apply(bar,order);
+    if(held&&held!==document.activeElement&&(bar.contains(held)||float.contains(held)))held.focus({preventScroll:true});
+    /* An answered page has nothing left to press; Send again brings the button back. */
+    float.hidden=low||closed&&send.disabled||bar.hasAttribute("data-gx-preview-hidden");
+    set("data-gx-float",float.hidden?null:"");
   }
   var WATCH={subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["class","hidden","disabled","data-gx-tip","data-gx-tip-keys","data-gx-preview-hidden"]};
   var watch=new MutationObserver(render);
+  function look(){watch.observe(bar,WATCH);watch.observe(float,WATCH);}
   function render(){
     watch.disconnect();
-    var p=placeNow(),moved=p!==place;place=p;set("data-gx-bar",p);liftBar();
+    var p=placeNow(),moved=p!==place;place=p;set("data-gx-bar",p);seat();liftBar();
     if(!host){var from=p==="bottom"?2:0;for(var n=from;n<=LAST;n++){setFold(n);if(fits())break;}
       if(!menu.hidden&&!bar.classList.contains("gx-has-more"))menu.hidden=true;}
     else shorten();
     if(p==="bottom")html.style.setProperty("--gx-bar-bottom",bar.offsetHeight+"px");else html.style.removeProperty("--gx-bar-bottom");
     if(moved){paint();clearEdge();}
-    syncEnd();tell();
-    watch.observe(bar,WATCH);
+    tell();
+    look();
   }
-  if(window.IntersectionObserver)new IntersectionObserver(function(all){bar.classList.toggle("gx-end-on",all[all.length-1].isIntersecting&&!end.hidden);},{rootMargin:"0px 0px -10px 0px"}).observe(end);
   function scrolled(){set("data-gx-scrolled",(document.scrollingElement||html).scrollTop>2?"":null);}
   addEventListener("scroll",scrolled,{passive:true});addEventListener("load",function(){clearEdge();render();});
-  if(window.ResizeObserver)new ResizeObserver(syncEnd).observe(document.body);
   if(document.fonts&&document.fonts.ready)document.fonts.ready.then(render);
   new MutationObserver(paint).observe(html,{attributes:true,attributeFilter:["data-gx-theme","data-gx-glass","style"]});
-  new MutationObserver(render).observe(html,{attributes:true,attributeFilter:["data-gx-ask-menu"]});
+  new MutationObserver(render).observe(html,{attributes:true,attributeFilter:["data-gx-ask-menu","data-gx-controls"]});
   bar.addEventListener("focusin",tell);bar.addEventListener("focusout",function(){setTimeout(tell,0);});
   /* CDXC:SessionChat 2026-12-24 DECISION: User, of a phone: "When I type in that thing, then it hides the bottom bar for the submit. So I need to click outside that text box in order to get it back so I can click submit. So please fix this." The phone's bar never steps aside for typing: it sits right above the keyboard, and the box being typed in scrolls clear of it. Supersedes hiding it while a box has the focus (#2150).
      A web view that shrinks for its keyboard needs nothing here. One that only shows less of the page (iPhone, a phone's browser) leaves a bar on the bottom edge behind the keyboard, so it is lifted by what the visual viewport lost. The focus is never asked: a press on Submit takes it from the box, and a bar that moved then would lose the press. An iPhone also zooms into a small box and stays zoomed when the keyboard goes, so until it zooms out the bar takes the part of the page that shows; a zoom the reader makes on their own leaves the bar alone. */
@@ -188,10 +188,10 @@ function sendBar(root,bar,send,label,count,status,info,panels){
   addEventListener("resize",resized);
   document.addEventListener("focusin",function(){requestAnimationFrame(clearOfBar);});
   document.addEventListener("input",function(){requestAnimationFrame(clearOfBar);});
-  window.__ghostexKit.barPress=function(id){var b=Array.prototype.filter.call(bar.children,function(c){return c.getAttribute("data-gx-item")===id;})[0];if(!b||b.disabled)return false;b.click();return true;};
+  window.__ghostexKit.barPress=function(id){var b=Array.prototype.filter.call(bar.children,function(c){return c.getAttribute("data-gx-item")===id;})[0];if(!b||b.disabled)return false;if(window.ghostex&&ghostex.__press)ghostex.__press();b.click();return true;};
   /* The window says how much it folded, so Tab skips what it does not show. */
-  window.__ghostexKit.barFold=function(n){n=Math.max(0,Math.min(LAST,n|0));if(host&&n!==fold){watch.disconnect();setFold(n);watch.observe(bar,WATCH);}};
+  window.__ghostexKit.barFold=function(n){n=Math.max(0,Math.min(LAST,n|0));if(host&&n!==fold){watch.disconnect();setFold(n);look();}};
   if(windowKeys)document.body.append(windowKeys);
   setFold(0);resized();scrolled();
-  return{say:say,close:function(){closed=true;menu.hidden=true;render();},open:function(){closed=false;render();},render:render,main:function(){return end.hidden?send:endButton;}};
+  return{say:say,close:function(){closed=true;menu.hidden=true;render();},open:function(){closed=false;render();},render:render,main:function(){return send;}};
 }

@@ -161,6 +161,29 @@ pub(crate) fn mark_notification_feed_row_read(db: &Connection, id: &str) -> Doma
     Ok(())
 }
 
+/// The id, kind and body of the session's newest row, while the user has not read it.
+pub(super) fn newest_unread_row(
+    db: &Connection,
+    session_id: &str,
+) -> DomainResult<Option<(String, String, String)>> {
+    db.query_row(
+        "SELECT id, kind, body FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL ORDER BY createdAt DESC, id DESC LIMIT 1",
+        params![session_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+    .optional()
+    .map_err(sql_error)
+}
+
+pub(super) fn set_row_body(db: &Connection, id: &str, body: &str) -> DomainResult<()> {
+    db.execute(
+        "UPDATE notification_feed SET body = ?1 WHERE id = ?2",
+        params![body, id],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
 /// Insert a row beside the session's unread rows instead of superseding them: only an earlier
 /// unread row with the same title goes. For news about a chat that is not about its agent (a
 /// Ghostex Collab guest joining, `collab_shim::http`, `notify_guest_joined`), which must not hide an
@@ -645,6 +668,19 @@ fn approval_waits(db: &Connection, project_id: &str, session_id: &str) -> Domain
         }))
 }
 
+/// What the card says that a safety check left in the row's chat (model_switch_question.rs), which
+/// waits for the user as an approval does.
+fn safety_card_title(db: &Connection, row: &Value) -> DomainResult<Option<String>> {
+    let (Some(project_id), Some(session_id)) =
+        (row["projectId"].as_str(), row["sessionId"].as_str())
+    else {
+        return Ok(None);
+    };
+    Ok(DomainRepository::new(db, "")
+        .get_session(project_id, session_id)?
+        .and_then(|session| crate::model_switch_question::open_card_title(&session)))
+}
+
 fn approval_row_waits(
     db: &Connection,
     id: &str,
@@ -859,7 +895,9 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
             item["seen"] = Value::Bool(is_seen);
             item["awaitingApproval"] = Value::Bool(true);
             item["kind"] = Value::String(NOTIFICATION_FEED_KIND_NEEDS_INPUT.to_string());
-            if item["body"]
+            if let Some(title) = safety_card_title(db, &item)? {
+                item["body"] = Value::String(title);
+            } else if item["body"]
                 .as_str()
                 .is_none_or(|body| !body.contains("approval"))
             {

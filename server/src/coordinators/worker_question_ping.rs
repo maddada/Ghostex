@@ -181,7 +181,7 @@ struct BlockingQuestion {
 }
 
 /// The stored question card the session shows, when that card is what its coordinator's report
-/// names: not a Connectors card or an approval (relayed at once, relay.rs), not a secret or a
+/// names: not a card only the user answers or an approval (relayed at once, relay.rs), not a secret or a
 /// screen wait, and only while the session runs.
 fn stored_question(session: &Value) -> Option<BlockingQuestion> {
     if crate::presentation::effective_lifecycle_state(session) != "running" {
@@ -189,7 +189,7 @@ fn stored_question(session: &Value) -> Option<BlockingQuestion> {
     }
     let stored = crate::agents::session_chat_prompt_setting(session)?;
     let prompt = crate::session_chat::parse_stored_session_chat_prompt(&stored)?;
-    if crate::connectors::is_connector_card(&prompt) {
+    if super::is_users_card(&prompt) {
         return None;
     }
     let SessionChatInteractivePrompt::Question {

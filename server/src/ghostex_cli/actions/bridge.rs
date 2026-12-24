@@ -310,7 +310,7 @@ pub(super) fn normalize_required_project_id(
     .to_string();
     if project_id.is_empty() {
         return Err(CliError::Other(format!(
-            "{command_name} requires --project-id until gxserver active-project routing lands."
+            "{command_name} needs a project: add --project-id <id>. Run `ghostex projects` to see the ids."
         )));
     }
     Ok(project_id)
