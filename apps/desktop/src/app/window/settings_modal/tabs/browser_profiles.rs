@@ -506,7 +506,12 @@ impl Render for BrowserProfilesTab {
                     div()
                         .text_size(px(13.0))
                         .text_color(hsla(p.muted))
-                        .child(ghostex_i18n::tr("Reading your Browser profiles…")),
+                        // The web page has no Browser view, so no profiles ever come.
+                        .child(if cfg!(ghostex_web) {
+                            ghostex_i18n::tr("Browser profiles are in the Ghostex app. Open Settings there to change them.")
+                        } else {
+                            ghostex_i18n::tr("Reading your Browser profiles…")
+                        }),
                 )),
                 Some(profiles) => {
                     for profile in profiles {

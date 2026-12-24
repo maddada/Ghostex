@@ -217,6 +217,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             let raw_reply = action.param("reply").and_then(Value::as_str);
             effects.extend(crate::questions::later::reply(
                 state,
+                context,
                 field("id"),
                 field("text"),
                 raw_reply,
