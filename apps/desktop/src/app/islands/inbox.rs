@@ -3,20 +3,24 @@
 //! opened in the strip, on Escape and on its row in the sidebar. Classic's own (claude_web/takeover.rs
 //! `TakeoverPage::Inbox`) knows nothing of it, so each window shows the one opened there.
 
-use ghostex_islands_core::metrics::RADIUS;
+use ghostex_islands_core::metrics::{HEADER_H, RADIUS};
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, Styled as _, Window, div, px,
+    IntoElement as _, ParentElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 
 use super::chats::shell_id;
 use crate::GhostexGpuiApp;
-use crate::app::element::{GroundCards, work_area_ground_card};
+use crate::app::element::{
+    GroundCards, WorkAreaCardNotch, island_step_fill, island_step_overlay, work_area_ground_card,
+};
 use crate::app::helpers::{
-    WORK_AREA_FRAME_MARGIN, work_area_frame_border_color, workspace_column_background,
+    WORK_AREA_FRAME_BORDER, WORK_AREA_FRAME_MARGIN, work_area_frame_border_color,
+    workspace_column_background,
 };
 use crate::app::model::TerminalSessionId;
-use crate::app::native_inbox::InboxPage;
+use crate::app::native_inbox::{InFlow, InboxPage};
 
 impl GhostexGpuiApp {
     /// The Inbox of this window's strip, while it is up and the window shows the strip.
@@ -51,14 +55,26 @@ impl GhostexGpuiApp {
         self.islands_inbox().map(|page| page.read(cx).focus.clone())
     }
 
-    /// `left` is where the strip rests from the sidebar's edge.
+    /// `left` is where the strip rests from the sidebar's edge. Like an island, the Inbox steps around
+    /// the window's lights (`notch`) with nothing beside the rail under them.
     pub(super) fn render_islands_inbox(
         &mut self,
         left: f32,
+        notch: Option<WorkAreaCardNotch>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.islands_inbox()?;
+        // Its line is where a chat's bar ends, inside the card's border.
+        let in_flow = Some(InFlow {
+            height: HEADER_H - WORK_AREA_FRAME_BORDER,
+            past_lights: notch.map_or(0.0, |notch| notch.width),
+        });
+        self.islands_inbox()?.clone().update(cx, |page, cx| {
+            if page.in_flow != in_flow {
+                page.in_flow = in_flow;
+                cx.notify();
+            }
+        });
         let ground = self.islands.inbox_ground.clone();
         ground.borrow_mut().clear();
         let page = self.render_inbox_page(window, cx);
@@ -74,15 +90,24 @@ impl GhostexGpuiApp {
             .id("islands-inbox")
             .rounded(px(RADIUS))
             .overflow_hidden()
-            .bg(workspace_column_background())
             .border_1()
-            .border_color(work_area_frame_border_color())
+            .map(|card| match notch {
+                Some(_) => card.border_color(gpui::transparent_black()),
+                None => card
+                    .bg(workspace_column_background())
+                    .border_color(work_area_frame_border_color()),
+            })
             .child(page);
         let both = div()
             .absolute()
             .size_full()
             .child(place().child(work_area_ground_card(ground, px(RADIUS))))
-            .child(card);
+            .children(notch.map(|notch| place().child(island_step_fill(notch, RADIUS))))
+            .child(card)
+            .children(notch.map(|notch| {
+                let line = work_area_frame_border_color();
+                place().child(island_step_overlay(notch, RADIUS, line))
+            }));
         Some(both.into_any_element())
     }
 

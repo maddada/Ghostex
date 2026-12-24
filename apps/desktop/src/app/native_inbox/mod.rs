@@ -20,6 +20,8 @@ mod render;
 mod rows;
 mod tour;
 
+#[cfg(not(ghostex_web))]
+pub(crate) use page::InFlow;
 pub(crate) use page::InboxPage;
 pub(crate) use tour::InboxTour;
 
