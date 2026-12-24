@@ -121,7 +121,10 @@ pub(super) fn still_button(
     let tip = SharedString::from(if keys.is_empty() {
         label.clone()
     } else {
-        format!("{label} ({keys})")
+        format!(
+            "{label} ({})",
+            crate::hotkey_label::terminal_overlay_hotkey_chord_label(keys)
+        )
     });
     div()
         .id(id)
@@ -243,14 +246,14 @@ impl IslandsStage {
                     .opacity(0.0)
                     .group_hover(BAR_GROUP, |buttons| buttons.opacity(1.0))
                     .when(fills, |buttons| {
-                        let fill = button("fill", icon, 15.0, BUTTON, label, "⌘⌥↩");
+                        let fill = button("fill", icon, 15.0, BUTTON, label, "cmd+alt+enter");
                         buttons.child(fill.on_click(cx.listener(move |stage, _, _, cx| {
                             stage.act(Action::FocusTile(id), cx);
                             stage.act(Action::ToggleFill, cx);
                         })))
                     })
                     .child(
-                        button("close", "titlebar/x.svg", 15.0, BUTTON, "Close", "⌘W").on_click(
+                        button("close", "titlebar/x.svg", 15.0, BUTTON, "Close", "cmd+w").on_click(
                             cx.listener(move |_, _, _, cx| {
                                 cx.emit(CloseAsked(Action::CloseTile(id)));
                             }),

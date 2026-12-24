@@ -1335,7 +1335,7 @@ fn key_cap(key: &str, p: &ChatAppearance) -> AnyElement {
         .border_color(p.foreground.opacity(0.18))
         .text_size(px(11.0 * s))
         .text_color(p.card_muted)
-        .child(key.to_string())
+        .child(crate::hotkey_label::key_cap_label(key))
         .into_any_element()
 }
 

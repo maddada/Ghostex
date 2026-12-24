@@ -1,4 +1,4 @@
-use crate::hotkey_label::hotkey_label;
+use crate::hotkey_label::hotkey_words;
 use crate::json::J;
 use crate::rows::{row, section, Page, Section};
 use crate::Platform;
@@ -24,7 +24,7 @@ pub(crate) fn view_order(platform: Platform) -> Section {
         "viewOrder",
         "Views",
         vec![
-            row("titlebarViewOrder", "Arrange views", format!("Reorder built-in, extension, and custom views. New tabs open in this order, and {} through {} follow the tabs in the view panel.", hotkey_label("alt+1", platform), hotkey_label("alt+9", platform))),
+            row("titlebarViewOrder", "Arrange views", format!("Reorder built-in, extension, and custom views. New tabs open in this order, and {} through {} follow the tabs in the view panel.", hotkey_words("alt+1", platform), hotkey_words("alt+9", platform))),
         ],
     )
 }

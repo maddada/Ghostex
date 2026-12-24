@@ -377,11 +377,9 @@ impl ChatOptionMenuPanel {
                         .font_family(crate::app::native_chat::fonts::CHAT_MONO)
                         .text_size(px(11.0 * scale))
                         .text_color(palette.muted)
-                        .child(if crate::app::native_chat::keyboard::chat_mac_keys() {
-                            format!("⌥{slot}")
-                        } else {
-                            format!("Alt+{slot}")
-                        }),
+                        .child(crate::app::native_chat::keyboard::chat_chord_label(
+                            &format!("alt+{slot}"),
+                        )),
                 )
             })
             .when(starrable, |item| {

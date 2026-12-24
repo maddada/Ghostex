@@ -1,4 +1,4 @@
-//! A menu label with its action's letter underlined, and the keys that pick by letter
+//! The key a menu row shows at its right (its hotkey, or its action's letter), and the keys that pick by letter
 //! (gx-core `menu_letters`, which has the user's words and says which action gets which letter).
 //!
 //! CDXC:ContextMenus 2026-12-24 WHY: a letter only ever asks "Are you sure?"; Enter or a click
@@ -7,33 +7,47 @@
 
 use ghostex_gx_core::menu_letters::{MenuLetter, pressed_letter};
 use gpui::{
-    AnyElement, App, HighlightStyle, IntoElement, KeyDownEvent, Keystroke, SharedString,
-    Styled as _, StyledText, UnderlineStyle, Window, px,
+    App, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Keystroke, ParentElement as _,
+    SharedString, Styled as _, Window, div, px,
 };
 
-/// `label` as a menu row draws it, `letter` underlined.
-pub(crate) fn lettered_label(
-    label: impl Into<SharedString>,
+/// What a menu row shows in its key column: its own hotkey, else its letter as a capital.
+pub(crate) fn menu_row_key(
     letter: Option<MenuLetter>,
-) -> AnyElement {
-    let label = label.into();
-    let Some(range) = letter
-        .map(MenuLetter::range)
-        .filter(|range| label.get(range.clone()).is_some())
-    else {
-        return label.into_any_element();
-    };
-    let underlined = HighlightStyle {
-        underline: Some(UnderlineStyle {
-            thickness: px(1.0),
-            color: None,
-            wavy: false,
-        }),
-        ..HighlightStyle::default()
-    };
-    StyledText::new(label)
-        .with_highlights([(range, underlined)])
-        .into_any_element()
+    hotkey: Option<&str>,
+) -> Option<SharedString> {
+    hotkey
+        .filter(|hotkey| !hotkey.is_empty())
+        .map(|hotkey| hotkey.to_owned().into())
+        .or_else(|| letter.map(|letter| letter.letter.to_ascii_uppercase().to_string().into()))
+}
+
+/// The size of the text in the key column, before the menu's scale.
+pub(crate) const MENU_KEY_TEXT: f32 = 12.0;
+
+/// The key column's cell, which goes right after the row's label (a `flex_1`) and before the
+/// column of its arrow or tick, so every key of a menu ends at the same place.
+pub(crate) fn menu_key_cell(key: SharedString, foreground: Hsla, scale: f32) -> Div {
+    div()
+        .flex_none()
+        .pl(px(8.0 * scale))
+        .whitespace_nowrap()
+        .text_size(px(MENU_KEY_TEXT * scale))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(foreground.opacity(0.55))
+        .child(key)
+}
+
+/// A tile's letter, in the corner over its icon and label (the tile is `relative`).
+pub(crate) fn menu_tile_letter(letter: MenuLetter, foreground: Hsla, scale: f32) -> Div {
+    div()
+        .absolute()
+        .top(px(3.0 * scale))
+        .right(px(5.0 * scale))
+        .text_size(px(11.0 * scale))
+        .line_height(px(12.0 * scale))
+        .text_color(foreground.opacity(0.55))
+        .children(menu_row_key(Some(letter), None))
 }
 
 /// Whether `keystroke` types something and nothing more: a letter, digit, sign or space without

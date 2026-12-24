@@ -90,7 +90,7 @@ fn key_cap(label: &str, p: &ChatAppearance) -> AnyElement {
         .line_height(px(16.0 * s))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.foreground.opacity(0.82))
-        .child(label.to_string())
+        .child(crate::hotkey_label::key_cap_label(label))
         .into_any_element()
 }
 
@@ -218,7 +218,8 @@ impl NativeChatView {
     fn render_send_tip_popup(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
         let s = p.scale;
         let mac = super::keyboard::chat_mac_keys();
-        let alt = if mac { "⌥" } else { "Alt" };
+        let alt = crate::hotkey_label::hotkey_chord_label("alt", mac);
+        let compact = crate::hotkey_label::hotkey_chord_label("alt+enter", mac);
         let line = p.foreground.opacity(0.08);
         let row = |name: &'static str, keys: AnyElement, body: &'static str| {
             div()
@@ -254,14 +255,14 @@ impl NativeChatView {
             .flex_shrink_0()
             .items_center()
             .gap(px(5.0 * s))
-            .child(chord_caps(&[alt, "Enter"], p))
+            .child(chord_caps(&[&compact], p))
             .child(
                 div()
                     .text_size(px(12.0 * s))
                     .text_color(p.muted)
                     .child("or"),
             )
-            .child(chord_caps(&[alt, "Click"], p))
+            .child(chord_caps(&[&alt, "Click"], p))
             .into_any_element();
         let card = div()
             .id("chat-send-tip")

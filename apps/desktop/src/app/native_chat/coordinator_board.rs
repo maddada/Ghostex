@@ -23,7 +23,7 @@
 //! SEE-ALSO: apps/mobile/app/src/chat/native/cards/CoordinatorBoard.tsx (the phone's sheet),
 //! session_details/mod.rs (the other docked column, whose slide this reuses).
 
-use crate::app::helpers::menu_letters::{lettered_label, menu_letter_reader};
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_letter_reader, menu_row_key};
 use ghostex_gx_core::menu_letters::{MenuLetter, MenuRowLetters};
 
 use super::{
@@ -3101,7 +3101,10 @@ impl NativeChatView {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(lettered_label(label, letter)),
+                        .child(label),
+                )
+                .children(
+                    menu_row_key(letter, None).map(|key| menu_key_cell(key, foreground.into(), s)),
                 )
                 .when(checked, |row| {
                     row.child(
@@ -3350,7 +3353,7 @@ impl NativeChatView {
         self.invoke(command, cx);
     }
 
-    /// An underlined letter pressed while the card's menu is up. The tags page has none: its rows
+    /// An action's letter pressed while the card's menu is up. The tags page has none: its rows
     /// are the user's own tags.
     fn pick_board_menu_letter(
         &mut self,

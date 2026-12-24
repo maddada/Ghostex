@@ -542,7 +542,7 @@ impl GpuiNoticeModalWindow {
         )
     }
 
-    /// "⌘ ↩ to approve" (Ctrl ↩ off the Mac) at the left of an approval's footer: the chord
+    /// The approve hotkey's icons and "to approve" at the left of an approval's footer: the chord
     /// `on_key_down` approves with, which every approval takes.
     ///
     /// CDXC:AppModal 2026-12-06 DECISION:
@@ -556,7 +556,9 @@ impl GpuiNoticeModalWindow {
         let p = self.palette;
         // The same test as the chord itself (`Modifiers::secondary` in `on_key_down`).
         let mac = cx.platform_info().is_mac();
-        let keys: [&'static str; 2] = [if mac { "⌘" } else { "Ctrl" }, "↩"];
+        let keys = ghostex_settings_catalog::key_icons::hotkey_keys(
+            &crate::hotkey_label::hotkey_chord_label("cmd+enter", mac),
+        );
         let verb = approve_label
             .split_whitespace()
             .next()
@@ -576,7 +578,7 @@ impl GpuiNoticeModalWindow {
             .line_height(px(16.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(hsla(p.foreground).opacity(0.8))
-            .children(keys.map(|key| div().flex_none().child(key)));
+            .children(keys.into_iter().map(|key| div().flex_none().child(key)));
         h_flex()
             .id("notice-modal-approve-hint")
             .flex_1()

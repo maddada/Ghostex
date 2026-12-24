@@ -409,7 +409,11 @@ impl ScreenBar {
             MenuKind::Keys => key_rows(&info.os)
                 .iter()
                 .map(|(label, detail, keys)| MenuRow {
-                    label: (*label).into(),
+                    label: if label.contains('+') {
+                        crate::hotkey_label::hotkey_chord_label(label, info.os == "macos").into()
+                    } else {
+                        (*label).into()
+                    },
                     detail: (*detail).into(),
                     checked: false,
                     pick: MenuPick::Command(ScreenCommand::Keys(keys)),

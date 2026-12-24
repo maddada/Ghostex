@@ -5,9 +5,10 @@ use gpui_component::{
     menu::{PopupMenu, PopupMenuItem},
 };
 use std::cell::Cell;
+use std::ops::Add as _;
 use std::rc::Rc;
 
-use crate::app::helpers::menu_letters::lettered_label;
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key};
 use crate::app::helpers::*;
 use crate::app::titlebar::menu_picks::MenuPick;
 use crate::app::titlebar::popup_menu_builders::titlebar_popup_menu_with_scroll_behavior;
@@ -603,7 +604,7 @@ impl GpuiContextMenu {
                 ContextMenuEntry::Row(row) => Self::row_width(row, window, 0.0),
                 // Room for the ⋯ button.
                 ContextMenuEntry::RowWithMore { row, .. } => Self::row_width(row, window, 30.0),
-                // A submenu row keeps room for its own chevron.
+
                 ContextMenuEntry::Submenu { label, icon, .. } => Self::row_width(
                     &ContextMenuRow {
                         label: label.clone(),
@@ -617,11 +618,13 @@ impl GpuiContextMenu {
                         callback: None,
                     },
                     window,
-                    18.0,
+                    0.0,
                 ),
             })
             .fold(0.0_f32, f32::max);
         label_width
+            // Every row's letter and arrow columns, the label's gap included.
+            .add(if self.has_submenus() { 46.0 } else { 26.0 })
             .ceil()
             .clamp(96.0, 400.0)
             .min((window.bounds().size.width.as_f32() - 16.0).max(0.0))
@@ -659,6 +662,13 @@ impl GpuiContextMenu {
             })
             .collect();
         menu_letters(&labels)
+    }
+
+    /// Whether a row of this menu opens a submenu.
+    fn has_submenus(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| matches!(entry, ContextMenuEntry::Submenu { .. }))
     }
 
     /// What each letter does: what a click on its row does (titlebar/menu_picks.rs).
@@ -715,6 +725,7 @@ impl GpuiContextMenu {
         icon: Option<&'static str>,
         disabled: bool,
         chevron: bool,
+        arrows: bool,
         destructive: bool,
     ) -> PopupMenuItem {
         Self::row_element_with_more(
@@ -724,6 +735,7 @@ impl GpuiContextMenu {
             icon,
             disabled,
             chevron,
+            arrows,
             destructive,
             None,
         )
@@ -737,6 +749,7 @@ impl GpuiContextMenu {
         icon: Option<&'static str>,
         disabled: bool,
         chevron: bool,
+        arrows: bool,
         destructive: bool,
         more: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     ) -> PopupMenuItem {
@@ -748,13 +761,15 @@ impl GpuiContextMenu {
                 icon,
                 disabled,
                 chevron,
+                arrows,
                 destructive,
                 more.clone(),
             )
         })
     }
 
-    /// A row's contents: its icon, label (its letter underlined), subtitle, chevron and ⋯.
+    /// A row's contents: its icon, label, subtitle, letter, chevron and ⋯.
+    /// `arrows` keeps the chevron's column in a row without one, so the letters line up.
     #[allow(clippy::too_many_arguments)]
     fn row_content(
         label: SharedString,
@@ -763,6 +778,7 @@ impl GpuiContextMenu {
         icon: Option<&'static str>,
         disabled: bool,
         chevron: bool,
+        arrows: bool,
         destructive: bool,
         more: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     ) -> gpui::Div {
@@ -809,22 +825,14 @@ impl GpuiContextMenu {
                 // The menu is sized to its widest label, so a label keeps its full width rather
                 // than shrinking into an ellipsis ("Browser…" for "Browser Tab").
                 .map(|row| match subtitle.clone() {
-                    None => row.child(
-                        div()
-                            .flex_none()
-                            .child(lettered_label(label.clone(), letter)),
-                    ),
+                    None => row.child(div().flex_none().child(label.clone())),
                     Some(subtitle) => row.child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .child(lettered_label(label.clone(), letter)),
-                            )
+                            .child(div().flex_none().child(label.clone()))
                             .child(
                                 div()
                                     .min_w_0()
@@ -836,16 +844,23 @@ impl GpuiContextMenu {
                             ),
                     ),
                 })
+                .child(div().flex_1())
+                .children(
+                    menu_row_key(letter, None)
+                        .map(|key| menu_key_cell(key, titlebar_popup_menu_foreground(), 1.0)),
+                )
                 .when(chevron, |row| {
-                    row.child(div().flex_1())
-                        .child(div().flex_none().opacity(0.6).child(titlebar_svg_icon(
-                            TITLEBAR_ICON_CHEVRON_RIGHT,
-                            12.0,
-                            titlebar_popup_menu_foreground(),
-                        )))
+                    row.child(div().flex_none().opacity(0.6).child(titlebar_svg_icon(
+                        TITLEBAR_ICON_CHEVRON_RIGHT,
+                        12.0,
+                        titlebar_popup_menu_foreground(),
+                    )))
+                })
+                .when(arrows && !chevron && more.is_none(), |row| {
+                    row.child(div().flex_none().w(px(12.0)))
                 })
                 .when_some(more.clone(), |row, more| {
-                    row.child(div().flex_1()).child(
+                    row.child(
                         div()
                             .id("context-menu-row-more")
                             .flex_none()
@@ -902,6 +917,7 @@ impl GpuiContextMenu {
             row.icon,
             row.disabled,
             false,
+            self.has_submenus(),
             row.destructive,
             more,
         )
@@ -1017,6 +1033,7 @@ impl GpuiContextMenu {
         let press = self.confirm_press(index, row);
         let reopen = self.reopen_armed();
         let keyboard_press = press.clone();
+        let arrows = self.has_submenus();
         let (label, subtitle, icon, disabled, destructive) = (
             row.label.clone(),
             row.subtitle.clone(),
@@ -1038,6 +1055,7 @@ impl GpuiContextMenu {
                 icon,
                 disabled,
                 false,
+                arrows,
                 destructive || is_armed,
                 None,
             )
@@ -1132,7 +1150,7 @@ impl GpuiContextMenu {
         let source_focus = self.source_focus.clone();
         let app = self.app.clone();
         let trigger_bounds = self.trigger_bounds;
-        Self::row_element(label.clone(), letter, icon, false, true, false).on_click(
+        Self::row_element(label.clone(), letter, icon, false, true, true, false).on_click(
             move |_, _, cx| {
                 let (Some(source_window), Some(app), Some(trigger_bounds)) = (
                     source_window,
@@ -1191,7 +1209,7 @@ impl GpuiContextMenu {
                 } => {
                     menu = if *disabled {
                         menu.item(
-                            Self::row_element(label.clone(), None, *icon, true, false, false)
+                            Self::row_element(label.clone(), None, *icon, true, false, true, false)
                                 .disabled(true),
                         )
                     } else {

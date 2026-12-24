@@ -1,4 +1,6 @@
 use super::super::appearance::ChatAppearance;
+use crate::app::helpers::menu_letters::menu_row_key;
+use ghostex_gx_core::menu_letters::MenuRowLetters;
 use gpui::{App, TextRun, WindowTextSystem, px};
 use serde_json::Value;
 
@@ -68,7 +70,8 @@ pub(super) fn fit_width(rows: &[Value], max: f32, appearance: &ChatAppearance, c
     {
         return max;
     }
-    natural_width(rows, appearance, cx).clamp(178.0_f32.min(max), max)
+    natural_width(rows, rows.iter().any(has_right_mark), appearance, cx)
+        .clamp(178.0_f32.min(max), max)
 }
 
 /// The width of a panel that is Snooze's Custom… picker, whatever its rows asked for.
@@ -97,14 +100,46 @@ pub(super) fn width_for_details(
     if detailed.is_empty() {
         return width;
     }
-    width.max(natural_width(&detailed, appearance, cx))
+    width.max(natural_width(
+        &detailed,
+        rows.iter().any(has_right_mark),
+        appearance,
+        cx,
+    ))
 }
 
 /// How wide a `wrap` row's line may make the menu before it wraps (the Inbox header's Clear Inbox).
 const WRAP_LINE_MAX: f32 = 280.0;
 
-/// The width that shows every row of `rows` unclipped, with no floor or ceiling.
-fn natural_width(rows: &[Value], appearance: &ChatAppearance, cx: &App) -> f32 {
+/// Whether a row ends in an arrow or a tick, whose column every row of its menu then keeps.
+pub(super) fn has_right_mark(row: &Value) -> bool {
+    row["heading"] != true
+        && row["toggle"] != true
+        && (row["checked"] == true || row["children"].is_array())
+}
+
+/// The hotkey a row shows in its key column (`detail`, which `open_panel_at` fills in for a row with
+/// a `hotkeyAction`).
+pub(super) fn row_hotkey(row: &Value) -> Option<&str> {
+    row["detail"]
+        .as_str()
+        .filter(|_| row["hotkeyAction"].is_string())
+}
+
+/// The value a row shows before its key ("Normal" on View): a `detail` that is no hotkey.
+pub(super) fn row_value(row: &Value) -> Option<&str> {
+    row["detail"]
+        .as_str()
+        .filter(|_| !row["hotkeyAction"].is_string())
+}
+
+/// The gap `menu_key_cell` keeps before its key.
+const KEY_GAP: f32 = 8.0;
+
+/// The width that shows every row of `rows` unclipped, with no floor or ceiling. `right_marks`:
+/// the menu has the arrow and tick column (`has_right_mark`).
+fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance, cx: &App) -> f32 {
+    let letters = MenuRowLetters::new(rows, str::to_owned);
     let m = MenuMetrics::CONTEXT;
     let text_system = WindowTextSystem::new(cx.text_system().clone());
     let font = gpui::font(appearance.font.clone());
@@ -122,8 +157,9 @@ fn natural_width(rows: &[Value], appearance: &ChatAppearance, cx: &App) -> f32 {
     };
     let widest = rows
         .iter()
-        .filter(|row| row["separator"] != true)
-        .map(|row| {
+        .enumerate()
+        .filter(|(_, row)| row["separator"] != true)
+        .map(|(index, row)| {
             let label = text_width(row["label"].as_str().unwrap_or_default());
             let description = row["description"].as_str().map(text_width).unwrap_or(0.0);
             let icon = if row["icon"].is_string() || row["iconPath"].is_string() {
@@ -135,10 +171,9 @@ fn natural_width(rows: &[Value], appearance: &ChatAppearance, cx: &App) -> f32 {
             } else {
                 0.0
             };
-            let detail = row["detail"]
-                .as_str()
-                .map(|text| text_width(text) + m.row_gap)
-                .unwrap_or(0.0);
+            let detail = menu_row_key(letters.letter(index, None), row_hotkey(row))
+                .map_or(0.0, |key| text_width(&key) + KEY_GAP + m.row_gap)
+                + row_value(row).map_or(0.0, |value| text_width(value) + m.row_gap);
             let badge = if row["badge"].is_string() {
                 super::render::BADGE_SIZE + 6.0
             } else if row["pick"] == true && row["recommended"] == true {
@@ -149,7 +184,7 @@ fn natural_width(rows: &[Value], appearance: &ChatAppearance, cx: &App) -> f32 {
             };
             let accessory = if row["toggle"] == true {
                 SWITCH_WIDTH + m.row_gap
-            } else if row.get("checked").is_some() || row["children"].is_array() {
+            } else if right_marks {
                 m.icon + m.row_gap
             } else {
                 0.0
@@ -198,8 +233,11 @@ pub(super) fn measure_rows(
                 .width,
         ) / scale
     };
+    let letters = MenuRowLetters::new(rows, str::to_owned);
+    let right_marks = rows.iter().any(has_right_mark);
     rows.iter()
-        .map(|row| {
+        .enumerate()
+        .map(|(index, row)| {
             if row["context"].is_object() {
                 return super::context::height(&row["context"], width, appearance, cx);
             }
@@ -277,7 +315,7 @@ pub(super) fn measure_rows(
             let heading = row["heading"] == true;
             let accessory = if row["toggle"] == true {
                 SWITCH_WIDTH + m.row_gap
-            } else if !heading && (row.get("checked").is_some() || row["children"].is_array()) {
+            } else if !heading && right_marks {
                 m.icon + m.row_gap
             } else {
                 0.0
@@ -291,10 +329,9 @@ pub(super) fn measure_rows(
             } else {
                 0.0
             };
-            let detail = row["detail"]
-                .as_str()
-                .map(|text| text_width(text) + m.row_gap)
-                .unwrap_or(0.0);
+            let detail = menu_row_key(letters.letter(index, None), row_hotkey(row))
+                .map_or(0.0, |key| text_width(&key) + KEY_GAP + m.row_gap)
+                + row_value(row).map_or(0.0, |value| text_width(value) + m.row_gap);
             let content_width =
                 (width - m.chrome() - m.row_x * 2.0 - accessory - icon - detail).max(1.0) * scale;
             // A greyed row's line is how to turn it on, so it is read whole (chat core's

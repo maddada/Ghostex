@@ -341,7 +341,7 @@ pub(super) fn keycap(label: String, lit: bool, on_primary: bool, p: &ChatAppeara
         .font_family(super::fonts::CHAT_MONO)
         .text_size(px(11.0 * s))
         .font_weight(FontWeight::MEDIUM)
-        .child(label)
+        .child(crate::hotkey_label::key_cap_label(&label))
         .into_any_element()
 }
 
