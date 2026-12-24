@@ -537,7 +537,7 @@ How to use this file:
 - **How coordinators work** `coordinatorFlowPage` (Settings UI row without a settings key; use `ghostex settings open`): A short page on what a coordinator does for you, in your browser.
 - **Coordinator board opens as** `coordinatorBoardView` (one of list | columns; default list): What the Work items button above a coordinator's chat box opens: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too. Option labels: list = Side list, columns = Columns.
 - **Coordinators open in Quiet View** `chatQuietViewCoordinators` (boolean, default true): A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.
-## Permissions (tab `permissions`)
+## Agent Permissions (tab `permissions`)
 
 ### Default level
 
@@ -663,7 +663,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Compact chats above** `claudeIdleCompactAbove` (one of 100000 | 200000 | 300000 | 400000 | 500000; default 200000): The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one. Option labels: 100000 = 100K, 200000 = 200K, 300000 = 300K, 400000 = 400K, 500000 = 500K.
 - **Offer to compact before sending** `compactBeforeSendingAbove` (one of auto | 200000 | 300000 | 400000 | 500000; default auto): After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic goes by the size each agent compacts at by itself. For Claude that is 367K in a 1M chat. For the other agents it is 80% of theirs. Or pick a size, or Never. Option labels: auto = Automatic, 200000 = 200K, 300000 = 300K, 400000 = 400K, 500000 = 500K.
 - **Offer to compact before sending: on or off** `offerCompactBeforeSending` (boolean, default true): Whether sending to a big chat after a long break offers to compact it first. Off is Never in the Offer to compact before sending row, and what the card's Don't ask again: Always sets; compactBeforeSendingAbove is the size it asks at.
-- **Agent approvals: Full permissions** `agentAcceptAllEnabled` (boolean, default false): The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.
+- **Agent approvals: Full permissions** `agentAcceptAllEnabled` (boolean, default false): The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Agent Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.
 ### Session resume hooks
 
 - **Session resume hooks** `agentResumeHooks` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Claude Code, Codex and OpenCode need no hook: Ghostex follows them from the files they write themselves. Other agents use a hook so Ghostex can capture their native session id and resume the exact conversation after sleep, reload, or app restart. Install one agent's hook from its row, fix every agent that is on with Fix all, install every missing hook with Install all (shown only when a hook is missing), or remove every Ghostex hook with Uninstall all in the ⋯ menu.
@@ -742,9 +742,8 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 ### Computer Use
 
 - **Fast Computer Use** `cuaDriver` (Settings UI row without a settings key; use `ghostex settings open`): Install, update, reinstall or uninstall Trycua's Cua Driver, which lets any agent use the apps on your computer: it looks at the screen, clicks and types. It also adds the cua-driver skill agents read. Start it with the Computer use Boost; it uses many more tokens than reading a page as text.
-- **Fast Computer Use Permissions** `cuaPermissions` (Settings UI row without a settings key; use `ghostex settings open`): Fast Computer Use needs Accessibility to click and type in apps, and Screen Recording to understand what is visible on the desktop.
 - **SpaceO** `spaceo` (Settings UI row without a settings key; use `ghostex settings open`): SpaceO provides a separate display on Apple Silicon Macs running macOS 14 or later. Only on macOS.
-- **SpaceO Permissions** `spaceoPermissions` (Settings UI row without a settings key; use `ghostex settings open`): SpaceO needs Accessibility to click and type in apps, and Screen Recording to take screenshots of the apps it runs. Only on macOS.
+- **macOS permissions** `computerUsePermissions` (Settings UI row without a settings key; use `ghostex settings open`): Whether macOS lets Fast Computer Use and SpaceO see the screen, click and type, with a button that opens Settings > macOS Permissions. Only on macOS.
 ## Grok Bot (tab `grokBot`)
 
 ### Grok Bot Integration
@@ -1077,6 +1076,8 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Opened from a notification** `remoteScreenNotificationTarget` (one of windowOnly | fullDisplayZoom; default windowOnly) [not agent-writable]: What your phone shows when you tap a to-do about one window: only that window, or the whole screen zoomed to it. Option labels: windowOnly = That window, fullDisplayZoom = Whole screen. Only on macOS.
 - **Lock this computer when sharing ends** `remoteScreenLockOnEnd` (boolean, default false) [not agent-writable]: Locks the screen when the last viewer leaves.
 - **Always allowed devices** `remoteScreenApprovedDevices` (Settings UI row without a settings key; use `ghostex settings open`): The devices you answered Always allow. Remove one and it asks again next time.
+- **Reverse mouse scrolling** `remoteScreenReverseMouseScroll` (boolean, default false) [not agent-writable]: Flips the mouse wheel while you view another computer's screen from this one.
+- **Reverse trackpad scrolling** `remoteScreenReverseTrackpadScroll` (boolean, default false) [not agent-writable]: Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad.
 ### Power User Flags
 
 - **Relay** `easyConnectRelay` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Where phones meet this computer: Ghostex's relay first with Tailscale's public relays as fallback, public relays only, or a relay you run.
@@ -1277,6 +1278,26 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 ### Warn
 
 - **Warn when a computer is low on space** `storageLowSpaceWarning` (boolean, default true): Under 20 GB free, a notice names the computer; clicking it starts an agent that frees up space.
+## macOS Permissions (tab `macPermissions`)
+
+### Screen and apps
+
+- **Screenshots** `macPermissionScreenshots` (Settings UI row without a settings key; use `ghostex settings open`): Lets Capture, and agents that look at this screen, take pictures of it. macOS lists it as Ghostex under Screen & System Audio Recording. Press Allow and follow the window beside System Settings.
+- **Remote screen** `macPermissionRemoteScreen` (Settings UI row without a settings key; use `ghostex settings open`): Lets you see and use this Mac from your other devices. macOS lists it as GhostexScreen, apart from Ghostex. Shown while Remote screen is on.
+- **Computer Use** `macPermissionComputerUse` (Settings UI row without a settings key; use `ghostex settings open`): Lets agents see, click and type in your apps. macOS lists it as Cua Driver. Shown once Fast Computer Use is installed.
+- **SpaceO** `macPermissionSpaceo` (Settings UI row without a settings key; use `ghostex settings open`): Lets agents use apps on a screen of their own. macOS lists it as spaceo. Shown once SpaceO is installed.
+- **Freefall** `macPermissionFreefall` (Settings UI row without a settings key; use `ghostex settings open`): Lets Freefall see your screen, click and type when you ask it to. macOS lists it as Ghostex. Shown while Freefall is on in Extensions.
+### Voice and alerts
+
+- **Microphone** `macPermissionMicrophone` (Settings UI row without a settings key; use `ghostex settings open`): Lets Dictation and Voice Agent hear you.
+- **Notifications** `macPermissionNotifications` (Settings UI row without a settings key; use `ghostex settings open`): Lets Ghostex tell you when an agent finishes or needs you.
+### Files and startup
+
+- **All your folders** `macPermissionFolders` (Settings UI row without a settings key; use `ghostex settings open`): Optional. Lets agents open any folder without macOS asking each time (Full Disk Access). It includes Mail and Messages.
+- **Start with this Mac** `macPermissionStartWithMac` (Settings UI row without a settings key; use `ghostex settings open`): Lets your agents come back by themselves after a restart. macOS lists it under Login Items & Extensions.
+### macOS asks for these when they come up
+
+- **Camera, Bluetooth, Local Network, Automation and App Management** `macPermissionsAskedLater` (Settings UI row without a settings key; use `ghostex settings open`): macOS asks for these by itself the first time a web page, your phone, a script or an agent needs one.
 ## Hotkeys (tab `hotkeys`)
 
 ### Projects
@@ -1285,3 +1306,8 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 ### Navigation
 
 - **Skip sleeping sessions** `sidebarSessionCycleSkipsSleeping` (boolean, default false) [power user flag]: Next Session and Previous Session jump over sleeping sessions in the sidebar.
+### Swipe and scroll
+
+- **Move around Flow** `flowSwipeKeys` (one of off | cmd | ctrl | alt | shift | cmd+ctrl | cmd+alt | cmd+shift | ctrl+alt | ctrl+shift | alt+shift | cmd+ctrl+alt | cmd+ctrl+shift | cmd+alt+shift | ctrl+alt+shift | cmd+ctrl+alt+shift; default alt): Hold these keys and swipe with two fingers to move between lanes and along them, whatever is under the pointer. A mouse wheel goes from lane to lane. Option labels: off = Off, cmd = ⌘ Command, ctrl = ⌃ Control, alt = ⌥ Option, shift = ⇧ Shift, cmd+ctrl = ⌘⌃, cmd+alt = ⌘⌥, cmd+shift = ⌘⇧, ctrl+alt = ⌃⌥, ctrl+shift = ⌃⇧, alt+shift = ⌥⇧, cmd+ctrl+alt = ⌘⌃⌥, cmd+ctrl+shift = ⌘⌃⇧, cmd+alt+shift = ⌘⌥⇧, ctrl+alt+shift = ⌃⌥⇧, cmd+ctrl+alt+shift = ⌘⌃⌥⇧.
+- **Move sideways with a mouse wheel** `flowSidewaysWheelKeys` (one of off | cmd | ctrl | alt | shift | cmd+ctrl | cmd+alt | cmd+shift | ctrl+alt | ctrl+shift | alt+shift | cmd+ctrl+alt | cmd+ctrl+shift | cmd+alt+shift | ctrl+alt+shift | cmd+ctrl+alt+shift; default alt+shift): Hold these keys and turn the mouse wheel to move along the lane in Flow. Option labels: off = Off, cmd = ⌘ Command, ctrl = ⌃ Control, alt = ⌥ Option, shift = ⇧ Shift, cmd+ctrl = ⌘⌃, cmd+alt = ⌘⌥, cmd+shift = ⌘⇧, ctrl+alt = ⌃⌥, ctrl+shift = ⌃⇧, alt+shift = ⌥⇧, cmd+ctrl+alt = ⌘⌃⌥, cmd+ctrl+shift = ⌘⌃⇧, cmd+alt+shift = ⌘⌥⇧, ctrl+alt+shift = ⌃⌥⇧, cmd+ctrl+alt+shift = ⌘⌃⌥⇧.
+- **Go between Spaces** `spaceSwipeKeys` (one of off | cmd | ctrl | alt | shift | cmd+ctrl | cmd+alt | cmd+shift | ctrl+alt | ctrl+shift | alt+shift | cmd+ctrl+alt | cmd+ctrl+shift | cmd+alt+shift | ctrl+alt+shift | cmd+ctrl+alt+shift; default cmd+ctrl+shift): Hold these keys and swipe sideways with two fingers, or turn the mouse wheel, to go to the next or previous Space from anywhere in the window. In Classic this does nothing over a web page. Option labels: off = Off, cmd = ⌘ Command, ctrl = ⌃ Control, alt = ⌥ Option, shift = ⇧ Shift, cmd+ctrl = ⌘⌃, cmd+alt = ⌘⌥, cmd+shift = ⌘⇧, ctrl+alt = ⌃⌥, ctrl+shift = ⌃⇧, alt+shift = ⌥⇧, cmd+ctrl+alt = ⌘⌃⌥, cmd+ctrl+shift = ⌘⌃⇧, cmd+alt+shift = ⌘⌥⇧, ctrl+alt+shift = ⌃⌥⇧, cmd+ctrl+alt+shift = ⌘⌃⌥⇧. Default on Windows: ctrl+alt+shift. Default on Linux: ctrl+alt+shift.

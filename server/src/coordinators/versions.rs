@@ -285,7 +285,12 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
     },
     CoordinatorRelease {
         version: "2.43",
-        instructions: "b608dbec63c9f01b",
+        instructions: "4dbc97c8e1f7f8e4",
+        changes: "- **Something to look at goes under Review:** the Inbox now has a **Review** section above **Finished** for what the user should check. Ghostex puts Live pages that ask nothing, reports with pictures and work with an unmerged pull request there by itself. For anything else that needs their eyes, add `--review \"<what to check, and where>\"` to `item done`, `coordinator answer` or `needs-you status`; leave it out for plain news. Their **Approve** arrives as a message and means go ahead: merge what was waiting on it. No Approve yet is not a yes.",
+    },
+    CoordinatorRelease {
+        version: "2.44",
+        instructions: "4d71a467ac4cdd8c",
         changes: "- **Rules after a compaction:** Ghostex now shows you your current rules and memory notes with the first message after a compaction. Stop running `ghostex coordinator guide` or `status memory` for that, even if your summary says to: read what is shown, and follow it where your summary says something else.\n- **Exceptions the user makes:** save a lasting one with `ghostex coordinator remember` in the same turn, with its reason, so it can't turn into a general rule.\n- Fresh-chat rollover is gone, with its `panel set` switch.",
     },
 ];

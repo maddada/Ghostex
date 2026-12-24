@@ -2,6 +2,7 @@
 //!
 //! CDXC:ScreenshotMode 2026-12-16 WHY: the titlebar popups (Start, Git, Open in, Browser, Help, Updates, Extensions) draw their rows with these builders, not through `GpuiContextMenu`, and the rows show command previews (`API_KEY=…`, `ssh user@host`), branch names and home paths. Every row label, preview and value is masked here, so a new popup row cannot skip Broadcast mode; the row's action keeps the real value.
 
+use ghostex_gx_core::menu_letters::MenuLetter;
 use gpui::{
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div, img,
     prelude::FluentBuilder as _, px, rgb,
@@ -14,6 +15,7 @@ use gpui_component::{
 };
 
 use super::*;
+use crate::app::helpers::menu_letters::lettered_label;
 use crate::app::screenshot_mode::masked_string;
 use crate::*;
 
@@ -320,7 +322,11 @@ pub(crate) fn titlebar_popup_git_value_text(value: String, disabled: bool) -> im
         .child(masked_string(value))
 }
 
-pub(crate) fn titlebar_popup_git_action_menu_row(row: GpuiTitlebarGitMenuRow) -> impl IntoElement {
+pub(crate) fn titlebar_popup_git_action_menu_row(
+    row: GpuiTitlebarGitMenuRow,
+    letter: Option<MenuLetter>,
+) -> impl IntoElement {
+    let letter = letter.filter(|_| !row.disabled);
     let icon_path = titlebar_git_action_icon_path(row.action);
     let icon_color = if row.disabled {
         titlebar_popup_git_disabled_icon_color()
@@ -360,7 +366,7 @@ pub(crate) fn titlebar_popup_git_action_menu_row(row: GpuiTitlebarGitMenuRow) ->
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(masked_string(row.label)),
+                .child(lettered_label(masked_string(row.label), letter)),
         )
 }
 

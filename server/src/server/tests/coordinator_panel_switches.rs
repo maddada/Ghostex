@@ -214,7 +214,7 @@ async fn what_protects_the_user_is_refused_with_where_to_change_it() {
             "Settings > Coordinators > Where threads run",
         ),
         ("limit-resets", "Settings > Accounts"),
-        ("approvals", "Settings > Permissions"),
+        ("approvals", "Settings > Agent Permissions"),
         ("pairing", "Settings > Devices"),
         ("nonsense", "work-items"),
     ] {

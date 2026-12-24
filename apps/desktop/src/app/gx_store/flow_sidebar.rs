@@ -36,11 +36,23 @@ pub(crate) struct FlowSidebarHost {
     unsaved: u64,
 }
 
+impl FlowSidebarHost {
+    /// What the window keeps of it while it shows Classic: which threads are open. That is not
+    /// saved, and only a start of the app folds them again.
+    pub(super) fn while_in_classic(self) -> Self {
+        let mut kept = Self::default();
+        kept.state.open_coordinators = self.state.open_coordinators;
+        kept
+    }
+}
+
 impl GhostexGpuiApp {
     pub(super) fn gx_store_start_flow_sidebar(&mut self) {
         let saved = read_preference_value(FLOW_SIDEBAR_STATE_KEY).unwrap_or_default();
         let host = &mut self.gx_store.flow_lanes.sidebar;
+        let open_coordinators = std::mem::take(&mut host.state.open_coordinators);
         host.state = FlowSidebarState::parse(saved.as_deref());
+        host.state.open_coordinators = open_coordinators;
         host.classic_shows_hidden = self.gx_store.sidebar_ui.state().show_hidden;
     }
 

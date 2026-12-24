@@ -36,7 +36,7 @@ pub(crate) fn gpui_decorate_spaceo_status(payload: &mut serde_json::Value) {
 /// Tooltip for Install, Update and Reinstall: exactly what one click runs.
 pub(crate) fn gpui_spaceo_install_plan() -> String {
     format!(
-        "Runs SpaceO's official installer from GitHub ({GPUI_SPACEO_INSTALL_COMMAND}) in the background. It checks the release's signature and notarization, puts the spaceo command in ~/.local/bin and SpaceO Viewer in ~/Applications, and adds ~/.local/bin to your PATH. Ghostex then keeps SpaceO running in the background and installs the Ghostex SpaceO skill. No password needed; afterwards grant Accessibility and Screen Recording from their rows in Settings."
+        "Runs SpaceO's official installer from GitHub ({GPUI_SPACEO_INSTALL_COMMAND}) in the background. It checks the release's signature and notarization, puts the spaceo command in ~/.local/bin and SpaceO Viewer in ~/Applications, and adds ~/.local/bin to your PATH. Ghostex then keeps SpaceO running in the background and installs the Ghostex SpaceO skill. No password needed; afterwards allow it in Settings > macOS Permissions."
     )
 }
 
@@ -100,8 +100,7 @@ pub(crate) fn gpui_finish_spaceo_setup(
             gpui_spaceo_permissions_lost_after_update()
         )
     } else {
-        "SpaceO installed. Grant its Accessibility and Screen Recording permissions in Settings."
-            .to_string()
+        "SpaceO installed. Allow it in Settings > macOS Permissions.".to_string()
     })
 }
 
@@ -124,7 +123,7 @@ fn gpui_spaceo_permissions_lost_after_update() -> String {
         String::new()
     } else {
         format!(
-            " The updated SpaceO still needs {}: grant it in Settings > Computer Use.",
+            " The updated SpaceO still needs {}: allow it in Settings > macOS Permissions.",
             lost.join(" and ")
         )
     }
