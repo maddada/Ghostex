@@ -329,10 +329,11 @@ pub use crate::sidebar_view::{
     SESSIONS_LOADING_TITLE, SUGGESTED_SHOWN_FIRST, THIS_COMPUTER_NOTICE_STATE, UNTAGGED_TAG_FILTER,
 };
 pub use crate::sidebar_view::{
-    collection_groups, machine_switch_memory, owner_project_group_id, plan_machine_switch_restore,
-    plan_workspace_switch_restore, project_list_merges_machines, project_workspace_id,
-    toggle_all_project_ids, window_machine_tabs, window_spaces, window_workspace, WindowWorkspace,
-    MACHINE_SESSION_MEMORY_SPACE_ID,
+    collection_groups, column_entries, column_last_chat_at_home, column_space_at_home,
+    column_status_of_home, inputs_in_space, machine_switch_memory, owner_project_group_id,
+    plan_machine_switch_restore, plan_workspace_switch_restore, project_list_merges_machines,
+    project_workspace_id, toggle_all_project_ids, window_machine_tabs, window_spaces,
+    window_workspace, ColumnEntry, WindowWorkspace, MACHINE_SESSION_MEMORY_SPACE_ID,
 };
 pub use crate::sidebar_view::{
     gbots_department_storage_id, gbots_section_storage_id, GbotsDepartmentView, GbotsSectionView,

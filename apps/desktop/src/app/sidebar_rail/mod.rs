@@ -7,6 +7,10 @@
 //! sits), native_sidebar/navigation.rs, native_sidebar/selectors.rs and native_sidebar/usage.rs (what
 //! the sidebar leaves to the rail), claude_web/place.rs (`TakeoverPage`).
 
+#[cfg(not(ghostex_web))]
+mod closed;
+#[cfg(not(ghostex_web))]
+pub(crate) use closed::sidebar_leaves_column;
 mod fold;
 #[cfg(not(ghostex_web))]
 mod host;

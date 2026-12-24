@@ -603,6 +603,37 @@ fn layout_rows(
             rows.push(("projectSessionOrder", row));
         }
     }
+    #[cfg(not(ghostex_web))]
+    if g.visible(s, "sidebarWhenClosed") {
+        let picked = g.values.string("sidebarWhenClosed");
+        // Until the user picks one it is what the window they use does.
+        let shown = match (
+            picked.as_str(),
+            crate::app::sidebar_rail::sidebar_leaves_column(),
+        ) {
+            ("", true) => "column",
+            ("", false) => "hidden",
+            (picked, _) => picked,
+        };
+        rows.push((
+            "sidebarWhenClosed",
+            segmented_field(
+                &g.p,
+                "sidebarWhenClosed",
+                RowSpec::new("When the sidebar is closed")
+                    .description("Keep a narrow column of your lanes or projects beside the icons, or hide the sidebar fully.")
+                    .modified(g.values.is_modified("sidebarWhenClosed")),
+                Some(reset_key::<GeneralTab>("sidebarWhenClosed")),
+                &g.options("SIDEBAR_WHEN_CLOSED_OPTIONS"),
+                Some(shown),
+                None,
+                |page: &mut GeneralTab, next, _window, cx| {
+                    save(page, "sidebarWhenClosed", json!(next), cx)
+                },
+                cx,
+            ),
+        ));
+    }
     // After the Sidebar switch's own rows (Unified's and Project's), so their ↳ sits under it. One list for every
     // computer unless this is on (CDXC:RemoteMachines 2026-11-05 in gx-core
     // sidebar_view/merged.rs).

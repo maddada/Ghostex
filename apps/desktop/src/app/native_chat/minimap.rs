@@ -109,10 +109,14 @@ impl NativeChatView {
     /// shows beside the rows (`minimap_row`): only when the column the rows are capped at
     /// (transcript.rs `transcript_column_cap`) still fits between them, so the rail eats margin only.
     pub(super) fn minimap_gutter(&self, p: &ChatAppearance) -> Option<Pixels> {
+        self.minimap_gutter_in(self.bounds.get().size.width, p)
+    }
+
+    /// The same in a pane as wide as `pane`.
+    pub(super) fn minimap_gutter_in(&self, pane: Pixels, p: &ChatAppearance) -> Option<Pixels> {
         if self.list.item_count() == 0 || !self.minimap_visible() {
             return None;
         }
-        let pane = self.bounds.get().size.width;
         let content = px(self.transcript_column_cap(p)).min(pane);
         let width = px(SPEC.column_width * SPEC.scale * p.scale);
         ((pane - content) / 2.0 >= width).then_some(width)
