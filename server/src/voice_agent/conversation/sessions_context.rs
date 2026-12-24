@@ -66,7 +66,7 @@ pub(in crate::voice_agent) const MODEL_ROWS: usize = 25;
 /// Bytes a `[Ghostex sessions]` message holds at most; the rows past it are counted, like those
 /// past `MODEL_ROWS`.
 pub(in crate::voice_agent) const MODEL_BYTES: usize = 8_000;
-/// Rows a `sessions` frame carries at most.
+/// Rows a `sessions` frame carries at most, beside those past them that wait on the user.
 pub(in crate::voice_agent) const CLIENT_ROWS: usize = 40;
 /// Characters of a title the model gets.
 const TITLE_CHARS: usize = 60;
@@ -436,10 +436,13 @@ impl SessionsContext {
 
     fn client_frame(&self) -> Option<Value> {
         let rows = self.rows.as_ref()?;
+        let past_the_bound = rows.iter().skip(CLIENT_ROWS).filter(|row| row.waits());
+        let listed = rows.iter().take(CLIENT_ROWS).chain(past_the_bound);
+        let listed: Vec<Value> = listed.map(Row::client_value).collect();
         let mut frame = json!({
             "type": "sessions",
-            "sessions": rows.iter().take(CLIENT_ROWS).map(Row::client_value).collect::<Vec<_>>(),
-            "more": rows.len().saturating_sub(CLIENT_ROWS),
+            "sessions": listed,
+            "more": rows.len() - listed.len(),
         });
         // Optional: a client that doesn't know it shows the rows it got, as before.
         if !self.unavailable.is_empty() {
