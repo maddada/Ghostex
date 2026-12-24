@@ -251,8 +251,15 @@ pub(super) fn dismiss(paths: &GxserverPaths, id: &str) -> Result<Recording, Stri
 pub(super) fn delete(paths: &GxserverPaths, id: &str) -> Result<(), String> {
     let _guard = lock();
     bump_generation(id);
-    let recording =
-        read(paths, id).ok_or_else(|| "That recording no longer exists.".to_string())?;
+    // A recording given up before its last piece (Hey Ghostex, woken by mistake) has only these.
+    let unfinished = fs::remove_file(part_path(paths, id)).is_ok();
+    let Some(recording) = read(paths, id) else {
+        return if unfinished {
+            Ok(())
+        } else {
+            Err("That recording no longer exists.".to_string())
+        };
+    };
     let _ = fs::remove_file(folder(paths).join(&recording.audio_file));
     fs::remove_file(record_path(paths, id))
         .map_err(|error| format!("Couldn't delete the recording: {error}"))

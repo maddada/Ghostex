@@ -1,0 +1,36 @@
+//! Hey Ghostex: say the name from any app, talk, circle what you mean, say "over". It goes to the
+//! right coordinator with a picture of every circle, without opening Ghostex.
+//!
+//! - `listening.rs`: the microphone that waits for the name (packages/hey-ghostex hears it).
+//! - `flow.rs`: what happens from the name to the end; `state.rs` what it keeps meanwhile.
+//! - `screens.rs`, `floating.rs`: the monitors, and opening a window over other apps.
+//! - `pen.rs`: the pictures of the screens the user draws on; `picture.rs` cuts out each circle.
+//! - `card.rs`: the card with the words, drawn on the screen being drawn on or in a window of its own
+//!   (`card_window.rs`) while the mouse is free.
+//! - `tab.rs`: the tab at the screen's edge that shows it is listening.
+//! - `send.rs`: which coordinator (gxserver's `/api/heyGhostexPick`), the ten seconds to undo, and the
+//!   message.
+//! - `setup.rs`: hearing the user say the name three times.
+//!
+//! CDXC:HeyGhostex 2026-12-24 DECISION: User: "When I say "Hey Ghostex" and then speak, I should see a thing where I can annotate on the screen so I can circle certain things ... when I finish speaking and say "over" at the end, if "over" is the last word and then I pause for 3 seconds or a few seconds, we send it directly to Ghostex", with "screenshots of every part that I circled on the screen". Picked on the Live page: the pen is on right away (Q2473) and the sign that it listens is a tab at the screen's edge (Q2474).
+//!
+//! CDXC:HeyGhostex 2026-12-24 WHY: it is off until the user turns it on, and nothing is kept, sent or written down before the name was heard: a microphone that is always open has to be something the user chose and can see.
+//!
+//! SEE-ALSO: server/src/voice_agent/hey_ghostex.rs.
+
+mod card;
+mod card_window;
+mod floating;
+mod flow;
+mod front_window;
+mod listening;
+mod pen;
+mod picture;
+mod saved;
+mod screens;
+mod send;
+pub(crate) mod setup;
+mod state;
+mod tab;
+
+pub(crate) use state::HeyGhostex;
