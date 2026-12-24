@@ -16,13 +16,12 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
 
 use super::appearance::ChatAppearance;
-use super::inbox_catch_up::{page_background, page_wash};
+use super::card_deck::CardDeck as _;
 use super::state::NativeChatView;
-use crate::app::gx_store::PageAsk;
-use crate::app::helpers::PageBackdrop;
 use crate::app::page_change_box::{
     ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost, is_change_box_message,
 };
+use crate::app::web_page::{self, call_global, page_id, page_url};
 
 const CHANGE_BOX_HANDLER: &str = "ghostexCatchUpPageChangeBox";
 
@@ -36,8 +35,6 @@ pub(super) struct CatchUpPage {
     _change_box_task: Option<Task<()>>,
     /// The page's "Ask for changes" box, under it (app/page_change_box.rs).
     pub(super) change_box: ChangeBoxSlot,
-    /// The picture the frame was last given for its background: `Some(None)` for none.
-    given_picture: Option<Option<std::sync::Arc<Vec<u8>>>>,
 }
 
 impl PageChangeHost for NativeChatView {
@@ -46,31 +43,12 @@ impl PageChangeHost for NativeChatView {
     }
 
     fn tell_page(&mut self, state: ChangeBoxState, _: &mut Context<Self>) {
-        call_global("ghostexTellCatchUpPage", &[JsValue::from_str(state.name())]);
+        web_page::tell(state);
     }
 
     /// Nothing to do: the chat was told the page is being changed (`tell_page_change`), and Catch
     /// up goes on to its next card.
     fn close_asked_page(&mut self, _: &mut Context<Self>) {}
-}
-
-fn call_global(name: &str, args: &[JsValue]) -> Option<JsValue> {
-    let global = js_sys::global();
-    let function = js_sys::Reflect::get(&global, &JsValue::from_str(name)).ok()?;
-    wasm_bindgen::JsCast::dyn_ref::<js_sys::Function>(&function)?
-        .apply(&JsValue::NULL, &args.iter().collect::<js_sys::Array>())
-        .ok()
-}
-
-/// The page id in a `/visual/<id>` address, as the desktop's `page_id` reads it.
-fn page_id(url: &str) -> Option<String> {
-    let id: String = url
-        .split_once("/visual/")?
-        .1
-        .chars()
-        .take_while(char::is_ascii_hexdigit)
-        .collect();
-    (!id.is_empty()).then_some(id)
 }
 
 /// gxserver's word on the page (`readVisualPageSource`), from the computer that serves it.
@@ -159,7 +137,7 @@ pub(crate) fn tell_page_change(phase: &str, page_id: &str, title: &str, note: &s
     ] {
         let _ = js_sys::Reflect::set(&said, &JsValue::from_str(key), &JsValue::from_str(value));
     }
-    call_global("ghostexCatchUpPageSubmit", &[said.into()]);
+    call_global("ghostexPageSaidHere", &[said.into()]);
 }
 
 impl Drop for CatchUpPage {
@@ -174,7 +152,7 @@ impl Drop for CatchUpPage {
             }
         }
         if !self.url.is_empty() {
-            call_page(JsValue::NULL);
+            web_page::take_down(web_page::CHAT);
         }
     }
 }
@@ -199,83 +177,6 @@ fn clear_submit_handler_if_same(handler: &Closure<dyn FnMut(JsValue)>) {
             set_submit_handler(None);
         }
     }
-}
-
-fn call_page(request: JsValue) {
-    let Ok(place) =
-        js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("ghostexCatchUpPage"))
-    else {
-        return;
-    };
-    if let Some(place) = wasm_bindgen::JsCast::dyn_ref::<js_sys::Function>(&place) {
-        let _ = place.call1(&JsValue::NULL, &request);
-    }
-}
-
-/// What the page paints behind itself, for `ghostexHostGlass` (server/src/visual_pages/theme.rs).
-fn backdrop_js(backdrop: PageBackdrop, light: bool) -> JsValue {
-    let css = |color: gpui::Rgba| {
-        let part = |value: f32| (value * 255.0).round();
-        JsValue::from_str(&format!(
-            "rgba({},{},{},{:.3})",
-            part(color.r),
-            part(color.g),
-            part(color.b),
-            color.a
-        ))
-    };
-    let said = js_sys::Object::new();
-    let set = |key: &str, value: JsValue| {
-        let _ = js_sys::Reflect::set(&said, &JsValue::from_str(key), &value);
-    };
-    match backdrop {
-        PageBackdrop::Picture { size, at, tint } => {
-            for (key, value) in [
-                ("w", size.width),
-                ("h", size.height),
-                ("x", at.x),
-                ("y", at.y),
-            ] {
-                set(key, JsValue::from_f64(f32::from(value) as f64));
-            }
-            set("tint", css(tint));
-        }
-        PageBackdrop::Flat(color) => set("flat", css(color)),
-    }
-    set(
-        "theme",
-        JsValue::from_str(if light { "light" } else { "dark" }),
-    );
-    said.into()
-}
-
-fn page_url(url: &str, light: bool) -> String {
-    let base = url.split('#').next().unwrap_or(url);
-    let (path, query) = base.split_once('?').unwrap_or((base, ""));
-    let query = if query.split('&').any(|pair| pair == "gx-page-script=1") {
-        query.to_string()
-    } else if query.is_empty() {
-        "gx-page-script=1".to_string()
-    } else {
-        format!("{query}&gx-page-script=1")
-    };
-    let query = if query.split('&').any(|pair| pair.starts_with("gx-surface=")) {
-        query
-    } else {
-        format!("{query}&gx-surface=web_catch_up")
-    };
-    let query = if query.split('&').any(|pair| pair == "gx-bar=1") {
-        query
-    } else {
-        format!("{query}&gx-bar=1")
-    };
-    let query = if query.split('&').any(|pair| pair == "gx-change-box=1") {
-        query
-    } else {
-        format!("{query}&gx-change-box=1")
-    };
-    let theme = if light { "light" } else { "dark" };
-    format!("{path}?{query}#gx-theme={theme}")
 }
 
 impl NativeChatView {
@@ -395,60 +296,14 @@ impl NativeChatView {
             self.board.catch_up_page._submit_closure = Some(closure);
             self.board.catch_up_page._submit_task = Some(cx.spawn(async move |this, cx| {
                 while let Some(action) = rx.next().await {
-                    let ask = match action["type"].as_str() {
-                        Some("pageChangePending") => Some(PageAsk::OnItsWay),
-                        Some("pageChangeSettled") => Some(PageAsk::Taken),
-                        Some("pageChangeFailed") => Some(PageAsk::NotSent),
-                        _ => None,
-                    };
-                    let page_id = action["pageId"].as_str().unwrap_or_default().to_string();
-                    let Ok(app) = this.update(cx, |chat, cx| {
-                        chat.invoke(action, cx);
-                        chat.config.app.clone()
-                    }) else {
+                    if this.update(cx, |chat, cx| chat.invoke(action, cx)).is_err() {
                         break;
-                    };
-                    // The Inbox lists every project's pages, whichever chat this one is in.
-                    if let Some((ask, app)) = ask.zip(app) {
-                        let _ = app.update(cx, |app, cx| {
-                            app.gx_store_inbox_page_asked(&page_id, ask, cx);
-                        });
                     }
                 }
             }));
         }
         let load = page_url(&resolved, light);
-        if self.board.catch_up_look.wants_picture() {
-            call_global("ghostexCatchUpPageAsked", &[JsValue::from_str(&load)]);
-        }
-        let glass = self.board.catch_up_look.glass().cloned();
-        let picture = glass.as_ref().map(|glass| glass.jpeg.clone());
-        let same_picture = match (&self.board.catch_up_page.given_picture, &picture) {
-            (Some(Some(given)), Some(picture)) => std::sync::Arc::ptr_eq(given, picture),
-            (Some(None), None) => true,
-            _ => false,
-        };
-        if !same_picture {
-            use base64::Engine as _;
-            let data = picture.as_ref().map_or(String::new(), |jpeg| {
-                format!(
-                    "data:image/jpeg;base64,{}",
-                    base64::engine::general_purpose::STANDARD.encode(jpeg.as_slice())
-                )
-            });
-            call_global("ghostexCatchUpPicture", &[JsValue::from_str(&data)]);
-            self.board.catch_up_page.given_picture = Some(picture);
-        }
-        let shown = self.board.catch_up_look.page_in;
-        let backdrop = move |at| {
-            PageBackdrop::new(
-                glass.as_ref(),
-                page_background(light),
-                page_wash(light),
-                at,
-                1.0,
-            )
-        };
+        let card = web_page::InCard::new(web_page::CHAT, &load, light, self.look_mut());
         Some(
             div()
                 .id("inbox-catch-up-page")
@@ -460,53 +315,7 @@ impl NativeChatView {
                         gpui::canvas(
                             |_, _, _| {},
                             move |bounds, _, window, _| {
-                                let request = js_sys::Object::new();
-                                let set = |key: &str, value: JsValue| {
-                                    let _ = js_sys::Reflect::set(
-                                        &request,
-                                        &JsValue::from_str(key),
-                                        &value,
-                                    );
-                                };
-                                set("url", JsValue::from_str(&load));
-                                set("x", JsValue::from_f64(f32::from(bounds.origin.x) as f64));
-                                set("y", JsValue::from_f64(f32::from(bounds.origin.y) as f64));
-                                set("w", JsValue::from_f64(f32::from(bounds.size.width) as f64));
-                                set("h", JsValue::from_f64(f32::from(bounds.size.height) as f64));
-                                set("backdrop", backdrop_js(backdrop(bounds.origin), light));
-                                set("shown", JsValue::from_f64(shown as f64));
-                                // The card's own frame, which the page is cut to while it grows.
-                                let card = window.content_mask().bounds.intersect(&bounds);
-                                set(
-                                    "clip",
-                                    js_sys::Array::from_iter(
-                                        [
-                                            card.top() - bounds.top(),
-                                            bounds.right() - card.right(),
-                                            bounds.bottom() - card.bottom(),
-                                            card.left() - bounds.left(),
-                                        ]
-                                        .map(|edge| JsValue::from_f64(f32::from(edge) as f64)),
-                                    )
-                                    .into(),
-                                );
-                                let holes = js_sys::Array::new();
-                                for cover in window.native_view_covers() {
-                                    let hole = cover.intersect(&bounds);
-                                    if hole.size.width > px(0.5) && hole.size.height > px(0.5) {
-                                        let hole = [
-                                            hole.left() - bounds.left(),
-                                            hole.top() - bounds.top(),
-                                            hole.right() - bounds.left(),
-                                            hole.bottom() - bounds.top(),
-                                        ];
-                                        holes.push(&js_sys::Array::from_iter(hole.map(|edge| {
-                                            JsValue::from_f64(f32::from(edge) as f64)
-                                        })));
-                                    }
-                                }
-                                set("holes", holes.into());
-                                call_page(request.into());
+                                web_page::place(web_page::CHAT, &load, bounds, &card, window);
                             },
                         )
                         .size_full(),
@@ -551,8 +360,8 @@ impl NativeChatView {
 
     fn take_change_box_message(&mut self, message: &Value, cx: &mut Context<Self>) {
         // The frame loaded its page, so its card may grow (inbox_catch_up/look.rs).
-        if message["type"] == "ghostexCatchUpPageLoaded" {
-            self.board.catch_up_look.page_is_ready(None);
+        if message["type"] == web_page::LOADED {
+            self.look_mut().page_is_ready(None);
             self.notify_composer(cx);
             return;
         }
@@ -579,23 +388,6 @@ impl NativeChatView {
         crate::app::page_change_box::take_page_message(self, page, message, cx);
     }
 
-    /// Nothing to keep: every paint tells the frame its place in the picture (`backdrop_js`).
-    pub(super) fn place_catch_up_backdrop(
-        &mut self,
-        _at: gpui::Point<gpui::Pixels>,
-        _light: bool,
-        _cx: &mut Context<Self>,
-    ) {
-    }
-
-    /// The frame itself moves with its card, so no picture stands in for it.
-    pub(super) fn picture_catch_up_page(
-        &mut self,
-        _cx: &mut Context<Self>,
-    ) -> Option<Task<Option<std::sync::Arc<gpui::RenderImage>>>> {
-        None
-    }
-
     /// Hides the frame while Catch up shows a non-page card.
     pub(super) fn hide_catch_up_page(&mut self, cx: &mut Context<Self>) {
         self.drop_catch_up_page(cx);
@@ -608,7 +400,7 @@ impl NativeChatView {
         if !self.board.catch_up_page.url.is_empty() {
             self.board.catch_up_page.url.clear();
             self.board.catch_up_page.change_box.close();
-            call_page(JsValue::NULL);
+            web_page::take_down(web_page::CHAT);
         }
     }
 

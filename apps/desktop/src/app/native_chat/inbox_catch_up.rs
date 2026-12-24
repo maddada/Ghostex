@@ -35,13 +35,12 @@ use serde_json::{Value, json};
 
 mod answers;
 mod bar;
+mod deck;
 mod list;
-mod look;
+pub(crate) mod look;
 
 pub(super) use look::CatchUpLook;
-use look::PageCard;
-#[cfg(ghostex_web)]
-pub(super) use look::page_wash;
+use look::{CardDeck, PageCard};
 
 /// The card's largest size, the same for every step.
 const PAGE_PANEL_MAX_WIDTH: f32 = 1180.0;
@@ -74,8 +73,28 @@ const PAGE_TOP_LIGHT: u32 = 0xf0f0f0;
 
 /// CDXC:Coordinators 2026-12-24 DECISION:
 /// User: "pls for this hope we can make it have same bg as live pages that we do now (blurred a more fitting of the theme) ... same goes for the live page that are embedded in this catch up window they have default bg instead of the nicer one". The window, its cards and the page inside all show one picture, the one a Live page window has (`LivePageGlass`, look.rs), so they still read as one surface, as the user asked on 2026-12-09 ("the bg for it is different from the live page bg which isn't good pls fix that too"). This flat colour, the page's own top colour, is what all of them take only while the theme has no picture; it supersedes the 2026-12-09 rule that every card paints it.
-pub(super) fn page_background(light: bool) -> gpui::Hsla {
+pub(crate) fn page_background(light: bool) -> gpui::Hsla {
     gpui::rgb(if light { PAGE_TOP_LIGHT } else { PAGE_TOP_DARK }).into()
+}
+
+/// The line at the top of a page's card: who it is from and when, then why it came.
+fn page_head(meta: String, why: Option<AnyElement>, p: &ChatAppearance) -> AnyElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(12.0 * p.scale))
+        .child(
+            div()
+                .flex_shrink_0()
+                .max_w(gpui::relative(0.5))
+                .truncate()
+                .text_color(p.card_muted)
+                .child(meta),
+        )
+        .child(div().flex_1().min_w_0().children(why))
+        .into_any_element()
 }
 
 impl NativeChatView {
@@ -158,18 +177,13 @@ impl NativeChatView {
         } else if Self::catch_up_page_url(&value).is_empty() {
             self.hide_catch_up_page(cx);
         }
-        // What the card does by itself after a while: the end closes, and a pause goes on when the
-        // next chat needs no naming (gx-chat-core inbox_catch_up/tour.rs).
-        let by_itself = match phase.as_str() {
-            "end" => Some((
+        // The end closes by itself after a while.
+        let by_itself = (phase == "end").then(|| {
+            (
                 value["end"]["closeAfterMs"].as_u64().unwrap_or(2_000),
                 value["end"]["back"]["command"].clone(),
-            )),
-            "pause" => value["pause"]["goAfterMs"]
-                .as_u64()
-                .map(|wait| (wait, value["pause"]["go"]["command"].clone())),
-            _ => None,
-        };
+            )
+        });
         if by_itself.is_none() {
             self.board.catch_up_closing = false;
         }
@@ -618,7 +632,7 @@ impl NativeChatView {
             .children(answers)
             .child(bar);
         // A page that has the whole window slides the list away; every other card shows it.
-        let list_share = self.board.catch_up_look.list_share();
+        let list_share = self.look().list_share();
         let list = (show_list && list_share > 0.0).then(|| {
             let slid = px(-list::LIST_WIDTH * s * (1.0 - list_share));
             div()
@@ -739,48 +753,6 @@ impl NativeChatView {
         }
     }
 
-    /// What fills a page's card while there is no page to show: its picture, or a line that opens
-    /// it in its own window.
-    fn catch_up_page_stand_in(
-        &mut self,
-        page: &PageCard<'_>,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let s = p.scale;
-        let picture = (!page.page_id.is_empty())
-            .then(|| self.page_thumbnail(&page.page_id, page.url, false, p.light, cx))
-            .flatten();
-        if let Some((image, _)) = picture {
-            return img(image)
-                .size_full()
-                .object_fit(gpui::ObjectFit::Cover)
-                .into_any_element();
-        }
-        let open = page.open.clone();
-        div()
-            .id("inbox-catch-up-page-opening")
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(8.0 * s))
-            .text_color(p.card_muted)
-            .chat_cursor_pointer()
-            .child(
-                svg()
-                    .path("titlebar/file.svg")
-                    .size(px(22.0 * s))
-                    .text_color(p.card_muted),
-            )
-            .child("Opening the page\u{2026}")
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.open_catch_up_page(&open, cx);
-            }))
-            .into_any_element()
-    }
-
     /// A status that is a page: who sent it, where it sits among that thread's and when, over the
     /// page itself.
     fn catch_up_status_card(
@@ -798,12 +770,13 @@ impl NativeChatView {
             url,
             page_id: text(&card, "pageId"),
             title: text(&card, "title"),
-            meta: status_meta(&card),
-            why,
+            head: page_head(status_meta(&card), why, p),
             notice,
             open: card,
         };
-        self.catch_up_page_card(page, has_list, p, cx)
+        let live =
+            |chat: &mut Self, cx: &mut Context<Self>| chat.catch_up_page_element(url, p.light, cx);
+        self.catch_up_page_card(page, live, has_list, p, cx)
     }
 
     /// The line over a page its agent retired or replaced while the run was on it (gx-chat-core
@@ -885,12 +858,17 @@ impl NativeChatView {
             url,
             page_id: text(&ask["open"]["page"], "pageId"),
             title: text(&ask, "title"),
-            meta: joined([text(&ask, "from"), text(&ask["row"], "age")]),
-            why,
+            head: page_head(
+                joined([text(&ask, "from"), text(&ask["row"], "age")]),
+                why,
+                p,
+            ),
             notice,
             open: ask,
         };
-        self.catch_up_page_card(page, has_list, p, cx)
+        let live =
+            |chat: &mut Self, cx: &mut Context<Self>| chat.catch_up_page_element(url, p.light, cx);
+        self.catch_up_page_card(page, live, has_list, p, cx)
     }
 
     /// Between the statuses and the asks: what was read and kept and how many asks wait; Go to

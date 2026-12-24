@@ -644,9 +644,6 @@ pub(crate) struct CoordinatorBoardView {
     /// notification or an Inbox row for this session was clicked (dock_ask_modal.rs
     /// `request_open_ask_details`).
     pub(super) pending_open_ask_details: Option<(web_time::Instant, Option<String>)>,
-    /// This chat's Catch up starts as one stop of several once its Inbox has come in, with what
-    /// comes after it (native_inbox/tour.rs).
-    pub(crate) pending_catch_up_stop: Option<(web_time::Instant, Value)>,
     /// Whether the panel's last left press began on one of its controls that close it
     /// (dock_ask_modal.rs `closes_panel`): a drag that only ends on one selected text, and
     /// leaves the panel open.

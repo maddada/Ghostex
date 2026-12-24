@@ -988,23 +988,35 @@ shows what waits for you in every chat of every project, on all your connected c
 number counts only pings: questions, approvals, to-dos and Live pages that need an answer. Finished
 work never adds to it.
 
-Click it for the whole list, grouped by project in the sidebar's order: a project's pings first,
-then its finished work under **N finished**. Answer right there: **Done**, **Allow** or **Deny** (with
-the command it allows), **Choices** for a question, **Read** for finished work. For five seconds
-**Undo** takes an answer back; it goes out even if you close Ghostex meanwhile. Click an item's title
-to open it in its chat. On the phone, tap an item to open it, or hold it for its answers. A
+Click it for the whole list. **Urgent** is on top: the questions and approvals an agent has stopped
+for, from every project. Then it goes project by project in the sidebar's order: a project's pings
+first, then its finished work under **N finished**. Answer right there: **Done**, **Allow** or **Deny**
+(with the command it allows), **Choices** for a question, **Seen** for finished work. For five seconds
+**Undo** takes an answer back; it goes out even if you close Ghostex meanwhile. Click an item to open
+it beside the list and go on from there; its **⋯** (or a right-click) has the rest: **Reply…**, **Ask
+for changes…** on a Live page, **Mark answered**, **Snooze**, **Dismiss**, **Show in chat** and **Copy
+reference**. On the phone, tap an item to open it, or hold it for its answers and the same menu. A
 coordinator's threads aren't listed on their own: what they need is in their coordinator's Inbox.
 
-On the phone the Inbox is a card above the bottom bar, one item at a time, in the order Catch up goes
-through them. Swipe it left or right for the next one or the one before, answer right on it, or swipe
+On the phone the Inbox is a card above the bottom bar, one item at a time, project by project. Swipe
+it left or right for the next one or the one before, answer right on it, or swipe
 it down to tuck it into one line and tap that line to open it again. **Open Live page** shows the page
 full screen, and closing it brings you back. **See all** opens the whole list, which is also under
 **Inbox** in the ☰ menu. Nothing shows when nothing waits.
 
 - **Catch up on every project**: the play button on the Inbox row, or **Catch up** at the top of the
-  list. It opens each chat in turn and goes through its pings, then its finished work, one card at a
-  time. Between two projects a card names the next one: **Go on**, or **Stop here** to leave the rest
-  in the Inbox. Muted and unticked projects are left out. At the end you are back in the Inbox.
+  list. The list moves to the side and stays there. Beside it you see how much there is: untick the
+  projects you want to leave out, then press **Start** (Enter), or pick just a part, such as **Quick
+  answers** or **Finished** (keys 1 to 4). With one thing to go through, it opens right away.
+  - Items come one by one as cards, **Urgent** first, then project by project. A question shows its
+    answers under its card, with keys 1 to 9. A Live page opens out of its card to read and answer
+    right there; **Hide the list** at its top right gives it the list's room too, and **Show the
+    list** brings the list back. What a project finished comes as one card with **Mark all seen**.
+  - The bar under each item is always in the same place: **Later** (←), **Snooze**, **Reply** (R) and
+    **Approve** or **Seen** (→). **Undo** (Z) takes the last step back for five seconds.
+  - The list shows what is done and what is left. Click any row to jump to it, and **Skip** on a
+    project leaves it for later. **Stop** (Escape) ends it; the rest stays in your Inbox.
+  - On the phone it fills the screen, and the list button at the top right opens the list.
 - **Mute a project**: its **⋯** (or a right-click; hold it on the phone) and **Mute project**. It leaves
   the list and the number until you press **Unmute** under **Muted projects** at the list's end.
 - **Show only some projects**: **All projects** at the top right, then untick the others. Ghostex
@@ -12301,7 +12313,7 @@ undoes the last one, and `ghostex lanes history` shows who made which change, yo
 another agent, and when. The list of lanes also says who put a chat where it is.
 
 The Inbox works in Flow too: its row under **New chat** opens it in the strip's place, and a
-click on one of its rows opens that chat as an island. **Catch up** goes from island to island.
+click on one of its rows opens it beside the list. **Catch up** goes through all of it there too.
 
 **Popout in Flow** moves a chat or a terminal out of its lane into a small window of its own,
 the same one as in Classic, with its tabs, Keep on Top and Bring Back. Right-click an island's

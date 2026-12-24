@@ -12,7 +12,13 @@
 //! On the desktop a page is a native view: GPUI can't clip or fade it, and laying it out again for every size on the way would make its text jump. So it is laid out once at its final size just outside the window (a hidden view is one Chromium may stop drawing), the card grows over a picture of it, and the page takes the picture's place when the card stands still. The web build's page is a frame the browser clips, so there the page itself is in the card from the start.
 
 use super::*;
+#[cfg(not(ghostex_web))]
+use crate::app::element::{CefSurface, decode_page_picture};
 use crate::app::helpers::{LivePageGlass, PageBackdrop, layer_over};
+#[cfg(not(ghostex_web))]
+use crate::app::window::visual_page_modal::{
+    in_window_look_script, in_window_picture_script, page_zoom_factor,
+};
 use gpui::{Bounds, Corners, Hsla, Pixels, RenderImage, Window, point, size};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,11 +26,29 @@ use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
 
+/// Answers once the page asked for is laid out with its fonts and pictures (or a second passed):
+/// "other" from the page the browser showed before it.
+#[cfg(not(ghostex_web))]
+const PAGE_LAID_OUT_SCRIPT: &str = r#"(async () => {
+  if (location.href.split('#')[0] !== __URL__) return 'other';
+  const late = new Promise((done) => setTimeout(done, 1000));
+  const loaded = (async () => {
+    if (document.readyState !== 'complete') await new Promise((done) => addEventListener('load', done, { once: true }));
+    if (document.fonts) await document.fonts.ready;
+    await Promise.all(Array.from(document.images, (img) => (img.complete ? null : img.decode().catch(() => null))));
+    await new Promise((done) => setTimeout(done, 60));
+  })();
+  await Promise.race([loaded, late]);
+  return 'ready';
+})()"#;
+
 /// The theme's picture is looked at again this often while Catch up is open.
 const GLASS_CHECK_EVERY: Duration = Duration::from_secs(1);
 
+pub(crate) use super::page_background;
+
 /// A card's width, its corners, and how far each card behind it shows.
-pub(super) const CARD_WIDTH: f32 = 640.0;
+pub(crate) const CARD_WIDTH: f32 = 640.0;
 const CARD_RADIUS: f32 = 16.0;
 const PEEK: f32 = 14.0;
 /// A Live page's card before it grows.
@@ -70,7 +94,7 @@ enum Growth {
 }
 
 #[derive(Default)]
-pub(in crate::app::native_chat) struct CatchUpLook {
+pub(crate) struct CatchUpLook {
     glass: Option<LivePageGlass>,
     /// When the picture was last looked at, and the window's size then.
     checked: Option<(Instant, gpui::Size<Pixels>)>,
@@ -96,7 +120,7 @@ pub(in crate::app::native_chat) struct CatchUpLook {
     still: Option<Arc<RenderImage>>,
     /// How far the page has come in over its card's title.
     #[cfg(ghostex_web)]
-    pub(in crate::app::native_chat) page_in: f32,
+    pub(crate) page_in: f32,
     /// The size the page is laid out at, and the size it had when `still` was taken.
     slot: gpui::Size<Pixels>,
     still_size: gpui::Size<Pixels>,
@@ -115,7 +139,7 @@ pub(in crate::app::native_chat) struct CatchUpLook {
 
 impl CatchUpLook {
     /// The list's share of its width now: 1 beside the card, 0 while the page has the window.
-    pub(super) fn list_share(&self) -> f32 {
+    pub(crate) fn list_share(&self) -> f32 {
         let t = progress(self.whole_since, GROW);
         if self.whole { 1.0 - t } else { t }
     }
@@ -132,7 +156,7 @@ impl CatchUpLook {
     }
 
     /// The page's picture for the way to its full size (desktop), or word that it loaded (web).
-    pub(in crate::app::native_chat) fn page_is_ready(&mut self, still: Option<Arc<RenderImage>>) {
+    pub(crate) fn page_is_ready(&mut self, still: Option<Arc<RenderImage>>) {
         self.page_ready = true;
         self.still_size = self.slot;
         self.still_goes = None;
@@ -142,12 +166,12 @@ impl CatchUpLook {
     }
 
     /// The card on screen. A picture that took a moment asks again: it may be another one by then.
-    pub(in crate::app::native_chat) fn card(&self) -> &str {
+    fn card(&self) -> &str {
         &self.card
     }
 
     /// Whether the page now in the card is to be pictured: once for each card.
-    pub(in crate::app::native_chat) fn wants_picture(&mut self) -> bool {
+    pub(crate) fn wants_picture(&mut self) -> bool {
         std::mem::take(&mut self.wants_picture)
     }
 
@@ -158,7 +182,7 @@ impl CatchUpLook {
         self.retired.extend(self.still.take());
     }
 
-    pub(in crate::app::native_chat) fn glass(&self) -> Option<&LivePageGlass> {
+    pub(crate) fn glass(&self) -> Option<&LivePageGlass> {
         self.glass.as_ref()
     }
 }
@@ -169,7 +193,7 @@ fn card_wash(light: bool) -> Hsla {
     gpui::white().opacity(if light { 0.62 } else { 0.075 })
 }
 
-pub(in crate::app::native_chat) fn page_wash(light: bool) -> Hsla {
+pub(crate) fn page_wash(light: bool) -> Hsla {
     gpui::white().opacity(if light { 0.28 } else { 0.034 })
 }
 
@@ -239,31 +263,69 @@ impl PagePlace {
 }
 
 /// A Live page's card, as the status or the ask gives it.
-pub(super) struct PageCard<'a> {
+pub(crate) struct PageCard<'a> {
     pub url: &'a str,
     pub page_id: String,
+    /// What opens the page some other way, for the view's own stand-in.
     pub open: Value,
     pub title: String,
-    pub meta: String,
-    pub why: Option<AnyElement>,
+    /// What stands at the top left of its card, beside the button that gives it more room.
+    pub head: AnyElement,
     pub notice: Option<AnyElement>,
 }
 
-impl NativeChatView {
+/// What a browser view in a card was given of the background behind it.
+#[cfg(not(ghostex_web))]
+#[derive(Default)]
+pub(crate) struct PageBehind {
+    /// Where the page ends up in the window, which its background is cut for.
+    place: Option<(gpui::Point<Pixels>, bool)>,
+    /// The picture and the look the browser was given: the current page's, and the one kept for
+    /// the pages it loads later.
+    given_picture: Option<Arc<Vec<u8>>>,
+    given_look: Option<(PageBackdrop, bool)>,
+    kept_look: Option<(PageBackdrop, bool)>,
+    /// The page's picture being taken for its card (`picture_new_page`).
+    picturing: Option<gpui::Task<()>>,
+}
+
+/// A view that goes through its items as a deck of cards: a chat's Catch up, and the one of every
+/// project (native_inbox/run/deck.rs).
+pub(crate) trait CardDeck: Sized + 'static {
+    fn look(&self) -> &CatchUpLook;
+    fn look_mut(&mut self) -> &mut CatchUpLook;
+    fn deck_is_open(&self, cx: &gpui::App) -> bool;
+    /// How many cards are still to come after the one on screen.
+    fn cards_to_come(&self, cx: &gpui::App) -> usize;
+    fn deck_list_width(&self) -> f32;
+    /// What the button on a page's card does while the list shows beside it.
+    fn whole_tip(&self) -> &'static str;
+    fn redraw_deck(&mut self, cx: &mut Context<Self>);
+    /// What fills a page's card while there is no page to show.
+    fn page_stand_in(
+        &mut self,
+        page: &PageCard<'_>,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement;
+    #[cfg(not(ghostex_web))]
+    fn page_behind(&mut self) -> &mut PageBehind;
+    #[cfg(not(ghostex_web))]
+    fn page_surface(&self) -> Option<gpui::Entity<CefSurface>>;
+    /// The address the browser was last told to load.
+    #[cfg(not(ghostex_web))]
+    fn page_load_url(&self) -> &str;
+
     /// Keeps the background in step with the theme while Catch up is open (called as the chat
     /// draws, which has the window).
-    pub(in crate::app::native_chat) fn sync_catch_up_look(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        for old in self.board.catch_up_look.retired.drain(..) {
+    fn sync_catch_up_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for old in self.look_mut().retired.drain(..) {
             let _ = window.drop_image(old);
         }
-        if !self.inbox_catch_up().is_object() {
-            if !self.board.catch_up_look.card.is_empty() {
-                let look = std::mem::take(&mut self.board.catch_up_look);
-                self.board.catch_up_look = CatchUpLook {
+        if !self.deck_is_open(cx) {
+            if !self.look().card.is_empty() {
+                let look = std::mem::take(self.look_mut());
+                *self.look_mut() = CatchUpLook {
                     // The next run opens on its background at once.
                     glass: look.glass,
                     #[cfg(ghostex_web)]
@@ -276,25 +338,24 @@ impl NativeChatView {
         }
         let size = window.viewport_size();
         if self
-            .board
-            .catch_up_look
+            .look()
             .checked
             .is_some_and(|(at, then)| then == size && at.elapsed() < GLASS_CHECK_EVERY)
         {
             return;
         }
-        self.board.catch_up_look.checked = Some((Instant::now(), size));
+        self.look_mut().checked = Some((Instant::now(), size));
         self.look_at_catch_up_glass(window, cx);
-        if self.board.catch_up_look.watch.is_none() {
-            self.board.catch_up_look.watch = Some(cx.spawn_in(window, async move |this, cx| {
+        if self.look().watch.is_none() {
+            self.look_mut().watch = Some(cx.spawn_in(window, async move |this, cx| {
                 loop {
                     cx.background_executor().timer(GLASS_CHECK_EVERY).await;
                     let open = this.update_in(cx, |this, window, cx| {
-                        let open = this.inbox_catch_up().is_object();
+                        let open = this.deck_is_open(cx);
                         if open {
                             this.look_at_catch_up_glass(window, cx);
                         } else {
-                            this.board.catch_up_look.watch = None;
+                            this.look_mut().watch = None;
                         }
                         open
                     });
@@ -307,7 +368,7 @@ impl NativeChatView {
     }
 
     fn set_catch_up_glass(&mut self, glass: Option<LivePageGlass>, cx: &mut Context<Self>) {
-        let look = &mut self.board.catch_up_look;
+        let look = self.look_mut();
         let same = match (&look.glass, &glass) {
             (Some(old), Some(new)) => old.same(new),
             (None, None) => true,
@@ -324,13 +385,13 @@ impl NativeChatView {
             look.retired.push(old.image);
         }
         look.glass = glass;
-        self.notify_composer(cx);
+        self.redraw_deck(cx);
     }
 
     #[cfg(not(ghostex_web))]
     fn look_at_catch_up_glass(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::app::window::visual_page_modal::{InWindowGlass, in_window_glass};
-        match in_window_glass(self.board.catch_up_look.glass.as_ref(), window, cx) {
+        match in_window_glass(self.look().glass.as_ref(), window, cx) {
             InWindowGlass::Ready(glass) => self.set_catch_up_glass(Some(glass), cx),
             InWindowGlass::None => self.set_catch_up_glass(None, cx),
             InWindowGlass::Softening(soft) => cx
@@ -354,7 +415,7 @@ impl NativeChatView {
         let Some((frost, _)) = crate::app::helpers::window_art_floating_frost() else {
             return self.set_catch_up_glass(None, cx);
         };
-        let look = &mut self.board.catch_up_look;
+        let look = self.look_mut();
         if look
             .softened
             .as_ref()
@@ -382,15 +443,10 @@ impl NativeChatView {
     }
 
     /// The whole window's own background, first in its panel.
-    pub(super) fn catch_up_backed(
-        &self,
-        panel: gpui::Div,
-        radius: f32,
-        p: &ChatAppearance,
-    ) -> gpui::Div {
+    fn catch_up_backed(&self, panel: gpui::Div, radius: f32, p: &ChatAppearance) -> gpui::Div {
         backed(
             panel,
-            self.board.catch_up_look.glass.as_ref(),
+            self.look().glass.as_ref(),
             radius,
             gpui::transparent_black(),
             p.light,
@@ -398,8 +454,8 @@ impl NativeChatView {
     }
 
     /// Notes the card this frame shows. A new one comes from the deck while the last one leaves.
-    pub(super) fn note_catch_up_card(&mut self, card: String, page: bool, cx: &mut Context<Self>) {
-        let look = &mut self.board.catch_up_look;
+    fn note_catch_up_card(&mut self, card: String, page: bool, cx: &mut Context<Self>) {
+        let look = self.look_mut();
         if look.card == card {
             return;
         }
@@ -423,15 +479,15 @@ impl NativeChatView {
             cx.spawn(async move |this, cx| {
                 for wait in [CARD_SEEN_FOR, PAGE_WAIT - CARD_SEEN_FOR] {
                     cx.background_executor().timer(wait).await;
-                    let _ = this.update(cx, |this, cx| this.notify_composer(cx));
+                    let _ = this.update(cx, |this, cx| this.redraw_deck(cx));
                 }
             })
         });
     }
 
     /// Asks for the next frame while anything moves, from inside the view that draws the card.
-    pub(super) fn catch_up_pulse(&self) -> Option<AnyElement> {
-        self.board.catch_up_look.moving().then(|| {
+    fn catch_up_pulse(&self) -> Option<AnyElement> {
+        self.look().moving().then(|| {
             gpui::canvas(
                 |_, window, _| window.request_animation_frame(),
                 |_, _, _, _| {},
@@ -444,8 +500,8 @@ impl NativeChatView {
 
     /// The room beside the list that the card stands in, measured for the next frame.
     fn catch_up_room(&mut self, cx: &mut Context<Self>) -> gpui::Div {
-        self.board.catch_up_look.room_share = self.board.catch_up_look.list_share();
-        let room = self.board.catch_up_look.room.clone();
+        self.look_mut().room_share = self.look().list_share();
+        let room = self.look().room.clone();
         let chat = cx.weak_entity();
         div().relative().flex_1().min_h_0().w_full().child(
             gpui::canvas(
@@ -453,7 +509,7 @@ impl NativeChatView {
                     if room.replace(Some(bounds)) != Some(bounds) {
                         let chat = chat.clone();
                         cx.defer(move |cx| {
-                            let _ = chat.update(cx, |chat, cx| chat.notify_composer(cx));
+                            let _ = chat.update(cx, |chat, cx| chat.redraw_deck(cx));
                         });
                     }
                 },
@@ -464,29 +520,18 @@ impl NativeChatView {
         )
     }
 
-    /// How many cards show behind the current one: none past the last item, two at most.
-    fn catch_up_behind(&self) -> usize {
-        self.inbox_catch_up()["listView"]["sections"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|section| section["items"].as_array())
-            .flatten()
-            .filter(|item| item["state"] == "left")
-            .take(2)
-            .count()
-    }
-
     /// The blank cards behind, back one first, each to be placed by `place` with how far it stands
     /// in from the card's sides and shows under it.
     fn catch_up_peeks(
         &self,
         opacity: f32,
         p: &ChatAppearance,
+        cx: &gpui::App,
         place: impl Fn(gpui::Div, f32) -> gpui::Div,
     ) -> Vec<AnyElement> {
         let s = p.scale;
-        (1..=self.catch_up_behind())
+        // None past the last item, two at most.
+        (1..=self.cards_to_come(cx).min(2))
             .rev()
             .map(|depth| {
                 let peek = div()
@@ -495,7 +540,7 @@ impl NativeChatView {
                     .border_color(p.composer_border.opacity(opacity));
                 faded(
                     place(peek, depth as f32 * PEEK * s),
-                    self.board.catch_up_look.glass.as_ref(),
+                    self.look().glass.as_ref(),
                     CARD_RADIUS * s,
                     peek_wash(p.light, depth == 2),
                     p.light,
@@ -508,7 +553,7 @@ impl NativeChatView {
 
     /// The empty card that just left, lifting off the deck.
     fn catch_up_leaving(&mut self, p: &ChatAppearance) -> Option<AnyElement> {
-        let look = &mut self.board.catch_up_look;
+        let look = self.look_mut();
         let (from, since) = look.leaving?;
         if since.elapsed() >= LEAVE {
             look.leaving = None;
@@ -542,25 +587,26 @@ impl NativeChatView {
     }
 
     /// Notes where the card is drawn, so it can leave from there.
-    fn catch_up_card_mark(&self) -> impl IntoElement {
-        let at = self.board.catch_up_look.card_at.clone();
+    fn catch_up_card_mark(&self) -> AnyElement {
+        let at = self.look().card_at.clone();
         gpui::canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
             .absolute()
             .inset_0()
+            .into_any_element()
     }
 
     /// Any card that is not a page, as tall as its text, in the middle of the room. It scrolls when
     /// it is longer than that.
-    pub(super) fn catch_up_deck_card(
+    fn catch_up_deck_card(
         &mut self,
         content: AnyElement,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let t = progress(self.board.catch_up_look.came_at, ARRIVE);
+        let t = progress(self.look().came_at, ARRIVE);
         let inset = px(PEEK * s * (1.0 - t));
-        let peeks = self.catch_up_peeks(1.0, p, |peek, out| {
+        let peeks = self.catch_up_peeks(1.0, p, cx, |peek, out| {
             peek.left(px(out))
                 .right(px(out))
                 .bottom(px(-out))
@@ -577,7 +623,7 @@ impl NativeChatView {
                 .border_1()
                 .border_color(p.composer_border)
                 .shadow_lg(),
-            self.board.catch_up_look.glass.as_ref(),
+            self.look().glass.as_ref(),
             CARD_RADIUS * s,
             card_wash(p.light),
             p.light,
@@ -585,7 +631,11 @@ impl NativeChatView {
         .child(self.catch_up_card_mark())
         .child(
             div()
-                .id("inbox-catch-up-row")
+                // Each card starts at its top.
+                .id(gpui::SharedString::from(format!(
+                    "inbox-catch-up-row-{}",
+                    self.look().card
+                )))
                 .relative()
                 .w_full()
                 .min_h_0()
@@ -622,7 +672,7 @@ impl NativeChatView {
 
     /// Whether the page is grown and still, moving the growth on when its time has come.
     fn step_catch_up_growth(&mut self) -> (f32, bool) {
-        let look = &mut self.board.catch_up_look;
+        let look = self.look_mut();
         if look.growth == Growth::Card {
             let seen = look
                 .came_at
@@ -645,25 +695,30 @@ impl NativeChatView {
     }
 
     /// The Live page's card: a card of the deck first, then as large as the room.
-    pub(super) fn catch_up_page_card(
+    fn catch_up_page_card(
         &mut self,
         page: PageCard<'_>,
+        live: impl FnOnce(&mut Self, &mut Context<Self>) -> Option<AnyElement>,
         has_list: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let Some(mut room) = self.board.catch_up_look.room.get() else {
+        let Some(mut room) = self.look().room.get() else {
             return self.catch_up_room(cx).into_any_element();
         };
         let (t, at_rest) = self.step_catch_up_growth();
-        let arrive = progress(self.board.catch_up_look.came_at, ARRIVE);
+        let arrive = progress(self.look().came_at, ARRIVE);
         // The room without the list's slide, so the page is laid out once for where it ends up.
-        let whole = self.board.catch_up_look.whole;
-        let share = self.board.catch_up_look.list_share();
-        let slide = px(if has_list { list::LIST_WIDTH * s } else { 0.0 });
+        let whole = self.look().whole;
+        let share = self.look().list_share();
+        let slide = px(if has_list {
+            self.deck_list_width() * s
+        } else {
+            0.0
+        });
         // The room was measured a frame ago: this is how far the list has moved since.
-        let moved = slide * (share - self.board.catch_up_look.room_share);
+        let moved = slide * (share - self.look().room_share);
         room.origin.x += moved;
         room.size.width -= moved;
         let place = |width: Pixels| {
@@ -718,8 +773,8 @@ impl NativeChatView {
         );
         // Where the page ends up, in the window: its background is cut from the picture there.
         let settled_left = room.origin.x - slide * share + if whole { px(0.0) } else { slide };
-        self.board.catch_up_look.slot = slot;
-        let still_size = self.board.catch_up_look.still_size;
+        self.look_mut().slot = slot;
+        let still_size = self.look().still_size;
         let page_at = point(
             settled_left + settled.origin.x + (settled.size.width - slot.width) / 2.0,
             top + head,
@@ -729,20 +784,20 @@ impl NativeChatView {
         let page_in = (t * 2.5).min(1.0);
         #[cfg(ghostex_web)]
         {
-            self.board.catch_up_look.page_in = page_in;
+            self.look_mut().page_in = page_in;
         }
-        let live = self.catch_up_page_element(page.url, p.light, cx);
-        let still = self.board.catch_up_look.still.clone();
+        let live = live(self, cx);
+        let still = self.look().still.clone();
         let made = live.is_some();
         if !at_rest {
-            self.board.catch_up_look.still_goes = None;
-        } else if still.is_some() && made && self.board.catch_up_look.still_goes.is_none() {
-            self.board.catch_up_look.still_goes = Some(cx.spawn(async move |this, cx| {
+            self.look_mut().still_goes = None;
+        } else if still.is_some() && made && self.look().still_goes.is_none() {
+            self.look_mut().still_goes = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(STILL_STAYS).await;
                 let _ = this.update(cx, |this, cx| {
-                    let look = &mut this.board.catch_up_look;
+                    let look = this.look_mut();
                     look.retired.extend(look.still.take());
-                    this.notify_composer(cx);
+                    this.redraw_deck(cx);
                 });
             }));
         }
@@ -768,8 +823,8 @@ impl NativeChatView {
                 .h(slot.height)
         };
         let words = ((arrive - 0.4) / 0.6).max(0.0);
-        let stand_in = (!made && at_rest)
-            .then(|| slot_at(div()).child(self.catch_up_page_stand_in(&page, p, cx)));
+        let stand_in =
+            (!made && at_rest).then(|| slot_at(div()).child(self.page_stand_in(&page, p, cx)));
         // Its title, where the page's own will be.
         let title = (page_in < 1.0).then(|| {
             div()
@@ -802,7 +857,7 @@ impl NativeChatView {
                     .opacity(page_in),
             )
         });
-        let peeks = self.catch_up_peeks((1.0 - t * 2.0).max(0.0), p, |peek, out| {
+        let peeks = self.catch_up_peeks((1.0 - t * 2.0).max(0.0), p, cx, |peek, out| {
             peek.left(card_place.small.origin.x + px(out))
                 .top(card_place.small.bottom() - px(2.0 * CARD_RADIUS * s) + px(46.0 * s * t))
                 .w(card_place.small.size.width - px(2.0 * out))
@@ -822,7 +877,7 @@ impl NativeChatView {
                 .border_1()
                 .border_color(p.composer_border)
                 .shadow_lg(),
-            self.board.catch_up_look.glass.as_ref(),
+            self.look().glass.as_ref(),
             CARD_RADIUS * s,
             wash,
             p.light,
@@ -841,15 +896,7 @@ impl NativeChatView {
                 .pl(px(16.0 * s))
                 .pr(px(6.0 * s))
                 .opacity(words)
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .max_w(gpui::relative(0.5))
-                        .truncate()
-                        .text_color(p.card_muted)
-                        .child(page.meta.clone()),
-                )
-                .child(div().flex_1().min_w_0().children(page.why))
+                .child(page.head)
                 .children(whole_button),
         )
         .children(page.notice.map(|notice| {
@@ -877,11 +924,11 @@ impl NativeChatView {
     /// Gives the page the list's room too, and takes it back.
     fn catch_up_whole_button(&self, p: &ChatAppearance, cx: &mut Context<Self>) -> AnyElement {
         let s = p.scale;
-        let whole = self.board.catch_up_look.whole;
+        let whole = self.look().whole;
         let (icon, tip) = if whole {
             ("titlebar/arrows-diagonal-minimize-2.svg", "Show the list")
         } else {
-            ("titlebar/arrows-diagonal.svg", "Fill the window")
+            ("titlebar/arrows-diagonal.svg", self.whole_tip())
         };
         div()
             .id("inbox-catch-up-whole")
@@ -905,31 +952,31 @@ impl NativeChatView {
     }
 
     fn toggle_catch_up_whole(&mut self, cx: &mut Context<Self>) {
-        if self.board.catch_up_look.moving_whole() {
+        if self.look().moving_whole() {
             return;
         }
         let moves = !cx.reduce_motion();
         // The page as it is scrolled now moves with the card.
         let picture = moves.then(|| self.picture_catch_up_page(cx)).flatten();
         let go = move |this: &mut Self, cx: &mut Context<Self>| {
-            let look = &mut this.board.catch_up_look;
+            let look = this.look_mut();
             look.whole = !look.whole;
             look.wants_whole = look.whole;
             look.whole_since = moves.then(Instant::now);
-            this.notify_composer(cx);
+            this.redraw_deck(cx);
         };
         let Some(picture) = picture else {
             return go(self, cx);
         };
-        let card = self.board.catch_up_look.card.clone();
+        let card = self.look().card.clone();
         cx.spawn(async move |this, cx| {
             let picture = picture.await;
             let _ = this.update(cx, |this, cx| {
-                if this.board.catch_up_look.card != card {
+                if this.look().card() != card {
                     return;
                 }
                 if picture.is_some() {
-                    this.board.catch_up_look.page_is_ready(picture);
+                    this.look_mut().page_is_ready(picture);
                 }
                 go(this, cx);
             });
@@ -938,18 +985,156 @@ impl NativeChatView {
     }
 
     /// What the page paints behind itself at `at` in the window.
-    pub(in crate::app::native_chat) fn catch_up_backdrop(
-        &self,
-        at: gpui::Point<Pixels>,
-        light: bool,
-        zoom: f32,
-    ) -> PageBackdrop {
+    fn catch_up_backdrop(&self, at: gpui::Point<Pixels>, light: bool, zoom: f32) -> PageBackdrop {
         PageBackdrop::new(
-            self.board.catch_up_look.glass.as_ref(),
+            self.look().glass.as_ref(),
             page_background(light),
             page_wash(light),
             at,
             zoom,
         )
+    }
+    #[cfg(not(ghostex_web))]
+    /// Notes where the page ends up in the window, and gives it its part of the background.
+    fn place_catch_up_backdrop(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+        light: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.page_behind().place = Some((at, light));
+        self.give_catch_up_backdrop(cx);
+    }
+
+    #[cfg(not(ghostex_web))]
+    /// Hands the page the picture behind Catch up and its place in it, when either changed.
+    fn give_catch_up_backdrop(&mut self, cx: &mut Context<Self>) -> Option<(PageBackdrop, bool)> {
+        let (at, light) = self.page_behind().place?;
+        let surface = self.page_surface()?;
+        let zoom = page_zoom_factor(surface.read(cx).zoom_level());
+        let look = (self.catch_up_backdrop(at, light, zoom), light);
+        let glass = self.look().glass().cloned();
+        let picture = glass
+            .as_ref()
+            .map(|glass| glass.jpeg.clone())
+            .unwrap_or_else(Default::default);
+        let new_picture = self
+            .page_behind()
+            .given_picture
+            .as_ref()
+            .is_none_or(|given| {
+                !Arc::ptr_eq(given, &picture) && given.as_ref() != picture.as_ref()
+            });
+        // A script added to the browser runs in its page now and in every one it loads later.
+        if new_picture {
+            surface
+                .read(cx)
+                .add_page_script(&in_window_picture_script(glass.as_ref()));
+            self.page_behind().given_picture = Some(picture);
+        }
+        if self.page_behind().given_look != Some(look) {
+            self.page_behind().given_look = Some(look);
+            surface.update(cx, |surface, _| {
+                surface.execute_app_owned_script(&in_window_look_script(look.0, look.1))
+            });
+        }
+        Some(look)
+    }
+
+    #[cfg(not(ghostex_web))]
+    /// Keeps the background's place for the pages the browser loads later. Not for each step of a
+    /// window being resized: every script it is given stays.
+    fn keep_catch_up_backdrop(&mut self, cx: &mut Context<Self>) {
+        let Some(look) = self.give_catch_up_backdrop(cx) else {
+            return;
+        };
+        if self.page_behind().kept_look == Some(look) {
+            return;
+        }
+        if let Some(surface) = self.page_surface() {
+            surface
+                .read(cx)
+                .add_page_script(&in_window_look_script(look.0, look.1));
+            self.page_behind().kept_look = Some(look);
+        }
+    }
+
+    #[cfg(not(ghostex_web))]
+    /// Takes the picture its card grows over, once the page just asked for is laid out.
+    fn picture_new_page(&mut self, cx: &mut Context<Self>) {
+        let Some(surface) = self.page_surface() else {
+            return;
+        };
+        // The browser may still show the page before this one: only the one asked for answers.
+        let wanted = self
+            .page_load_url()
+            .split('#')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let script = PAGE_LAID_OUT_SCRIPT.replace("__URL__", &json!(wanted).to_string());
+        let card = self.look().card().to_string();
+        let picturing = Some(cx.spawn(async move |this, cx| {
+            for _ in 0..60 {
+                let asked =
+                    surface.read_with(cx, |surface, _| surface.evaluate_page_script(&script));
+                if let Some(mut asked) = asked
+                    && let Ok(Some(answer)) = (&mut asked.settled).await
+                    && answer == "ready"
+                {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(40))
+                    .await;
+            }
+            let Ok(picture) = this.update(cx, |this, cx| this.picture_catch_up_page(cx)) else {
+                return;
+            };
+            let picture = match picture {
+                Some(picture) => picture.await,
+                None => None,
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.look().card() != card {
+                    return;
+                }
+                this.look_mut().page_is_ready(picture);
+                this.redraw_deck(cx);
+            });
+        }));
+        self.page_behind().picturing = picturing;
+    }
+
+    #[cfg(not(ghostex_web))]
+    /// The page as it stands now.
+    fn picture_catch_up_page(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Task<Option<Arc<RenderImage>>>> {
+        let shot = self.page_surface()?.read(cx).browser().capture_viewport()?;
+        Some(cx.spawn(async move |_, cx| {
+            // Moved in whole: dropping the rest of it would stop listening for its answer.
+            let mut shot = shot;
+            let answer = (&mut shot.picture).await;
+            drop(shot);
+            let data = answer.ok().flatten()?;
+            cx.background_executor()
+                .spawn(async move { decode_page_picture(&data).ok() })
+                .await
+        }))
+    }
+
+    /// Nothing to keep: every paint tells the web build's frame its place in the picture.
+    #[cfg(ghostex_web)]
+    fn place_catch_up_backdrop(&mut self, _: gpui::Point<Pixels>, _: bool, _: &mut Context<Self>) {}
+
+    /// The web build's frame itself moves with its card, so no picture stands in for it.
+    #[cfg(ghostex_web)]
+    fn picture_catch_up_page(
+        &mut self,
+        _: &mut Context<Self>,
+    ) -> Option<gpui::Task<Option<Arc<RenderImage>>>> {
+        None
     }
 }
