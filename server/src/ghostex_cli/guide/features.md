@@ -6547,6 +6547,11 @@ version of the Projects features in Cursor and Claude Code.
   the coordinator on its own whenever they change (and every 5 turns while
   unresolved), plus a short summary of open work, next free question tag,
   memory/override counts and open problems after a compaction or `/clear`.
+  A long coordinator chat doesn't need to be replaced with a new one: after every
+  compaction Ghostex shows the coordinator its current rules, standing
+  instructions and memory notes again with the next message, and a Claude
+  coordinator is told to keep your own instructions in your words, with their
+  reasons. There is nothing to turn on.
   Live pages published with `ghostex show` whose card was never pasted into chat
   are still placed in Needs you automatically (and flagged in `item list --check`);
   reusing a question tag that is already open or settled on another page, form,

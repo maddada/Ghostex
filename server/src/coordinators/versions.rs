@@ -25,7 +25,8 @@ pub struct CoordinatorRelease {
     /// files; it detects a change, nothing more.
     pub instructions: &'static str,
     /// What changed since the release before it, as the lines sent to a coordinator on an older
-    /// minor. Empty for a major's first release.
+    /// minor. Name the old habit a change ends ("stop doing X"), not only the new rule: notes that
+    /// did ended it at once, softer ones were half followed (Q2585, 2026-12-24). Empty for a major's first release.
     pub changes: &'static str,
 }
 
@@ -282,6 +283,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "1817598dbeb81f53",
         changes: "- **Change your own Control panel switches yourself:** when the user asks, run `ghostex coordinator panel set <switch> <on|off|default>` instead of sending a proposal: `work-items`, `inbox-and-pages`, `automatic-recovery`. You may turn `follow-up-reminders`, `reply-length-check` and `keep-work-in-threads` on, but only the user turns them off. Say in one line what you changed; the user sees it with Undo in Control panel > Tools & checks. `panel show` lists every setting with its value, `panel undo` takes back your last change.\n- Thread rules, playbook text, prompts and anything the command refuses still go through `panel propose` for the user to review. Never approve a proposal yourself.",
     },
+    CoordinatorRelease {
+        version: "2.43",
+        instructions: "b608dbec63c9f01b",
+        changes: "- **Rules after a compaction:** Ghostex now shows you your current rules and memory notes with the first message after a compaction. Stop running `ghostex coordinator guide` or `status memory` for that, even if your summary says to: read what is shown, and follow it where your summary says something else.\n- **Exceptions the user makes:** save a lasting one with `ghostex coordinator remember` in the same turn, with its reason, so it can't turn into a general rule.\n- Fresh-chat rollover is gone, with its `panel set` switch.",
+    },
 ];
 
 /// A `major.minor` coordinator version.
@@ -366,7 +372,7 @@ const VERSION_MARK: &str = "<ghostex-coordinator-update/>";
 /// User (R54): wrap coordinator version updates in a tag and hide them in chat. Keep the whole delta in one system block, without the passive reply instructions of `system_message`. A user can paste the same release notes, so the words alone never identify an update.
 pub fn upgrade_message(from: Release, to: Release) -> String {
     let mut message = format!(
-        "Ghostex: your instructions were updated from Coordinator {from} to {to}. Only the changes are below; follow them from now on. You don't need to re-read your whole guide."
+        "Ghostex: your instructions were updated from Coordinator {from} to {to}. Only the changes are below; follow them from now on. They replace the old way: stop doing what they change, even if your summary or your earlier turns still say it. You don't need to re-read your whole guide."
     );
     for (version, changes) in changes_between(from, to) {
         message.push_str(&format!(
