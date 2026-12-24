@@ -330,6 +330,8 @@ function sharedReceipt(){
     document.dispatchEvent(new Event("gx-answers-restored"));
   }).catch(function(){});
 }
+/* The app a framed page tells what the reader asked for. `ghostex web` runs on a port of its own on this computer, so the page's own origin would never reach it; any other site that frames a page hears nothing, since the message carries the reader's words. */
+function frameOrigin(){var o="";try{o=location.ancestorOrigins&&location.ancestorOrigins[0]||new URL(document.referrer).origin;}catch(e){}return /^http:[/][/](127[.]0[.]0[.]1|localhost)(:[0-9]+)?$/.test(o)?o:location.origin;}
 /* Where the reader answers, for the answers log. */
 function pageMeta(){var m=/[?&]gx-surface=([a-z0-9_-]{1,32})(&|$)/i.exec(location.search),s=m?m[1].toLowerCase():"";if(s==="catch_up")return{sender:"desktop",surface:"catch_up"};if(s==="web_catch_up")return{sender:"web",surface:"catch_up"};if(s==="files_view")return{sender:"desktop",surface:"files_view"};if(s)return{sender:"desktop",surface:s};if(document.documentElement.hasAttribute("data-gx-floating"))return{sender:"desktop",surface:"visual_page_window"};if(window.parent!==window)return{sender:"web",surface:"web_frame"};return{sender:"browser",surface:"browser_tab"};}
 window.ghostex={get exported(){return ex;},get shared(){return sh;},get answered(){return!!(st&&st.answered);},get awaitsSeen(){return!!(st&&st.awaitsSeen);},get answers(){return st&&st.answered?st.answers:null;},get outsideAnswers(){return st&&Array.isArray(st.outsideAnswers)?st.outsideAnswers:[];},
@@ -343,7 +345,7 @@ requestChanges:function(changeNote,kitDraft,pickedSoFar,pictures,waiting){
   var same=JSON.stringify(ask);if(!lastChange||lastChange.same!==same)lastChange={same:same,id:changeKey()};
   var id=lastChange.id,reqBody=JSON.stringify(Object.assign({changeId:id},ask)),began=Date.now(),wait=0;
   function asked(j){changing=0;if(st){delete st.changeUnsent;st.changeRequest={note:text,requestedAtMs:j.requestedAtMs||Date.now(),targetTitle:j.targetTitle||"",targetState:j.targetState||"sent",computerName:j.computerName||null};}notices();}
-  function tell(phase,why){try{if(window.parent&&window.parent!==window)window.parent.postMessage({type:"ghostexPageChange",phase:phase,pageId:base.split("/").pop()||"",changeId:id,title:document.title,note:text,error:why||""},location.origin);}catch(e){}}
+  function tell(phase,why){try{if(window.parent&&window.parent!==window)window.parent.postMessage({type:"ghostexPageChange",phase:phase,pageId:base.split("/").pop()||"",changeId:id,title:document.title,note:text,error:why||""},frameOrigin());}catch(e){}}
   changing=Date.now();
   return new Promise(function(resolve,reject){
     var host=window.__ghostexHostChange,handed=false;
@@ -360,9 +362,10 @@ requestChanges:function(changeNote,kitDraft,pickedSoFar,pictures,waiting){
     tell("pending");attempt();
   });
 },
-/* Cancel on a request that was not sent lets its words go. */
-/* The reader's answers so far as a change request carries them, for the app's own box (kit/setup.js `hostBox`). */
+/* The reader's answers so far as a change request carries them, and where a framed page's word goes, for the app's own box (kit/setup.js `hostBox`). */
+__frameOrigin:frameOrigin,
 __draftWith:function(kitDraft){var all=Object.assign({},draft);if(kitDraft&&typeof kitDraft==="object")all.kit=kitDraft;return all;},
+/* Cancel on a request that was not sent lets its words go. */
 dropUnsentChange:function(){if(!st||!st.changeUnsent)return;delete st.changeUnsent;fetch(base+"/request-changes",{method:"POST",body:JSON.stringify({discard:true})}).catch(function(){});},
 /* Cards sent on their own (kit/send_one.js, cards.rs): what the page knows of them, a press, a fresh look, and the page being answered once its last card went out. */
 get sentCards(){return st?st.sentCards:undefined;},

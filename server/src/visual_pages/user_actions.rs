@@ -43,7 +43,7 @@ pub(crate) const UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT: &str = "/api/undoWithdrawVi
 pub(crate) const REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT: &str = "/api/requestVisualPageChanges";
 
 const REQUEST_CHANGES_SUFFIX: &str = "/request-changes";
-const CHANGE_NOTE_MAX_CHARS: usize = 16_000;
+pub(super) const CHANGE_NOTE_MAX_CHARS: usize = 16_000;
 /// How the page kit names what is written under a question or choice, and in its closing box.
 const NOTE_ENDING: &str = " (note)";
 const CLOSING_NOTES: &str = "Additional notes";
@@ -960,7 +960,7 @@ pub(crate) async fn handle_request_changes_http(
     let draft = params.get("draft").cloned();
     let picked = params.get("pickedSoFar").cloned();
     let change_id = super::change_send::change_id(params.get("changeId"));
-    match request_page_changes(state, &id, note, draft, picked, change_id).await {
+    match request_page_changes(state, &id, note, draft, picked, change_id, true).await {
         Ok(payload) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,
@@ -984,6 +984,13 @@ pub(crate) async fn submit_request_changes_http(
             json!({"ok": false, "error": "No such page."}),
         );
     };
+    // The page's id is what lets this in, so nothing is read for a page that isn't there.
+    if !super::store::page_exists(&state.paths.root_dir, &id) {
+        return json_page_reply(
+            StatusCode::NOT_FOUND,
+            json!({"ok": false, "error": "No such page."}),
+        );
+    }
     let Ok(bytes) = to_bytes(body, super::change_pictures::BODY_MAX_BYTES).await else {
         return json_page_reply(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -1005,17 +1012,21 @@ pub(crate) async fn submit_request_changes_http(
     }
     let change_id = super::change_send::change_id(parsed.get("changeId"));
     let (worker, page_id, known) = (state.clone(), id.clone(), change_id.clone());
-    let parsed = tokio::task::spawn_blocking(move || {
-        // One posted again after a lost reply has its pictures already.
-        let taken = read_record_shared(&worker.paths.root_dir, &page_id)
-            .is_some_and(|r| super::change_send::already_taken(&r, known.as_deref()));
-        if !taken {
-            super::change_pictures::save(&worker, &mut parsed);
-        }
-        parsed
+    let (parsed, complete) = tokio::task::spawn_blocking(move || {
+        // Only for a page that can still take the request, as images.rs has it. One posted again
+        // after a lost reply has its pictures already.
+        let takes = read_record_shared(&worker.paths.root_dir, &page_id).is_some_and(|r| {
+            !super::change_send::already_taken(&r, known.as_deref())
+                && !super::questions::answered_in(&r)
+                && r["sessionRef"]
+                    .as_str()
+                    .is_some_and(|chat| !chat.is_empty())
+        });
+        let complete = !takes || super::change_pictures::save(&worker, &mut parsed);
+        (parsed, complete)
     })
     .await
-    .unwrap_or(Value::Null);
+    .unwrap_or((Value::Null, true));
     let note = parsed
         .get("note")
         .or_else(|| parsed.get("change"))
@@ -1026,7 +1037,7 @@ pub(crate) async fn submit_request_changes_http(
     let draft = parsed.get("draft").cloned();
     let picked = parsed.get("pickedSoFar").cloned();
     let sent_note = note.trim().to_string();
-    match request_page_changes(&state, &id, note, draft, picked, change_id).await {
+    match request_page_changes(&state, &id, note, draft, picked, change_id, complete).await {
         Ok(mut payload) => {
             if let Some(obj) = payload.as_object_mut() {
                 obj.insert("ok".to_string(), json!(true));
@@ -1041,7 +1052,8 @@ pub(crate) async fn submit_request_changes_http(
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
             };
             // Whether the page has the words now, for an app that would otherwise show them itself.
-            let kept = super::change_send::has_unsent(&state.paths.root_dir, &id, &sent_note);
+            let kept = super::change_send::page_with_unsent(&state.paths.root_dir, &id, &sent_note)
+                .is_some();
             json_page_reply(
                 status,
                 json!({"ok": false, "error": error.message, "kept": kept}),
@@ -1074,6 +1086,7 @@ async fn request_page_changes(
     incoming_draft: Option<Value>,
     incoming_picked: Option<Value>,
     change_id: Option<String>,
+    has_its_pictures: bool,
 ) -> Result<Value, DomainStateError> {
     let note: String = raw_note
         .trim()
@@ -1097,6 +1110,7 @@ async fn request_page_changes(
             incoming_draft,
             incoming_picked,
             change_id.as_deref(),
+            has_its_pictures,
         );
         if let Err(error) = &prepared {
             let dir = &state_clone.paths.root_dir;
@@ -1142,6 +1156,7 @@ fn prepare_change_request_sync(
     incoming_draft: Option<Value>,
     incoming_picked: Option<Value>,
     change_id: Option<&str>,
+    has_its_pictures: bool,
 ) -> Result<PreparedChangeRequest, DomainStateError> {
     let conflict = |message: &str| DomainStateError {
         code: "conflict",
@@ -1188,6 +1203,12 @@ fn prepare_change_request_sync(
     let Some(target) = target.clone().filter(|t| t.can_ask_for_changes) else {
         return Err(conflict("The original chat is closed."));
     };
+    // Never sent short of a picture without the reader knowing.
+    if !has_its_pictures {
+        return Err(conflict(
+            "One of its pictures did not come through. Add it again.",
+        ));
+    }
 
     let target_state = match target.state.as_str() {
         "remote_offline" => "waiting_computer".to_string(),

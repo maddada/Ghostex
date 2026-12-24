@@ -76,12 +76,12 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         if !self.command_pane.has_session(slot_id.session_id) {
-            gpui_close_command_terminal_gxserver_session(&plan.key);
+            self.close_command_gxserver_session_in_background(plan.key, cx);
             return false;
         }
         let Some(group_id) = command_pane_group_for_session(&self.command_pane, slot_id.session_id)
         else {
-            gpui_close_command_terminal_gxserver_session(&plan.key);
+            self.close_command_gxserver_session_in_background(plan.key, cx);
             return false;
         };
         let current_slot_id = CommandTerminalBodyMountSlotId {
@@ -96,7 +96,7 @@ impl GhostexGpuiApp {
             wait_after_command: false,
         };
         if payload.validate_launch_strings().is_err() {
-            gpui_close_command_terminal_gxserver_session(&plan.key);
+            self.close_command_gxserver_session_in_background(plan.key, cx);
             self.close_command_terminal_after_gxserver_attach_failure(
                 current_slot_id,
                 "Ghostex couldn't open the command terminal.",
@@ -297,6 +297,9 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// Closes a command terminal's session without holding the window: closing asks gxserver up to
+    /// twice, and when it was asked from the main thread a busy or restarting server froze the app
+    /// for as long as 40 seconds.
     pub(crate) fn close_command_gxserver_session_in_background(
         &mut self,
         key: GpuiLocalWorkspaceSessionKey,
@@ -658,7 +661,7 @@ impl GhostexGpuiApp {
                     // parked before the key existed), so close it instead of
                     // leaking it; do not touch the live pane.
                     if let Ok(plan) = result {
-                        gpui_close_command_terminal_gxserver_session(&plan.key);
+                        this.close_command_gxserver_session_in_background(plan.key, cx);
                     }
                     return;
                 }

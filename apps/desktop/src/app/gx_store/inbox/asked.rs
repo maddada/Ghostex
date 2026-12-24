@@ -32,7 +32,7 @@ impl InboxHost {
     pub(super) fn is_asked(&self, machine: &MachineId, row: &Value) -> bool {
         // By the page alone: a page's id is its own on every computer, and a chat of one computer
         // can list a page that another serves.
-        row["page"]["id"].as_str().is_some_and(|id| {
+        row["page"]["pageId"].as_str().is_some_and(|id| {
             self.asked.iter().any(|page| {
                 page.page_id == id && page.taken.is_none_or(|call| self.older_than(machine, call))
             })

@@ -395,23 +395,26 @@ fn share_history_support(executable: &Path) -> Option<ShareHistory> {
     let modified = std::fs::metadata(executable)
         .and_then(|metadata| metadata.modified())
         .ok()?;
-    let mut cache = SHARE_HISTORY_HELP
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    if let Some((at, support)) = cache.get(executable) {
+    let readings = || {
+        SHARE_HISTORY_HELP
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    };
+    if let Some((at, support)) = readings().get(executable) {
         if *at == modified {
             return Some(*support);
         }
     }
-    let output = crate::platform::process::background_command(executable)
-        .args(["run", "--help"])
-        .env("COLUMNS", "200")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|output| output.status.success())?;
-    let support = share_history_in_help(&String::from_utf8_lossy(&output.stdout), cfg!(windows));
-    cache.insert(executable.to_path_buf(), (modified, support));
+    // Outside the lock and with a time limit: a cswap that never answers (a shim that finds itself
+    // again) otherwise held every Claude account's start for good.
+    let mut command = crate::platform::process::background_command(executable);
+    command.args(["run", "--help"]).env("COLUMNS", "200");
+    let output =
+        crate::managed_tools::run::output_within(command, crate::managed_tools::run::PROBE_TIMEOUT)
+            .ok()
+            .filter(|output| output.status.success())?;
+    let support = share_history_in_help(&output.stdout, cfg!(windows));
+    readings().insert(executable.to_path_buf(), (modified, support));
     Some(support)
 }
 

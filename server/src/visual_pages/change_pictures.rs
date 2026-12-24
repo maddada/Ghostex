@@ -18,10 +18,12 @@ use crate::{
 pub(super) const BODY_MAX_BYTES: usize = 96 * 1024 * 1024;
 const MAX_PICTURES: usize = 40;
 const NAMED: &str = "](gx-image:";
+const NOT_SENT: &str = " was not sent]";
 
-/// Saves the pictures `body` brings and writes their paths where its text names them. One that
-/// can't be saved, or that an app did not keep across a restart, is named as not sent.
-pub(super) fn save(state: &AppState, body: &mut Value) {
+/// Saves the pictures `body` brings and writes their paths where its text names them. False when it
+/// names one that did not come along (an app closed before it got through keeps no large picture) or
+/// can't be saved; that one is then named as not sent.
+pub(super) fn save(state: &AppState, body: &mut Value) -> bool {
     let pictures = body
         .as_object_mut()
         .and_then(|fields| fields.remove("images"));
@@ -48,17 +50,22 @@ pub(super) fn save(state: &AppState, body: &mut Value) {
             paths.insert(token.to_string(), path.to_string_lossy().into_owned());
         }
     }
-    name_paths(body, &paths);
+    name_paths(body, &paths)
 }
 
-fn name_paths(value: &mut Value, paths: &HashMap<String, String>) {
+fn name_paths(value: &mut Value, paths: &HashMap<String, String>) -> bool {
     match value {
-        Value::String(text) if text.contains(NAMED) => *text = with_paths(text, paths),
-        Value::Array(items) => items.iter_mut().for_each(|item| name_paths(item, paths)),
+        Value::String(text) if text.contains(NAMED) => {
+            *text = with_paths(text, paths);
+            !text.contains(NOT_SENT)
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .fold(true, |all, item| name_paths(item, paths) && all),
         Value::Object(fields) => fields
             .values_mut()
-            .for_each(|field| name_paths(field, paths)),
-        _ => {}
+            .fold(true, |all, field| name_paths(field, paths) && all),
+        _ => true,
     }
 }
 
@@ -74,7 +81,7 @@ fn with_paths(text: &str, paths: &HashMap<String, String>) -> String {
         };
         match paths.get(&tail[..end]) {
             Some(path) => out.push_str(&format!("]({path})")),
-            None => out.push_str(" was not sent]"),
+            None => out.push_str(NOT_SENT),
         }
         rest = &tail[end + 1..];
     }

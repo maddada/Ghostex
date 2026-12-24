@@ -179,7 +179,8 @@ pub fn page_change_note(body: &str) -> String {
 }
 
 /// `action` without the pictures its change request brings, for keeping on this computer when they
-/// are too large for it. The words stay; gxserver names each picture as not sent.
+/// are too large for it. gxserver refuses it then and keeps the words on the page, so the reader
+/// hears that a picture is missing.
 pub fn without_pictures(action: &PendingAction) -> Option<PendingAction> {
     let mut body = serde_json::from_str::<serde_json::Value>(&action.body).ok()?;
     body.as_object_mut()?.remove("images")?;

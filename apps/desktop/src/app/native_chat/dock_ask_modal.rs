@@ -153,6 +153,10 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
         }
         body_unscaled += wrapped_lines(&detail_body, 6.8, body_col) * PROSE_LINE_HEIGHT;
     }
+    let what = text(&row["review"], "what");
+    if !what.is_empty() {
+        body_unscaled += 12.0 + (1.0 + wrapped_lines(&what, 6.8, body_col)) * PROSE_LINE_HEIGHT;
+    }
     for line in row["detail"]
         .as_array()
         .into_iter()

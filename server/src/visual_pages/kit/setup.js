@@ -121,7 +121,7 @@ function setup(root){
   var hostOpen=false,hostOff=false,hostTimer=0;
   /* The web app shows the page in a frame, so the two talk by messages; it says in the address that it has a box (apps/gpui-web/www/src/catch-up-page.js). */
   if(window.parent!==window&&/[?&]gx-change-box=1(&|$)/.test(location.search)&&!window.__ghostexHostChangeBox){
-    window.__ghostexHostChangeBox=function(message){window.parent.postMessage({type:"ghostexPageChangeBox",message:message},location.origin);return true;};
+    window.__ghostexHostChangeBox=function(message){window.parent.postMessage({type:"ghostexPageChangeBox",message:message},ghostex.__frameOrigin());return true;};
     addEventListener("message",function(e){if(e.source===window.parent&&e.data&&e.data.type==="ghostexChangeBox")window.__ghostexKit.changeBox(String(e.data.state));});
   }
   function hostBox(type,more){
@@ -139,8 +139,9 @@ function setup(root){
   function pickedSoFar(collected){
     var picked={};
     questions.forEach(function(q){
-      if(!q.el.classList.contains("gx-has-answer"))return;
       var v=collected[q.key];
+      /* A picture still being saved into an empty box has not marked its question answered yet. */
+      if(!q.el.classList.contains("gx-has-answer")&&!(typeof v==="string"&&/\[Image #\d+\]\(/.test(v)&&savingImages.some(function(b){return q.el.contains(b.area);})))return;
       if(v==null||v===SKIPPED||(Array.isArray(v)&&!v.length))return;
       picked[q.tag||q.key]=v;
     });

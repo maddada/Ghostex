@@ -432,6 +432,10 @@ fn start_next(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         }
         undo_drawn(state, next.pending_id.as_deref(), next.marker.as_ref());
         crate::composer::attaching::release(state, next.attaching.as_ref());
+        effects.extend(crate::composer::unsend::drop_copy(
+            state,
+            next.unsend.clone(),
+        ));
         if next.handoff {
             effects.push(Effect::HostAction {
                 action: "draftHandoffToTerminalFailed".to_string(),
@@ -1394,6 +1398,10 @@ fn fail(state: &mut ChatState, message: &str, code: Option<String>) -> Vec<Effec
     crate::composer::attaching::release(state, submission.attaching.as_ref());
     state.core.fail(message.to_string(), code);
     let mut effects = Vec::new();
+    effects.extend(crate::composer::unsend::drop_copy(
+        state,
+        submission.unsend.clone(),
+    ));
     // The sends waiting behind this one go back to the composer with it, in the order they were
     // typed, as one restore: the host answers each restore with the field it holds, so two in a
     // row would both merge into the same stale text.
@@ -1406,6 +1414,10 @@ fn fail(state: &mut ChatState, message: &str, code: Option<String>) -> Vec<Effec
             waiting.marker.as_ref(),
         );
         crate::composer::attaching::release(state, waiting.attaching.as_ref());
+        effects.extend(crate::composer::unsend::drop_copy(
+            state,
+            waiting.unsend.clone(),
+        ));
         if waiting.handoff {
             // A handoff never left the field, so its text is still there.
             handoffs += 1;
@@ -1478,6 +1490,7 @@ pub(crate) fn fail_attaching(
     let returned: Vec<Submission> = state.composer.waiting.split_off(at);
     state.core.fail(message.to_string(), None);
     let mut text = String::new();
+    let mut effects = Vec::new();
     let mut mode = SubmissionMode::Send;
     for (index, submission) in returned.iter().enumerate() {
         undo_drawn(
@@ -1486,6 +1499,10 @@ pub(crate) fn fail_attaching(
             submission.marker.as_ref(),
         );
         crate::composer::attaching::release(state, submission.attaching.as_ref());
+        effects.extend(crate::composer::unsend::drop_copy(
+            state,
+            submission.unsend.clone(),
+        ));
         if index == 0 {
             mode = submission.mode;
         }
@@ -1497,7 +1514,8 @@ pub(crate) fn fail_attaching(
             };
         }
     }
-    vec![submission_failed(mode, &text)]
+    effects.push(submission_failed(mode, &text));
+    effects
 }
 
 fn undo_drawn(state: &mut ChatState, pending_id: Option<&str>, marker: Option<&(String, i64)>) {

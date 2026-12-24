@@ -279,6 +279,21 @@ fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'
     let Some(page_id) = page_id_of(action) else {
         return;
     };
+    // Another request for the same page is still on its way: the page goes on showing that one.
+    if action.kind == PendingActionKind::PageChange
+        && !matches!(phase, PageActionPhase::Pending)
+        && cx.try_global::<PendingActions>().is_some_and(|queue| {
+            queue.queued.iter().any(|queued| {
+                queued.action.id != action.id
+                    && queued.action.kind == PendingActionKind::PageChange
+                    && queued.action.failure.is_none()
+                    && queued.action.machine_id == action.machine_id
+                    && page_id_of(&queued.action) == Some(page_id)
+            })
+        })
+    {
+        return;
+    }
     if action.kind == PendingActionKind::PageChange {
         let ask = match phase {
             PageActionPhase::Pending => PageAsk::OnItsWay,
