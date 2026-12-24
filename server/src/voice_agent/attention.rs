@@ -83,7 +83,11 @@ impl Attention {
 /// Why `session` waits, or finished its turn, without a question or an approval in its chat.
 pub(super) fn attention(session: &Value, thread: ThreadState) -> Option<Attention> {
     if thread == ThreadState::Sleeping {
-        return crate::memory_guard::blocked_by_memory_guard(session).map(|_| Attention::Blocked);
+        // Asleep at its usage limit it is only called asleep.
+        let stopped = thread_wait_info(session, thread).is_none()
+            || crate::accounts::carry_on::blocked_state(session).is_some()
+            || crate::memory_guard::blocked_by_memory_guard(session).is_some();
+        return (stopped && blocked_state(session).is_some()).then_some(Attention::Blocked);
     }
     if !matches!(thread, ThreadState::Waiting | ThreadState::Finished) {
         return None;

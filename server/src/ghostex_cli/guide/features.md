@@ -8291,9 +8291,9 @@ screen only during a call, at most every five seconds, and sends none of its
 text for this. Otherwise, and always for a session on a connected computer, it says the session
 needs a look and may be waiting for your approval. A session that needs a sign-in is said to need a
 look; one whose agent exited or that is at its usage limit is called just that, with what else
-waits there. A chat stopped with a red dot (it waits for Continue, an error, a restart) needs a
-look too, and so does one that was put to sleep because the computer ran out of memory, which is
-also said to be asleep; asked about it, the agent gives the reason its red dot gives. A chat that is
+waits there. A chat stopped with a red dot (by an error, a restart or too little memory, or it
+waits for Continue) needs a look too, and when it sleeps that is said as well; asked about it, the
+agent gives the reason its red dot gives. One asleep at its usage limit is only called sleeping. A chat that is
 not moving or whose model change, message or agent failed also has a red dot, but the call doesn't
 name that. Otherwise announcements stay with a
 finished turn, a new question from that turn or an approval. The conversation
