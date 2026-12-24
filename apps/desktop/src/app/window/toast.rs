@@ -903,7 +903,8 @@ impl Render for GpuiAppToastWindow {
                 // Masked in Broadcast mode, as `render_body` does; Copy details keeps the real text.
                 let description = toast
                     .description
-                    .clone()
+                    .as_deref()
+                    .map(ghostex_i18n::tr_sent)
                     .map(crate::app::screenshot_mode::masked_string);
                 let backdrop = frosted
                     .then(|| {
