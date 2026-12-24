@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Large files from the iPhone arrive whole or not at all** on Mac and Linux computers. Sending continues where it stopped when you come back from another app or the connection returns within a minute, and your other chats, the sessions list and terminals keep working meanwhile. The iPhone’s screen stays on until a file is sent, to any computer.
+
 ## 14.2.0 - 2026-12-25
 
 **Ghostex 14.2.0 is out.** Keep one chat when you change its agent, project or computer, take a message back before the agent gets it, and clear what waits for you in every project from one Inbox.
