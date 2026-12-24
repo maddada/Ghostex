@@ -1,5 +1,5 @@
-//! What a lane has in its header that a project has not (project_header.rs draws both): the crown
-//! of the coordinator it stands for, how that one is doing, and what a click and its menu do.
+//! What a lane has in its header that a project has not (project_header.rs draws both): its
+//! tile, how the coordinator it stands for is doing, and what a click and its menu do.
 
 use std::rc::Rc;
 
@@ -90,9 +90,7 @@ impl GhostexGpuiApp {
             highlighted: focused || view.holds_focus,
             visible,
             // Without a lane there is nothing but the chats it lists.
-            quiet: view.plan.recent.is_some()
-                && group.sessions.is_empty()
-                && view.plan.pages.is_empty(),
+            quiet: view.plan.no_lane && group.sessions.is_empty() && view.plan.pages.is_empty(),
             tooltip: Rc::new(move |cx: &App| {
                 let app = app.upgrade()?;
                 app.read(cx).flow_lane_tooltip(of_tooltip.as_deref()?)

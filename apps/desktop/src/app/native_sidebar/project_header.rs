@@ -54,6 +54,9 @@ pub(super) struct LaneHeader {
 type LaneMenu =
     Rc<dyn Fn(&mut GhostexGpuiApp, &mut gpui::Context<GhostexGpuiApp>) -> Option<Value>>;
 
+/// Between a lane's tile and its name.
+const LANE_TILE_GAP: f32 = 7.0;
+
 /// A hidden lane while Show Hidden lists it.
 const HIDDEN_LANE_OPACITY: f32 = 0.55;
 
@@ -109,7 +112,11 @@ impl GhostexGpuiApp {
         let mut lane = of_flow.or_else(|| self.own_line_header(group, hovered, appearance, cx));
         // None at all in a Space whose tile shows its first project's icon, so the names line up
         // at the left, as with Project icons off (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs).
-        let show_icon = lane.is_none()
+        // What a lane has instead is its tile; Home's two rows in Ghostex Flow have Classic's.
+        let at_home = lane.as_ref().map(|lane| &lane.view.plan);
+        let is_ghostex_ai = home.is_some() || at_home.is_some_and(|plan| plan.home);
+        let is_no_project = group.is_no_project || at_home.is_some_and(|plan| plan.no_lane);
+        let show_icon = (lane.is_none() || is_ghostex_ai || is_no_project)
             && hud["settings"]["showProjectIcons"].as_bool() != Some(false)
             && !self
                 .native_sidebar
@@ -177,7 +184,9 @@ impl GhostexGpuiApp {
             kind: drag_kind,
             preview: super::drag::SidebarDragPreview::Row(super::row_drag::RowDragPreview {
                 identity: match &lane {
-                    Some(_) => super::row_drag::RowDragIdentity::Lane,
+                    Some(lane) => super::row_drag::RowDragIdentity::Lane {
+                        tile: lane.view.plan.tile.clone(),
+                    },
                     None => super::row_drag::RowDragIdentity::Project {
                         image: icon_image.clone(),
                         show_icon,
@@ -259,6 +268,20 @@ impl GhostexGpuiApp {
                         .child(crate::app::screenshot_mode::masked_string(
                             home_title.clone().unwrap_or_else(|| title_text.clone()),
                         )),
+                )
+                // The user is in a chat this fold hides (gx-core `RowNesting::contains_active_session`).
+                // A coordinator's row says it in the crown's place, where a lane keeps its tile.
+                .when(
+                    lane.as_ref()
+                        .is_some_and(|lane| lane.view.holds_focus && lane.view.plan.tile.is_some()),
+                    |title| {
+                        title.child(
+                            div()
+                                .flex_shrink_0()
+                                .pl(px(2.0 * scale))
+                                .child(super::threads::contains_active_marker(appearance)),
+                        )
+                    },
                 )
                 .when_some(
                     lane.as_ref().map(|lane| lane.tooltip.clone()),
@@ -372,6 +395,9 @@ impl GhostexGpuiApp {
             }
             _ => group.header_actions.as_ref(),
         };
+        let has_tile = lane
+            .as_ref()
+            .is_some_and(|lane| lane.view.plan.tile.is_some());
         let mark = lane
             .as_mut()
             .map(|lane| std::mem::replace(&mut lane.mark, div().into_any_element()));
@@ -411,6 +437,12 @@ impl GhostexGpuiApp {
             .ml(px(-PROJECT_HEADER_CHEVRON_INSET * scale))
             .mr(px(3.0 * scale))
             .pl(px((5.0 + PROJECT_HEADER_CHEVRON_GUTTER) * scale))
+            .when(has_tile, |row| {
+                row.pl(px((super::own_line::LANE_TILE_LEFT
+                    + super::own_line::LANE_TILE
+                    + LANE_TILE_GAP)
+                    * scale))
+            })
             .pr(px(6.0 * scale))
             .gap(px(10.0 * scale))
             .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
@@ -510,14 +542,14 @@ impl GhostexGpuiApp {
             })
             .when(show_icon, |row| {
                 row.child(match icon_image {
-                    _ if home.is_some() => gpui::svg()
+                    _ if is_ghostex_ai => gpui::svg()
                         .path(super::chief_row_view::FLOWER_ICON)
                         .size(px(16.0 * scale))
                         .flex_shrink_0()
                         .text_color(appearance.muted)
                         .into_any_element(),
                     // CDXC:Projects 2026-11-27 DECISION: User approved the option C mockup: No project's header draws the outlined chat bubble (message.svg), not a letter tile.
-                    _ if group.is_no_project => gpui::svg()
+                    _ if is_no_project => gpui::svg()
                         .path("titlebar/message.svg")
                         .size(px(16.0 * scale))
                         .flex_shrink_0()

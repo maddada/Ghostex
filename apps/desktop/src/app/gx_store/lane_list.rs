@@ -50,6 +50,8 @@ struct Marks {
     visible: bool,
     /// Its computer is out of reach.
     stale: bool,
+    /// It is in a lane, rather than one of the chats without one.
+    in_lane: bool,
 }
 
 struct DrawnLane {
@@ -67,6 +69,7 @@ impl LaneListHost {
         &mut self,
         lists: &UnifiedSidebarHost,
         chat: &SessionView,
+        in_lane: bool,
     ) -> Option<Arc<NativeSidebarSession>> {
         let row = &chat.row;
         let (base, project) = lists.drawn_row(row)?;
@@ -75,6 +78,7 @@ impl LaneListHost {
             focused: chat.is_focused,
             visible: chat.is_visible,
             stale: project.is_stale,
+            in_lane,
         };
         if let Some(known) = self.rows.get_mut(&row.sidebar_session_id)
             && Arc::ptr_eq(&known.base, &base)
@@ -88,6 +92,10 @@ impl LaneListHost {
         let mut session = (*with_own_nesting(&base, row, &chat.nesting, None)).clone();
         for folder in ["worktree", "threadProject", "machineFold", "threadOf"] {
             session.details.remove(folder);
+        }
+        // CDXC:Coordinators 2026-12-24 DECISION: User ticked "Two gold crowns in one lane": a coordinator listed in a lane has the white crown, also when it is the main one of its project, since the coordinator that counts there is the one the lane's own row stands for. Ghostex Classic keeps the gold of 2026-11-12 (native_sidebar/threads.rs).
+        if in_lane {
+            session.details.remove("isMainCoordinator");
         }
         if let Some(project) = &row.thread_project {
             session
@@ -143,11 +151,11 @@ impl GhostexGpuiApp {
         let mut known_lanes = std::mem::take(&mut host.lanes);
         for group in &view.groups {
             let core = &group.core;
+            let lane = flow_lane_of_group(&core.group_id);
             let chats = core.sessions.iter();
             let sessions: Vec<_> = chats
-                .filter_map(|chat| host.row(&store.unified_sidebar, chat))
+                .filter_map(|chat| host.row(&store.unified_sidebar, chat, lane.is_some()))
                 .collect();
-            let lane = flow_lane_of_group(&core.group_id);
             let project = lane
                 .and_then(|lane| list?.lane(lane))
                 .and_then(|lane| {
