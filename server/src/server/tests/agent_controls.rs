@@ -85,7 +85,10 @@ impl Controls {
         let (status, body) = self.answer(&self.agent, params.clone()).await;
         assert_ne!(status, StatusCode::OK, "{params}: {body}");
         assert_eq!(body["error"], "approvalRequired", "{params}: {body}");
-        body["approvalId"].as_str().expect("approvalId").to_string()
+        body["approval"]["id"]
+            .as_str()
+            .expect("approval id")
+            .to_string()
     }
 
     /// The user approves, and the agent's command repeats itself as the CLI does.
