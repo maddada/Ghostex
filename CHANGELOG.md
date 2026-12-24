@@ -27,6 +27,7 @@
 - **A Live page’s count tells your answers from its suggestions.** Touch one card of a page with 22 suggested answers and it says “1 answered · 21 suggested” instead of “22 of 22 answered”. A suggestion you kept counts once you answer a card after it. The page’s row in the Inbox counts the same way.
 - **The chat tells you when and why it was compacted automatically,** instead of showing a "/compact" you never typed. One line says what happened, how much smaller the chat got and why. Its ⋯ menu turns that off, with Undo, or opens the setting, now called Compact idle chats automatically. A coordinator no longer gets a "could not be read" report when one of its threads is compacted while idle.
 - **Ghostex no longer closes by itself right after it starts on a Mac.** It could happen when a web page opened at the same moment as the window.
+- **History, Reload and Annotate keep working in the Browser after you change a setting.** Their shortcuts, Cmd+Y among them, stopped until Ghostex was opened again.
 
 ## 14.1.0 - 2026-12-23
 
