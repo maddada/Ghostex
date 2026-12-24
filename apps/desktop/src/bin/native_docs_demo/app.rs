@@ -50,6 +50,15 @@ pub(crate) mod native_docs;
 #[path = "window.rs"]
 pub(crate) mod window;
 
+/// The link menu (app/link_menu.rs), which the preview leaves out.
+pub(crate) mod link_menu {
+    pub(crate) fn text_view_link_menu()
+    -> impl Fn(&str, gpui::Modifiers, &mut gpui::Window, &mut gpui::App) + Send + Sync + 'static
+    {
+        |_, _, _, _| {}
+    }
+}
+
 /// Broadcast mode (app/screenshot_mode.rs): the preview reads no settings, so it is always off.
 #[allow(dead_code)]
 pub(crate) mod screenshot_mode {
@@ -63,6 +72,14 @@ pub(crate) mod screenshot_mode {
 
     pub(crate) fn masked_string(text: impl Into<String>) -> String {
         text.into()
+    }
+
+    pub(crate) fn masked_markdown(text: &str) -> (String, Option<String>) {
+        (text.to_string(), None)
+    }
+
+    pub(crate) fn real_href(_shown: &str, _real: Option<&str>, href: &str) -> String {
+        href.to_string()
     }
 
     pub(crate) fn tooltip(

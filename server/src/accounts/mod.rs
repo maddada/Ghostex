@@ -1,4 +1,5 @@
 pub(crate) mod api_errors;
+pub(crate) mod asleep;
 pub(crate) mod autopilot;
 pub(crate) mod carry_on;
 pub(crate) mod claude_background;
@@ -26,7 +27,7 @@ mod helper_tools;
 pub(crate) mod helpers;
 mod history;
 mod history_amp;
-mod history_antigravity;
+pub(crate) mod history_antigravity;
 mod history_codebuddy;
 mod history_commandcode;
 mod history_copilot;

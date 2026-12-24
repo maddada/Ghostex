@@ -3239,8 +3239,12 @@ approval Antigravity shows on its own screen (a chat that is not Native): it
 leaves every one for you.
 Mode in the model list switches Antigravity between Default, Accept edits, Auto (edits and safe
 commands run without asking) and Plan, and the row always shows the mode
-Antigravity is really in. The context meter shows how many tokens Antigravity's
-latest step filled; Antigravity does not report its window size, so the meter
+Antigravity is really in. A Native Antigravity chat also follows the `allow`,
+`deny` and `ask` permission rules saved in Antigravity's own settings
+(`~/.gemini/antigravity-cli/settings.json`), and picks up a changed rule the
+next time it starts; a read-only chat leaves the `allow` rules out. The context
+meter shows how many tokens Antigravity's latest step filled; Antigravity does
+not report its window size, so the meter
 shows no percentage. When Antigravity hits a usage quota or rate limit, its chat
 shows a quota card with the reset countdown and **Wait for reset**, **Switch model**,
 **Terminal view**, and **Dismiss** buttons, while its sidebar row shows a red dot
@@ -5229,7 +5233,8 @@ your phone records or mirrors its screen, and then off again when that stops,
 unless you changed it in between; "Turn off for now" lets it turn on again the
 next time. To stop that, turn off "Turn on Broadcast mode automatically" in
 Settings > Interface > Broadcast Mode (`broadcastAutoOn`, on by default); then a click
-on the pill turns Broadcast mode off right away. While it is on, each agent turn
+on the pill turns Broadcast mode off right away. Newer phone apps have the same switch in the
+phone's Settings > Privacy & Analytics. While Broadcast mode is on, each agent turn
 carries a one-line note asking the agent not to print keys, emails or IPs in
 full. An agent can turn it on or off with `ghostex broadcast on|off` or
 `ghostex settings set screenshotMode true` (or `false`), and check it with
@@ -5486,6 +5491,8 @@ waits until the hub lists the new model. Chats already running or resumed keep t
 model typed with `/model` or `--model` runs as typed, and the saved choice itself is not
 rewritten. Turn it off with **Follow new model versions** under Defaults
 (`agentModelsFollowNewest`).
+New Codex chats start on the model set in Codex's own `config.toml`, else on the newest GPT Sol.
+A Default model, or a model you picked in chat since you last changed that file, comes first.
 An agent set to Native needs no session resume hook, so its row and expanded panel
 show nothing about hooks, starting it never asks for one, and `ghostex agent-hooks
 status` lists its hook as not needed; switching it back to Terminal-based brings them back.
