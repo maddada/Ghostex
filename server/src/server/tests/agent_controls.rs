@@ -187,6 +187,10 @@ async fn which_model_threads_use_asks_first() {
         ("setCoordinatorSettings", json!({"lowUsage": "ask"})),
         ("setCoordinatorSetup", json!({"default": null})),
         ("copyCoordinatorSettings", json!({"op": "undo"})),
+        (
+            "coordinatorWorkMenu",
+            json!({"op": "pick", "kind": "large", "key": "claude:opus"}),
+        ),
     ] {
         let request = rpc_request(
             &format!("/api/{path}"),
@@ -210,9 +214,10 @@ async fn a_closed_project_is_listed_and_comes_back() {
     assert_eq!(controls.ok(&agent, close).await["changed"], false);
     let changes = controls.changes().await;
     assert_eq!(changes.len(), 1);
-    controls
+    let undone = controls
         .ok(&agent, json!({"op": "undo", "id": changes[0]["id"]}))
         .await;
+    assert_eq!(undone["undone"]["undoneBy"], "Tidy up");
     let reopen = json!({"op": "change", "control": "projectOpen", "projectId": controls.project, "on": true});
     assert_eq!(controls.ok(&agent, reopen).await["changed"], false);
 }
@@ -230,6 +235,62 @@ async fn an_undo_never_loses_a_newer_choice() {
         .answer(&agent, json!({"op": "undo", "id": changes[0]["id"]}))
         .await;
     assert_ne!(status, StatusCode::OK);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_change_is_not_undone_past_a_newer_one() {
+    let controls = Controls::new();
+    let agent = controls.agent.clone();
+    let name = |name: &str| json!({"op": "change", "control": "computerName", "name": name});
+    for next in ["Studio", "Office", "Studio"] {
+        controls.ok(&agent, name(next)).await;
+    }
+    let changes = controls.changes().await;
+    let undo = |index: usize| json!({"op": "undo", "id": changes[index]["id"]});
+    let (status, _) = controls.answer(&agent, undo(2)).await;
+    assert_ne!(
+        status,
+        StatusCode::OK,
+        "the first Studio is not the last word"
+    );
+    controls.ok(&agent, undo(0)).await;
+    controls.ok(&agent, undo(1)).await;
+    controls.ok(&agent, undo(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_agents_defaults_saved_together_both_stay() {
+    let controls = Controls::new();
+    let agent = controls.agent.clone();
+    let default = |agent: &str, effort: &str| json!({"op": "change", "control": "agentDefault", "agent": agent, "effort": effort});
+    tokio::join!(
+        controls.ok(&agent, default("claude", "low")),
+        controls.ok(&agent, default("codex", "low"))
+    );
+    let saved = crate::shared_settings_file::read_shared_settings(&controls.state.paths)
+        .expect("saved settings");
+    let efforts = saved["agentDefaultEfforts"].as_object().expect("efforts");
+    assert_eq!(efforts.len(), 2, "{efforts:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clearing_a_feature_switch_that_defaults_to_on_asks() {
+    let controls = Controls::new();
+    let (agent, user) = (controls.agent.clone(), controls.state.auth_token.clone());
+    controls.ok(&user, feature("Voice agent", false)).await;
+    let request = rpc_request(
+        "/api/dispatchRendererCommand",
+        &agent,
+        json!({ "protocolVersion": 1, "params": {
+            "action": "updateSettingsPatch",
+            "payload": { "patch": { "voiceAgentHidden": null } },
+        } }),
+    );
+    let response = handle_http_request(controls.state.clone(), request)
+        .await
+        .expect("response");
+    let body = response_json(response).await;
+    assert_eq!(body["error"], "approvalRequired", "{body}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

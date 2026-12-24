@@ -49,6 +49,9 @@ fn text<'a>(params: &'a Map<String, Value>, key: &str) -> &'a str {
         .unwrap_or_default()
 }
 
+/// One change at a time, so each knows what it replaces and none writes over another.
+static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn open_db(state: &AppState) -> Result<crate::storage::GxserverDatabase> {
     open_gxserver_database(&state.paths).map_err(|error| bad(error.to_string()))
 }
@@ -138,20 +141,23 @@ pub(crate) struct SettingsBefore {
     author: Author,
     keys: Vec<String>,
     before: Value,
+    _changing: tokio::sync::MutexGuard<'static, ()>,
 }
 
-pub(crate) fn settings_before(
+pub(crate) async fn settings_before(
     state: &AppState,
     caller: &Principal,
     patch: Option<&Value>,
 ) -> Option<SettingsBefore> {
     let author = author(state, caller)?;
     let keys: Vec<String> = patch?.as_object()?.keys().cloned().collect();
+    let changing = CHANGING.lock().await;
     let before = target::saved_settings(state, &keys);
     Some(SettingsBefore {
         author,
         keys,
         before,
+        _changing: changing,
     })
 }
 
@@ -228,7 +234,9 @@ async fn stands(state: &Arc<AppState>, change: &Change, own: bool) -> Result<Tar
     if change.undone() {
         return Err(bad("This change was already undone."));
     }
-    if target.read(state).await? != change.after {
+    if changes::changed_since(&*open_db(state)?, change.id, &target)?
+        || target.read(state).await? != change.after
+    {
         return Err(bad(
             "It was changed again since, so undoing would lose the newer choice.",
         ));
@@ -275,6 +283,7 @@ async fn undo(
     body: &Value,
     request_id: &str,
 ) -> Result<Answer> {
+    let _changing = CHANGING.lock().await;
     let change = match params.get("id").and_then(Value::as_i64) {
         Some(id) => changes::get(&*open_db(state)?, id)?.ok_or_else(|| {
             bad(format!(
@@ -332,8 +341,10 @@ async fn undo(
         written?;
     }
     let by = author(state, caller).map_or_else(|| "you".to_string(), |author| author.title);
-    changes::mark_undone(&*open_db(state)?, change.id, &by)?;
-    Ok(Answer::Value(json!({ "undone": change.view(false) })))
+    let db = open_db(state)?;
+    changes::mark_undone(&db, change.id, &by)?;
+    let undone = changes::get(&db, change.id)?.unwrap_or(change);
+    Ok(Answer::Value(json!({ "undone": undone.view(false) })))
 }
 
 /// Projects in the sidebar whose chats were last used before `before_ms`, longest ago first.
@@ -391,7 +402,7 @@ async fn reconnect(state: &Arc<AppState>, params: &Map<String, Value>) -> Result
     if name.is_empty() {
         return Err(bad("Say which computer."));
     }
-    if let Some(connected) = connected(name) {
+    if let Some(connected) = connected(state, name).await {
         return Ok(json!({ "computer": connected, "already": true }));
     }
     let linked = crate::remote_access::server_link_dialer::reconnect_now(&state.paths, name);
@@ -404,27 +415,38 @@ async fn reconnect(state: &Arc<AppState>, params: &Map<String, Value>) -> Result
             APP_TIMEOUT_MS,
         )
         .await
-        .ok()
+        .ok();
+    let several = app
+        .as_ref()
+        .and_then(|answer| answer["error"].as_str())
+        .filter(|error| error.starts_with("Several"))
+        .map(str::to_string);
+    let app = app
         .filter(|answer| answer["ok"] == true)
         .and_then(|answer| answer["computer"].as_str().map(str::to_string));
     let found = app.or(linked).ok_or_else(|| {
-        bad(format!(
-            "No saved computer called \"{name}\" could be reached from here. Saved computers are in Settings > Devices."
-        ))
+        bad(several.unwrap_or_else(|| {
+            format!(
+                "No saved computer called \"{name}\" could be reached from here. Saved computers are in Settings > Devices."
+            )
+        }))
     })?;
     Ok(json!({ "computer": found }))
 }
 
-/// The name of the connected computer called `name`, when it answers now.
-fn connected(name: &str) -> Option<String> {
-    crate::connected_computers::list()
+/// The name of the connected computer called `name`, when it answers now: a paired one stays on
+/// the list while it sleeps.
+async fn connected(state: &Arc<AppState>, name: &str) -> Option<String> {
+    let computer = crate::connected_computers::list()
         .into_iter()
+        .filter(|computer| computer.waiting_message().is_none())
         .find(|computer| {
             computer.name.eq_ignore_ascii_case(name)
                 || computer.server_id.eq_ignore_ascii_case(name)
-        })
-        .filter(|computer| computer.waiting_message().is_none())
-        .map(|computer| computer.name)
+        })?;
+    crate::free_computers::answers(state, &computer.server_id, &computer.name)
+        .await
+        .then_some(computer.name)
 }
 
 /// The owner's Approve for `summary` when an agent asks; nothing for the user's own call.
@@ -473,6 +495,7 @@ async fn change(
     body: &Value,
     request_id: &str,
 ) -> Result<Answer> {
+    let _changing = CHANGING.lock().await;
     let plan = controls::plan(state, params).await?;
     let before = plan.target.read(state).await?;
     if before == plan.value {
@@ -499,9 +522,15 @@ async fn change(
         .target
         .read(state)
         .await
-        .ok()
-        .filter(|after| *after != before)
-        .unwrap_or_else(|| plan.value.clone());
+        .unwrap_or_else(|_| plan.value.clone());
+    let after = match plan.target {
+        // The app may still be writing the file.
+        Target::Settings { .. } if after == before => plan.value.clone(),
+        _ if after == before => {
+            return Err(bad("Ghostex kept it as it was, so nothing changed."));
+        }
+        _ => after,
+    };
     let number = note(
         &*open_db(state)?,
         author(state, caller).as_ref(),
@@ -540,7 +569,7 @@ async fn wake_computer(
     if name.is_empty() {
         return Err(bad("Say which computer."));
     }
-    if let Some(name) = connected(name) {
+    if let Some(name) = connected(state, name).await {
         return Ok(Answer::Value(json!({ "computer": name, "already": true })));
     }
     let sleeper = wake::find(state, name)?.ok_or_else(|| {

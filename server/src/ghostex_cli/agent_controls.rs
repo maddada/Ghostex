@@ -76,8 +76,11 @@ const DAY_WORDS: &str =
     "today, yesterday, a number of days or weeks (30d, 4w) or a date (2026-12-01)";
 
 fn day_flag(flags: &Flags, key: &str) -> CliResult<Option<i64>> {
-    let Some(word) = flags.string_value(key) else {
-        return Ok(None);
+    let word = match flags.string_value(key) {
+        Some(word) => word,
+        // The flag without a day must not pass for no flag at all.
+        None if flags.truthy(key) => "",
+        None => return Ok(None),
     };
     day_start_ms(word)
         .map(Some)
@@ -213,13 +216,16 @@ pub(super) fn open_page(args: &[String]) -> CliResult<()> {
         )));
     };
     let mut payload = json!({ "page": page });
+    let flags = &parsed.flags;
+    let mut server = flags.clone();
     if *page == "control-panel" {
-        let (coordinator, _) = super::coordinator::target_coordinator(&parsed)?;
+        // Its own computer asks, whose chat the app then opens.
+        let (coordinator, owner) = super::coordinator::target_coordinator(&parsed)?;
+        server = owner;
         payload["projectId"] = coordinator["projectId"].clone();
         payload["sessionId"] = coordinator["sessionId"].clone();
     }
-    let flags = &parsed.flags;
-    let answer = super::actions::send_gxserver_cli_action("openPage", &payload, flags)?;
+    let answer = super::actions::send_gxserver_cli_action("openPage", &payload, &server)?;
     if flags.truthy("json") {
         print_json(&answer);
     } else if answer["toastShown"] == true {
@@ -458,6 +464,20 @@ pub(super) fn projects(verb: &str, args: &[String]) -> CliResult<()> {
         )?;
         let rows = answer["projects"].as_array().cloned().unwrap_or_default();
         let dry_run = flags.truthy("dryRun");
+        if flags.truthy("json") {
+            let mut closed = Vec::new();
+            for mut row in rows {
+                if !dry_run {
+                    row["change"] = ask(
+                        json!({ "op": "change", "control": "projectOpen", "projectId": row["projectId"], "on": false }),
+                        &flags,
+                    )?;
+                }
+                closed.push(row);
+            }
+            print_json(&json!({ "dryRun": dry_run, "projects": closed }));
+            return Ok(());
+        }
         if rows.is_empty() {
             println!("Every project was used since then, is pinned or has a chat running.");
         }

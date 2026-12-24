@@ -440,6 +440,10 @@ pub(super) fn apply_change(
         })?;
         setup.other = Some(agent.clone());
         setup.other_work = matched_work(agent);
+    } else if params.get("otherAgent").is_some_and(Value::is_null) {
+        // An undo back to when no other agent was picked.
+        setup.other = None;
+        setup.other_work = Vec::new();
     }
     if let Some(computer) = params.get("computer") {
         // `rule` from this version's page and CLI; `allowed` from an older page's switch.

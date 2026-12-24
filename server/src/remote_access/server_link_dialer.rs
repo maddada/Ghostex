@@ -300,16 +300,24 @@ fn wake() {
 }
 
 /// Dials the linked computer called `name` (or with that server id) again now, however long its
-/// failures made it wait; answers its name.
+/// failures made it wait; answers its name. `None` when several have that name.
 pub(crate) fn reconnect_now(paths: &GxserverPaths, name: &str) -> Option<String> {
-    let link = links::read(paths).outgoing.into_iter().find(|link| {
-        link.state == LinkState::Linked
-            && (link.name.eq_ignore_ascii_case(name)
-                || link
-                    .server_id
-                    .as_deref()
-                    .is_some_and(|id| id.eq_ignore_ascii_case(name)))
-    })?;
+    let mut found: Vec<_> = links::read(paths)
+        .outgoing
+        .into_iter()
+        .filter(|link| {
+            link.state == LinkState::Linked
+                && (link.name.eq_ignore_ascii_case(name)
+                    || link
+                        .server_id
+                        .as_deref()
+                        .is_some_and(|id| id.eq_ignore_ascii_case(name)))
+        })
+        .collect();
+    if found.len() > 1 {
+        return None;
+    }
+    let link = found.pop()?;
     note_success(link.server_id.as_deref()?);
     wake();
     Some(link.name)

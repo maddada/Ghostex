@@ -72,6 +72,15 @@ async fn ask(state: Arc<AppState>, server_id: String, name: String) {
     heard().insert(server_id, Heard { name, said, at });
 }
 
+/// Whether the computer answers now, an older Ghostex included.
+pub(crate) async fn answers(state: &Arc<AppState>, server_id: &str, name: &str) -> bool {
+    let since = now_ms();
+    ask(state.clone(), server_id.to_string(), name.to_string()).await;
+    heard()
+        .get(server_id)
+        .is_some_and(|heard| heard.at >= since)
+}
+
 /// Asks every connected computer agents may use, all at once.
 async fn ask_all(state: &Arc<AppState>) {
     let now = now_ms();

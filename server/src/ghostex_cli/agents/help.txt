@@ -7,7 +7,8 @@ USAGE
   ghostex agents types [--json]
   ghostex agents default <agent> [--model <m>] [--effort <e>] | --reset
                                        The model and effort its new chats start on
-  ghostex agents show|hide <agent>     Show or hide it in the new chat menu
+  ghostex agents show <agent>          Show it in the new chat menu
+  ghostex agents hide <agent>          Hide it from the new chat menu
   ghostex agents create <agent-id> [--title <name>] [--project-id <id> | --path <folder>]
                        [--task <text> | --body-file <path|->] [--model <m>] [--effort <e>]
                        [--chrome] [--role <line>] [--lead <session-ref|self>] [--allow-hidden]

@@ -32,7 +32,12 @@ impl GhostexGpuiApp {
             "automations" => _ = self.show_takeover_page(TakeoverPage::AllAutomations, cx),
             "storage" => _ = self.show_takeover_page(TakeoverPage::Storage, cx),
             "media" => _ = self.show_takeover_page(TakeoverPage::MediaGen, cx),
-            "notifications" => self.show_gpui_notifications_popup(window, cx),
+            "notifications" => {
+                if !self.titlebar_notification_bell_visible() {
+                    return Err("Notifications are turned off in this view.".into());
+                }
+                self.show_gpui_notifications_popup(window, cx)
+            }
             "inbox" => self.show_inbox_page(cx),
             "devices" => self.open_app_modal_from_bridge(
                 json!({ "modal": "settings", "type": "open", "initialTab": "remote" }),
@@ -64,8 +69,7 @@ impl GhostexGpuiApp {
                     ),
                     _ => None,
                 };
-                // Its chat may still be opening, so a change asked for in the panel's own text box
-                // has no chat to go to; everything the panel saves itself works.
+                // Its chat may still be opening; the panel looks for it again on Add to chat.
                 let chat = self
                     .visible_native_chat(&sidebar_id)
                     .map_or_else(WeakEntity::new_invalid, |view| view.downgrade());

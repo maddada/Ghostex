@@ -26,6 +26,8 @@ pub(super) struct AgentChanges {
     /// The change an Undo is running for.
     undoing: Option<i64>,
     error: Option<String>,
+    /// Why the list could not be read just now.
+    unread: Option<String>,
 }
 
 impl SecurityTab {
@@ -38,10 +40,16 @@ impl SecurityTab {
             CALL_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
-                    if let Ok(answer) = result {
-                        page.changes.rows = answer["changes"].as_array().cloned();
-                        cx.notify();
+                    match result {
+                        Ok(answer) => {
+                            page.changes.rows = answer["changes"].as_array().cloned();
+                            page.changes.unread = None;
+                        }
+                        // An older gxserver keeps no list.
+                        Err(error) if error.contains("No gxserver endpoint") => {}
+                        Err(error) => page.changes.unread = Some(error),
                     }
+                    cx.notify();
                 });
             },
             cx,
@@ -75,7 +83,11 @@ impl SecurityTab {
         p: &SettingsPalette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let list = self.changes.rows.clone()?;
+        let unread = self.changes.unread.clone();
+        if self.changes.rows.is_none() && unread.is_none() {
+            return None;
+        }
+        let list = self.changes.rows.clone().unwrap_or_default();
         let shown = if self.changes.all_shown {
             list.len()
         } else {
@@ -85,7 +97,13 @@ impl SecurityTab {
         if let Some(error) = &self.changes.error {
             rows.push(settings_note_row(p, error.clone()));
         }
-        if list.is_empty() {
+        if let Some(error) = &unread {
+            rows.push(settings_note_row(
+                p,
+                format!("The list could not be read just now: {error}"),
+            ));
+        }
+        if list.is_empty() && unread.is_none() {
             rows.push(settings_note_row(
                 p,
                 "Nothing yet. When an agent changes a setting, a feature, a model or a project, it shows here.",

@@ -218,6 +218,19 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
     }
 }
 
+/// The task a thread rule is about, which no two rules share; `None` for any other list item.
+fn rule_case(item: &Value) -> Option<String> {
+    item.get("model")?;
+    let case = item["when"].as_str()?.trim().to_lowercase();
+    (!case.is_empty()).then_some(case)
+}
+
+fn same_case<'a>(list: &'a [Value], item: &Value) -> Option<&'a Value> {
+    let case = rule_case(item)?;
+    list.iter()
+        .find(|other| rule_case(other).as_ref() == Some(&case))
+}
+
 /// `draft` with what changed from `old` to `new` taken over wherever the user had not edited it.
 fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
     if let (Some(edited), Some(latest)) = (draft.as_object(), new.as_object()) {
@@ -242,13 +255,48 @@ fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
     {
         let kept = mine
             .iter()
-            .filter(|item| latest.contains(item) || !was.contains(item));
+            .filter(|item| {
+                latest.contains(item) || !was.contains(item) || same_case(latest, item).is_some()
+            })
+            .map(
+                |item| match (same_case(was, item), same_case(latest, item)) {
+                    (Some(was), Some(latest)) => rebase(was, item, latest),
+                    _ => item.clone(),
+                },
+            );
+        // A rule the user removed or renamed stays that way.
         let added = latest
             .iter()
-            .filter(|item| !was.contains(item) && !mine.contains(item));
-        return kept.chain(added).cloned().collect();
+            .filter(|item| {
+                !was.contains(item)
+                    && !mine.contains(item)
+                    && same_case(was, item).is_none()
+                    && same_case(mine, item).is_none()
+            })
+            .cloned();
+        return kept.chain(added).collect();
     }
     draft.clone()
+}
+
+/// Where the rule open at `edit` is once `before` became `now`; empty when it is gone.
+fn moved_edit(edit: &str, before: &Value, now: &Value) -> String {
+    let still = || {
+        now.pointer(edit)
+            .map_or(String::new(), |_| edit.to_string())
+    };
+    if !edit.starts_with("/config/rules/") {
+        return still();
+    }
+    let (Some(rule), Some(rules)) = (before.pointer(edit), now["config"]["rules"].as_array())
+    else {
+        return String::new();
+    };
+    let case = rule_case(rule);
+    rules
+        .iter()
+        .position(|other| other == rule || (case.is_some() && rule_case(other) == case))
+        .map_or(String::new(), |index| format!("/config/rules/{index}"))
 }
 
 /// "24 Dec, 14:05" on this computer's clock.
@@ -431,9 +479,7 @@ impl ControlPanel {
         } else {
             self.draft = rebase(&self.data["draft"], &before, &latest["draft"]);
         }
-        if !self.edit.is_empty() && self.draft.pointer(&self.edit).is_none() {
-            self.edit.clear();
-        }
+        self.edit = moved_edit(&self.edit, &before, &self.draft);
         // A text box keeps its own copy: drop the ones whose text just changed.
         let draft = &self.draft;
         self.inputs

@@ -139,6 +139,18 @@ pub(super) fn get(db: &Connection, id: i64) -> Result<Option<Change>> {
     .map_err(sql_error)
 }
 
+/// Whether a newer change of the same thing still stands.
+pub(super) fn changed_since(db: &Connection, id: i64, target: &Target) -> Result<bool> {
+    let target = serde_json::to_string(target)
+        .map_err(|error| DomainStateError::bad_request(error.to_string()))?;
+    db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM agent_changes WHERE id > ?1 AND target = ?2 AND undoneAtMs IS NULL)",
+        params![id, target],
+        |row| row.get(0),
+    )
+    .map_err(sql_error)
+}
+
 pub(super) fn mark_undone(db: &Connection, id: i64, by: &str) -> Result<()> {
     db.execute(
         "UPDATE agent_changes SET undoneAtMs = ?2, undoneBy = ?3 WHERE id = ?1",

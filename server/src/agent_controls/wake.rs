@@ -4,7 +4,7 @@
 
 use std::net::{Ipv4Addr, UdpSocket};
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 use serde_json::Value;
 
 use super::Result;
@@ -119,10 +119,13 @@ pub(super) struct Sleeper {
 pub(super) fn find(state: &AppState, wanted: &str) -> Result<Option<Sleeper>> {
     let db = open_gxserver_database(&state.paths)
         .map_err(|error| DomainStateError::bad_request(error.to_string()))?;
-    db.query_row(
-        "SELECT serverId, name, wakeAddresses FROM known_computers WHERE serverId = ?1 COLLATE NOCASE OR name = ?1 COLLATE NOCASE ORDER BY updatedAtMs DESC LIMIT 1",
-        [wanted.trim()],
-        |row| {
+    let mut statement = db
+        .prepare(
+            "SELECT serverId, name, wakeAddresses FROM known_computers WHERE serverId = ?1 COLLATE NOCASE OR name = ?1 COLLATE NOCASE LIMIT 2",
+        )
+        .map_err(sql_error)?;
+    let mut found = statement
+        .query_map([wanted.trim()], |row| {
             Ok(Sleeper {
                 server_id: row.get(0)?,
                 name: row.get(1)?,
@@ -132,10 +135,19 @@ pub(super) fn find(state: &AppState, wanted: &str) -> Result<Option<Sleeper>> {
                     .filter_map(parse_mac)
                     .collect(),
             })
-        },
-    )
-    .optional()
-    .map_err(sql_error)
+        })
+        .map_err(sql_error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(sql_error)?;
+    if let [one, other] = found.as_slice() {
+        return Err(DomainStateError::bad_request(format!(
+            "Several computers are called \"{}\". Use an id: {} or {}.",
+            wanted.trim(),
+            one.server_id,
+            other.server_id
+        )));
+    }
+    Ok(found.pop())
 }
 
 /// Six 0xff bytes, then the card's address sixteen times.

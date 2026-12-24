@@ -1147,6 +1147,7 @@ fn sensitive_action(
         "/api/setCoordinatorSettings"
         | "/api/setCoordinatorSetup"
         | "/api/copyCoordinatorSettings"
+        | "/api/coordinatorWorkMenu"
         | "/api/updateExtensionState"
         | "/api/dispatchRendererCommand" => agent_controls_action(state, endpoint_path, params),
         _ => match security::route_access(endpoint_path) {
@@ -1185,6 +1186,7 @@ fn agent_controls_action(
             .any(|key| params.contains_key(*key))
             .then(thread_models)?,
         "/api/setCoordinatorSetup" => thread_models(),
+        "/api/coordinatorWorkMenu" => (text(params, "op") == Some("pick")).then(thread_models)?,
         "/api/copyCoordinatorSettings" => {
             matches!(text(params, "op"), Some("apply" | "undo")).then(thread_models)?
         }
@@ -1208,10 +1210,14 @@ fn agent_controls_action(
             let read = |key: &str| saved.as_ref()?.get(key)?.as_bool();
             let turned_on: Vec<&str> = patch
                 .iter()
-                .filter_map(|(key, value)| {
+                .filter_map(|(key, _)| {
                     let id = crate::agent_controls::feature_of_switch(key)?;
-                    let (_, enables) = features::switch_key(id)?;
-                    (value.as_bool() == Some(enables) && !features::enabled_with(id, read))
+                    // A value that is no switch position leaves the default, which may be on.
+                    let saved_after = |key: &str| match patch.get(key) {
+                        Some(value) => value.as_bool(),
+                        None => read(key),
+                    };
+                    (features::enabled_with(id, saved_after) && !features::enabled_with(id, read))
                         .then_some(id)
                 })
                 .collect();

@@ -899,9 +899,11 @@ pub(crate) async fn handle_renderer_command_http(
         }
     }
     let background_toast_action = background_open.then(|| action.clone());
-    let settings_before = (action == "updateSettingsPatch")
-        .then(|| crate::agent_controls::settings_before(state, caller, payload.get("patch")))
-        .flatten();
+    let settings_before = if action == "updateSettingsPatch" {
+        crate::agent_controls::settings_before(state, caller, payload.get("patch")).await
+    } else {
+        None
+    };
     let answer = if action == "updateSettingsPatch" {
         save_settings_patch(state, payload, timeout_ms).await
     } else {

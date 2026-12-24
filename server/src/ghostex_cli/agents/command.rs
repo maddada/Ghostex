@@ -57,9 +57,11 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         return Ok(());
     }
     if let Some(verb @ ("default" | "show" | "hide")) = args.first().map(String::as_str) {
-        if !args.iter().any(|arg| arg == "--help" || arg == "-h") {
-            return crate::ghostex_cli::agent_controls::agents(verb, &args[1..]);
+        if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+            focused_help(verb);
+            return Ok(());
         }
+        return crate::ghostex_cli::agent_controls::agents(verb, &args[1..]);
     }
     let args = arguments::parse(args)?;
     if args.help {

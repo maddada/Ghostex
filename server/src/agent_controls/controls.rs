@@ -323,7 +323,12 @@ async fn low_usage(state: &Arc<AppState>, params: &Map<String, Value>) -> Result
         let agents = agents(state).await?;
         let agent = find_agent(&agents, text(params, "agent"))?;
         value["otherAgent"] = agent["agentId"].clone();
-        what = format!("switch to {}", agent["name"].as_str().unwrap_or_default());
+        let name = agent["name"].as_str().unwrap_or_default();
+        what = if choice == "switch" {
+            format!("switch to {name}")
+        } else {
+            format!("{what}, with {name} as the other agent")
+        };
     }
     Ok(Plan {
         target,
@@ -508,6 +513,10 @@ async fn space(state: &Arc<AppState>, params: &Map<String, Value>) -> Result<Pla
             }
             if space_id(&document, name).is_ok() {
                 return Err(bad(format!("There is already a Space called \"{name}\".")));
+            }
+            let most = crate::sidebar_spaces::MAX_SPACES;
+            if document["spaces"].as_object().map_or(0, Map::len) >= most {
+                return Err(bad(format!("There can be at most {most} Spaces.")));
             }
             let id = format!("space-{}", uuid::Uuid::new_v4());
             document["spaces"][&id] = json!({ "spaceId": id, "name": name });
