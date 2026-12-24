@@ -23,6 +23,9 @@
 //! session's `needsYou.statuses`, [`note_rows`]): the to-do's row and floating card with Seen in
 //! place of Done, for a short report without pictures.
 //!
+//! Statuses the user should look at are marked for the Review section (`inbox_review`), whose rules
+//! differ: opening one does not read it.
+//!
 //! CDXC:Coordinators 2026-12-06 DECISION:
 //! User: "allow me to mark 'statuses' pages as seen please", then on the Inbox options page (Q706
 //! "Check on hover"): "Remove right click and swipe no need". Every status row carries its Seen
@@ -81,7 +84,8 @@ impl StatusesState {
 }
 
 /// The kinds Statuses is split into, in the order the Inbox shows them: the coordinator's
-/// suggestions (the only rows that want an answer), then everything finished: one row per finished
+/// suggestions (the only rows that want an answer), what is for the user to review
+/// (`inbox_review`), then everything else finished: one row per finished
 /// piece of work, its report page when it has one, else its `Done:` card, and every other status.
 ///
 /// CDXC:Coordinators 2026-12-10 DECISION:
@@ -91,13 +95,20 @@ impl StatusesState {
 /// and Reports only by whether the thread made a page: one Finished section, one row per finished
 /// item that opens its page when it has one; progress updates never go in it. Supersedes the Done
 /// and Reports sections of Q1199.
-pub const KINDS: [(&str, &str); 2] = [("suggestions", "Suggestions"), FINISHED];
+pub const KINDS: [(&str, &str); 3] = [
+    ("suggestions", "Suggestions"),
+    super::inbox_review::REVIEW,
+    FINISHED,
+];
 pub const FINISHED: (&str, &str) = ("finished", "Finished");
 
 /// Which kind's section a status row goes in ([`KINDS`]).
 pub fn kind_of(row: &Value) -> &'static str {
     if row["note"] == true && text(row, "noteKind") == "suggestion" {
         return "suggestions";
+    }
+    if super::inbox_review::is_review(row) {
+        return super::inbox_review::REVIEW.0;
     }
     "finished"
 }
@@ -172,6 +183,7 @@ fn status_row(state: &ChatState, context: &ChatContext, at: i64, mut row: Value)
     // The row's own Seen (its check); no toast, Recent's Mark as unread brings it back.
     row["seen"] = json!({ "type": "markAllInboxRead", "pageIds": [id], "todoTags": [] });
     row["seenLabel"] = json!("Seen");
+    super::inbox_review::mark(state, &mut row, None);
     row
 }
 
@@ -189,6 +201,26 @@ pub fn mark_note_seen(
     state: &mut ChatState,
     id: &str,
     seen: bool,
+    request_id: u64,
+) -> Option<crate::effect::Effect> {
+    settle_note(state, id, seen, false, request_id)
+}
+
+/// Takes an approved to-do style status out of the Inbox as [`mark_note_seen`] does, without
+/// telling the agent it was only seen (`inbox_review`).
+pub fn mark_note_approved(
+    state: &mut ChatState,
+    id: &str,
+    request_id: u64,
+) -> Option<crate::effect::Effect> {
+    settle_note(state, id, true, true, request_id)
+}
+
+fn settle_note(
+    state: &mut ChatState,
+    id: &str,
+    seen: bool,
+    approved: bool,
     request_id: u64,
 ) -> Option<crate::effect::Effect> {
     let note = notes(state)
@@ -221,11 +253,10 @@ pub fn mark_note_seen(
         .contains(&id_lower);
     if seen {
         state.extras.panels.status_note_reopening.remove(&id_lower);
-        state
-            .extras
-            .panels
-            .board_answers
-            .insert(key.clone(), "Seen".to_string());
+        state.extras.panels.board_answers.insert(
+            key.clone(),
+            if approved { "Approved" } else { "Seen" }.to_string(),
+        );
         if sent_at.is_empty() {
             state.extras.panels.board_answer_versions.remove(&key);
         } else {
@@ -264,6 +295,7 @@ pub fn mark_note_seen(
             "sessionId": state.identity.session_id,
             "op": if seen { "seen" } else { "restore" },
             "item": id,
+            "approved": approved,
         })),
     })
 }
@@ -443,7 +475,7 @@ pub fn note_rows(
         // point at it, as a to-do's do (`work_item_link`).
         let link = crate::transcript::item_references::work_item_link(title, text(&note, "item"))
             .unwrap_or_default();
-        let row = json!({
+        let mut row = json!({
             "key": key,
             "kind": "status",
             "status": "status",
@@ -483,6 +515,7 @@ pub fn note_rows(
             "mention": link,
             "reference": link,
         });
+        super::inbox_review::mark(state, &mut row, Some(&note));
         unread.push((sent_at, row));
     }
     (unread, seen)
@@ -889,7 +922,9 @@ pub fn split(
                 active_page_ids.insert(row_page_id);
             }
             asks.push((sinks, at, row));
-        } else if row["opened"] == true {
+        } else if row["opened"] == true
+            && !super::inbox_review::keeps_opened_page(state, text(&row, "pageId"))
+        {
             let seen_at =
                 crate::questions::later::page_settled_at(state, text(&row, "pageId"), now_ms)
                     .unwrap_or(at);
@@ -981,13 +1016,16 @@ pub fn section(state: &ChatState, statuses: &[Value]) -> Value {
     let count = statuses.len();
     let hidden = count.saturating_sub(SHOWN);
     let all = panel.all && hidden > 0;
+    // What is for review is cleared only by Approve.
     let page_ids: Vec<&str> = statuses
         .iter()
+        .filter(|row| !super::inbox_review::is_review(row))
         .map(|row| text(row, "pageId"))
         .filter(|id| !id.is_empty())
         .collect();
     let status_ids: Vec<&str> = statuses
         .iter()
+        .filter(|row| !super::inbox_review::is_review(row))
         .map(|row| text(row, "statusId"))
         .filter(|id| !id.is_empty())
         .collect();
@@ -1038,7 +1076,10 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
             }
             let fold = panel.fold_of(id);
             let count = rows.len();
-            let hidden = count.saturating_sub(SHOWN);
+            // Everything to review shows: one behind "N more" is one the user misses.
+            let is_review = *id == super::inbox_review::REVIEW.0;
+            let shown = if is_review { count } else { SHOWN };
+            let hidden = count.saturating_sub(shown);
             let all = fold.all && hidden > 0;
             let page_ids: Vec<&str> = rows
                 .iter()
@@ -1052,6 +1093,7 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                 .collect();
             let noun = match *id {
                 "suggestions" => ("suggestion", "suggestions"),
+                "review" => ("to review", "to review"),
                 _ => ("finished item", "finished items"),
             };
             Some(json!({
@@ -1062,7 +1104,7 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                 "folded": fold.folded,
                 "toggle": section_toggle(id, fold.folded),
                 "rows": rows,
-                "shown": if all { count } else { SHOWN.min(count) },
+                "shown": if all { count } else { shown.min(count) },
                 "more": if hidden == 0 {
                     Value::Null
                 } else {
@@ -1073,10 +1115,19 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                     })
                 },
                 // The header's double-check button (extras/inbox_pings.rs, CDXC:Coordinators
-                // 2026-12-12): a section only lists unread statuses, so it always has one.
-                "markAllRead": {
-                    "label": "Mark all as read",
-                    "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [], "statusIds": status_ids, "undo": true },
+                // 2026-12-12): a section only lists unread statuses, so it always has one. Two
+                // checks on each, clearing its own section only, named "Approve all" and "Mark
+                // seen" (CDXC:Coordinators 2026-12-24, inbox_review.rs).
+                "markAllRead": if is_review {
+                    json!({
+                        "label": "Approve all",
+                        "command": super::inbox_review::approve_command(&rows.iter().collect::<Vec<_>>()),
+                    })
+                } else {
+                    json!({
+                        "label": if *id == FINISHED.0 { "Mark seen" } else { "Mark all as read" },
+                        "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [], "statusIds": status_ids, "undo": true },
+                    })
                 },
             }))
         })
