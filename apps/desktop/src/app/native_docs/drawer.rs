@@ -109,7 +109,7 @@ impl GhostexGpuiApp {
     }
 
     /// Where the drawer's window is in the main window's content coordinates.
-    fn native_docs_drawer_origin(&self) -> gpui::Point<Pixels> {
+    pub(super) fn native_docs_drawer_origin(&self) -> gpui::Point<Pixels> {
         match (&self.native_docs.drawer, self.native_docs.drawer_frame) {
             (Some(drawer), _) => drawer.placed.origin,
             (None, Some(frame)) => frame.origin,
