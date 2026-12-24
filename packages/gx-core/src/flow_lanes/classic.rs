@@ -4,7 +4,6 @@
 use super::document::{FlowDocument, FlowSpaceRef};
 use super::keys::{founder_of, project_lane_id, CHAT, FLOW_UNGROUPED, HIDDEN, NAME, SPACE};
 use super::own_lanes::Beside;
-use super::project_groups::is_group_lane_id;
 
 /// Where a chat's saved place is among Classic's projects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,8 +12,6 @@ pub(crate) enum ClassicPlace<'a> {
     Own(&'a str),
     /// With a project, by its key.
     Project(&'a str),
-    /// With the projects of a Group, by the id of the Group's lane.
-    Group(&'a str),
     /// With the chats that have no project.
     Loose,
 }
@@ -39,8 +36,6 @@ impl FlowDocument {
                 ClassicPlace::Loose
             } else if let Some(project) = founder_of(lane) {
                 ClassicPlace::Project(project)
-            } else if is_group_lane_id(lane) {
-                ClassicPlace::Group(lane)
             } else {
                 // A lane made by hand is there in Flow alone.
                 self.chat_of_lane(lane)?;

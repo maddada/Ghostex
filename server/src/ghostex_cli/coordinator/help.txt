@@ -384,7 +384,10 @@ THREADS
   them; --force closes it anyway and lists the threads it stopped.
   Mark Thread Done and Reopen Thread on a thread's sidebar menu do the same.
   --keep-open only marks it done: its session stays open under its coordinator
-  (a coordinator's threads are never moved to Parked). A closed thread keeps
+  (a coordinator's threads are never moved to Parked). A done thread left open
+  any other way closes by itself after two quiet hours; what its last report
+  still needs from the user goes to your Inbox first, and one with unmerged work
+  stays open and tells you once. A closed thread keeps
   its conversation: reopen resumes the same session and puts it back under its
   coordinator, and a message sent to it in its chat, by you or by its coordinator
   (`ghostex agents send <thread-ref> "<text>"`), resumes it the same way and

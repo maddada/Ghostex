@@ -228,6 +228,7 @@
  "A tab per computer": "Her bilgisayara bir sekme",
  "A tick between the two reads fails it.": "İki okuma arasındaki bir tik onu başarısız kılıyor.",
  "A work area header button for commit, branch, and worktree helpers on the active project.": "Etkin projede commit, dal ve worktree yardımcıları için çalışma bölgesi üstbilgisinde bir düğme.",
+ "A worker's chat closes by itself two hours after it finishes. Anything it still needs from you goes to your Inbox first. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.": "Bir çalışanın sohbeti, işi bittikten iki saat sonra kendiliğinden kapanır. Sizden hâlâ beklediği şeyler önce Gelen kutunuza gider. Sabitlenmiş sohbetler ve birleştirilmemiş işi olan sohbetler açık kalır; kapanan bir sohbet geçmişiyle birlikte yeniden açılır.",
  "A workspace for building with coding agents.": "Kodlama ajanlarıyla geliştirme yapmak için bir çalışma alanı.",
  "AGENTS": "AJANLAR",
  "API keys": "API anahtarları",
@@ -753,6 +754,7 @@
  "Close agent": "Ajanı kapat",
  "Close by itself again": "Yine kendiliğinden kapansın",
  "Close connect computers": "Bilgisayar bağlamayı kapat",
+ "Close finished workers": "İşi biten çalışanları kapat",
  "Close floating editor": "Yüzen düzenleyiciyi kapat",
  "Close page": "Sayfayı kapat",
  "Close reply review": "Yanıt incelemesini kapat",
@@ -1385,6 +1387,7 @@
  "Keep Autopilot's settings the same on your computers: what it answers and after how long, its hard limits, GitHub commands and the supervisor model. Turning Autopilot on, which projects and sessions it covers, its allowed folders and using limit resets stay on each computer. On for new installs.": "Otomatik pilotun ayarlarını bilgisayarlarınızda aynı tutun: neleri ne kadar süre sonra yanıtladığı, kesin sınırları, GitHub komutları ve süpervizör modeli. Otomatik pilotu açmak, hangi projeleri ve oturumları kapsadığı, izin verilen klasörleri ve sınır sıfırlamalarını kullanma her bilgisayarda ayrı kalır. Yeni kurulumlarda açık.",
  "Keep Remote screen available with the lid closed": "Kapak kapalıyken Uzak ekranı kullanılabilir tut",
  "Keep apart": "Ayrı tut",
+ "Keep as a Normal Session": "Normal Oturum Olarak Tut",
  "Keep both": "İkisini de sakla",
  "Keep completion and copy sounds, attention notifications and the finished-work border the same on your computers. On for new installs.": "Tamamlanma ve kopyalama seslerini, dikkat bildirimlerini ve biten iş çerçevesini bilgisayarlarınızda aynı tutun. Yeni kurulumlarda açık.",
  "Keep coordinator settings and your playbook overrides the same on your computers. On for new installs.": "Koordinatör ayarlarını ve el kitabı geçersiz kılmalarınızı bilgisayarlarınızda aynı tutun. Yeni kurulumlarda açık.",
@@ -8885,5 +8888,12 @@
  "Autopilot approves what an agent asks for as soon as the card shows. It declines the hard limits you haven't turned on in Settings > Agent Permissions.": "Otomatik pilot, kart görünür görünmez ajanın istediğini onaylar. Ayarlar > Ajan İzinleri'nde açmadığınız kesin sınırları reddeder.",
  "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "Varsayılan olarak açıktır. Otomatik pilot açıkken bir ajanın onay kartını görünür görünmez yanıtlar: ajanın istediğini onaylar ve Ayarlar > Ajan İzinleri'nde açmadığınız kesin sınırları reddeder. Kapalıyken tüm onay kartları sizi bekler.",
  "unsend": "göndermeyi geri al",
- "send now": "şimdi gönder"
+ "send now": "şimdi gönder",
+ "This page crashed": "Bu sayfa çöktü",
+ "It stopped working. Reload opens it again, but text you typed there may be lost.": "Sayfa çalışmayı durdurdu. Yeniden yükle sayfayı tekrar açar, ancak oraya yazdığınız metin kaybolabilir.",
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Sayfanın belleği yetmedi. Yeniden yükle sayfayı tekrar açar, ancak oraya yazdığınız metin kaybolabilir.",
+ "Mute Tab": "Sekmeyi sessize al",
+ "Unmute Tab": "Sekmenin sesini aç",
+ "Mute tab": "Sekmeyi sessize al",
+ "Unmute tab": "Sekmenin sesini aç"
 }

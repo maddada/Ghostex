@@ -228,6 +228,7 @@
  "A tab per computer": "コンピューターごとのタブ",
  "A tick between the two reads fails it.": "2回の読み取りの間に時刻が進むと失敗します。",
  "A work area header button for commit, branch, and worktree helpers on the active project.": "アクティブなプロジェクトのコミット、ブランチ、ワークツリーのヘルパーを集めた、作業エリアヘッダーのボタン。",
+ "A worker's chat closes by itself two hours after it finishes. Anything it still needs from you goes to your Inbox first. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.": "ワーカーのチャットは、完了の2時間後に自動で閉じます。あなたの対応がまだ必要なことは、先に受信トレイに入ります。ピン留めしたチャットと、マージされていない作業があるチャットは開いたままです。閉じたチャットは履歴ごと再び開けます。",
  "A workspace for building with coding agents.": "コーディングエージェントで開発するためのワークスペース。",
  "AGENTS": "エージェント",
  "API keys": "API キー",
@@ -754,6 +755,7 @@
  "Close agent": "エージェントを閉じる",
  "Close by itself again": "自動で閉じるように戻す",
  "Close connect computers": "コンピューターの接続を閉じる",
+ "Close finished workers": "完了したワーカーを閉じる",
  "Close floating editor": "フローティングエディタを閉じる",
  "Close page": "ページを閉じる",
  "Close reply review": "返信のレビューを閉じる",
@@ -1381,6 +1383,7 @@
  "Keep Autopilot's settings the same on your computers: what it answers and after how long, its hard limits, GitHub commands and the supervisor model. Turning Autopilot on, which projects and sessions it covers, its allowed folders and using limit resets stay on each computer. On for new installs.": "オートパイロットの設定を、コンピューター間で同じに保ちます: 何に何分後に答えるか、ハードリミット、GitHub コマンド、スーパーバイザーモデル。オートパイロットをオンにすること、対象のプロジェクトとセッション、許可されたフォルダ、上限リセットの使用は各コンピューターに残ります。新規インストールではオンです。",
  "Keep Remote screen available with the lid closed": "蓋を閉じてもリモート画面を使えるようにする",
  "Keep apart": "別々のままにする",
+ "Keep as a Normal Session": "通常のセッションとして残す",
  "Keep both": "両方を残す",
  "Keep completion and copy sounds, attention notifications and the finished-work border the same on your computers. On for new installs.": "完了とコピーのサウンド、要注意の通知、作業完了の枠線を、コンピューター間で同じに保ちます。新規インストールではオンです。",
  "Keep coordinator settings and your playbook overrides the same on your computers. On for new installs.": "コーディネーターの設定とプレイブックの上書きを、コンピューター間で同じに保ちます。新規インストールではオンです。",
@@ -8888,5 +8891,12 @@
  "Autopilot approves what an agent asks for as soon as the card shows. It declines the hard limits you haven't turned on in Settings > Agent Permissions.": "カードが表示されるとすぐに、エージェントが求めた内容をオートパイロットが承認します。「設定 > エージェントの権限」でオンにしていないハードリミットは拒否します。",
  "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "デフォルトでオンです。オートパイロットがオンの間、エージェントの承認カードが表示されるとすぐに答えます。エージェントが求めた内容を承認し、「設定 > エージェントの権限」でオンにしていないハードリミットは拒否します。オフにすると、すべての承認カードがあなたの回答を待ちます。",
  "unsend": "送信取り消し",
- "send now": "今すぐ送信"
+ "send now": "今すぐ送信",
+ "This page crashed": "このページはクラッシュしました",
+ "It stopped working. Reload opens it again, but text you typed there may be lost.": "ページが動作を停止しました。「再読み込み」で開き直せますが、入力した文字は失われることがあります。",
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "ページのメモリが不足しました。「再読み込み」で開き直せますが、入力した文字は失われることがあります。",
+ "Mute Tab": "タブをミュート",
+ "Unmute Tab": "タブのミュートを解除",
+ "Mute tab": "タブをミュート",
+ "Unmute tab": "タブのミュートを解除"
 }
