@@ -43,6 +43,7 @@ mod inbox_list;
 pub mod indicators;
 mod keys;
 pub mod machine_short_names;
+pub mod menu_letters;
 pub mod navigation_history;
 mod notification_feed;
 mod notification_feeds;
@@ -231,7 +232,7 @@ pub use crate::sidebar_command_run::{
     SIDEBAR_COMMAND_ACTION_MESSAGE_VERSION,
 };
 pub use crate::sidebar_drag::{
-    check_session_handoff, owns_order_write_message, owns_project_move_command,
+    check_session_to_project, owns_order_write_message, owns_project_move_command,
     owns_project_order_message, owns_session_drop_command, owns_session_move_command,
     plan_added_project_placement, plan_added_project_space_membership, plan_manual_order_seed,
     plan_merged_project_move, plan_merged_project_order_write, plan_new_project_placement,
@@ -241,7 +242,7 @@ pub use crate::sidebar_drag::{
     project_list_end_drop_command, sidebar_group_membership, sidebar_project_group_order,
     sidebar_project_order, AddedProjectPlacement, NewProjectPlaceChoice, NewProjectPlacement,
     OrderWrite, OrderWritePlan, PinnedReorder, ProjectMovePlan, ProjectWrite, SessionDrop,
-    SessionHandoffCheck, SessionHandoffDrop, SessionMovePlan, ORDER_WRITE_MESSAGE_TYPES,
+    SessionMovePlan, SessionToProject, SessionToProjectCheck, ORDER_WRITE_MESSAGE_TYPES,
     PROJECT_MOVE_COMMAND_TYPES, PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_LIST_END,
 };
 pub use crate::sidebar_menu::{

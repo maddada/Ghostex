@@ -18426,6 +18426,244 @@
       "default": false,
       "powerUserFlag": true,
       "agentWritable": true
+    },
+    {
+      "key": "flowSwipeKeys",
+      "title": "Move around Flow",
+      "subtitle": "Hold these keys and swipe with two fingers to move between lanes and along them, whatever is under the pointer. A mouse wheel goes from lane to lane.",
+      "tab": "hotkeys",
+      "tabTitle": "Hotkeys",
+      "section": "swipeScroll",
+      "sectionTitle": "Swipe and scroll",
+      "type": "enum",
+      "default": "alt",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "⌘ Command",
+          "value": "cmd"
+        },
+        {
+          "label": "⌃ Control",
+          "value": "ctrl"
+        },
+        {
+          "label": "⌥ Option",
+          "value": "alt"
+        },
+        {
+          "label": "⇧ Shift",
+          "value": "shift"
+        },
+        {
+          "label": "⌘⌃",
+          "value": "cmd+ctrl"
+        },
+        {
+          "label": "⌘⌥",
+          "value": "cmd+alt"
+        },
+        {
+          "label": "⌘⇧",
+          "value": "cmd+shift"
+        },
+        {
+          "label": "⌃⌥",
+          "value": "ctrl+alt"
+        },
+        {
+          "label": "⌃⇧",
+          "value": "ctrl+shift"
+        },
+        {
+          "label": "⌥⇧",
+          "value": "alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥",
+          "value": "cmd+ctrl+alt"
+        },
+        {
+          "label": "⌘⌃⇧",
+          "value": "cmd+ctrl+shift"
+        },
+        {
+          "label": "⌘⌥⇧",
+          "value": "cmd+alt+shift"
+        },
+        {
+          "label": "⌃⌥⇧",
+          "value": "ctrl+alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥⇧",
+          "value": "cmd+ctrl+alt+shift"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "flowSidewaysWheelKeys",
+      "title": "Move sideways with a mouse wheel",
+      "subtitle": "Hold these keys and turn the mouse wheel to move along the lane in Flow.",
+      "tab": "hotkeys",
+      "tabTitle": "Hotkeys",
+      "section": "swipeScroll",
+      "sectionTitle": "Swipe and scroll",
+      "type": "enum",
+      "default": "alt+shift",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "⌘ Command",
+          "value": "cmd"
+        },
+        {
+          "label": "⌃ Control",
+          "value": "ctrl"
+        },
+        {
+          "label": "⌥ Option",
+          "value": "alt"
+        },
+        {
+          "label": "⇧ Shift",
+          "value": "shift"
+        },
+        {
+          "label": "⌘⌃",
+          "value": "cmd+ctrl"
+        },
+        {
+          "label": "⌘⌥",
+          "value": "cmd+alt"
+        },
+        {
+          "label": "⌘⇧",
+          "value": "cmd+shift"
+        },
+        {
+          "label": "⌃⌥",
+          "value": "ctrl+alt"
+        },
+        {
+          "label": "⌃⇧",
+          "value": "ctrl+shift"
+        },
+        {
+          "label": "⌥⇧",
+          "value": "alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥",
+          "value": "cmd+ctrl+alt"
+        },
+        {
+          "label": "⌘⌃⇧",
+          "value": "cmd+ctrl+shift"
+        },
+        {
+          "label": "⌘⌥⇧",
+          "value": "cmd+alt+shift"
+        },
+        {
+          "label": "⌃⌥⇧",
+          "value": "ctrl+alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥⇧",
+          "value": "cmd+ctrl+alt+shift"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "spaceSwipeKeys",
+      "title": "Go between Spaces",
+      "subtitle": "Hold these keys and swipe sideways with two fingers, or turn the mouse wheel, to go to the next or previous Space from anywhere in the window. In Classic this does nothing over a web page.",
+      "tab": "hotkeys",
+      "tabTitle": "Hotkeys",
+      "section": "swipeScroll",
+      "sectionTitle": "Swipe and scroll",
+      "type": "enum",
+      "default": "cmd+ctrl+shift",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "⌘ Command",
+          "value": "cmd"
+        },
+        {
+          "label": "⌃ Control",
+          "value": "ctrl"
+        },
+        {
+          "label": "⌥ Option",
+          "value": "alt"
+        },
+        {
+          "label": "⇧ Shift",
+          "value": "shift"
+        },
+        {
+          "label": "⌘⌃",
+          "value": "cmd+ctrl"
+        },
+        {
+          "label": "⌘⌥",
+          "value": "cmd+alt"
+        },
+        {
+          "label": "⌘⇧",
+          "value": "cmd+shift"
+        },
+        {
+          "label": "⌃⌥",
+          "value": "ctrl+alt"
+        },
+        {
+          "label": "⌃⇧",
+          "value": "ctrl+shift"
+        },
+        {
+          "label": "⌥⇧",
+          "value": "alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥",
+          "value": "cmd+ctrl+alt"
+        },
+        {
+          "label": "⌘⌃⇧",
+          "value": "cmd+ctrl+shift"
+        },
+        {
+          "label": "⌘⌥⇧",
+          "value": "cmd+alt+shift"
+        },
+        {
+          "label": "⌃⌥⇧",
+          "value": "ctrl+alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥⇧",
+          "value": "cmd+ctrl+alt+shift"
+        }
+      ],
+      "agentWritable": true,
+      "platformDefaults": {
+        "windows": "ctrl+alt+shift",
+        "linux": "ctrl+alt+shift"
+      }
     }
   ],
   "hotkeys": [
@@ -19202,8 +19440,8 @@
     },
     {
       "id": "exportTranscript",
-      "title": "Handoff / Export",
-      "description": "Export the focused agent session's transcript and hand it off to another agent.",
+      "title": "Export",
+      "description": "Save the focused agent session's conversation as a Markdown file.",
       "defaultKey": "",
       "retiredDefaultKeys": [
         "cmd+alt+e",

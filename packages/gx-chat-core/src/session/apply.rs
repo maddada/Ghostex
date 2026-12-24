@@ -89,12 +89,7 @@ pub fn apply_state_frame(
                 if frame.base.epoch > state.session.server_inbox_epoch {
                     state.session.server_inbox_epoch = frame.base.epoch;
                 }
-                state.session.server_inbox_version = Some(
-                    state
-                        .session
-                        .server_inbox_version
-                        .map_or(version, |prev| prev.max(version)),
-                );
+                state.session.server_inbox_version = Some(version);
             }
         }
     }
@@ -562,6 +557,7 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
         },
     );
     state.session.available_agents = result.available_agents.clone();
+    state.session.chat_agents = result.chat_agents.clone();
     state.session.agent_fields_known = true;
     state.session.switchable_agents = result
         .switchable_agents
@@ -861,12 +857,7 @@ pub fn apply_authoritative(
                 if result.epoch > state.session.server_inbox_epoch {
                     state.session.server_inbox_epoch = result.epoch;
                 }
-                state.session.server_inbox_version = Some(
-                    state
-                        .session
-                        .server_inbox_version
-                        .map_or(version, |prev| prev.max(version)),
-                );
+                state.session.server_inbox_version = Some(version);
             }
         }
         if let Some(ids) = result.state.later_question_ids.clone() {

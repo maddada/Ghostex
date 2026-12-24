@@ -6,7 +6,7 @@
 //! pink count and a play button that starts Catch up), and "Count only pings", so finished work never adds to the number. "Hide when
 //! empty" was not picked: the row stays when nothing waits.
 //! SEE-ALSO: packages/gx-core/src/inbox_list.rs (what counts), native_sidebar/render.rs and
-//! selectors.rs (where the row goes), apps/mobile/app/src/inbox/InboxRow.tsx (the phone's row).
+//! selectors.rs (where the row goes), apps/mobile/app/src/screens/triage/TriageDock.tsx (the phone's card).
 
 use gpui::prelude::FluentBuilder;
 use gpui::{

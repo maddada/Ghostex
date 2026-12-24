@@ -7,6 +7,8 @@
 //! CDXC:SessionChat 2026-11-25 DECISION:
 //! User, of the Live page window's ⋯ menu ("color of the bg of that menu and it's style in general is bit too basic"), picked from the mockup page (page-window/page.html, Q4904): "A (but bit darker bg in darkmode pls) + D + G". A: raised glass, a thinner grey glass over a stronger blur with a 14% hairline, a lit 1px top edge, 12px corners and a soft shadow (the host window's own, `more_menu.rs`), a 10% hover wash with 8px corners, and in dark mode a fill a step darker than A's. D: the rows in sections under 11px headings in the chat box ⋯ menu's style, "This page" (Snooze, Star page) and "Share" (Share link, Export page, Import answers), then a line before Open in browser. G: a header above them with the page's title and "Live page · <age>". Supersedes the sidebar menu's look (34px rows, 8px corners, no sections) this menu had since 2026-11-13.
 
+use crate::app::helpers::menu_letters::lettered_label;
+use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters};
 use ghostex_gx_protocol::snooze::{CUSTOM_LABEL, SNOOZE_CHOICES};
 use gpui::{
     AnyElement, App, BoxShadow, Div, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -221,6 +223,18 @@ pub(crate) fn first_row_top(lines: &[MenuLine]) -> f32 {
             .sum::<f32>()
 }
 
+/// The letter each row is picked with (gx-core menu_letters.rs), counting rows only.
+pub(crate) fn row_letters(lines: &[MenuLine]) -> Vec<Option<MenuLetter>> {
+    let labels: Vec<_> = lines
+        .iter()
+        .filter_map(|line| match line {
+            MenuLine::Row(row) => Some(Some(MenuLabel::english(row.label))),
+            _ => None,
+        })
+        .collect();
+    menu_letters(&labels)
+}
+
 /// A panel of `lines`, filling what holds it; `pick` gets the index of the row pressed (counting
 /// rows only), `open` marks the submenu row whose submenu is open.
 pub(crate) fn panel(
@@ -231,6 +245,7 @@ pub(crate) fn panel(
     pick: Rc<dyn Fn(usize, &mut App)>,
 ) -> AnyElement {
     let hover = ink.hover;
+    let letters = row_letters(&lines);
     let mut rows = 0;
     frame(id, ink)
         .role(gpui::Role::Menu)
@@ -312,7 +327,13 @@ pub(crate) fn panel(
                                 .text_color(ink.icon),
                         );
                     }
-                    item = item.child(div().flex_1().min_w_0().truncate().child(row.label));
+                    item = item.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(lettered_label(row.label, letters[index])),
+                    );
                     if row.checked {
                         item = item.child(
                             svg()

@@ -27,10 +27,9 @@ use crate::*;
 /// A page Broadcast mode covers, as the user allows it: one tab or view.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum CoverKey {
-    BrowserTab(BrowserTabId),
-    /// A page in Ghostex Flow, by its tab's notification target: one that no two tabs share, as
-    /// projects do their tab ids.
-    IslandPage(uuid::Uuid),
+    /// By the tab's `notification_target`: a tab id is one project's own, so allowing tab 3 of one
+    /// project uncovered tab 3 of every other.
+    BrowserTab(uuid::Uuid),
     /// The Code tab and all its windows.
     Code,
     Work,
@@ -125,16 +124,23 @@ pub(crate) fn url_is_this_computer(url: &str) -> bool {
         || host == "0.0.0.0"
 }
 
+/// What Show this tab allows, while Broadcast mode covers the page of `tab`: on, not allowed, and
+/// its page is not on this computer.
+pub(crate) fn browser_tab_cover(tab: &BrowserTab) -> Option<CoverKey> {
+    let key = CoverKey::BrowserTab(tab.notification_target);
+    (broadcast_covers(&key) && !url_is_this_computer(&tab.url)).then_some(key)
+}
+
 /// Whether Broadcast mode covers tab `tab_id` of `model` (the project on screen's tabs, or a parked
-/// project's): on, not allowed, and its page is not on this computer.
+/// project's). A page whose tab isn't there can't be allowed.
 pub(crate) fn browser_tab_covered_in(
     model: Option<&BrowserTabModel>,
     tab_id: BrowserTabId,
 ) -> bool {
-    broadcast_covers(&CoverKey::BrowserTab(tab_id))
-        && !model
-            .and_then(|model| model.tab(tab_id))
-            .is_some_and(|tab| url_is_this_computer(&tab.url))
+    match model.and_then(|model| model.tab(tab_id)) {
+        Some(tab) => browser_tab_cover(tab).is_some(),
+        None => broadcast_cover_on(),
+    }
 }
 
 /// Whether a file's name says it holds secrets: `.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`,

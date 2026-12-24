@@ -617,7 +617,7 @@ fn describe(prefix: &str) -> &'static str {
             "Completion and copy sounds, attention notifications and the finished-work border."
         }
         "keybindings" => {
-            "Keyboard shortcuts, between computers on the same system (a Mac with a Mac, Windows with Windows)."
+            "Keyboard shortcuts and the keys you hold to swipe, between computers on the same system (a Mac with a Mac, Windows with Windows)."
         }
         "coordinator" => "Coordinator settings and your playbook overrides.",
         "autopilot" => {
