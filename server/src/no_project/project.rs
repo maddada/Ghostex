@@ -190,7 +190,7 @@ pub(crate) const NO_PROJECT_CHATS_FOLDER_SETTING: &str = "noProjectChatsFolder";
 /// folder).
 ///
 /// CDXC:Projects 2026-12-15 DECISION:
-/// GitHub #1610: a "No project chats start in" folder (`noProjectChatsFolder`, Settings > Projects on the desktop and Settings > Chat on the phone), so files a one-off chat writes land together in a folder the user picks instead of the home folder. Blank keeps the home folder. Applies to new chats only; a chat already started keeps its folder. A missing folder is made; when it can't be made the chat starts in the home folder and the log says why.
+/// GitHub #1610: a "No project chats start in" folder (`noProjectChatsFolder`, Settings > Projects; a row on the phone too until 2026-12-24, when the user made it the computer's alone), so files a one-off chat writes land together in a folder the user picks instead of the home folder. Blank keeps the home folder. Applies to new chats only; a chat already started keeps its folder. A missing folder is made; when it can't be made the chat starts in the home folder and the log says why.
 pub(crate) fn place_home_cwd(project: &Value, params: &mut Map<String, Value>) {
     let has_cwd = params
         .get("cwd")
