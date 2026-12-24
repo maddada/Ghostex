@@ -2348,8 +2348,10 @@ impl NativeChatView {
                     let caret_utf16 = request["params"]["caret"]
                         .as_u64()
                         .map(|caret| caret as usize);
+                    let (content, caret_utf16) =
+                        self.page_box_line_after_pick(content, caret_utf16);
                     self.replace_draft(
-                        content,
+                        &content,
                         request["method"] == "history",
                         request["params"]["preserveError"] == true,
                         cx,

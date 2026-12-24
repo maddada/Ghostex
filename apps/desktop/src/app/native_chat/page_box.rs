@@ -20,6 +20,9 @@ use super::state::{NativeChatEvent, NativeChatView};
 /// The longest request gxserver takes (`CHANGE_NOTE_MAX_CHARS`, server/src/visual_pages/user_actions.rs).
 const MAX_CHARS: usize = 16_000;
 
+/// Held in `send_after_suggestion_pick`: Enter was pressed while a pick was on its way.
+const NEW_LINE: &str = "newLine";
+
 /// What a page box tells whoever shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PageBoxEvent {
@@ -139,6 +142,31 @@ impl NativeChatView {
         }
     }
 
+    /// The text a pick left, with the new line that Enter asked for before the pick was in.
+    pub(super) fn page_box_line_after_pick(
+        &mut self,
+        content: &str,
+        caret_utf16: Option<usize>,
+    ) -> (String, Option<usize>) {
+        let mut content = content.to_owned();
+        if self.send_after_suggestion_pick != Some(NEW_LINE) {
+            return (content, caret_utf16);
+        }
+        self.send_after_suggestion_pick = None;
+        let caret = caret_utf16.unwrap_or_else(|| content.encode_utf16().count());
+        let mut units = 0;
+        let at = content
+            .char_indices()
+            .find(|(_, character)| {
+                let here = units >= caret;
+                units += character.len_utf16();
+                here
+            })
+            .map_or(content.len(), |(at, _)| at);
+        content.insert(at, '\n');
+        (content, Some(caret + 1))
+    }
+
     /// Goes on with a sent request after its page closed: nothing draws this view any more, and
     /// drawing is what lets a held send go (`release_held_send`).
     pub(crate) fn page_box_resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -218,8 +246,8 @@ impl NativeChatView {
         }
         if self.pending_suggestion_pick {
             if key.key == "enter" && !key.modifiers.shift {
-                if send && !event.is_held {
-                    self.send_after_suggestion_pick = Some("send");
+                if !event.is_held {
+                    self.send_after_suggestion_pick = Some(if send { "send" } else { NEW_LINE });
                 }
                 return true;
             }
