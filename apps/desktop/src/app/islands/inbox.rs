@@ -64,9 +64,9 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        // Its line is where a chat's bar ends, inside the card's border.
+        // Its line lies on the step's, which is on the inside of the card's border.
         let in_flow = Some(InFlow {
-            height: HEADER_H - WORK_AREA_FRAME_BORDER,
+            height: HEADER_H - 2.0 * WORK_AREA_FRAME_BORDER,
             past_lights: notch.map_or(0.0, |notch| notch.width),
         });
         self.islands_inbox()?.clone().update(cx, |page, cx| {
