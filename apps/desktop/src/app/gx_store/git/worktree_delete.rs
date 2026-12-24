@@ -63,19 +63,32 @@ pub(crate) async fn read_worktree_branch_facts(
 }
 
 /// For a worktree session of a project that spans several repos, the dialog's facts read from
-/// `repoStates` (one row per repo, Q5278); `None` for a plain worktree.
+/// `repoStates` (one row per repo, Q5278); `None` for a plain worktree. A failed read is an error,
+/// never a plain worktree: the dialog would call a repo with changes clean, and Delete forces.
 async fn read_session_folder_facts(
     remote: calls::Remote,
     project_id: String,
-) -> Option<serde_json::Map<String, Value>> {
-    let answer = calls::git_action(remote, project_id, "repoStates", json!({}))
-        .await
-        .ok()?;
+) -> Result<Option<serde_json::Map<String, Value>>, String> {
+    let answer = match calls::git_action(remote, project_id, "repoStates", json!({})).await {
+        Ok(answer) => answer,
+        // A computer whose Ghostex is older than session folders doesn't know the question.
+        Err(error) if error.code.as_deref() == Some("badRequest") => return Ok(None),
+        Err(error) => return Err(error.message),
+    };
     if answer.get("multiRepo") != Some(&Value::Bool(true)) {
-        return None;
+        return Ok(None);
     }
     let branch = answer["branch"].as_str().map(str::to_string);
     let repos = answer["repos"].as_array().cloned().unwrap_or_default();
+    if let Some(repo) = repos
+        .iter()
+        .find(|repo| repo["readable"] == Value::Bool(false))
+    {
+        let name = repo["name"].as_str().unwrap_or("one of its repos");
+        return Err(format!(
+            "Couldn't check {name} for uncommitted changes. Make sure Git works in its folder, then try again."
+        ));
+    }
     let remote_branch_exists = repos
         .iter()
         .any(|repo| repo["remoteBranchExists"] == Value::Bool(true));
@@ -96,7 +109,7 @@ async fn read_session_folder_facts(
     draft.insert("hasChanges".into(), json!(has_changes));
     draft.insert("statusSummary".into(), json!(summary));
     draft.insert("repos".into(), Value::Array(repos));
-    Some(draft)
+    Ok(Some(draft))
 }
 
 impl GhostexGpuiApp {
@@ -148,8 +161,9 @@ impl GhostexGpuiApp {
             // dialog, with each repo's state in a row; deleting removes every repo's worktree,
             // the links and the folder.
             let facts = match session_folder.await {
-                Some(draft) => Ok(draft),
-                None => facts.await.map(|facts| {
+                Err(message) => Err(message),
+                Ok(Some(draft)) => Ok(draft),
+                Ok(None) => facts.await.map(|facts| {
                     let mut draft = worktree_branch_metadata(
                         facts.branch.as_deref(),
                         facts.remote_branch_exists,
@@ -183,8 +197,8 @@ impl GhostexGpuiApp {
                 Err(message) => this.git_toast(
                     GitToastLevel::Error,
                     match remote {
-                        true => "Could not inspect remote worktree",
-                        false => "Could not inspect worktree",
+                        true => "Couldn't check the remote worktree",
+                        false => "Couldn't check the worktree",
                     },
                     ToastOptions::described(message),
                     cx,
@@ -278,15 +292,17 @@ impl GhostexGpuiApp {
                         cx,
                     );
                 }
-                Err(_) => this.git_toast(
+                Err(error) => this.git_toast(
                     GitToastLevel::Error,
                     match remote {
-                        true => "Could not delete remote worktree",
-                        false => "Could not delete worktree",
+                        true => "Couldn't delete the remote worktree",
+                        false => "Couldn't delete the worktree",
                     },
-                    ToastOptions::keyed(&toast_id).with_description(match remote {
-                        true => "Remote The worktree wasn't deleted. Close its terminals, then try again.",
-                        false => "The worktree wasn't deleted. Close its terminals, then try again.",
+                    // The delete refused because it can't see what would be lost: closing
+                    // terminals doesn't help there.
+                    ToastOptions::keyed(&toast_id).with_description(match error.code.as_deref() {
+                        Some("changesUnreadable") => error.message.as_str(),
+                        _ => "It's still there. Close its terminals, then try again.",
                     }),
                     cx,
                 ),

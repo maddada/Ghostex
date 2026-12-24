@@ -12,6 +12,7 @@ use std::sync::{Mutex, OnceLock};
 use serde::{Deserialize, Serialize};
 
 use super::spec::AcpAgentSpec;
+use crate::platform::kept_file::read_json_to_change;
 
 /// One saved local ACP command.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -73,14 +74,21 @@ pub(crate) fn list() -> Vec<LocalAcpCommand> {
     std::fs::read(store_path())
         .ok()
         .and_then(|raw| serde_json::from_slice::<StoreFile>(&raw).ok())
-        .map(|store| {
-            store
-                .commands
-                .into_iter()
-                .filter(|c| is_valid_id(&c.id) && !c.command.trim().is_empty())
-                .collect()
-        })
+        .map(usable)
         .unwrap_or_default()
+}
+
+fn usable(store: StoreFile) -> Vec<LocalAcpCommand> {
+    store
+        .commands
+        .into_iter()
+        .filter(|c| is_valid_id(&c.id) && !c.command.trim().is_empty())
+        .collect()
+}
+
+/// `list` for a change that writes the store back.
+fn list_to_change() -> Result<Vec<LocalAcpCommand>, String> {
+    read_json_to_change(&store_path()).map(usable)
 }
 
 /// The saved command behind `family` (`acp-<id>`).
@@ -157,7 +165,7 @@ pub(crate) fn save(id: &str, name: &str, command: &str) -> Result<LocalAcpComman
         command: command.to_string(),
         added_at: Some(crate::presentation::now_iso()),
     };
-    let mut commands = list();
+    let mut commands = list_to_change()?;
     if let Some(existing) = commands.iter_mut().find(|c| c.id == entry.id) {
         *existing = entry.clone();
     } else if commands.len() >= MAX_SAVED {
@@ -209,7 +217,7 @@ pub(crate) fn sync_custom_agent(family: &str, name: &str, command: &str) -> Resu
 
 /// Removes a saved command. `Ok(false)` when there was none with that id.
 pub(crate) fn remove(id: &str) -> Result<bool, String> {
-    let mut commands = list();
+    let mut commands = list_to_change()?;
     let before = commands.len();
     commands.retain(|c| c.id != id.trim());
     if commands.len() == before {
