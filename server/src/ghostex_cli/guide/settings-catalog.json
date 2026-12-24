@@ -13147,7 +13147,7 @@
     {
       "key": "chiefShowOnAllSpaces",
       "title": "Show Ghostex AI on all Spaces",
-      "subtitle": "Show Ghostex AI at the top of every Space. Off, it stays at the top of the Space you moved it to.",
+      "subtitle": "Show Ghostex AI at the top of every Space. Off, it is only at Home, the first Space.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "homeFolder",

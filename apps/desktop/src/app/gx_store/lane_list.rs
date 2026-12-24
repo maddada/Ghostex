@@ -37,6 +37,8 @@ struct DrawnRow {
     base: Arc<NativeSidebarSession>,
     nesting: RowNesting,
     marks: Marks,
+    /// The project it names.
+    project: Option<String>,
     session: Arc<NativeSidebarSession>,
 }
 
@@ -60,7 +62,7 @@ struct DrawnLane {
 impl LaneListHost {
     /// A chat as a session's row in this list.
     ///
-    /// CDXC:Islands 2026-12-23 DECISION: User (Q6): folders and git branches are not shown in Ghostex Flow, "agent should manage it for the user automatically". So a row drops the worktree's branch and the project of a thread that works in another one.
+    /// CDXC:Islands 2026-12-23 DECISION: User (Q6): folders and git branches are not shown in Ghostex Flow, "agent should manage it for the user automatically". So a row drops the worktree's branch and the project of a thread that works in another one. Since 2026-12-24 (Q68) a chat the user put in the lane of another project names its own project, because nothing else says where it works; that is the `thread_project` the lanes give it (gx-core `flow_lanes/groups.rs`).
     fn row(
         &mut self,
         lists: &UnifiedSidebarHost,
@@ -78,6 +80,7 @@ impl LaneListHost {
             && Arc::ptr_eq(&known.base, &base)
             && known.nesting == chat.nesting
             && known.marks == marks
+            && known.project == row.thread_project
         {
             known.session = with_live_labels(&known.session, row);
             return Some(known.session.clone());
@@ -85,6 +88,11 @@ impl LaneListHost {
         let mut session = (*with_own_nesting(&base, row, &chat.nesting, None)).clone();
         for folder in ["worktree", "threadProject", "machineFold", "threadOf"] {
             session.details.remove(folder);
+        }
+        if let Some(project) = &row.thread_project {
+            session
+                .details
+                .insert("threadProject".to_string(), json!(project));
         }
         for (mark, is) in [("isMultiSelected", marks.selected), ("stale", marks.stale)] {
             session.details.insert(mark.to_string(), Value::Bool(is));
@@ -96,6 +104,7 @@ impl LaneListHost {
             base,
             nesting: chat.nesting,
             marks,
+            project: row.thread_project.clone(),
             session: session.clone(),
         };
         self.rows.insert(row.sidebar_session_id.clone(), drawn);
@@ -156,7 +165,8 @@ impl GhostexGpuiApp {
                     SidebarMenus::new(&store.core, view, inputs, &menu_host, now_ms())
                 });
                 let project_actions = project.as_deref().map(Vec::as_slice);
-                let actions = lane_header_actions(lane, project_actions.unwrap_or_default());
+                let actions =
+                    lane_header_actions(&core.group_id, project_actions.unwrap_or_default());
                 // The menu is made as it opens: it says what the lane can do at that moment.
                 let menu = Arc::new(Value::Null);
                 DrawnLane {

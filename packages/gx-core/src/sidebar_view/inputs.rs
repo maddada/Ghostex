@@ -597,8 +597,7 @@ pub struct SidebarSettings {
     pub unified_project_order: Vec<String>,
     /// The Project sidebar leaves out projects with no sessions (`sidebarHideProjectsWithoutSessions`).
     pub hide_projects_without_sessions: bool,
-    /// The home project (Main Hub's group) shows at the top of every Space
-    /// (`chiefShowOnAllSpaces`); off, only at the top of its own Space.
+    /// Ghostex AI shows at the top of every Space (`chiefShowOnAllSpaces`); off, only at Home.
     pub chief_show_on_all_spaces: bool,
     /// The Spaces row leads with the Active projects star (`sidebarActiveProjects`, on by
     /// default; `active_projects.rs`).
@@ -958,6 +957,9 @@ pub struct SidebarHostInputs {
     pub merge_machines: bool,
     /// This computer's home folder, which the project tooltip writes as `~`.
     pub home_folder: Option<String>,
+    /// Where the user put chats (`placed_chats.rs`), for the list the sidebar draws. A list built
+    /// from this one (`neutral_indicator_inputs`) has every chat with its project.
+    pub chat_places: Option<std::sync::Arc<crate::flow_lanes::FlowDocument>>,
 }
 
 impl SidebarHostInputs {

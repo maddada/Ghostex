@@ -452,7 +452,10 @@ impl GhostexGpuiApp {
             let items = self.with_native_sidebar_chief_rows(session_id, items, cx);
             match is_bulk {
                 true => items,
-                false => self.with_flow_chat_rows(session_id, items),
+                false => {
+                    let items = self.gx_store_with_place_rows(session_id, items);
+                    self.with_flow_chat_rows(session_id, items)
+                }
             }
         } else {
             items

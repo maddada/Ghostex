@@ -268,7 +268,7 @@ pub(crate) fn build_group(
             session.nesting.threads = *tally;
         }
         session.thread_of = thread_drawn_apart(&session.row, &session.nesting, coordinator_titles);
-        if lane.is_some() {
+        if lane.is_some_and(|lane| !lane.among_projects) {
             session.nesting.leave_folders_to_the_agent();
         }
     }

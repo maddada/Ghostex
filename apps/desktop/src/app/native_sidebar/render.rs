@@ -38,6 +38,7 @@ impl GhostexGpuiApp {
             self.native_sidebar.drop_command = None;
             self.native_sidebar.drop_memo = None;
             self.native_sidebar.dragging = None;
+            self.native_sidebar.space_hold = None;
             #[cfg(not(ghostex_web))]
             self.native_sidebar.flow.drag_ended();
         }
@@ -531,6 +532,7 @@ impl GhostexGpuiApp {
                                                             .mr(px(5.0 * appearance.scale))
                                                             // About 15pt between a project's last row and the next header (sections.rs, 2026-11-21).
                                                             .mb(px(14.0 * appearance.scale))
+                                                            .relative()
                                                             .child(
                                                                 self.render_native_sidebar_group(
                                                                     group,
@@ -541,7 +543,14 @@ impl GhostexGpuiApp {
                                                                     cx,
                                                                 ),
                                                             )
-                                                            .into_any_element()
+                                                            .child(super::drag::block_gap(
+                                                                super::drag::GROUP_GAP,
+                                                                &group.group_id,
+                                                                14.0,
+                                                                appearance.scale,
+                                                                cx,
+                                                            ))
+.into_any_element()
                                                             })
                                                     }
                                                 }),
@@ -600,9 +609,10 @@ impl GhostexGpuiApp {
                                         .child(
                                             div()
                                                 .id("native-sidebar-ungroup-drop")
-                                                .h(px(24.0 * appearance.scale))
+                                                // All of the empty space under a short list.
+                                                .flex_1()
+                                                .min_h(px(24.0 * appearance.scale))
                                                 .w_full()
-                                                .flex_shrink_0()
                                                 .when(classic, |zone| {
                                                     zone.sidebar_drop_target(
                                                         "ungroup",

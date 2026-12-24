@@ -1,4 +1,4 @@
-//! A web page's row, at the end of Ungrouped while the page is in no lane and has no chat beside
+//! A web page's row, at the end of No project at Home while the page is in no lane and has no chat beside
 //! it. It has the measures and the fills of the chats' rows (sessions.rs).
 
 use gpui::prelude::FluentBuilder;

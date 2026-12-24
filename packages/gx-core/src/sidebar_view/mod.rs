@@ -25,6 +25,7 @@ mod gbots;
 mod groups;
 #[cfg(test)]
 mod hide_empty_tests;
+pub(crate) mod home_space;
 mod inputs;
 mod lanes;
 mod links;
@@ -38,6 +39,7 @@ pub(crate) mod merged;
 pub(crate) mod merged_order;
 mod model;
 pub(crate) mod ordering;
+mod placed_chats;
 mod program_status;
 mod project_drop_landing;
 mod project_tooltip;
@@ -81,6 +83,7 @@ pub use armed_actions::{
     ARMED_ACTION_DELAYED_SEND,
 };
 pub use assemble::{collection_groups, owner_project_group_id, toggle_all_project_ids};
+pub(crate) use chief::CHIEF_TITLE;
 pub use chief::{ChiefRowView, HomeHeaderView};
 pub use close_successor::{
     close_project_group_is_active, close_project_successor_candidates,
@@ -100,6 +103,7 @@ pub use folder_problem::{FolderProblemCause, FolderProblemPath, FolderProblemVie
 pub use gbots::{
     gbots_department_storage_id, gbots_section_storage_id, GbotsDepartmentView, GbotsSectionView,
 };
+pub use home_space::{HOME_SPACE_ID, HOME_SPACE_LABEL};
 pub use inputs::{
     project_machine_key, CloseAfterDoneInput, DelayedSendInput, ExtensionDock, MachineTabInput,
     PinnedSessionOrder, ProjectDiffStats, ProjectSessionOrder, SectionCollapse, SectionId,

@@ -303,14 +303,18 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        // The numbers count the Spaces, not the Active projects star before them, so Go to Space 1
-        // stays the first Space (CDXC:Spaces 2026-11-12 in gx-core active_projects.rs).
+        // The numbers count the Spaces, not Home and the Active projects star before them, so Go to
+        // Space 1 stays the first Space (CDXC:Spaces 2026-11-12 in gx-core active_projects.rs, and
+        // the page with Home: "Your other Spaces keep their place and their keys").
         let Some(target) = position.checked_sub(1).and_then(|index| {
             snapshot
                 .spaces
                 .iter()
                 .enumerate()
-                .filter(|(_, space)| space.id != ghostex_gx_core::ACTIVE_SPACE_ID)
+                .filter(|(_, space)| {
+                    space.id != ghostex_gx_core::HOME_SPACE_ID
+                        && space.id != ghostex_gx_core::ACTIVE_SPACE_ID
+                })
                 .nth(index)
                 .map(|(target, _)| target)
         }) else {

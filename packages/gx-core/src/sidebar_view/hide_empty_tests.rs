@@ -103,6 +103,7 @@ fn view_of(
     let summaries = BTreeMap::new();
     let any = || true;
     assemble(AssembleInput {
+        placed: &Default::default(),
         plans: &plans,
         builds: &builds,
         meta: &meta,

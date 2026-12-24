@@ -73,8 +73,8 @@ pub struct SessionMenuInput<'a> {
 pub struct SessionGroupMoves {
     pub project_list_id: String,
     pub groups: Vec<SessionGroupTarget>,
-    /// For a chat in No project: the projects Move to project can take it to (the chat's own
-    /// computer's projects, without Ghostex's), as `(project id, name)`. Empty for every other row.
+    /// The projects Move to project can take it to (the chat's own computer's projects, without
+    /// Ghostex's), as `(project id, name)`. Empty for a row that can't go.
     pub projects: Vec<(String, String)>,
 }
 
@@ -124,7 +124,7 @@ impl ActionRows {
 /// made pane switching slow enough to notice (the TypeScript measured 30 to 40 ms per publish over
 /// two hundred rows). A row publishes this one item; the host answers `sessionMenu` with the full
 /// menu for the one row the user opened.
-fn lazy_menu(session_id: &str, action: Option<HoverAction>) -> Vec<MenuItem> {
+pub(super) fn lazy_menu(session_id: &str, action: Option<HoverAction>) -> Vec<MenuItem> {
     let owner = format!("session:{session_id}");
     vec![MenuItem {
         label: Some("Loading…".to_string()),
@@ -512,11 +512,13 @@ fn set_session_tag_value(message: &serde_json::Value) -> Option<Option<String>> 
     )
 }
 
-/// Move to project, on a chat in No project: a page of the chat's own computer's projects.
+/// Move to project, on a chat: a page of the chat's own computer's projects.
 ///
 /// CDXC:Projects 2026-11-27 DECISION:
 /// User (Q5262 B, Q5284 A): a chat in No project moves to an existing project from its menu, at
-/// once with no confirm. gxserver's `/api/moveSessionToProject` (server/src/no_project/move_chat.rs)
+/// once with no confirm. Since 2026-12-24 every chat has it, because dropping one on another project
+/// no longer moves it there (sidebar_drag/session_place.rs), and as that drop did, a chat of a
+/// project whose agent is working asks first. gxserver's `/api/moveSessionToProject` (server/src/no_project/move_chat.rs)
 /// resumes a Claude or Codex chat in the project's folder and starts any other agent there from a
 /// handover of the chat; the desktop then opens the moved chat (native_sidebar/move_to_project.rs).
 /// Terminals are not offered: a shell has no conversation to carry.

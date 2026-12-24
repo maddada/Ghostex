@@ -669,7 +669,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Session resume hooks** `agentResumeHooks` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Claude Code, Codex and OpenCode need no hook: Ghostex follows them from the files they write themselves. Other agents use a hook so Ghostex can capture their native session id and resume the exact conversation after sleep, reload, or app restart. Install one agent's hook from its row, fix every agent that is on with Fix all, install every missing hook with Install all (shown only when a hook is missing), or remove every Ghostex hook with Uninstall all in the ⋯ menu.
 ### Home folder
 
-- **Show Ghostex AI on all Spaces** `chiefShowOnAllSpaces` (boolean, default false) [power user flag]: Show Ghostex AI at the top of every Space. Off, it stays at the top of the Space you moved it to.
+- **Show Ghostex AI on all Spaces** `chiefShowOnAllSpaces` (boolean, default false) [power user flag]: Show Ghostex AI at the top of every Space. Off, it is only at Home, the first Space.
 - **Ghostex AI may add GBots on its own** `gbotsChiefAddsOnItsOwn` (boolean, default true) [power user flag]: With GBots on, Ghostex AI adds a GBot when a job needs one and tells you in a card you can undo. Off, it asks you before adding each one.
 - **Folders agents can't read in your home folder** `homeSecretFolders` (structured value; change it in Settings, not with `ghostex settings set`) [power user flag]: Agents Ghostex starts in your home folder are kept out of these folders and files. Claude Code's file tools and every Codex command are held to the list; Claude's shell commands and other agents are not.
 ### Agent configs

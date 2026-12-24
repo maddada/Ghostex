@@ -5,9 +5,10 @@
 use std::sync::Arc;
 
 use ghostex_gx_core::flow_lanes::{
-    FLOW_SIDEBAR_STATE_KEY, FLOW_UNGROUPED_GROUP, FlowChat, FlowFold, FlowLane, FlowList, FlowMark,
-    FlowScope, FlowSidebarState, FlowSpaceRef, FlowSpaceTile, flow_groups, flow_lane_groups,
-    flow_lane_of_group, flow_lane_tooltip, flow_scope, flow_space_to_show, flow_spaces, flow_tiles,
+    FLOW_GHOSTEX_AI_GROUP, FLOW_SIDEBAR_STATE_KEY, FLOW_UNGROUPED_GROUP, FlowChat, FlowFold,
+    FlowLane, FlowList, FlowMark, FlowScope, FlowSidebarState, FlowSpaceRef, FlowSpaceTile,
+    flow_groups, flow_lane_groups, flow_lane_of_group, flow_lane_tooltip, flow_scope,
+    flow_space_to_show, flow_spaces, flow_tiles,
 };
 use ghostex_gx_core::{
     LOCAL_MACHINE_ID, LaneGroups, LanePage, MachineId, ProjectTooltip, SessionKey, SidebarMode,
@@ -142,6 +143,7 @@ impl GhostexGpuiApp {
             &host.scope,
             &host.state,
             &computers,
+            !store.sidebar_list.view().machines_with_home.is_empty(),
             now_ms(),
         );
         let spaces = host.scope.has_space_row().then(|| {
@@ -170,7 +172,8 @@ impl GhostexGpuiApp {
         self.gx_store_book_flow_deadline(deadline, cx);
         let view = FlowView {
             spaces,
-            agent: AgentRow::of(&list),
+            // Flow's row stands at Home, over what else is there.
+            agent: AgentRow::of(&list).filter(|_| self.gx_store_flow_scope().has_home()),
             suggestions: self.gx_store_flow_suggestions(),
         };
         if self.native_sidebar.flow.view.as_deref() != Some(&view) {
@@ -225,6 +228,13 @@ impl GhostexGpuiApp {
             list,
             list.lane(lane)?,
         ))
+    }
+
+    /// Whether `lane` is one chat's own.
+    pub(crate) fn gx_store_flow_lane_is_own(&self, lane: &str) -> bool {
+        let list = self.gx_store.flow_lanes.list.as_ref();
+        let lane = list.and_then(|list| list.lane(lane));
+        lane.is_some_and(|lane| lane.own)
     }
 
     /// The Space `lane` is in; an empty id for one outside them.
@@ -316,11 +326,12 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The fold of a lane, or of Ungrouped, by its group in the list.
-    pub(super) fn gx_store_flow_fold_of(&self, group_id: &str) -> Option<FlowFold> {
-        match flow_lane_of_group(group_id) {
-            Some(lane) => Some(FlowFold::Lane(lane.to_string())),
-            None => (group_id == FLOW_UNGROUPED_GROUP).then_some(FlowFold::Ungrouped),
+    /// The fold of a lane, or of a group at Home, by its group in the list.
+    pub(crate) fn gx_store_flow_fold_of(&self, group_id: &str) -> Option<FlowFold> {
+        match group_id {
+            FLOW_UNGROUPED_GROUP => Some(FlowFold::Ungrouped),
+            FLOW_GHOSTEX_AI_GROUP => Some(FlowFold::GhostexAi),
+            _ => flow_lane_of_group(group_id).map(|lane| FlowFold::Lane(lane.to_string())),
         }
     }
 
@@ -356,11 +367,9 @@ impl GhostexGpuiApp {
         }
         let list = self.gx_store.flow_lanes.list.clone();
         let is_it = |chat: &FlowChat| is_row(chat, sidebar_session_id);
-        if list
-            .iter()
-            .any(|list| list.flow_chats().chain(&list.on_rail).any(is_it))
-        {
-            // Its row is always there above the list, or it has a button on the rail instead.
+        if let Some(list) = list.as_ref().filter(|list| list.flow_chats().any(is_it)) {
+            // Its row is always there, above the list of Home.
+            self.gx_store_show_flow_lane(list, None, cx);
             return true;
         }
         let Some((list, lane, chat)) = list.and_then(|list| {
@@ -374,6 +383,9 @@ impl GhostexGpuiApp {
             // A lane's own row is there while the lane is folded.
             Some(id) if leads(&list, id, &chat) => None,
             Some(id) => Some(FlowFold::Lane(id.clone())),
+            None if list.ghostex_ai.iter().any(|known| known.id == chat) => {
+                Some(FlowFold::GhostexAi)
+            }
             None => Some(FlowFold::Ungrouped),
         };
         let state = &mut self.gx_store.flow_lanes.sidebar.state;
@@ -386,9 +398,8 @@ impl GhostexGpuiApp {
         if hidden.is_some_and(|lane| lane.hidden) && !self.gx_store.sidebar_ui.state().show_hidden {
             self.gx_store_apply_sidebar_ui_intent(SidebarUiIntent::ToggleShowHidden, cx);
         }
-        let shown = lane.is_none_or(|lane| !self.gx_store_show_flow_lane(&list, &lane, cx));
         // Another Space brings the rows with it.
-        if opened && shown {
+        if !self.gx_store_show_flow_lane(&list, lane.as_deref(), cx) && opened {
             self.gx_store_build_flow_rows(cx);
         }
         if self.islands_sliding(cx) {
@@ -408,11 +419,11 @@ impl GhostexGpuiApp {
         true
     }
 
-    /// Picks the Space of `lane` when another one is picked.
+    /// Picks the Space of `lane` when another one is picked, or Home for a chat without one.
     fn gx_store_show_flow_lane(
         &mut self,
         list: &FlowList,
-        lane: &str,
+        lane: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let store = &self.gx_store;
@@ -432,7 +443,7 @@ impl GhostexGpuiApp {
     }
 
     /// The focus moved to `session`: its lane's Space follows when Settings asks for it. Returns
-    /// whether Flow's list is the one shown. A chat in Ungrouped shows in every Space.
+    /// whether Flow's list is the one shown. A chat without a lane is at Home.
     pub(super) fn gx_store_flow_follow_space(
         &mut self,
         session: &SessionKey,
@@ -441,17 +452,15 @@ impl GhostexGpuiApp {
         if !self.gx_store.flow_lanes.running() {
             return false;
         }
-        let lane = self
-            .gx_store_flow_place(session)
-            .and_then(|place| place.lane.clone());
+        let place = self.gx_store_flow_place(session).cloned();
         let follows = self
             .gx_store
             .sidebar_list
             .last_inputs
             .settings
             .sidebar_space_follow_active_session;
-        if let (Some(list), Some(lane)) = (self.gx_store_flow_list(), lane.filter(|_| follows)) {
-            self.gx_store_show_flow_lane(&list, &lane, cx);
+        if let (Some(list), Some(place)) = (self.gx_store_flow_list(), place.filter(|_| follows)) {
+            self.gx_store_show_flow_lane(&list, place.lane.as_deref(), cx);
         }
         true
     }

@@ -34,7 +34,9 @@ use super::rows::{session_row, RowContext};
 use super::spaces::SpacesState;
 use super::tags::{tag_label, TagCatalog};
 use super::threads::{coordinator_titles, tally_threads};
-use super::view::{MachineSummary, RemoteMachineView, SidebarView, ThreadTally};
+use super::view::{
+    GroupCore, MachineSummary, RemoteMachineView, SessionRow, SidebarView, ThreadTally,
+};
 
 /// The inputs of one group, so a group that nothing touched is kept as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +73,8 @@ pub(super) struct GroupKey {
     /// The projects the group's threads from other projects name (`thread_fold.rs`), by position:
     /// set on a row the cache keeps, so a renamed project would not change its number.
     thread_projects: Vec<(usize, String)>,
+    /// The rows of chats the user put here whose computer is reached differently, by position.
+    rows_out_of_reach: Vec<(usize, bool)>,
     section_collapse: SectionCollapse,
     enable_parking: bool,
     sort_mode: super::inputs::SessionSortMode,
@@ -151,6 +155,8 @@ struct CacheState {
     /// The rows a parent project lists for its worktrees, marked with their worktree
     /// (`worktree_fold.rs`).
     worktree_rows: super::worktree_fold::MarkedRows,
+    /// The projects a dragged chat can be put with, while chats have places (`placed_chats.rs`).
+    placeable: Vec<super::placed_chats::NamedProject>,
 }
 
 /// The sidebar list of one machine, kept up to date from the store.
@@ -188,6 +194,49 @@ impl SidebarViewModel {
             Some(state) => &state.view,
             None => EMPTY.get_or_init(SidebarView::default),
         }
+    }
+
+    /// What each project is called where the chats' places are saved, by its group, in every Space.
+    pub(crate) fn project_lane_keys(
+        &self,
+        store: &PresentationStore,
+        inputs: &SidebarInputs,
+    ) -> std::collections::HashMap<String, String> {
+        let places = inputs.host.chat_places.as_ref();
+        let known = self.state.as_ref().zip(places);
+        known
+            .map(|(state, places)| {
+                super::placed_chats::project_keys(&state.placeable, store, places)
+            })
+            .unwrap_or_default()
+    }
+
+    /// The group a row is in, in whichever Space, and the row.
+    pub(crate) fn group_of_row(&self, sidebar_session_id: &str) -> Option<(&str, &SessionRow)> {
+        let groups = &self.state.as_ref()?.groups;
+        groups.iter().find_map(|(group_id, group)| {
+            let mut rows = group.build.store_rows.iter();
+            let found = rows.find(|known| known.row.sidebar_session_id == sidebar_session_id)?;
+            Some((group_id.as_str(), &*found.row))
+        })
+    }
+
+    pub(crate) fn built_core(&self, group_id: &str) -> Option<&GroupCore> {
+        let groups = &self.state.as_ref()?.groups;
+        Some(&groups.get(group_id)?.build.core)
+    }
+
+    /// The group of the list that stands for a project: its own, or the one it was merged into.
+    pub(crate) fn entry_of_project(&self, group_id: &str) -> Option<String> {
+        let state = self.state.as_ref()?;
+        if state.groups.contains_key(group_id) {
+            return Some(group_id.to_string());
+        }
+        let copies = state.view.project_copies(group_id)?;
+        let mut copies = copies.iter().map(|copy| &copy.group_id);
+        copies
+            .find(|copy| state.groups.contains_key(*copy))
+            .cloned()
     }
 
     /// `resolveCloseProjectSuccessorSessionId`: the session Close Project focuses before it parks
@@ -582,6 +631,7 @@ impl SidebarViewModel {
             machine_summaries: BTreeMap::new(),
             merge: None,
             worktree_rows: BTreeMap::new(),
+            placeable: Vec::new(),
             work: SidebarUpdateWork {
                 reset,
                 rows_all_dirty,
@@ -842,8 +892,26 @@ impl SidebarViewModel {
         // after the merge, so another computer's threads fold too, and after the home lift, so
         // Ghostex AI's threads land in the group that draws its row. The Unified sidebar nests
         // across projects itself.
+        let mut placed = super::placed_chats::PlacedChats::default();
         if !effective.settings.unified_sidebar {
-            super::thread_fold::fold_cross_project_threads(&mut plans, &mut drawn_focus);
+            if let Some(places) = &effective.host.chat_places {
+                state.placeable = super::placed_chats::named_projects(&plans);
+                placed = super::placed_chats::place_chats(
+                    &mut plans,
+                    &mut drawn_focus,
+                    store,
+                    places,
+                    &effective.ui.collapse.expanded_coordinators,
+                    &|| {
+                        let own = machine_collections(store, effective, &machine);
+                        match merging {
+                            true => super::merged::union_documents(store, effective, None, own).1,
+                            false => own,
+                        }
+                    },
+                );
+            }
+            super::thread_fold::fold_cross_project_threads(&mut plans, &mut drawn_focus, &placed);
         }
 
         // Each computer's Ghostex AI row reads that computer's name (`chief.rs`).
@@ -950,15 +1018,19 @@ impl SidebarViewModel {
             true => super::merged::union_documents(store, effective, spaces, collections),
             false => (spaces, collections),
         };
+        let spaces = merged_documents
+            .0
+            .map(|spaces| super::home_space::without_home_only(store, effective, &machine, spaces));
         state.view = assemble(AssembleInput {
             tag_filter_labels,
             plans: &plans,
+            placed: &placed,
             builds: &builds,
             meta: &meta,
             ui: &effective.ui,
             settings: &effective.settings,
             host: &effective.host,
-            spaces: merged_documents.0,
+            spaces,
             joined_spaces: super::workspaces::joined_space_workspaces(store, effective, &machine),
             spaces_enabled: super::machine_spaces::spaces_enabled_on(store, effective, &machine),
             previous_spaces: previous
@@ -1560,6 +1632,12 @@ pub(super) fn group_key(
             .iter()
             .enumerate()
             .filter_map(|(index, row)| Some((index, row.row.thread_project.clone()?)))
+            .collect(),
+        rows_out_of_reach: plan
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| Some((index, row.row.is_out_of_reach?)))
             .collect(),
         section_collapse: inputs
             .ui

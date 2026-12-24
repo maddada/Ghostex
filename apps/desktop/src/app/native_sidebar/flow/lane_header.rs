@@ -10,7 +10,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use ghostex_gx_core::ProjectTooltip;
-use ghostex_gx_core::flow_lanes::{FlowFold, flow_lane_of_group};
+use ghostex_gx_core::flow_lanes::{FLOW_GHOSTEX_AI_GROUP, FlowFold, flow_lane_of_group};
 
 use super::drag::LANE_DRAG;
 use super::menus::TYPE;
@@ -19,7 +19,8 @@ use crate::app::consts::{COMMAND_ICON_CHEVRON_DOWN, COMMAND_ICON_CHEVRON_RIGHT};
 use crate::app::helpers::*;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
 use crate::app::native_sidebar::model::NativeSidebarGroup;
-use crate::app::native_sidebar::project_header::{LaneHeader, PROJECT_HEADER_CHEVRON_GUTTER};
+use crate::app::native_sidebar::own_line::{button_hover, lane_mark_slot};
+use crate::app::native_sidebar::project_header::LaneHeader;
 use crate::app::native_sidebar::{project_tooltip, threads};
 
 /// What `native_sidebar.name_editor` calls a lane's name being typed.
@@ -30,8 +31,13 @@ const BUTTON_ICON: f32 = 14.0;
 
 /// The buttons of a lane's header, in the places a project's has them (gx-core
 /// `sidebar_menu/header.rs`): More, New chat here and, from its main `project`, the menu of
-/// everything else that can be started. The chats without a lane have just the new chat.
-pub(crate) fn lane_header_actions(lane: Option<&str>, project: &[Value]) -> Vec<Value> {
+/// everything else that can be started. The chats without a lane have just the new chat, and
+/// Ghostex AI has none.
+pub(crate) fn lane_header_actions(group_id: &str, project: &[Value]) -> Vec<Value> {
+    if group_id == FLOW_GHOSTEX_AI_GROUP {
+        return Vec::new();
+    }
+    let lane = flow_lane_of_group(group_id);
     let new_chat = |does: &str| {
         json!({
             "label": "New chat here",
@@ -62,7 +68,8 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> Option<LaneHeader> {
-        let view = group.lane.clone()?;
+        let view = group.lane.clone();
+        let view = view.filter(|view| !view.plan.among_projects)?;
         let lane = flow_lane_of_group(&group.group_id).map(str::to_string);
         let lead = view.lead.as_ref();
         let lead = lead.map(|lead| lead.row.sidebar_session_id.clone());
@@ -71,6 +78,7 @@ impl GhostexGpuiApp {
         });
         let app = cx.weak_entity();
         let (of_tooltip, of_menu, of_click) = (lane.clone(), lane.clone(), lane.clone());
+        let fold = self.gx_store_flow_fold_of(&group.group_id);
         Some(LaneHeader {
             mark: self.lane_header_mark(group, lane.as_deref(), hovered, appearance, cx),
             is_naming: lane.as_ref().is_some_and(|lane| {
@@ -90,9 +98,10 @@ impl GhostexGpuiApp {
                 app.read(cx).flow_lane_tooltip(of_tooltip.as_deref()?)
             }),
             menu: Rc::new(move |app, cx| app.flow_lane_menu(of_menu.as_deref()?, cx)),
-            open: Rc::new(move |app, window, cx| match &of_click {
-                Some(lane) => app.open_flow_lane(lane, window, cx),
-                None => app.toggle_flow_fold(FlowFold::Ungrouped, cx),
+            open: Rc::new(move |app, window, cx| match (&of_click, &fold) {
+                (Some(lane), _) => app.open_flow_lane(lane, window, cx),
+                (None, Some(fold)) => app.toggle_flow_fold(fold.clone(), cx),
+                (None, None) => {}
             }),
             lead,
             view,
@@ -122,9 +131,8 @@ impl GhostexGpuiApp {
         Some((tooltip, computers.collect()))
     }
 
-    /// The crown in the chevron's place, which is the fold's button too, since a click on the
-    /// header opens the coordinator: on hover it turns into the chevron, as a coordinator's does
-    /// among the chats. The chats without a lane have just the chevron, like a project.
+    /// What stands in the chevron's place: own_line.rs's, or for the chats without a lane just the
+    /// chevron, like a project.
     fn lane_header_mark(
         &self,
         group: &NativeSidebarGroup,
@@ -133,26 +141,23 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let scale = appearance.scale;
         let view = group.lane.as_deref();
-        let folds = !group.sections.is_empty();
-        let holds_focus = view.is_some_and(|view| view.holds_focus);
-        let slot = div()
-            .id(gpui::SharedString::from(format!(
-                "lane-crown-{}",
-                group.group_id
-            )))
-            .absolute()
-            .left(px(1.0 * scale))
-            .top(px(6.0 * scale))
-            .size(px(PROJECT_HEADER_CHEVRON_GUTTER * scale))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(4.0 * scale));
-        let icon = if holds_focus && !hovered {
+        if let Some(lane) = lane {
+            let lead = view.and_then(|view| view.lead.as_ref());
+            let is_chat = lead.is_some_and(|lead| !lead.row.is_coordinator)
+                && self.gx_store_flow_lane_is_own(lane);
+            let fold = FlowFold::Lane(lane.to_string());
+            let fold = Rc::new(move |app: &mut Self, cx: &mut gpui::Context<Self>| {
+                app.toggle_flow_fold(fold.clone(), cx);
+            });
+            return self.lane_mark(group, hovered, is_chat, fold, appearance, cx);
+        }
+        let scale = appearance.scale;
+        let icon = if view.is_some_and(|view| view.holds_focus) && !hovered {
             Some(threads::contains_active_marker(appearance))
-        } else if lane.is_none() {
+        } else {
+            // Ghostex AI has a row of its own before its first chat (chief.rs).
+            let folds = !group.sections.is_empty() || view.is_some_and(|view| view.plan.home);
             folds.then(|| {
                 let chevron = match group.collapsed {
                     true => COMMAND_ICON_CHEVRON_RIGHT,
@@ -160,44 +165,9 @@ impl GhostexGpuiApp {
                 };
                 titlebar_svg_icon(chevron, 14.0 * scale, appearance.muted).into_any_element()
             })
-        } else if hovered && folds {
-            Some(threads::coordinator_fold_chevron(
-                group.collapsed,
-                appearance,
-            ))
-        } else if let Some(lead) = view.and_then(|view| view.lead.as_ref()) {
-            let main = lead.row.is_main_coordinator;
-            Some(threads::coordinator_icon(appearance, false, main))
-        } else {
-            let icon = threads::COORDINATOR_ROW_ICON;
-            Some(titlebar_svg_icon(icon, 15.0 * scale, appearance.muted).into_any_element())
         };
-        let slot = slot.children(icon);
-        let Some(lane) = lane.filter(|_| folds) else {
-            return slot.into_any_element();
-        };
-        let fold = FlowFold::Lane(lane.to_string());
-        slot.cursor_pointer()
-            .hover(|slot| slot.bg(button_hover(appearance)))
-            .role(gpui::Role::Button)
-            .aria_label(match group.collapsed {
-                true => "Show chats",
-                false => "Hide chats",
-            })
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |app, _, _, cx| {
-                cx.stop_propagation();
-                app.toggle_flow_fold(fold.clone(), cx);
-            }))
-            .into_any_element()
-    }
-}
-
-fn button_hover(appearance: &SidebarAppearance) -> gpui::Hsla {
-    match (appearance.light, appearance.glass) {
-        (true, true) => gpui::Hsla::from(gpui::rgb(0xffffff)).opacity(0.85),
-        (true, false) => gpui::rgb(0xe4e4e7).into(),
-        _ => appearance.hover,
+        let slot = lane_mark_slot(&group.group_id, scale);
+        slot.children(icon).into_any_element()
     }
 }
 

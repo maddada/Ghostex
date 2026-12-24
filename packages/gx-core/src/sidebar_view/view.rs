@@ -289,13 +289,18 @@ pub struct GroupView {
 }
 
 /// The facts a Space decides a group's visibility from (`space_claims_project`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpaceProject {
     pub project_id: String,
     /// A worktree's parent project, whose Space the worktree follows.
     pub parent_project_id: Option<String>,
     /// The project's collection, which a grouped project takes its Space from.
     pub collection_id: Option<String>,
+    /// Home has it, whatever Space's file says it is a member (`home_space.rs`).
+    pub at_home: bool,
+    /// The Space a chat's own line was taken to, or Other, whatever the project's is
+    /// (`placed_chats.rs`).
+    pub moved_to: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -871,6 +876,12 @@ impl SessionRow {
         self.is_coordinator || self.is_lead
     }
 
+    /// Whether the row only reports to `coordinator_parent`, which neither started it nor owns it: it
+    /// stands with its own project wherever that one is put (`thread_fold.rs`, `placed_chats.rs`).
+    pub(crate) fn is_only_linked(&self) -> bool {
+        self.lead_linked && !self.is_subworker
+    }
+
     /// A coordinator's own thread (not a session linked to a lead): it always shows under its
     /// coordinator, so it offers no Park, Pin or Snooze and no drop into Pinned or Parked
     /// (CDXC:Coordinators 2026-11-25 in server/src/coordinators/thread_shelves.rs).
@@ -1212,6 +1223,9 @@ pub struct SessionRow {
     /// The project a coordinator's thread runs in, when the list draws it under a coordinator of
     /// another project (`thread_fold.rs`): the row's project line.
     pub thread_project: Option<String>,
+    /// Whether the session's computer is out of reach, on a row the user put in the group of a
+    /// project on another one (`placed_chats.rs`); elsewhere the group's `is_stale` says it.
+    pub is_out_of_reach: Option<bool>,
     /// The worktree the session runs in, when its parent project's group lists it
     /// (`worktree_fold.rs`); `None` everywhere else, a worktree's own group included.
     pub worktree: Option<RowWorktree>,

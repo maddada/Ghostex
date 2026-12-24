@@ -34,7 +34,7 @@ use super::inputs::{
 };
 use super::machine_spaces::section_spaces_enabled;
 use super::model::SidebarViewModel;
-use super::spaces::{resolve_selected_space, space_for_group, SpacesState};
+use super::spaces::{resolve_selected_space, space_for_group};
 use super::tags::matches_session_filters;
 use super::view::{GroupView, SidebarView};
 
@@ -616,14 +616,7 @@ fn space_of_group(core: &Core, inputs: &SidebarInputs, group: &GroupView) -> Opt
         return None;
     }
     let machine = machine_key(&inputs.ui.selected_machine_id);
-    let spaces = SpacesState::from_wire(
-        &super::workspaces::window_spaces(core.presentation(), inputs, &machine)?.into_owned(),
-    );
-    // The one list files every machine's projects by every machine's Spaces (`merged.rs`).
-    let spaces = match inputs.host.merge_machines && machine.is_local() {
-        true => super::merged::union_spaces_of(core.presentation(), inputs, spaces),
-        false => spaces,
-    };
+    let spaces = super::home_space::row_spaces(core.presentation(), inputs, &machine)?;
     let section_key = inputs.ui.section_key();
     let selection = resolve_selected_space(
         &spaces,
@@ -642,13 +635,7 @@ fn space_of_group(core: &Core, inputs: &SidebarInputs, group: &GroupView) -> Opt
         selection.space_id().to_string()
     } else {
         let project = group.space_project.as_ref();
-        space_for_group(
-            &spaces,
-            &selection,
-            project.map(|project| project.project_id.as_str()),
-            project.and_then(|project| project.collection_id.as_deref()),
-            project.and_then(|project| project.parent_project_id.as_deref()),
-        )
+        space_for_group(&spaces, &selection, project)
     };
     let hidden = spaces.spaces.get(&id).is_some_and(|space| space.hidden);
     Some(GroupSpace { id, hidden })

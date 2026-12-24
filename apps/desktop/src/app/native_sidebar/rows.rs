@@ -35,7 +35,14 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn is_dragging_native_group(&self, group_id: &str) -> bool {
+    fn is_dragging_native_group(&self, group: &NativeSidebarGroup) -> bool {
+        let group_id = &group.group_id;
+        let own_line = group.lane.as_ref();
+        let own_line = own_line.filter(|lane| lane.plan.among_projects);
+        if let Some(lead) = own_line.and_then(|lane| lane.lead.as_ref()) {
+            let chat = &lead.row.sidebar_session_id;
+            return self.native_sidebar.is_dragging("session", chat);
+        }
         #[cfg(not(ghostex_web))]
         if let Some(lane) = ghostex_gx_core::flow_lanes::flow_lane_of_group(group_id) {
             return self
@@ -256,7 +263,7 @@ impl GhostexGpuiApp {
         // because a project dropped after an expanded one lands after its sessions too.
         let drop_line = self.native_sidebar_project_drop_line("group", &group.group_id);
         let block = v_flex()
-            .when(self.is_dragging_native_group(&group.group_id), |row| {
+            .when(self.is_dragging_native_group(group), |row| {
                 row.opacity(0.18)
             })
             .on_children_prepainted(move |bounds, _, cx| {

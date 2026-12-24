@@ -1072,6 +1072,10 @@ fn build_session(
     // The project of a thread drawn under a coordinator of another project (gx-core
     // `sidebar_view/thread_fold.rs`), drawn by native_sidebar/threads.rs.
     insert_optional(&mut details, "threadProject", row.thread_project.clone());
+    // A chat put with a project of another computer (gx-core `sidebar_view/placed_chats.rs`).
+    if let Some(is_out_of_reach) = row.is_out_of_reach {
+        details.insert("stale".to_string(), json!(is_out_of_reach));
+    }
     // The worktree of a session its parent project lists (gx-core `sidebar_view/worktree_fold.rs`),
     // drawn by native_sidebar/threads.rs.
     if let Some(worktree) = &row.worktree {
