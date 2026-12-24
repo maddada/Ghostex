@@ -65,6 +65,6 @@ pub use session_drop::{
 pub use session_move::{owns_session_move_command, plan_session_move, SessionMovePlan};
 pub use session_place::{
     check_session_place, plan_session_place, session_place_menu, SessionPlace, SessionPlaceCheck,
-    SessionPlaceLands, SessionPlaceMenu, SESSION_DROP_ZONE_ABOVE, SESSION_DROP_ZONE_BELOW,
-    SESSION_DROP_ZONE_LIST_END,
+    SessionPlaceLands, SessionPlaceMenu, SessionPlaceProject, SessionPlaceTo,
+    SESSION_DROP_ZONE_ABOVE, SESSION_DROP_ZONE_BELOW, SESSION_DROP_ZONE_LIST_END,
 };
