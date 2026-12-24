@@ -103,6 +103,16 @@ pub(crate) fn for_moved_folder(title: &str, from: &str, to: &str, folder: &str) 
     )
 }
 
+/// A lead-in that also says what the chat is (`role.rs`): `role` first, then `said`, a lead-in of
+/// its own.
+pub(crate) fn with_role(role: Option<String>, said: Option<String>) -> Option<String> {
+    match (role, said) {
+        (Some(role), Some(said)) => Some(format!("{role}\n\n{said}")),
+        (Some(role), None) => Some(format!("{role}\n{MARK}")),
+        (None, said) => said,
+    }
+}
+
 fn quoted(title: &str) -> String {
     format!(
         "\"{}\"",

@@ -2456,9 +2456,13 @@ names it and says to change its background model in Settings on that computer
     one. The chat leaves the first computer's list; with the same project shown once
     for all your computers, its row stays in place. Links to it open it where it is
     now. Both computers need this version of Ghostex.
-  - Coordinators and their threads, GBots and chats in a box stay with their agent
-    and place; their model list shows only their own agent's models. A message from
-    before a change can't be edited or rewound, but you can fork from it.
+  - Coordinators, their threads, GBots, Ghostex AI and Cloud Box chats change agent
+    the same way: a coordinator keeps its goal, instructions, memory, threads and
+    board items, a thread its task, and a GBot its own instructions and approval
+    level. They stay in their project and on their computer. A box you run on your
+    own machine and Claude's cloud sessions keep their agent, because their
+    conversation is inside the box. A message from before a change can't be edited
+    or rewound, but you can fork from it.
   - From the command line: `ghostex switch-chat-agent <chat> --agent-id <agent>` and
     `ghostex move-session-to-project <chat> --to <project>`.
 - Export (a session's right-click menu > More) saves the conversation to a Markdown
@@ -6249,9 +6253,9 @@ version of the Projects features in Cursor and Claude Code.
   as Approve / Always allow / Deny or Yes / Yes, and don't ask again / No.
   A usage limit's card ("Codex is out of room") says why in one line and lists
   its ways out as choices, each with what it does: Switch to Claude (or Codex,
-  when the other agent has an account you can use; the coordinator starts a
-  thread of that agent that picks up the work done so far and closes the old
-  one), another account (Use, or Turn on), Wait until the limit resets, and
+  when the other agent has an account you can use; the same thread goes on with
+  that agent, or for a thread on another computer the coordinator starts a new
+  one that picks up the work done so far), another account (Use, or Turn on), Wait until the limit resets, and
   Stop. The first is picked; press Continue.
   Hover a lasting choice (Always allow, "don't ask again", Trust and Remember)
   to see what it changes: Always allow on a Connectors card allows that tool
@@ -7080,8 +7084,9 @@ drawn with its computer icon, this computer first.
   stays under Ghostex AI, asleep and named after the day it started ("Ghostex
   AI · 8 Nov, 13:30"; a chat you renamed keeps your name); right-click
   the row for **Earlier Chats…** to open one again (closed ones are in Ghostex
-  AI's History). Change Agent moves it to another agent the same way, and so does
-  picking another agent's model in its chat. A new chat's
+  AI's History). Change Agent, or picking another agent's model in its chat, gives
+  the same chat to that agent, with its memory and threads; Ghostex asks first only
+  while it is working. A new chat's
   first message waits for Start too. Closing Ghostex AI's chat closes it
   like any session (it stays in History); the next time you open Ghostex
   AI it starts a fresh chat that keeps its memory and threads. On the phone, a

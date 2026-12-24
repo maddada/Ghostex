@@ -26,7 +26,8 @@ USAGE
   ghostex chief open [--agent <agent-id>] [--json]
   ghostex chief new-chat [--json]
   ghostex chief handoff [--agent <agent-id>] [--dry-run] [--json]
-  ghostex chief set-agent <agent-id> [--model <model>] [--effort <level>] [--json]
+  ghostex chief set-agent <agent-id> [--model <model>] [--effort <level>]
+                          [--ask [--stop-working] [--new-chat]] [--json]
   ghostex chief send [--computer <name>] \"<text>\"
   ghostex chief design-theme [--json]
   ghostex chief theme-artist [--json]
@@ -35,8 +36,10 @@ status shows which session Ghostex AI is and which agent runs it.
 guide prints the playbook Ghostex AI follows. open starts Ghostex AI (the first time
 only) on --agent, or on your default agent (Settings > Agents) when you name none, with the
 model picked for it; its first message waits for Start in its chat; new-chat starts it fresh, keeping its memory and
-threads; set-agent moves it to another agent the same way, and handoff does it
-once nothing is waiting to be sent in its chat. Only you can run those four: in
+threads; set-agent gives its chat to another agent, which goes on in the same
+chat (what its agent is doing stops; with --ask it is refused instead until you
+add --stop-working); handoff starts a new chat on another agent once nothing is
+waiting to be sent in its chat. Only you can run those four: in
 a terminal outside Ghostex (a terminal tab inside Ghostex counts as an agent's),
 or from Ghostex AI's menu in the sidebar. send
 messages Ghostex AI (another computer's with --computer), which is how Ghostex AI on one
@@ -149,16 +152,39 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
                         "Name the agent: ghostex chief set-agent <agent-id> (ghostex chief status lists them).".into(),
                     )
                 })?;
-            change(
-                "setAgent",
-                json!({
-                    "agentId": agent,
-                    "agentModel": parsed.flags.text("model"),
-                    "agentEffort": parsed.flags.text("effort"),
-                }),
-                &flags,
-                json_output,
-            )
+            // The chat waits for the agent to be up, longer than the usual 15 s.
+            let mut flags = flags;
+            flags.insert_text("timeout", "90000");
+            let mut picked = json!({
+                "agentId": agent,
+                "agentModel": parsed.flags.text("model"),
+                "agentEffort": parsed.flags.text("effort"),
+            });
+            // The phone asks first when this says the agent is working, or needs a new chat.
+            if parsed.flags.truthy("ask") {
+                picked["stopWorking"] = json!(parsed.flags.truthy("stopWorking"));
+                picked["newChat"] = json!(parsed.flags.truthy("newChat"));
+            }
+            match change("setAgent", picked, &flags, json_output) {
+                // With --ask --json this is an answer, not a failure: the phone turns it into its
+                // question.
+                Err(CliError::Rpc { message, response })
+                    if json_output
+                        && parsed.flags.truthy("ask")
+                        && matches!(
+                            response["error"].as_str(),
+                            Some("agentWorking" | "agentNeedsNewChat")
+                        ) =>
+                {
+                    print_json(&json!({
+                        "status": "asks",
+                        "reason": response["error"],
+                        "message": message,
+                    }));
+                    Ok(())
+                }
+                other => other,
+            }
         }
         "send" => send(&parsed.rest, &parsed.flags, &flags),
         other => Err(CliError::Other(format!(
@@ -206,6 +232,10 @@ fn change(op: &str, params: Value, flags: &Flags, json_output: bool) -> CliResul
             text("agentId"),
             text("projectId"),
             text("sessionId")
+        ),
+        Some("switched") => println!(
+            "Ghostex AI runs on {} now, in the same chat.",
+            text("agentId")
         ),
         Some("replaced") => println!(
             "Ghostex AI started a new chat on {}; its memory and threads came along.",
