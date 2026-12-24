@@ -1956,7 +1956,8 @@ where they are while you open, change and close views.
 - "Claude switched to Opus 4.8" in a chat (with whichever model it was) means Claude Code
   moved the chat to another model by itself, after its safety check stopped a reply. The
   line under it says why. The chat stays on that model; pick the old one again in the
-  chat's model menu to go back. New chats still start on your own default model.
+  chat's model menu to go back. New chats and new coordinators still start on the model
+  you picked.
 - A red dot on a working session can also mean it is not moving: it has shown
   no new output (no new chat row and no change on its screen) for 8 minutes, so
   it may be stuck on a hung command. Hovering it says "Not moving", Ghostex adds

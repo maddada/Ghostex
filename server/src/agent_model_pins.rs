@@ -933,7 +933,7 @@ pub(crate) fn observe_detection(
         let forget_default = has_default
             && teaches_default(
                 family,
-                session_pin_marker(session_row(paths, server_id, project_id, session_id).as_ref()),
+                session_pin_marker(paths, server_id, project_id, session_id).as_ref(),
                 &pin,
             );
         let Ok(mut store) = store().lock() else {
@@ -956,11 +956,8 @@ pub(crate) fn observe_detection(
     if !changed {
         return;
     }
-    let session = session_row(paths, server_id, project_id, session_id);
-    let teaches_default = teaches_default(family, session_pin_marker(session.as_ref()), &pin)
-        && !session
-            .as_ref()
-            .is_some_and(|session| moved_by_safety_check(family, session));
+    let marker = session_pin_marker(paths, server_id, project_id, session_id);
+    let teaches_default = teaches_default(family, marker.as_ref(), &pin);
     let settings = teaches_default.then(|| settings_snapshot(family));
     let Ok(mut store) = store().lock() else {
         return;
@@ -1166,8 +1163,15 @@ fn observe_coordinator_switch(
     if !switched {
         return;
     }
-    let users_switch =
-        session_row(paths, server_id, project_id, session_id).is_some_and(|session| {
+    let users_switch = crate::storage::open_gxserver_database(paths)
+        .ok()
+        .and_then(|db| {
+            crate::domain::DomainRepository::new(&db, server_id)
+                .get_session(project_id, session_id)
+                .ok()
+                .flatten()
+        })
+        .is_some_and(|session| {
             runtime_is_coordinator(&session) && !moved_by_safety_check(family, &session)
         });
     if users_switch {
@@ -1178,8 +1182,8 @@ fn observe_coordinator_switch(
 /// Whether the chat runs its model because a safety check stopped Claude, not because someone
 /// picked it. BLOCKING (reads the end of the transcript); asked only when a reading changed.
 ///
-/// CDXC:AgentProviders 2026-12-24 DECISION:
-/// User (Q2705, T3 Code comparison page, "Keep my default"): the other model a safety check moved a chat to stays that chat's own. It never becomes the model new chats start on, nor the next coordinator's, whether Claude switched by itself or the user chose to go on with it.
+/// CDXC:Coordinators 2026-12-24 DECISION:
+/// User (Q2705, "Keep my default"): the other model a safety check moved a chat to stays that chat's own. It never replaces the model the user picked for coordinators, whether Claude switched by itself or the user chose to go on with it. Before, a coordinator on Fable that was moved once made the next one start on Opus. Other chats teach no default this way: Claude's always start on a named model.
 fn moved_by_safety_check(family: &str, session: &Value) -> bool {
     family == "claude"
         && session
@@ -1188,7 +1192,8 @@ fn moved_by_safety_check(family: &str, session: &Value) -> bool {
             .is_some_and(crate::session_chat_claude_model_change::runs_on_fallback_model)
 }
 
-fn session_row(
+/// The session's `runtimeSettings` record of what it was started on.
+fn session_pin_marker(
     paths: &crate::paths::GxserverPaths,
     server_id: &str,
     project_id: &str,
@@ -1202,11 +1207,11 @@ fn session_row(
                 .ok()
                 .flatten()
         })
-}
-
-/// The session's `runtimeSettings` record of what it was started on.
-fn session_pin_marker(session: Option<&Value>) -> Option<&Value> {
-    session?.pointer(&format!("/runtimeSettings/{SESSION_PIN_KEY}"))
+        .and_then(|session| {
+            session
+                .pointer(&format!("/runtimeSettings/{SESSION_PIN_KEY}"))
+                .cloned()
+        })
 }
 
 /// Claude and Codex learn only from a session started without a pin; a pick in the chat records
