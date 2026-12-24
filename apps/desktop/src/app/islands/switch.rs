@@ -20,8 +20,8 @@ use super::pages::IslandPage;
 use super::popouts::PoppedOut;
 use super::saved::{self, Contents};
 use super::stage::{
-    AddTabAsked, CameToRest, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place,
-    PopOutAsked, SlideEnded, StageChanged,
+    AddTabAsked, CameToRest, ChatMenuAsked, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked,
+    Place, PopOutAsked, SlideEnded, StageChanged,
 };
 use super::terminals::IslandTerminal;
 use super::view_pane::ViewPane;
@@ -149,6 +149,12 @@ impl GhostexGpuiApp {
             false => self.gx_store_leave_flow_list(cx),
         }
         self.capture_view_pane_layout();
+        // The Inbox of the layout that goes keeps its place, but not a browser view on screen.
+        for inbox in [self.inbox_takeover.clone(), self.islands.inbox.clone()] {
+            if let Some(inbox) = inbox {
+                inbox.update(cx, |page, cx| page.off_screen(cx));
+            }
+        }
         self.islands.on = on;
         self.navigation_history_layout_changed();
         self.islands_sidebar(cx);
@@ -318,6 +324,13 @@ impl GhostexGpuiApp {
             this.islands_pop_out(asked.0, cx);
         })
         .detach();
+        cx.subscribe(&stage, |this, _, asked: &ChatMenuAsked, cx| {
+            let asked = asked.clone();
+            this.defer_in_main_window(cx, move |app, window, cx| {
+                app.islands_open_chat_menu(&asked, window, cx);
+            });
+        })
+        .detach();
         cx.subscribe(&stage, |this, _, asked: &LaneAsked, cx| {
             this.islands_lane_asked(asked, cx);
         })
@@ -383,13 +396,23 @@ impl GhostexGpuiApp {
             to_come: self.work_area_edge_to_come(left),
             lights: notch.map(|notch| (left + notch.width, notch.height)),
         };
+        let open_menu_trigger = self
+            .native_sidebar
+            .menu
+            .as_ref()
+            .and_then(|menu| menu.trigger.clone());
         // What an island says and shows comes from the app, which is notified when it changed.
-        if first || window.view_was_notified(cx.entity_id()) || stage.read(cx).place != place {
+        if first
+            || window.view_was_notified(cx.entity_id())
+            || stage.read(cx).place != place
+            || stage.read(cx).open_menu_trigger != open_menu_trigger
+        {
             let news = self.islands_news(cx);
             let faces = self.island_faces();
             let chat_comes = self.islands_chat_comes();
             stage.update(cx, |stage, _| {
                 stage.chat_comes = chat_comes;
+                stage.open_menu_trigger = open_menu_trigger;
                 stage.show(faces, place);
             });
             window.render_view_this_frame(stage.entity_id());

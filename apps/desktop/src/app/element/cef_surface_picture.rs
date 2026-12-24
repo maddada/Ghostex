@@ -343,7 +343,7 @@ fn hash_capture_data(data: &str) -> u64 {
 
 /// Base64 JPEG (or PNG) to the BGRA picture GPUI's atlas takes. Converts RGB to BGRA in a single
 /// pass without an intermediate RGBA allocation.
-fn decode(data: &str) -> Result<Arc<RenderImage>, String> {
+pub(crate) fn decode(data: &str) -> Result<Arc<RenderImage>, String> {
     use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)

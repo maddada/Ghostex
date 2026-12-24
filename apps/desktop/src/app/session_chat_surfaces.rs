@@ -1044,7 +1044,6 @@ impl GhostexGpuiApp {
     pub(crate) fn flush_asked_of_chats_on_screen(&mut self, cx: &mut gpui::Context<Self>) {
         let visible = self.chats_on_screen();
         self.flush_pending_notification_ask_details(&visible, cx);
-        self.flush_inbox_tour(cx);
         self.flush_pending_chat_search(&visible, cx);
     }
 
@@ -1150,7 +1149,6 @@ impl GhostexGpuiApp {
             self.ensure_native_chat(*session_id, cx);
         }
         self.flush_pending_notification_ask_details(&visible_session_ids, cx);
-        self.flush_inbox_tour(cx);
         self.flush_pending_chat_search(&visible_session_ids, cx);
         // CDXC:SessionChat 2026-09-24 WHY:
         // A parked chat view keeps applying state without repainting (notify_if_shown), so its cached paint is from whenever it was last visible. Without a notify when it becomes visible again, a session switch's first frame was that stale paint and the follow-tail reposition landed frames later: the flicker of switching between chats.

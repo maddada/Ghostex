@@ -9,6 +9,7 @@ use gpui_component::h_flex;
 
 use crate::app::native_chat::chat_text_look::PROSE_SIZE;
 use crate::app::native_chat::zoom::chat_scale;
+use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::window::native_modal_kit::{
     MODAL_RADIUS_CONTROL, ModalPalette, hsla, modal_icon, neutral_button_fills,
     ui_focus_ring_inset, ui_hover_wash,
@@ -98,6 +99,23 @@ pub(super) fn icon_button(
         .hover(move |button| button.bg(hsla(wash)))
         .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(label).build(window, cx))
         .child(icon_at(icon, 15.0, p.muted))
+}
+
+/// Urgent's mark, in a tile like a project's own so its head stands on the same line as theirs.
+///
+/// CDXC:Inbox 2026-12-24 DECISION:
+/// User, of Urgent on top of the list: "this area doesn't look good because doesn't match the rest of the page in terms of alignment and the icon of urgent isn't the best honestly". Its head and rows take a project's own columns (chevron, tile, name; rows under the name), it folds like one, and a flame in a tile replaces the clock, which also means snoozed here.
+pub(super) fn urgent_tile() -> impl IntoElement {
+    let pink = gpui::rgb(QUESTION_COLOR);
+    div()
+        .flex_shrink_0()
+        .size(at(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(at(3.0))
+        .bg(hsla(pink).opacity(0.16))
+        .child(icon_at("titlebar/flame-filled.svg", 12.0, pink))
 }
 
 /// A project's first letter, as the sidebar tiles it.

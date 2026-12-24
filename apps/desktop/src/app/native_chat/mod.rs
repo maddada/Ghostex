@@ -84,6 +84,7 @@ pub(crate) mod image_viewer;
 mod images;
 mod inbox_blocked;
 mod inbox_catch_up;
+pub(crate) use inbox_catch_up::look as card_deck;
 mod inbox_hold;
 mod inbox_pings;
 mod inbox_statuses;
@@ -165,7 +166,7 @@ mod work_topic;
 mod worktree_tray;
 
 mod code_block;
-mod keyboard;
+pub(crate) mod keyboard;
 pub(crate) mod links_pill;
 mod markdown_links;
 pub(crate) mod minimized_pages;

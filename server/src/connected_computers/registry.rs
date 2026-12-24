@@ -556,6 +556,20 @@ pub(crate) fn unregister(server_id: &str) -> bool {
     registry.computers.remove(server_id).is_some() || had_grant
 }
 
+/// Forgets how `server_id` is reached if that is still `base_url`, whose tunnel is gone. The token
+/// it was given stays. Returns whether it was listed there.
+pub(crate) fn forget_address(server_id: &str, base_url: &str) -> bool {
+    let mut registry = registry();
+    let gone = registry
+        .computers
+        .get(server_id)
+        .is_some_and(|computer| computer.base_url == base_url);
+    if gone {
+        registry.computers.remove(server_id);
+    }
+    gone
+}
+
 /// Every connected computer, without tokens.
 pub(crate) fn list() -> Vec<ConnectedComputer> {
     let mut all = snapshot().1;

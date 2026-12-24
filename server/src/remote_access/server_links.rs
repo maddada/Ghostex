@@ -70,7 +70,7 @@ const CLOCK_SKEW_MS: u64 = 5 * 60 * 1000;
 /// Asks `/api/serverLink` takes a minute, from everyone together (a linked server asks about once a
 /// minute; this is its own bucket, so asks never use up the pairing attempts).
 const ASKS_PER_MINUTE: usize = 600;
-/// What one linked computer may ask a minute (it asks about once a minute).
+/// What one linked computer may ask a minute (it asks about twice a minute).
 const ASKS_PER_KEY_PER_MINUTE: usize = 20;
 
 /// What a refusal says to the asking server. `notPaired` ends its link (only from inside the
@@ -872,7 +872,7 @@ pub fn answer_ask(context: &DoorContext<'_>, ask: ServerLinkAsk) -> Result<Value
         *seen = ask.timestamp_ms;
     }
     // A linked computer has no app to run `paired-device-seen`; its verified ask (a grant renews
-    // every minute) is what shows its row as connected in Settings › Devices (GitHub #1477).
+    // every half minute) is what shows its row as connected in Settings › Devices (GitHub #1477).
     if let Err(error) = RemotePairingRepository::new(context.db).touch_device_seen(&device.id) {
         eprintln!(
             "[gxserver] server link: couldn't note {} as seen ({error:#})",
