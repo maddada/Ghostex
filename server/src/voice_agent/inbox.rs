@@ -30,7 +30,9 @@ pub(super) async fn waiting(
     } else if settings.hides_questions() {
         note.push_str(" What they ask is hidden by the user's read-out setting for questions: say only how many wait and that they answer them in the app.");
     } else if !texts {
-        note.push_str(" What they ask is not given here: call get_pending_prompt when the user asks for it.");
+        note.push_str(
+            " What they ask is not given here: call get_pending_prompt when the user asks for it.",
+        );
     } else {
         let (state, session) = (state.clone(), session.clone());
         let (cards, todos) = tokio::task::spawn_blocking(move || read(&state, &session))
@@ -68,7 +70,10 @@ pub(super) fn without_prompt(session: &SessionInfo, forms: bool, for_you: bool) 
     } else if session.computer.is_some() {
         ("none", "No question card or permission prompt is waiting. Ghostex forms and Live pages in a chat on another computer can't be read from here; the user can answer those in Ghostex.")
     } else {
-        ("none", "Nothing is waiting for an answer in this session right now.")
+        (
+            "none",
+            "Nothing is waiting for an answer in this session right now.",
+        )
     };
     let mut answer = json!({ "ok": true, "session": session.to_tool_value(), "kind": kind });
     if !note.is_empty() {
