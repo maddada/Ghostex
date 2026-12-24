@@ -1324,6 +1324,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("remoteScreenLockOnEnd", J::Bool(false)),
     ("remoteScreenNotificationTarget", J::Str("windowOnly")),
     ("remoteScreenAgentAccess", J::Bool(false)),
+    ("remoteScreenReverseMouseScroll", J::Bool(false)),
+    ("remoteScreenReverseTrackpadScroll", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),
     ("commandsPanelSide", J::Str("bottom")),
     ("commandsPanelAutoMinimize", J::Bool(true)),

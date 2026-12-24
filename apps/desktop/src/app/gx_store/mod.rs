@@ -60,6 +60,7 @@ mod attention;
 mod autopilot;
 mod burst;
 mod capture_targets;
+mod chat_move;
 mod client_document;
 pub(crate) mod client_presence;
 mod client_storage_init;
@@ -207,7 +208,7 @@ pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
 pub(crate) use computer_icons::{COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts};
 pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;
-pub(crate) use inbox::InboxItemRef;
+pub(crate) use inbox::{InboxItemRef, PageAsk};
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, try_read_agent_choices, write_agent_choices,
 };

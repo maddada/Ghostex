@@ -124,6 +124,7 @@ impl InboxPage {
                 project
                     .pings
                     .iter()
+                    .chain(&project.review)
                     .chain(project.finished.iter().filter(move |_| finished))
                     .map(move |row| {
                         format!(

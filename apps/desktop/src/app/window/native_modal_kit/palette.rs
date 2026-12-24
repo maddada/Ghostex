@@ -377,11 +377,6 @@ impl ModalPalette {
         css_mix(self.foreground, 0.12, self.raised)
     }
 
-    /// `color-mix(in srgb, var(--foreground) 10%, transparent)`: the icon chips.
-    pub(crate) fn chip_background(&self) -> Rgba {
-        rgba_of(self.foreground, 0.10)
-    }
-
     /// The selected select row: `color-mix(in srgb, var(--popover-foreground) 12%, transparent)`.
     pub(crate) fn menu_selected_background(&self) -> Rgba {
         rgba_of(self.foreground, 0.12)

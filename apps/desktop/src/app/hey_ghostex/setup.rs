@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use ghostex_gx_protocol::mac_permissions::MacPermissionId;
 use ghostex_hey_ghostex::{Heard, words};
 use gpui::{AppContext as _, Context, Task};
 use serde_json::json;
@@ -283,7 +284,9 @@ impl GhostexGpuiApp {
             }
             HeyGhostexSetupCommand::TryMicrophone => self.show_hey_ghostex_setup(say(0, None), cx),
             HeyGhostexSetupCommand::OpenMicrophoneSettings => open_microphone_settings(cx),
-            HeyGhostexSetupCommand::AllowScreen => self.ask_ghostex_capture_screen_access(cx),
+            HeyGhostexSetupCommand::AllowScreen => {
+                self.allow_mac_permission_here(MacPermissionId::Screenshots, cx)
+            }
             HeyGhostexSetupCommand::SkipScreen => self.finish_hey_ghostex_setup(cx),
         }
     }

@@ -1,1 +1,0 @@
-../../../../../desktop/src/app/gx_store/git/session_handoff.rs

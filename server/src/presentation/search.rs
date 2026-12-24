@@ -253,7 +253,8 @@ pub(crate) fn is_previous_session_history_candidate(session: &Value) -> bool {
     if string_field(session, "surface").as_deref() != Some("workspace") {
         return false;
     }
-    if is_active(session) {
+    // A chat that went to another computer is there, not here (joined_chat/computer.rs).
+    if is_active(session) || crate::joined_chat::computer::moved_away(session) {
         return false;
     }
     if session.get("isPinned").and_then(Value::as_bool) == Some(true)
