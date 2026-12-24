@@ -285,7 +285,8 @@ impl InboxPage {
             return;
         };
         let mut command = row["reply"]["command"].clone();
-        if !command.is_object() {
+        // Before the words are put away, or they would go nowhere.
+        if !command.is_object() || self.too_soon() {
             return;
         }
         command[extra.0] = extra.1;
