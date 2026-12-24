@@ -4,7 +4,8 @@
 //! CDXC:Sidebar 2026-11-05 WHY:
 //! User: "clicking on reveal active session in the sidebar doesn't work for working threads when that setting is enabled". With the Working section on (`unifiedWorkingSection`) a working card stays on the folded Working shelf even while it is open (CDXC:Sidebar 2026-10-30 in build.rs), and a reveal only changed the Project sidebar's state (`sidebar_view::reveal_plan`), whose headings the Unified list does not draw. The card was never drawn, so nothing scrolled to it or flashed. A reveal now opens what folds the card away, exactly as the Project sidebar's reveal opens a collapsed heading or group: the shelf (Moving, Snoozed, Parked or Drafts), the project group it sits in while Group by Project is on, and the filter picks the card does not match, the way the Project reveal lifts the tag filters. Opening a shelf stays opened (it is the same saved state a click on the shelf writes), as an opened Project heading does.
 
-use super::build::{UnifiedFilter, UnifiedRow, UnifiedShelf, UnifiedSidebarView};
+use super::build::{machine_key, UnifiedFilter, UnifiedRow, UnifiedShelf, UnifiedSidebarView};
+use super::choices::widen_filter_for_new_session;
 use super::saved::UnifiedSavedState;
 
 /// The name a shelf's open or folded state is kept under: the shelf alone, or `<repo key>|<shelf>`
@@ -158,5 +159,19 @@ impl UnifiedFilter {
             lifted.query.clear();
         }
         Some(lifted)
+    }
+
+    /// The filter once a session was started here and is revealed: a pick that leaves its `row` out
+    /// gains it as a chip and nothing is cleared, the text search included (CDXC:Sidebar 2026-11-03
+    /// DECISION on [`widen_filter_for_new_session`]). `None` when no pick changes.
+    ///
+    /// CDXC:Sidebar 2026-12-24 WHY:
+    /// The New Thread picker added the chip before the launch. The one-click New session button never did, and with the picker gone nothing did, so the reveal of the new row ([`Self::admitting`]) cleared the whole filter. The reveal decides it now, so every way to start a session keeps the filter.
+    /// SEE-ALSO: `joiningFilter` in apps/mobile/app/src/contract/unified/choices.ts (the phone's copy).
+    pub fn joining(&self, row: &UnifiedRow) -> Option<Self> {
+        let space_key = row.space_key.as_deref().filter(|_| !self.keeps_space(row));
+        let machine = machine_key(&row.machine);
+        let joined = widen_filter_for_new_session(self, &row.repo.key, machine, space_key);
+        (joined != *self).then_some(joined)
     }
 }

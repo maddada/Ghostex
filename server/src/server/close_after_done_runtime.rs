@@ -103,8 +103,17 @@ fn tick(state: &AppState) -> bool {
             );
             continue;
         }
-        let done = delta.get("session").is_some_and(close_after_done::is_done);
-        match close_after_done::step(&key, done, now_ms) {
+        let done = delta.get("session").is_some_and(close_after_done::is_done)
+            && !waits_on_user(&repository, project_id, session_id);
+        let mut step = close_after_done::step(&key, done, now_ms);
+        if step == CountdownStep::Close
+            && super::session_auto_sleep_sweep::screen_waits_for_approval(
+                state, project_id, session_id,
+            ) == Some(true)
+        {
+            step = close_after_done::step(&key, false, now_ms);
+        }
+        match step {
             CountdownStep::Unchanged => {}
             CountdownStep::Changed => {
                 let _ = schedule_presentation_session_delta(
@@ -142,4 +151,16 @@ fn tick(state: &AppState) -> bool {
         }
     }
     true
+}
+
+/// Whether the session waits for the user, who must find it open (CDXC:Sessions 2026-12-24 in
+/// close_after_done.rs). An unreadable session counts as waiting: the next tick reads it again.
+fn waits_on_user(repository: &DomainRepository<'_>, project_id: &str, session_id: &str) -> bool {
+    match repository.get_session(project_id, session_id) {
+        Ok(Some(session)) => crate::session_approval::session_waits_on_user(
+            &session,
+            &crate::presentation::now_iso(),
+        ),
+        _ => true,
+    }
 }
