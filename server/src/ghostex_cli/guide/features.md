@@ -2200,7 +2200,7 @@ is saved in ZCode's own session store once its session row exists (after the
 first prompt), and ZCode's automatic naming will not replace it. Before that,
 the rename is saved only in Ghostex and ZCode's later automatic naming may
 replace it.
-Sending `/clear` in a Claude Code or Codex Native chat on the computer does not
+Sending `/clear` in a Claude Code or Codex Native chat, on the computer or the phone, does not
 clear at once: a line on top of the chat box says "Your next message starts a
 fresh session" with Keep this session to take it back. Your next message clears
 the conversation first and then goes, under a New session divider. If the clear
@@ -2854,7 +2854,7 @@ same: after Esc cancels, the box says "Dictation cancelled" with Restore. A reco
 when Ghostex quits or crashes, is kept too and shows in Past recordings. On the
 terminal bar, press the microphone again while it transcribes to cancel, and
 right-click it for Transcribe previous. Every recording is listed in Settings >
-Dictation > Past recordings. On the phone (Android or iPhone), Dictate is the microphone right next to Send in
+Dictation > Past recordings, and on the phone in Settings > Voice > Past recordings. On the phone (Android or iPhone), Dictate is the microphone right next to Send in
 the chat box, which stays there even when other buttons move into More actions; it
 uses the engine (and key) of the computer the chat lives on, keeps the recording on the phone
 until that computer has it, shows the recording time with a live waveform, then
@@ -3637,7 +3637,8 @@ cards you have not sent, and the page keeps its one row in the Inbox ("1 of 22 s
 can paste a picture (a screenshot or a copied image) into any note or text
 box, in a Ghostex form or page: it shows as an Image #1 pill (as a
 thumbnail you can remove in a page's "Anything else?" box) and goes to the
-agent with your answers, so it can open it. On a Live page the box you are
+agent with your answers, so it can open it. In a form on the phone, the photo
+button beside a box adds pictures from your photos. On a Live page the box you are
 typing in also has a paperclip, next to its microphone: it opens your computer's or
 phone's own picker, and each picture you choose goes in where the cursor is. Send (or Ctrl+Enter, Cmd+Enter
 on macOS, from anywhere in the form or page) delivers your answers to the agent
@@ -3829,6 +3830,7 @@ Sending an answer or explicitly dismissing its question clears that saved answer
 a failed send keeps it available to retry.
 Paste images into an answer to add numbered image references and the same
 clickable thumbnails as the composer. The references stay with the saved answer.
+On the phone, the photo button beside the answer box adds pictures.
 
 Press Ctrl+Shift+Down to scroll the focused chat to the bottom, including while
 typing. When you scroll up, a round down-arrow button (Scroll to bottom) floats at
@@ -5933,7 +5935,9 @@ session. Opening it from a browser, GitHub or a note brings Ghostex forward and
 focuses the session, on this computer or a connected machine. Ghostex asks
 first if that would start the session's agent, and offers to restore a closed
 session. On a computer that does not have the session,
-it says so and does nothing else.
+it says so and does nothing else. On the phone, tapping such a link inside
+Ghostex opens the session in the app in the same way; tapped in another app, it
+opens the ghostex.dev page.
 Ghostex Details lists the session's agent, title, Global Ref, agent session id,
 zmx name and project, and ends by telling the agent to run `ghostex agents`,
 which explains how to message other agents and check their status: paste it
@@ -8193,7 +8197,7 @@ a new agent in a project you name, or start a coordinator there ("start a coordi
 Ghostex to work through the Discord requests": what you said becomes its first message).
 Say "stop the Discord one" and it stops that session's running turn at once, like the
 chat's Stop button (the session stays open); when your words could mean another session
-too, it asks first and shows a card with Stop and Cancel. It cannot close a session. Say "draft it" or "let me check it first"
+too, it asks first and shows a card with Stop and Cancel (on the phone, above the call's buttons). It cannot close a session. Say "draft it" or "let me check it first"
 and it puts the message in that session's chat box without sending it: edit it
 and press Enter yourself, or say "send it" and it sends the draft as it is now,
 your edits included (if you already had unsent text there, it asks whether to
@@ -8394,7 +8398,9 @@ cancelled, or why it failed with Try again. Hover a row to Play it, Download
 the audio, Copy its text, Transcribe it (the text is copied to your clipboard
 too) or Delete it; the search field finds dictations by their words.
 Recordings stay on this computer for 60 days, or until you delete them, about 0.3 MB for each
-minute of speech.
+minute of speech. On the phone, Settings > Voice > Past recordings lists the
+recordings of the computer picked at the top of Voice, with Play, Copy and
+Transcribe again; search, download and delete are on the computer.
 
 Ghostex cancels the agent's own voice from the speakers, so it works without
 headphones, on a Mac, Windows and Linux alike. It uses the computer's default
@@ -8840,6 +8846,9 @@ agents, a connection from either side is enough.
   your GitHub username (the one Send Bug / Feedback remembers), and show the
   exact text. Nothing is sent until you press Send. In the demo computer the
   route line reads "Sample, on this phone".
+  To send text, a link, pictures or files from another app to a chat, share them
+  to Ghostex: pick a chat, or New chat in… on top and then a project. They wait
+  in the chat box until you send them.
   To find a session on the phone, tap Search in the bar at the bottom of the
   Sessions list (beside Voice, Web and Devices) and type part of its name or tag, or words
   said in the chat; it searches the open and closed sessions of every connected computer
