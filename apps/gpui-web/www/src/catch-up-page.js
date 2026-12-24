@@ -7,13 +7,16 @@
 
 let frame = null;
 let inFlightPageId = null;
-// Iframes retired while their `/answers` fetch is still in flight, keyed by pageId: parked off-screen
-// so Catch up can advance or close immediately without aborting the request or losing `settled`/`failed`.
+// Iframes retired while their `/answers` or `/request-changes` fetch is still in flight, keyed by
+// pageId: parked off-screen so Catch up can advance or close immediately without aborting the request
+// or losing `settled`/`failed`. One whose change request failed stays parked with the reader's words
+// in its open box, and comes back when Catch up shows that page again.
 const retiring = new Map();
 const RETIRING_GC_MS = 10 * 60 * 1000;
 // Over the app's canvas and under its popups' (z-index 1000, gpui_web's window.rs), so the Reply
 // box, a menu or a tooltip opened beside the page is drawn over it, as on the desktop.
 const FRAME_LAYER = 900;
+const FRAME_STYLE = `position:fixed;border:0;border-radius:8px;background:transparent;z-index:${FRAME_LAYER};color-scheme:normal;`;
 
 function isKnownFrameSource(source) {
   if (!source) return false;
@@ -52,7 +55,7 @@ function retireActiveFrame() {
 window.addEventListener('message', (event) => {
   if (!isKnownFrameSource(event.source)) return;
   const data = event.data;
-  if (!data || data.type !== 'ghostexPageSubmit') return;
+  if (!data || (data.type !== 'ghostexPageSubmit' && data.type !== 'ghostexPageChange')) return;
   const pageId = typeof data.pageId === 'string' ? data.pageId : '';
   if (data.phase === 'pending') {
     if (pageId && frame && event.source === frame.contentWindow) {
@@ -62,7 +65,11 @@ window.addEventListener('message', (event) => {
     if (pageId && inFlightPageId === pageId && frame && event.source === frame.contentWindow) {
       inFlightPageId = null;
     }
-    if (pageId) {
+    const parked = pageId ? retiring.get(pageId) : null;
+    if (parked && data.type === 'ghostexPageChange' && data.phase === 'failed') {
+      clearTimeout(parked.timer);
+      parked.failed = true;
+    } else if (pageId) {
       cleanupRetiring(pageId);
     }
   }
@@ -85,10 +92,20 @@ globalThis.ghostexCatchUpPage = (request) => {
   if (frame && frame.dataset.url !== request.url && inFlightPageId) {
     retireActiveFrame();
   }
+  if (!frame || frame.dataset.url !== request.url) {
+    for (const [pageId, entry] of retiring) {
+      if (!entry.failed || entry.frame.dataset.url !== request.url) continue;
+      if (frame) frame.remove();
+      frame = entry.frame;
+      retiring.delete(pageId);
+      frame.style.cssText = FRAME_STYLE;
+      break;
+    }
+  }
   if (!frame) {
     frame = document.createElement('iframe');
     frame.title = 'Live page';
-    frame.style.cssText = `position:fixed;border:0;border-radius:8px;background:transparent;z-index:${FRAME_LAYER};color-scheme:normal;`;
+    frame.style.cssText = FRAME_STYLE;
     document.body.appendChild(frame);
   }
   if (frame.dataset.url !== request.url) {

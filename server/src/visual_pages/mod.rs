@@ -9,6 +9,8 @@ mod autofix;
 mod broadcast_mask;
 mod builtin;
 mod cards;
+mod change_pictures;
+mod change_send;
 pub(crate) mod computer;
 mod delivery;
 mod draft_carry;

@@ -350,6 +350,11 @@ pub struct PendingPageUpdate {
     pub target_state: String,
     pub computer_name: Option<String>,
     pub requested_at_ms: i64,
+    /// Asked on the open page (`pageChangePending`), which every open chat of its computer hears
+    /// of: it shows only in the chats that have the page.
+    pub from_page: bool,
+    /// Still on its way from the app that took it from the page.
+    pub in_flight: bool,
 }
 
 /// An optimistic Snooze or Unsnooze on a work ask or to-do (no fixed-duration timers).
