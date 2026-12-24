@@ -59,11 +59,10 @@ impl GhostexGpuiApp {
         }
         // Its row reports itself again as it lays out this frame.
         self.native_sidebar.main_hub_card_row.set(false);
-        // So do the chat rows a toast may sit beside (window/toast/placement.rs).
-        crate::app::window::toast::sidebar_rows_start(window);
         let Some(snapshot) = self.native_sidebar.snapshot.clone() else {
             return div().size_full().into_any_element();
         };
+        let bare = std::mem::take(&mut self.native_sidebar.bare);
         self.native_sidebar.focus_stops.begin_frame();
         let entry_handle = self.native_sidebar.focus_stops.entry_handle(cx);
         // The list keeps showing the outgoing Space while its exit fade runs; the selector row above it already shows the new one.
@@ -98,6 +97,9 @@ impl GhostexGpuiApp {
         let header_view = view.clone();
         self.native_sidebar.header_hover = Default::default();
         let header_hover = self.native_sidebar.header_hover.clone();
+        let hint_rows = self.native_sidebar.hint_rows.clone();
+        hint_rows.begin_frame();
+        let list_scroll = self.native_sidebar.scroll.clone();
         let (space_offset, space_opacity) = self.native_sidebar.space_gesture.presentation();
         let appearance = SidebarAppearance::from_hud(&snapshot.hud, window);
         let appearance_scale = appearance.scale;
@@ -320,10 +322,12 @@ impl GhostexGpuiApp {
             }))
             .size_full()
             .min_h_0()
-            .bg(crate::app::helpers::sidebar_chrome_fill(
-                appearance.glass,
-                180.0,
-            ))
+            .when(!bare, |sidebar| {
+                sidebar.bg(crate::app::helpers::sidebar_chrome_fill(
+                    appearance.glass,
+                    180.0,
+                ))
+            })
             .text_color(appearance.foreground)
             .text_size(px(super::appearance::SIDEBAR_TEXT_SIZE * appearance.scale))
             .font_family(crate::ui_fonts::UI_FONT)
@@ -657,9 +661,10 @@ impl GhostexGpuiApp {
             .child(
                 gpui::canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
-                    move |bounds, hitbox, window, _| {
+                    move |bounds, hitbox, window, cx| {
                         track_pointer_presence(presence_view, hitbox, window);
                         header_hover.track(header_view, window);
+                        hint_rows.settle(list_scroll.bounds(), window, cx);
                         let view = wheel_view.clone();
                         window.on_mouse_event(
                             move |event: &gpui::ScrollEvent, phase, window, cx| {

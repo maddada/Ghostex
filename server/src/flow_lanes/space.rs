@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::flow_lanes::{
-    flow_chat_ref, flow_project_key, flow_repo_keys, FlowChatLine, FlowDocument, FlowGroups,
-    FlowHolds, FlowPlaces, FlowProjectGroup, FlowProjectIdentity, FlowSpaceRef,
+    flow_chat_ref, flow_project_key, flow_repo_keys, FlowChatLine, FlowDocument, FlowHolds,
+    FlowPlaces, FlowProjectIdentity, FlowSpaceRef,
 };
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
@@ -212,15 +212,12 @@ fn read_here(db: &Connection) -> Option<Here> {
     let group_of = |project: &str| {
         let groups = collections["collections"].as_object().into_iter().flatten();
         let mut groups = groups.filter(|(_, group)| lists(&group["projectIds"], project));
-        groups.next().map(|(id, group)| FlowProjectGroup {
-            id: id.clone(),
-            name: group["title"].as_str().unwrap_or_default().to_string(),
-        })
+        groups.next().map(|(id, _)| id.as_str())
     };
     let space_of = |project: &str| {
         let grouped = group_of(project);
-        let (members, member) = match &grouped {
-            Some(group) => ("memberCollectionIds", group.id.as_str()),
+        let (members, member) = match grouped {
+            Some(group) => ("memberCollectionIds", group),
             None => ("memberProjectIds", project),
         };
         let holds = |space: &&FlowSpaceRef| lists(&state["spaces"][&space.id][members], member);
@@ -230,11 +227,8 @@ fn read_here(db: &Connection) -> Option<Here> {
         keys,
         at_home,
         mut projects,
-        groups,
     } = DomainRepository::new(db, &server_id)
-        .with_project_metadata(|projects| {
-            project_places(projects, &server_id, &document, space_of, group_of)
-        })
+        .with_project_metadata(|projects| project_places(projects, &server_id, &document, space_of))
         .ok()?;
     // A project only the other computers have still says which Space its lane is in.
     for (key, space) in crate::settings_sync::synced_project_spaces(db) {
@@ -250,7 +244,6 @@ fn read_here(db: &Connection) -> Option<Here> {
         places: FlowPlaces {
             spaces,
             projects,
-            groups,
             own: HashMap::new(),
         },
         keys,
@@ -266,7 +259,6 @@ struct Known {
     keys: HashMap<String, String>,
     at_home: HashSet<String>,
     projects: Vec<(String, FlowSpaceRef)>,
-    groups: FlowGroups,
 }
 
 fn lists(list: &Value, id: &str) -> bool {
@@ -289,14 +281,13 @@ fn spaces_in(state: &Value) -> Vec<FlowSpaceRef> {
         .collect()
 }
 
-/// Each project's key by its id, and the Space and the Group each key is in, as `flow_lanes/machines.rs` in
+/// Each project's key by its id, and the Space each key is in, as `flow_lanes/machines.rs` in
 /// gx-core works them out from what the sidebar gets. A worktree counts as its parent.
 fn project_places(
     projects: &[Value],
     server_id: &str,
     document: &FlowDocument,
     space_of: impl Fn(&str) -> Option<FlowSpaceRef>,
-    group_of: impl Fn(&str) -> Option<FlowProjectGroup>,
 ) -> Known {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
     let by_id: HashMap<&str, &Value> = projects
@@ -340,13 +331,9 @@ fn project_places(
     let repos = flow_repo_keys(known.iter().map(|(_, identity)| identity), document);
     let mut keys = HashMap::new();
     let mut places: Vec<(String, FlowSpaceRef)> = Vec::new();
-    let mut groups = FlowGroups::default();
     for (project, identity) in &known {
         let key = flow_project_key(identity, &repos);
         let is_listed = crate::presentation::should_include_presentation_project(project);
-        if let Some(group) = group_of(&identity.project_id).filter(|_| is_listed) {
-            groups.add(&key, &group);
-        }
         if is_listed && places.iter().all(|(known, _)| *known != key) {
             places.extend(space_of(&identity.project_id).map(|space| (key.clone(), space)));
         }
@@ -358,7 +345,6 @@ fn project_places(
         keys,
         at_home,
         projects: places,
-        groups,
     }
 }
 

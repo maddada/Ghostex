@@ -260,15 +260,17 @@ impl GhostexGpuiApp {
                 // gxserver keys the note by the agent's own id, which a new chat lacks until its
                 // first message.
                 let description = if error.contains("no agent session id") {
-                    "The chat has no messages yet. Send one, then add the note."
+                    ghostex_i18n::tr("The chat has no messages yet. Send one, then add the note.")
                 } else {
                     log_failed_call("/api/saveSessionAgentNote", &error);
-                    "Write the note again. If it keeps happening, restart Ghostex."
+                    ghostex_i18n::tr(
+                        "Write the note again. If it keeps happening, restart Ghostex.",
+                    )
                 };
                 let _ = this.update(cx, |this, cx| {
                     this.dispatch_gpui_app_modal_toast(
                         "warning",
-                        "Couldn't save the note",
+                        ghostex_i18n::tr("Couldn't save the note"),
                         description,
                         cx,
                     );

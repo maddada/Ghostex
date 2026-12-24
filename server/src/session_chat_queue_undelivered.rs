@@ -293,7 +293,8 @@ impl CloseActor {
 /// closed by `actor`:
 /// - `sender` itself closed/resolved `target`,
 /// - `sender`'s coordinator closed/resolved `target`, or
-/// - `target` was resolved (`server.threadMarkedDone`) or cascaded (`server.coordinatorClosed`)
+/// - `target` was resolved (`server.threadMarkedDone`), closed by itself after it finished
+///   (`server.workerFinished`) or cascaded (`server.coordinatorClosed`)
 ///   under `sender` or under the same coordinator as `sender`.
 pub(crate) fn should_suppress_close_notice(
     db: &rusqlite::Connection,
@@ -321,7 +322,7 @@ pub(crate) fn should_suppress_close_notice(
     }
     if matches!(
         actor.close_source.as_str(),
-        "server.threadMarkedDone" | "server.coordinatorClosed"
+        "server.threadMarkedDone" | "server.coordinatorClosed" | "server.workerFinished"
     ) {
         if let Ok(Some(target_thread)) = crate::coordinators::read_thread(db, target.0, target.1) {
             if target_thread.coordinator_project_id == sender.0

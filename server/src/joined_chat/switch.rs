@@ -21,9 +21,11 @@ use serde_json::{json, Map, Value};
 use super::lead_in;
 use super::leave::{self, Change};
 use super::record::{JoinedChat, LeadIn, Part, PartStart, JOINED_CHAT_KEY};
+use super::role::Role;
 use crate::agents::{object_field, read_text_from_map};
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
 use crate::protocol::rpc_success;
+use crate::security::Principal;
 use crate::server::{
     domain_error_response, internal_rpc, read_runtime_text, read_session_text, routed_json,
     AppState, RoutedResponse,
@@ -32,6 +34,8 @@ use crate::storage::{open_gxserver_database, GxserverDatabase};
 
 /// The agent is in the middle of something and `stopWorking` was not given.
 pub(crate) const AGENT_WORKING: &str = "agentWorking";
+/// The caller tells the thread's coordinator about the change itself.
+const COORDINATOR_TOLD: &str = "coordinatorTold";
 /// The new agent did not start; the chat is as it was.
 pub(crate) const AGENT_NOT_STARTED: &str = "agentNotStarted";
 /// The new agent is not signed in; the chat is as it was.
@@ -47,29 +51,26 @@ pub(crate) async fn handle_switch_chat_agent(
     endpoint_path: String,
     request_id: String,
     body: &Value,
+    caller: &Principal,
 ) -> RoutedResponse {
     let params = match read_domain_rpc_params(body) {
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
-    // Nothing was said yet: the agent is just replaced, with no line (agents/drafts.rs).
-    if has_no_conversation(&state, &params).await {
-        let mut params = params;
-        params.remove("stopWorking");
-        return match internal_rpc(&state, "/api/switchDraftAgent", Value::Object(params)).await {
-            Ok(result) => routed_json(
-                Some(endpoint_path),
-                StatusCode::OK,
-                rpc_success(request_id, result),
-            ),
-            Err(error) => domain_error_response(endpoint_path, request_id, refuse(error)),
-        };
+    let id = |key: &str| read_text_from_map(&params, key).unwrap_or_default();
+    let key = (id("projectId"), id("sessionId"));
+    if crate::chief::chief_key(&state.paths) == Some(key) && !crate::chief::may_change_chief(caller)
+    {
+        return domain_error_response(
+            endpoint_path,
+            request_id,
+            DomainStateError {
+                code: "forbidden",
+                message: "Only you can change Ghostex AI's agent.".to_string(),
+            },
+        );
     }
-    // Its own task, so a client that goes away half way never leaves a chat between two agents.
-    let switched = tokio::spawn(async move { switch(&state, params).await })
-        .await
-        .unwrap_or_else(|error| Err(DomainStateError::corrupt_state(error.to_string())));
-    match switched {
+    match change_agent(&state, params).await {
         Ok(result) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,
@@ -77,6 +78,56 @@ pub(crate) async fn handle_switch_chat_agent(
         ),
         Err(error) => domain_error_response(endpoint_path, request_id, error),
     }
+}
+
+/// Gives the chat in `params` another agent.
+pub(crate) async fn change_agent(
+    state: &Arc<AppState>,
+    params: Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    // Nothing was said yet: the agent is just replaced, with no line (agents/drafts.rs).
+    if has_no_conversation(state, &params).await {
+        let mut params = params;
+        params.remove("stopWorking");
+        return internal_rpc(state, "/api/switchDraftAgent", Value::Object(params))
+            .await
+            .map_err(refuse);
+    }
+    // Its own task, so a client that goes away half way never leaves a chat between two agents.
+    let state = state.clone();
+    tokio::spawn(async move { switch(&state, params).await })
+        .await
+        .unwrap_or_else(|error| Err(DomainStateError::corrupt_state(error.to_string())))
+}
+
+/// The thread `key` goes on with `agent_id` and is told to carry on, for a pick on its usage limit
+/// card (session_chat_send/answer_http.rs). Whether it did; nothing changed when not.
+pub(crate) async fn carry_on_with(
+    state: &Arc<AppState>,
+    key: &(String, String),
+    agent_id: &str,
+) -> bool {
+    let mut params = Map::new();
+    params.insert("projectId".into(), json!(key.0));
+    params.insert("sessionId".into(), json!(key.1));
+    params.insert("agentId".into(), json!(agent_id));
+    params.insert("stopWorking".into(), json!(true));
+    params.insert(COORDINATOR_TOLD.into(), json!(true));
+    if change_agent(state, params).await.is_err() {
+        return false;
+    }
+    let (worker, key) = (state.clone(), key.clone());
+    blocking(move || {
+        crate::server::queue_session_chat_prompt(
+            &worker,
+            &key.0,
+            &key.1,
+            "Carry on where the last agent stopped.",
+            false,
+        )
+    })
+    .await
+    .is_ok()
 }
 
 pub(super) fn refuse(message: impl Into<String>) -> DomainStateError {
@@ -103,16 +154,8 @@ async fn has_no_conversation(state: &Arc<AppState>, params: &Map<String, Value>)
     .unwrap_or(false)
 }
 
-/// Why this chat keeps its agent, for the kinds of chat that are more than a conversation. They
-/// keep the handoff to a new chat they had.
-pub(crate) fn kept_apart(db: &Connection, session: &Value) -> Option<&'static str> {
-    let id = |key: &str| read_session_text(session, key).unwrap_or_default();
-    let (project_id, session_id) = (id("projectId"), id("sessionId"));
-    let chief = || {
-        crate::chief::read_record(db).is_some_and(|record| {
-            record.project_id == project_id && record.session_id == session_id
-        })
-    };
+/// Why this chat keeps its agent.
+fn keeps_its_agent(db: &Connection, session: &Value) -> Option<&'static str> {
     if session.get("kind").and_then(Value::as_str) != Some("agent") {
         Some("Only an agent's chat can change its agent.")
     } else if crate::agentbox::is_agentbox_session(session)
@@ -120,26 +163,14 @@ pub(crate) fn kept_apart(db: &Connection, session: &Value) -> Option<&'static st
             .pointer("/runtimeSettings/claudeCloud")
             .is_some_and(Value::is_object)
     {
+        // Its conversation is in the box or on claude.ai, and this chat never shows it.
         Some("This chat runs in a box, so its agent stays.")
     } else if crate::side_chats::parent_of(session).is_some() {
         Some("A side chat keeps the agent of its chat.")
-    } else if crate::coordinators::read_coordinator(db, &project_id, &session_id)
-        .ok()
-        .flatten()
-        .is_some()
-    {
-        Some("A coordinator keeps its agent once it has started.")
-    } else if crate::coordinators::read_thread(db, &project_id, &session_id)
-        .ok()
-        .flatten()
-        .is_some()
-    {
-        Some("A coordinator's thread keeps its agent.")
-    } else if crate::agents::is_gbot_chat(session.get("runtimeSettings").and_then(Value::as_object))
-    {
-        Some("A GBot's chat keeps its agent.")
-    } else if chief() {
-        Some("Ghostex AI's chat keeps its agent.")
+    } else if crate::gbots::is_api_chat(session) {
+        Some("A chat an app opened with this GBot keeps its agent.")
+    } else if Role::of(db, session).is_visiting_bot(session) {
+        Some("This GBot's chat runs for another computer, so its agent stays.")
     } else if crate::flow_agent::is_flow_chat(session) {
         Some("The chat with Flow keeps its agent.")
     } else {
@@ -147,9 +178,15 @@ pub(crate) fn kept_apart(db: &Connection, session: &Value) -> Option<&'static st
     }
 }
 
-/// Whether the chat may change its agent in place, published to clients as `switchesAgentInPlace`.
+/// Why this chat can't go to another project or computer. The kinds of chat that are more than a
+/// conversation stay: what is behind them (threads, a GBot's folder) is here.
+pub(crate) fn kept_apart(db: &Connection, session: &Value) -> Option<&'static str> {
+    keeps_its_agent(db, session).or_else(|| Role::of(db, session).stays())
+}
+
+/// Whether the chat may change its agent in place; its agents are published as `chatAgents`.
 pub(crate) fn offered(db: &Connection, session: &Value) -> bool {
-    kept_apart(db, session).is_none()
+    keeps_its_agent(db, session).is_none()
         && crate::session_chat::resolve_session_chat_transcript_agent(
             crate::session_chat_follower::session_chat_agent_for_session(session).as_deref(),
         )
@@ -205,7 +242,7 @@ fn plan(state: &AppState, params: &Map<String, Value>) -> Result<Plan, DomainSta
     let session = repository
         .get_session(&project_id, &session_id)?
         .ok_or_else(|| DomainStateError::not_found("That chat no longer exists."))?;
-    if let Some(reason) = kept_apart(&db, &session) {
+    if let Some(reason) = keeps_its_agent(&db, &session) {
         return Err(refuse(reason));
     }
     if read_session_text(&session, "lifecycleState").as_deref() == Some("stopped") {
@@ -222,6 +259,7 @@ fn plan(state: &AppState, params: &Map<String, Value>) -> Result<Plan, DomainSta
             "{to_name} has no chat view, so this chat can't move to it."
         )));
     }
+    Role::of(&db, &session).check_agent(&project, &session, &to_id, Some(&to_family))?;
     let from_id = read_session_text(&session, "agentId")
         .or_else(|| read_runtime_text(&session, "launchAgentId"))
         .ok_or_else(|| refuse("This chat has no agent yet."))?;
@@ -270,6 +308,7 @@ pub(crate) fn fresh_row(
             create.insert(key.to_string(), value.clone());
         }
     }
+    Role::of(db, session).prepare_launch(&mut create, project, session, agent_id);
     let resolved = crate::agents::create_agent_session_params_for_project(db, project, &create)?;
     let settings = |key: &str| {
         resolved
@@ -279,6 +318,11 @@ pub(crate) fn fresh_row(
             .unwrap_or_default()
     };
     let mut runtime = settings("runtimeSettings");
+    // The chat keeps its name, also one whose source is not recorded (a thread's, from its
+    // coordinator), which the launch above would mark as a stand-in.
+    if session.pointer("/runtimeSettings/titleSource").is_none() {
+        runtime.remove("titleSource");
+    }
     // The first message is still ahead of the new agent, whatever the chat's own first one was.
     runtime.insert(
         "agentActivity".to_string(),
@@ -370,6 +414,8 @@ struct NewRow {
     launch: Map<String, Value>,
     /// The agent resumes the conversation it already had here.
     returning: bool,
+    /// What the agent that leaves said last.
+    last_words: Option<String>,
 }
 
 fn new_row(
@@ -379,9 +425,12 @@ fn new_row(
     params: &Map<String, Value>,
 ) -> Result<NewRow, DomainStateError> {
     let session = &plan.session;
-    let nothing_said = super::current_part(session)
-        .map(|rows| rows.is_empty())
-        .unwrap_or(false);
+    let role = Role::of(db, session);
+    let said_here = super::current_part(session);
+    let nothing_said = said_here.as_ref().is_ok_and(|rows| rows.is_empty());
+    let last_words = said_here
+        .ok()
+        .and_then(|rows| super::role::last_words(&rows));
     let mut joined = leave::save(
         state,
         session,
@@ -408,17 +457,14 @@ fn new_row(
         returning.as_ref().map(|part| part.turns),
     )?;
     let title = read_session_text(session, "title").unwrap_or_default();
-    joined.lead_in = handover.map(|handover| LeadIn {
-        text: match returning {
-            Some(_) => lead_in::for_returning_agent(&title, &plan.from_name, &handover.recent),
-            None => lead_in::for_new_agent(
-                &title,
-                &plan.from_name,
-                &handover.recent,
-                handover.whole.as_deref(),
-            ),
-        },
-        sent_at: None,
+    let said = handover.map(|handover| match returning {
+        Some(_) => lead_in::for_returning_agent(&title, &plan.from_name, &handover.recent),
+        None => lead_in::for_new_agent(
+            &title,
+            &plan.from_name,
+            &handover.recent,
+            handover.whole.as_deref(),
+        ),
     });
     if !nothing_said {
         joined
@@ -440,8 +486,11 @@ fn new_row(
             let (_, mut launch) = split_launch(session);
             runtime.extend(part.runtime_settings.clone());
             launch.extend(part.launch_settings.clone());
-            // It had a model of its own here; one picked now replaces it.
-            if params.get("agentModel").is_some_and(Value::is_string) {
+            // It had a model of its own here; one picked now replaces it. A GBot allowed less since
+            // then starts by what it is allowed now.
+            if params.get("agentModel").is_some_and(Value::is_string)
+                || role.allowed_less_than(&part.launch_settings, session, &plan.to_family)
+            {
                 let mut picked = params.clone();
                 let account: Map<String, Value> = part
                     .runtime_settings
@@ -474,6 +523,27 @@ fn new_row(
         }
         None => fresh_row(db, &plan.project, session, &plan.to_id, params)?,
     };
+    let next = json!({
+        "agentId": plan.to_id,
+        "runtimeSettings": runtime,
+        "launchSettings": launch,
+    });
+    let told = role.told(
+        state,
+        db,
+        &plan.project,
+        session,
+        &super::role::NewAgent {
+            family: &plan.to_family,
+            session: &next,
+            returning: returning.is_some(),
+        },
+        &joined,
+    )?;
+    joined.lead_in = lead_in::with_role(told, said).map(|text| LeadIn {
+        text,
+        sent_at: None,
+    });
     // Nobody said anything yet: there is nothing to keep and no change to point out.
     if !(nothing_said && joined.last_agent_id.is_empty()) {
         joined.write_to(&mut runtime);
@@ -482,6 +552,7 @@ fn new_row(
         runtime,
         launch,
         returning: returning.is_some(),
+        last_words,
     })
 }
 
@@ -655,6 +726,7 @@ async fn switch(
     if plan.from_id.eq_ignore_ascii_case(&plan.to_id) {
         return Ok(json!({ "switched": false, "agentId": plan.to_id }));
     }
+    let mut stopped = false;
     if is_working(&plan.session).await {
         if params.get("stopWorking").and_then(Value::as_bool) != Some(true) {
             return Err(DomainStateError {
@@ -663,6 +735,7 @@ async fn switch(
             });
         }
         stop_turn(state, &project_id, &session_id).await;
+        stopped = true;
     }
     if plan.running {
         lifecycle(state, "/api/sleepSession", &project_id, &session_id)
@@ -690,14 +763,19 @@ async fn switch(
                 row.runtime,
                 row.launch,
             )?;
-            Ok(row.returning)
+            // A Cloud Box signs in the agent it was started with (cloud_boxes/box_mode/logins.rs).
+            crate::cloud_boxes::box_mode::logins::sign_in_another_agent(
+                &plan.to_family,
+                read_session_text(&plan.session, "cwd").as_deref(),
+            );
+            Ok((row.returning, row.last_words))
         });
         Ok((plan, row))
     })
     .await?;
     let (plan, row) = prepared;
-    let returning = match row {
-        Ok(returning) => returning,
+    let (returning, last_words) = match row {
+        Ok(row) => row,
         Err(error) => {
             give_back(state, &plan, &project_id, &session_id, false).await;
             return Err(error);
@@ -737,11 +815,34 @@ async fn switch(
     };
     let (code, message) = match started {
         Start::Up => {
+            let (worker, params) = (state.clone(), params.clone());
+            let (to_id, to_name) = (plan.to_id.clone(), plan.to_name.clone());
+            let _ = blocking(move || {
+                let db = open(&worker)?;
+                let role = Role::of(&db, &plan.session);
+                role.follow(
+                    &worker,
+                    &plan.session,
+                    &plan.to_id,
+                    &plan.to_family,
+                    &params,
+                );
+                role.settle_thread(
+                    &db,
+                    &plan.from_name,
+                    &plan.to_name,
+                    stopped,
+                    last_words,
+                    params.contains_key(COORDINATOR_TOLD),
+                );
+                Ok(())
+            })
+            .await;
             crate::session_chat_queue_runtime::kick_session_chat_queue();
             return Ok(json!({
                 "switched": true,
-                "agentId": plan.to_id,
-                "agentName": plan.to_name,
+                "agentId": to_id,
+                "agentName": to_name,
                 "returned": returning,
             }));
         }

@@ -104,7 +104,6 @@ pub(crate) fn mobile_summary_value(flags: &Flags, write_cache: bool) -> CliResul
     }
     insert_pinned_sidebar_order_capability(&mut merged);
     insert_built_in_features(&mut merged);
-    insert_chat_places(&mut merged, &result, flags);
     Ok(Value::Object(merged))
 }
 

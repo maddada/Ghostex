@@ -22,8 +22,10 @@ use crate::storage::open_gxserver_database;
 
 /// How many chats are read at the same time.
 const READS_AT_ONCE: usize = 4;
-/// A chat with something snoozed, or that could not be read, is read again this often.
+/// A chat with something snoozed is read again this often.
 const RECHECK: Duration = Duration::from_secs(45);
+/// How soon a chat that could not be read is tried again.
+const RETRY: Duration = Duration::from_secs(5);
 /// How long a refused answer's words stay on its row.
 const REFUSAL_SHOWN: Duration = Duration::from_secs(60);
 
@@ -32,7 +34,35 @@ struct Kept {
     at: Instant,
     /// `{pings, finished, snoozed}`, or `None` with nothing open.
     items: Option<Value>,
-    recheck: bool,
+    /// When it is read again though its print has not moved.
+    recheck: Option<Duration>,
+}
+
+impl Kept {
+    /// What is kept after reading a chat: `read` is its items, `None` when it could not be read.
+    ///
+    /// CDXC:Inbox 2026-12-24 WHY: a chat that could not be read was kept as one with nothing open,
+    /// so its rows left the list although they still waited for the user.
+    fn after(read: Option<Option<Value>>, print: u64, before: Option<Kept>) -> Self {
+        let recheck = match &read {
+            None => Some(RETRY),
+            Some(items) => items
+                .as_ref()
+                .and_then(|items| items["snoozed"].as_array())
+                .is_some_and(|rows| !rows.is_empty())
+                .then_some(RECHECK),
+        };
+        Self {
+            print,
+            at: Instant::now(),
+            items: read.unwrap_or_else(|| before.and_then(|before| before.items)),
+            recheck,
+        }
+    }
+
+    fn is_due(&self, print: u64, age: Duration) -> bool {
+        self.print != print || self.recheck.is_some_and(|recheck| age >= recheck)
+    }
 }
 
 fn kept() -> &'static Mutex<HashMap<SessionKey, Kept>> {
@@ -208,32 +238,18 @@ pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
         .iter()
         .filter(|seen| {
             kept().lock().is_ok_and(|kept| {
-                kept.get(&seen.key).is_none_or(|kept| {
-                    kept.print != seen.print || (kept.recheck && kept.at.elapsed() >= RECHECK)
-                })
+                kept.get(&seen.key)
+                    .is_none_or(|kept| kept.is_due(seen.print, kept.at.elapsed()))
             })
         })
         .collect();
     for some in stale.chunks(READS_AT_ONCE) {
         let reads = some.iter().map(|seen| async {
             let chat = chat_of(state, &seen.key.0, &seen.key.1).await;
-            let items = chat.as_ref().and_then(|chat| chat.items());
-            let recheck = chat.is_none()
-                || items.as_ref().is_some_and(|items| {
-                    items["snoozed"]
-                        .as_array()
-                        .is_some_and(|rows| !rows.is_empty())
-                });
+            let read = chat.map(|chat| chat.items());
             if let Ok(mut kept) = kept().lock() {
-                kept.insert(
-                    seen.key.clone(),
-                    Kept {
-                        print: seen.print,
-                        at: Instant::now(),
-                        items,
-                        recheck,
-                    },
-                );
+                let before = kept.remove(&seen.key);
+                kept.insert(seen.key.clone(), Kept::after(read, seen.print, before));
             }
         });
         futures_util::future::join_all(reads).await;
@@ -246,6 +262,22 @@ pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
 fn look_over(state: &AppState) -> Result<(Vec<Seen>, Vec<(String, String)>), String> {
     let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    // CDXC:Inbox 2026-12-24 WHY: a coordinator's questions reach its chat through its panel, which
+    // gxserver holds in memory. Clients read this list the moment a restarted gxserver answers,
+    // before the supervisor's first tick had built the panels, so every work item's question was
+    // missing from the list made then.
+    for (project_id, session_id) in
+        crate::coordinators::build_missing_coordinator_panels(&db, &repository)
+    {
+        crate::server::republish_session_chat(state, &project_id, &session_id);
+        let _ = crate::server::presentation_delta::schedule_presentation_session_delta(
+            state,
+            &db,
+            &repository,
+            &project_id,
+            &session_id,
+        );
+    }
     let projects = repository
         .with_project_metadata(|projects| {
             projects
@@ -269,10 +301,25 @@ fn look_over(state: &AppState) -> Result<(Vec<Seen>, Vec<(String, String)>), Str
         .list_sessions_excluding_stopped(None)
         .map_err(|error| error.message)?;
     let threads = crate::coordinators::ThreadSessions::read(&db);
+    // A subworker with no coordinator above it asks here like an ordinary chat
+    // (CDXC:SubworkerSessions 2026-12-24 in agents/subworker_links/mod.rs).
+    let own: Vec<_> = crate::agents::subworker_links::list_subworker_links(&db)
+        .into_iter()
+        .filter(|link| !link.is_remote())
+        .filter(|link| {
+            crate::agents::subworker_links::coordinator_above(&db, &link.opener_key()).is_none()
+        })
+        .map(|link| link.key())
+        .collect();
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let seen = sessions
         .iter()
-        .filter(|session| !threads.contains(session))
+        .filter(|session| {
+            !threads.contains(session)
+                || own.iter().any(|(project, id)| {
+                    text(session, "projectId") == project && text(session, "sessionId") == id
+                })
+        })
         .filter_map(|session| {
             let key = (
                 text(session, "projectId").to_string(),
@@ -372,4 +419,27 @@ pub(crate) fn offer_print(item: &Value) -> String {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     offer_of(item).hash(&mut hasher);
     format!("{:016x}", hasher.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_that_could_not_be_read_keeps_its_rows_and_is_tried_again_soon() {
+        let rows = json!({ "pings": [{ "id": "work-ask:W1:Q9" }], "finished": [], "snoozed": [] });
+        let read = Kept::after(Some(Some(rows.clone())), 1, None);
+        assert!(!read.is_due(1, RECHECK * 10));
+        assert!(read.is_due(2, Duration::ZERO));
+
+        let failed = Kept::after(None, 2, Some(read));
+        assert_eq!(failed.items, Some(rows));
+        assert!(!failed.is_due(2, Duration::ZERO));
+        assert!(failed.is_due(2, RETRY));
+
+        // Read again, and nothing is open any more.
+        let empty = Kept::after(Some(None), 2, Some(failed));
+        assert_eq!(empty.items, None);
+        assert!(!empty.is_due(2, RECHECK * 10));
+    }
 }

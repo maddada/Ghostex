@@ -68,11 +68,6 @@ pub(super) fn founder_of(lane: &str) -> Option<&str> {
     (count.chars().all(|digit| digit.is_ascii_digit()) && !key.is_empty()).then_some(key)
 }
 
-/// Whether `lane` is the id of the lane a project has when nobody puts it in another.
-pub fn is_project_lane_id(lane: &str) -> bool {
-    founder_of(lane).is_some()
-}
-
 /// The id of a lane made from nothing, from a token no other lane has.
 pub fn made_lane_id(token: &str) -> String {
     format!("{MADE_LANE}{token}")

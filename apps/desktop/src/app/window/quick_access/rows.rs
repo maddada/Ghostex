@@ -5,6 +5,7 @@
 //! search matched by its chat words adds a second line with those words. Rows carry no
 //! buttons of their own; what a row can do lives in its actions menu (right-click, or the footer's
 //! Actions panel), which the controller builds (packages/gx-core/src/quick_access/).
+use super::super::native_modal_kit::{LETTERED_MARK_SIZE, MODAL_MONO_FONT, lettered_mark};
 use super::chrome::{
     asset_icon_path, quick_access_icon, quick_access_keycap, quick_access_tooltip,
 };
@@ -111,7 +112,7 @@ fn glyph_tile(p: &QuickAccessPalette, icon: &QuickAccessIcon) -> AnyElement {
 
 /// Title and muted subtitle on one baseline. The subtitle gives way first.
 fn row_text(p: &QuickAccessPalette, title: &str, subtitle: &str) -> gpui::Div {
-    row_text_marked(p, title, subtitle, &QuickAccessIcon::None, &[])
+    row_text_marked(p, title, subtitle, &QuickAccessIcon::None, "", &[])
 }
 
 /// An armed row's "Are you sure?" (gx-core confirm_in_place.rs): in the destructive red, bold,
@@ -227,6 +228,7 @@ fn row_text_marked(
     title: &str,
     subtitle: &str,
     subtitle_icon: &QuickAccessIcon,
+    subtitle_letters: &str,
     title_highlights: &[[usize; 2]],
 ) -> gpui::Div {
     let marked = !matches!(subtitle_icon, QuickAccessIcon::None);
@@ -269,7 +271,25 @@ fn row_text_marked(
                 .gap(px(4.0))
                 .items_center()
                 .self_center()
-                .child(quick_access_icon(subtitle_icon, 12.0, p.muted))
+                .child({
+                    // A computer's icon, as large with letters as without, in a 12px line.
+                    let icon = quick_access_icon(subtitle_icon, LETTERED_MARK_SIZE, p.muted);
+                    div()
+                        .flex_shrink_0()
+                        .my(px((12.0 - LETTERED_MARK_SIZE) / 2.0))
+                        .child(if subtitle_letters.is_empty() {
+                            icon
+                        } else {
+                            lettered_mark(
+                                icon,
+                                subtitle_letters.to_string(),
+                                hsla(p.muted),
+                                MODAL_MONO_FONT,
+                                1.0,
+                            )
+                            .into_any_element()
+                        })
+                })
                 .child(text)
         }))
 }
@@ -296,36 +316,15 @@ fn status_dot(p: &QuickAccessPalette, lit: bool) -> gpui::Div {
         .bg(hsla(if lit { p.status_dot_open } else { p.status_dot }))
 }
 
-/// A formatted accelerator (`⌘⇧T`, `Ctrl+Shift+T`) as one keycap per key.
+/// A row's hotkey, as plain key icons (CDXC:Hotkeys 2026-12-24 in settings-catalog key_icons.rs).
 pub(crate) fn hotkey_keycaps(p: &QuickAccessPalette, label: &str) -> AnyElement {
-    let mut keys: Vec<String> = Vec::new();
-    if label.contains('+') && label.chars().count() > 1 {
-        keys.extend(
-            label
-                .split(['+', ' '])
-                .filter(|part| !part.is_empty())
-                .map(str::to_string),
-        );
-    } else {
-        // Mac labels have no separator: a symbol is its own key, a run of letters or digits (`F12`) is one key.
-        for character in label.chars().filter(|character| !character.is_whitespace()) {
-            match keys.last_mut() {
-                Some(last)
-                    if character.is_ascii_alphanumeric()
-                        && last
-                            .chars()
-                            .all(|previous| previous.is_ascii_alphanumeric()) =>
-                {
-                    last.push(character)
-                }
-                _ => keys.push(character.to_string()),
-            }
-        }
-    }
-    h_flex()
+    div()
         .flex_shrink_0()
-        .gap(px(3.0))
-        .children(keys.iter().map(|key| quick_access_keycap(p, key)))
+        .whitespace_nowrap()
+        .text_size(px(13.0))
+        .line_height(px(20.0))
+        .text_color(hsla(p.muted))
+        .child(SharedString::from(label.to_string()))
         .into_any_element()
 }
 
@@ -422,6 +421,7 @@ pub(crate) fn quick_access_row<V: 'static>(
             icon,
             project_label,
             computer_icon,
+            computer_letters,
             file_size,
             file_size_loading,
             time,
@@ -445,7 +445,14 @@ pub(crate) fn quick_access_row<V: 'static>(
         .when(chat_match.is_some(), |this| this.h_auto().py(px(6.0)))
         .child(glyph_tile(p, icon))
         .child({
-            let line = row_text_marked(p, title, project_label, computer_icon, title_highlights);
+            let line = row_text_marked(
+                p,
+                title,
+                project_label,
+                computer_icon,
+                computer_letters,
+                title_highlights,
+            );
             match chat_match {
                 Some(found) => gpui_component::v_flex()
                     .flex_1()

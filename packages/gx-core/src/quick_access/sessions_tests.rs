@@ -170,6 +170,11 @@ fn restores(effects: &[QuickAccessEffect]) -> Vec<String> {
         .iter()
         .filter_map(|effect| match effect {
             QuickAccessEffect::Post(message) if message["type"] == "restorePreviousSession" => {
+                // What the row says while the chat comes back.
+                assert!(message["title"]
+                    .as_str()
+                    .is_some_and(|title| !title.is_empty()));
+                assert_eq!(message["agentIcon"], "claude");
                 message["historyId"].as_str().map(str::to_string)
             }
             _ => None,

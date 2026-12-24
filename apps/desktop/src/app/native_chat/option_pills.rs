@@ -189,35 +189,23 @@ fn pill(
             })
         };
         item = item.child(match indicator {
-            Some(indicator) => div()
-                .relative()
-                .flex_shrink_0()
-                .mr(px(2.0 * scale))
-                .size(px(19.2 * scale))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(logo.absolute().size_full().opacity(0.3))
-                .child(
-                    div()
-                        .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_size(px(
-                            crate::app::window::native_modal_kit::UI_TEXT_MARK * scale
-                        ))
-                        .line_height(px(9.9 * scale))
-                        .text_color(if icon == "codex" {
-                            gpui::Hsla::from(gpui::rgb(if appearance.light {
-                                0x285b8c
-                            } else {
-                                0x7db8fb
-                            }))
-                        } else {
-                            appearance.muted
-                        })
-                        .child(indicator.to_owned()),
-                )
-                .children(issue_dot()),
+            Some(indicator) => crate::app::window::native_modal_kit::lettered_mark(
+                logo.size_full(),
+                indicator.to_owned(),
+                if icon == "codex" {
+                    gpui::Hsla::from(gpui::rgb(if appearance.light {
+                        0x285b8c
+                    } else {
+                        0x7db8fb
+                    }))
+                } else {
+                    appearance.muted
+                },
+                crate::app::native_chat::fonts::CHAT_MONO,
+                scale,
+            )
+            .mr(px(2.0 * scale))
+            .children(issue_dot()),
             None => div()
                 .relative()
                 .flex_shrink_0()

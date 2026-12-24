@@ -591,84 +591,45 @@ impl ClaudeActivityReporter {
         };
         let (tx, rx) = mpsc::channel::<()>();
         thread::spawn(move || {
-            while rx.recv().is_ok() {
-                while rx.try_recv().is_ok() {}
-                let (act, sid, perm, interrupted, stop_error) = {
-                    let s = state.lock().unwrap_or_else(|p| p.into_inner());
-                    ep.no_model_turn
-                        .store(s.turn_ran_no_model, Ordering::Relaxed);
-                    let front = s
-                        .pending_requests
-                        .front()
-                        .map(|p| p.to_activity_permission());
-                    let act = if front.is_some() {
-                        "attention"
-                    } else if s.working {
-                        "working"
-                    } else {
-                        "idle"
+            super::activity_report::deliver_reports(
+                &rx,
+                &super::activity_report::RETRY_DELAYS,
+                super::activity_report::newest,
+                |()| {
+                    let (act, sid, perm, interrupted, stop_error) = {
+                        let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        ep.no_model_turn
+                            .store(s.turn_ran_no_model, Ordering::Relaxed);
+                        let front = s
+                            .pending_requests
+                            .front()
+                            .map(|p| p.to_activity_permission());
+                        let act = if front.is_some() {
+                            "attention"
+                        } else if s.working {
+                            "working"
+                        } else {
+                            "idle"
+                        };
+                        (
+                            act,
+                            s.native_session_id.clone(),
+                            front,
+                            s.last_turn_interrupted,
+                            s.last_turn_stop_error.clone(),
+                        )
                     };
-                    (
+                    ep.report_activity_with_error(
+                        "claude",
                         act,
-                        s.native_session_id.clone(),
-                        front,
-                        s.last_turn_interrupted,
-                        s.last_turn_stop_error.clone(),
+                        sid.as_deref(),
+                        None,
+                        perm.as_ref(),
+                        interrupted,
+                        stop_error.as_deref(),
                     )
-                };
-                let mut ok = ep.report_activity_with_error(
-                    "claude",
-                    act,
-                    sid.as_deref(),
-                    None,
-                    perm.as_ref(),
-                    interrupted,
-                    stop_error.as_deref(),
-                );
-                for delay_ms in [500u64, 1_000, 2_000] {
-                    if ok {
-                        break;
-                    }
-                    match rx.recv_timeout(Duration::from_millis(delay_ms)) {
-                        Ok(()) => break,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            let (act, sid, perm, interrupted, stop_error) = {
-                                let s = state.lock().unwrap_or_else(|p| p.into_inner());
-                                ep.no_model_turn
-                                    .store(s.turn_ran_no_model, Ordering::Relaxed);
-                                let front = s
-                                    .pending_requests
-                                    .front()
-                                    .map(|p| p.to_activity_permission());
-                                let act = if front.is_some() {
-                                    "attention"
-                                } else if s.working {
-                                    "working"
-                                } else {
-                                    "idle"
-                                };
-                                (
-                                    act,
-                                    s.native_session_id.clone(),
-                                    front,
-                                    s.last_turn_interrupted,
-                                    s.last_turn_stop_error.clone(),
-                                )
-                            };
-                            ok = ep.report_activity_with_error(
-                                "claude",
-                                act,
-                                sid.as_deref(),
-                                None,
-                                perm.as_ref(),
-                                interrupted,
-                                stop_error.as_deref(),
-                            );
-                        }
-                    }
-                }
-            }
+                },
+            );
         });
         Self { tx: Some(tx) }
     }
@@ -1874,6 +1835,21 @@ fn spawn_and_init_claude(
                                         target_out.as_ref(),
                                         msg.get("uuid").and_then(Value::as_str),
                                     );
+                                }
+                            } else if let Some(change) = msg.as_object().and_then(
+                                crate::session_chat_claude_model_change::claude_model_change,
+                            ) {
+                                // Claude moved the chat to another model after a refusal: the chat
+                                // box names it now, not only once a reply from it has landed.
+                                let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                let model = crate::agent_model_catalog::preserve_claude_1m_context(
+                                    s.current_model.as_deref(),
+                                    &change.to,
+                                    s.usage_window_size,
+                                );
+                                if s.current_model.as_deref() != Some(model.as_str()) {
+                                    s.current_model = Some(model);
+                                    super::options_changed::notify();
                                 }
                             } else if subtype == Some("background_tasks_changed") {
                                 let running = msg

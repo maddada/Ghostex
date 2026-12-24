@@ -48,8 +48,27 @@ they ask for one.
    ```
 
    `set` sends the change through the running desktop app, so it is applied
-   exactly like a save in the Settings modal and the command prints the old and
+   exactly like a save in the Settings window and the command prints the old and
    new value once the app has written it. Report that line to the user.
+
+   Some things are not settings keys and have a command of their own:
+
+   ```bash
+   ghostex features [on|off <name>]           # features and installed extensions
+   ghostex coordinator setup threads simple --agent codex   # which model new threads use
+   ghostex agents default claude --model opus --effort high # what its new chats start on
+   ghostex agents hide <agent>                # hide an agent nobody uses
+   ghostex projects close --unused-for 30d    # tidy the sidebar (chats stay)
+   ghostex spaces                             # Spaces: create, rename, delete, add, remove
+   ghostex notifications clear --before today # clear what is finished
+   ghostex open-page usage                    # an Open button for a page of the app
+   ghostex computers rename Studio            # this computer's name (also: icon, wake, reconnect)
+   ghostex phones                             # is the phone app up to date
+   ghostex changes                            # everything agents changed; undo <number>
+   ```
+
+   Turning a feature on, changing thread models and waking a computer show the
+   user one card to approve. Never approve it for them.
 
 4. To restyle Ghostex ("make it darker", "a blue theme", "more see-through",
    "a bigger font"), use `ghostex theme`. It changes the look settings of
@@ -99,7 +118,8 @@ they ask for one.
      opacity); `default` puts the theme's own back. To tone
      lines down, lower `border` and `divider` a point or two; to make grey
      text easier to read, raise `mutedText`. The user also finds them in
-     Settings > Themes > Fine-tune colours. They change the computer and the
+     Settings > Themes > Power User Flags > Fine-tune colours (shown on Experience >
+     Advanced, or once one is changed). They change the computer and the
      web app, not the phone.
    - Only the settings and colours `read` lists can change: say so instead of
      editing files for anything else.
@@ -156,7 +176,7 @@ they ask for one.
    guide promises is
    missing from the playbook, say so: a coordinator only learns it from there.
    Threads on another computer need that computer connected in Settings >
-   Devices > Saved computers with Agent access on (`ghostex computers` lists
+   Devices > Computers this machine connects to with Agent access on (`ghostex computers` lists
    them) and Ghostex 10.44 or later on both computers.
 
    To check a connection, open Settings > Devices, or run
@@ -204,7 +224,7 @@ they ask for one.
 - Never edit `native-sidebar-settings.json`, the Ghostty config, or any other
   Ghostex file directly. If `ghostex settings set` says the desktop app is not
   running, tell the user to open Ghostex and offer to retry.
-- Use the app's own names: Code, Browser, Beads (once Kanban), Automate, Files
+- Use the app's own names: VS Code, Browser, Beads (once Kanban), Automate, Files
   and Changes are views in the side panel; Quick Access is Cmd+Shift+P; Session Chat is the chat
   view of an agent session. Say "computer", not "Mac", unless the feature is
   macOS-only.

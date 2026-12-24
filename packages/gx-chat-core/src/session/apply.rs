@@ -386,7 +386,7 @@ pub(crate) fn apply_server_queue_versioned(
         .is_some_and(|known| known != queue)
         || (state.session.server_queue_prompts.is_none()
             && state.session.queue_prompts.as_deref() != Some(queue));
-    let optimistically_diverged = state.composer.queue_mutation.is_none()
+    let optimistically_diverged = state.composer.queue_mutations.is_empty()
         && !crate::questions::inline_answers::has_pending_queue_updates(state)
         && state.session.queue_prompts.as_deref() != Some(queue);
     if !force
@@ -413,8 +413,9 @@ pub(crate) fn apply_server_queue_versioned(
         // heartbeats while ensuring in-flight updates still project any missing edits.
         return false;
     }
-    if state.session.queue_prompts.as_deref() != Some(queue) {
-        *state.session.queue_prompts = Some(queue.to_vec());
+    let shown = crate::composer::queue_press::project(state, queue);
+    if state.session.queue_prompts.as_deref() != Some(shown.as_slice()) {
+        *state.session.queue_prompts = Some(shown);
         state.messages.new_composition_identity();
     }
     crate::questions::inline_answers::on_server_queue_prompts(state);
@@ -558,6 +559,12 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
     );
     state.session.available_agents = result.available_agents.clone();
     state.session.chat_agents = result.chat_agents.clone();
+    // A snapshot synthesized from a read names the agents alone.
+    match result.chat_stays {
+        Some(stays) => state.session.chat_stays = stays,
+        None if result.chat_agents.is_none() => state.session.chat_stays = false,
+        None => {}
+    }
     state.session.agent_fields_known = true;
     state.session.switchable_agents = result
         .switchable_agents

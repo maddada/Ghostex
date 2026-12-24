@@ -95,6 +95,8 @@ pub fn carry_coordinator_to_restored_session(
             params![from.0, from.1, to.0, to.1, timestamp],
         )
         .map_err(sql_error)?;
+    crate::agents::subworker_links::carry_subworker_links(&transaction, from, to)
+        .map_err(sql_error)?;
     // CDXC:Secrets 2026-12-22 WHY: the chat's secret lines are keyed by session too, so a restored
     // chat would lose them.
     crate::secret_requests::carry_lines_to_restored_session(&transaction, from, to)

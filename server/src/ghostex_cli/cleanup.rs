@@ -26,7 +26,7 @@ USAGE
 Notes:
   - `preview` is always read-only and never deletes files, worktrees, or branches.
   - `archive` defaults to `--dry-run` unless `--apply` is explicitly passed; archived chats stay
-    searchable in Previous Sessions and restorable with `ghostex cleanup restore`.
+    in Quick Access > Sessions > Closed and restorable with `ghostex cleanup restore`.
   - `grant`, `revoke`, and `policy` updates require the owner at their own device.
 ";
 

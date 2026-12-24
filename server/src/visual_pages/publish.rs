@@ -276,6 +276,10 @@ fn publish_page_detailed(
     route_worker_to_coordinator: bool,
     replaces: &[String],
 ) -> Result<PublishOutcome, PublishError> {
+    // Here too, so an older `ghostex` or another computer's page cannot get past it.
+    if let Some(refusal) = super::doubled_page_refusal(html) {
+        return Err(PublishError::Refused(refusal));
+    }
     let raw_publisher = session_ref
         .map(crate::agent_hooks::probing::parse_global_session_ref)
         .and_then(|parts| match parts {
@@ -919,6 +923,36 @@ pub(crate) fn visual_block_for_published_page(port: u16, summary: &PublishedPage
         page["awaitsSeen"] = json!(true);
     }
     format!("```visual\n{}\n```", json!({ "page": page }))
+}
+
+/// Fills in, for the pages from before the Inbox's Review section that still wait to be read,
+/// whether they show pictures. Blocking.
+pub(crate) fn note_pictures_of_unread_pages(gxserver_state_dir: &std::path::Path) {
+    let Ok(files) = std::fs::read_dir(super::store::visual_pages_dir(gxserver_state_dir)) else {
+        return;
+    };
+    for file in files.flatten() {
+        let name = file.file_name();
+        let Some(id) = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(".json"))
+            .filter(|id| super::store::is_page_id(id))
+        else {
+            continue;
+        };
+        let waits = super::store::read_record(gxserver_state_dir, id).is_some_and(|record| {
+            record["awaitsSeen"] == true
+                && record["hasPictures"] != true
+                && record["retiredAt"].is_null()
+                && record["answeredAt"].is_null()
+        });
+        if waits
+            && super::store::read_page(gxserver_state_dir, id)
+                .is_some_and(|html| shows_pictures(&String::from_utf8_lossy(&html)))
+        {
+            let _ = super::store::note_has_pictures(gxserver_state_dir, id);
+        }
+    }
 }
 
 /// Whether the agent's page holds a picture or a video of its own (an inline drawing or an icon is

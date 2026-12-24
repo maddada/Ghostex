@@ -15,7 +15,6 @@ difference.
 */
 
 mod attach_metadata;
-mod chat_places;
 mod cli_session;
 mod command;
 mod human_list;
@@ -28,7 +27,6 @@ mod search;
 mod summary_memo;
 
 pub use attach_metadata::*;
-use chat_places::*;
 use cli_session::*;
 pub use command::*;
 use human_list::*;

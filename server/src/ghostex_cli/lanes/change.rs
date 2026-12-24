@@ -1,7 +1,7 @@
 //! The verbs that change the lanes. Each sends one request, so it is listed and undone as one
 //! change, and prints gxserver's sentence for it.
 
-use ghostex_gx_core::flow_lanes::{is_project_lane_id, FlowEdit, FlowSpaceRef};
+use ghostex_gx_core::flow_lanes::{FlowEdit, FlowSpaceRef};
 use serde_json::{json, Value};
 
 use crate::ghostex_cli::args::{multi_value_flag, Flags, ParsedArgs};
@@ -175,15 +175,8 @@ pub(super) fn add(parsed: &ParsedArgs) -> CliResult<()> {
     let wanted = argument(parsed, 0, "a lane")?;
     argument(parsed, 1, "a project or a chat")?;
     let loaded = load()?;
-    let found = loaded.lane(wanted).map(|lane| lane.id.clone());
+    let lane = loaded.lane(wanted)?.id.clone();
     let (projects, chats) = items(&loaded, &parsed.rest[1..])?;
-    // A project in a Group is in the Group's lane, but Ghostex Classic and the phone list a chat with
-    // the very project it was put with, so for chats the project's own lane id is kept as it is.
-    let is_project = is_project_lane_id(wanted) && projects.is_empty();
-    let lane = found.or_else(|error| match is_project {
-        true => Ok(wanted.to_string()),
-        false => Err(error),
-    })?;
     let mut edits = Vec::new();
     if !projects.is_empty() {
         edits.push(FlowEdit::PutProjects {
@@ -212,20 +205,7 @@ pub(super) fn own(parsed: &ParsedArgs) -> CliResult<()> {
     let to_space = to_space.map(|space| loaded.space(space)).transpose()?;
     let token = uuid::Uuid::new_v4().simple().to_string();
     let lane = ghostex_gx_core::flow_lanes::made_lane_id(&token);
-    // The chat of a computer that is away is known by its full ref alone, as the app takes it from
-    // the list it still shows; without `--above` or `--below` nothing else is needed.
-    let is_away = chat
-        .split_once(':')
-        .is_some_and(|(server, _)| loaded.away.iter().any(|away| away == server));
-    let unseen = (is_away && target.is_none()).then(|| {
-        vec![FlowEdit::Own {
-            chat: chat.clone(),
-            lane: Some(lane.clone()),
-            space: None,
-        }]
-    });
-    let edits = loaded.list.own_lane(&chat, lane, target);
-    let edits = edits.or(unseen).ok_or_else(|| {
+    let edits = loaded.list.own_lane(&chat, lane, target).ok_or_else(|| {
         CliError::Other(
             "That chat is not in the lanes right now, so it can't get one of its own.".to_string(),
         )

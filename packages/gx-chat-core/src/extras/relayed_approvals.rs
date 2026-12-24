@@ -28,6 +28,9 @@ pub struct RelayedApprovalsState {
     pub sent: BTreeMap<String, String>,
     /// The last refusal of each card, by key.
     pub errors: BTreeMap<String, String>,
+    /// Open cards gxserver said are over ("Already allowed by Autopilot."), by key, with when each
+    /// was asked: they show nowhere while a frame still lists them.
+    pub over: BTreeMap<String, String>,
     /// A thread's chat: the newest "Approved from <coordinator>" answer seen, by its time and
     /// words, and until when its settled dock row shows (`extras::dock_approvals`).
     pub line_key: Option<String>,
@@ -815,6 +818,17 @@ fn report_anchors(state: &ChatState) -> BTreeMap<String, String> {
 /// them, CDXC:Coordinators 2026-12-05 in server/src/coordinators/panel.rs). Open ones first, oldest
 /// asked first, then the ended ones, newest first, as gxserver orders each list.
 pub(crate) fn relayed_cards(state: &ChatState) -> Vec<Value> {
+    let over = &state.extras.relayed_approvals.over;
+    let mut cards = listed_cards(state);
+    cards.retain(|card| {
+        text(card, "status") != "open"
+            || over.get(text(card, "key")).map(String::as_str) != Some(text(card, "askedAt"))
+    });
+    cards
+}
+
+/// [`relayed_cards`] as gxserver lists them, with the ones it since said are over.
+fn listed_cards(state: &ChatState) -> Vec<Value> {
     let Some(threads) = state.session.coordinator_threads.as_deref() else {
         return Vec::new();
     };
@@ -1029,6 +1043,12 @@ fn choice_hint(card: &Value, choice: &Choice) -> String {
     };
     let label = choice.label.to_lowercase();
     match choice.answer["kind"].as_str().unwrap_or_default() {
+        // A thread on another computer goes on in a new one there.
+        "switchAgent"
+            if card["switchAgent"]["inPlace"] == true && text(card, "serverId").is_empty() =>
+        {
+            "Same thread, with everything said so far".to_string()
+        }
         "switchAgent" => format!(
             "A new {} thread picks up the work done so far",
             card["switchAgent"]["label"].as_str().unwrap_or("agent")
@@ -1178,13 +1198,22 @@ pub(crate) fn open_card_of(state: &ChatState, session_id: &str) -> String {
 }
 
 /// Takes the answer to [`answer`]: applied, keeps "answered here" until gxserver's frame says the
-/// card ended; refused, rolls back the optimistic answer so the card returns open with its error.
-/// `false` when `request_id` is not one.
-pub fn settle(state: &mut ChatState, request_id: u64, answer: Result<&Value, String>) -> bool {
+/// card ended; refused, rolls back the optimistic answer so the card returns open with its error,
+/// or takes the card away when its approval is over. `None` when `request_id` is not one.
+///
+/// CDXC:Coordinators 2026-12-24 WHY: the Inbox row and the pill have no room for a card's error, so a refused Allow there looked like a press that did nothing and was pressed four times. Every refusal is also said in a notice.
+pub fn settle(
+    state: &mut ChatState,
+    request_id: u64,
+    answer: Result<&Value, String>,
+) -> Option<Vec<Effect>> {
+    let (key, label) = state.extras.relayed_approvals.calls.remove(&request_id)?;
+    let asked_at = listed_cards(state)
+        .iter()
+        .find(|card| text(card, "key") == key && text(card, "status") == "open")
+        .map(|card| text(card, "askedAt").to_string());
     let local = &mut state.extras.relayed_approvals;
-    let Some((key, label)) = local.calls.remove(&request_id) else {
-        return false;
-    };
+    let mut effects = Vec::new();
     match answer {
         // A non-final answer (an empty label, [`answer`]) keeps the card open.
         Ok(_) if label.is_empty() => {}
@@ -1198,17 +1227,26 @@ pub fn settle(state: &mut ChatState, request_id: u64, answer: Result<&Value, Str
             } else {
                 message
             };
-            local.errors.insert(key, message);
+            let over = ghostex_gx_protocol::over_approval::is_over(&message);
+            effects.push(Effect::Toast {
+                level: if over { "info" } else { "error" }.to_string(),
+                message: message.clone(),
+            });
+            if !over {
+                local.errors.insert(key, message);
+            } else if let Some(asked_at) = asked_at {
+                local.over.insert(key, asked_at);
+            }
             state.core.request_publish();
         }
     }
-    true
+    Some(effects)
 }
 
 /// Forgets what this client sent for cards gxserver no longer lists open, while preserving any
 /// in-flight call and protecting against older servers that omit `inboxVersion`.
 pub fn receive(state: &mut ChatState) {
-    let open: Vec<String> = relayed_cards(state)
+    let open: Vec<String> = listed_cards(state)
         .iter()
         .filter(|card| text(card, "status") == "open")
         .map(|card| text(card, "key").to_string())
@@ -1232,6 +1270,7 @@ pub fn receive(state: &mut ChatState) {
         }
     }
     local.errors.retain(|key, _| open.contains(key));
+    local.over.retain(|key, _| open.contains(key));
     local.autopilot_left.retain(|key| open.contains(key));
 }
 
@@ -1379,7 +1418,7 @@ mod tests {
             10
         )
         .is_none());
-        assert!(settle(&mut state, 9, Ok(&json!({}))));
+        assert!(settle(&mut state, 9, Ok(&json!({}))).is_some());
         assert_eq!(
             project(&state, &crate::state::ChatContext::default())[0]["status"],
             "answeredHere"

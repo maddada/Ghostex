@@ -212,6 +212,7 @@ impl GhostexGpuiApp {
                 }
             } else if let Some(task) = self.gx_store_start_lifecycle(&message, cx) {
                 self.gx_store.sidebar_bulk.paced_legs_waited += 1;
+                let task = self.gx_store_say_going_to_sleep(&message, task, cx);
                 return Some(PacedLeg::Local(task));
             }
         }

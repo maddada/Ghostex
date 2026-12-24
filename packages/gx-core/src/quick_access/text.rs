@@ -6,7 +6,7 @@
 //! and compares NFC code points, and `Intl` does not exist (`day-labels.ts` formats by hand for that
 //! reason). The ported model reproduces QuickJS, because that is what the user saw.
 
-use crate::sidebar_view::text::{is_js_whitespace, js_trim, utf16_len};
+use crate::sidebar_view::text::{is_js_whitespace, js_trim};
 
 /// The hotkey label convention: compact glyphs on macOS, words elsewhere.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -166,73 +166,12 @@ fn normalize_hotkey_chord_text(chord: &str) -> String {
     parts.join("+")
 }
 
-/// `formatSidebarHotkeyLabel` (packages/shared/hotkey-label.ts).
+/// A hotkey as the platform's key icons.
 pub(crate) fn format_hotkey_label(hotkey: &str, platform: HotkeyPlatform) -> String {
-    normalize_hotkey_text(hotkey)
-        .split(' ')
-        .map(|chord| format_hotkey_chord(chord, platform))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn format_hotkey_chord(chord: &str, platform: HotkeyPlatform) -> String {
-    let parts: Vec<&str> = chord.split('+').collect();
-    let has_primary = parts.contains(&"cmd");
-    let separator = if platform == HotkeyPlatform::Mac {
-        ""
-    } else {
-        "+"
-    };
-    let formatted: Vec<String> = parts
-        .iter()
-        .map(|part| format_hotkey_part(part, platform, has_primary))
-        .collect();
-    formatted
-        .iter()
-        .enumerate()
-        .filter(|(index, part)| *index == 0 || formatted[index - 1] != **part)
-        .map(|(_, part)| part.as_str())
-        .collect::<Vec<_>>()
-        .join(separator)
-}
-
-fn format_hotkey_part(part: &str, platform: HotkeyPlatform, has_primary: bool) -> String {
-    if platform != HotkeyPlatform::Mac {
-        match part {
-            "cmd" => return "Ctrl".to_string(),
-            "ctrl" => return if has_primary { "Alt" } else { "Ctrl" }.to_string(),
-            "alt" => return "Alt".to_string(),
-            "shift" => return "Shift".to_string(),
-            _ => {}
-        }
-    }
-    match part {
-        "cmd" => "⌘".to_string(),
-        "ctrl" => "⌃".to_string(),
-        "alt" => "⌥".to_string(),
-        "shift" => "⇧".to_string(),
-        "up" => "↑".to_string(),
-        "right" => "→".to_string(),
-        "down" => "↓".to_string(),
-        "left" => "←".to_string(),
-        "tab" => "Tab".to_string(),
-        "enter" => "Enter".to_string(),
-        "escape" => "Esc".to_string(),
-        _ => {
-            let is_function_key = part.len() >= 2
-                && part.starts_with('f')
-                && part[1..].bytes().all(|byte| byte.is_ascii_digit());
-            if is_function_key || utf16_len(part) == 1 {
-                part.to_uppercase()
-            } else {
-                let mut characters = part.chars();
-                characters
-                    .next()
-                    .map(|first| first.to_uppercase().chain(characters).collect())
-                    .unwrap_or_default()
-            }
-        }
-    }
+    ghostex_settings_catalog::key_icons::hotkey_icons(
+        &normalize_hotkey_text(hotkey),
+        platform == HotkeyPlatform::Mac,
+    )
 }
 
 const WEEKDAYS: [&str; 7] = [

@@ -8,8 +8,8 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
-use super::bar::{DOT, RADIUS, TEXT, button, dot, face_icon, text_width, title};
-use super::stage::{CloseAsked, IslandsStage};
+use super::bar::{DOT, RADIUS, SPEAKER, TEXT, button, dot, face_icon, sound, text_width, title};
+use super::stage::{CloseAsked, Face, IslandsStage};
 use crate::app::helpers::*;
 
 const HEIGHT: f32 = 26.0;
@@ -31,20 +31,26 @@ pub(super) fn readable(title: f32, room: f32) -> bool {
 }
 
 /// A tab without its title.
-fn bare(dot: bool) -> f32 {
-    2.0 * PAD + ICON + if dot { GAP + DOT } else { 0.0 }
+fn bare(marks: f32) -> f32 {
+    2.0 * PAD + ICON + marks
+}
+
+/// The room of its dot and its speaker.
+fn marks(face: &Face) -> f32 {
+    let dot = face.dot.map_or(0.0, |_| GAP + DOT);
+    dot + sound(face).map_or(0.0, |_| GAP + SPEAKER)
 }
 
 /// How much of `room` each tab's title gets, `None` for one that has to go without. Each tab is the
-/// width of its title and whether it has a dot. While there is not enough for all, the active one
+/// width of its title and the room of its marks. While there is not enough for all, the active one
 /// comes first, and long titles give way before short ones.
-fn titles(tabs: &[(f32, bool)], active: usize, room: f32) -> Vec<Option<f32>> {
+fn titles(tabs: &[(f32, f32)], active: usize, room: f32) -> Vec<Option<f32>> {
     let between = BETWEEN * tabs.len().saturating_sub(1) as f32;
-    let bare_ones: f32 = tabs.iter().map(|(_, dot)| bare(*dot)).sum();
+    let bare_ones: f32 = tabs.iter().map(|(_, marks)| bare(*marks)).sum();
     let mut left = room - between - bare_ones;
     let whole = |i: usize| {
-        let (title, dot) = tabs[i];
-        title.min(MOST - bare(dot) - GAP)
+        let (title, marks) = tabs[i];
+        title.min(MOST - bare(marks) - GAP)
     };
     let others = (0..tabs.len()).filter(|i| *i != active);
     let mut shown = Vec::new();
@@ -79,8 +85,8 @@ impl IslandsStage {
     ) -> Vec<AnyElement> {
         let wants = tile.tabs.iter().map(|tab| {
             let face = self.face(tab.content.id);
-            face.map_or((0.0, false), |face| {
-                (text_width(&face.title, TEXT, window), face.dot.is_some())
+            face.map_or((0.0, 0.0), |face| {
+                (text_width(&face.title, TEXT, window), marks(face))
             })
         });
         let wants = wants.collect::<Vec<_>>();
@@ -106,7 +112,9 @@ impl IslandsStage {
         let face = self.face(tab.content.id)?;
         let tip = face.title.clone();
         let dotted = face.dot.is_some();
-        let width = room.map_or(bare(dotted).min(most), |room| bare(dotted) + GAP + room);
+        let width = room.map_or(bare(marks(face)).min(most), |room| {
+            bare(marks(face)) + GAP + room
+        });
         // Only an icon wide, it has no place for the button beside what selects it.
         let over = self.hovered_tab == Some(id) && !self.scene.away_from_lane();
         let closes = over && room.is_some();
@@ -114,6 +122,8 @@ impl IslandsStage {
         let end = CLOSE - if dotted { DOT } else { -GAP };
         let room = room.map(|room| if closes { room - end } else { room });
         let room = room.filter(|room| readable(whole, *room));
+        let speaker = self.speaker(tab.content.id, face, cx);
+        let speaker = speaker.filter(|_| width >= bare(marks(face)));
         let tab = div()
             .id(("tab", id.0))
             .role(Role::Tab)
@@ -164,6 +174,7 @@ impl IslandsStage {
             .children(room.map(|_| title(face, TEXT).flex_1()))
             .when(room.is_none() && closes, |tab| tab.child(div().flex_1()))
             .children(face.dot.filter(|_| !closes && width >= WITH_DOT).map(dot))
+            .children(speaker)
             .when(closes, |tab| {
                 tab.child(
                     button("tab-close", "titlebar/x.svg", 11.0, CLOSE, "Close tab", "").on_click(

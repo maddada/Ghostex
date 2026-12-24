@@ -9,6 +9,9 @@ use gpui::{Corners, CursorStyle, KeyUpEvent, MouseMoveEvent, SharedString};
 mod site_prompt;
 pub(crate) use site_prompt::{SitePromptContent, SitePromptIcon, cef_surface_for_browser};
 
+#[path = "blank_page.rs"]
+mod blank_page;
+pub(crate) use blank_page::PageStaysBlank;
 #[path = "live_video.rs"]
 mod live_video;
 #[path = "cef_surface_picture.rs"]
@@ -91,6 +94,7 @@ pub(crate) struct CefSurface {
     _frame_wake: Option<gpui::Task<()>>,
     /// Wakes `_frame_wake` when a hidden windowless surface becomes visible again.
     frame_wake_tx: Option<futures::channel::mpsc::UnboundedSender<()>>,
+    blank_check: blank_page::BlankCheck,
 }
 
 impl CefSurface {
@@ -357,6 +361,7 @@ impl CefSurface {
             page_pointer_down: std::cell::RefCell::new(None),
             _frame_wake: frame_wake,
             frame_wake_tx,
+            blank_check: Default::default(),
         }
     }
 
@@ -441,6 +446,10 @@ impl CefSurface {
 
     pub(crate) fn go_forward(&mut self) {
         self.browser.go_forward();
+    }
+
+    pub(crate) fn set_muted(&mut self, muted: bool) {
+        self.browser.set_muted(muted);
     }
 
     pub(crate) fn reload(&mut self) {
@@ -742,6 +751,16 @@ impl CefSurface {
 
     pub(crate) fn focus(&mut self) {
         self.browser.focus();
+    }
+
+    /// Whether the page has the keyboard, for a caller that borrows it and gives it back.
+    pub(crate) fn has_keyboard(&self) -> bool {
+        self.browser.owns_native_focus()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn owns_native_focus(&self) -> bool {
+        self.browser.owns_native_focus()
     }
 
     #[cfg(target_os = "macos")]
@@ -1220,6 +1239,9 @@ impl CefElement {
             crate::cef::note_windowless_frame();
         }
         if bounds.size.width > px(0.0) && bounds.size.height > px(0.0) {
+            if view.frames().picture_missing() {
+                CefSurface::check_for_blank_page(&self.parent, cx);
+            }
             let view = view.clone();
             crate::cef::arm_blank_page_watchdog(
                 cx,

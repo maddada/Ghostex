@@ -480,6 +480,25 @@ wrap_request_handler! {
     }
 
     impl RequestHandler {
+        fn on_render_process_terminated(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            status: cef::TerminationStatus,
+            error_code: c_int,
+            _error_string: Option<&CefString>,
+        ) {
+            crate::support_logs::append(
+                crate::support_logs::GpuiSupportLog::CrashReports,
+                "gpui.cefSurface.pageCrashed",
+                serde_json::json!({ "status": status.get_raw(), "errorCode": error_code }),
+            );
+            if let Some(handler) = &self.page_metadata_handler {
+                let out_of_memory = status == cef::TerminationStatus::PROCESS_OOM
+                    || status == cef::TerminationStatus::EVICTED_FOR_MEMORY;
+                handler(BrowserPageMetadataEvent::Crashed { out_of_memory });
+            }
+        }
+
         fn on_before_browse(
             &self,
             browser: Option<&mut cef::Browser>,

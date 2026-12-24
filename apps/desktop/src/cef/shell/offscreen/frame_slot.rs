@@ -142,6 +142,9 @@ pub struct FrameSlot {
     shown: AtomicBool,
     /// A frame larger than Chromium's 1x1 placeholder came (`drew_page`).
     drew: AtomicBool,
+    /// The latest GPU frame could not be drawn, so the page shows an old picture or none
+    /// (`note_lost_frame`).
+    lost: AtomicBool,
 }
 
 impl FrameSlot {
@@ -201,6 +204,18 @@ impl FrameSlot {
         self.drew.load(Ordering::Acquire)
     }
 
+    /// A frame came that could not be kept (`gpu_frames/`). Wakes the element, whose blank page
+    /// check (app/element/blank_page.rs) looks whether the page gets over it.
+    pub(super) fn note_lost_frame(&self) {
+        self.lost.store(true, Ordering::Release);
+        self.wake();
+    }
+
+    /// The page has no picture, or none of what it shows now.
+    pub fn picture_missing(&self) -> bool {
+        !self.drew_page() || self.lost.load(Ordering::Acquire)
+    }
+
     /// Changes with every frame pushed.
     pub fn generation(&self) -> u64 {
         self.pushed.load(Ordering::Relaxed)
@@ -211,6 +226,7 @@ impl FrameSlot {
         self.pushed.fetch_add(1, Ordering::Relaxed);
         let (width, height) = frame.size();
         self.note_drawn(width, height);
+        self.lost.store(false, Ordering::Release);
         {
             let mut state = self.state();
             state.gpu = Some(frame);

@@ -946,6 +946,11 @@ fn build_session(
         Value::from(row.queued_prompt_failed_count.unwrap_or(0)),
     );
     insert_optional(&mut details, "timerLabel", timer_label);
+    insert_optional(
+        &mut details,
+        "workLabel",
+        row.work_in_progress.map(|work| work.label().to_string()),
+    );
     insert_optional(&mut details, "lastInteractionLabel", last_interaction_label);
     let delayed = row.delayed_send.as_ref();
     insert_optional(
@@ -1220,6 +1225,7 @@ pub(crate) fn insert_coordinator_nesting(
                 "older": nesting.older_threads,
                 "olderShown": nesting.older_threads_shown,
                 "finished": nesting.finished_threads,
+                "olderAreSubworkers": nesting.older_are_subworkers,
                 "cleanupOffers": nesting.cleanup_offers,
                 "autoCleaned": nesting.auto_cleaned,
                 "autoCleanedUndo": nesting.auto_cleaned_undo,

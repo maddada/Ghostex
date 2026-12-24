@@ -341,6 +341,9 @@ pub struct GroupCore {
     pub folded_worktrees: Vec<FoldedWorktree>,
     /// The group is a lane of Ghostex Flow, or its chats without one (`lanes.rs`).
     pub lane: Option<LaneView>,
+    /// The one most urgent dot of all its chats, also of those a tag filter leaves out
+    /// (`narrow_column.rs`).
+    pub all: FoldedStatus,
 }
 
 /// What a lane's header draws, where a project's has its icon and its folder's facts.
@@ -652,6 +655,8 @@ pub struct RowNesting {
     /// On a coordinator row: how many of its older threads are finished (`is_finished_thread`);
     /// when they all are, its older-threads row reads "N finished threads".
     pub finished_threads: u16,
+    /// Every one of its older threads is a subworker, so that row says subworkers.
+    pub older_are_subworkers: bool,
     /// On a coordinator row: its threads whose merged-PR Clean up / Keep offer its banner answers
     /// for all of them at once (server/src/server/work_cleanup_threads.rs).
     pub cleanup_offers: u16,
@@ -760,6 +765,18 @@ impl FoldedStatus {
             self.attention = false;
         }
         self.background_work |= row.shows_background_work();
+    }
+
+    /// The one dot of both.
+    pub(crate) fn and(self, other: Self) -> Self {
+        Self {
+            working: self.working || other.working,
+            attention: self.attention || other.attention,
+            background_work: self.background_work || other.background_work,
+            question: self.question || other.question,
+            approval: self.approval || other.approval,
+        }
+        .most_urgent()
     }
 
     /// One dot at most: what waits for the user first, then what runs.
@@ -872,6 +889,12 @@ impl SessionRow {
     /// User: a lead session "can be collapsed/expanded in the sidebar, exactly like a coordinator's threads collapse (same control, same remembered state behaviour)", and "its child-count indicator uses exactly the coordinator's icon and style"; "The link icon is reserved for links (PRs, issues, Linear tickets), never for linked sessions." A lead folds from the coordinator's chevron, starts folded on each launch like a coordinator, and shows the crew badge with the coordinator's tones; its row keeps its agent's logo, and it still lists every linked session (no "N older threads" row). This supersedes the 2026-11-20 link-icon badge and always-open tree.
     pub fn folds_threads(&self) -> bool {
         self.is_coordinator || self.is_lead
+    }
+
+    /// Whether the row only reports to `coordinator_parent`, which neither started it nor owns it: it
+    /// stands with its own project wherever that one is put (`thread_fold.rs`, `placed_chats.rs`).
+    pub(crate) fn is_only_linked(&self) -> bool {
+        self.lead_linked && !self.is_subworker
     }
 
     /// A coordinator's own thread (not a session linked to a lead): it always shows under its
@@ -1165,6 +1188,8 @@ pub struct SessionRow {
     pub rename_failed_title: Option<String>,
     /// When that rename was given up on; a new value is a failure the title shakes for.
     pub rename_failed_at: Option<String>,
+    /// What is being done to it right now, in place of its time.
+    pub work_in_progress: Option<crate::RowWork>,
     /// Inputs of the time-based values), which the renderer formats against its own clock.
     pub timing: SessionTiming,
     /// The session facts only the row's menus and its Copy Details text read.
@@ -1191,6 +1216,12 @@ pub struct SessionRow {
     /// `coordinator_parent` is a lead, not a coordinator: the row is an ordinary session (no Mark
     /// Thread Done) whose menu offers Unlink from its lead.
     pub lead_linked: bool,
+    /// An agent in another session opened it (gxserver `isSubworker`): `coordinator_parent` is that
+    /// session, and it leaves its opener's list once finished (threads.rs `is_finished_thread`).
+    /// Under a coordinator it is a worker (`is_worker`), else an ordinary row (`lead_linked`).
+    ///
+    /// CDXC:SubworkerSessions 2026-12-24 SEE-ALSO: the user's decision in server/src/agents/subworker_links/mod.rs; apps/mobile/app/src/contract/coordinatorTree.ts (the phone's twin).
+    pub is_subworker: bool,
     /// A thread's state: `waiting`, `working`, `finished`, `sleeping`, `closed` or `done`.
     pub thread_state: Option<String>,
     /// A coordinator's threads on other computers, which the list nests under it from those

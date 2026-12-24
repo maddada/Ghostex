@@ -53,7 +53,11 @@ pub(crate) struct NativeSidebarState {
     /// rename opens once the group is in the snapshot, and its header is scrolled into view once
     /// it has been drawn (render.rs, `begin_pending_group_rename`).
     pub(crate) pending_group_rename: Option<(String, web_time::Instant)>,
+    /// A project's group and the name its rename could not save, which its next Rename opens with.
+    pub(crate) refused_project_name: Option<(String, String)>,
     pub(crate) pending_group_reveal: Option<String>,
+    /// The next draw of the docked list leaves its fill out (narrow_column.rs).
+    pub(crate) bare: bool,
     pub(crate) handled_reveal: Option<u64>,
     pub(crate) scroll_animation: Option<super::scroll::SidebarScrollAnimation>,
     pub(crate) reveal_flash: Option<(String, web_time::Instant)>,
@@ -144,8 +148,8 @@ pub(crate) struct NativeSidebarState {
     /// Counts the rail button's hovers, so a grace timer started when one ended does nothing once
     /// the pointer is back.
     pub(crate) usage_rail_hover_generation: u64,
-    /// The lane under the pointer when its header was last laid out, and where that was.
-    pub(crate) pointed_lane: Option<(String, gpui::Bounds<gpui::Pixels>)>,
+    /// Where the rows with a hint are, so that one goes with its row (hint_rows.rs).
+    pub(super) hint_rows: super::hint_rows::HintRows,
     /// Every painted session card's bounds. A tooltip captures its span the moment hover starts, so the card it belongs to must already be known then.
     pub(crate) session_card_bounds: std::collections::HashMap<String, gpui::Bounds<gpui::Pixels>>,
     /// Armed Delayed Send / Close After Done labels by sidebar session id, for every session rather than only the rows the snapshot shows (session_chat_armed_actions.rs).

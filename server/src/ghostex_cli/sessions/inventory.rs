@@ -412,8 +412,6 @@ fn cli_session_list_from(
         .and_then(|snapshot| snapshot.get("sidebarSpacesEnabled"))
         .and_then(Value::as_bool)
         != Some(false);
-    // Home leads the phone's Space row while they are on, also before there is one.
-    result.insert("sidebarSpacesEnabled".to_string(), json!(spaces_enabled));
     insert_present(
         &mut result,
         "sidebarSpaces",

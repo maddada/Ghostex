@@ -64,7 +64,7 @@ impl GhostexGpuiApp {
                         level: GpuiAppToastLevel::Info,
                         title: "Ghostex follows your display scale".to_string(),
                         description: Some(format!(
-                            "It now draws at your desktop's {percent}%, so your raised UI Scale makes everything extra large. Set UI Scale to 100%, or close this to keep it."
+                            "It now draws at your desktop's {percent}%, so your raised Scale makes everything extra large. Set Scale to 100%, or close this to keep it."
                         )),
                         action: Some(GpuiAppToastAction::ResetInterfaceScale),
                         loading: false,

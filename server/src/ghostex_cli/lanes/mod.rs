@@ -84,8 +84,6 @@ Usage:
   ghostex lanes move <lane> --above <lane> | --below <lane> | --top | --bottom
   ghostex lanes move <lane> --space <name>   (none takes it out of its Space)
   ghostex lanes add <lane> <project or chat>...
-                                    (a project's own lane id, p:..., puts a chat with that project,
-                                    also when the project is in a Group's lane)
   ghostex lanes remove <project or chat>...  A project gets its own lane, a chat goes to No project
                                     (--to-project puts chats back in their project's lane)
   ghostex lanes own <chat> [--above <lane> | --below <lane>] [--space <name>]

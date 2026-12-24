@@ -142,7 +142,7 @@ pub(crate) fn link_port(paths: &GxserverPaths, box_id: &str) -> Result<u16, Doma
     }
     let binary = crate::tailcat::resolve_client_tailcat_binary().ok_or_else(|| {
         params::wrong_state(format!(
-            "Easy Connect (tailcat {} or newer) is not installed on this computer. Install it in Settings › Devices › Easy Connect.",
+            "Easy Connect (tailcat {} or newer) is not installed on this computer. Install it in Settings › Devices › Pairing & access.",
             ghostex_paths::tailcat::TAILCAT_MIN_VERSION
         ))
     })?;

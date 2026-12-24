@@ -762,7 +762,7 @@ fn nest_guest_threads(
         .flat_map(|(index, plan)| {
             plan.rows.iter().filter_map(move |row| {
                 let key = row.row.key.clone()?;
-                (row.row.is_coordinator
+                (row.row.folds_threads()
                     && !key.machine.is_local()
                     && !row.row.coordinator_remote_threads.is_empty())
                 .then(|| (index, key, row.row.coordinator_remote_threads.clone()))
@@ -863,8 +863,6 @@ fn urgency(wait: super::view::NeedsYou) -> u8 {
     }
 }
 
-/// The machines besides this computer whose projects the list takes: every machine tab the host
-/// feeds and has loaded, never one that is this computer under another name.
 /// The computers whose projects the one list has, this one first.
 pub(super) fn machines_in_list(
     store: &PresentationStore,
@@ -874,6 +872,8 @@ pub(super) fn machines_in_list(
     std::iter::once(MachineId::Local).chain(others).collect()
 }
 
+/// The machines besides this computer whose projects the list takes: every machine tab the host
+/// feeds and has loaded, never one that is this computer under another name.
 fn guests(store: &PresentationStore, inputs: &SidebarInputs) -> Vec<Guest> {
     inputs
         .host

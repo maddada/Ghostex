@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use ghostex_gx_core::{CloseConfirmation, ProjectKey, SessionKey, resolve_sidebar_agent};
+use ghostex_gx_core::{CloseConfirmation, ProjectKey, RowWork, SessionKey, resolve_sidebar_agent};
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
@@ -97,6 +97,7 @@ impl GhostexGpuiApp {
         if let Some(stop_working) = go.stop_working {
             params["stopWorking"] = json!(stop_working);
         }
+        self.gx_store_say_row_work(&go.session, Some(RowWork::Moving), cx);
         cx.spawn(async move |this, cx| {
             let result = calls::call(
                 remote,
@@ -105,6 +106,9 @@ impl GhostexGpuiApp {
                 Some(MOVE_TIMEOUT),
             )
             .await;
+            let _ = this.update(cx, |this, cx| {
+                this.gx_store_say_row_work(&go.session, None, cx);
+            });
             let moved = match result {
                 Ok(answer) => moved_session(&answer, &go),
                 Err(error) => {

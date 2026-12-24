@@ -341,7 +341,7 @@ impl GhostexGpuiApp {
             else {
                 continue;
             };
-            row["suffix"] = Value::from(label);
+            row["keyLabel"] = Value::from(label);
         }
         Some(menu)
     }

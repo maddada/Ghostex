@@ -14,6 +14,7 @@ gpui_platform = { git = "https://github.com/zed-industries/zed" }
 gpui-component = { path = "../../.dependencies/gpui-component/crates/component", default-features = false }
 gpui-component-assets = { path = "component-assets" }
 rust-embed = { version = "8.7.2", features = ["debug-embed", "include-exclude"] }
+ghostex-islands-core = { path = "../../packages/islands-core" }
 ghostex-gx-core = { path = "../../packages/gx-core" }
 ghostex-gx-protocol = { path = "../../packages/gx-protocol" }
 ghostex-settings-catalog = { path = "../../packages/settings-catalog" }
@@ -41,6 +42,8 @@ instant = { version = "0.1", features = ["wasm-bindgen"] }
 log = "0.4"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
+# The desktop's Markdown box (native_modal_kit/markdown_box.rs) reads the text's pictures with it.
+markdown = "1"
 serde_json = "1"
 console_error_panic_hook = "0.1"
 console_log = "1.0"
