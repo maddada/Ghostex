@@ -368,7 +368,7 @@ fn gpui_app_modal_open_message_allowed_fields(
         ]),
         GpuiAppModalKind::RecentProjects => Some(&["machineId", "machineName"]),
         GpuiAppModalKind::HexSetup => Some(&["machineId"]),
-        GpuiAppModalKind::HeyGhostexSetup => Some(&["again"]),
+        GpuiAppModalKind::HeyGhostexSetup => Some(&["mode"]),
         GpuiAppModalKind::SidebarSpaceEditor => Some(&[
             "memberCollectionId",
             "memberProjectId",

@@ -360,7 +360,11 @@ pub fn named<'a>(text: &str, targets: &'a [Target]) -> Option<&'a Target> {
 /// `text` without the name at its start, for words that are already known to follow it: a name
 /// written so strangely that [`after_name_as`] misses it still goes.
 pub fn without_name<'a>(text: &'a str, like: &[String]) -> &'a str {
-    if let Some(rest) = after_name_as(text, like, true) {
+    if let Some(mut rest) = after_name_as(text, like, true) {
+        // Said twice: the first one seemed not to be heard.
+        while let Some(again) = after_name_as(rest, like, false) {
+            rest = again;
+        }
         return rest;
     }
     let words = words(text);

@@ -70,7 +70,8 @@ impl VoiceAgentTab {
     }
 
     fn set_up_hey_ghostex(&mut self, again: bool, cx: &mut Context<Self>) {
-        let open = json!({ "type": "open", "modal": "heyGhostexSetup", "again": again });
+        let mode = if again { "again" } else { "on" };
+        let open = json!({ "type": "open", "modal": "heyGhostexSetup", "mode": mode });
         store_host_message(&self.store, open, cx);
     }
 }
