@@ -16,6 +16,22 @@ pub(super) const BADGE_SIZE: f32 = 14.0;
 pub(super) const INFO_ICON: f32 = 14.0;
 
 impl ChatOptionMenuPanel {
+    /// Scrolls a row its letter picked into view, so "Are you sure?" is seen asking. It moves the
+    /// list now, not at the next paint as `scroll_to_item` does: a submenu that opens in the same
+    /// key press sits beside where its row is.
+    fn show_row(&self, index: usize) {
+        let Some(row) = self.scroll.bounds_for_item(index) else {
+            return;
+        };
+        let (view, mut offset) = (self.scroll.bounds(), self.scroll.offset());
+        if row.top() + offset.y < view.top() {
+            offset.y = view.top() - row.top();
+        } else if row.bottom() + offset.y > view.bottom() {
+            offset.y = view.bottom() - row.bottom();
+        }
+        self.scroll.set_offset(offset);
+    }
+
     fn activate(
         &mut self,
         index: usize,
@@ -584,8 +600,7 @@ impl ChatOptionMenuPanel {
                     .filter(|(index, _)| !self.row_is_armed(*index))
                 {
                     self.selected = Some(index);
-                    // A row that asks "Are you sure?" is seen asking.
-                    self.scroll.scroll_to_item(index);
+                    self.show_row(index);
                     match tile {
                         Some(tile) => {
                             self.selected_tile = tile;

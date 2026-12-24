@@ -744,6 +744,11 @@ impl CefSurface {
         self.browser.focus();
     }
 
+    /// Whether the page has the keyboard, for a caller that borrows it and gives it back.
+    pub(crate) fn has_keyboard(&self) -> bool {
+        self.browser.owns_native_focus()
+    }
+
     #[cfg(target_os = "macos")]
     pub(crate) fn native_view_contains_responder(&self, responder: *mut std::ffi::c_void) -> bool {
         self.browser

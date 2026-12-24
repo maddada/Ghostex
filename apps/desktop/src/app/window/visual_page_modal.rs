@@ -1010,7 +1010,7 @@ impl GpuiVisualPageModalWindow {
             cx.stop_propagation();
             // Escape closes the ⋯ menu or the page's right-click menu first, then the window.
             if self.more_menu.is_some() {
-                self.close_more_menu(cx);
+                self.dismiss_more_menu(cx);
                 return;
             }
             if self.dismiss_page_context_menu(cx) {
