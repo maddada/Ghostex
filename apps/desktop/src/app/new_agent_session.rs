@@ -196,7 +196,7 @@ impl GhostexGpuiApp {
     }
 
     /// New session (sidebar button, Cmd+N): immediately creates a draft in the open session's
-    /// project (or Main Hub when there is none), selects it under Drafts, and opens its empty chat
+    /// project (with none open: the one project the sidebar is filtered to, else Main Hub), selects it under Drafts, and opens its empty chat
     /// with no picker.
     pub(crate) fn start_new_agent_session(&mut self, cx: &mut gpui::Context<Self>) {
         if self.islands_on() {

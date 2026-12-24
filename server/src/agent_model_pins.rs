@@ -1163,7 +1163,7 @@ fn observe_coordinator_switch(
     if !switched {
         return;
     }
-    let is_coordinator = crate::storage::open_gxserver_database(paths)
+    let users_switch = crate::storage::open_gxserver_database(paths)
         .ok()
         .and_then(|db| {
             crate::domain::DomainRepository::new(&db, server_id)
@@ -1171,10 +1171,25 @@ fn observe_coordinator_switch(
                 .ok()
                 .flatten()
         })
-        .is_some_and(|session| runtime_is_coordinator(&session));
-    if is_coordinator {
+        .is_some_and(|session| {
+            runtime_is_coordinator(&session) && !moved_by_safety_check(family, &session)
+        });
+    if users_switch {
         record_coordinator_choice(family, pin.clone());
     }
+}
+
+/// Whether the chat runs its model because a safety check stopped Claude, not because someone
+/// picked it. BLOCKING (reads the end of the transcript); asked only when a reading changed.
+///
+/// CDXC:Coordinators 2026-12-24 DECISION:
+/// User (Q2705, "Keep my default"): the other model a safety check moved a chat to stays that chat's own. It never replaces the model the user picked for coordinators, whether Claude switched by itself or the user chose to go on with it. Before, a coordinator on Fable that was moved once made the next one start on Opus. Other chats teach no default this way: Claude's always start on a named model.
+fn moved_by_safety_check(family: &str, session: &Value) -> bool {
+    family == "claude"
+        && session
+            .pointer("/runtimeSettings/agentSessionPath")
+            .and_then(Value::as_str)
+            .is_some_and(crate::session_chat_claude_model_change::runs_on_fallback_model)
 }
 
 /// The session's `runtimeSettings` record of what it was started on.

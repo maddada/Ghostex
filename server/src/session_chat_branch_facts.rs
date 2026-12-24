@@ -21,11 +21,13 @@ pub(crate) enum LineFact {
     Queue,
     /// An explicit `last-prompt` leaf marker.
     Marker(TranscriptLeafMarker),
-    /// A tree row: its id, its parent, and whether it is a prompt that can retract a branch.
+    /// A tree row: its id, its parent, whether it is a prompt that can retract a branch, and
+    /// whether it is a start hook's row.
     Tree {
         id: Box<str>,
         parent: Option<Box<str>>,
         prompt: bool,
+        start_hook: bool,
     },
 }
 

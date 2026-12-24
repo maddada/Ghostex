@@ -828,3 +828,32 @@ fn log(
         details: Some(json!({ "projectId": project_id, "sessionId": session_id })),
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::tests::helpers::test_app_state;
+
+    /// A resumed Native Codex starts its agent at the first message only, so a switch waited for
+    /// one that never came and failed.
+    #[tokio::test]
+    async fn a_native_codex_chat_opens_at_once_after_an_account_switch() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = test_app_state(crate::paths::get_gxserver_paths(Some(
+            temp.path().to_path_buf(),
+        )));
+        let session = json!({ "projectId": "P1aaa", "sessionId": "G1bbb",
+            "runtimeSettings": { "nonCliMode": true, "acpMode": true } });
+        for (family, at_once) in [("codex", true), ("claude", false)] {
+            let command = format!("ghostex acp-host --agent {family} --resume abc");
+            let (_, files) = typed_resume_command(&state, &session, command)
+                .unwrap_or_else(|error| panic!("{family}: {}", error.message));
+            let script = std::fs::read_to_string(files.0.last().unwrap()).unwrap();
+            assert_eq!(
+                script.contains(crate::acp::OPEN_NOW_FLAG),
+                at_once,
+                "{family}: {script}"
+            );
+        }
+    }
+}
