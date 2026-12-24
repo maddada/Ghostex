@@ -9,6 +9,7 @@ use crate::unified_sidebar::UnifiedStatus;
 
 use super::document::FlowSpaceRef;
 use super::edits::{FlowChatMove, FlowEdit, FlowNames};
+use super::project_groups::{FlowGroups, FlowProjectGroup};
 
 /// A project of one computer, in the order Ghostex Classic lists it (this computer's first).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -21,6 +22,8 @@ pub struct FlowProjectInput {
     pub label: String,
     /// The Space its computer files it in.
     pub space: Option<FlowSpaceRef>,
+    /// The Group its computer has it in, which is one lane (`project_groups.rs`).
+    pub group: Option<FlowProjectGroup>,
 }
 
 /// A chat Ghostex Classic lists.
@@ -97,6 +100,8 @@ pub struct FlowList {
     pub flow: Option<FlowChat>,
     /// The ones before it, the last one used first.
     pub flow_earlier: Vec<FlowChat>,
+    /// Which lanes are Groups of today's projects, for [`super::FlowDocument::resolve_in`].
+    pub groups: FlowGroups,
     pub deadline_ms: Option<u64>,
 }
 
@@ -112,8 +117,12 @@ pub struct FlowLane {
     pub name: String,
     /// Someone named it; otherwise it has its project's name.
     pub named: bool,
-    /// Made from nothing rather than out of a project.
+    /// Made from nothing rather than out of a project or a Group.
     pub made: bool,
+    /// It is a Group of Ghostex Classic, whose name it has while nobody named it.
+    pub group: bool,
+    /// It is one chat's own (`own_lanes.rs`): that chat is its coordinator.
+    pub own: bool,
     pub projects: Vec<FlowLaneProject>,
     /// The chat the lane's row is.
     pub coordinator: Option<FlowChat>,
@@ -286,18 +295,65 @@ impl FlowList {
             .collect();
         let at = order.iter().position(|known| known.id == target)? + usize::from(below);
         order.insert(at, self.lane(lane)?);
-        // Lanes below the drop that never had a place keep following Classic's order.
-        let last = order
-            .iter()
-            .rposition(|known| known.placed)
-            .map_or(at, |placed| placed.max(at));
-        Some(FlowEdit::Place {
-            lane: lane.to_string(),
-            order: order[..=last]
-                .iter()
-                .map(|known| known.id.clone())
-                .collect(),
-        })
+        // The chats' own lanes under the one that moves stay where they are drawn.
+        let before = space.lanes.iter().position(|known| known.id == lane);
+        let left = before.map_or(&[][..], |before| &space.lanes[before + 1..]);
+        let left = left.iter().take_while(|known| known.own).last();
+        let left = left.and_then(|left| order.iter().position(|known| known.id == left.id));
+        Some(place_edit(lane, &order, at.max(left.unwrap_or(0))))
+    }
+
+    /// The edits that give `chat` a lane of its own above (or below) `target`, a lane of the Space
+    /// that shows, or under the lane it came from without one. `lane` is an id for it
+    /// ([`super::made_lane_id`]).
+    pub fn own_lane(
+        &self,
+        chat: &str,
+        lane: String,
+        target: Option<(&str, bool)>,
+    ) -> Option<Vec<FlowEdit>> {
+        let all = self.chats();
+        let (now, found) = all.iter().find(|(_, known)| known.id == *chat)?;
+        let has_own = now.filter(|now| {
+            now.own
+                && now
+                    .coordinator
+                    .as_ref()
+                    .is_some_and(|lead| lead.id == *chat)
+        });
+        let space_of = |id: &str| {
+            let has = |space: &&FlowSpace| space.lanes.iter().any(|known| known.id == id);
+            self.spaces.iter().find(has)
+        };
+        let lane = has_own.map_or(lane, |own| own.id.clone());
+        let at = |space: Option<&FlowSpace>| space.map(|space| space.space.id.clone());
+        // Its own lane is in the Space of the one it came from until it is taken to another.
+        let from = at(space_of(has_own.map_or(&found.home, |own| &own.id)));
+        let to = target.and_then(|(target, _)| space_of(target));
+        let mut edits = vec![FlowEdit::Own {
+            chat: chat.to_string(),
+            lane: Some(lane.clone()),
+            space: to
+                .filter(|to| Some(&to.space.id) != from.as_ref())
+                .map(|to| to.space.clone()),
+        }];
+        if let (Some((target, below)), Some(space)) = (target, to) {
+            if target != lane {
+                let own = FlowLane {
+                    id: lane.clone(),
+                    ..FlowLane::default()
+                };
+                let mut order: Vec<&FlowLane> = space
+                    .lanes
+                    .iter()
+                    .filter(|known| known.id != lane)
+                    .collect();
+                let at = order.iter().position(|known| known.id == target)? + usize::from(below);
+                order.insert(at, &own);
+                edits.push(place_edit(&lane, &order, at));
+            }
+        }
+        Some(edits)
     }
 
     /// The edit that puts chats in a lane, or out in Ungrouped for `None`.
@@ -357,6 +413,7 @@ impl FlowList {
                     chats.extend(put.iter().take(1).map(|moved| &moved.chat));
                 }
                 FlowEdit::FollowProject { chats: put } => chats.extend(put.iter().take(1)),
+                FlowEdit::Own { chat, .. } => chats.push(chat),
                 FlowEdit::Coordinator { lane, chat } => {
                     lanes.push(lane);
                     chats.extend(chat);
@@ -386,5 +443,21 @@ impl FlowList {
             }
         }
         names
+    }
+}
+
+/// `lane` put where `order` has it. Lanes below `at` that never had a place keep following Classic's
+/// order.
+fn place_edit(lane: &str, order: &[&FlowLane], at: usize) -> FlowEdit {
+    let placed = order.iter().rposition(|known| known.placed);
+    // The chats' own lanes under it, which may stand under another lane from now on.
+    let own = order[at + 1..].iter().take_while(|known| known.own).count();
+    let last = placed.unwrap_or(0).max(at + own);
+    FlowEdit::Place {
+        lane: lane.to_string(),
+        order: order[..=last]
+            .iter()
+            .map(|known| known.id.clone())
+            .collect(),
     }
 }

@@ -16,6 +16,7 @@ use super::build::build_flow_list;
 use super::document::{FlowDocument, FlowSpaceRef};
 use super::keys::{flow_chat_ref, flow_project_key, flow_repo_keys, FlowProjectIdentity};
 use super::list::{FlowChatInput, FlowInput, FlowLane, FlowList, FlowNewChats, FlowProjectInput};
+use super::project_groups::FlowProjectGroup;
 
 /// One computer's list (`unified_lane_inputs`) and its server id, this computer first.
 pub struct FlowMachineInput<'a> {
@@ -184,6 +185,7 @@ pub fn flow_input(
                     |identity| identity.title.clone(),
                 ),
                 space: spaces.and_then(|spaces| space_of(spaces, group)),
+                group: group_of(machine.list.view, group),
             });
             for session in &group.core.sessions {
                 let Some(key) = session.row.key.as_ref() else {
@@ -306,6 +308,20 @@ fn identities_of<'a>(machine: &FlowMachineInput<'a>) -> HashMap<&'a str, FlowPro
             });
     }
     identities
+}
+
+/// The Group of projects a project is in, a worktree with its parent.
+fn group_of(view: &SidebarView, group: &GroupView) -> Option<FlowProjectGroup> {
+    let id = group
+        .collection_id
+        .as_ref()
+        .or_else(|| group.space_project.as_ref()?.collection_id.as_ref())?;
+    let mut collections = view.collections.iter();
+    let named = collections.find(|collection| collection.collection_id == *id);
+    Some(FlowProjectGroup {
+        id: id.clone(),
+        name: named.map(|named| named.title.clone()).unwrap_or_default(),
+    })
 }
 
 fn space_of(spaces: &SpacesState, group: &GroupView) -> Option<FlowSpaceRef> {

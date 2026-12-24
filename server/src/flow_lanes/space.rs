@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::flow_lanes::{
-    flow_chat_ref, flow_project_key, flow_repo_keys, FlowChatLine, FlowDocument, FlowHolds,
-    FlowPlaces, FlowProjectIdentity, FlowSpaceRef,
+    flow_chat_ref, flow_project_key, flow_repo_keys, FlowChatLine, FlowDocument, FlowGroups,
+    FlowHolds, FlowPlaces, FlowProjectGroup, FlowProjectIdentity, FlowSpaceRef,
 };
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
@@ -197,21 +197,31 @@ fn read_here(db: &Connection) -> Option<Here> {
     let collections = crate::sidebar_project_collections::read_sidebar_project_collections(db);
     let collections = collections.ok()?;
     let spaces = spaces_in(&state);
+    let group_of = |project: &str| {
+        let groups = collections["collections"].as_object().into_iter().flatten();
+        let mut groups = groups.filter(|(_, group)| lists(&group["projectIds"], project));
+        groups.next().map(|(id, group)| FlowProjectGroup {
+            id: id.clone(),
+            name: group["title"].as_str().unwrap_or_default().to_string(),
+        })
+    };
     let space_of = |project: &str| {
-        let grouped = collections["collections"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .find(|(_, collection)| lists(&collection["projectIds"], project));
-        let (members, member) = match grouped {
-            Some((collection, _)) => ("memberCollectionIds", collection.as_str()),
+        let grouped = group_of(project);
+        let (members, member) = match &grouped {
+            Some(group) => ("memberCollectionIds", group.id.as_str()),
             None => ("memberProjectIds", project),
         };
         let holds = |space: &&FlowSpaceRef| lists(&state["spaces"][&space.id][members], member);
         spaces.iter().find(holds).cloned()
     };
-    let (keys, mut projects) = DomainRepository::new(db, &server_id)
-        .with_project_metadata(|projects| project_places(projects, &server_id, &document, space_of))
+    let Known {
+        keys,
+        mut projects,
+        groups,
+    } = DomainRepository::new(db, &server_id)
+        .with_project_metadata(|projects| {
+            project_places(projects, &server_id, &document, space_of, group_of)
+        })
         .ok()?;
     // A project only the other computers have still says which Space its lane is in.
     for (key, space) in crate::settings_sync::synced_project_spaces(db) {
@@ -221,12 +231,27 @@ fn read_here(db: &Connection) -> Option<Here> {
             }
         }
     }
-    Some(Here {
+    let mut here = Here {
         server_id,
         document,
-        places: FlowPlaces { spaces, projects },
+        places: FlowPlaces {
+            spaces,
+            projects,
+            groups,
+            own: HashMap::new(),
+        },
         keys,
-    })
+    };
+    here.places.own = here.own_lanes(db);
+    Some(here)
+}
+
+/// This computer's projects as the lanes know them.
+struct Known {
+    /// Each one's key, by its id.
+    keys: HashMap<String, String>,
+    projects: Vec<(String, FlowSpaceRef)>,
+    groups: FlowGroups,
 }
 
 fn lists(list: &Value, id: &str) -> bool {
@@ -249,14 +274,15 @@ fn spaces_in(state: &Value) -> Vec<FlowSpaceRef> {
         .collect()
 }
 
-/// Each project's key by its id, and the Space each key is in, as `flow_lanes/machines.rs` in
+/// Each project's key by its id, and the Space and the Group each key is in, as `flow_lanes/machines.rs` in
 /// gx-core works them out from what the sidebar gets. A worktree counts as its parent.
 fn project_places(
     projects: &[Value],
     server_id: &str,
     document: &FlowDocument,
     space_of: impl Fn(&str) -> Option<FlowSpaceRef>,
-) -> (HashMap<String, String>, Vec<(String, FlowSpaceRef)>) {
+    group_of: impl Fn(&str) -> Option<FlowProjectGroup>,
+) -> Known {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
     let by_id: HashMap<&str, &Value> = projects
         .iter()
@@ -299,16 +325,23 @@ fn project_places(
     let repos = flow_repo_keys(known.iter().map(|(_, identity)| identity), document);
     let mut keys = HashMap::new();
     let mut places: Vec<(String, FlowSpaceRef)> = Vec::new();
+    let mut groups = FlowGroups::default();
     for (project, identity) in &known {
         let key = flow_project_key(identity, &repos);
-        if crate::presentation::should_include_presentation_project(project)
-            && places.iter().all(|(known, _)| *known != key)
-        {
+        let is_listed = crate::presentation::should_include_presentation_project(project);
+        if let Some(group) = group_of(&identity.project_id).filter(|_| is_listed) {
+            groups.add(&key, &group);
+        }
+        if is_listed && places.iter().all(|(known, _)| *known != key) {
             places.extend(space_of(&identity.project_id).map(|space| (key.clone(), space)));
         }
         keys.insert(text(&project["projectId"]), key);
     }
-    (keys, places)
+    Known {
+        keys,
+        projects: places,
+        groups,
+    }
 }
 
 /// A project whose chats are outside every lane: Main Hub's, No project's and the bots'.
@@ -320,6 +353,33 @@ fn is_homeless(project: &Value) -> bool {
 }
 
 impl Here {
+    /// The chats' own lanes that are there, each with the Space of the lane it came from. A chat of
+    /// another computer counts as open, and only its own computer knows that Space.
+    fn own_lanes(&self, db: &Connection) -> HashMap<String, Option<FlowSpaceRef>> {
+        let repository = DomainRepository::new(db, &self.server_id);
+        let mut found = HashMap::new();
+        for (lane, chat) in self.document.own_lanes() {
+            let here = chat
+                .strip_prefix(&self.server_id)
+                .and_then(|chat| chat.strip_prefix(':')?.split_once(':'));
+            let Some((project, id)) = here else {
+                found.insert(lane.to_string(), None);
+                continue;
+            };
+            let session = repository.get_session(project, id).ok().flatten();
+            let is_open = crate::presentation::session_attributes::is_active;
+            let Some(session) = session.filter(is_open) else {
+                continue;
+            };
+            let mut line = self.line(db, &session, None);
+            // Without its own place it is where it came from.
+            line.chats.remove(0);
+            let space = self.document.space_of_chat(&line, &self.places);
+            found.insert(lane.to_string(), space);
+        }
+        found
+    }
+
     fn space_of(
         &self,
         db: &Connection,

@@ -11,6 +11,8 @@
 //! - `sidebar.rs`, `folds.rs`: the lanes of the picked Space, and which of them the user left open;
 //!   `groups.rs`: those lanes as groups of the one sidebar list; `lane_tooltip.rs`: what a lane says
 //!   on resting the pointer on it.
+//! - `project_groups.rs`: Ghostex Classic's Groups as lanes; `own_lanes.rs`: a lane that is one
+//!   chat's own.
 //! - `holds.rs`, `plan_holds.rs`: what a Space holds for its chats (accounts, apps, browser
 //!   sign-ins) and its edits; `apps.rs`: the ids of the apps; `space_of.rs`: which Space a chat is in.
 //! - `suggest.rs`: what a new lane could take along.
@@ -31,8 +33,10 @@ mod keys;
 mod lane_tooltip;
 mod list;
 mod machines;
+mod own_lanes;
 mod plan;
 mod plan_holds;
+mod project_groups;
 mod sidebar;
 mod space_of;
 mod suggest;
@@ -61,6 +65,7 @@ pub use list::{
     FlowList, FlowNewChat, FlowNewChats, FlowProjectInput, FlowSpace,
 };
 pub use machines::{flow_input, flow_lane_groups, flow_lane_projects, flow_list, FlowMachineInput};
+pub use project_groups::{group_lane_id, FlowGroups, FlowProjectGroup};
 pub use sidebar::{
     flow_scope, flow_space_to_show, flow_spaces, FlowMark, FlowScope, FlowSpaceTile,
 };

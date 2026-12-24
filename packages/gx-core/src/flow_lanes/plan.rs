@@ -8,9 +8,11 @@ use super::document::{FlowDocument, FlowSpaceRef, MAX_NAME_CHARS};
 use super::edits::{FlowChatMove, FlowEdit, FlowNames};
 use super::keys::{
     founder_of, is_id, is_made_lane_id, key, label_of_project_key, made_lane_id, own_lane_ids,
-    project_lane_id, CHAT, COORDINATOR, FLOW_UNGROUPED, HIDDEN, INTO, MADE, NAME, PLACE, PROJECT,
-    SPACE,
+    project_lane_id, CHAT, COORDINATOR, FLOW_UNGROUPED, HIDDEN, INTO, MADE, NAME, OWN, PLACE,
+    PROJECT, SPACE,
 };
+use super::own_lanes::Beside;
+use super::project_groups::is_group_lane_id;
 
 /// The document with the edits made so far, and what they came to.
 pub(super) struct Plan<'a> {
@@ -58,6 +60,7 @@ impl<'a> Plan<'a> {
                 }
                 Ok(())
             }
+            FlowEdit::Own { chat, lane, space } => self.own(chat, lane.as_deref(), space.as_ref()),
             FlowEdit::Rename { lane, name } => self.rename(lane, name.as_deref()),
             FlowEdit::Delete { lane } => self.delete(lane),
             FlowEdit::Merge { lane, into } => self.merge(lane, into),
@@ -92,6 +95,7 @@ impl<'a> Plan<'a> {
             FlowEdit::PutChats { lane, chats } => self.put_chats(lane.as_deref(), chats),
             FlowEdit::FollowProject { chats } => {
                 for chat in chats {
+                    self.leave_own_lane(chat, None);
                     self.put(CHAT, chat, None);
                 }
                 let what = self.count(chats, "the chat", "chats");
@@ -135,16 +139,7 @@ impl<'a> Plan<'a> {
     }
 
     fn new_lane(&mut self, lane: Option<&str>, name: Option<&str>) -> Result<String, String> {
-        let lane = match lane {
-            Some(lane) if is_made_lane_id(lane) && self.document.get(MADE, lane).is_none() => {
-                lane.to_string()
-            }
-            Some(_) => return Err("A new lane needs an id of its own.".to_string()),
-            None => {
-                self.made += 1;
-                made_lane_id(&format!("{}{}", self.token, self.made))
-            }
-        };
+        let lane = self.new_lane_id(lane)?;
         self.put(MADE, &lane, Some(json!(true)));
         if let Some(name) = clean_name(name) {
             self.put(NAME, &lane, Some(json!(name)));
@@ -160,6 +155,58 @@ impl<'a> Plan<'a> {
         self.say(format!("Made the lane {name}"));
         self.new.insert(lane.clone());
         Ok(lane)
+    }
+
+    fn own(&mut self, chat: &str, lane: Option<&str>, space: Option<&FlowSpaceRef>) -> Planned {
+        known(chat, "chat")?;
+        let name = self.name_of(chat, "the chat");
+        if let Some(own) = self.document.own_lane_of(chat).map(str::to_string) {
+            if let Some(space) = space {
+                self.put(SPACE, &own, Some(json!(space)));
+                self.say(format!("Moved {name} to {}", quoted(&space.name)));
+                self.new.insert(own);
+            }
+            return Ok(());
+        }
+        let lane = self.new_lane_id(lane)?;
+        self.put(MADE, &lane, Some(json!(true)));
+        self.put(OWN, &lane, Some(json!(chat)));
+        // What an older version goes by.
+        self.put(COORDINATOR, &lane, Some(json!(chat)));
+        self.put(CHAT, chat, Some(json!(lane)));
+        if let Some(space) = space {
+            self.put(SPACE, &lane, Some(json!(space)));
+        }
+        self.say(format!("Gave {name} its own lane"));
+        self.new.insert(lane);
+        Ok(())
+    }
+
+    /// The lane of its own goes when a chat leaves it, and what was put in it goes back where it
+    /// came from.
+    fn leave_own_lane(&mut self, chat: &str, to: Option<&str>) {
+        let own = self.document.own_lane_of(chat).map(str::to_string);
+        if let Some(own) = own.filter(|own| Some(own.as_str()) != to) {
+            let keys = self.document.forget_own_lane(&own);
+            self.touched.extend(keys);
+        }
+    }
+
+    fn new_lane_id(&mut self, lane: Option<&str>) -> Result<String, String> {
+        Ok(match lane {
+            Some(lane)
+                if is_made_lane_id(lane)
+                    && !is_group_lane_id(lane)
+                    && self.document.get(MADE, lane).is_none() =>
+            {
+                lane.to_string()
+            }
+            Some(_) => return Err("A new lane needs an id of its own.".to_string()),
+            None => {
+                self.made += 1;
+                made_lane_id(&format!("{}{}", self.token, self.made))
+            }
+        })
     }
 
     fn rename(&mut self, lane: &str, name: Option<&str>) -> Planned {
@@ -181,6 +228,11 @@ impl<'a> Plan<'a> {
     fn delete(&mut self, lane: &str) -> Planned {
         let lane = self.lane(lane)?;
         let name = self.lane_name(&lane);
+        if is_group_lane_id(&lane) {
+            return Err(format!(
+                "{name} is a Group of projects, so it can't be deleted. Take its projects out of the Group, or hide the lane."
+            ));
+        }
         if founder_of(&lane).is_some() {
             if !self.holds_others(&lane) {
                 return Err(format!(
@@ -298,13 +350,34 @@ impl<'a> Plan<'a> {
         for id in order {
             self.lane(id)?;
         }
+        self.place_own_lanes(&lane, order);
+        let name = self.lane_name(&lane);
+        let above = order
+            .iter()
+            .position(|id| *id == lane)
+            .and_then(|index| index.checked_sub(1))
+            .map(|index| self.lane_name(&order[index]));
+        if !self.new.contains(&lane) {
+            self.say(match above {
+                Some(above) => format!("Moved {name} below {above}"),
+                None => format!("Moved {name} to the top"),
+            });
+        }
+        if self.is_own(&lane) {
+            return Ok(());
+        }
+        let order: Vec<String> = order
+            .iter()
+            .filter(|id| !self.is_own(id))
+            .cloned()
+            .collect();
         let place_of = |id: &str| {
             self.document
                 .get(PLACE, id)
                 .and_then(Value::as_f64)
                 .filter(|_| id != lane)
         };
-        let mut edits = crate::settings_sync::order_edits(order, place_of);
+        let mut edits = crate::settings_sync::order_edits(&order, place_of);
         // Halving the gap between two lanes runs out after some fifty drops into it.
         let mut places = order.iter().map(|id| {
             edits
@@ -330,17 +403,48 @@ impl<'a> Plan<'a> {
         for (id, place) in edits {
             self.put(PLACE, &id, Some(json!(place)));
         }
-        let name = self.lane_name(&lane);
-        let above = order
-            .iter()
-            .position(|id| *id == lane)
-            .and_then(|index| index.checked_sub(1))
-            .map(|index| self.lane_name(&order[index]));
-        self.say(match above {
-            Some(above) => format!("Moved {name} below {above}"),
-            None => format!("Moved {name} to the top"),
-        });
         Ok(())
+    }
+
+    fn is_own(&self, lane: &str) -> bool {
+        self.document.chat_of_lane(lane).is_some()
+    }
+
+    /// Says where the chats' own lanes of `order` stand now that `lane` is where it is there.
+    fn place_own_lanes(&mut self, lane: &str, order: &[String]) {
+        let mut under = String::new();
+        let mut last = f64::NEG_INFINITY;
+        for (index, id) in order.iter().enumerate() {
+            if !self.is_own(id) {
+                (under, last) = (id.clone(), f64::NEG_INFINITY);
+                continue;
+            }
+            let stays = |known: &Beside| {
+                self.document.resolve(&known.under) == under && known.at > last && id != lane
+            };
+            if let Some(known) = self.document.beside(id).filter(stays) {
+                last = known.at;
+                continue;
+            }
+            let next = order[index + 1..]
+                .iter()
+                .take_while(|next| self.is_own(next))
+                .filter_map(|next| self.document.beside(next))
+                .find(|next| next.under == under && next.at > last);
+            let at = match (last.is_finite(), next) {
+                (true, Some(next)) => (last + next.at) / 2.0,
+                (true, None) => last + 1.0,
+                (false, Some(next)) => next.at - 1.0,
+                (false, None) => 0.0,
+            };
+            last = at;
+            let beside = Beside {
+                under: under.clone(),
+                at,
+            };
+            let key = self.document.set_beside(id, Some(&beside));
+            self.touched.insert(key);
+        }
     }
 
     fn put_projects(&mut self, lane: &str, projects: &[String]) -> Planned {
@@ -400,11 +504,14 @@ impl<'a> Plan<'a> {
         };
         for moved in chats {
             known(&moved.chat, "chat")?;
+            self.leave_own_lane(&moved.chat, Some(&target));
             let home = moved
                 .home
                 .as_deref()
                 .map(|home| self.document.resolve(home).to_string());
-            let placed = (home.as_deref() != Some(target.as_str())).then(|| json!(target));
+            let is_own = self.document.chat_of_lane(&target) == Some(moved.chat.as_str());
+            let follows = home.as_deref() == Some(target.as_str()) && !is_own;
+            let placed = (!follows).then(|| json!(target));
             self.put(CHAT, &moved.chat, placed);
         }
         if self.new.contains(&target) {
@@ -451,7 +558,17 @@ impl<'a> Plan<'a> {
     }
 
     fn forget_lane(&mut self, lane: &str) {
-        for kind in [MADE, NAME, SPACE, PLACE, INTO, COORDINATOR, HIDDEN] {
+        for kind in [
+            MADE,
+            NAME,
+            SPACE,
+            PLACE,
+            INTO,
+            COORDINATOR,
+            HIDDEN,
+            OWN,
+            super::keys::BESIDE,
+        ] {
             self.put(kind, lane, None);
         }
     }
@@ -472,6 +589,9 @@ impl<'a> Plan<'a> {
     fn lane_name(&self, lane: &str) -> String {
         if let Some(name) = self.document.text(NAME, lane) {
             return quoted(name);
+        }
+        if let Some(chat) = self.document.chat_of_lane(lane) {
+            return self.name_of(lane, &self.name_of(chat, "the chat's own lane"));
         }
         let unnamed = founder_of(lane)
             .map(|project| quoted(&label_of_project_key(project)))
