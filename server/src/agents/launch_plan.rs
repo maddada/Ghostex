@@ -940,7 +940,7 @@ pub(crate) fn create_agent_session_params_for_project(
                             .is_none()
                             .then(|| {
                                 crate::agent_model_pins::resolve_launch_default(
-                                    fam,
+                                    crate::agent_model_pins::default_key(&agent_id, fam),
                                     Some(&settings),
                                 )
                             })
@@ -1302,10 +1302,12 @@ pub(crate) fn project_agent_session_default_title(project: &Value, session: &Val
         Some(&object_field(session, "launchSettings")),
     );
     // A custom agent this project has no copy of is named by its CLI family, never by its raw id.
+    // Neon Hub's own name comes before OpenCode's.
     let name = read_text_from_map(&agent_config, "name").or_else(|| {
-        family
+        agent_id
             .as_deref()
             .and_then(default_agent_session_title_name)
+            .or_else(|| family.as_deref().and_then(default_agent_session_title_name))
             .map(str::to_string)
     });
     create_agent_session_default_title(name.as_deref(), agent_id.as_deref())
@@ -1450,6 +1452,12 @@ fn apply_requested_agent_model(
                 "An OpenCode model is provider/model, such as openai/gpt-6.1-terra, and its effort one of that model's variants.",
             ));
         }
+        if !ghostex_gx_protocol::agent_presets::agent_offers_model(agent_id, model) {
+            return Err(DomainStateError::bad_request(format!(
+                "Neon Hub runs the models of Neon's AI Gateway, such as {}. Start \"{model}\" on OpenCode instead.",
+                ghostex_gx_protocol::agent_presets::NEON_HUB_DEFAULT_MODEL
+            )));
+        }
         return Ok((command, None));
     }
     if family == "pi"
@@ -1508,7 +1516,10 @@ pub(crate) fn check_requested_agent_model(
             .map(|_| ());
     }
     if let (Some(model), Some(family)) = (model.as_deref(), family.as_deref()) {
-        refuse_model_outside_picker(family, model)?;
+        refuse_model_outside_picker(
+            crate::agent_model_pins::default_key(agent_id, family),
+            model,
+        )?;
     }
     let command = read_text_from_map(&agent_config, "command");
     apply_requested_agent_model(
@@ -1604,8 +1615,8 @@ fn pin_remembered_agent_model(
     runtime_settings: &mut Map<String, Value>,
 ) -> Result<Option<String>, DomainStateError> {
     use crate::agent_model_pins::{
-        pin_family, resolve_launch_default, session_marker, ModelPin, ORIGIN_DEFAULT, ORIGIN_LEARN,
-        ORIGIN_SESSION, SESSION_PIN_KEY,
+        default_key, pin_family, resolve_launch_default, session_marker, ModelPin, ORIGIN_DEFAULT,
+        ORIGIN_LEARN, ORIGIN_SESSION, SESSION_PIN_KEY,
     };
     let Some(family) =
         resume_agent_family_id(Some(agent_id.to_string()), agent_config, launch_settings)
@@ -1653,7 +1664,7 @@ fn pin_remembered_agent_model(
     // start gets as a `/model` line ahead of its first message
     // (`session_chat_opencode::start_model_line`).
     if family == "opencode" {
-        let marker = match resolve_launch_default(family, Some(settings)) {
+        let marker = match resolve_launch_default(default_key(agent_id, family), Some(settings)) {
             Some(pin) => session_marker(ORIGIN_DEFAULT, Some(&pin)),
             None => session_marker(ORIGIN_LEARN, None),
         };
@@ -1808,6 +1819,7 @@ pub(crate) fn default_agent_session_title_name(agent_id: &str) -> Option<&'stati
         "kiro" => Some("Kiro"),
         "fx" => Some("fx"),
         "muse" => Some("Muse Code"),
+        "neon-hub" => Some(ghostex_gx_protocol::agent_presets::NEON_HUB_NAME),
         "omp" => Some("OMP"),
         "openclaude" => Some("OpenClaude"),
         "opencode" => Some("OpenCode"),
@@ -2112,6 +2124,9 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
     workspace: Option<&WorkspaceNoteContext>,
     extra_folders: &[String],
 ) -> String {
+    // A preset entry (Neon Hub) takes every launch step of the CLI it runs.
+    let agent_id =
+        ghostex_gx_protocol::agent_presets::preset_agent_family(agent_id).unwrap_or(agent_id);
     let is_auto = accept_all_mode == Some("auto");
     let gbot_asks = accept_all_mode == Some(GBOT_ASKS_MODE);
     let enabled = match accept_all_mode {

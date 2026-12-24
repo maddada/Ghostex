@@ -205,6 +205,9 @@ const AGENT_NAME_ALIASES: &[(&str, &str)] = &[
     ("π", "pi"),
     ("opencode", "opencode"),
     ("open code", "opencode"),
+    // Neon Hub shows the logo of the CLI it runs (see `resolve_icon_id`).
+    ("neon-hub", "opencode"),
+    ("neon hub", "opencode"),
     ("copilot", "copilot"),
     ("github copilot", "copilot"),
     ("droid", "factory-droid"),
@@ -254,6 +257,11 @@ fn alias(value: &str) -> Option<&'static str> {
 
 pub(crate) fn resolve_icon_id(agent_icon: &str, agent_name: &str) -> &'static str {
     let icon = agent_icon.trim().to_lowercase();
+    // The installed iPhone extension has no Neon artwork, so Neon Hub shows the logo of the CLI it
+    // runs, as the phone does itself (`liveActivityArt` in its src/notifications/contentState.ts).
+    if icon == ghostex_gx_protocol::agent_presets::NEON_HUB_ICON {
+        return ghostex_gx_protocol::agent_presets::NEON_HUB_FAMILY;
+    }
     if !icon.is_empty() {
         if let Some(id) = known_icon(&icon).or_else(|| alias(&icon)) {
             return id;
@@ -307,6 +315,9 @@ fn built_in_agent_name(name: &str) -> String {
     let id = name.to_lowercase();
     if name != id || id == "claude-cloud" || id == "claude (cloud)" {
         return name.to_string();
+    }
+    if ghostex_gx_protocol::agent_presets::is_neon_hub(&id) {
+        return ghostex_gx_protocol::agent_presets::NEON_HUB_NAME.to_string();
     }
     known_icon(&id)
         .or_else(|| alias(&id))
@@ -646,4 +657,34 @@ pub(crate) fn shape_of(content: &Value) -> String {
         map.remove("updatedAt");
     }
     shape.to_string()
+}
+
+#[cfg(test)]
+mod neon_hub_tests {
+    use super::*;
+
+    #[test]
+    fn neon_hub_has_its_name_and_the_word_neon_is_no_agent() {
+        for (icon, name) in [
+            ("neon", ""),
+            ("neon-hub", ""),
+            ("", "neon-hub"),
+            ("", "Neon Hub"),
+        ] {
+            assert_eq!(resolve_icon_id(icon, name), "opencode", "{icon} {name}");
+        }
+        assert_eq!(resolve_icon_id("", "Neon"), "terminal");
+        assert_eq!(
+            resolve_icon_id("antigravity-cli", "Neon"),
+            "antigravity-cli"
+        );
+        let shown = |row: Value| session_agent_name(&row, &[]);
+        assert_eq!(shown(json!({ "agent": "neon-hub" })), "Neon Hub");
+        assert_eq!(
+            shown(
+                json!({ "agent": "antigravity", "agentName": "neon", "agentIcon": "antigravity-cli" })
+            ),
+            "neon"
+        );
+    }
 }

@@ -197,13 +197,13 @@ pub(crate) fn session_row(
     let lifecycle_state = sidebar_lifecycle_state(&session.lifecycle_state);
     let provider = provider_session_state(session);
     let is_live = provider == "exists";
-    let agent_icon = resolve_agent_icon(
+    let agent_icon = resolve_agent_icon(session.agent_icon.as_deref().or_else(|| {
         session
-            .agent_icon
+            .agent_name
             .as_deref()
-            .or(session.agent_name.as_deref())
-            .or(session.agent_id.as_deref()),
-    );
+            .or(session.agent_id.as_deref())
+            .and_then(ghostex_gx_protocol::agent_presets::name_as_agent_icon)
+    }));
     // `createGpuiRemotePresentationSessionRoutingId` puts the machine in front for a remote row;
     // a local row is `<project>:<session>` as it always was.
     let routing_id = match key.machine.remote_id() {
@@ -543,5 +543,49 @@ pub(crate) fn session_row(
             .filter(|id| !id.is_empty())
             .map(str::to_string),
         key: Some(key),
+    }
+}
+
+#[cfg(test)]
+mod agent_icon_tests {
+    use super::*;
+    use crate::sidebar_view::tags::TagCatalog;
+
+    fn icon(agent: serde_json::Value) -> Option<String> {
+        let mut session = serde_json::json!({
+            "sessionId": "S1", "projectId": "P1", "groupId": "P1:active", "kind": "agent",
+            "surface": "workspace", "zmxName": "S90-P1-S1", "title": "Migration",
+            "activity": "idle", "lifecycleState": "running"
+        });
+        for (key, value) in agent.as_object().unwrap() {
+            session[key] = value.clone();
+        }
+        let session: PresentationSession = serde_json::from_value(session).unwrap();
+        let catalog = TagCatalog::default();
+        let context = RowContext {
+            catalog: &catalog,
+            debugging_mode: false,
+            always_show_state_tooltip: false,
+            session_notes: false,
+            session_tags: true,
+            show_coordinator_links: false,
+            side_chat_needs: &Default::default(),
+        };
+        let key = SessionKey::local("P1", "S1");
+        session_row(key, &session, None, None, &context).agent_icon
+    }
+
+    #[test]
+    fn an_agent_only_named_neon_is_not_neon_hub() {
+        for named in ["Neon", "neon"] {
+            assert_eq!(icon(serde_json::json!({ "agentName": named })), None);
+        }
+        for agent in [
+            serde_json::json!({ "agentIcon": "neon" }),
+            serde_json::json!({ "agentName": "Neon Hub" }),
+            serde_json::json!({ "agentId": "neon-hub" }),
+        ] {
+            assert_eq!(icon(agent.clone()).as_deref(), Some("neon"), "{agent}");
+        }
     }
 }

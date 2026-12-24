@@ -654,6 +654,9 @@ pub fn normalize_agent_id(agent_id: Option<&str>) -> &'static str {
     let Some(agent_id) = agent_id.map(str::trim).filter(|value| !value.is_empty()) else {
         return CUSTOM_AGENT_ID;
     };
+    // Neon Hub is counted as the CLI it runs.
+    let agent_id =
+        ghostex_gx_protocol::agent_presets::preset_agent_family(agent_id).unwrap_or(agent_id);
     KNOWN_AGENT_IDS
         .iter()
         .copied()

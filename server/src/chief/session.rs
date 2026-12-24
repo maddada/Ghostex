@@ -118,7 +118,12 @@ pub(super) fn open_chat_for_agent(
         shows: family.is_empty()
             || crate::agents::chat_supported_base_agent_id(Some(&family)).is_some(),
         model: (!had_it && !family.is_empty())
-            .then(|| super::model::for_new_chat(&family, record.model.as_ref()))
+            .then(|| {
+                super::model::for_new_chat(
+                    crate::agent_model_pins::default_key(agent_id, &family),
+                    record.model.as_ref(),
+                )
+            })
             .flatten(),
         family,
         record,
@@ -277,7 +282,8 @@ fn replace_pinned(
         let family = rows
             .iter()
             .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id.as_str()))
-            .and_then(coordinator_launcher_family);
+            .and_then(coordinator_launcher_family)
+            .map(|family| crate::agent_model_pins::default_key(&agent_id, family));
         let kept = family.and_then(|family| super::model::for_new_chat(family, old.model.as_ref()));
         let model = picked
             .model
@@ -493,15 +499,17 @@ fn create_chief_session(
             state.metadata.server_id.as_str(),
         );
     }
-    let model = family.and_then(|family| super::model::for_new_chat(family, hand_pick.as_ref()));
+    let model_key = family.map(|family| crate::agent_model_pins::default_key(agent_id, family));
+    let model = model_key.and_then(|key| super::model::for_new_chat(key, hand_pick.as_ref()));
     // The coordinator's automatic catalog pick would count as an explicit model, bypassing
     // the Terminal-based OpenCode launch default. Keep a model the person picked for Chief.
-    let opencode_default =
-        if family == Some("opencode") && !model.as_ref().is_some_and(|model| model.by_hand) {
-            crate::session_chat_opencode::terminal_launch_default(&read_agent_settings(db)?)
-        } else {
-            None
-        };
+    let opencode_default = if family == Some("opencode")
+        && !model.as_ref().is_some_and(|model| model.by_hand)
+    {
+        crate::session_chat_opencode::terminal_launch_default(agent_id, &read_agent_settings(db)?)
+    } else {
+        None
+    };
     let mut params = coordinator_create_params(CoordinatorLaunch {
         agent_rows: &agent_rows,
         project_id: &project_id,
@@ -573,7 +581,7 @@ fn create_chief_session(
         // What this chat starts on; with none to pick, an earlier hand pick stays remembered.
         model: opencode_default
             .map(|pin| super::model::ChiefModel {
-                family: "opencode".to_string(),
+                family: model_key.unwrap_or("opencode").to_string(),
                 model: pin.model,
                 effort: pin.effort,
                 by_hand: false,

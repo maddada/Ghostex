@@ -556,6 +556,7 @@ pub(crate) fn default_agent_name(agent_id: &str) -> Option<&'static str> {
         "omp" => Some("OMP"),
         "openclaude" => Some("OpenClaude"),
         "opencode" => Some("OpenCode"),
+        "neon-hub" => Some("Neon Hub"),
         "pi" => Some("Pi Agent"),
         "qoder" => Some("Qoder"),
         "rovodev" => Some("Rovo Dev"),

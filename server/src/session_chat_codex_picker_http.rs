@@ -185,6 +185,19 @@ fn read_trimmed(params: &Map<String, Value>, key: &str) -> String {
         .to_string()
 }
 
+/// Why the session's own agent can't take `model`, though its CLI could: Neon Hub keeps to the
+/// gateway's models, which the chat's picker already lists alone.
+pub(crate) fn other_agents_model_refusal(session: &Value, model: &str) -> Option<String> {
+    let agent_id = session["agentId"].as_str().unwrap_or_default();
+    (!model.is_empty() && !ghostex_gx_protocol::agent_presets::agent_offers_model(agent_id, model))
+        .then(|| {
+            format!(
+                "Neon Hub runs the models of Neon's AI Gateway, such as {}. Switch this chat to OpenCode to use {model}.",
+                ghostex_gx_protocol::agent_presets::NEON_HUB_DEFAULT_MODEL
+            )
+        })
+}
+
 pub(crate) async fn select_session_chat_model(
     state: &AppState,
     params: &Map<String, Value>,
@@ -197,6 +210,9 @@ pub(crate) async fn select_session_chat_model(
     }
     let target = resolve_session_chat_send_target(state, params, "selectSessionChatModel")?;
     let agent = crate::session_chat_follower::session_chat_agent_for_session(&target.session);
+    if let Some(refusal) = other_agents_model_refusal(&target.session, &model) {
+        return Err(unsupported_selection(refusal));
+    }
     // ACP (Non-CLI) sessions apply approval level and model switches directly over the structured
     // host channel without typing into the PTY, taking effect on the next permission request with
     // no restart and persisting the approval level per session. Checked before agent-name gates so

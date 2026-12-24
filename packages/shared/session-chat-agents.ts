@@ -29,6 +29,7 @@ export type SessionChatModelSelectionScope = 'session' | 'default';
 /**
  * CDXC:SessionChat 2026-10-21 SEE-ALSO:
  * A copy of `SESSION_CHAT_AGENTS` in packages/gx-protocol/src/session_chat_agents.rs, the table every Rust layer reads; the phone cannot link that crate, so `cargo xtask generate-mobile-chat-agents` turns this set into its list. Change both together.
+ * The phone looks an agent up here by its icon id, so an agent whose icon has another id than the agent itself lists both (Neon Hub: `neon-hub`, icon `neon`).
  */
 export const SESSION_CHAT_SUPPORTED_AGENTS = new Set([
   'antigravity',
@@ -41,6 +42,8 @@ export const SESSION_CHAT_SUPPORTED_AGENTS = new Set([
   'cursor',
   'empryo',
   'opencode',
+  'neon-hub',
+  'neon',
   'grok',
   'grok-build',
   'hermes',
@@ -83,7 +86,9 @@ export function resolveSessionChatTranscriptAgent(
   agentId: string | null | undefined,
   agentIcon?: string | null
 ): SessionChatTranscriptAgent | null {
-  const candidates = [agentId, agentIcon];
+  // `neon` is Neon Hub only as an icon: as a name or an id it is also Google's model.
+  const icon = agentIcon?.trim().toLowerCase();
+  const candidates = [agentId, icon === 'neon' ? 'neon-hub' : icon];
   for (const candidate of candidates) {
     const normalized = candidate?.trim().toLowerCase();
     if (
@@ -109,7 +114,7 @@ export function resolveSessionChatTranscriptAgent(
     if (normalized === 'grok' || normalized === 'grok-build') return 'grok';
     if (normalized === 'hermes' || normalized === 'hermes-agent' || normalized === 'hermes agent') return 'hermes';
     if (normalized === 'muse' || normalized === 'muse-code' || normalized === 'muse code') return 'muse';
-    if (normalized === 'opencode') return 'opencode';
+    if (normalized === 'opencode' || normalized === 'neon-hub' || normalized === 'neon hub') return 'opencode';
     if (normalized === 'pi' || normalized === 'omp') return 'pi';
     if (normalized === 'zcode' || normalized === 'zcode-cli') return 'zcode';
     if (normalized === 'freebuff') return 'freebuff';

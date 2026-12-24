@@ -108,7 +108,8 @@ fn default_agent_buttons() -> Value {
         { "agentId": "amp", "command": "amp", "icon": "amp-cli", "isDefault": true, "name": "Amp CLI" },
         { "agentId": "hermes-agent", "command": "hermes", "icon": "hermes-agent", "isDefault": true, "name": "Hermes Agent" },
         { "agentId": "mastra", "command": "mastracode", "icon": "mastra", "isDefault": true, "name": "Mastra Code" },
-        { "agentId": "zcode", "command": "zcode", "icon": "zcode", "isDefault": true, "name": "ZCode" }
+        { "agentId": "zcode", "command": "zcode", "icon": "zcode", "isDefault": true, "name": "ZCode" },
+        { "agentId": "neon-hub", "command": "opencode", "icon": "neon", "isDefault": true, "name": "Neon Hub" }
     ])
 }
 

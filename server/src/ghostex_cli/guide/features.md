@@ -3279,6 +3279,25 @@ OpenCode's Default model (model and effort) wins over the last pick.
 Use `/compact` to summarize the conversation. Forms with conditional fields or
 external sign-in steps offer an Open terminal action. Commands:
 `ghostex send-session-chat-message`, `ghostex answer-session-chat-prompt`.
+**Neon Hub** is a built-in agent that runs OpenCode on Neon's AI Gateway (neon.com), so one
+agent lets you pick DeepSeek, GLM, Kimi, Qwen, Grok and the gateway's other
+models. It has nothing to do with Gemini 4 Neon, the Google model Antigravity runs.
+It starts off: set the gateway up in OpenCode 2 first, as Neon's guide says
+(https://neon.com/guides/opencode-neon-ai-gateway): the token goes in OpenCode's
+own settings, and the gateway's address goes to OpenCode's background service with
+`opencode service set env NEON_AI_GATEWAY_BASE_URL <address>`, because that service does
+not read your shell's variables. Then turn on Neon Hub in Settings > Agents > More
+agents. New Neon Hub chats start on Kimi K3 until you pick another model; its
+Default model and last pick are its own, separate from OpenCode's. Everything else
+(permissions, session mode, resume, chat) works as for OpenCode, and a resumed or
+forked Neon Hub chat stays Neon Hub. When OpenCode's settings name no `model`, OpenCode
+itself starts new chats on the model last used in any chat, Neon Hub's included; set
+OpenCode's Default model in Settings > Agents to keep plain OpenCode on its own. Its Command can be your own script that starts
+`opencode`; a Native chat starts OpenCode itself. The picker lists the Neon models OpenCode
+knows. To add one the gateway serves but OpenCode does not list, or hide one your
+account can't use, edit `providers.neon.models` in OpenCode's `opencode.json`
+(`"glm-5-4": { "name": "GLM-5.4" }` adds, `"disabled": true` hides); Ghostex never
+changes that file. A chat that can't reach the gateway says what is missing.
 Antigravity chats show its replies, its thinking, the commands it runs, the
 files it reads and searches, and its file edits with their changes. When
 Antigravity asks questions, they appear as a card in the chat: pick options,
@@ -5457,7 +5476,7 @@ Settings > Size & Zoom), `terminalGhosttyTheme`, `terminalColorScheme`, `termina
 ## Agents, actions, and orchestration
 
 Agents are the launch buttons per project: Claude Code, Codex, Grok Build,
-OpenCode, Pi, Antigravity and more are built in. Cursor CLI is retired, because Cursor's terminal agent is now part of Grok Build: an open
+OpenCode, Neon Hub, Pi, Antigravity and more are built in. Cursor CLI is retired, because Cursor's terminal agent is now part of Grok Build: an open
 Cursor session keeps running until you close it, then stays in the sidebar as
 history (searchable and exportable) and isn't reopened. A default agent of Cursor
 CLI becomes Grok Build when Grok Build is installed, otherwise Claude Code, also

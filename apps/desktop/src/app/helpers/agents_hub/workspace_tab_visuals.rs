@@ -75,6 +75,7 @@ pub(crate) fn workspace_tab_agent_icon_path(agent_icon: &str) -> Option<&'static
         "codex" => Some("agent-icons/codex.svg"),
         "copilot" => Some("agent-icons/copilot.svg"),
         "mastra" => Some("agent-icons/mastra.svg"),
+        "neon" => Some("agent-icons/neon.svg"),
         "zcode" => Some("agent-icons/zcode.svg"),
         "devin" => Some("agent-icons/devin.svg"),
         "dsh" => Some("agent-icons/dsh.svg"),
@@ -122,6 +123,7 @@ pub(crate) fn workspace_tab_agent_icon_accent_color(agent_icon: &str) -> u32 {
         "codex" => 0xffffff,
         "copilot" => 0xffffff,
         "mastra" => 0xffffff,
+        "neon" => 0x37c38f,
         "zcode" => {
             if crate::app::helpers::titlebar::CHROME_LIGHT_APPEARANCE
                 .load(std::sync::atomic::Ordering::Relaxed)

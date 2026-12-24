@@ -29,6 +29,12 @@ pub(super) fn resolve_staged_agent_row(
     .map(str::to_string);
     let agent = canonical_staged_agent(icon.as_deref(), &agent_id);
     let family = ghostex_gx_chat_core::menus::catalog::canonical_model_family(&agent);
+    // Neon Hub keeps its own default model, never OpenCode's (server agent_model_pins.rs).
+    let default_key = if ghostex_gx_protocol::agent_presets::is_neon_hub(&agent_id) {
+        agent_id.as_str()
+    } else {
+        family
+    };
     // `hud["agents"]` belongs to the local gxserver; only trust its per-computer `nonCliMode` and
     // `defaultModel` pins on local launches. Remote launches wait for their own server.
     let non_cli_mode = is_local
@@ -100,7 +106,7 @@ pub(super) fn resolve_staged_agent_row(
             if let Some(explicit) = settings
                 .get("agentDefaultModels")
                 .and_then(Value::as_object)
-                .and_then(|map| map.get(family).or_else(|| map.get(&agent_id)))
+                .and_then(|map| map.get(default_key).or_else(|| map.get(&agent_id)))
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|v| {
@@ -115,7 +121,7 @@ pub(super) fn resolve_staged_agent_row(
                     default_effort = settings
                         .get("agentDefaultEfforts")
                         .and_then(Value::as_object)
-                        .and_then(|map| map.get(family).or_else(|| map.get(&agent_id)))
+                        .and_then(|map| map.get(default_key).or_else(|| map.get(&agent_id)))
                         .and_then(Value::as_str)
                         .map(str::trim)
                         .filter(|v| !v.is_empty())
@@ -181,6 +187,8 @@ pub(crate) fn canonical_staged_agent(icon: Option<&str>, agent_id: &str) -> Stri
         Some("antigravity-cli") => "antigravity",
         Some("hermes-agent") => "hermes",
         Some("grok-build") => "grok",
+        // Neon Hub's logo: its chats are OpenCode's.
+        Some("neon") => "opencode",
         Some(icon) => icon,
         None => agent_id,
     }

@@ -12554,6 +12554,10 @@
         {
           "label": "DeepSeek Harness",
           "value": "DeepSeek Harness"
+        },
+        {
+          "label": "Neon Hub",
+          "value": "Neon Hub"
         }
       ],
       "agentWritable": false

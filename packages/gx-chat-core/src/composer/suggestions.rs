@@ -703,6 +703,7 @@ const DEFAULT_AGENT_NAMES: &[(&str, &str)] = &[
     ("freebuff", "Freebuff"),
     ("empryo", "Empryo"),
     ("dsh", "DeepSeek Harness"),
+    ("neon-hub", "Neon Hub"),
 ];
 
 fn default_agent_name(agent_id: &str) -> Option<&'static str> {

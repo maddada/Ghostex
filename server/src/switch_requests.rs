@@ -629,6 +629,8 @@ fn session_icon_slug(session: &Value) -> Option<String> {
         Some("codex".to_string())
     } else if lower.contains("opencode") {
         Some("opencode".to_string())
+    } else if ghostex_gx_protocol::agent_presets::is_neon_hub(&lower) {
+        Some(ghostex_gx_protocol::agent_presets::NEON_HUB_ICON.to_string())
     } else if lower.contains("antigravity") {
         Some("antigravity-cli".to_string())
     } else if lower.contains("cursor") {

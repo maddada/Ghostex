@@ -110,6 +110,13 @@ static LOGOS: &[(&str, &str, &str)] = &[
         "#ffffff",
         include_str!("../../../core-ui/assets/mastra.svg"),
     ),
+    // Neon's own logomark file, unchanged (neon.com/brand): the green it uses on light backgrounds,
+    // which also reads on dark ones. Neon Hub's logo, never Gemini 4 Neon's.
+    (
+        "neon",
+        "#37c38f",
+        include_str!("../../../core-ui/assets/neon.svg"),
+    ),
     (
         "kimi",
         "#7b6cf6",

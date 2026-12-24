@@ -11,6 +11,10 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+use ghostex_gx_protocol::agent_presets::{
+    is_neon_hub, preset_agent_family, NEON_HUB_AGENT_ID, NEON_HUB_DEFAULT_MODEL,
+    NEON_HUB_DEFAULT_MODEL_LABEL,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -133,7 +137,10 @@ pub(crate) fn launchable_model(family: &str, model: &str) -> bool {
         "cursor" => trimmed
             .chars()
             .all(|ch| ch.is_ascii_graphic() && !ch.is_ascii_uppercase()),
-        _ => !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(trimmed),
+        _ => {
+            !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(trimmed)
+                && ghostex_gx_protocol::agent_presets::agent_offers_model(family, trimmed)
+        }
     }
 }
 
@@ -256,8 +263,33 @@ pub(crate) fn pin_family(family: &str) -> Option<&'static str> {
         "omp" => Some("omp"),
         "hermes" | "hermes-agent" => Some("hermes-agent"),
         "opencode" => Some("opencode"),
+        NEON_HUB_AGENT_ID => Some(NEON_HUB_AGENT_ID),
         _ => None,
     }
+}
+
+/// The key the default model of agent `agent_id`, which runs `family`, is kept under: its family,
+/// except Neon Hub, whose default is its own.
+///
+/// CDXC:AgentProviders 2026-12-22 WHY:
+/// Every configuration of a family shares that family's default model. Neon Hub runs OpenCode on one provider, so a shared default would start Neon Hub on another provider's model and plain OpenCode on the gateway's. Only new-session defaults split: what a conversation last ran stays under its family (`session_choice`), as the CLI is the same.
+pub(crate) fn default_key<'a>(agent_id: &str, family: &'a str) -> &'a str {
+    if is_neon_hub(agent_id) {
+        NEON_HUB_AGENT_ID
+    } else {
+        family
+    }
+}
+
+/// [`default_key`] for a stored session.
+pub(crate) fn session_default_key<'a>(session: &Value, family: &'a str) -> &'a str {
+    default_key(
+        session
+            .get("agentId")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        family,
+    )
 }
 
 /// Settings key for per-agent explicit default model overrides (`{ "<family>": "<modelValue>" }`).
@@ -363,7 +395,8 @@ pub(crate) fn explicit_settings_default_model(
 ///   2. Remembered "last used" choice picked in a chat (`launch_default(family)`)
 ///   3. For Codex, the model its own `config.toml` names (`codex_config_default_model`)
 ///   4. Concrete default from the agent's live model list (`preferred_default_model`), except
-///      OpenCode, whose own default is that model already, so its launch is left alone.
+///      OpenCode, whose own default is that model already, so its launch is left alone, and
+///      Neon Hub, which starts on `NEON_HUB_DEFAULT_MODEL`.
 ///
 /// A saved pick (1 and 2) starts on the newest version of its family this computer lists
 /// (agent_model_follow.rs).
@@ -475,6 +508,14 @@ pub(crate) fn launch_default_and_saved_pick(
     // (CDXC:AgentProviders 2026-11-05), so never force a hard-coded fallback at launch.
     if matches!(family, "cursor" | "opencode") {
         return None;
+    }
+    if is_neon_hub(family) {
+        let pin = ModelPin {
+            model: NEON_HUB_DEFAULT_MODEL.to_string(),
+            model_label: Some(NEON_HUB_DEFAULT_MODEL_LABEL.to_string()),
+            ..ModelPin::default()
+        };
+        return Some((pin, None));
     }
     // Wait until pins are initialized in production so unit tests that don't seed pins keep their
     // minimal command assertions unless they test Claude/Codex/Antigravity explicit launches.
@@ -992,7 +1033,15 @@ pub(crate) const COORDINATOR_LAST_MODEL_KEY: &str = "useLastModel";
 
 /// Whether a coordinator of `family` starts on a chosen model, so one is worth remembering.
 fn coordinator_family_takes_model(family: &str) -> bool {
-    ghostex_gx_chat_core::protocol::coordinator_launch_takes_model(family)
+    ghostex_gx_chat_core::protocol::coordinator_launch_takes_model(
+        preset_agent_family(family).unwrap_or(family),
+    )
+}
+
+fn coordinator_family_takes_effort(family: &str) -> bool {
+    ghostex_gx_chat_core::protocol::coordinator_launch_takes_effort(
+        preset_agent_family(family).unwrap_or(family),
+    )
 }
 
 /// The model and effort the user last switched a coordinator of `family` to, if any.
@@ -1016,7 +1065,7 @@ pub(crate) fn record_coordinator_choice(family: &str, mut pin: ModelPin) {
     if !coordinator_family_takes_model(family) || !launchable_model(family, &pin.model) {
         return;
     }
-    if !ghostex_gx_chat_core::protocol::coordinator_launch_takes_effort(family) {
+    if !coordinator_family_takes_effort(family) {
         pin.effort = None;
         pin.effort_label = None;
     }
@@ -1038,6 +1087,16 @@ pub(crate) fn record_coordinator_choice(family: &str, mut pin: ModelPin) {
     save(&store);
 }
 
+/// The model a coordinator, Ghostex AI or a GBot on agent `agent_id` starts on when none is named:
+/// its family's catalog default, and for Neon Hub the default its other new chats start on.
+pub(crate) fn coordinator_default_model(agent_id: &str, family: &str) -> Option<String> {
+    let key = default_key(agent_id, family);
+    if is_neon_hub(key) {
+        return resolve_launch_default(key, None).map(|pin| pin.model);
+    }
+    crate::agent_model_catalog::preferred_default_model(key).map(|(model, _, _)| model)
+}
+
 /// A create that asked for it ([`COORDINATOR_LAST_MODEL_KEY`]) starts its coordinator on the
 /// remembered model and effort of its agent instead of the defaults it sent; with nothing
 /// remembered the defaults stay.
@@ -1050,7 +1109,15 @@ pub(crate) fn apply_coordinator_choice(params: &mut Map<String, Value>, family: 
     let Some(family) = family.filter(|_| asked) else {
         return;
     };
-    let Some(pin) = coordinator_choice(family) else {
+    let agent_id = params.get("agentId").and_then(Value::as_str);
+    let family = default_key(agent_id.unwrap_or_default(), family);
+    // The defaults a client sends are its family's, which for Neon Hub is any OpenCode model.
+    let neon_hub_default = || {
+        is_neon_hub(family)
+            .then(|| resolve_launch_default(family, None))
+            .flatten()
+    };
+    let Some(pin) = coordinator_choice(family).or_else(neon_hub_default) else {
         return;
     };
     params.insert("agentModel".to_string(), json!(pin.model));
@@ -1063,7 +1130,7 @@ pub(crate) fn apply_coordinator_choice(params: &mut Map<String, Value>, family: 
         .filter(|effort| {
             ghostex_gx_chat_core::menus::orchestrator_effort::orchestrator_may_use(effort)
         })
-        .filter(|_| ghostex_gx_chat_core::protocol::coordinator_launch_takes_effort(family))
+        .filter(|_| coordinator_family_takes_effort(family))
     {
         params.insert("agentEffort".to_string(), json!(effort));
     }
@@ -1084,6 +1151,7 @@ pub(crate) fn record_coordinator_pick(session: &Value, family: &str, model: &str
     if !runtime_is_coordinator(session) {
         return;
     }
+    let family = session_default_key(session, family);
     let project_id = session.get("projectId").and_then(Value::as_str);
     let session_id = session.get("sessionId").and_then(Value::as_str);
     let model = Some(model.trim())
@@ -1163,7 +1231,7 @@ fn observe_coordinator_switch(
     if !switched {
         return;
     }
-    let is_coordinator = crate::storage::open_gxserver_database(paths)
+    let coordinator = crate::storage::open_gxserver_database(paths)
         .ok()
         .and_then(|db| {
             crate::domain::DomainRepository::new(&db, server_id)
@@ -1171,9 +1239,9 @@ fn observe_coordinator_switch(
                 .ok()
                 .flatten()
         })
-        .is_some_and(|session| runtime_is_coordinator(&session));
-    if is_coordinator {
-        record_coordinator_choice(family, pin.clone());
+        .filter(runtime_is_coordinator);
+    if let Some(session) = coordinator {
+        record_coordinator_choice(session_default_key(&session, family), pin.clone());
     }
 }
 

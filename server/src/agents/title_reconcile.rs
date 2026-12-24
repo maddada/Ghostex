@@ -33,7 +33,7 @@ fn metadata_session_identity(session: &Value) -> ResolvedIdentity {
     if identity
         .agent_id
         .as_deref()
-        .is_some_and(|agent_id| agent_id.starts_with("custom-"))
+        .is_some_and(ghostex_gx_protocol::agent_presets::is_agent_configuration_id)
     {
         identity.agent_id = session_launch_agent_provider_id(session);
     }
