@@ -231,6 +231,10 @@ pub(crate) enum ChangeBoxState {
     Asked,
     /// The app has no box for this page: the page shows its own.
     Unavailable,
+    /// The request came back while the page is still (or again) on screen: the page asks for the
+    /// box once more. Only a browser waits for that beside the page; the desktop closes it.
+    #[cfg_attr(not(ghostex_web), allow(dead_code))]
+    NotSent,
 }
 
 impl ChangeBoxState {
@@ -240,6 +244,7 @@ impl ChangeBoxState {
             Self::Cancelled => "cancelled",
             Self::Asked => "asked",
             Self::Unavailable => "unavailable",
+            Self::NotSent => "notSent",
         }
     }
 
@@ -397,12 +402,16 @@ impl PageChangeBox {
         });
         let words = text(&unsent["note"]);
         view.update(cx, |view, cx| view.page_box_restore(&words, cx));
+        let failure = Some(text(&unsent["reason"])).filter(|reason| !reason.is_empty());
+        #[cfg(ghostex_web)]
+        let failure =
+            failure.or_else(|| crate::app::native_chat::catch_up_page::not_sent_reason(&page.id));
         Self {
             view,
             page,
             hint: chat.hint,
             answers: answers_of(message),
-            failure: Some(text(&unsent["reason"])).filter(|reason| !reason.is_empty()),
+            failure,
             _events: events,
         }
     }
@@ -731,6 +740,10 @@ impl PageChangeBox {
                     &page.title,
                     &words,
                     &why,
+                );
+                crate::app::native_chat::catch_up_page::note_not_sent(
+                    &page.id,
+                    (state == "failed").then_some(why.as_str()),
                 );
                 if state == "failed" {
                     this.view

@@ -166,6 +166,7 @@ function setup(root){
     if(state==="asked"){showAsked();if(window.ghostex&&ghostex.__flush)ghostex.__flush();}
     else if(state==="cancelled"){if(window.ghostex&&ghostex.dropUnsentChange)ghostex.dropUnsentChange();}
     else if(state==="unavailable"){hostOff=true;openChangeBox(false);}
+    else if(state==="notSent"){if(asked)showUnsent("","");}
   };
   document.addEventListener("gx-page-meta",function(){if(!changeDrawer.hidden)syncChangeDrawer();});
   changeInput.addEventListener("input",function(){changeHint.classList.remove("gx-error");syncChangeDrawer();});

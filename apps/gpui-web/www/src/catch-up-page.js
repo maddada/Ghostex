@@ -106,8 +106,9 @@ function canvasOrigin() {
 
 // What the page on screen is told of its box (`ChangeBoxState` in page_change_box.rs). The page's
 // frame has no origin of its own, and the words say nothing private.
-globalThis.ghostexTellCatchUpPage = (state) => {
-  if (frame) frame.contentWindow?.postMessage({ type: 'ghostexChangeBox', state }, '*');
+globalThis.ghostexTellCatchUpPage = (state, pageId) => {
+  if (!frame || (pageId && !(frame.dataset.url || '').includes(`/visual/${pageId}`))) return;
+  frame.contentWindow?.postMessage({ type: 'ghostexChangeBox', state }, '*');
 };
 
 // Posts a change request as the page does (theme.rs `requestChanges`): a computer that is busy or

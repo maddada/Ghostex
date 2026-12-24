@@ -109,6 +109,38 @@ pub(crate) async fn send_page_change(page: &ChangePage, body: &Value) -> Result<
     }
 }
 
+thread_local! {
+    /// Why the last change request of a page never reached gxserver, which has no word of it then.
+    static NOT_SENT: std::cell::RefCell<std::collections::HashMap<String, String>> =
+        std::cell::RefCell::default();
+}
+
+pub(crate) fn not_sent_reason(page_id: &str) -> Option<String> {
+    NOT_SENT.with_borrow(|not_sent| not_sent.get(page_id).cloned())
+}
+
+/// Keeps `why` for the page's next box and has the page ask for that box when it is on screen;
+/// `None` forgets it.
+pub(crate) fn note_not_sent(page_id: &str, why: Option<&str>) {
+    NOT_SENT.with_borrow_mut(|not_sent| match why {
+        Some(why) => {
+            not_sent.insert(page_id.to_string(), why.to_string());
+        }
+        None => {
+            not_sent.remove(page_id);
+        }
+    });
+    if why.is_some() {
+        call_global(
+            "ghostexTellCatchUpPage",
+            &[
+                JsValue::from_str(ChangeBoxState::NotSent.name()),
+                JsValue::from_str(page_id),
+            ],
+        );
+    }
+}
+
 /// Says how a change request is going, the way the page's own frame does (`ghostexPageChange`), so
 /// the chat and the Inbox hear of both alike.
 pub(crate) fn tell_page_change(phase: &str, page_id: &str, title: &str, note: &str, error: &str) {
