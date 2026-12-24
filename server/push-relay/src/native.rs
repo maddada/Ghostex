@@ -127,7 +127,8 @@ pub struct AlertData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_session_id: Option<String>,
     /// A link into the phone app that a tap follows instead of opening a session: gxserver sends
-    /// `ghostex://accounts` when every account of a provider is out of usage.
+    /// `ghostex://accounts` when every account of a provider is out of usage, and
+    /// `ghostex://remote-screen?…` with the window's and the screen's number when an agent waits on a window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
 }

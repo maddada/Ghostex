@@ -400,7 +400,7 @@ fn alert_title_for(event: &AlertEvent, session_names: bool, hide_project_names: 
 /// What a tap on the alert opens: identifiers only, with the session a tap opens instead
 /// (`openSessionId`) and a deep link into the app (`url`), alike for Expo and the push relay. The
 /// window an alert waits on (`screenTarget`) is not among them: [`alert_message`] adds it for Expo
-/// only, since the relay refuses an alert with a field it does not know.
+/// only, since the relay refuses a field it does not know and gets `window_link` as `url` instead.
 pub(crate) fn alert_data(machine_id: &str, event: &AlertEvent) -> Value {
     let mut data = json!({
         "kind": event.kind.wire(),

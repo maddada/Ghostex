@@ -9,6 +9,7 @@ use ring::{
 use serde_json::{json, Value};
 
 use crate::live_activity::relay::{relay_url_from_env, RelayClient, RelayOutcome};
+use crate::notification_feed::screen_target::{PushScreenTarget, REASON_WAITING_WINDOW};
 
 use super::{
     expo::{Failure, SendOutcome},
@@ -62,6 +63,24 @@ pub(crate) fn seal_alert(key: &[u8; PAIRING_KEY_BYTES], title: &str, body: &str)
     Some(base64::engine::general_purpose::STANDARD.encode(envelope))
 }
 
+/// The link to the window an alert waits on, if any: at most 106 of the relay's 128 characters.
+///
+/// CDXC:RemoteScreen 2026-12-24 WHY: `mode` is `fullDisplayZoom` whatever "Opened from a notification" says. The computer applies that setting itself when it takes the picture and shows only the window while it says "That window" (`effective_mode` in remote_screen/snapshot.rs), but the phone app reads a link without `mode` as a wish for the window alone, which would win over "Whole screen". A fixed word also tells the relay and Apple nothing about the setting.
+/// SEE-ALSO: apps/mobile/app/src/notifications/screenTarget.ts (`shouldRouteTapToRemoteScreen`, `parseRemoteScreenParams`).
+fn window_link(target: &PushScreenTarget) -> Option<String> {
+    let link = format!("ghostex://remote-screen?reason={}", target.reason);
+    let Some(window_id) = target.window_id else {
+        return (target.reason == REASON_WAITING_WINDOW).then_some(link);
+    };
+    let display = target
+        .display_id
+        .map(|display_id| format!("&displayId={display_id}"))
+        .unwrap_or_default();
+    Some(format!(
+        "{link}&windowId={window_id}{display}&mode=fullDisplayZoom"
+    ))
+}
+
 /// The relay request for one alert.
 ///
 /// CDXC:Notifications 2026-11-11 WHY: a phone app that takes its pushes straight from Apple has no Expo token, so a phone that registered an APNs device token gets its alerts through the push relay, which sends them to Apple's push service; a phone that registered an Expo token keeps the Expo path unchanged, as phones from 11.2.1 on must keep working.
@@ -79,13 +98,19 @@ pub(crate) fn alert_request(
     sound: Option<&str>,
     envelope: Option<String>,
 ) -> Value {
+    let mut data = alert_data(machine_id, event);
+    if data.get("url").is_none() {
+        if let Some(link) = event.screen_target.as_ref().and_then(window_link) {
+            data["url"] = json!(link);
+        }
+    }
     let mut request = json!({
         "token": token,
         "environment": environment.as_str(),
         "kind": relay_kind,
         "timestamp": timestamp_secs,
         "threadId": thread_id(machine_id, &event.session_id),
-        "data": alert_data(machine_id, event),
+        "data": data,
     });
     if let Some(envelope) = envelope {
         request["envelope"] = json!(envelope);
