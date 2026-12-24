@@ -219,11 +219,9 @@ pub(crate) fn pass(state: &AppState, merged_at: &dyn Fn(&str) -> Option<i64>) {
             if waiting.is_empty() {
                 continue;
             }
-            let published = crate::session_chat_open_questions::read_published_page_ids(
-                &db, project_id, session_id,
-            );
             let mut releases: Option<Vec<Release>> = None;
-            for id in waiting.iter().filter(|id| published.contains(id)) {
+            // A form's id names no page, so it is passed over.
+            for id in &waiting {
                 let Some((page, created_ms)) =
                     crate::visual_pages::page_asks(&state.paths.root_dir, id)
                 else {
