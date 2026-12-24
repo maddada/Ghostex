@@ -51,6 +51,25 @@ they ask for one.
    exactly like a save in the Settings window and the command prints the old and
    new value once the app has written it. Report that line to the user.
 
+   Some things are not settings keys and have a command of their own:
+
+   ```bash
+   ghostex features [on|off <name>]           # features and installed extensions
+   ghostex coordinator setup threads simple --agent codex   # which model new threads use
+   ghostex agents default claude --model opus --effort high # what its new chats start on
+   ghostex agents hide <agent>                # hide an agent nobody uses
+   ghostex projects close --unused-for 30d    # tidy the sidebar (chats stay)
+   ghostex spaces                             # Spaces: create, rename, delete, add, remove
+   ghostex notifications clear --before today # clear what is finished
+   ghostex open-page usage                    # an Open button for a page of the app
+   ghostex computers rename Studio            # this computer's name (also: icon, wake, reconnect)
+   ghostex phones                             # is the phone app up to date
+   ghostex changes                            # everything agents changed; undo <number>
+   ```
+
+   Turning a feature on, changing thread models and waking a computer show the
+   user one card to approve. Never approve it for them.
+
 4. To restyle Ghostex ("make it darker", "a blue theme", "more see-through",
    "a bigger font"), use `ghostex theme`. It changes the look settings of
    the Settings > Interface pages (Themes, Text & Fonts, Size & Zoom, Window

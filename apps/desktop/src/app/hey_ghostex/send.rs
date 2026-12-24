@@ -155,7 +155,10 @@ impl GhostexGpuiApp {
         let places: Vec<(u32, usize)> = talk
             .circles
             .iter()
-            .map(|circle| (circle.number, circle.after))
+            .map(|circle| {
+                let after = circle.said.count_in(&said).unwrap_or(circle.after);
+                (circle.number, after)
+            })
             .collect();
         let mut message = words::with_circles(&said, &places);
         let front = if talk.front.is_empty() {

@@ -74,6 +74,7 @@ fn group(project: &str, path: &str, origin: Option<&str>, sessions: Vec<SessionR
             action_target: None,
             folded_worktrees: Vec::new(),
             lane: None,
+            all: Default::default(),
         }),
         collection_color: None,
         collection_id: None,

@@ -780,6 +780,17 @@ fn prepare_and_check(
     set_network(server, network.unwrap_or("online"))?;
     ensure_isolated(server)?;
     server.write_env_file()?;
+    // The session that starts it, which its coordinator's reports name it by when it is left
+    // running (server/src/coordinators/smoke_sessions.rs). A start from a shell with the server's
+    // own env lines has none and keeps the one recorded before.
+    let opened_by = std::env::var("GHOSTEX_GLOBAL_SESSION_REF")
+        .ok()
+        .filter(|session| !session.trim().is_empty())
+        .or_else(|| {
+            let record = fs::read_to_string(server.folder.join(RECORD_FILE)).ok()?;
+            let record: serde_json::Value = serde_json::from_str(&record).ok()?;
+            record["openedBy"].as_str().map(str::to_string)
+        });
     fs::write(
         server.folder.join(RECORD_FILE),
         serde_json::to_string_pretty(&serde_json::json!({
@@ -788,6 +799,7 @@ fn prepare_and_check(
             "home": server.home().display().to_string(),
             "zmxDir": server.zmx_dir().display().to_string(),
             "createdBy": "cargo xtask test-server",
+            "openedBy": opened_by,
         }))? + "\n",
     )?;
     if dry_run {

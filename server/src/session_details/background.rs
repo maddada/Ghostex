@@ -208,6 +208,56 @@ pub(crate) fn agent_pid_for_session(
     .filter(|pid| *pid > 0)
 }
 
+/// Whether any of the background jobs a Native Claude chat's transcript lists as running still
+/// runs: the transcript names it, and a process below the chat's Claude holds its output open.
+/// BLOCKING.
+///
+/// CDXC:Coordinators 2026-12-24 WHY:
+/// A Native chat has no terminal footer, so the background marker the idle watch reads (`backgroundWorkDetectedAt`) never exists there, and a thread (G0510) was told twice that its job "looks finished" while the job still waited in a build queue. The transcript alone is not enough: a command moved to the background after its time limit can end without a record (session_chat_claude_background.rs), so the processes decide. Where they can't be read (Windows, a host that does not answer) the transcript's word counts, so a job is only called finished once it is known to have ended.
+pub(crate) fn native_claude_job_runs(session: &Value) -> bool {
+    if !crate::acp::session_is_non_cli(session)
+        || crate::presentation::effective_lifecycle_state(session) != "running"
+        || !matches!(
+            crate::session_chat_composer::session_chat_composer_agent_id(session).as_deref(),
+            Some("claude" | "openclaude")
+        )
+    {
+        return false;
+    }
+    let tasks = crate::session_chat_claude_fleet::read_claude_background_tasks(session, u64::MAX)
+        .unwrap_or_default();
+    !tasks.is_empty() && any_job_runs(&tasks, native_job_outputs(session).as_ref())
+}
+
+/// `open` is every task output a process holds open, `None` when that can't be known.
+fn any_job_runs(
+    tasks: &[SessionChatBackgroundTask],
+    open: Option<&HashMap<String, PathBuf>>,
+) -> bool {
+    open.map_or(!tasks.is_empty(), |open| {
+        tasks.iter().any(|task| open.contains_key(&task.id))
+    })
+}
+
+/// The task outputs held open below a Native chat's Claude; none once that Claude has exited.
+fn native_job_outputs(session: &Value) -> Option<HashMap<String, PathBuf>> {
+    if cfg!(not(unix)) {
+        return None;
+    }
+    let state = crate::acp::channel::channel_state(
+        session.get("projectId")?.as_str()?,
+        session.get("sessionId")?.as_str()?,
+    )?;
+    if state.get("childExited").and_then(Value::as_bool) == Some(true) {
+        return Some(HashMap::new());
+    }
+    state
+        .get("childPid")
+        .and_then(Value::as_i64)
+        .filter(|pid| *pid > 0)
+        .map(find_task_output_paths)
+}
+
 fn is_task_output(path: &Path, task_id: &str) -> bool {
     super::background_stop::task_id_from_output_path(path) == Some(task_id)
 }
@@ -378,5 +428,44 @@ pub(crate) fn enrich_claude_tasks_latest_activity(
         if now_known != folders {
             read_confined(tasks, &now_known);
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod native_job_tests {
+    use super::*;
+
+    fn task(id: &str) -> SessionChatBackgroundTask {
+        SessionChatBackgroundTask {
+            id: id.to_string(),
+            kind: "shell",
+            title: "Build".to_string(),
+            command: None,
+            started_at: "2026-12-24T07:19:37.000Z".to_string(),
+            latest_activity: None,
+            output_file: None,
+        }
+    }
+
+    /// A job's end can go unrecorded in the transcript, so its processes decide.
+    #[test]
+    fn a_listed_job_runs_only_while_a_process_holds_its_output() {
+        let folder = tempfile::tempdir().expect("folder");
+        let tasks = folder.path().join("tasks");
+        std::fs::create_dir(&tasks).expect("tasks");
+        let output = File::create(tasks.join("bqueued1.output")).expect("output");
+        let mut job = std::process::Command::new("sleep")
+            .arg("30")
+            .stdout(output)
+            .spawn()
+            .expect("job");
+        let own = i64::from(std::process::id());
+        let listed = [task("bqueued1")];
+        assert!(any_job_runs(&listed, Some(&find_task_output_paths(own))));
+        job.kill().expect("kill");
+        job.wait().expect("wait");
+        assert!(!any_job_runs(&listed, Some(&find_task_output_paths(own))));
+        // Nothing can be told about its processes: it is not called finished.
+        assert!(any_job_runs(&listed, None));
     }
 }
