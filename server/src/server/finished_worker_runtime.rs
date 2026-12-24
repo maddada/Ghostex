@@ -312,10 +312,6 @@ fn settle(
                 )
             })
             .partition(|point| point.for_coordinator);
-        // Nothing from before the update fills the Inbox.
-        if worker.is_old && (!theirs.is_empty() || !points.is_empty()) {
-            return Look::Kept("it finished long ago and still names something to do".into());
-        }
         if !file_points(state, db, worker, &thread, &points) {
             return Look::Kept("its open points could not be added to the Inbox".into());
         }
@@ -421,7 +417,8 @@ fn file_points(
     true
 }
 
-/// Its coordinator hears once, with its next message, what keeps the worker open.
+/// Its coordinator hears once, with its next message, what keeps the worker open. Not of the old
+/// ones, which would be a hundred lines at once.
 fn tell_unmerged(db: &rusqlite::Connection, worker: &FinishedWorker, what: &str) {
     if worker.is_old || worker.held_for.as_deref() == Some(worker.done_at.as_str()) {
         return;

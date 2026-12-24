@@ -6199,8 +6199,7 @@ version of the Projects features in Cursor and Claude Code.
   message waiting in it, a running job, a merged worktree waiting for Clean up or Keep, or work
   that is not committed and merged, and when it was opened again after it closed. Threads that had
   finished before Ghostex did this close under the same rules, a few at a time after the update,
-  except the ones the coordinator kept open on purpose and the ones that still name something to
-  do; nothing of theirs goes to the Inbox. A chat you started yourself never closes this way. Turn it off with Settings > Coordinators
+  except the ones the coordinator kept open on purpose. A chat you started yourself never closes this way. Turn it off with Settings > Coordinators
   > Close finished workers (`closeFinishedWorkers`). You can do it yourself too: right-click a thread and choose
   **Mark Thread Done** (greyed out while it is working or waiting on you) to
   mark it done and close its session, or **Reopen Thread** on a done thread to

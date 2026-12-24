@@ -222,6 +222,8 @@ fn title_of(block: &str) -> Option<String> {
     if let (Some(label), Some(rest)) = (label, after_label) {
         plain = if rest.is_empty() {
             label
+        } else if label.ends_with(['?', '!']) {
+            format!("{label} {rest}")
         } else {
             format!("{}: {rest}", label.trim_end_matches('.'))
         };

@@ -8,7 +8,7 @@
 //! or uncommitted work, a pinned one, one with an open question or a running job, or one that was
 //! opened again. This replaces the hour of quiet of GitHub #2135, answered earlier the same day. Its
 //! other answer stands, for the ones that had already piled up: "Close them too, under the same
-//! rules", a few at a time and with nothing old in the Inbox.
+//! rules". They go a few at a time, so a first run closes no pile at once and fills no Inbox.
 //!
 //! CDXC:Coordinators 2026-12-24 WHY:
 //! A finish is named by `resolvedAt`, which stays while a worker is done, and not by
@@ -87,8 +87,8 @@ fn iso_ms(value: &str) -> Option<i64> {
         .map(|at| at.timestamp_millis())
 }
 
-/// Since when finished workers count. The first call sets it to now, so nothing that finished before
-/// goes to the Inbox; [`forget_finished_since`] ends it while the setting is off, so switching it on
+/// Since when finished workers count. The first call sets it to now; what finished before goes
+/// through [`mark_old_finished_workers`] once; [`forget_finished_since`] ends it while the setting is off, so switching it on
 /// later starts afresh too.
 pub fn finished_since(db: &Connection) -> Result<String, DomainStateError> {
     let now = now_iso();

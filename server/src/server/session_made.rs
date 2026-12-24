@@ -14,7 +14,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-use super::session_keep_open::{branch_is_merged, folder_is_merged, git_root, link_is_finished};
+use super::session_keep_open::{
+    branch_is_merged, folder_is_merged, git_root, is_merged, link_is_finished,
+};
 use crate::session_git_status::run_git_probe_command_with_status;
 
 /// Commands that make another checkout.
