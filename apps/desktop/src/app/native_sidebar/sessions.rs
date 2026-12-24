@@ -270,9 +270,15 @@ impl GhostexGpuiApp {
         // `SessionRow::is_worker`): its coordinator's row shows what needs the user.
         let hides_status = session.hides_status;
         let worker_working_dot = hides_status && session.worker_working_dot;
-        // Ghostex Flow has no Pinned, Snoozed or Parked heading over its rows, so they say it.
+        // Ghostex Flow has no Snoozed or Parked heading over its rows, and a Pinned one only in a
+        // lane, so they say it.
         let put_away = super::decorations::put_away_mark(session, appearance);
-        let pin = (place == SessionRowPlace::Flow && session.is_pinned && put_away.is_none())
+        let shows_pin = place == SessionRowPlace::Flow
+            && session.is_pinned
+            && !session
+                .details
+                .contains_key(super::decorations::UNDER_PINNED);
+        let pin = (shows_pin && put_away.is_none())
             .then(|| titlebar_svg_icon("titlebar/pin-filled.svg", 13.0 * scale, appearance.muted));
         let optimistic_pings = super::status::OptimisticSidebarPings::get(&session.session_id, cx);
         let server_pending_questions = session

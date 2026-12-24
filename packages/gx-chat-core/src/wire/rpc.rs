@@ -69,6 +69,7 @@ pub enum ChatRpcMethod {
     /// Sends a fork's new turns back into its parent conversation (`/api/bringBackFork`).
     BringBackFork,
     SwitchDraftAgent,
+    SwitchChatAgent,
     /// Where a draft will run (`/api/draftRunLocation`), read and changed by the Run on row.
     DraftRunLocation,
     /// A draft's worktree tray and its move (`/api/draftWorktree`).
@@ -200,6 +201,7 @@ impl ChatRpcMethod {
             Self::SessionForkBranches => "sessionForkBranches",
             Self::BringBackFork => "bringBackFork",
             Self::SwitchDraftAgent => "switchDraftAgent",
+            Self::SwitchChatAgent => "switchChatAgent",
             Self::DraftRunLocation => "draftRunLocation",
             Self::DraftWorktree => "draftWorktree",
             Self::AgentAccounts => "agentAccounts",
@@ -283,6 +285,7 @@ impl ChatRpcMethod {
             "sessionForkBranches" => Self::SessionForkBranches,
             "bringBackFork" => Self::BringBackFork,
             "switchDraftAgent" => Self::SwitchDraftAgent,
+            "switchChatAgent" => Self::SwitchChatAgent,
             "draftRunLocation" => Self::DraftRunLocation,
             "draftWorktree" => Self::DraftWorktree,
             "agentAccounts" => Self::AgentAccounts,
