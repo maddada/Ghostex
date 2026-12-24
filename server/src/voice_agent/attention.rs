@@ -53,6 +53,11 @@ impl Attention {
         }
     }
 
+    /// Whether it waits on the user although its state says idle or asleep.
+    pub(super) fn waits(self) -> bool {
+        self == Self::Blocked
+    }
+
     /// Its name for the app and in tool results.
     pub(super) fn key(self) -> &'static str {
         match self {

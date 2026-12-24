@@ -136,7 +136,10 @@ impl Row {
 
     /// Whether anything there waits on the user, also while it works.
     fn waits(&self) -> bool {
-        self.for_you.total() > 0 || self.question_card || self.state.waits()
+        self.for_you.total() > 0
+            || self.question_card
+            || self.state.waits()
+            || self.attention.is_some_and(Attention::waits)
     }
 
     /// `"Title" (project, on Omarchy, a coordinator running 3 sub-threads)`.

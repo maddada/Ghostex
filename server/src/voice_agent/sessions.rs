@@ -177,10 +177,12 @@ impl SessionInfo {
     }
 
     /// Its place in a list that starts with the waiting sessions: a sleeping coordinator with
-    /// something open is one of them.
+    /// something open and a chat stopped with a red dot are among them.
     fn order(&self) -> u8 {
         match self.shown_state() {
-            VoiceState::Sleeping if self.waits_on_user() => VoiceState::WaitingOnQuestion.order(),
+            VoiceState::Sleeping | VoiceState::Finished if self.waits_on_user() => {
+                VoiceState::WaitingOnQuestion.order()
+            }
             state => state.order(),
         }
     }
@@ -207,7 +209,10 @@ impl SessionInfo {
         if self.thread_of.is_some() {
             return self.shown_state() == VoiceState::WaitingOnApproval;
         }
-        self.for_you.total() > 0 || self.asks_while_working() || self.shown_state().waits()
+        self.for_you.total() > 0
+            || self.asks_while_working()
+            || self.shown_state().waits()
+            || self.attention().is_some_and(Attention::waits)
     }
 
     /// `projectId:sessionId` on this computer; the global `serverId:projectId:sessionId` on
