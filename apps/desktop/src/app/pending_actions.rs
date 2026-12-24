@@ -325,14 +325,12 @@ fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'
     {
         return;
     }
-    if action.kind == PendingActionKind::PageChange {
-        let ask = match phase {
-            PageActionPhase::Pending => PageAsk::OnItsWay,
-            PageActionPhase::Settled => PageAsk::Taken,
-            PageActionPhase::Failed(_) => PageAsk::NotSent,
-        };
-        tell_inbox_page_asked(page_id, ask, cx);
-    }
+    let ask = match phase {
+        PageActionPhase::Pending => PageAsk::OnItsWay,
+        PageActionPhase::Settled => PageAsk::Taken,
+        PageActionPhase::Failed(_) => PageAsk::NotSent,
+    };
+    tell_inbox_page_asked(page_id, ask, cx);
     let seen_only = action.kind == PendingActionKind::PageArchive;
     let chats: Vec<Entity<NativeChatView>> = cx
         .try_global::<PendingActions>()

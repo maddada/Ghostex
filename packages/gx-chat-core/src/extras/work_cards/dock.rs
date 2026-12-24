@@ -285,6 +285,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 "snooze": card["snooze"],
                 "chips": card["chips"],
                 "needs": true,
+                // Its work stops until it is answered (`item ask --holds`): Urgent in the Inbox of
+                // every project (`inbox_catch_up/items.rs`).
+                "holds": ask["holds"] == true,
             });
             row["showInChat"] = show_in_chat(&turns, asked_in, &key);
             row["context"] = context_of(ask);
@@ -1000,7 +1003,7 @@ pub(super) fn text_references_any_page(
 
 /// Whether `ask` references any page id in `page_ids` (via `/visual/<id>` or `/p/<id>` in steps,
 /// detail or text).
-pub(super) fn ask_references_any_page(
+pub(in crate::extras) fn ask_references_any_page(
     ask: &Value,
     page_ids: &std::collections::BTreeSet<String>,
 ) -> bool {

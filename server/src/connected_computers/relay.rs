@@ -225,12 +225,7 @@ impl RelayCall {
             Err(error) => {
                 let timed_out = matches!(error, ureq::Error::Timeout(_));
                 let (outcome, message) = if crate::http_agent::never_connected(error) {
-                    (
-                        "unreachable",
-                        format!(
-                            "{name} didn't answer. Ghostex reconnects it on its own, so try again in a moment."
-                        ),
-                    )
+                    ("unreachable", unreachable_message(name))
                 } else if timed_out {
                     (
                         "computerTimeout",
@@ -367,6 +362,15 @@ pub(crate) async fn relay(
             .is_none_or(|d| d.agent_access && d.waiting.is_none())
         && super::pairs::allowed(forwarded);
     let Some(computer) = (if use_pair { pair } else { direct }) else {
+        // Linked, but off just now: nothing for the user to set up.
+        if let Some(name) = crate::remote_access::server_link_dialer::linked_name(paths, server_id)
+        {
+            return call.refuse(
+                StatusCode::BAD_GATEWAY,
+                "computerUnreachable",
+                unreachable_message(&name),
+            );
+        }
         return call.refuse(
             StatusCode::NOT_FOUND,
             "computerNotConnected",
@@ -722,6 +726,10 @@ pub(crate) async fn relay(
             )
         }
     }
+}
+
+fn unreachable_message(name: &str) -> String {
+    format!("{name} didn't answer. Ghostex reconnects it on its own, so try again in a moment.")
 }
 
 /// One of [`super::coordinator_calls::ANSWERED_HERE`], answered on this computer.

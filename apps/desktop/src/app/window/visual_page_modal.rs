@@ -34,7 +34,10 @@ mod send_bar;
 mod snooze_popover;
 mod source;
 
-pub(crate) use glass::{PAGE_TOP_DARK, PAGE_TOP_LIGHT, warm_page_glass_picture};
+pub(crate) use glass::{
+    InWindowGlass, PAGE_TOP_DARK, PAGE_TOP_LIGHT, in_window_glass, in_window_look_script,
+    in_window_picture_script, page_zoom_factor, warm_page_glass_picture,
+};
 pub(crate) use page::{
     READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme, with_theme_menu_query,
 };

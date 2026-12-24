@@ -7,9 +7,10 @@ use ghostex_islands_core::{
 use gpui::{Bounds, Context, Pixels, Point, Window};
 use serde_json::{Value, json};
 
+use super::bar::chat_menu_trigger;
 use super::page_bar::PageAsked;
 use super::page_menu::{page_rows, wish_of_row};
-use super::stage::{CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
+use super::stage::{ChatMenuAsked, CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
 use crate::GhostexGpuiApp;
 use crate::app::model::TabSound;
 use crate::app::native_sidebar::menus::SidebarMenuOpener;
@@ -176,6 +177,57 @@ impl IslandsStage {
 }
 
 impl GhostexGpuiApp {
+    /// Opens the three-dot menu for a chat island using the sidebar's native menu builder.
+    pub(super) fn islands_open_chat_menu(
+        &mut self,
+        asked: &ChatMenuAsked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.islands.contents.key(asked.content).cloned() else {
+            return;
+        };
+        let mut items = self.gx_store_island_chat_menu_rows(&session.to_sidebar_session_id(), cx);
+        if items.is_empty() {
+            return;
+        }
+        if asked.both {
+            let terminal_view = json!({
+                "label": "Terminal View",
+                "icon": "terminal-2",
+                "command": {
+                    "type": TYPE,
+                    "island": asked.tile.0,
+                    "tab": Value::Null,
+                    "do": "otherView",
+                    "content": asked.content.0,
+                },
+            });
+            let more = ghostex_gx_core::session_menu_layout::MORE.label;
+            let at = items
+                .iter()
+                .position(|item| item["label"] == more)
+                .unwrap_or(items.len());
+            items.insert(at, terminal_view);
+        }
+        let mut opener = match asked.button {
+            Some(button) => {
+                let mut opener = SidebarMenuOpener::below(button).from_button(button);
+                opener.align_right = true;
+                opener
+            }
+            None => SidebarMenuOpener::below(Bounds::new(asked.position, Default::default())),
+        };
+        opener = opener.toggled_by(chat_menu_trigger(asked.tile), asked.press);
+        GhostexGpuiApp::show_native_menu_in_region(
+            &Value::Array(items),
+            opener,
+            asked.room,
+            window,
+            cx,
+        );
+    }
+
     /// A row of an island's menu was picked.
     pub(crate) fn run_islands_menu_command(
         &mut self,
