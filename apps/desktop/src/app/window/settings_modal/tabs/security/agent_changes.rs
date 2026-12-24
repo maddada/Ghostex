@@ -30,6 +30,20 @@ pub(super) struct AgentChanges {
     unread: Option<String>,
 }
 
+impl AgentChanges {
+    /// Shows `change` as it is now, ahead of the list being read again.
+    fn replace(&mut self, change: &Value) {
+        let row = self
+            .rows
+            .iter_mut()
+            .flatten()
+            .find(|row| row["id"].is_i64() && row["id"] == change["id"]);
+        if let Some(row) = row {
+            *row = change.clone();
+        }
+    }
+}
+
 impl SecurityTab {
     pub(super) fn reload_agent_changes(&mut self, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
@@ -68,7 +82,13 @@ impl SecurityTab {
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     page.changes.undoing = None;
-                    page.changes.error = result.err();
+                    page.changes.error = match result {
+                        Ok(answer) => {
+                            page.changes.replace(&answer["undone"]);
+                            None
+                        }
+                        Err(error) => Some(error),
+                    };
                     page.reload_agent_changes(cx);
                     cx.notify();
                 });
